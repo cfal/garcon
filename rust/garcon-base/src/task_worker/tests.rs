@@ -13,6 +13,65 @@ use crate::domain_error::as_domain_error;
 const LIMIT: Duration = Duration::from_secs(5);
 type Worker = TaskWorker<Request, String, (ThreadId, Vec<String>)>;
 
+struct DropThread(Option<oneshot::Sender<ThreadId>>);
+
+impl Drop for DropThread {
+    fn drop(&mut self) {
+        if let Some(reply) = self.0.take() {
+            let _ = reply.send(thread::current().id());
+        }
+    }
+}
+
+#[tokio::test]
+async fn dropping_an_unpolled_or_rejected_job_releases_its_payload_off_core() {
+    let worker = TaskWorker::new(
+        "garcon-task-worker-test",
+        "Synthetic task",
+        |(), _: Vec<DropThread>, _| Ok(()),
+    );
+    let (reply, unpolled_drop) = oneshot::channel();
+    drop(worker.run((), vec![DropThread(Some(reply))], None));
+
+    worker.close();
+    let (reply, rejected_drop) = oneshot::channel();
+    assert!(
+        worker
+            .run((), vec![DropThread(Some(reply))], None)
+            .await
+            .is_err()
+    );
+    for dropped in [unpolled_drop, rejected_drop] {
+        assert_ne!(
+            tokio::time::timeout(LIMIT, dropped).await.unwrap().unwrap(),
+            thread::current().id()
+        );
+    }
+}
+
+#[tokio::test]
+async fn discards_a_ready_retired_reply_off_core() {
+    let (reply, result) = oneshot::channel();
+    let result = RetireReply(result);
+    let (notify, dropped) = oneshot::channel();
+    let slots = Arc::new(Semaphore::new(2));
+    reply
+        .send(Completion {
+            result: Ok(Ok(DropThread(Some(notify)))),
+            _slots: (
+                slots.clone().try_acquire_owned().unwrap(),
+                slots.try_acquire_owned().unwrap(),
+            ),
+        })
+        .ok()
+        .expect("reply is ready before cancellation");
+    drop(result);
+    assert_ne!(
+        tokio::time::timeout(LIMIT, dropped).await.unwrap().unwrap(),
+        thread::current().id()
+    );
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Request {
     Hold,
@@ -230,10 +289,10 @@ async fn bounds_the_queue_and_removes_aborted_waiters_before_they_get_a_slot() {
         "Synthetic task capacity is full. Try again later."
     );
     signals[3].cancel();
-    let error = queued.remove(3).await.unwrap_err();
-    assert!(error.is::<LockAborted>());
     let mut replacement = Box::pin(worker.run(Request::Echo, vec!["replacement".into()], None));
     assert!(futures::poll!(&mut replacement).is_pending());
+    let error = queued.remove(3).await.unwrap_err();
+    assert!(error.is::<LockAborted>());
 
     release.send(()).unwrap();
     assert_eq!(

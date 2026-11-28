@@ -10,6 +10,7 @@ members = [
   "garcon-agent-direct-openai-responses-compatible",
   "garcon-agent-opencode",
   "garcon-agent-pi",
+  "garcon-agent-shell",
   "garcon-agents-common",
   "garcon-base",
   "garcon-bench",

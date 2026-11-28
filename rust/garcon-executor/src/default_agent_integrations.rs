@@ -1,5 +1,6 @@
 //! The worker's provider roster. Ports `server/runtime/agents/default-agent-integrations.ts`.
 
+use garcon_agent_claude::ClaudeAgentIntegration;
 use garcon_agent_direct_anthropic_compatible::DirectAnthropicCompatibleIntegration;
 use garcon_agent_direct_openai_compatible::DirectOpenAiCompatibleIntegration;
 use garcon_agent_direct_openai_responses_compatible::DirectOpenAiResponsesCompatibleIntegration;
@@ -11,6 +12,7 @@ pub(crate) fn default_agent_integrations() -> Vec<&'static dyn AgentIntegrationC
     // OpenCode, Amp, Cursor, Antigravity, Factory, Pi, Shell (Linux and macOS only).
     vec![
         // Claude
+        &ClaudeAgentIntegration,
         // Codex
         &DirectOpenAiResponsesCompatibleIntegration,
         &DirectOpenAiCompatibleIntegration,

@@ -1,0 +1,890 @@
+//! Ports `server-agents/shell/src/execution.ts`.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    rc::Rc,
+};
+
+use async_trait::async_trait;
+use futures::{StreamExt, TryStreamExt, future::Either, stream};
+use garcon_agents_common::execution::{
+    producer_adapter::failure_detail,
+    resource_table::{AgentResourceTable, DEFAULT_AGENT_RESOURCE_LIMIT},
+};
+use garcon_contract::{
+    chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
+    chat_types::{
+        ChatMessage, CommandOutputChannel, CommandOutputFormat, CommandOutputMessage,
+        CommandResultMessage, UserMessage,
+    },
+    command_output::{
+        CommandCapture, CommandOutcome, CommandOutcomeKind, CommandOutputContext,
+        CommandWorkingDirectory,
+    },
+    input_format::InputFormat,
+};
+use garcon_interface::{
+    errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+    },
+    execution::AgentRunningSession,
+    execution_v5::{
+        AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5,
+        AgentResumeRequestV5, AgentStartRequestV5,
+    },
+    host::{AgentEnvironmentReader, AgentLogger},
+    native_history::AgentHistoryStream,
+    producer::{
+        AgentEstablishedSession, AgentFinalResponse, AgentPermissionRespondRequest,
+        AgentPermissions, AgentProducedRow, AgentProducerBindRequest, AgentProducerControlEvent,
+        AgentProducerEvent, AgentProducerNotification, AgentProducerNotificationEvent,
+        AgentProducers, AgentRunFailureDetail, AgentRunOutcome,
+    },
+    resources::{
+        AgentProducerBinding, AgentProducerBindingKind, AgentResourceScope, ExecutorCallOptions,
+        ExecutorResult, create_agent_resource_ref,
+    },
+};
+use garcon_js::{Clock, to_iso_string, utf16};
+use indexmap::IndexMap;
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    catalog::{DiscoveredShell, is_notes_mode, require_shell},
+    check_signal,
+    native_store::{NativeLog, ShellNativeStore},
+    output::CommandOutputTail,
+    process::{ShellProcessOptions, ShellWorkingDirectory, execute_shell},
+    source::{Submission, parse_submission},
+};
+
+struct Binding {
+    reference: AgentProducerBinding,
+    chat_id: String,
+    closed: Cell<bool>,
+    detached: Cell<bool>,
+}
+
+struct Invocation {
+    binding: Rc<Binding>,
+    session_id: String,
+    started_at: String,
+    cancellation: CancellationToken,
+    settled: CancellationToken,
+    handle: AgentExecutionHandle,
+}
+
+type Listener = Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>;
+
+struct State {
+    scope: AgentResourceScope,
+    logger: Rc<dyn AgentLogger>,
+    environment: Rc<dyn AgentEnvironmentReader>,
+    store: Rc<ShellNativeStore>,
+    clock: Rc<dyn Clock>,
+    new_id: Rc<dyn Fn() -> String>,
+    bindings: AgentResourceTable<AgentProducerBindingKind, Rc<Binding>>,
+    handles: AgentResourceTable<AgentExecutionKind, Rc<Invocation>>,
+    listeners: RefCell<IndexMap<u64, Listener>>,
+    next_listener: Cell<u64>,
+    active: RefCell<IndexMap<String, Rc<Invocation>>>,
+    native_readers: RefCell<HashSet<String>>,
+}
+
+#[derive(Clone)]
+pub struct ShellExecution(Rc<State>);
+
+struct Request {
+    context: AgentExecutionContextV5,
+    prompt: String,
+    prompt_had_unpaired_surrogate: bool,
+    resume: bool,
+}
+
+struct Command {
+    source: String,
+    format: CommandOutputFormat,
+    shell: DiscoveredShell,
+}
+
+impl ShellExecution {
+    pub fn new(
+        scope: AgentResourceScope,
+        logger: Rc<dyn AgentLogger>,
+        environment: Rc<dyn AgentEnvironmentReader>,
+        store: Rc<ShellNativeStore>,
+        clock: Rc<dyn Clock>,
+        new_id: Rc<dyn Fn() -> String>,
+    ) -> Self {
+        Self(Rc::new(State {
+            bindings: AgentResourceTable::new(
+                scope.clone(),
+                AgentProducerBindingKind::Producer,
+                usize::MAX,
+            ),
+            handles: AgentResourceTable::new(
+                scope.clone(),
+                AgentExecutionKind::Execution,
+                DEFAULT_AGENT_RESOURCE_LIMIT,
+            ),
+            scope,
+            logger,
+            environment,
+            store,
+            clock,
+            new_id,
+            listeners: RefCell::default(),
+            next_listener: Cell::default(),
+            active: RefCell::default(),
+            native_readers: RefCell::default(),
+        }))
+    }
+
+    async fn launch(
+        &self,
+        request: Request,
+        session: impl FnOnce() -> ExecutorResult<String>,
+        has_extra_input: bool,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        let signal = options.and_then(|options| options.signal);
+        check_caller(signal.as_ref())?;
+        if has_extra_input || request.context.endpoint.is_some() {
+            return Err(AgentIntegrationError::new(
+                AgentIntegrationErrorCode::INVALID_SETTINGS,
+                "Shell accepts only the explicitly submitted command.",
+                false,
+                None,
+            )
+            .into());
+        }
+        let chat = &request.context.chat_id;
+        if let Some(active) = self
+            .0
+            .active(chat)
+            .filter(|active| active.cancellation.is_cancelled())
+        {
+            active.settled.cancelled().await;
+        }
+        check_caller(signal.as_ref())?;
+        let binding = self.0.bindings.get(&request.context.producer_binding)?;
+        if binding.closed.get() || binding.detached.get() || binding.chat_id != *chat {
+            return Err(stale("Producer binding is unavailable").into());
+        }
+        self.0.assert_available(chat)?;
+        let command = if is_notes_mode(&request.context.model) {
+            None
+        } else {
+            let Submission { source, format } =
+                parse_submission(&request.prompt, request.prompt_had_unpaired_surrogate)?;
+            Some(Command {
+                source: source.to_owned(),
+                format,
+                shell: require_shell(self.0.environment.as_ref(), &request.context.model)?,
+            })
+        };
+        let session_id = session()?;
+        let handle =
+            create_agent_resource_ref(self.0.scope.clone(), AgentExecutionKind::Execution, || {
+                (self.0.new_id)()
+            });
+        let invocation = Rc::new(Invocation {
+            binding,
+            session_id,
+            handle: handle.clone(),
+            started_at: self.0.timestamp()?,
+            cancellation: CancellationToken::new(),
+            settled: CancellationToken::new(),
+        });
+        self.0.handles.bind(&handle, invocation.clone())?;
+        self.0
+            .active
+            .borrow_mut()
+            .insert(chat.clone(), invocation.clone());
+        let state = self.0.clone();
+        tokio::task::spawn_local(async move {
+            let work = state.run(&invocation, &request, command);
+            tokio::pin!(work);
+            let terminal = if let Some(signal) = signal {
+                tokio::select! {
+                    biased;
+                    _ = signal.cancelled() => {
+                        invocation.cancellation.cancel();
+                        work.await
+                    }
+                    terminal = &mut work => terminal,
+                }
+            } else {
+                work.await
+            };
+            let terminal = terminal.unwrap_or_else(|error| {
+                run_ended(
+                    &request,
+                    AgentRunOutcome::Failed {
+                        error: Some(failure_detail(error.as_ref())),
+                    },
+                    None,
+                )
+            });
+            if state
+                .active(&request.context.chat_id)
+                .is_some_and(|active| Rc::ptr_eq(&active, &invocation))
+            {
+                state
+                    .active
+                    .borrow_mut()
+                    .shift_remove(&request.context.chat_id);
+            }
+            let _ = state.handles.delete(&invocation.handle);
+            state.emit(&invocation.binding, provider(terminal));
+            if invocation.binding.detached.get() {
+                let _ = state.bindings.delete(&invocation.binding.reference);
+            }
+            invocation.settled.cancel();
+        });
+        Ok(handle)
+    }
+
+    pub fn history(
+        &self,
+        chat_id: String,
+        session_id: ExecutorResult<String>,
+        signal: CancellationToken,
+    ) -> AgentHistoryStream<'static> {
+        let state = self.0.clone();
+        stream::once(async move {
+            let session_id = session_id?;
+            state.assert_available(&chat_id)?;
+            state.native_readers.borrow_mut().insert(chat_id.clone());
+            let reader = NativeReader { state, chat_id };
+            let log = reader
+                .state
+                .store
+                .load(&session_id, &reader.chat_id)
+                .await?;
+            log.reconcile()?;
+            Ok::<_, Box<dyn std::error::Error>>(stream::try_unfold(
+                (log.messages(signal), reader),
+                |(mut messages, reader)| async move {
+                    Ok(messages
+                        .try_next()
+                        .await?
+                        .map(|batch| (batch, (messages, reader))))
+                },
+            ))
+        })
+        .try_flatten()
+        .boxed_local()
+    }
+
+    pub async fn release(&self, chat_id: &str, session_id: &str) -> ExecutorResult<()> {
+        if let Some(active) = self
+            .0
+            .active(chat_id)
+            .filter(|active| active.session_id == session_id)
+        {
+            active.cancellation.cancel();
+            active.settled.cancelled().await;
+        }
+        if self.0.native_readers.borrow().contains(chat_id) {
+            return Err(busy().into());
+        }
+        self.0.store.remove(session_id).await
+    }
+
+    pub async fn stop(&self) -> ExecutorResult<()> {
+        let active: Vec<_> = self.0.active.borrow().values().cloned().collect();
+        for invocation in &active {
+            invocation.cancellation.cancel();
+        }
+        for invocation in active {
+            invocation.settled.cancelled().await;
+        }
+        self.0.bindings.clear();
+        Ok(())
+    }
+}
+
+impl State {
+    fn active(&self, chat: &str) -> Option<Rc<Invocation>> {
+        self.active.borrow().get(chat).cloned()
+    }
+
+    fn assert_available(&self, chat: &str) -> ExecutorResult<()> {
+        if self.active.borrow().contains_key(chat) || self.native_readers.borrow().contains(chat) {
+            return Err(busy().into());
+        }
+        Ok(())
+    }
+
+    fn timestamp(&self) -> ExecutorResult<String> {
+        Ok(to_iso_string(self.clock.now_ms())?)
+    }
+
+    fn emit(&self, binding: &Binding, event: AgentProducerNotificationEvent) -> bool {
+        if binding.closed.get() || binding.detached.get() {
+            return false;
+        }
+        let notice = AgentProducerNotification {
+            binding: binding.reference.clone(),
+            event,
+        };
+        let listeners: Vec<_> = self.listeners.borrow().values().cloned().collect();
+        for listener in listeners {
+            if let Err(error) = listener(notice.clone()) {
+                self.logger.warn(
+                    "Shell transcript publication failed; native history retained",
+                    Some(&reason(error.as_ref())),
+                );
+            }
+        }
+        true
+    }
+
+    fn publish_session(&self, invocation: &Invocation) -> ExecutorResult<bool> {
+        let session = AgentEstablishedSession {
+            agent_session_id: invocation.session_id.clone(),
+            native_session: Some(self.store.reference(&invocation.session_id)?),
+            native_seed_receipt: None,
+        };
+        Ok(self.emit(
+            &invocation.binding,
+            provider(AgentProducerEvent::Session { session }),
+        ))
+    }
+
+    fn publish_started(&self, invocation: &Invocation, request: &Request) {
+        self.emit(
+            &invocation.binding,
+            AgentProducerNotificationEvent::Control(AgentProducerControlEvent::Started {
+                run_id: request.context.run_id.clone(),
+            }),
+        );
+    }
+
+    fn publish_row(&self, invocation: &Invocation, message: ChatMessage) {
+        self.emit(
+            &invocation.binding,
+            provider(AgentProducerEvent::Rows {
+                rows: vec![AgentProducedRow {
+                    message,
+                    provider_meta: None,
+                }],
+            }),
+        );
+    }
+
+    async fn run(
+        &self,
+        invocation: &Invocation,
+        request: &Request,
+        command: Option<Command>,
+    ) -> ExecutorResult<AgentProducerEvent> {
+        let mut session_published = false;
+        let log = if request.resume {
+            self.store
+                .load(&invocation.session_id, &request.context.chat_id)
+                .await
+        } else {
+            self.store
+                .create(&invocation.session_id, &request.context.chat_id)
+                .await
+        };
+        let outcome = match log {
+            Err(error) => invocation_failure(invocation, request, failure_detail(error.as_ref())),
+            Ok(log) => {
+                let result = match log
+                    .reconcile()
+                    .and_then(|()| check_signal(&invocation.cancellation))
+                {
+                    Err(error) => Ok(invocation_failure(
+                        invocation,
+                        request,
+                        failure_detail(error.as_ref()),
+                    )),
+                    Ok(()) => match command {
+                        None => self.record_note(&log, invocation, request, &mut session_published),
+                        Some(command) => {
+                            self.run_command(
+                                &log,
+                                invocation,
+                                request,
+                                command,
+                                &mut session_published,
+                            )
+                            .await
+                        }
+                    },
+                };
+                drop(log);
+                if !request.resume && !session_published {
+                    self.store.remove(&invocation.session_id).await?;
+                }
+                result.unwrap_or_else(|error| {
+                    invocation_failure(invocation, request, failure_detail(error.as_ref()))
+                })
+            }
+        };
+        Ok(outcome)
+    }
+
+    fn record_note(
+        &self,
+        log: &NativeLog,
+        invocation: &Invocation,
+        request: &Request,
+        session_published: &mut bool,
+    ) -> ExecutorResult<AgentProducerEvent> {
+        let format = if request.context.model == "notes-markdown" {
+            InputFormat::Markdown
+        } else {
+            InputFormat::Plain
+        };
+        let input = native_input(request, invocation, format);
+        log.append(
+            &(self.new_id)(),
+            &input,
+            Some(&json!({
+                "kind": "note", "version": 1, "format": format, "completed": true,
+            })),
+        )?;
+        *session_published = self.publish_session(invocation)?;
+        self.publish_started(invocation, request);
+        Ok(run_ended(
+            request,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::LiteralText {
+                    text: String::new(),
+                }),
+            },
+            None,
+        ))
+    }
+
+    async fn run_command(
+        &self,
+        log: &NativeLog,
+        invocation: &Invocation,
+        request: &Request,
+        command: Command,
+        session_published: &mut bool,
+    ) -> ExecutorResult<AgentProducerEvent> {
+        let command_id = (self.new_id)();
+        let context = CommandOutputContext {
+            executor_id: self.scope.executor_id.clone(),
+            project_path: request.context.project_path.clone(),
+        };
+        let input = native_input(request, invocation, InputFormat::Plain);
+        log.append(&command_id, &input, Some(&json!({
+            "source": command.source, "format": command.format, "family": command.shell.family.as_str(),
+            "executable": command.shell.executable, "projectPath": context.project_path,
+            "executorId": context.executor_id,
+        })))?;
+        let mut output = CommandOutputTail::default();
+        let mut offsets = [0, 0];
+        let result = async {
+            *session_published = self.publish_session(invocation)?;
+            self.publish_started(invocation, request);
+            execute_shell(ShellProcessOptions {
+                family: command.shell.family,
+                executable: &command.shell.executable,
+                source: &command.source,
+                cwd: &context.project_path,
+                temporary_root: self.store.directory().await?,
+                signal: &invocation.cancellation,
+                environment: None,
+                output: &mut |channel, content| {
+                    let (index, format) = if channel == CommandOutputChannel::Stdout {
+                        (0, command.format)
+                    } else {
+                        (1, CommandOutputFormat::Plain)
+                    };
+                    let offset = offsets[index];
+                    offsets[index] += utf16::len(&content) as u64;
+                    output.append(CommandOutputMessage {
+                        timestamp: self.timestamp()?,
+                        command_id: command_id.clone(),
+                        channel,
+                        format,
+                        content,
+                        context: Some(context.clone()),
+                        offset,
+                    });
+                    Ok(())
+                },
+            })
+            .await
+        }
+        .await;
+        let snapshot = output.messages();
+        let publish_output = || {
+            for message in &snapshot {
+                let message = ChatMessage::CommandOutput(message.clone());
+                log.append(&command_id, &message, None)?;
+                self.publish_row(invocation, message);
+            }
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        let outcome = result.map(|result| {
+            let (cwd, invalid) = match result.cwd {
+                ShellWorkingDirectory::Invalid { reason } => {
+                    (CommandWorkingDirectory::Unavailable { reason }, true)
+                }
+                ShellWorkingDirectory::Outcome(cwd) => (cwd, false),
+            };
+            let outcome = if result.interrupted {
+                CommandOutcomeKind::Interrupted
+            } else if result.exit_code == Some(0) && result.complete && !invalid {
+                CommandOutcomeKind::Finished
+            } else {
+                CommandOutcomeKind::Failed
+            };
+            let capture = if !result.complete {
+                CommandCapture::Incomplete
+            } else if output.truncated {
+                CommandCapture::Truncated
+            } else {
+                CommandCapture::Complete
+            };
+            CommandOutcome {
+                outcome,
+                exit_code: result.exit_code,
+                signal: result.signal,
+                capture,
+                cwd,
+            }
+        });
+        let emit_result = |outcome| {
+            let message = CommandResultMessage::new(self.timestamp()?, command_id.clone(), outcome);
+            let content = message.content.clone();
+            let message = ChatMessage::CommandResult(message);
+            log.append(&command_id, &message, None)?;
+            self.publish_row(invocation, message);
+            Ok::<_, Box<dyn std::error::Error>>(content)
+        };
+        let combined = match outcome {
+            // If output persistence fails after the command ends, record an
+            // incomplete result without retrying any of the output rows.
+            Ok(outcome) => publish_output()
+                .and_then(|()| emit_result(outcome.clone()).map(|text| (outcome, text))),
+            Err(error) => {
+                publish_output()?;
+                Err(error)
+            }
+        };
+        let (outcome, result_text) = match combined {
+            Ok(result) => result,
+            Err(error) => {
+                let mut failure = failure_detail(error.as_ref());
+                let cancelled = invocation.cancellation.is_cancelled();
+                let partial = CommandOutcome {
+                    outcome: if cancelled {
+                        CommandOutcomeKind::Interrupted
+                    } else {
+                        CommandOutcomeKind::Failed
+                    },
+                    exit_code: None,
+                    signal: None,
+                    capture: CommandCapture::Incomplete,
+                    cwd: CommandWorkingDirectory::Unavailable {
+                        reason: utf16::truncate(&error.to_string(), 1024).to_owned(),
+                    },
+                };
+                match emit_result(partial) {
+                    Ok(text) => failure.message = Some(text),
+                    Err(error) => self.logger.error(
+                        "Shell native history is incomplete",
+                        Some(&reason(error.as_ref())),
+                    ),
+                }
+                return Ok(invocation_failure(invocation, request, failure));
+            }
+        };
+        let terminal = match outcome.outcome {
+            CommandOutcomeKind::Finished => {
+                let mut text = snapshot
+                    .into_iter()
+                    .find(|message| message.channel == CommandOutputChannel::Stdout)
+                    .map_or_else(String::new, |message| message.content);
+                if output.truncated {
+                    text.insert_str(
+                        0,
+                        "[Output truncated to the last 64 KiB across stdout and stderr]\n",
+                    );
+                }
+                AgentRunOutcome::Finished {
+                    final_response: Some(AgentFinalResponse::LiteralText { text }),
+                }
+            }
+            CommandOutcomeKind::Interrupted => AgentRunOutcome::Interrupted,
+            _ => AgentRunOutcome::Failed {
+                error: Some(AgentRunFailureDetail {
+                    code: "PROVIDER_FAILURE".to_owned(),
+                    message: Some(result_text),
+                }),
+            },
+        };
+        Ok(run_ended(request, terminal, Some(outcome.cwd)))
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentExecutionV5 for ShellExecution {
+    async fn start(
+        &self,
+        request: AgentStartRequestV5,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        let has_extra_input = !request.attachments.is_empty() || request.carried_context.is_some();
+        let prompt_had_unpaired_surrogate = prompt_had_unpaired_surrogate(Either::Left(&request));
+        self.launch(
+            Request {
+                context: request.context,
+                prompt: request.prompt,
+                prompt_had_unpaired_surrogate,
+                resume: false,
+            },
+            || Ok((self.0.new_id)()),
+            has_extra_input,
+            options,
+        )
+        .await
+    }
+
+    async fn resume(
+        &self,
+        request: AgentResumeRequestV5,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        let has_extra_input = !request.attachments.is_empty();
+        let prompt_had_unpaired_surrogate = prompt_had_unpaired_surrogate(Either::Right(&request));
+        self.launch(
+            Request {
+                context: request.context,
+                prompt: request.prompt,
+                prompt_had_unpaired_surrogate,
+                resume: true,
+            },
+            || {
+                self.0
+                    .store
+                    .session_id(
+                        request.native_session.as_ref(),
+                        Some(&request.agent_session_id),
+                    )
+                    .map(str::to_owned)
+                    .map_err(Into::into)
+            },
+            has_extra_input,
+            options,
+        )
+        .await
+    }
+
+    async fn abort(
+        &self,
+        handle: AgentExecutionHandle,
+        _options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<bool> {
+        let invocation = self.0.handles.get(&handle)?;
+        invocation.cancellation.cancel();
+        invocation.settled.cancelled().await;
+        Ok(true)
+    }
+
+    async fn running_sessions(
+        &self,
+        _options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Vec<AgentRunningSession>> {
+        Ok(self
+            .0
+            .active
+            .borrow()
+            .values()
+            .map(|invocation| AgentRunningSession {
+                agent_session_id: invocation.session_id.clone(),
+                status: Some("running".to_owned()),
+                started_at: Some(invocation.started_at.clone()),
+            })
+            .collect())
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentProducers for ShellExecution {
+    fn scope(&self) -> ExecutorResult<AgentResourceScope> {
+        Ok(self.0.scope.clone())
+    }
+
+    async fn bind(
+        &self,
+        request: AgentProducerBindRequest,
+        _options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        let AgentProducerBindRequest { binding, chat_id } = request;
+        self.0.bindings.bind(
+            &binding,
+            Rc::new(Binding {
+                reference: binding.clone(),
+                chat_id,
+                closed: Cell::default(),
+                detached: Cell::default(),
+            }),
+        )
+    }
+
+    async fn close(
+        &self,
+        reference: AgentProducerBinding,
+        _options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        let binding = self.0.bindings.get(&reference)?;
+        binding.closed.set(true);
+        self.0.bindings.delete(&reference)?;
+        if let Some(active) = self
+            .0
+            .active(&binding.chat_id)
+            .filter(|active| Rc::ptr_eq(&active.binding, &binding))
+        {
+            active.cancellation.cancel();
+            active.settled.cancelled().await;
+        }
+        Ok(())
+    }
+
+    fn detach(&self, reference: AgentProducerBinding) {
+        let Ok(binding) = self.0.bindings.get(&reference) else {
+            return;
+        };
+        binding.detached.set(true);
+        if !self
+            .0
+            .active(&binding.chat_id)
+            .is_some_and(|active| Rc::ptr_eq(&active.binding, &binding))
+        {
+            let _ = self.0.bindings.delete(&reference);
+        }
+    }
+
+    fn subscribe(&self, listener: Listener) -> Box<dyn Fn()> {
+        let id = self.0.next_listener.get();
+        self.0.next_listener.set(id + 1);
+        self.0.listeners.borrow_mut().insert(id, listener);
+        let state = Rc::downgrade(&self.0);
+        Box::new(move || {
+            if let Some(state) = state.upgrade() {
+                state.listeners.borrow_mut().shift_remove(&id);
+            }
+        })
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentPermissions for ShellExecution {
+    async fn respond(
+        &self,
+        _request: AgentPermissionRespondRequest,
+        _options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        Err(stale("Shell has no permission requests").into())
+    }
+}
+
+struct NativeReader {
+    state: Rc<State>,
+    chat_id: String,
+}
+
+impl Drop for NativeReader {
+    fn drop(&mut self) {
+        self.state.native_readers.borrow_mut().remove(&self.chat_id);
+    }
+}
+
+fn native_input(request: &Request, invocation: &Invocation, format: InputFormat) -> ChatMessage {
+    let submission = request.context.submission.as_ref();
+    let mut metadata = ChatMessageMetadata::default();
+    metadata.content_mode = Some(ChatContentMode::Literal);
+    metadata.content_format = Some(format);
+    metadata.client_message_id = submission
+        .and_then(|submission| submission.client_message_id.as_ref())
+        .filter(|id| !id.is_empty())
+        .cloned();
+    ChatMessage::User(UserMessage {
+        timestamp: submission
+            .map_or(&invocation.started_at, |submission| &submission.timestamp)
+            .clone(),
+        content: request.prompt.clone(),
+        images: None,
+        metadata: Some(metadata),
+        presentation: submission.and_then(|submission| submission.presentation.clone()),
+    })
+}
+
+fn provider(event: AgentProducerEvent) -> AgentProducerNotificationEvent {
+    AgentProducerNotificationEvent::Provider(event)
+}
+
+fn run_ended(
+    request: &Request,
+    outcome: AgentRunOutcome,
+    working_directory: Option<CommandWorkingDirectory>,
+) -> AgentProducerEvent {
+    AgentProducerEvent::RunEnded {
+        run_id: request.context.run_id.clone(),
+        outcome,
+        working_directory,
+    }
+}
+
+fn invocation_failure(
+    invocation: &Invocation,
+    request: &Request,
+    failure: AgentRunFailureDetail,
+) -> AgentProducerEvent {
+    let outcome = if invocation.cancellation.is_cancelled() {
+        AgentRunOutcome::Interrupted
+    } else {
+        AgentRunOutcome::Failed {
+            error: Some(failure),
+        }
+    };
+    run_ended(request, outcome, None)
+}
+
+fn reason(error: &dyn std::error::Error) -> IndexMap<String, garcon_js::json::Opaque> {
+    IndexMap::from_iter([("reason".to_owned(), json!(error.to_string()).into())])
+}
+
+fn check_caller(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
+    match signal {
+        Some(signal) => check_signal(signal),
+        None => Ok(()),
+    }
+}
+
+fn prompt_had_unpaired_surrogate(
+    _request: Either<&AgentStartRequestV5, &AgentResumeRequestV5>,
+) -> bool {
+    // Worker registration waits for the typed fact from raw JSON decoding.
+    false
+}
+
+fn busy() -> AgentIntegrationError {
+    AgentIntegrationError::new(
+        AgentIntegrationErrorCode::SESSION_BUSY,
+        "The previous shell invocation or native import has not settled.",
+        true,
+        None,
+    )
+}
+
+fn stale(message: &str) -> AgentCallError {
+    AgentCallError::with_code(
+        AgentDeliveryOutcome::Rejected,
+        message,
+        AgentIntegrationErrorCode::STALE_RESOURCE,
+    )
+}
