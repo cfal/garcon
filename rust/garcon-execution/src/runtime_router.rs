@@ -1,8 +1,11 @@
 //! Routes provider-facing reads, steering, and permission responses.
 //! Launch, producer binding, and settlement are not assembled here yet.
 
+mod launch;
 mod ledger;
+mod preparation;
 pub mod session_lifecycle;
+pub use launch::{LaunchContext, RegisteredTurnRunner, RegisteredTurnRunnerOptions};
 pub use ledger::RuntimeTranscriptLedger;
 
 use std::{
