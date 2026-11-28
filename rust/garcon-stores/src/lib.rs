@@ -8,6 +8,7 @@ pub mod auth;
 pub mod executors;
 pub mod preambles;
 pub mod private_sqlite;
+pub mod pull_request_reviews;
 pub mod scheduled_prompts;
 pub mod settings;
 pub mod shares;
