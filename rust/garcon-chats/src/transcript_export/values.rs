@@ -314,7 +314,7 @@ fn illegal(c: char) -> bool {
     matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')
 }
 
-pub(super) fn text_safe(text: &str) -> Cow<'_, str> {
+pub(crate) fn text_safe(text: &str) -> Cow<'_, str> {
     if !text.contains(illegal) {
         return Cow::Borrowed(text);
     }

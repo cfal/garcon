@@ -192,6 +192,7 @@ fn link_destination_end(value: &str, start: usize, max: usize) -> Option<usize> 
         match bytes[i] {
             b'\\' if i + 1 < max => {
                 if !angled && bytes[i + 1] == b' ' {
+                    i += 1;
                     break;
                 }
                 i += 2;

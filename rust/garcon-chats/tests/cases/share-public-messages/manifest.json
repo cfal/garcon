@@ -1,0 +1,13 @@
+{
+  "module": "server/controller/chats/shares/public-messages.ts",
+  "tests": [
+    "rust/garcon-chats/tests/oracles/share-leaves.cases.ts"
+  ],
+  "inputs": null,
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 63,
+  "sha256": "7d2d701c4d5c68ac7bce4394d332ab3bd3f3a28a905ab969d5dc04143cea74be"
+}

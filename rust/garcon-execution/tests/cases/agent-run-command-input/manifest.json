@@ -1,0 +1,13 @@
+{
+  "module": "rust/garcon-execution/tests/support/agent-run-command-input-oracle.ts",
+  "tests": [
+    "server/controller/commands/__tests__/chat-command-service.test.js"
+  ],
+  "inputs": "rust/garcon-execution/tests/inputs/agent-run-command-input.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 4,
+  "sha256": "1eb563e05e8ac13735322ceefdd46a36fb0b061e1f48b3552423cf6aba652a62"
+}

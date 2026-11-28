@@ -1,0 +1,29 @@
+{
+  "module": "server/controller/pull-request-reviews/selection.ts",
+  "tests": [
+    "server/controller/pull-request-reviews/__tests__/selection.test.ts",
+    "server/controller/pull-request-reviews/__tests__/queue-policy.test.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "decideAutoReview",
+      "argument": 0,
+      "guard": "rust/garcon-controller/tests/oracles/review-selection-guard.ts#accepts",
+      "dropped": 16,
+      "kept": 60
+    },
+    {
+      "fn": "decideQueuedAutoReview",
+      "argument": 0,
+      "guard": "rust/garcon-controller/tests/oracles/review-selection-guard.ts#accepts",
+      "dropped": 18,
+      "kept": 60
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 150,
+  "sha256": "400671c83f04aa72d05d7fec1431bcd49b51d251cb2efc1690116a36baada546"
+}

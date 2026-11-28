@@ -4,14 +4,19 @@ use garcon_base::keyed_lock::KeyedLock;
 use garcon_contract::cli_presentation::{
     CliBodyDisclosure, CliPresentation, CliRowFormat, is_cli_presentation,
 };
+use garcon_contract::{
+    chat_types::parse_chat_message, transcript_notice_details::TranscriptNoticeDetail,
+};
 use garcon_js::{clock::ManualClock, date_parse::date_parse};
 use garcon_ledger::{
     codec::StoredLedgerRow,
-    contracts::{TranscriptView, TranscriptViewId, transcript_view_id},
+    contracts::{
+        LedgerRowData, LedgerRowDraft, TranscriptView, TranscriptViewId, transcript_view_id,
+    },
     errors::LedgerError,
     service::{
         AppendChatRowInput, TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
-        TranscriptLedgerServiceOptions,
+        TranscriptLedgerServiceOptions, TranscriptNoticeInput,
     },
     store::{StageViewInput, TranscriptWatermark},
 };
@@ -22,7 +27,7 @@ use tokio::{
     task::LocalSet,
 };
 
-use super::bulk_views::{initialize, store};
+use super::bulk_views::{initialize, notice, store};
 
 const AT: &str = "2026-11-28T09:00:00.000Z";
 const ROW_VIEW: &str = "row-view";
@@ -234,6 +239,106 @@ async fn notifies_once_for_a_fresh_chat_row_and_not_for_its_exact_retry() {
     assert_eq!(native_fixture(native.path(), true).await, expected);
     assert_eq!(
         bun_fixture(native.path(), "read")["durable"],
+        expected["durable"]
+    );
+}
+
+async fn native_notices(root: &Path, write: bool) -> Value {
+    LocalSet::new().run_until(async {
+        let store = store(root);
+        let view = transcript_view_id("notice-view").unwrap();
+        let chat = "notices";
+        let events = Rc::new(RefCell::new(Vec::new()));
+        if write {
+            const FLOOR: &str = "2026-11-28T10:00:00.000Z";
+            let message = parse_chat_message(&json!({
+                "type": "assistant-message", "timestamp": FLOOR, "content": "Synthetic reply",
+            })).unwrap().unwrap();
+            let mut initial = vec![LedgerRowDraft {
+                at: FLOOR.into(), provider_meta: None, data: LedgerRowData::ProviderRow { message },
+            }];
+            initial.resize(68, notice("Unrelated"));
+            initialize(&store, chat, view.as_str(), &initial);
+            let service = TranscriptLedgerService::new(store.clone(), TranscriptLedgerServiceOptions {
+                clock: Some(Rc::new(ManualClock::new(date_parse(AT).unwrap()))),
+                ..Default::default()
+            });
+            let events_out = events.clone();
+            let _off = service.subscribe(Rc::new(move |event| {
+                let TranscriptCommitEvent::Rows {rows, ..} = event.as_ref() else { panic!("unexpected event") };
+                events_out.borrow_mut().extend(rows.iter().map(|row| row.ordinal));
+                TranscriptCommitWork::Complete(Ok(()))
+            }));
+            let disclosure = service.append_notice(chat, &view, TranscriptNoticeInput {
+                title: Some("  Fixture disclosure  "), content: "  Synthetic notice\n", at: Some(AT),
+                detail: Some(&TranscriptNoticeDetail::ChatIdDisclosure),
+            }).unwrap();
+            assert_eq!(disclosure.at, FLOOR);
+            let invalid = service.append_notice(chat, &view, TranscriptNoticeInput {
+                title: Some("two\nlines"), content: "", at: None, detail: None,
+            }).unwrap_err();
+            assert!(invalid.to_string().contains("single line"));
+            let stale = service.append_notice(chat, &transcript_view_id("stale").unwrap(), TranscriptNoticeInput {
+                title: None, content: "Not appended", at: None, detail: None,
+            }).unwrap_err();
+            assert!(matches!(stale.downcast_ref(), Some(LedgerError::StaleView { .. })));
+            let summary = || TranscriptNoticeInput {
+                title: Some("  Handoff summary  "), content: "Fixture summary", at: None,
+                detail: Some(&TranscriptNoticeDetail::HandoffSummary),
+            };
+            let first = service.append_carryover_notice(chat, &view, summary()).await.unwrap();
+            assert_eq!(first.at, AT);
+            let retry = service.append_carryover_notice(chat, &view, TranscriptNoticeInput {
+                title: Some("Handoff summary"), at: Some(FLOOR), ..summary()
+            }).await.unwrap();
+            assert_eq!(retry, first, "carryover retry must reuse the first notice");
+            let changed = service.append_carryover_notice(chat, &view, TranscriptNoticeInput {
+                content: "Changed summary", ..summary()
+            }).await.unwrap();
+            store.advance_content_start(chat, &view, changed.ordinal + 1).unwrap();
+            let next = service.append_carryover_notice(chat, &view, summary()).await.unwrap();
+            assert_eq!(next.ordinal, changed.ordinal + 1);
+            garcon_base::event_loop::yield_to_event_loop().await;
+            let expected = [disclosure.ordinal, first.ordinal, changed.ordinal, next.ordinal];
+            assert_eq!(events.borrow().as_slice(), expected);
+        }
+        let head = store.high_watermark(chat).unwrap();
+        let rows = store.with_stored_rows_through(chat, &head, |rows| ready(Ok(rows)), None).await.unwrap();
+        store.close().unwrap();
+        json!({ "durable": serde_json::to_string(&rows).unwrap(), "events": events.borrow().as_slice() })
+    }).await
+}
+
+fn bun_notices(root: &Path, mode: &str) -> Value {
+    let output = Command::new("bun")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/notice-service-oracle.ts"
+        ))
+        .arg(mode)
+        .arg(root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    garcon_js::json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn typed_notices_and_binding_scoped_idempotency_match_bun_in_both_writer_directions() {
+    let original = tempfile::tempdir().unwrap();
+    let expected = bun_notices(original.path(), "write");
+    assert_eq!(
+        native_notices(original.path(), false).await["durable"],
+        expected["durable"]
+    );
+    let native = tempfile::tempdir().unwrap();
+    assert_eq!(native_notices(native.path(), true).await, expected);
+    assert_eq!(
+        bun_notices(native.path(), "read")["durable"],
         expected["durable"]
     );
 }

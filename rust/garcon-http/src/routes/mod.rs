@@ -14,6 +14,7 @@ pub mod git;
 mod git_http_error;
 pub mod preambles;
 pub mod project_resolution;
+pub mod pull_request_reviews;
 pub mod runtime;
 pub mod snippets;
 pub mod r#static;

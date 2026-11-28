@@ -23,7 +23,6 @@ use garcon_chats::{
 };
 use garcon_contract::{agents::AgentExecutionPolicy, executors::effective_executor_id};
 use garcon_execution::{
-    accepted_input_transcript::AcceptedInputTranscriptPort,
     agent_registry::{AgentRegistry, AgentRegistryOptions, RegistryCarryOverRevision},
     attachment_admission::QueuedAttachmentAdmission,
     catalog_service::AgentCatalogService,
@@ -44,15 +43,21 @@ use garcon_execution::{
     project_admission::ProjectAdmission,
     queued_steer_delivery::QueuedSteerContent,
     reference_writes::RetainExecutorReferences,
+    registered_execution_commands::{append_control_receipt, chat_execution_policy},
+    registered_input::{InputPreambleSelection, RegisteredInputTranscript},
+    registered_working_directory::RegisteredWorkingDirectory,
     remote_client::RemoteExecutorClientFactory,
     runtime_router::{
-        AgentRuntimeRouterOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
+        AgentRuntimeRouterOptions, LaunchContext, RegisteredTurnRunner,
+        RegisteredTurnRunnerOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
     },
     session_types::{
         PersistedChatExecutionConfig, RunAgentTurnOptions, require_chat_execution_config,
     },
-    turn_terminal_settlement::WorkingDirectorySettlementPort,
-    types::{AgentTurnRunnerPort, ChatExecutionQueries, ExecutionOperationResult},
+    steer_file_context::{QueuedSteerContentResolver, SteerFileContext},
+    transcript_notice_writer::AppendTranscriptNotice,
+    types::{ChatExecutionQueries, ExecutionOperationResult},
+    working_directory_settlement::WorkingDirectorySettler,
 };
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_js::clock::{SystemClock, performance_now_ms};
@@ -60,7 +65,10 @@ use garcon_ledger::{
     adoption::TranscriptAdoptionService, service::TranscriptLedgerService,
     store::TranscriptLedgerStore,
 };
-use garcon_stores::executors::config_store::ExecutorConfigStore;
+use garcon_stores::{
+    api_providers::endpoint_resolver::ApiProviderEndpointResolver,
+    executors::config_store::ExecutorConfigStore,
+};
 
 pub struct ExecutionStartup {
     /// The shell opens this once for provider authority and the connection route.
@@ -90,21 +98,6 @@ impl ExecutionFoundation {
     }
 }
 
-/// Dispatch and command policy not owned by the coordinator or the stores.
-#[async_trait(?Send)]
-pub trait ExecutionCommandBindings {
-    fn execution_policy(&self, chat_id: &str) -> AgentExecutionPolicy;
-    fn append_control_receipt(
-        &self,
-        chat_id: &str,
-        entry: &StoredControlInputEntry,
-    ) -> ExecutionOperationResult<()>;
-    async fn resolve_steer_content(
-        &self,
-        input: QueuedSteerContent<'_>,
-    ) -> ExecutionOperationResult<String>;
-}
-
 pub type BindExecutionRuntime = dyn FnOnce(
     Rc<AgentRegistry>,
     Rc<CommandLedger>,
@@ -130,11 +123,11 @@ pub struct ExecutionReadBindings {
 }
 
 pub struct ExecutionRuntimeBindings {
-    pub turn_runner: Rc<dyn AgentTurnRunnerPort>,
-    pub input_transcript: Rc<dyn AcceptedInputTranscriptPort>,
-    pub commands: Rc<dyn ExecutionCommandBindings>,
-    pub catalog: Rc<AgentCatalogService>,
-    pub working_directory_settlement: Rc<dyn WorkingDirectorySettlementPort>,
+    pub preamble_selection: Rc<dyn InputPreambleSelection>,
+    pub endpoints: Rc<ApiProviderEndpointResolver>,
+    pub chat_mutation_lock: Rc<KeyedLock>,
+    pub launch_context: Rc<dyn LaunchContext>,
+    pub max_sessions: f64,
 }
 
 /// Startup's read phase. Neither a coordinator nor a command facet is
@@ -154,6 +147,7 @@ pub struct ExecutionReadHandles {
 struct PendingDispatch {
     startup: ChatExecutionStartup,
     chats: Rc<ChatRegistry>,
+    ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
     ledger_store: Rc<TranscriptLedgerStore>,
     selection_admission_lock: Rc<KeyedLock>,
@@ -165,6 +159,7 @@ pub struct ExecutionHandles {
     pub reads: ExecutionReadHandles,
     pub coordinator: Rc<ChatExecutionCoordinator>,
     pub command_ledger: Rc<CommandLedger>,
+    pub turn_runner: Rc<RegisteredTurnRunner>,
 }
 
 impl Deref for ExecutionHandles {
@@ -207,10 +202,36 @@ impl ExecutionReadHandles {
         };
         // INFALLIBLE: only this consuming method takes the startup state.
         let dispatch = self.dispatch.take().expect("unbound execution startup");
+        let turn_runner = Rc::new(RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
+            chats: dispatch.chats.clone(),
+            directory: self.directory.clone(),
+            registry: self.registry.clone(),
+            ledger: dispatch.ledger.clone(),
+            store: dispatch.ledger_store.clone(),
+            file_mentions: self.manager.clone(),
+            adoption: self.adoption.clone(),
+            endpoints: runtime.endpoints.clone(),
+            context: runtime.launch_context.clone(),
+            max_sessions: runtime.max_sessions,
+            logger: Rc::new(create_logger("agents:runtime-router")),
+            new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
+        }));
         let coordinator = dispatch.startup.bind(
             ChatExecutionDispatchDeps {
-                turn_runner: runtime.turn_runner,
-                input_transcript: runtime.input_transcript,
+                turn_runner: turn_runner.clone(),
+                input_transcript: Rc::new(RegisteredInputTranscript {
+                    chats: dispatch.chats.clone(),
+                    directory: self.directory.clone(),
+                    registry: self.registry.clone(),
+                    ownership_pending: Rc::new(move |chat_id| {
+                        dispatch.ownership.has_pending(chat_id)
+                    }),
+                    service: dispatch.ledger.clone(),
+                    store: dispatch.ledger_store.clone(),
+                    adoption: self.adoption.clone(),
+                    preambles: runtime.preamble_selection,
+                    selection_admission_lock: dispatch.selection_admission_lock.clone(),
+                }),
                 get_drain_options: Rc::new({
                     let chats = dispatch.chats.clone();
                     move |chat_id| queue_drain_options(&chats, chat_id)
@@ -223,16 +244,35 @@ impl ExecutionReadHandles {
                     attachment_admission: Rc::new(QueuedAttachmentAdmission::new(
                         dispatch.chats.clone(),
                         self.directory.clone(),
-                        runtime.catalog,
+                        Rc::new(AgentCatalogService::new(
+                            self.directory.clone(),
+                            runtime.endpoints,
+                        )),
                     )),
+                    working_directory_settlement: Some(Rc::new(WorkingDirectorySettler::new(
+                        Rc::new(RegisteredWorkingDirectory {
+                            chats: dispatch.chats.clone(),
+                            executors: self.manager.clone(),
+                            ledger: dispatch.ledger_store.clone(),
+                            notices: runtime.launch_context.clone(),
+                        }),
+                        runtime.chat_mutation_lock,
+                    ))),
                     host: Rc::new(CoordinatorHost {
+                        steer: QueuedSteerContentResolver {
+                            chats: dispatch.chats.clone(),
+                            context: SteerFileContext::new(
+                                self.manager.clone(),
+                                Rc::new(create_logger("commands:steer")),
+                            ),
+                        },
                         chats: dispatch.chats,
+                        directory: self.directory.clone(),
                         manager: self.manager.clone(),
                         ledger: dispatch.ledger_store,
                         command_ledger: self.command_ledger.clone(),
-                        commands: runtime.commands,
+                        notices: runtime.launch_context,
                     }),
-                    working_directory_settlement: Some(runtime.working_directory_settlement),
                     selection_admission_lock: dispatch.selection_admission_lock,
                     unhandled_rejections: dispatch.unhandled_rejections,
                 },
@@ -256,6 +296,7 @@ impl ExecutionReadHandles {
             command_ledger: self.command_ledger.clone(),
             reads: self,
             coordinator,
+            turn_runner,
         })
     }
 }
@@ -393,7 +434,7 @@ fn finish_reads(
         wire_executor_availability_observers(ExecutorAvailabilityObservers {
             executors: manager.clone(),
             sessions: registry.clone(),
-            ownership: bindings.ownership,
+            ownership: bindings.ownership.clone(),
             publish_processing: bindings.publish_executor_processing,
             on_ready: Rc::new({
                 let (queue, logger) = (queue.clone(), logger.clone());
@@ -419,6 +460,7 @@ fn finish_reads(
         dispatch: Some(PendingDispatch {
             startup,
             chats: bindings.chats,
+            ownership: bindings.ownership,
             ledger: bindings.ledger,
             ledger_store: bindings.ledger_store,
             selection_admission_lock: bindings.selection_admission_lock,
@@ -451,10 +493,12 @@ impl RuntimeRouterChats for RouterChats {
 
 struct CoordinatorHost {
     chats: Rc<ChatRegistry>,
+    directory: Rc<AgentDirectory>,
     manager: Rc<ExecutorManager>,
     ledger: Rc<TranscriptLedgerStore>,
     command_ledger: Rc<CommandLedger>,
-    commands: Rc<dyn ExecutionCommandBindings>,
+    notices: Rc<dyn AppendTranscriptNotice>,
+    steer: QueuedSteerContentResolver,
 }
 
 #[async_trait(?Send)]
@@ -482,8 +526,8 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
                 .is_some_and(|view| view.view_id.as_str() == view_id))
     }
 
-    fn execution_policy(&self, chat_id: &str) -> AgentExecutionPolicy {
-        self.commands.execution_policy(chat_id)
+    fn execution_policy(&self, chat_id: &str) -> ExecutionOperationResult<AgentExecutionPolicy> {
+        chat_execution_policy(&self.chats, &self.directory, chat_id)
     }
 
     fn unsettled_queue_receipt_keys(&self, chat_id: &str) -> HashSet<String> {
@@ -498,14 +542,14 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
         chat_id: &str,
         entry: &StoredControlInputEntry,
     ) -> ExecutionOperationResult<()> {
-        self.commands.append_control_receipt(chat_id, entry)
+        append_control_receipt(self.notices.as_ref(), chat_id, entry)
     }
 
     async fn resolve_steer_content(
         &self,
         input: QueuedSteerContent<'_>,
     ) -> ExecutionOperationResult<String> {
-        self.commands.resolve_steer_content(input).await
+        self.steer.resolve(input).await
     }
 }
 
