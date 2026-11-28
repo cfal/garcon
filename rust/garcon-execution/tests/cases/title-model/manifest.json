@@ -1,0 +1,16 @@
+{
+  "module": "rust/garcon-execution/tests/support/title-model-oracle.ts",
+  "tests": [],
+  "inputs": "rust/garcon-execution/tests/inputs/title-model.jsonl",
+  "guards": [],
+  "jsonArguments": [
+    {
+      "fn": "titleModelQueryTrace",
+      "argument": 0
+    }
+  ],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 6,
+  "sha256": "5cb040d3ea0e3bf4124f86d5f5c2da7c7bc522596a508af97cf23f9d3ec577e6"
+}
