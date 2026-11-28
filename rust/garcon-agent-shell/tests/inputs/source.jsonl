@@ -1,0 +1,20 @@
+{"fn":"parseSubmission","args":[" pwd "]}
+{"fn":"parseSubmission","args":["/markdown ls"]}
+{"fn":"parseSubmission","args":["/md\tprintf 'start'"]}
+{"fn":"parseSubmission","args":["/md  printf 'start'"]}
+{"fn":"parseSubmission","args":["/md\r\nprintf 'start'"]}
+{"fn":"parseSubmission","args":["/md\rprintf 'start'"]}
+{"fn":"parseSubmission","args":["/markdownx pwd"]}
+{"fn":"parseSubmission","args":["/md\u00a0pwd"]}
+{"fn":"parseSubmission","args":["/md\nprintf '\u212A\u0131\u4e2d\ud83d\ude00e\u0301'"]}
+{"fn":"parseSubmission","args":["/md"]}
+{"fn":"parseSubmission","args":["/markdown   "]}
+{"fn":"parseSubmission","args":["\u00a0"]}
+{"fn":"parseSubmission","args":["a\u0000b"]}
+{"fn":"parseSubmission","args":["echo \ud800"]}
+{"fn":"parseSubmission","args":["/md echo \udfff"]}
+{"fn":"parseSubmission","args":["echo \ufffd"]}
+{"fn":"shellInvocation","args":["sh","/tmp/src's","/workspace '\\ x","/tmp/out's"]}
+{"fn":"shellInvocation","args":["bash","/tmp/src's","/workspace '\\ x","/tmp/out's"]}
+{"fn":"shellInvocation","args":["zsh","/tmp/src's","/workspace '\\ x","/tmp/out's"]}
+{"fn":"shellInvocation","args":["fish","/tmp/src's","/workspace '\\ x","/tmp/out's"]}
