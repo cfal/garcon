@@ -1,0 +1,42 @@
+{
+  "module": "server/controller/chats/shares/page.ts",
+  "tests": [
+    "rust/garcon-chats/tests/oracles/share-leaves.cases.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "injectSharedChatContext",
+      "argument": 1,
+      "guard": "rust/garcon-chats/tests/oracles/share-leaves.guards.ts#isShareHeader",
+      "dropped": 2,
+      "kept": 42
+    },
+    {
+      "fn": "injectSharedChatContext",
+      "argument": 4,
+      "guard": "rust/garcon-chats/tests/oracles/share-leaves.guards.ts#isAppTitle",
+      "dropped": 1,
+      "kept": 7
+    },
+    {
+      "fn": "renderStandaloneSharedHtml",
+      "argument": 0,
+      "guard": "rust/garcon-chats/tests/oracles/share-leaves.guards.ts#isShareHeader",
+      "dropped": 2,
+      "kept": 43
+    },
+    {
+      "fn": "renderStandaloneSharedHtml",
+      "argument": 3,
+      "guard": "rust/garcon-chats/tests/oracles/share-leaves.guards.ts#isAppTitle",
+      "dropped": 1,
+      "kept": 7
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 124,
+  "sha256": "db7b0e9a01c192c49659a3ac38e1e5ad993b08a8d636430a91e85ab0ab2b2cd6"
+}

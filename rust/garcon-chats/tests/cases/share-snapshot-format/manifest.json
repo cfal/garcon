@@ -1,0 +1,21 @@
+{
+  "module": "server/controller/chats/shares/snapshot-format.ts",
+  "tests": [
+    "rust/garcon-chats/tests/oracles/share-leaves.cases.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "encodeShareSnapshot",
+      "argument": 0,
+      "guard": "rust/garcon-chats/tests/oracles/share-leaves.guards.ts#isShareHeader",
+      "dropped": 0,
+      "kept": 20
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 376,
+  "sha256": "89885dcbfe54fd4c96e537b38b83589074386970fdddd53db16f7773cc954878"
+}

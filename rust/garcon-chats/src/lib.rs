@@ -23,6 +23,7 @@ pub mod native_activity_page_reader;
 pub mod preambles;
 pub mod registry_contracts;
 pub mod registry_entry_codec;
+pub mod shares;
 pub mod store;
 pub mod task_worker;
 pub mod token_fitting;
