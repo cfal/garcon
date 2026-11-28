@@ -79,11 +79,17 @@ the user corrects how a port behaves, the correction is added under
   listed with the reason "unpaired surrogate in a result".
   Exception, before a durable write: where the original refuses an
   ill-formed string before it writes (creating the account, changing the
-  username), the route refuses too, by asking
-  `garcon_js::json::contains_unpaired_surrogate_escape` about the raw body
-  and checking the parsed field for U+FFFD. The validator itself is unchanged
-  and a genuine U+FFFD still passes. A new route of this kind goes to the
-  manager first.
+  username, a ticket mutation, a chat row, a stored path), the port refuses
+  too, and decides per field, never from the body as a whole: a surrogate in
+  another field, or in a duplicate key that a later one overwrites, must not
+  change the answer. `garcon_js::json::parse_with_unpaired_surrogate_fields`
+  reports it for named top-level strings, and
+  `parse_replacing_unpaired_surrogate_values` marks ill-formed string values
+  at any depth so the ordinary validation then rejects them as the original
+  does, in its order and with its message. The validator itself is unchanged
+  and a genuine U+FFFD still passes. A boundary replacement must never turn
+  an input the original refuses into a stored file. A new route of this kind
+  goes to the manager first.
 - Prototype lookups (standing decision, 2026-11-28, ADR-028). Where the
   original indexes a plain object with an untrusted key and so returns an
   inherited member (`table["__proto__"]`, `"constructor"`, `"toString"`),
@@ -296,6 +302,16 @@ the user corrects how a port behaves, the correction is added under
   naming each one. Plain `replay` fails on any wildcard, so a nondeterministic
   recording cannot pass unnoticed. Prefer removing the randomness from the
   input.
+- A provider integration is registered by its own session: the roster line
+  in `garcon-executor/src/default_agent_integrations.rs` in the original's
+  order and the dependency line, nothing else. The session then runs worker
+  parity itself: the SACS modules for its driver and its scripted-model
+  suites, with the Rust worker under the unmodified original controller in
+  both dial directions, and the same suites with the original worker on the
+  same machine as the baseline. The report gives Rust against original per
+  suite file and the cause of every differing case. The original
+  controller's Local lane starts no worker and is not counted. No
+  credential-backed live suite is run.
 - Only a test that a lane runs is named `*.test.ts` or `*.spec.ts`. A fixture
   suite, a recorder input, or an oracle script under `rust/` gets another
   suffix: `scripts/__tests__/test-inventory.test.js` fails the server lane
@@ -349,6 +365,20 @@ the user corrects how a port behaves, the correction is added under
   passed.
 - Before porting a module another lane owns, or asking for it, look for it in
   `origin/rust-server`; it may already be there.
+
+## Reports
+
+- A report to the manager is at most six short lines: the commit hash and
+  what it adds; "green", or numbers only for what is not; public paths only
+  if another session waits on them; known differences added, with the reason
+  text; one question with a recommendation if a decision is needed; anything
+  that would surprise. No command lines, no lists of passing checks, no
+  mutation narrative, no plans, no status messages without a commit or a
+  question. Detail goes in the commit message and the tests.
+- Worker parity: one line per suite file where Rust differs from the
+  original, with the cause; otherwise "equal on N files, both directions".
+- A review report lists findings only (file and line, what is wrong, the
+  fix), after one line naming the range and whether the replays passed.
 
 ## Corrections
 

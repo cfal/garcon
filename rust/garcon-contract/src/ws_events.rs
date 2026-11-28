@@ -39,10 +39,10 @@ use crate::ws_value_parsing::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReconnectControlResult {
+pub enum ReconnectControlResult<Control = ChatExecutionControlState> {
     Snapshot {
         chat_id: String,
-        control: Box<ChatExecutionControlState>,
+        control: Box<Control>,
     },
     NotFound {
         chat_id: String,
@@ -52,7 +52,7 @@ pub enum ReconnectControlResult {
     },
 }
 
-impl Serialize for ReconnectControlResult {
+impl<Control: Serialize> Serialize for ReconnectControlResult<Control> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (chat_id, outcome, control) = match self {
             Self::Snapshot { chat_id, control } => (chat_id, "snapshot", Some(control)),
@@ -81,9 +81,9 @@ pub enum ChatProcessingSnapshotResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ReconnectStateMessage {
+pub struct ReconnectStateMessage<Control = ChatExecutionControlState> {
     pub processing: ChatProcessingSnapshotResult,
-    pub control_results: Vec<ReconnectControlResult>,
+    pub control_results: Vec<ReconnectControlResult<Control>>,
     pub server_instance_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_request_id: Option<String>,
@@ -100,12 +100,28 @@ impl ReconnectStateMessage {
         server_instance_id: String,
         client_request_id: Option<String>,
     ) -> Self {
+        Self::with_control_results(
+            processing,
+            control_results,
+            server_instance_id,
+            client_request_id,
+        )
+    }
+}
+
+impl<Control> ReconnectStateMessage<Control> {
+    pub fn with_control_results(
+        processing: ChatProcessingSnapshotResult,
+        control_results: Vec<ReconnectControlResult<Control>>,
+        server_instance_id: String,
+        client_request_id: Option<String>,
+    ) -> Self {
         Self {
             processing,
             control_results,
             server_instance_id,
             client_request_id,
-            message_type: Self::TYPE,
+            message_type: ReconnectStateMessage::TYPE,
         }
     }
 }
@@ -326,13 +342,13 @@ pub enum ChatOperationalNoticeDetail {
 }
 
 macro_rules! chat_event_messages {
-    ($( $name:ident ($variant:ident, $wire:literal) $(
+    ($( $name:ident $(<$param:ident = $default:ty>)? ($variant:ident, $wire:literal) $(
             #[$ctor_attr:meta]
         )* { $($(#[$field_attr:meta])* $field:ident : $ty:ty,)* })*) => {
         $(
             #[derive(Debug, Clone, PartialEq, Serialize)]
             #[serde(rename_all = "camelCase")]
-            pub struct $name {
+            pub struct $name $(<$param = $default>)? {
                 $($(#[$field_attr])* pub $field: $ty,)*
                 #[serde(rename = "type")]
                 message_type: &'static str,
@@ -340,10 +356,12 @@ macro_rules! chat_event_messages {
 
             impl $name {
                 pub const TYPE: &'static str = $wire;
+            }
 
+            impl $(<$param>)? $name $(<$param>)? {
                 $(#[$ctor_attr])*
                 pub fn new($($field: $ty),*) -> Self {
-                    Self { $($field,)* message_type: Self::TYPE }
+                    Self { $($field,)* message_type: $wire }
                 }
             }
         )*
@@ -500,9 +518,9 @@ chat_event_messages! {
         chat_id: String,
         activity_status: Option<ChatActivityStatus>,
     }
-    ChatExecutionControlUpdatedMessage(ChatExecutionControlUpdated, "chat-execution-control-updated") {
+    ChatExecutionControlUpdatedMessage<Control = ChatExecutionControlState>(ChatExecutionControlUpdated, "chat-execution-control-updated") {
         chat_id: String,
-        control: Box<ChatExecutionControlState>,
+        control: Box<Control>,
     }
     ChatOperationalNoticeMessage(ChatOperationalNotice, "chat-operational-notice") {
         chat_id: String,

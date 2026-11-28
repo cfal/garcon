@@ -11,6 +11,7 @@ const write = (value: unknown) => process.stdout.write(JSON.stringify(value) + '
 let threadListAttempts = 0;
 let utilityRequestId: number | undefined;
 let utilityResponses = 0;
+let turnStarts = 0;
 
 for await (const line of input) {
   if (trace) appendFileSync(trace, line + '\n');
@@ -75,6 +76,89 @@ for await (const line of input) {
       write({ id: 'string-id', method: 'approve', params: { synthetic: true } });
       write({ id, result: {} });
       break;
+    case 'send-turn-events': {
+      const { threadId, turnId, start } = params;
+      const live = { type: 'agentMessage', id: `${turnId}-live`, text: 'Live', phase: 'commentary' };
+      const final = { type: 'agentMessage', id: `${turnId}-final`, text: 'Final\n', phase: 'final_answer' };
+      if (start) write({ method: 'turn/started', params: { threadId, turn: { id: turnId } } });
+      write({ method: 'item/completed', params: { threadId, turnId, item: live } });
+      write({ method: 'turn/completed', params: { threadId, turn: {
+        id: turnId, status: 'completed', items: [live, final],
+      } } });
+      write({ method: 'turn/completed', params: { threadId, turn: {
+        id: turnId, status: 'completed', items: [final],
+      } } });
+      write({ id, result: {} });
+      break;
+    }
+    case 'send-approval': {
+      const { requestId, threadId, turnId } = params;
+      write({ id: requestId, method: 'item/commandExecution/requestApproval', params: {
+        itemId: 'command', threadId, turnId, command: 'pwd',
+      } });
+      write({ id, result: {} });
+      break;
+    }
+    case 'resolve-approval':
+      write({ method: 'serverRequest/resolved', params });
+      write({ id, result: {} });
+      break;
+    case 'thread/start':
+      write({ id, result: { thread: { id: 'thread', path: nativePath }, model: params.model, serviceTier: null } });
+      break;
+    case 'thread/resume':
+      write({ id, result: { thread: { id: params.threadId, path: params.path ?? nativePath }, model: params.model, serviceTier: null } });
+      break;
+    case 'thread/fork':
+      if (mode === 'fork-unsettled') {
+        write({ id, error: { code: -32600, message: `lastTurnId '${params.lastTurnId}' identifies an in-progress turn` } });
+      } else {
+        write({ id, result: { thread: { id: 'forked-thread', path: nativePath }, model: params.model, serviceTier: null } });
+      }
+      break;
+    case 'thread/unsubscribe':
+    case 'thread/archive':
+      write({ id, result: {} });
+      break;
+    case 'thread/compact/start': {
+      const turnId = `turn-${++turnStarts}`;
+      write({ method: 'turn/started', params: { threadId: params.threadId, turn: { id: turnId } } });
+      write({ method: 'turn/completed', params: { threadId: params.threadId, turn: {
+        id: turnId, status: 'completed', items: [{ id: 'compaction', type: 'contextCompaction' }],
+      } } });
+      write({ id, result: {} });
+      break;
+    }
+    case 'turn/start':
+      if (mode === 'capacity-retry') {
+        const { threadId } = params;
+        const turnId = `turn-${++turnStarts}`;
+        write({ method: 'turn/started', params: { threadId, turn: { id: turnId } } });
+        if (turnStarts === 1) {
+          const error = { message: 'Selected model is at capacity', codexErrorInfo: 'serverOverloaded' };
+          write({ method: 'error', params: { threadId, turnId, error, willRetry: false } });
+          write({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error, items: [] } } });
+        } else {
+          write({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', items: [
+            { type: 'agentMessage', id: 'resolved', phase: 'final_answer', text: 'Recovered.' },
+          ] } } });
+        }
+        write({ id, result: { turn: { id: turnId, status: 'inProgress' } } });
+        break;
+      }
+      if (mode === 'managed-resume') {
+        const { threadId } = params;
+        const turnId = `turn-${++turnStarts}`;
+        write({ method: 'turn/started', params: { threadId, turn: { id: turnId } } });
+        write({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', items: [
+          { type: 'agentMessage', id: `answer-${turnId}`, phase: 'final_answer', text: 'Synthetic answer.' },
+        ] } } });
+        write({ id, result: { turn: { id: turnId, status: 'inProgress' } } });
+        break;
+      }
+      write({ id, result: { turn: { id: 'turn', status: 'inProgress' } } });
+      write({ method: 'turn/started', params: { threadId: params.threadId, turn: { id: 'turn' } } });
+      break;
     case 'bad':
       write({ id, error: { code: -32001, message: 'Synthetic RPC error', data: { reason: 'synthetic' } } });
       break;
@@ -112,6 +196,20 @@ for await (const line of input) {
       }
       break;
     case 'turn/steer':
+      if (mode === 'managed-steer-terminal') {
+        write({ method: 'turn/completed', params: { threadId: params.threadId, turn: {
+          id: params.expectedTurnId, status: 'completed',
+          items: [{ type: 'agentMessage', id: 'final', phase: 'final_answer', text: 'Final answer.' }],
+        } } });
+        const release = process.env.SYNTHETIC_CODEX_STEER_RELEASE!;
+        const timer = setInterval(() => {
+          if (!existsSync(release)) return;
+          clearInterval(timer);
+          write({ id, result: { turnId: params.expectedTurnId } });
+        }, 10);
+        timer.unref();
+        break;
+      }
       if (mode === 'exit') process.exit(7);
       if (mode === 'steer-mismatch') {
         write({ id, error: { code: -32602, message: 'expected active turn id `turn` but found `next`' } });

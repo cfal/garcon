@@ -161,7 +161,11 @@ impl DiagnosticError for ControlTransitionError {
 }
 
 pub fn execution_error_input<'a>(error: &'a (dyn Error + 'static)) -> ErrorInput<'a> {
-    if let Some(error) = error.downcast_ref::<ControlTransitionError>() {
+    if let Some(error) =
+        error.downcast_ref::<crate::command_validation_error::CommandValidationError>()
+    {
+        ErrorInput::Diagnostic(error)
+    } else if let Some(error) = error.downcast_ref::<ControlTransitionError>() {
         ErrorInput::Diagnostic(error)
     } else if let Some(error) = error.downcast_ref::<QueueEntryMutationError>() {
         ErrorInput::Diagnostic(error)
@@ -185,6 +189,10 @@ pub fn execution_error_input<'a>(error: &'a (dyn Error + 'static)) -> ErrorInput
         ErrorInput::Diagnostic(error)
     } else if let Some(error) =
         error.downcast_ref::<crate::chat_execution_coordinator::SharedCoordinatorError>()
+    {
+        ErrorInput::Diagnostic(error)
+    } else if let Some(error) =
+        error.downcast_ref::<garcon_stores::api_providers::endpoint_resolver::ModelSelectionError>()
     {
         ErrorInput::Diagnostic(error)
     } else {
