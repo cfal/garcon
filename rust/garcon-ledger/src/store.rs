@@ -51,6 +51,7 @@ use crate::{
 mod activity;
 mod anchors;
 mod bulk;
+mod carryover;
 mod cleanup;
 mod read_pages;
 pub use anchors::{TranscriptReadSignal, TranscriptWatermark};
