@@ -12,6 +12,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use bytes::Bytes;
+use garcon_base::domain_error::DomainError;
 use http::{HeaderMap, Response};
 use url::Url;
 
@@ -36,6 +37,39 @@ pub enum ServerPrincipal {
 pub struct HttpRouteContext {
     pub principal: Option<ServerPrincipal>,
     pub peer: SocketAddr,
+    assert_executor_authority: Option<Box<dyn Fn() -> Result<(), DomainError>>>,
+}
+
+impl HttpRouteContext {
+    pub fn new(principal: Option<ServerPrincipal>, peer: SocketAddr) -> Self {
+        Self {
+            principal,
+            peer,
+            assert_executor_authority: None,
+        }
+    }
+
+    pub fn delegated(
+        executor_id: String,
+        peer: SocketAddr,
+        assert_current: impl Fn() -> Result<(), DomainError> + 'static,
+    ) -> Self {
+        Self {
+            principal: Some(ServerPrincipal::Executor {
+                key: executor_id.clone(),
+                executor_id,
+            }),
+            peer,
+            assert_executor_authority: Some(Box::new(assert_current)),
+        }
+    }
+
+    /// Rechecks delegated authority at admission or publication. Direct HTTP has no link lease.
+    pub fn assert_current(&self) -> Result<(), DomainError> {
+        self.assert_executor_authority
+            .as_ref()
+            .map_or(Ok(()), |assert| assert())
+    }
 }
 
 pub type RouteResponse = Response<Option<Bytes>>;
@@ -82,4 +116,52 @@ pub trait AuthenticateHttpRequest {
         &'a self,
         request: &'a HttpRequest,
     ) -> RouteFuture<'a, Result<ServerPrincipal, Box<RouteResponse>>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use garcon_contract::error_codes::ErrorCode;
+
+    use super::*;
+
+    #[test]
+    fn rechecks_the_captured_executor_lease_without_reauthenticating_http() {
+        let peer = SocketAddr::from(([127, 0, 0, 1], 0));
+        let current = Rc::new(Cell::new(true));
+        let context = HttpRouteContext::delegated("executor-fixture".into(), peer, {
+            let current = current.clone();
+            move || {
+                if current.get() {
+                    Ok(())
+                } else {
+                    Err(DomainError::new(
+                        ErrorCode::CLI_ACCESS_DENIED,
+                        "revoked",
+                        403,
+                        false,
+                    ))
+                }
+            }
+        });
+        assert_eq!(
+            context.principal,
+            Some(ServerPrincipal::Executor {
+                key: "executor-fixture".into(),
+                executor_id: "executor-fixture".into(),
+            })
+        );
+        assert!(context.assert_current().is_ok());
+        current.set(false);
+        assert_eq!(
+            context.assert_current().unwrap_err().code,
+            ErrorCode::CLI_ACCESS_DENIED
+        );
+        assert!(
+            HttpRouteContext::new(Some(ServerPrincipal::Local), peer)
+                .assert_current()
+                .is_ok()
+        );
+    }
 }

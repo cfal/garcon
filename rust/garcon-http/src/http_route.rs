@@ -226,7 +226,7 @@ impl HttpRouter {
         let uri = request.uri().clone();
         let reply = match route {
             Route::Ported { handler, .. } => {
-                match handler(request, url, HttpRouteContext { principal, peer }).await {
+                match handler(request, url, HttpRouteContext::new(principal, peer)).await {
                     Ok(reply) => reply,
                     Err(error) if error.is::<MalformedJsonError>() => malformed_json_response(),
                     Err(error) if error.is::<UnportedRequest>() => {

@@ -620,7 +620,7 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
                 let url = request_url(&request).unwrap();
                 let route = routes[url.path()].iter().find(|(method, _)| *method == request.method()).unwrap().1;
                 let Route::Ported { handler, .. } = route else { panic!("fixture route not mounted"); };
-                let context = HttpRouteContext { principal: Some(ServerPrincipal::Local), peer };
+                let context = HttpRouteContext::new(Some(ServerPrincipal::Local), peer);
                 handler(request, url, context).await.unwrap().map(|body| body.unwrap_or_default().into())
             }
         }, shutdown.clone()));
