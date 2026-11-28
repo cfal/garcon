@@ -43,6 +43,7 @@ use garcon_execution::{
     project_admission::ProjectAdmission,
     queued_steer_delivery::QueuedSteerContent,
     reference_writes::RetainExecutorReferences,
+    registered_execution_commands::{append_control_receipt, chat_execution_policy},
     registered_input::{InputPreambleSelection, RegisteredInputTranscript},
     registered_working_directory::RegisteredWorkingDirectory,
     remote_client::RemoteExecutorClientFactory,
@@ -53,6 +54,8 @@ use garcon_execution::{
     session_types::{
         PersistedChatExecutionConfig, RunAgentTurnOptions, require_chat_execution_config,
     },
+    steer_file_context::{QueuedSteerContentResolver, SteerFileContext},
+    transcript_notice_writer::AppendTranscriptNotice,
     types::{ChatExecutionQueries, ExecutionOperationResult},
     working_directory_settlement::WorkingDirectorySettler,
 };
@@ -95,21 +98,6 @@ impl ExecutionFoundation {
     }
 }
 
-/// Dispatch and command policy not owned by the coordinator or the stores.
-#[async_trait(?Send)]
-pub trait ExecutionCommandBindings {
-    fn execution_policy(&self, chat_id: &str) -> AgentExecutionPolicy;
-    fn append_control_receipt(
-        &self,
-        chat_id: &str,
-        entry: &StoredControlInputEntry,
-    ) -> ExecutionOperationResult<()>;
-    async fn resolve_steer_content(
-        &self,
-        input: QueuedSteerContent<'_>,
-    ) -> ExecutionOperationResult<String>;
-}
-
 pub type BindExecutionRuntime = dyn FnOnce(
     Rc<AgentRegistry>,
     Rc<CommandLedger>,
@@ -136,7 +124,6 @@ pub struct ExecutionReadBindings {
 
 pub struct ExecutionRuntimeBindings {
     pub preamble_selection: Rc<dyn InputPreambleSelection>,
-    pub commands: Rc<dyn ExecutionCommandBindings>,
     pub endpoints: Rc<ApiProviderEndpointResolver>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub launch_context: Rc<dyn LaunchContext>,
@@ -267,16 +254,24 @@ impl ExecutionReadHandles {
                             chats: dispatch.chats.clone(),
                             executors: self.manager.clone(),
                             ledger: dispatch.ledger_store.clone(),
-                            notices: runtime.launch_context,
+                            notices: runtime.launch_context.clone(),
                         }),
                         runtime.chat_mutation_lock,
                     ))),
                     host: Rc::new(CoordinatorHost {
+                        steer: QueuedSteerContentResolver {
+                            chats: dispatch.chats.clone(),
+                            context: SteerFileContext::new(
+                                self.manager.clone(),
+                                Rc::new(create_logger("commands:steer")),
+                            ),
+                        },
                         chats: dispatch.chats,
+                        directory: self.directory.clone(),
                         manager: self.manager.clone(),
                         ledger: dispatch.ledger_store,
                         command_ledger: self.command_ledger.clone(),
-                        commands: runtime.commands,
+                        notices: runtime.launch_context,
                     }),
                     selection_admission_lock: dispatch.selection_admission_lock,
                     unhandled_rejections: dispatch.unhandled_rejections,
@@ -498,10 +493,12 @@ impl RuntimeRouterChats for RouterChats {
 
 struct CoordinatorHost {
     chats: Rc<ChatRegistry>,
+    directory: Rc<AgentDirectory>,
     manager: Rc<ExecutorManager>,
     ledger: Rc<TranscriptLedgerStore>,
     command_ledger: Rc<CommandLedger>,
-    commands: Rc<dyn ExecutionCommandBindings>,
+    notices: Rc<dyn AppendTranscriptNotice>,
+    steer: QueuedSteerContentResolver,
 }
 
 #[async_trait(?Send)]
@@ -529,8 +526,8 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
                 .is_some_and(|view| view.view_id.as_str() == view_id))
     }
 
-    fn execution_policy(&self, chat_id: &str) -> AgentExecutionPolicy {
-        self.commands.execution_policy(chat_id)
+    fn execution_policy(&self, chat_id: &str) -> ExecutionOperationResult<AgentExecutionPolicy> {
+        chat_execution_policy(&self.chats, &self.directory, chat_id)
     }
 
     fn unsettled_queue_receipt_keys(&self, chat_id: &str) -> HashSet<String> {
@@ -545,14 +542,14 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
         chat_id: &str,
         entry: &StoredControlInputEntry,
     ) -> ExecutionOperationResult<()> {
-        self.commands.append_control_receipt(chat_id, entry)
+        append_control_receipt(self.notices.as_ref(), chat_id, entry)
     }
 
     async fn resolve_steer_content(
         &self,
         input: QueuedSteerContent<'_>,
     ) -> ExecutionOperationResult<String> {
-        self.commands.resolve_steer_content(input).await
+        self.steer.resolve(input).await
     }
 }
 

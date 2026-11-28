@@ -18,15 +18,13 @@ use garcon_chats::{
     registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
     store::{ChatRegistry, ChatRegistryOptions},
 };
-use garcon_contract::{agents::AgentExecutionPolicy, chat_types::ChatMessage, preambles::Preamble};
+use garcon_contract::{chat_types::ChatMessage, preambles::Preamble};
 use garcon_controller::execution::{
-    ExecutionAdoption, ExecutionCommandBindings, ExecutionFoundation, ExecutionReadBindings,
-    ExecutionRuntimeBindings, ExecutionStartup, start_execution, start_execution_reads,
+    ExecutionAdoption, ExecutionFoundation, ExecutionReadBindings, ExecutionRuntimeBindings,
+    ExecutionStartup, start_execution, start_execution_reads,
 };
 use garcon_execution::{
     agent_registry::AdoptionChatRegistry,
-    control_state::StoredControlInputEntry,
-    queued_steer_delivery::QueuedSteerContent,
     registered_input::InputPreambleSelection,
     runtime_router::LaunchContext,
     transcript_notice_writer::{AppendTranscriptNotice, TranscriptNoticeInput},
@@ -102,26 +100,6 @@ impl InputPreambleSelection for Idle {
     }
 
     fn assert_composition(&self, _: &str, _: &[Preamble]) -> ExecutionOperationResult<()> {
-        unexpected()
-    }
-}
-
-#[async_trait(?Send)]
-impl ExecutionCommandBindings for Idle {
-    fn execution_policy(&self, _: &str) -> AgentExecutionPolicy {
-        AgentExecutionPolicy::Conversation
-    }
-    fn append_control_receipt(
-        &self,
-        _: &str,
-        _: &StoredControlInputEntry,
-    ) -> ExecutionOperationResult<()> {
-        unexpected()
-    }
-    async fn resolve_steer_content(
-        &self,
-        _: QueuedSteerContent<'_>,
-    ) -> ExecutionOperationResult<String> {
         unexpected()
     }
 }
@@ -307,7 +285,6 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                         let fixture = Rc::new(Idle);
                         Ok(ExecutionRuntimeBindings {
                             preamble_selection: fixture.clone(),
-                            commands: fixture.clone(),
                             endpoints,
                             chat_mutation_lock: Rc::default(),
                             launch_context: fixture,

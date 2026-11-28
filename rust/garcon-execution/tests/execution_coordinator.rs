@@ -13,6 +13,7 @@ use garcon_base::{
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
+    agents::AgentExecutionPolicy,
     chat_types::UserMessage,
     error_codes::ErrorCode,
     queue_state::{QueuePause, QueuePauseKind},
@@ -168,6 +169,12 @@ impl ChatExecutionCoordinatorHost for Ports {
     }
     fn is_control_input_view_current(&self, _: &str, _: &str) -> ExecutionOperationResult<bool> {
         Ok(self.scenario != "stale")
+    }
+    fn execution_policy(&self, _: &str) -> ExecutionOperationResult<AgentExecutionPolicy> {
+        if self.scenario == "policy-failure" {
+            return Err("executor disappeared during policy lookup".into());
+        }
+        Ok(AgentExecutionPolicy::Conversation)
     }
     fn append_control_receipt(
         &self,
@@ -368,6 +375,30 @@ async fn run(
             },
         )
         .await
+}
+
+#[tokio::test]
+async fn a_failed_policy_lookup_does_not_hold_a_direct_reservation() {
+    LocalSet::new()
+        .run_until(async {
+            let (coordinator, _) = fixture("policy-failure");
+            let reservation = coordinator
+                .reserve_direct_turn(CHAT, &identity("initial"))
+                .unwrap();
+            let error = coordinator
+                .fail_direct_turn(&reservation)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "executor disappeared during policy lookup"
+            );
+            let next = coordinator
+                .reserve_direct_turn(CHAT, &identity("replacement"))
+                .unwrap();
+            coordinator.complete_direct_turn(&next).await.unwrap();
+        })
+        .await;
 }
 
 async fn settle_launched(
