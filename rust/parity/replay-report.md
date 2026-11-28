@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12420/12420 cases
-Matched natively: 122/12420 cases
-Matched via fallback: 12298/12420 cases
-Unported: 0/12420 cases
-Blocked by an unported step: 0/12420 cases
-After an unported write: 0/12420 cases
-Mismatching: 0/12420 cases
+Passed: 12464/12464 cases
+Matched natively: 122/12464 cases
+Matched via fallback: 12342/12464 cases
+Unported: 0/12464 cases
+Blocked by an unported step: 0/12464 cases
+After an unported write: 0/12464 cases
+Mismatching: 0/12464 cases
 
 ## Scenarios
 
@@ -44,6 +44,7 @@ Mismatching: 0/12420 cases
 | chat-transcript-seeded | 31/31 | 0/31 | 0 | 0 | 0 | 0 |
 | duplicate-http-headers | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
 | executor-files | 36/36 | 0/36 | 0 | 0 | 0 | 0 |
+| executor-terminals | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
 | executors-connection | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
 | executors-seeded | 271/271 | 0/271 | 0 | 0 | 0 | 0 |
 | executors | 600/600 | 0/600 | 0 | 0 | 0 | 0 |
@@ -68,6 +69,7 @@ Mismatching: 0/12420 cases
 | scheduled-prompts-size-limits | 59/59 | 0/59 | 0 | 0 | 0 | 0 |
 | scheduled-prompts | 776/776 | 0/776 | 0 | 0 | 0 | 0 |
 | settings-shell | 7/7 | 0/7 | 0 | 0 | 0 | 0 |
+| shares-export | 32/32 | 0/32 | 0 | 0 | 0 | 0 |
 | snippets-count-limit | 49/49 | 0/49 | 0 | 0 | 0 | 0 |
 | snippets-seeded | 215/215 | 0/215 | 0 | 0 | 0 | 0 |
 | snippets-size-limits | 30/30 | 0/30 | 0 | 0 | 0 | 0 |

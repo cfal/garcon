@@ -1,0 +1,350 @@
+{
+  "scenario": "executor-terminals",
+  "cases": [
+    {
+      "name": "inventory",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "attachmentEpoch": "{{uuid}}",
+            "success": true,
+            "terminalRuntimeId": "{{uuid}}",
+            "terminals": []
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/terminals"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "remote-unavailable",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Terminal executor is unavailable.",
+            "errorCode": "terminal-unavailable",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/terminals?executorId={{uuid}}"
+        },
+        "status": 503
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-executor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid terminal executor.",
+            "errorCode": "terminal-validation",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/terminals?executorId=remote"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-runtime",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "List terminals before creating a shell.",
+            "errorCode": "terminal-validation",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/terminals"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "create",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "success": true,
+            "terminal": {
+              "attachmentStatus": "detached",
+              "createdAt": "{{timestamp}}",
+              "displaySequence": 1,
+              "exitCode": null,
+              "initialWorkingDirectory": "{{projectDir}}",
+              "latestOutputSequence": 0,
+              "processStatus": "running",
+              "terminalId": "local/{{inventory.body.terminalRuntimeId}}/{{uuid}}",
+              "title": null
+            }
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/terminals"
+        },
+        "status": 201
+      },
+      "noise": []
+    },
+    {
+      "name": "rename",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "success": true,
+            "terminalId": "{{create.body.terminal.terminalId}}",
+            "title": "Synthetic terminal"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PATCH",
+          "path": "/api/v1/terminals"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "attach-with-old-epoch",
+      "expected": {
+        "close": null,
+        "frames": [
+          {
+            "attachmentId": "stale-browser-attachment",
+            "code": "terminal-not-attached",
+            "message": "Refresh terminal attachments after reconnecting.",
+            "terminalId": "{{create.body.terminal.terminalId}}",
+            "type": "terminal-error"
+          }
+        ],
+        "opened": true,
+        "protocol": "garcon-v1",
+        "refusal": null,
+        "request": {
+          "auth": "token",
+          "path": "/ws",
+          "protocols": [
+            "(default)"
+          ]
+        }
+      },
+      "noise": []
+    },
+    {
+      "name": "input-without-attachment",
+      "expected": {
+        "close": null,
+        "frames": [
+          {
+            "attachmentId": "unowned-attachment",
+            "code": "terminal-not-attached",
+            "message": "Terminal attachment is unavailable.",
+            "terminalId": "{{create.body.terminal.terminalId}}",
+            "type": "terminal-error"
+          }
+        ],
+        "opened": true,
+        "protocol": "garcon-v1",
+        "refusal": null,
+        "request": {
+          "auth": "token",
+          "path": "/ws",
+          "protocols": [
+            "(default)"
+          ]
+        }
+      },
+      "noise": []
+    },
+    {
+      "name": "terminate",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "success": true,
+            "terminal": {
+              "attachmentStatus": "detached",
+              "createdAt": "{{timestamp}}",
+              "displaySequence": 1,
+              "exitCode": null,
+              "initialWorkingDirectory": "{{projectDir}}",
+              "latestOutputSequence": 0,
+              "processStatus": "running",
+              "terminalId": "{{create.body.terminal.terminalId}}",
+              "title": "Synthetic terminal"
+            },
+            "terminalId": "{{create.body.terminal.terminalId}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "DELETE",
+          "path": "/api/v1/terminals"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "inventory-after-terminate",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "attachmentEpoch": "{{uuid}}",
+            "success": true,
+            "terminalRuntimeId": "{{inventory.body.terminalRuntimeId}}",
+            "terminals": []
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/terminals"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "create-for-attach",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "success": true,
+            "terminal": {
+              "attachmentStatus": "detached",
+              "createdAt": "{{timestamp}}",
+              "displaySequence": 2,
+              "exitCode": null,
+              "initialWorkingDirectory": "{{projectDir}}",
+              "latestOutputSequence": 0,
+              "processStatus": "running",
+              "terminalId": "local/{{inventory.body.terminalRuntimeId}}/{{uuid}}",
+              "title": null
+            }
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/terminals"
+        },
+        "status": 201
+      },
+      "noise": []
+    },
+    {
+      "name": "attach-to-running-terminal",
+      "expected": {
+        "close": null,
+        "frames": [
+          {
+            "attachmentId": "live-browser-attachment",
+            "replay": [],
+            "terminal": {
+              "attachmentStatus": "attached",
+              "createdAt": "{{timestamp}}",
+              "displaySequence": 2,
+              "exitCode": null,
+              "initialWorkingDirectory": "{{projectDir}}",
+              "latestOutputSequence": 0,
+              "processStatus": "running",
+              "terminalId": "{{create-for-attach.body.terminal.terminalId}}",
+              "title": null
+            },
+            "type": "terminal-attached"
+          }
+        ],
+        "opened": true,
+        "protocol": "garcon-v1",
+        "refusal": null,
+        "request": {
+          "auth": "token",
+          "path": "/ws",
+          "protocols": [
+            "(default)"
+          ]
+        }
+      },
+      "noise": []
+    }
+  ]
+}
