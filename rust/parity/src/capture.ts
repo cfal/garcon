@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { request as httpRequest, validateHeaderName, validateHeaderValue, type IncomingMessage } from 'node:http';
 import { gunzipSync, inflateSync, zstdDecompressSync } from 'node:zlib';
+import { parseTerminalStreamClientMessage, parseTerminalStreamServerMessage } from '../../../common/terminal.js';
 import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
 import type { StartedServer } from './environment.js';
 import { expandJson, expandPlaceholders, type Placeholders } from './placeholders.js';
@@ -290,8 +291,13 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
   const url = requestUrl(server, step, placeholders).replace(/^http/, 'ws');
   const socket = new WebSocket(url, protocols);
   const frames: Json[] = [];
+  const messages = (step.send ?? []).map((message) => expandJson(message, placeholders));
   const requestIds = new Set((step.send ?? []).flatMap((message) =>
     isObject(message) && typeof message.clientRequestId === 'string' ? [message.clientRequestId] : []));
+  const attachmentIds = new Set(messages.flatMap((message) => {
+    const terminal = parseTerminalStreamClientMessage(message);
+    return terminal?.attachmentId ? [terminal.attachmentId] : [];
+  }));
   let opened = false;
   let close: CapturedSocket['close'] = null;
   const quietMs = step.quietMs ?? DEFAULT_QUIET_MS;
@@ -310,8 +316,8 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
     const deadline = setTimeout(finish, 15_000);
     socket.onopen = () => {
       opened = true;
-      for (const message of step.send ?? []) {
-        socket.send(expandPlaceholders(JSON.stringify(expandJson(message, placeholders)), placeholders.values));
+      for (const message of messages) {
+        socket.send(expandPlaceholders(JSON.stringify(message), placeholders.values));
       }
       armQuietTimer();
     };
@@ -319,9 +325,11 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
       const frame = parseFrame(event.data);
       const requestId = isObject(frame) ? frame.clientRequestId : undefined;
       const matched = typeof requestId === 'string' && requestIds.has(requestId);
+      const terminal = attachmentIds.size > 0 ? parseTerminalStreamServerMessage(frame) : null;
+      const matchedTerminal = terminal?.attachmentId !== undefined && attachmentIds.has(terminal.attachmentId);
       const uncorrelatedUnportedFault = requestId === undefined && isObject(frame)
         && frame.type === 'ws-fault' && isUnportedFrame(frame);
-      if (!matched && !uncorrelatedUnportedFault) return;
+      if (!matched && !matchedTerminal && !uncorrelatedUnportedFault) return;
       frames.push(frame);
       if (step.frames !== undefined && frames.length >= step.frames) {
         finish();

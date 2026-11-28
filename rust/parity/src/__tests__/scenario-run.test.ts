@@ -38,6 +38,21 @@ function recorded(golden: Golden, name: string): { status: number; request: { pa
 }
 
 describe('a scenario run against the stand-in controller', () => {
+  test('captures only typed terminal messages for attachments named in the step', async () => {
+    const replay: Scenario = {
+      name: 'terminal-attachment',
+      description: 'Only the matching attachment generation belongs to the step.',
+      steps: [{ name: 'attach', ws: {
+        path: '/probe-ws', frames: 1,
+        send: [{ type: 'terminal-detach', terminalId: 'probe', attachmentId: 'wanted' }],
+      } }],
+    };
+    const [run] = await runScenario(repoRoot, probe, replay);
+    expect(run?.capture).toMatchObject({ frames: [
+      { type: 'terminal-terminated', terminalId: 'probe', attachmentId: 'wanted' },
+    ] });
+  });
+
   test('a later step names a value of an earlier response, and later responses repeat it', async () => {
     const golden = await recording();
     const create = golden.cases.find((entry) => entry.name === 'create')!;
