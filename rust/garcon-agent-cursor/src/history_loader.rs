@@ -37,6 +37,9 @@ const BLOB_PAGE_ROWS: i64 = 500;
 const USER_QUERY_OPEN_TAG: &str = "<user_query>";
 const USER_QUERY_CLOSE_TAG: &str = "</user_query>";
 
+type HistoryError = Box<dyn Error + Send + Sync>;
+type HistoryResult<T> = Result<T, HistoryError>;
+
 struct CursorDbBlob {
     rowid: i64,
     id: String,
@@ -81,12 +84,12 @@ pub(crate) fn is_cursor_transcript_not_found(error: &(dyn Error + 'static)) -> b
             .is_some_and(|source| source.is::<CursorTranscriptNotFoundError>())
 }
 
-fn cursor_home() -> ExecutorResult<String> {
+fn cursor_home() -> HistoryResult<String> {
     let home = std::env::home_dir().ok_or("Could not resolve the executor's home directory")?;
     Ok(native::join(&[&home.to_string_lossy(), ".cursor"]))
 }
 
-fn sanitize_session_id(id: &str) -> ExecutorResult<&str> {
+fn sanitize_session_id(id: &str) -> HistoryResult<&str> {
     let normalized = trim(id);
     if normalized.is_empty() {
         return Err("Cursor session id is required.".into());
@@ -100,11 +103,11 @@ fn sanitize_session_id(id: &str) -> ExecutorResult<&str> {
     Ok(normalized)
 }
 
-fn current_directory() -> ExecutorResult<String> {
+fn current_directory() -> HistoryResult<String> {
     Ok(std::env::current_dir()?.to_string_lossy().into_owned())
 }
 
-fn session_directory(base: &str, id: &str, safe_id: &str, cwd: &str) -> ExecutorResult<String> {
+fn session_directory(base: &str, id: &str, safe_id: &str, cwd: &str) -> HistoryResult<String> {
     let base = native::resolve(cwd, &[base]);
     let target = native::resolve(cwd, &[&native::join(&[&base, safe_id])]);
     let relative = native::relative(cwd, &base, &target);
@@ -116,15 +119,15 @@ fn session_directory(base: &str, id: &str, safe_id: &str, cwd: &str) -> Executor
 
 fn with_home<T>(
     cursor_home: Option<&str>,
-    body: impl FnOnce(&str) -> ExecutorResult<T>,
-) -> ExecutorResult<T> {
+    body: impl FnOnce(&str) -> HistoryResult<T>,
+) -> HistoryResult<T> {
     match cursor_home {
         Some(home) => body(home),
         None => body(&self::cursor_home()?),
     }
 }
 
-pub fn cursor_acp_session_dir_path(id: &str, cursor_home: Option<&str>) -> ExecutorResult<String> {
+pub fn cursor_acp_session_dir_path(id: &str, cursor_home: Option<&str>) -> HistoryResult<String> {
     let safe_id = sanitize_session_id(id)?;
     with_home(cursor_home, |home| {
         session_directory(
@@ -140,7 +143,7 @@ pub fn cursor_stream_json_session_dir_path(
     id: &str,
     project_path: &str,
     cursor_home: Option<&str>,
-) -> ExecutorResult<String> {
+) -> HistoryResult<String> {
     let safe_id = sanitize_session_id(id)?;
     let cwd = current_directory()?;
     let project = native::resolve(&cwd, &[project_path]);
@@ -150,7 +153,7 @@ pub fn cursor_stream_json_session_dir_path(
     })
 }
 
-pub fn cursor_acp_store_db_path(id: &str, cursor_home: Option<&str>) -> ExecutorResult<String> {
+pub fn cursor_acp_store_db_path(id: &str, cursor_home: Option<&str>) -> HistoryResult<String> {
     Ok(native::join(&[
         &cursor_acp_session_dir_path(id, cursor_home)?,
         "store.db",
@@ -161,7 +164,7 @@ pub fn cursor_stream_json_store_db_path(
     id: &str,
     project_path: &str,
     cursor_home: Option<&str>,
-) -> ExecutorResult<String> {
+) -> HistoryResult<String> {
     Ok(native::join(&[
         &cursor_stream_json_session_dir_path(id, project_path, cursor_home)?,
         "store.db",
@@ -173,6 +176,15 @@ pub fn cursor_store_db_path(
     project_path: &str,
     cursor_home: Option<&str>,
 ) -> ExecutorResult<String> {
+    resolve_cursor_store_db_path(id, project_path, cursor_home)
+        .map_err(|error| error as Box<dyn Error>)
+}
+
+fn resolve_cursor_store_db_path(
+    id: &str,
+    project_path: &str,
+    cursor_home: Option<&str>,
+) -> HistoryResult<String> {
     let acp = cursor_acp_store_db_path(id, cursor_home)?;
     if source_exists(&acp)? {
         return Ok(acp);
@@ -192,7 +204,7 @@ fn source_exists(path: &str) -> std::io::Result<bool> {
     }
 }
 
-fn check_cancelled(signal: &CancellationToken) -> ExecutorResult<()> {
+fn check_cancelled(signal: &CancellationToken) -> HistoryResult<()> {
     if signal.is_cancelled() {
         return Err(garcon_base::errors::NamedError {
             name: "AbortError".into(),
@@ -204,7 +216,7 @@ fn check_cancelled(signal: &CancellationToken) -> ExecutorResult<()> {
     Ok(())
 }
 
-fn format_sqlite_error(error: rusqlite::Error) -> Box<dyn std::error::Error> {
+fn format_sqlite_error(error: rusqlite::Error) -> HistoryError {
     match error {
         rusqlite::Error::SqlInputError { msg, .. } => msg.into(),
         error => error.into(),
@@ -215,7 +227,7 @@ fn read_sqlite_blobs(
     path: &Path,
     max_blob_bytes: Option<i64>,
     signal: &CancellationToken,
-) -> ExecutorResult<Vec<CursorDbBlob>> {
+) -> HistoryResult<Vec<CursorDbBlob>> {
     let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(format_sqlite_error)?;
     if let Some(maximum) = max_blob_bytes {
@@ -281,7 +293,7 @@ fn buffer_from_hex(value: &str) -> Vec<u8> {
 fn order_blobs(
     blobs: &[CursorDbBlob],
     signal: &CancellationToken,
-) -> ExecutorResult<Vec<CursorMessageBlob>> {
+) -> HistoryResult<Vec<CursorMessageBlob>> {
     let by_id: HashMap<_, _> = blobs.iter().map(|blob| (blob.id.as_str(), blob)).collect();
     let mut parents = HashMap::new();
     let mut messages = Vec::new();
@@ -455,7 +467,7 @@ fn request_id<'a>(raw: &'a Map<String, Value>, nested: &'a Map<String, Value>) -
         .filter(|value| !value.is_empty())
 }
 
-fn timestamp(message: &Value, sequence: u64) -> ExecutorResult<String> {
+fn timestamp(message: &Value, sequence: u64) -> HistoryResult<String> {
     let nested = as_object(message.get("message").unwrap_or(&Value::Null));
     let value = first_value(
         as_object(message),
@@ -728,7 +740,7 @@ fn normalize_content(blob: &CursorMessageBlob, timestamp: &str) -> Vec<ChatMessa
 pub fn normalize_cursor_blobs(
     blobs: &[CursorMessageBlob],
     signal: &CancellationToken,
-) -> ExecutorResult<Vec<ChatMessage>> {
+) -> HistoryResult<Vec<ChatMessage>> {
     let mut messages = Vec::new();
     for (index, blob) in blobs.iter().enumerate() {
         check_cancelled(signal)?;
@@ -738,7 +750,7 @@ pub fn normalize_cursor_blobs(
     Ok(messages)
 }
 
-fn assert_importable(blob: &CursorMessageBlob) -> ExecutorResult<()> {
+fn assert_importable(blob: &CursorMessageBlob) -> HistoryResult<()> {
     let Some(role) = role(&blob.content) else {
         return Ok(());
     };
@@ -775,11 +787,11 @@ fn read_session(
     project: &str,
     home: Option<&str>,
     signal: &CancellationToken,
-) -> ExecutorResult<Vec<ChatMessage>> {
+) -> HistoryResult<Vec<ChatMessage>> {
     if id.is_empty() {
         return Ok(vec![]);
     }
-    let path = cursor_store_db_path(id, project, home)?;
+    let path = resolve_cursor_store_db_path(id, project, home)?;
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -805,36 +817,20 @@ pub async fn load_importable_cursor_chat_messages_by_session_id(
     home: Option<String>,
     signal: CancellationToken,
 ) -> ExecutorResult<Vec<ChatMessage>> {
-    enum HistoryFailure {
-        Missing(String),
-        Cancelled,
-        Invalid(String),
-    }
-
     // SQLite and every graph pass stay off the runtime's local event loop.
-    tokio::task::spawn_blocking(move || {
-        read_session(&id, &project, home.as_deref(), &signal).map_err(|error| {
-            if let Some(missing) = error.downcast_ref::<CursorTranscriptNotFoundError>() {
-                HistoryFailure::Missing(missing.source_path.clone())
-            } else if signal.is_cancelled() {
-                HistoryFailure::Cancelled
-            } else {
-                HistoryFailure::Invalid(error.to_string())
-            }
-        })
-    })
-    .await?
-    .map_err(|error| match error {
-        HistoryFailure::Missing(source_path) => {
-            let missing = Rc::new(CursorTranscriptNotFoundError { source_path });
-            SharedDiagnosticError::new(missing.clone(), missing.diagnostic_metadata()).into()
-        }
-        HistoryFailure::Cancelled => garcon_base::errors::NamedError {
-            name: "AbortError".into(),
-            message: "Transcript search load cancelled".into(),
-            code: None,
-        }
-        .into(),
-        HistoryFailure::Invalid(message) => message.into(),
-    })
+    tokio::task::spawn_blocking(move || read_session(&id, &project, home.as_deref(), &signal))
+        .await?
+        .map_err(
+            |error| match error.downcast::<CursorTranscriptNotFoundError>() {
+                Ok(missing) => {
+                    let missing: Rc<CursorTranscriptNotFoundError> = Rc::from(missing);
+                    SharedDiagnosticError::new(
+                        Rc::clone(&missing) as Rc<dyn Error>,
+                        missing.diagnostic_metadata(),
+                    )
+                    .into()
+                }
+                Err(error) => error as Box<dyn Error>,
+            },
+        )
 }
