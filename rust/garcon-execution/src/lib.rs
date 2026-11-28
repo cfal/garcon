@@ -34,6 +34,7 @@ pub mod file_mentions_port;
 pub mod generation_config_source;
 pub mod generation_effective;
 pub mod generation_limits;
+pub mod generation_selection;
 pub mod integration_chat_reference;
 pub mod listener_dispatch;
 pub mod model_catalog_cache;
