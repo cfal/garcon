@@ -31,6 +31,7 @@ pub mod executor_config_guards;
 pub mod executor_manager;
 pub mod executor_manager_ports;
 pub mod file_mentions_port;
+pub mod generation_selection;
 pub mod integration_chat_reference;
 pub mod listener_dispatch;
 pub mod model_catalog_cache;
