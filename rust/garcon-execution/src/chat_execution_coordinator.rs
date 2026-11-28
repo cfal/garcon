@@ -88,8 +88,8 @@ pub trait ChatExecutionCoordinatorHost {
         chat_id: &str,
         view_id: &str,
     ) -> ExecutionOperationResult<bool>;
-    fn execution_policy(&self, _chat_id: &str) -> AgentExecutionPolicy {
-        AgentExecutionPolicy::Conversation
+    fn execution_policy(&self, _chat_id: &str) -> ExecutionOperationResult<AgentExecutionPolicy> {
+        Ok(AgentExecutionPolicy::Conversation)
     }
     fn unsettled_queue_receipt_keys(&self, _chat_id: &str) -> HashSet<String> {
         HashSet::new()
@@ -1177,19 +1177,20 @@ impl ChatExecutionCoordinator {
         }
         let chat = &reservation.chat_id;
         let attempt = self.ownership.attempt(chat);
-        let pause = if outcome == DirectOutcome::Failed
-            && !attempt.as_ref().is_some_and(|a| a.has_terminal_commit())
-            && self.options.host.chat_exists(chat)
-            && self.options.host.execution_policy(chat) == AgentExecutionPolicy::Literal
-            && let Some(turn_id) = attempt.as_ref().and_then(|a| a.identity().turn_id)
-        {
-            self.controls
-                .pause_after_failure(chat, &FailurePauseCause::TurnFailed { turn_id })
-                .await
-                .map(|_| ())
-        } else {
+        let pause = async {
+            if outcome == DirectOutcome::Failed
+                && !attempt.as_ref().is_some_and(|a| a.has_terminal_commit())
+                && self.options.host.chat_exists(chat)
+                && self.options.host.execution_policy(chat)? == AgentExecutionPolicy::Literal
+                && let Some(turn_id) = attempt.as_ref().and_then(|a| a.identity().turn_id)
+            {
+                self.controls
+                    .pause_after_failure(chat, &FailurePauseCause::TurnFailed { turn_id })
+                    .await?;
+            }
             Ok(())
-        };
+        }
+        .await;
         if !self.ownership.is_direct_current(reservation) {
             return pause;
         }
@@ -1536,7 +1537,7 @@ fn check_admission(reservation: &DirectTurnReservation) -> ExecutionOperationRes
 #[async_trait(?Send)]
 impl TerminalSettlementHost for ChatExecutionCoordinator {
     fn execution_policy(&self, chat: &str) -> ExecutionOperationResult<AgentExecutionPolicy> {
-        Ok(self.options.host.execution_policy(chat))
+        self.options.host.execution_policy(chat)
     }
 
     fn retire(

@@ -1,0 +1,442 @@
+{
+  "scenario": "pull-request-reviews",
+  "cases": [
+    {
+      "name": "empty-snapshot",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "inbox": [],
+            "recentRuns": [],
+            "repositories": [],
+            "revision": 0
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/pull-request-reviews"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "empty-recovery",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "nextCursor": null,
+            "runs": []
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/pull-request-reviews/runs/recovery"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "bad-cursor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "cursor is invalid",
+            "errorCode": "PULL_REQUEST_REVIEW_VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/pull-request-reviews/runs/recovery?cursor=%5B%22invalid%22%2C1%5D"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-review",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Review not found",
+            "errorCode": "PULL_REQUEST_REVIEW_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/pull-request-reviews/runs/detail?runId=missing"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "bad-number",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "number is required",
+            "errorCode": "PULL_REQUEST_REVIEW_VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/pull-request-reviews/runs?repositoryId=missing&number=01"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-repository",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Repository not found",
+            "errorCode": "PULL_REQUEST_REVIEW_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/pull-request-reviews/runs?repositoryId=missing&number=1"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "malformed-repository-input",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "A JSON object is required",
+            "errorCode": "PULL_REQUEST_REVIEW_VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/pull-request-reviews/repositories"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-repository-input",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Repository settings are invalid.",
+            "errorCode": "PULL_REQUEST_REVIEW_VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/pull-request-reviews/repositories"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-repository-update",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Repository not found",
+            "errorCode": "PULL_REQUEST_REVIEW_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/pull-request-reviews/repositories"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-repository-remove",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Repository not found",
+            "errorCode": "PULL_REQUEST_REVIEW_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "DELETE",
+          "path": "/api/v1/pull-request-reviews/repositories"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-repository-scan",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Repository not found",
+            "errorCode": "PULL_REQUEST_REVIEW_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/pull-request-reviews/scan"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "scan-empty-store",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/pull-request-reviews/scan"
+        },
+        "status": 202
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-repository-review",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Repository not found",
+            "errorCode": "PULL_REQUEST_REVIEW_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/pull-request-reviews/runs"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-review-stop",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "This review is not running.",
+            "errorCode": "PULL_REQUEST_REVIEW_CONFLICT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/pull-request-reviews/runs/stop"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-review-post",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Only a finished review of the current head can be posted.",
+            "errorCode": "PULL_REQUEST_REVIEW_CONFLICT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/pull-request-reviews/runs/post"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "abandon-unconfirmed",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Abandoning an unresolved post requires confirmation.",
+            "errorCode": "PULL_REQUEST_REVIEW_VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/pull-request-reviews/runs/abandon"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "abandon-missing-post",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Only an unresolved post can be abandoned.",
+            "errorCode": "PULL_REQUEST_REVIEW_CONFLICT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/pull-request-reviews/runs/abandon"
+        },
+        "status": 409
+      },
+      "noise": []
+    }
+  ]
+}

@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { once } from 'node:events';
-import { readFile, unlink, writeFile } from 'node:fs/promises';
+import { open, readFile, unlink, writeFile, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { AgentAuthStatus } from '../../../common/agent-execution.js';
 import { CATALOG_INSTANCE_HEADER, type ModelCatalogResponse } from '../../../common/model-catalog.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
@@ -101,8 +100,16 @@ test('keeps healthy models available if agy disappears after credentials are con
   });
 }, TURN_TIMEOUT_MS);
 
-test('retries post-login discovery after temporary spawn pressure on the executor', async () => {
-  await withIntegrationFixture('antigravity-spawn-pressure', async ({ client, executionDirs }) => {
+// The fixture depends on Linux rejecting exec with ETXTBSY while the executable is open for writing.
+test.skipIf(process.platform !== 'linux')('retries post-login discovery after temporary spawn pressure on the executor', async () => {
+  let busyExecutable: FileHandle | undefined;
+  const releaseExecutable = async () => {
+    const handle = busyExecutable;
+    busyExecutable = undefined;
+    await handle?.close();
+  };
+
+  await withIntegrationFixture('antigravity-spawn-pressure', async ({ client }) => {
     const query = new URLSearchParams({ executorId: client.executorId });
     const ordinary = await client.fetch(`/api/v1/models?${query}`);
     const instance = ordinary.headers.get(CATALOG_INSTANCE_HEADER);
@@ -116,18 +123,18 @@ test('retries post-login discovery after temporary spawn pressure on the executo
     expect(await failed.json()).toMatchObject({ errorCode: 'MODEL_DISCOVERY_UNAVAILABLE', retryable: true });
     expect(catalog.agents.find(agent => agent.id === 'antigravity')?.models.map(model => model.value)).toEqual(['default']);
 
-    await unlink(join(executionDirs.home, 'fixture-agy.busy'));
+    await releaseExecutable();
     const retried = await client.get<ModelCatalogResponse>(route);
     expect(retried.catalog.agents.find(agent => agent.id === 'antigravity')?.models.map(model => model.value))
       .toEqual(['default', 'fixture-model']);
   }, {
     resolveServerEnvironment: dirs => ({ GARCON_ANTIGRAVITY_BINARY: join(dirs.home, 'fixture-agy') }),
-    executorEnvironment: { BUN_OPTIONS: `--preload=${fileURLToPath(new URL('../../support/antigravity-spawn-pressure.ts', import.meta.url))}` },
     async prepareWorkspace(dirs) {
       const binary = join(dirs.home, 'fixture-agy');
       await writeFile(binary, "#!/bin/sh\nprintf 'fixture-model\\tFixture model\\n'\n", { mode: 0o700 });
-      await writeFile(`${binary}.busy`, '');
+      busyExecutable = await open(binary, 'r+');
     },
+    afterGarconStop: releaseExecutable,
   });
 }, TURN_TIMEOUT_MS);
 

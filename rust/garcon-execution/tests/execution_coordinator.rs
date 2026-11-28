@@ -13,6 +13,7 @@ use garcon_base::{
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
+    agents::AgentExecutionPolicy,
     chat_types::UserMessage,
     error_codes::ErrorCode,
     queue_state::{QueuePause, QueuePauseKind},
@@ -56,6 +57,11 @@ use garcon_ledger::{clear::TranscriptClearExecution, view_mutation::TranscriptMu
 use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
 use tokio_util::sync::CancellationToken;
+
+#[path = "support/queue_commands.rs"]
+mod queue_commands;
+#[path = "support/session_commands.rs"]
+mod session_commands;
 
 const CHAT: &str = "chat-1";
 const VIEW: &str = "view-1";
@@ -169,6 +175,12 @@ impl ChatExecutionCoordinatorHost for Ports {
     fn is_control_input_view_current(&self, _: &str, _: &str) -> ExecutionOperationResult<bool> {
         Ok(self.scenario != "stale")
     }
+    fn execution_policy(&self, _: &str) -> ExecutionOperationResult<AgentExecutionPolicy> {
+        if self.scenario == "policy-failure" {
+            return Err("executor disappeared during policy lookup".into());
+        }
+        Ok(AgentExecutionPolicy::Conversation)
+    }
     fn append_control_receipt(
         &self,
         _: &str,
@@ -263,6 +275,18 @@ impl RunEndedCommittedSource for CommittedTerminals {
 }
 
 fn fixture(scenario: &str) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
+    let sequence = Cell::new(0);
+    fixture_with_ids(scenario, move || {
+        let id = sequence.get() + 1;
+        sequence.set(id);
+        format!("id-{id}")
+    })
+}
+
+fn fixture_with_ids(
+    scenario: &str,
+    new_id: impl Fn() -> String + 'static,
+) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
     let ports = Rc::new(Ports {
         scenario: scenario.into(),
         ready: Cell::new(!matches!(scenario, "receipt" | "receipt-failure" | "stale")),
@@ -277,7 +301,6 @@ fn fixture(scenario: &str) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
         settling: Notify::new(),
         settlement: Notify::new(),
     });
-    let sequence = Cell::new(0);
     let repository = Rc::new(InMemoryChatExecutionControlRepository::new("server".into()));
     if scenario == "hidden-paused" {
         let mut control = repository.load(CHAT);
@@ -307,11 +330,7 @@ fn fixture(scenario: &str) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
             },
         },
         Rc::new(ManualClock::new(60_123)),
-        move || {
-            let id = sequence.get() + 1;
-            sequence.set(id);
-            format!("id-{id}")
-        },
+        new_id,
         || 0.0,
     );
     let log = ports.clone();
@@ -368,6 +387,30 @@ async fn run(
             },
         )
         .await
+}
+
+#[tokio::test]
+async fn a_failed_policy_lookup_does_not_hold_a_direct_reservation() {
+    LocalSet::new()
+        .run_until(async {
+            let (coordinator, _) = fixture("policy-failure");
+            let reservation = coordinator
+                .reserve_direct_turn(CHAT, &identity("initial"))
+                .unwrap();
+            let error = coordinator
+                .fail_direct_turn(&reservation)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "executor disappeared during policy lookup"
+            );
+            let next = coordinator
+                .reserve_direct_turn(CHAT, &identity("replacement"))
+                .unwrap();
+            coordinator.complete_direct_turn(&next).await.unwrap();
+        })
+        .await;
 }
 
 async fn settle_launched(

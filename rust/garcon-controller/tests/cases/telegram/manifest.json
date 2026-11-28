@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-controller/tests/oracles/telegram.ts",
+  "tests": [],
+  "inputs": "rust/garcon-controller/tests/inputs/telegram.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 19,
+  "sha256": "3d66fe31469285e6b92d9ceaa861703a67241102e1313b7eaf191cf46fdf7596"
+}

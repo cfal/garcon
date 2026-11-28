@@ -80,31 +80,34 @@ async fn assert_reply(finished: oneshot::Receiver<ProviderRunOutcome>, expected:
     assert_eq!(text, expected);
 }
 
+async fn test_runtime(dir: &Path) -> PiRpcRuntime {
+    let executable = dir.join("fake-pi.ts");
+    fs::write(&executable, include_str!("fixtures/rpc-pi.ts"))
+        .await
+        .unwrap();
+    fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))
+        .await
+        .unwrap();
+    fs::write(
+        dir.join("synthetic-session.jsonl"),
+        r#"{"type":"session","id":"synthetic-session"}"#,
+    )
+    .await
+    .unwrap();
+    let host = conformance_host("pi", dir).unwrap();
+    let config = Rc::new(create_pi_config(Rc::new(Environment(
+        executable.to_str().unwrap().to_owned(),
+    ))));
+    let models = Rc::new(PiModelCatalogService::new(config.clone()));
+    PiRpcRuntime::new(config, host.logger, models)
+}
+
 #[tokio::test]
 async fn handshakes_reuses_steers_and_retires_the_direct_child() {
     LocalSet::new()
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
-            let executable = dir.path().join("fake-pi.ts");
-            fs::write(&executable, include_str!("fixtures/rpc-pi.ts"))
-                .await
-                .unwrap();
-            fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))
-                .await
-                .unwrap();
-            let session_path = dir.path().join("synthetic-session.jsonl");
-            fs::write(
-                &session_path,
-                r#"{"type":"session","id":"synthetic-session"}"#,
-            )
-            .await
-            .unwrap();
-            let host = conformance_host("pi", dir.path()).unwrap();
-            let config = Rc::new(create_pi_config(Rc::new(Environment(
-                executable.to_str().unwrap().to_owned(),
-            ))));
-            let models = Rc::new(PiModelCatalogService::new(config.clone()));
-            let runtime = PiRpcRuntime::new(config, host.logger, models);
+            let runtime = test_runtime(dir.path()).await;
 
             let activated = Rc::new(Cell::new(false));
             let callback_activation = Rc::clone(&activated);
@@ -173,6 +176,22 @@ async fn handshakes_reuses_steers_and_retires_the_direct_child() {
                 .await
                 .unwrap()
                 .unwrap();
+            for model in ["", "default"] {
+                let (mut competing, _unused) = execution(dir.path(), "competing-run", "collision");
+                competing.model = model.to_owned();
+                let error = runtime
+                    .run_turn(PiResumeRequest {
+                        execution: competing,
+                        agent_session_id: session.agent_session_id.clone(),
+                        native_path: session.native_path.clone(),
+                    })
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "Session synthetic-session is already running"
+                );
+            }
             let target = runtime.capture_steer_target(&session.agent_session_id);
             assert!(target.is_some());
             let steer = runtime
@@ -224,6 +243,40 @@ async fn handshakes_reuses_steers_and_retires_the_direct_child() {
                 "spawn\nspawn\n"
             );
             runtime.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_missing_handshake_model_does_not_match_the_literal_model_unknown() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = test_runtime(dir.path()).await;
+            let (mut start, _unused) = execution(dir.path(), "run-one", "not started");
+            start.model = "unknown".to_owned();
+            let activated = Rc::new(Cell::new(false));
+            let callback_activation = Rc::clone(&activated);
+
+            let result = runtime
+                .start_session(PiStartRequest {
+                    execution: start,
+                    on_session_activated: Some(Rc::new(move |_| {
+                        callback_activation.set(true);
+                        Ok(())
+                    })),
+                })
+                .await;
+            let running = runtime.is_running("synthetic-session");
+            runtime.shutdown().await.unwrap();
+
+            let error = result.err().expect("missing handshake model must fail");
+            assert_eq!(
+                error.to_string(),
+                "Pi resolved model unknown instead of unknown"
+            );
+            assert!(!activated.get());
+            assert!(!running);
         })
         .await;
 }

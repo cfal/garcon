@@ -11,9 +11,10 @@ use std::{
     any::Any,
     cell::RefCell,
     error::Error,
-    future::pending,
+    future::{Future, pending},
     io,
     panic::{AssertUnwindSafe, catch_unwind},
+    rc::{Rc, Weak},
     sync::{Arc, mpsc},
     thread,
 };
@@ -75,6 +76,7 @@ pub struct TaskWorker<T, I, O> {
     handler: Arc<Handler<T, I, O>>,
     thread: WorkerSlot<T, I, O>,
     admitted: Arc<Semaphore>,
+    waiting: RefCell<Vec<WaitingAdmission>>,
     running: Arc<Semaphore>,
     closed: CancellationToken,
 }
@@ -94,25 +96,34 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
             handler: Arc::new(handler),
             thread: RefCell::default(),
             admitted: Arc::new(Semaphore::new(MAX_QUEUED_TASKS + 1)),
+            waiting: RefCell::default(),
             running: Arc::new(Semaphore::new(1)),
             closed: CancellationToken::new(),
         }
     }
 
-    pub async fn run(
-        &self,
+    pub fn run<'a>(
+        &'a self,
         task: T,
         items: Vec<I>,
-        signal: Option<&CancellationToken>,
-    ) -> TaskWorkerResult<O> {
+        signal: Option<&'a CancellationToken>,
+    ) -> impl Future<Output = TaskWorkerResult<O>> + 'a {
         self.run_with_abort_reason(task, items, signal, || LockAborted.into())
-            .await
     }
 
-    pub async fn run_with_abort_reason(
-        &self,
+    pub fn run_with_abort_reason<'a>(
+        &'a self,
         task: T,
         items: Vec<I>,
+        signal: Option<&'a CancellationToken>,
+        abort_reason: impl FnOnce() -> Box<dyn Error> + 'a,
+    ) -> impl Future<Output = TaskWorkerResult<O>> + 'a {
+        self.run_pending(PendingPayload(Some((task, items))), signal, abort_reason)
+    }
+
+    async fn run_pending(
+        &self,
+        mut payload: PendingPayload<(T, Vec<I>)>,
         signal: Option<&CancellationToken>,
         abort_reason: impl FnOnce() -> Box<dyn Error>,
     ) -> TaskWorkerResult<O> {
@@ -122,14 +133,7 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
         if signal.is_some_and(CancellationToken::is_cancelled) {
             return Err(abort_reason());
         }
-        let admitted = self.admitted.clone().try_acquire_owned().map_err(|_| {
-            DomainError::new(
-                ErrorCode::TRANSCRIPT_WORK_BUSY,
-                format!("{} capacity is full. Try again later.", self.label),
-                503,
-                true,
-            )
-        })?;
+        let admitted = self.admit(signal)?;
         let cancelled = async {
             match signal {
                 Some(signal) => signal.cancelled().await,
@@ -143,8 +147,14 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
             () = &mut cancelled => return Err(abort_reason()),
             permit = self.running.clone().acquire_owned() => permit?,
         };
+        let Some(admitted) = admitted.borrow_mut().take() else {
+            return Err(abort_reason());
+        };
         let (reply, result) = oneshot::channel();
+        let mut result = RetireReply(result);
         let token = self.closed.child_token();
+        // INFALLIBLE: this run owns the payload and only dispatch takes it.
+        let (task, items) = payload.0.take().expect("pending payload is consumed once");
         let job = Job {
             task,
             items,
@@ -162,7 +172,7 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
             biased;
             () = self.closed.cancelled() => return Err(self.closed_error()),
             () = &mut cancelled => return Err(abort_reason()),
-            result = result => result.map_err(|_| self.worker_error("worker exited"))?,
+            result = &mut result.0 => result.map_err(|_| self.worker_error("worker exited"))?,
         };
         match completion.result {
             Ok(result) => {
@@ -187,29 +197,101 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
         format!("{} {message}", self.label).into()
     }
 
+    fn admit(&self, signal: Option<&CancellationToken>) -> TaskWorkerResult<Rc<AdmissionSlot>> {
+        let mut waiting = self.waiting.borrow_mut();
+        // Abort listeners remove queued jobs synchronously in Bun. Reclaim
+        // their capacity even if the canceled future has not been polled yet.
+        waiting.retain(WaitingAdmission::retain_slot);
+        let permit = self.admitted.clone().try_acquire_owned().map_err(|_| {
+            DomainError::new(
+                ErrorCode::TRANSCRIPT_WORK_BUSY,
+                format!("{} capacity is full. Try again later.", self.label),
+                503,
+                true,
+            )
+        })?;
+        let slot = Rc::new(RefCell::new(Some(permit)));
+        if let Some(signal) = signal {
+            waiting.push(WaitingAdmission {
+                signal: signal.clone(),
+                slot: Rc::downgrade(&slot),
+            });
+        }
+        Ok(slot)
+    }
+
     fn dispatch(&self, job: Job<T, I, O>) -> TaskWorkerResult<()> {
         let mut thread = self.thread.borrow_mut();
-        if thread.is_none() {
-            *thread = Some(
-                spawn_worker(self.thread_name.clone(), self.handler.clone())
-                    .map_err(|error| self.worker_error(&format!("worker failed: {error}")))?,
-            );
-        }
-        if thread
-            .as_ref()
-            .is_some_and(|thread| thread.send(job).is_ok())
-        {
-            Ok(())
-        } else {
+        let sender = match &mut *thread {
+            Some(sender) => sender,
+            slot @ None => match spawn_worker(self.thread_name.clone(), self.handler.clone()) {
+                Ok(worker) => slot.insert(worker),
+                Err(error) => {
+                    drop_off_core(job);
+                    return Err(self.worker_error(&format!("worker failed: {error}")));
+                }
+            },
+        };
+        if let Err(mpsc::SendError(job)) = sender.send(job) {
+            drop_off_core(job);
             thread.take();
-            Err(self.worker_error("worker exited"))
+            return Err(self.worker_error("worker exited"));
         }
+        Ok(())
     }
 }
 
 impl<T, I, O> Drop for TaskWorker<T, I, O> {
     fn drop(&mut self) {
         self.closed.cancel();
+    }
+}
+
+type AdmissionSlot = RefCell<Option<OwnedSemaphorePermit>>;
+
+struct WaitingAdmission {
+    signal: CancellationToken,
+    slot: Weak<AdmissionSlot>,
+}
+
+impl WaitingAdmission {
+    fn retain_slot(&self) -> bool {
+        let Some(slot) = self.slot.upgrade() else {
+            return false;
+        };
+        if self.signal.is_cancelled() {
+            slot.borrow_mut().take();
+        }
+        slot.borrow().is_some()
+    }
+}
+
+struct PendingPayload<T: Send + 'static>(Option<T>);
+
+impl<T: Send + 'static> Drop for PendingPayload<T> {
+    fn drop(&mut self) {
+        if let Some(payload) = self.0.take() {
+            drop_off_core(payload);
+        }
+    }
+}
+
+struct RetireReply<O: Send + 'static>(oneshot::Receiver<Completion<O>>);
+
+impl<O: Send + 'static> Drop for RetireReply<O> {
+    fn drop(&mut self) {
+        // A reply racing with cancellation can already own a whole transcript.
+        // Closing first means any later send fails and drops it on the worker.
+        self.0.close();
+        if let Ok(reply) = self.0.try_recv() {
+            drop_off_core(reply.result);
+        }
+    }
+}
+
+fn drop_off_core(value: impl Send + 'static) {
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        drop(runtime.spawn_blocking(move || drop(value)));
     }
 }
 

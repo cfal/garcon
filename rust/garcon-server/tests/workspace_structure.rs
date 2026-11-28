@@ -20,7 +20,7 @@ enum Role {
 fn role(package: &str) -> Option<Role> {
     match package {
         "garcon-base" | "garcon-cases" | "garcon-contract" | "garcon-interface" | "garcon-js"
-        | "garcon-link" => Some(Role::Shared),
+        | "garcon-link" | "garcon-outbound" => Some(Role::Shared),
         "garcon-executor" | "garcon-runtime" | "garcon-agents-common" => Some(Role::Executor),
         "garcon-controller" | "garcon-stores" | "garcon-ledger" | "garcon-search"
         | "garcon-chats" | "garcon-execution" | "garcon-http" => Some(Role::Controller),
@@ -49,13 +49,14 @@ fn integration_may_depend_on(dependency: &str) -> bool {
 
 /// The shared crates depend on each other in one direction only (ADR-024):
 /// a crate may use the ones before it in this list.
-const SHARED_ORDER: [&str; 6] = [
+const SHARED_ORDER: [&str; 7] = [
     "garcon-js",
     "garcon-cases",
     "garcon-contract",
     "garcon-interface",
     "garcon-base",
     "garcon-link",
+    "garcon-outbound",
 ];
 
 fn shared_rank(package: &str) -> Option<usize> {

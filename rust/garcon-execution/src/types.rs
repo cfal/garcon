@@ -165,6 +165,10 @@ pub fn execution_error_input<'a>(error: &'a (dyn Error + 'static)) -> ErrorInput
         error.downcast_ref::<crate::command_validation_error::CommandValidationError>()
     {
         ErrorInput::Diagnostic(error)
+    } else if let Some(error) =
+        error.downcast_ref::<crate::session_commands::CommandExecutionControlError>()
+    {
+        ErrorInput::Diagnostic(error)
     } else if let Some(error) = error.downcast_ref::<ControlTransitionError>() {
         ErrorInput::Diagnostic(error)
     } else if let Some(error) = error.downcast_ref::<QueueEntryMutationError>() {

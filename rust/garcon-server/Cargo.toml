@@ -32,6 +32,7 @@ garcon-contract.workspace = true
 garcon-execution.workspace = true
 garcon-executor.workspace = true
 garcon-interface.workspace = true
+garcon-js.workspace = true
 garcon-ledger.workspace = true
 garcon-stores.workspace = true
 ruzstd = "0.8"
