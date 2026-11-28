@@ -1,11 +1,18 @@
+use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
+use garcon_base::errors::NamedError;
 use garcon_contract::chat_modes::ThinkingMode;
+use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::resources::ExecutorResult;
+use garcon_outbound::provider_http::ProviderHttpError;
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, ChildStdout, Command};
+use tokio_util::sync::CancellationToken;
 
 use crate::direct::anthropic_compatible_chat_runtime::{
     AnthropicCompatibleChatProtocol, run_anthropic_compatible_single_query,
@@ -20,6 +27,9 @@ use crate::direct::openai_compatible_responses_runtime::{
 use crate::direct::session_store::DirectResponsesCheckpointV1;
 use crate::direct::single_query_options::DirectSingleQueryOptions;
 
+use super::header::{
+    ACCEPT, ACCEPT_ENCODING, CONNECTION, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT,
+};
 use super::*;
 
 const MODE: &str = "GARCON_DIRECT_PROVIDER_PROBE_MODE";

@@ -25,6 +25,7 @@ members = [
   "garcon-js",
   "garcon-ledger",
   "garcon-link",
+  "garcon-outbound",
   "garcon-runtime",
   "garcon-search",
   "garcon-server",
@@ -49,6 +50,7 @@ garcon-interface = { path = "garcon-interface" }
 garcon-js = { path = "garcon-js" }
 garcon-ledger = { path = "garcon-ledger" }
 garcon-link = { path = "garcon-link" }
+garcon-outbound = { path = "garcon-outbound" }
 garcon-stores = { path = "garcon-stores" }
 async-trait = "0.1"
 bytes = "1"

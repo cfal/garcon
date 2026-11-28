@@ -1169,8 +1169,8 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-outbound",
  "indexmap",
- "ipnet",
  "libc",
  "memchr",
  "murmur3",
@@ -1512,6 +1512,23 @@ dependencies = [
  "uuid",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "garcon-outbound"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "garcon-base",
+ "garcon-interface",
+ "garcon-js",
+ "ipnet",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
