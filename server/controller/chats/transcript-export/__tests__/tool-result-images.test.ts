@@ -15,7 +15,7 @@ test('ordinary exports omit inline image bytes without losing the ordered result
   const message = new ToolResultMessage('', 'schedule', content, false);
   for (const render of [renderTranscriptExportMarkdown, renderTranscriptExportXml]) {
     const document = render({ chat: { id: '1795690000000000', title: 'Fixture', agentId: 'antigravity', model: null },
-      omitted: [], entries: [{ kind: 'message', category: 'tool-results', ordinal: 1, message }] });
+      omitted: [], entries: [{ kind: 'message', category: 'tool-results', ordinal: 1, message: { ...message } }] });
     expect(document).not.toContain(data);
     expect(document).toContain('image/png');
     expect(document).toContain('fixture:preview');

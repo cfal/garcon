@@ -15,6 +15,7 @@ base64 = "0.23"
 bytes.workspace = true
 futures.workspace = true
 garcon-agent-antigravity = { path = "../garcon-agent-antigravity" }
+garcon-agent-claude = { path = "../garcon-agent-claude" }
 garcon-agent-cursor = { path = "../garcon-agent-cursor" }
 garcon-agent-direct-anthropic-compatible = { path = "../garcon-agent-direct-anthropic-compatible" }
 garcon-agent-direct-openai-compatible = { path = "../garcon-agent-direct-openai-compatible" }

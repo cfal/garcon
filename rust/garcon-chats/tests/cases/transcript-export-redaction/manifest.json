@@ -1,0 +1,15 @@
+{
+  "module": "server/controller/chats/transcript-export/data-url-redaction.ts",
+  "tests": [
+    "server/controller/chats/transcript-export/__tests__/markdown.test.js",
+    "server/controller/chats/transcript-export/__tests__/xml.test.js",
+    "server/controller/chats/transcript-export/__tests__/tool-result-images.test.ts"
+  ],
+  "inputs": null,
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 94,
+  "sha256": "32645741b0a8b6bfcd4c44067ff9d413042379a4f56ededd77c1c8217238dbe4"
+}
