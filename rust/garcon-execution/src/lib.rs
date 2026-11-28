@@ -39,6 +39,7 @@ pub mod reference_writes;
 pub mod remote_client;
 pub mod runtime_router;
 pub mod runtime_router_errors;
+pub mod scheduled_prompts;
 pub mod session_loss_retry;
 pub mod session_settings_service;
 pub mod session_types;
