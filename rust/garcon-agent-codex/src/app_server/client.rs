@@ -95,7 +95,7 @@ pub struct CodexAppServerClientOptions {
     pub config: Option<Value>,
     pub model_catalog_path: Option<String>,
     pub resolve_cli: CodexCliResolver,
-    pub client_version: Rc<dyn Fn() -> String>,
+    pub client_version: Rc<dyn Fn() -> ExecutorResult<String>>,
     pub shutdown_grace: Duration,
     pub shutdown_terminate: Duration,
     pub shutdown_kill: Duration,
@@ -108,7 +108,7 @@ impl CodexAppServerClientOptions {
             config: None,
             model_catalog_path: None,
             resolve_cli,
-            client_version: Rc::new(|| "0.1.0".to_owned()),
+            client_version: Rc::new(|| Ok("0.1.0".to_owned())),
             shutdown_grace: Duration::from_secs(2),
             shutdown_terminate: Duration::from_secs(5),
             shutdown_kill: Duration::from_secs(5),
@@ -460,7 +460,7 @@ impl CodexAppServerClient {
         }
         self.spawn(&resolved.command, &args)?;
         let initialization = json!({
-            "clientInfo":{"name":"garcon","title":"Garcon","version":(options.client_version)()},
+            "clientInfo":{"name":"garcon","title":"Garcon","version":(options.client_version)()?},
             "capabilities":{"experimentalApi":true,"requestAttestation":false}
         });
         let initialized = self

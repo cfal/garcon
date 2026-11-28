@@ -271,7 +271,7 @@ impl CodexAppServerRuntime {
                     request.execution.assert_open()?;
                 }
                 if source.settings.has_pending_configuration() {
-                    source.settings.with_delivery(async {}).await;
+                    source.settings.wait_for_configuration().await;
                     request.execution.assert_open()?;
                     if !self.is_retained(source) {
                         return Err(busy("Codex session changed while updating settings").into());
@@ -300,7 +300,10 @@ impl CodexAppServerRuntime {
             self.shutdown_client(&source.client).await;
         }
 
-        let (client, events) = self.new_client(&request.execution)?;
+        let (client, events) = self.new_client(
+            request.execution.env_overrides.as_ref(),
+            request.execution.activation.codex_config.as_ref(),
+        )?;
         *opening = Some((client.clone(), events));
         let initialize = client.connect().await?;
         request.execution.assert_open()?;

@@ -69,10 +69,14 @@ use super::{
 };
 
 mod capacity_retry;
+mod fork;
 mod resume;
 
 type CodexClientFactory = Rc<
-    dyn Fn(Option<IndexMap<String, String>>, Option<&CodexProviderConfig>) -> CodexAppServerClient,
+    dyn Fn(
+        Option<IndexMap<String, String>>,
+        Option<&CodexProviderConfig>,
+    ) -> ExecutorResult<CodexAppServerClient>,
 >;
 
 pub struct CodexAppServerRuntimeOptions {
@@ -137,7 +141,7 @@ struct CapturedSteerTarget {
 
 impl CodexAppServerRuntime {
     pub fn new(options: CodexAppServerRuntimeOptions) -> Self {
-        let create_shared_client: Rc<dyn Fn() -> CodexAppServerClient> = {
+        let create_shared_client: Rc<dyn Fn() -> ExecutorResult<CodexAppServerClient>> = {
             let create = options.create_client.clone();
             Rc::new(move || create(None, None))
         };
@@ -179,7 +183,10 @@ impl CodexAppServerRuntime {
         request: CodexStartRequest,
     ) -> ExecutorResult<CodexStartedSession> {
         request.execution.assert_open()?;
-        let (client, events) = self.new_client(&request.execution)?;
+        let (client, events) = self.new_client(
+            request.execution.env_overrides.as_ref(),
+            request.execution.activation.codex_config.as_ref(),
+        )?;
         let mut active = None;
         let result = self
             .start_session_inner(&request, &client, &events, &mut active)
@@ -239,7 +246,7 @@ impl CodexAppServerRuntime {
             on_activated(CodexStartedSession {
                 agent_session_id: source.thread_id.clone(),
                 native_path: reported_path.clone(),
-            });
+            })?;
         }
         execution.mark_started().await?;
         self.start_requested_turn(&source, execution).await?;
@@ -370,16 +377,13 @@ impl CodexAppServerRuntime {
 
     fn new_client(
         &self,
-        request: &CodexExecutionRequest,
+        env: Option<&IndexMap<String, String>>,
+        config: Option<&CodexProviderConfig>,
     ) -> ExecutorResult<(CodexAppServerClient, CodexClientEvents)> {
         if self.0.closed.get() {
             return Err("Codex app-server runtime is shut down".into());
         }
-        let config = request.activation.codex_config.as_ref();
-        let client = (self.0.create_client)(
-            build_codex_env(request.env_overrides.as_ref(), config),
-            config,
-        );
+        let client = (self.0.create_client)(build_codex_env(env, config), config)?;
         self.0
             .clients
             .borrow_mut()
@@ -956,6 +960,19 @@ impl CodexAppServerRuntime {
         thread_id: Option<&str>,
     ) -> ExecutorResult<Option<String>> {
         self.0.utility.resolve_native_path(thread_id).await
+    }
+
+    pub fn request_native_path_discovery_refresh(&self, thread_id: &str) {
+        self.0
+            .utility
+            .request_native_path_discovery_refresh(thread_id);
+    }
+
+    pub async fn discover_commands(
+        &self,
+        project_path: &str,
+    ) -> ExecutorResult<Vec<garcon_contract::slash_commands::SlashCommand>> {
+        self.0.skills.commands(project_path).await
     }
 
     pub fn is_running(&self, thread_id: &str) -> bool {

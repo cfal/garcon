@@ -1,0 +1,30 @@
+{
+  "module": "server-agents/cursor/src/agents/cursor/cursor-models.ts",
+  "tests": [
+    "server-agents/cursor/src/agents/cursor/__tests__/models.test.js"
+  ],
+  "inputs": "rust/garcon-agent-cursor/tests/inputs/models.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [
+    {
+      "path": "$.args[0].binary",
+      "type": "a function",
+      "where": "args",
+      "at": "server-agents/cursor/src/agents/cursor/__tests__/models.test.js:68:77",
+      "fn": "getCursorModels",
+      "count": 1
+    },
+    {
+      "path": "$.args[0].binary",
+      "type": "a function",
+      "where": "args",
+      "at": "server-agents/cursor/src/agents/cursor/__tests__/models.test.js:78:77",
+      "fn": "getCursorModels",
+      "count": 1
+    }
+  ],
+  "cases": 67,
+  "sha256": "2aa71299f3074d6bf6a8c154040ed774ba17574c8b96cc18d578be99e08e31c6"
+}

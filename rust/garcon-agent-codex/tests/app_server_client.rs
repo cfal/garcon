@@ -1,7 +1,11 @@
 #![cfg(unix)]
 
+#[path = "app_server_client/fork.rs"]
+mod fork;
 #[path = "app_server_client/resume.rs"]
 mod resume;
+#[path = "app_server_client/transcript.rs"]
+mod transcript;
 
 use std::{
     cell::{Cell, RefCell},
@@ -582,7 +586,7 @@ fn utility_fixture(
                 "SYNTHETIC_CODEX_NATIVE_PATH".into(),
                 native_path.to_str().unwrap().into(),
             );
-            CodexAppServerClient::new(options)
+            Ok(CodexAppServerClient::new(options))
         }),
         Rc::new(DiscoveryLogger::default()),
         NativePathDiscoveryRefreshLimiter::default(),
@@ -626,7 +630,7 @@ async fn utility_rejects_unsupported_requests_and_denies_unowned_approvals() {
         let utility = CodexAppServerUtility::new(
             Rc::new({
                 let fixture = fixture.clone();
-                move || CodexAppServerClient::new(fixture.options(mode))
+                move || Ok(CodexAppServerClient::new(fixture.options(mode)))
             }),
             logger.clone(),
             NativePathDiscoveryRefreshLimiter::default(),
@@ -789,7 +793,7 @@ async fn retires_an_exited_utility_client_and_never_respawns_after_shutdown() {
                             "SYNTHETIC_CODEX_NATIVE_PATH".into(),
                             path.to_str().unwrap().into(),
                         );
-                        CodexAppServerClient::new(options)
+                        Ok(CodexAppServerClient::new(options))
                     }
                 }),
                 Rc::new(DiscoveryLogger::default()),
@@ -849,7 +853,7 @@ async fn coalesces_skills_and_command_probes_by_project_and_clears_the_cache() {
             let discovery = CodexSkillDiscovery::new(
                 Rc::new({
                     let fixture = fixture.clone();
-                    move || CodexAppServerClient::new(fixture.options(""))
+                    move || Ok(CodexAppServerClient::new(fixture.options("")))
                 }),
                 Rc::new(DiscoveryLogger::default()),
             );
@@ -904,7 +908,7 @@ async fn clearing_a_pending_skill_probe_cannot_cache_its_empty_result() {
                                 .boxed_local()
                             });
                         }
-                        CodexAppServerClient::new(options)
+                        Ok(CodexAppServerClient::new(options))
                     }
                 }),
                 logger.clone(),
@@ -1002,7 +1006,7 @@ async fn managed_runtime_starts_a_session_and_publishes_rows_before_its_terminal
                 if let Some(env) = env {
                     options.env.extend(env);
                 }
-                CodexAppServerClient::new(options)
+                Ok(CodexAppServerClient::new(options))
             })
         };
         let mut options = CodexAppServerRuntimeOptions::new(factory, Rc::new(|| "synthetic-permission".into()));
@@ -1024,7 +1028,7 @@ async fn managed_runtime_starts_a_session_and_publishes_rows_before_its_terminal
                 admission: None, command: "synthetic input".into(), images: Vec::new(),
                 env_overrides: None, operation,
             },
-            on_session_activated: Some(Rc::new(move |session| { let _ = activated.send(session); })),
+            on_session_activated: Some(Rc::new(move |session| { let _ = activated.send(session); Ok(()) })),
         };
         let result = tokio::time::timeout(Duration::from_secs(4), runtime.start_session(request))
             .await.expect("start deadline").expect("managed session");
@@ -1080,7 +1084,7 @@ async fn managed_steering_waits_for_acknowledgement_before_publishing_the_termin
                             "SYNTHETIC_CODEX_STEER_RELEASE".into(),
                             release.to_str().unwrap().into(),
                         );
-                        CodexAppServerClient::new(options)
+                        Ok(CodexAppServerClient::new(options))
                     },
                 )
             };
@@ -1201,7 +1205,7 @@ async fn managed_capacity_retry_starts_an_empty_turn_on_the_original_operation()
             Rc::new(move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
                 let mut options = fixture.options("capacity-retry");
                 options.env.insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), native_path.to_str().unwrap().into());
-                CodexAppServerClient::new(options)
+                Ok(CodexAppServerClient::new(options))
             })
         };
         let mut options = CodexAppServerRuntimeOptions::new(factory, Rc::new(|| "synthetic-occurrence".into()));

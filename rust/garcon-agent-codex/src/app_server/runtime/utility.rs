@@ -32,7 +32,7 @@ struct UtilityState {
 }
 
 struct Utility {
-    create_client: Rc<dyn Fn() -> CodexAppServerClient>,
+    create_client: Rc<dyn Fn() -> ExecutorResult<CodexAppServerClient>>,
     logger: Rc<dyn AgentLogger>,
     queue: Mutex<()>,
     state: RefCell<UtilityState>,
@@ -43,7 +43,7 @@ pub struct CodexAppServerUtility(Rc<Utility>);
 
 impl CodexAppServerUtility {
     pub fn new(
-        create_client: Rc<dyn Fn() -> CodexAppServerClient>,
+        create_client: Rc<dyn Fn() -> ExecutorResult<CodexAppServerClient>>,
         logger: Rc<dyn AgentLogger>,
         refresh: NativePathDiscoveryRefreshLimiter,
     ) -> Self {
@@ -176,7 +176,7 @@ impl CodexAppServerUtility {
             if let Some((generation, client)) = &state.client {
                 (*generation, client.clone())
             } else {
-                let client = (self.0.create_client)();
+                let client = (self.0.create_client)()?;
                 let generation = state.next_generation;
                 state.next_generation += 1;
                 let utility = Rc::downgrade(&self.0);

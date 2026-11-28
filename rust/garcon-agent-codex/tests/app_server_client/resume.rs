@@ -85,7 +85,7 @@ async fn resume_reconciles_a_missing_path_and_reuses_the_writer_for_compaction()
             Rc::new(move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
                 let mut options = fixture.options("managed-resume");
                 options.env.insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), native_path.clone());
-                CodexAppServerClient::new(options)
+                Ok(CodexAppServerClient::new(options))
             })
         };
         let clock = Rc::new(ManualClock::new(0));
@@ -142,7 +142,7 @@ async fn concurrent_resume_and_compaction_do_not_replace_an_active_writer() {
                         options
                             .env
                             .insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), path.clone());
-                        CodexAppServerClient::new(options)
+                        Ok(CodexAppServerClient::new(options))
                     },
                 )
             };
@@ -193,6 +193,107 @@ async fn concurrent_resume_and_compaction_do_not_replace_an_active_writer() {
             assert!(
                 !frames.iter().any(|frame| frame["method"] == "thread/resume"
                     || frame["method"] == "thread/compact/start")
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let root = fixture._directory.path();
+            let path = root.join("rollout.jsonl");
+            tokio::fs::write(&path, b"{}\n").await.unwrap();
+            let release = root.join("release-settings");
+            let factory = {
+                let fixture = fixture.clone();
+                let path = path.to_str().unwrap().to_owned();
+                let release = release.to_str().unwrap().to_owned();
+                Rc::new(
+                    move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
+                        let mut options = fixture.options("managed-resume");
+                        options
+                            .env
+                            .insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), path.clone());
+                        options
+                            .env
+                            .insert("SYNTHETIC_CODEX_SETTINGS_RELEASE".into(), release.clone());
+                        Ok(CodexAppServerClient::new(options))
+                    },
+                )
+            };
+            let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                factory,
+                Rc::new(|| "synthetic-occurrence".into()),
+            ));
+            let (execution, mut events) = request(root, "initial");
+            runtime
+                .start_session(CodexStartRequest {
+                    execution,
+                    on_session_activated: None,
+                })
+                .await
+                .unwrap();
+            completed(&mut events, "initial").await;
+
+            let (mut execution, mut events) = request(root, "next");
+            execution.thinking_mode = Some(ThinkingMode::Low);
+            let settings = execution.thread_configuration();
+            let update = tokio::task::spawn_local({
+                let runtime = runtime.clone();
+                async move { runtime.update_session_settings("thread", &settings).await }
+            });
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !fixture
+                    .frames()
+                    .iter()
+                    .any(|frame| frame["method"] == "thread/settings/update")
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let mut resume = std::pin::pin!(runtime.run_turn(CodexResumeRequest {
+                execution,
+                agent_session_id: "thread".into(),
+                native_path: path.to_str().map(str::to_owned),
+            }));
+            assert!(
+                tokio::time::timeout(Duration::from_millis(40), resume.as_mut())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                fixture
+                    .frames()
+                    .iter()
+                    .filter(|frame| frame["method"] == "turn/start")
+                    .count(),
+                1
+            );
+            tokio::fs::write(release, b"").await.unwrap();
+            update.await.unwrap().unwrap();
+            tokio::time::timeout(Duration::from_secs(3), resume)
+                .await
+                .unwrap()
+                .unwrap();
+            completed(&mut events, "next").await;
+            runtime.shutdown().await;
+            let frames = fixture.frames();
+            assert_eq!(
+                frames
+                    .iter()
+                    .filter(|frame| frame["method"] == "turn/start")
+                    .count(),
+                2
+            );
+            assert!(
+                !frames
+                    .iter()
+                    .any(|frame| frame["method"] == "thread/resume")
             );
         })
         .await;
