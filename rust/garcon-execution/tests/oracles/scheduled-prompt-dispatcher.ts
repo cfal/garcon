@@ -14,6 +14,9 @@ export async function runDispatchScript(input: DispatchScript) {
   const previousZone = process.env.TZ;
   process.env.TZ = 'America/Los_Angeles';
   try {
+    if (new Date('2030-01-02T00:30:00Z').getDate() !== 1) {
+      throw new Error('The dispatch oracle requires the pinned local zone');
+    }
     return await runInLocalZone(input);
   } finally {
     if (previousZone === undefined) delete process.env.TZ;
