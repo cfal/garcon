@@ -5,17 +5,22 @@ use std::{future::Future, rc::Rc};
 use garcon_base::{interactive_deadline::interactive_deadline_at, keyed_lock::KeyedLock};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
+    async_user_questions::{AsyncQuestionReply, async_question_reply_text},
     chat_command_contracts::{CommandAcceptedResponse, CommandStatus},
     chat_id::ChatId,
+    chat_types::ChatMessage,
     command_request_validation::{COMMAND_CORRELATION_ID_MAX_BYTES, QUEUE_ENTRY_ID_MAX_BYTES},
     error_codes::ErrorCode,
     ws_requests::AgentCommandImage,
 };
 use garcon_js::trim;
-use garcon_ledger::view_reader::TranscriptViewAdoption;
+use garcon_ledger::{
+    contracts::LedgerRowData, store::TranscriptLedgerStore, view_reader::TranscriptViewAdoption,
+};
 
 use crate::{
-    command_ledger::CommandLedgerRecord, command_validation_error::CommandValidationError,
+    command_ledger::{CommandLedgerRecord, LedgerAcceptResult},
+    command_validation_error::CommandValidationError,
     types::ExecutionOperationResult,
 };
 
@@ -90,6 +95,82 @@ pub(crate) fn assert_content(
     Ok(())
 }
 
+pub(crate) struct QuestionReplyInput<'a> {
+    pub chat_id: &'a str,
+    pub transcript_view_id: &'a str,
+    pub content: &'a str,
+    pub expected_agent_id: Option<&'a str>,
+    pub expected_epoch: Option<&'a str>,
+    pub reply: Option<&'a AsyncQuestionReply>,
+}
+
+pub(crate) fn assert_question_reply(
+    chats: &ChatRegistry,
+    transcripts: &TranscriptLedgerStore,
+    input: QuestionReplyInput<'_>,
+) -> ExecutionOperationResult<()> {
+    let Some(reply) = input.reply else {
+        return Ok(());
+    };
+    let chat_id = input.chat_id;
+    if chats.get_chat(chat_id).is_none_or(|chat| {
+        input.expected_agent_id != Some(chat.agent_id.as_str())
+            || input.expected_epoch != Some(chat.agent_ownership_epoch.as_str())
+    }) {
+        return Err(validation(
+            ErrorCode::STALE_CHAT_OWNERSHIP,
+            "The question belongs to a previous chat owner",
+            409,
+        )
+        .into());
+    }
+    let invalid_source = || {
+        validation(
+            ErrorCode::VALIDATION_FAILED,
+            "The question source or reply text is invalid",
+            400,
+        )
+    };
+    let view = transcripts.current_view(chat_id)?;
+    let (Some(source), Some(view)) = (reply.source.as_ref(), view) else {
+        return Err(invalid_source().into());
+    };
+    if source.chat_id != chat_id
+        || source.transcript_view_id != input.transcript_view_id
+        || view.view_id.as_str() != source.transcript_view_id
+        || source.ordinal < view.content_start_ordinal
+        || source.ordinal > transcripts.high_watermark(chat_id)?.ordinal
+        || input.content != async_question_reply_text(reply)
+    {
+        return Err(invalid_source().into());
+    }
+    let rows = transcripts.replay_rows(
+        chat_id,
+        &view.view_id,
+        source.ordinal.saturating_sub(1),
+        source.ordinal,
+        1,
+    )?;
+    if let Some(LedgerRowData::ProviderRow {
+        message: ChatMessage::Assistant(message),
+    }) = rows.first().map(|row| &row.data)
+        && let Some(questions) = &message.questions
+        && questions
+            .questions
+            .iter()
+            .find(|question| question.id == reply.question_id)
+            .is_some_and(|question| question.prompt == reply.question)
+    {
+        return Ok(());
+    }
+    Err(validation(
+        ErrorCode::VALIDATION_FAILED,
+        "The source does not contain this question",
+        400,
+    )
+    .into())
+}
+
 pub(crate) fn require_request_id(value: &str) -> Result<&str, CommandValidationError> {
     require_bounded_id(value, "clientRequestId", COMMAND_CORRELATION_ID_MAX_BYTES)
 }
@@ -134,6 +215,24 @@ pub(crate) fn validation(
     status: u16,
 ) -> CommandValidationError {
     CommandValidationError::new(code, message, status, false)
+}
+
+pub(crate) fn idempotency_conflict() -> CommandValidationError {
+    validation(
+        ErrorCode::IDEMPOTENCY_CONFLICT,
+        "clientRequestId was reused with different payload",
+        409,
+    )
+}
+
+pub(crate) fn accepted_record(
+    accepted: LedgerAcceptResult,
+) -> Result<(CommandLedgerRecord, bool), CommandValidationError> {
+    match accepted {
+        LedgerAcceptResult::Accepted { record } => Ok((record, false)),
+        LedgerAcceptResult::Duplicate { record } => Ok((record, true)),
+        LedgerAcceptResult::Conflict { .. } => Err(idempotency_conflict()),
+    }
 }
 
 pub(crate) fn command_result_from_record(

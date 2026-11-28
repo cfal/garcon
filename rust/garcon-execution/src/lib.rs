@@ -51,6 +51,7 @@ pub mod session_commands;
 pub mod session_loss_retry;
 pub mod session_settings_service;
 pub mod session_types;
+pub mod steer_commands;
 pub mod steer_file_context;
 pub mod steer_input_delivery;
 pub mod steering_errors;
