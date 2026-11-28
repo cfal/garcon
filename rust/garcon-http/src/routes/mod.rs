@@ -8,6 +8,7 @@ pub mod chats;
 pub mod combined_messages;
 pub mod executors;
 pub mod preambles;
+pub mod pull_request_reviews;
 pub mod runtime;
 pub mod snippets;
 pub mod r#static;

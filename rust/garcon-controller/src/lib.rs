@@ -8,6 +8,7 @@ pub mod attention_tracker;
 pub mod config;
 pub mod execution;
 mod provider_configuration;
+pub mod pull_request_reviews;
 pub mod server;
 pub mod telegram;
 pub mod workspace_lease;
