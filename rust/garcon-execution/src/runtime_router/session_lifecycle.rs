@@ -8,13 +8,17 @@ use garcon_base::{
     log::Logger,
 };
 use garcon_contract::executors::effective_executor_id;
-use garcon_interface::{execution_v5::AgentExecutionHandle, producer::AgentRunFailureDetail};
+use garcon_interface::{
+    execution_v5::AgentExecutionHandle,
+    producer::{AgentLaunchOutcome, AgentRunFailureDetail},
+};
 use garcon_ledger::producer_lease::ProducerLease;
 use indexmap::{IndexMap, IndexSet};
 
 use crate::{
     execution_aborts::ExecutionAborts,
-    producer_bindings::ProducerBindings,
+    producer_bindings::{LaunchSettledEvent, ProducerBindings, TranscriptProducerLease},
+    runtime_router_errors::{dispatch_failure_detail, is_lost_launch_reply},
     session_types::require_chat_execution_config,
     types::{ExecutionOperationResult, LocalExecutionFuture},
 };
@@ -132,6 +136,69 @@ impl RuntimeSessions {
         if setup.get(chat_id).is_some_and(|current| current == run_id) {
             setup.shift_remove(chat_id);
         }
+    }
+
+    pub(super) fn is_current_producer(
+        &self,
+        chat_id: &str,
+        lease: &Rc<dyn TranscriptProducerLease>,
+    ) -> bool {
+        self.producers.borrow().get(chat_id).is_some_and(|current| {
+            let owned: Rc<dyn TranscriptProducerLease> = current.lease.clone();
+            Rc::ptr_eq(&owned, lease)
+        })
+    }
+
+    pub(super) fn fail_definite_dispatch(
+        &self,
+        chat: &str,
+        run: &str,
+        error: &(dyn std::error::Error + 'static),
+    ) -> ExecutionOperationResult<()> {
+        self.mark_launch_dispatched(chat, run);
+        self.pending_aborts
+            .borrow_mut()
+            .shift_remove(&run_key(chat, run));
+        if !is_lost_launch_reply(error) {
+            self.forget_publication(chat, run);
+            self.ledger
+                .fail_run(chat, run, dispatch_failure_detail(error))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn settle_lost_launch(
+        &self,
+        chat: &str,
+        agent: &str,
+        event: LaunchSettledEvent,
+    ) -> ExecutionOperationResult<()> {
+        let run_id = event.run_id;
+        self.pending_aborts
+            .borrow_mut()
+            .shift_remove(&run_key(chat, &run_id));
+        let active = self.ledger.active_run_id(chat).as_deref() == Some(&run_id);
+        match event.outcome {
+            AgentLaunchOutcome::Started { handle } if active => {
+                self.executions.borrow_mut().insert(
+                    chat.into(),
+                    NativeExecution {
+                        agent_id: agent.into(),
+                        run_id,
+                        handle,
+                    },
+                );
+            }
+            AgentLaunchOutcome::Started { handle } => {
+                self.aborts.request(chat, agent, &handle, "lost launch");
+            }
+            AgentLaunchOutcome::Failed { error } if active => {
+                self.forget_publication(chat, &run_id);
+                self.ledger.fail_run(chat, &run_id, error)?;
+            }
+            AgentLaunchOutcome::Failed { .. } => {}
+        }
+        Ok(())
     }
 
     pub fn retain_or_abort_handle(

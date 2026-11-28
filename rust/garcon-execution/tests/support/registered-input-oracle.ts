@@ -23,7 +23,7 @@ const VIEW = transcriptViewId('synthetic-view');
 const PREAMBLE = '3502b645-222b-49d2-ac39-1c91f9fb1174';
 const BOUNDARY = { kind: 'new-chat', ownershipEpoch: 'epoch-a' } as const;
 
-function fixtureIntegration(literal: boolean): AgentIntegration {
+export function fixtureIntegration(literal: boolean): AgentIntegration {
   const producer = createProducerFixture();
   return {
     descriptor: {

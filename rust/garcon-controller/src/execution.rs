@@ -47,13 +47,13 @@ use garcon_execution::{
     registered_working_directory::RegisteredWorkingDirectory,
     remote_client::RemoteExecutorClientFactory,
     runtime_router::{
-        AgentRuntimeRouterOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
+        AgentRuntimeRouterOptions, LaunchContext, RegisteredTurnRunner,
+        RegisteredTurnRunnerOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
     },
     session_types::{
         PersistedChatExecutionConfig, RunAgentTurnOptions, require_chat_execution_config,
     },
-    transcript_notice_writer::AppendTranscriptNotice,
-    types::{AgentTurnRunnerPort, ChatExecutionQueries, ExecutionOperationResult},
+    types::{ChatExecutionQueries, ExecutionOperationResult},
     working_directory_settlement::WorkingDirectorySettler,
 };
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
@@ -62,7 +62,10 @@ use garcon_ledger::{
     adoption::TranscriptAdoptionService, service::TranscriptLedgerService,
     store::TranscriptLedgerStore,
 };
-use garcon_stores::executors::config_store::ExecutorConfigStore;
+use garcon_stores::{
+    api_providers::endpoint_resolver::ApiProviderEndpointResolver,
+    executors::config_store::ExecutorConfigStore,
+};
 
 pub struct ExecutionStartup {
     /// The shell opens this once for provider authority and the connection route.
@@ -132,12 +135,12 @@ pub struct ExecutionReadBindings {
 }
 
 pub struct ExecutionRuntimeBindings {
-    pub turn_runner: Rc<dyn AgentTurnRunnerPort>,
     pub preamble_selection: Rc<dyn InputPreambleSelection>,
     pub commands: Rc<dyn ExecutionCommandBindings>,
-    pub catalog: Rc<AgentCatalogService>,
+    pub endpoints: Rc<ApiProviderEndpointResolver>,
     pub chat_mutation_lock: Rc<KeyedLock>,
-    pub notices: Rc<dyn AppendTranscriptNotice>,
+    pub launch_context: Rc<dyn LaunchContext>,
+    pub max_sessions: f64,
 }
 
 /// Startup's read phase. Neither a coordinator nor a command facet is
@@ -169,6 +172,7 @@ pub struct ExecutionHandles {
     pub reads: ExecutionReadHandles,
     pub coordinator: Rc<ChatExecutionCoordinator>,
     pub command_ledger: Rc<CommandLedger>,
+    pub turn_runner: Rc<RegisteredTurnRunner>,
 }
 
 impl Deref for ExecutionHandles {
@@ -211,9 +215,23 @@ impl ExecutionReadHandles {
         };
         // INFALLIBLE: only this consuming method takes the startup state.
         let dispatch = self.dispatch.take().expect("unbound execution startup");
+        let turn_runner = Rc::new(RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
+            chats: dispatch.chats.clone(),
+            directory: self.directory.clone(),
+            registry: self.registry.clone(),
+            ledger: dispatch.ledger.clone(),
+            store: dispatch.ledger_store.clone(),
+            file_mentions: self.manager.clone(),
+            adoption: self.adoption.clone(),
+            endpoints: runtime.endpoints.clone(),
+            context: runtime.launch_context.clone(),
+            max_sessions: runtime.max_sessions,
+            logger: Rc::new(create_logger("agents:runtime-router")),
+            new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
+        }));
         let coordinator = dispatch.startup.bind(
             ChatExecutionDispatchDeps {
-                turn_runner: runtime.turn_runner,
+                turn_runner: turn_runner.clone(),
                 input_transcript: Rc::new(RegisteredInputTranscript {
                     chats: dispatch.chats.clone(),
                     directory: self.directory.clone(),
@@ -239,14 +257,17 @@ impl ExecutionReadHandles {
                     attachment_admission: Rc::new(QueuedAttachmentAdmission::new(
                         dispatch.chats.clone(),
                         self.directory.clone(),
-                        runtime.catalog,
+                        Rc::new(AgentCatalogService::new(
+                            self.directory.clone(),
+                            runtime.endpoints,
+                        )),
                     )),
                     working_directory_settlement: Some(Rc::new(WorkingDirectorySettler::new(
                         Rc::new(RegisteredWorkingDirectory {
                             chats: dispatch.chats.clone(),
                             executors: self.manager.clone(),
                             ledger: dispatch.ledger_store.clone(),
-                            notices: runtime.notices,
+                            notices: runtime.launch_context,
                         }),
                         runtime.chat_mutation_lock,
                     ))),
@@ -280,6 +301,7 @@ impl ExecutionReadHandles {
             command_ledger: self.command_ledger.clone(),
             reads: self,
             coordinator,
+            turn_runner,
         })
     }
 }

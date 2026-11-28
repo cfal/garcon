@@ -150,15 +150,7 @@ impl ProducerLeaseState for Lease {
     }
 }
 
-impl TranscriptProducerLease for Lease {
-    fn on_closed(&self, listener: Box<dyn FnOnce()>) {
-        if self.closed() {
-            listener();
-        } else {
-            self.on_closed.borrow_mut().push(listener);
-        }
-    }
-
+impl Lease {
     fn close(&self) {
         if !self.closed.replace(true) {
             self.log.push(json!(["lease-closed", self.label]));
@@ -166,6 +158,21 @@ impl TranscriptProducerLease for Lease {
                 listener();
             }
         }
+    }
+}
+
+impl TranscriptProducerLease for Lease {
+    fn on_closed(self: Rc<Self>, listener: Box<dyn FnOnce()>) {
+        if self.closed() {
+            listener();
+        } else {
+            self.on_closed.borrow_mut().push(listener);
+        }
+    }
+
+    fn close(&self) -> ExecutorResult<()> {
+        self.close();
+        Ok(())
     }
 }
 
@@ -353,7 +360,7 @@ async fn trace(scenario: &str) -> Value {
                 result.push(json!(
                     binding == fixture.bind("chat", &lease).await.unwrap()
                 ));
-                lease.close();
+                lease.close().unwrap();
             }
         }
         "publication-failed" | "sink-error" => {
@@ -379,8 +386,8 @@ async fn trace(scenario: &str) -> Value {
             producers.rows(&binding);
             producers.rows(&other);
             result.extend([json!(bad.closed()), json!(good.closed())]);
-            bad.close();
-            good.close();
+            bad.close().unwrap();
+            good.close().unwrap();
         }
         "scope-unavailable" => {
             let lease = fixture.lease("chat");
@@ -400,13 +407,13 @@ async fn trace(scenario: &str) -> Value {
             result.push(binding_result(
                 fixture.bind("offline", &fixture.lease("offline")).await,
             ));
-            lease.close();
+            lease.close().unwrap();
         }
         "close-during-bind" => {
             let lease = fixture.lease("chat");
             let (first, second, ()) = tokio::join!(biased;
             fixture.bind("chat", &lease), fixture.bind("chat", &lease), async {
-                lease.close();
+                lease.close().unwrap();
                 producers.registering.notify_one();
             });
             result.extend([
@@ -419,13 +426,13 @@ async fn trace(scenario: &str) -> Value {
         "replace-while-closing" => {
             let old = fixture.lease("old");
             let previous = fixture.bind("chat", &old).await.unwrap();
-            old.close();
+            old.close().unwrap();
             let lease = fixture.lease("new");
             let next = fixture.bind("chat", &lease).await.unwrap();
             producers.rows(&previous);
             producers.rows(&next);
             result.push(binding_result(fixture.bind("chat", &old).await));
-            lease.close();
+            lease.close().unwrap();
             producers.worker_close.cancel();
         }
         "control-events" => {
@@ -476,7 +483,7 @@ async fn trace(scenario: &str) -> Value {
                 }),
             );
             result.push(json!(bindings.has_started("run")));
-            lease.close();
+            lease.close().unwrap();
         }
         "join-cancel" => {
             let lease = fixture.lease("chat");
@@ -496,7 +503,7 @@ async fn trace(scenario: &str) -> Value {
                 producers.registering.notify_one();
             });
             result.push(binding_result(first));
-            lease.close();
+            lease.close().unwrap();
         }
         "retry" => {
             let lease = fixture.lease("chat");
@@ -505,7 +512,7 @@ async fn trace(scenario: &str) -> Value {
             assert_eq!(requests.len(), 3);
             assert_ne!(requests[0].id, requests[1].id);
             assert_ne!(requests[1].id, requests[2].id);
-            lease.close();
+            lease.close().unwrap();
         }
         _ => panic!("unknown scenario {scenario}"),
     }
@@ -557,14 +564,14 @@ async fn does_not_retain_replaced_integrations_after_their_final_binding_closes(
                     )
                     .await
                     .unwrap();
-                lease.close();
+                lease.close().unwrap();
                 producer.closed.notified().await;
                 drop(producer);
                 assert!(weak.upgrade().is_none());
             }
             let lease = fixture.lease("replacement");
             fixture.bind("chat", &lease).await.unwrap();
-            lease.close();
+            lease.close().unwrap();
             fixture.producers.closed.notified().await;
         })
         .await;
@@ -589,7 +596,7 @@ async fn dropping_the_first_waiter_does_not_drop_worker_registration() {
             fixture.producers.registering.notify_one();
             let binding = fixture.bind("chat", &lease).await.unwrap();
             assert_eq!(fixture.producers.requests.borrow().as_slice(), [binding]);
-            lease.close();
+            lease.close().unwrap();
             fixture.producers.closed.notified().await;
         })
         .await;
@@ -612,7 +619,7 @@ async fn concurrent_waiters_keep_the_concrete_session_loss_after_exhausted_retri
                 );
             }
             assert_eq!(fixture.producers.requests.borrow().len(), 3);
-            lease.close();
+            lease.close().unwrap();
         })
         .await;
 }

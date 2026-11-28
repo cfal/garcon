@@ -1,0 +1,7 @@
+{"fn":"registeredTurnRunnerTrace","args":["start"]}
+{"fn":"registeredTurnRunnerTrace","args":["resume"]}
+{"fn":"registeredTurnRunnerTrace","args":["literal"]}
+{"fn":"registeredTurnRunnerTrace","args":["setup-unknown"]}
+{"fn":"registeredTurnRunnerTrace","args":["launch-unknown"]}
+{"fn":"registeredTurnRunnerTrace","args":["launch-rejected"]}
+{"fn":"registeredTurnRunnerTrace","args":["launch-reconciled"]}

@@ -1551,6 +1551,7 @@ dependencies = [
  "garcon-executor",
  "garcon-http",
  "garcon-interface",
+ "garcon-js",
  "garcon-ledger",
  "garcon-stores",
  "http-body-util",

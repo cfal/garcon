@@ -11,35 +11,29 @@ use garcon_chats::agent_ownership_journal::{
     OwnershipLedger,
 };
 use garcon_chats::{
+    carryover::{
+        context::CreateCarriedContextInput,
+        outcome::{CarryOverNotice, CarryOverOutcome},
+    },
     registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
     store::{ChatRegistry, ChatRegistryOptions},
 };
-use garcon_contract::{
-    agents::{AgentExecutionPolicy, AgentModelOption},
-    chat_types::ChatMessage,
-    preambles::Preamble,
-};
+use garcon_contract::{agents::AgentExecutionPolicy, chat_types::ChatMessage, preambles::Preamble};
 use garcon_controller::execution::{
     ExecutionAdoption, ExecutionCommandBindings, ExecutionFoundation, ExecutionReadBindings,
     ExecutionRuntimeBindings, ExecutionStartup, start_execution, start_execution_reads,
 };
 use garcon_execution::{
     agent_registry::AdoptionChatRegistry,
-    catalog_service::{AgentCatalogService, CatalogEndpointResolver, ModelImageSupport},
     control_state::StoredControlInputEntry,
     queued_steer_delivery::QueuedSteerContent,
     registered_input::InputPreambleSelection,
-    session_types::{AgentSteerOptions, RunAgentTurnOptions},
+    runtime_router::LaunchContext,
     transcript_notice_writer::{AppendTranscriptNotice, TranscriptNoticeInput},
-    types::{
-        AgentTurnRunnerPort, ChatExecutionCommands, ExecutionOperationResult, PrepareSteerDelivery,
-    },
+    types::{ChatExecutionCommands, ExecutionOperationResult},
 };
 use garcon_executor::{Executor, ExecutorOptions};
-use garcon_interface::{
-    execution_runtime::{ExecutionRuntimeApi, ExecutorAvailability},
-    services::{AgentSteerResult, AgentSteerTarget},
-};
+use garcon_interface::execution_runtime::{ExecutionRuntimeApi, ExecutorAvailability};
 use garcon_ledger::{
     adoption::{CarryoverQuarantine, TranscriptAdoptionOptions, TranscriptFrozenHistory},
     contracts::TranscriptViewId,
@@ -47,7 +41,13 @@ use garcon_ledger::{
     sqlite_operations::LedgerResult,
     store::TranscriptLedgerStore,
 };
-use garcon_stores::executors::config_store::ExecutorConfigStore;
+use garcon_stores::{
+    api_providers::{
+        access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
+        endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
+    },
+    executors::config_store::ExecutorConfigStore,
+};
 use serde_json::json;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
@@ -96,42 +96,6 @@ impl OwnershipLedger for Idle {
     }
 }
 
-#[async_trait(?Send)]
-impl AgentTurnRunnerPort for Idle {
-    async fn run_agent_turn(
-        &self,
-        _: &str,
-        _: &str,
-        _: RunAgentTurnOptions,
-    ) -> ExecutionOperationResult<()> {
-        unexpected()
-    }
-    async fn capture_steer_target(
-        &self,
-        _: &str,
-        _: Option<f64>,
-    ) -> ExecutionOperationResult<Option<AgentSteerTarget>> {
-        unexpected()
-    }
-    async fn steer_input(
-        &self,
-        _: &str,
-        _: &str,
-        _: &AgentSteerOptions,
-        _: Option<&AgentSteerTarget>,
-        _: PrepareSteerDelivery<'_>,
-        _: Option<f64>,
-    ) -> ExecutionOperationResult<AgentSteerResult> {
-        unexpected()
-    }
-    async fn abort_session(&self, _: &str) -> ExecutionOperationResult<bool> {
-        unexpected()
-    }
-    fn is_chat_running(&self, _: &str) -> bool {
-        false
-    }
-}
-
 impl InputPreambleSelection for Idle {
     fn resolve(&self, _: &ChatRegistryEntry) -> Vec<Preamble> {
         panic!("unexpected preamble resolution")
@@ -162,16 +126,22 @@ impl ExecutionCommandBindings for Idle {
     }
 }
 
-impl CatalogEndpointResolver for Idle {
-    fn model_supports_images(&self, _: ModelImageSupport<'_>) -> ExecutionOperationResult<bool> {
+#[async_trait(?Send)]
+impl LaunchContext for Idle {
+    async fn create_carried_context(
+        &self,
+        _: CreateCarriedContextInput<'_>,
+        _: &[u64],
+    ) -> ExecutionOperationResult<CarryOverOutcome> {
         unexpected()
     }
 
-    fn get_model_options(
+    fn append_carryover_notice(
         &self,
         _: &str,
-        _: &str,
-    ) -> ExecutionOperationResult<Vec<AgentModelOption>> {
+        _: &TranscriptViewId,
+        _: CarryOverNotice,
+    ) -> ExecutionOperationResult<()> {
         unexpected()
     }
 }
@@ -313,7 +283,21 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
             assert_eq!(controls.server_instance_id, "process-instance");
             assert!(controls.entries.is_empty());
             let adoption = reads.adoption.clone();
-            let directory = reads.directory.clone();
+            ApiProviderAssignmentStore::initialize_fresh_workspace(root)
+                .await
+                .unwrap();
+            let path = root.to_str().unwrap();
+            let access = ApiProviderAccess::new(
+                ApiProviderStore::open(path, Rc::new(garcon_js::SystemClock))
+                    .await
+                    .unwrap(),
+                ApiProviderAssignmentStore::open(path).await.unwrap(),
+                Rc::new(|id| id == "local"),
+            );
+            let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+                access,
+                Rc::new(|_, _| vec![]),
+            ));
             let mut handles = reads
                 .bind_runtime(Box::new({
                     let adoption = adoption.clone();
@@ -322,12 +306,12 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                         assert!(registry.get_running_chat_ids_snapshot().is_empty());
                         let fixture = Rc::new(Idle);
                         Ok(ExecutionRuntimeBindings {
-                            turn_runner: fixture.clone(),
                             preamble_selection: fixture.clone(),
                             commands: fixture.clone(),
-                            catalog: Rc::new(AgentCatalogService::new(directory, fixture.clone())),
+                            endpoints,
                             chat_mutation_lock: Rc::default(),
-                            notices: fixture,
+                            launch_context: fixture,
+                            max_sessions: 50.0,
                         })
                     }
                 }))
