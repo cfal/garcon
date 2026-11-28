@@ -111,6 +111,16 @@ pub struct AgentScheduleOutcomeNoticeDetail {
     pub outcome: AgentScheduleOutcome,
 }
 
+impl AgentScheduleOutcomeNoticeDetail {
+    pub fn new(correlation: AgentCommandCorrelation, outcome: AgentScheduleOutcome) -> Self {
+        Self {
+            kind: AgentScheduleOutcomeTag::AgentScheduleOutcome,
+            correlation,
+            outcome,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum AgentCommandOutcomeNoticeDetail {

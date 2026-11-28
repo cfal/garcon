@@ -7,7 +7,7 @@ use std::{
 };
 
 use garcon_base::{
-    domain_error::DomainError,
+    domain_error::as_domain_error,
     errors::error_metadata,
     log::{Logger, create_logger},
 };
@@ -137,9 +137,7 @@ impl AgentStartProgress {
     }
 
     pub fn fail(self: &Rc<Self>, error: &(dyn Error + 'static)) {
-        let explanation = error
-            .downcast_ref::<DomainError>()
-            .map(|error| error.message.as_str());
+        let explanation = as_domain_error(error).map(|error| error.message.as_str());
         if self.signal.is_cancelled() {
             // Already queued commit notifications precede the abort fallback.
             let progress = self.clone();
