@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-controller/tests/oracles/attention-tracker.ts",
+  "tests": [],
+  "inputs": "rust/garcon-controller/tests/inputs/attention-tracker.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 14,
+  "sha256": "2152fcad3bc4f4efea5340a21b02f13feb7210690d45870ea1d6589c3912ce5f"
+}
