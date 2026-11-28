@@ -1,0 +1,201 @@
+//! Ports `server/controller/scheduled-prompts/dispatcher.ts`.
+
+use std::rc::Rc;
+
+use async_trait::async_trait;
+use garcon_contract::{
+    api_providers::ApiProtocol,
+    chat_id::ChatId,
+    chat_modes::{PermissionMode, ThinkingMode},
+    executors::ExecutorId,
+    preambles::{PreambleId, PreambleSelectionChoice},
+    scheduled_prompts::{
+        ScheduledPrompt, ScheduledPromptBusyBehavior, ScheduledPromptExecutionSelection,
+        ScheduledPromptRunOutcome, ScheduledPromptTarget, render_scheduled_chat_title,
+        render_scheduled_prompt, scheduled_prompt_fits_rendered_limit,
+    },
+    template_tokens::runtime_template_values,
+};
+use garcon_interface::resources::ExecutorResult;
+use garcon_js::{Clock, OptionalNullable, json::Opaque};
+use serde::Serialize;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledChatStartInput {
+    pub chat_id: ChatId,
+    pub client_request_id: String,
+    pub client_message_id: String,
+    pub agent_id: String,
+    #[serde(skip_serializing_if = "OptionalNullable::is_absent")]
+    pub executor_id: OptionalNullable<ExecutorId>,
+    pub project_path: String,
+    pub command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub model: String,
+    pub api_provider_id: Option<String>,
+    pub model_endpoint_id: Option<String>,
+    pub model_protocol: Option<ApiProtocol>,
+    pub permission_mode: PermissionMode,
+    pub thinking_mode: ThinkingMode,
+    pub agent_settings_by_id: Opaque,
+    pub tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ordered_preamble_ids: Option<Vec<PreambleId>>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledExistingChatInput {
+    pub chat_id: String,
+    pub command: String,
+    pub busy_behavior: ScheduledPromptBusyBehavior,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_selection: Option<ScheduledPromptExecutionSelection>,
+    pub client_request_id: String,
+    pub client_message_id: String,
+}
+
+pub enum ScheduledExistingChatOutcome {
+    Sent { chat_id: String },
+    Queued { chat_id: String },
+    SkippedBusy { chat_id: String },
+}
+
+#[async_trait(?Send)]
+pub trait ScheduledPromptCommands {
+    async fn submit_scheduled_existing_chat(
+        &self,
+        input: ScheduledExistingChatInput,
+    ) -> ExecutorResult<ScheduledExistingChatOutcome>;
+
+    async fn submit_scheduled_start(
+        &self,
+        input: ScheduledChatStartInput,
+    ) -> ExecutorResult<Option<ChatId>>;
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledPromptDispatchOutcome {
+    pub outcome: ScheduledPromptRunOutcome,
+    pub chat_id: String,
+    pub message: String,
+}
+
+pub struct ScheduledPromptDispatcher {
+    commands: Rc<dyn ScheduledPromptCommands>,
+    allocate_chat_id: Rc<dyn Fn() -> ExecutorResult<ChatId>>,
+    clock: Rc<dyn Clock>,
+}
+
+impl ScheduledPromptDispatcher {
+    pub fn new(
+        commands: Rc<dyn ScheduledPromptCommands>,
+        allocate_chat_id: Rc<dyn Fn() -> ExecutorResult<ChatId>>,
+        clock: Rc<dyn Clock>,
+    ) -> Self {
+        Self {
+            commands,
+            allocate_chat_id,
+            clock,
+        }
+    }
+
+    pub async fn dispatch(
+        &self,
+        prompt: &ScheduledPrompt,
+        scheduled_for: &str,
+    ) -> ExecutorResult<ScheduledPromptDispatchOutcome> {
+        let at = self.clock.now_ms();
+        let client_request_id = format!("scheduled:{}:{scheduled_for}", prompt.id);
+        let client_message_id = format!("scheduled-message:{}:{scheduled_for}", prompt.id);
+        let chat_id = match &prompt.target {
+            ScheduledPromptTarget::ExistingChat(target) => Some(target.chat_id.as_str()),
+            ScheduledPromptTarget::NewChat(_) => None,
+        };
+        if !scheduled_prompt_fits_rendered_limit(&prompt.prompt, chat_id)? {
+            return Err(
+                "Scheduled prompt exceeds the maximum length after variable expansion".into(),
+            );
+        }
+        match &prompt.target {
+            ScheduledPromptTarget::ExistingChat(target) => {
+                let outcome = self
+                    .commands
+                    .submit_scheduled_existing_chat(ScheduledExistingChatInput {
+                        chat_id: target.chat_id.clone(),
+                        command: render_scheduled_prompt(
+                            &prompt.prompt,
+                            &runtime_template_values(&target.chat_id, at)?,
+                        )?,
+                        busy_behavior: target.busy_behavior,
+                        expected_selection: target.expected_selection.clone(),
+                        client_request_id,
+                        client_message_id,
+                    })
+                    .await?;
+                let (outcome, chat_id, message) = match outcome {
+                    ScheduledExistingChatOutcome::Sent { chat_id } => {
+                        let message = format!("Prompt sent to chat {chat_id}.");
+                        (ScheduledPromptRunOutcome::Sent, chat_id, message)
+                    }
+                    ScheduledExistingChatOutcome::Queued { chat_id } => {
+                        let message = format!("Prompt queued for busy chat {chat_id}.");
+                        (ScheduledPromptRunOutcome::Queued, chat_id, message)
+                    }
+                    ScheduledExistingChatOutcome::SkippedBusy { chat_id } => {
+                        let message = format!("Prompt skipped because chat {chat_id} was busy.");
+                        (ScheduledPromptRunOutcome::SkippedBusy, chat_id, message)
+                    }
+                };
+                Ok(ScheduledPromptDispatchOutcome {
+                    outcome,
+                    chat_id,
+                    message,
+                })
+            }
+            ScheduledPromptTarget::NewChat(target) => {
+                let chat_id = (self.allocate_chat_id)()?;
+                let values = runtime_template_values(&chat_id, at)?;
+                let input = ScheduledChatStartInput {
+                    chat_id: chat_id.clone(),
+                    client_request_id,
+                    client_message_id,
+                    agent_id: target.agent_id.clone(),
+                    executor_id: target.executor_id.clone(),
+                    project_path: target.project_path.clone(),
+                    command: render_scheduled_prompt(&prompt.prompt, &values)?,
+                    title: target
+                        .chat_title_template
+                        .as_ref()
+                        .map(|title| render_scheduled_chat_title(title, &values))
+                        .transpose()?,
+                    model: target.model.clone(),
+                    api_provider_id: target.api_provider_id.clone(),
+                    model_endpoint_id: target.model_endpoint_id.clone(),
+                    model_protocol: target.model_protocol,
+                    permission_mode: target.permission_mode,
+                    thinking_mode: target.thinking_mode,
+                    agent_settings_by_id: target.agent_settings_by_id.clone(),
+                    tags: target.tags.clone(),
+                    ordered_preamble_ids: match &target.preamble_choice {
+                        PreambleSelectionChoice::Defaults => None,
+                        PreambleSelectionChoice::Explicit {
+                            ordered_preamble_ids,
+                        } => Some(ordered_preamble_ids.clone()),
+                    },
+                };
+                if self.commands.submit_scheduled_start(input).await?.as_ref() != Some(&chat_id) {
+                    return Err("Scheduled chat start did not return the allocated chat ID".into());
+                }
+                Ok(ScheduledPromptDispatchOutcome {
+                    outcome: ScheduledPromptRunOutcome::CreatedChat,
+                    message: format!("Prompt executed successfully; created chat {chat_id}."),
+                    chat_id: chat_id.to_string(),
+                })
+            }
+        }
+    }
+}

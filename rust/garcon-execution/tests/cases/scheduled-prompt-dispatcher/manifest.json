@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-execution/tests/oracles/scheduled-prompt-dispatcher.ts",
+  "tests": [],
+  "inputs": "rust/garcon-execution/tests/inputs/scheduled-prompt-dispatcher.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 15,
+  "sha256": "55e623b3d2d520316856882a535e01312472bab171991b13b43a3b007e25351e"
+}
