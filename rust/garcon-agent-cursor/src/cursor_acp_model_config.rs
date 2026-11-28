@@ -1,6 +1,7 @@
 //! Ports `agents/cursor/cursor-acp-model-config.ts`.
 
 use garcon_agents_common::acp::{client::AcpClient, policy::AcpSessionConfigurationContext};
+use garcon_base::errors::NamedError;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -236,16 +237,18 @@ pub async fn configure_cursor_acp_session_options(
         for assignment in &assignments {
             let id = assignment.config_id;
             let wanted = &assignment.value;
-            let option = find_option(&options, id).ok_or_else(|| format!("Cursor did not expose {id} while selecting {model}"))?;
-            let values = option.get("options").and_then(Value::as_array).into_iter().flatten()
-                .filter_map(|option| option.get("value").and_then(Value::as_str)).collect::<Vec<_>>();
+            let option = find_option(&options, id)?.ok_or_else(|| format!("Cursor did not expose {id} while selecting {model}"))?;
+            let values = option_values(option)?;
             if !values.contains(&wanted.as_str()) {
                 let offered = if values.is_empty() { "no values".to_owned() } else { values.join(", ") };
                 return Err(format!("Cursor model {model} requires {id}={wanted}, but Cursor only offered {offered}").into());
             }
             let result = client.set_session_config_option(session_id, id, wanted).await?;
+            if result.is_null() {
+                return Err(type_error("null is not an object (evaluating '(await context.client.setSessionConfigOption({\n        sessionId: context.sessionId,\n        configId: assignment.configId,\n        value: assignment.value\n      })).configOptions')"));
+            }
             options = result.get("configOptions").filter(|value| !value.is_null()).cloned().unwrap_or_else(|| json!([]));
-            let current = find_option(&options, id).and_then(|option| option.get("currentValue"));
+            let current = find_option(&options, id)?.and_then(|option| option.get("currentValue"));
             if current.and_then(Value::as_str) != Some(wanted) {
                 let current = current.filter(|value| !value.is_null()).map(|value| garcon_base::errors::js_string(garcon_base::errors::ErrorInput::Json(value)).into_owned()).unwrap_or_else(|| "missing".into());
                 return Err(format!("Cursor did not apply requested model {model}. Expected {id}={wanted}, got {current}.").into());
@@ -281,9 +284,46 @@ pub async fn configure_cursor_acp_session_options(
     Ok(options)
 }
 
-fn find_option<'a>(options: &'a Value, id: &str) -> Option<&'a Value> {
-    options
-        .as_array()?
-        .iter()
-        .find(|option| option.get("id").and_then(Value::as_str) == Some(id))
+fn find_option<'a>(options: &'a Value, id: &str) -> ExecutorResult<Option<&'a Value>> {
+    let options = options.as_array().ok_or_else(|| type_error(
+        "options.find is not a function. (In 'options.find((option) => option.id === configId)', 'options.find' is undefined)",
+    ))?;
+    for option in options {
+        if option.is_null() {
+            return Err(type_error("null is not an object (evaluating 'option.id')"));
+        }
+        if option.get("id").and_then(Value::as_str) == Some(id) {
+            return Ok(Some(option));
+        }
+    }
+    Ok(None)
+}
+
+fn option_values(option: &Value) -> ExecutorResult<Vec<&str>> {
+    let mut values = Vec::new();
+    for entry in option
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if entry.is_null() {
+            return Err(type_error(
+                "null is not an object (evaluating 'entry.value')",
+            ));
+        }
+        if let Some(value) = entry.get("value").and_then(Value::as_str) {
+            values.push(value);
+        }
+    }
+    Ok(values)
+}
+
+fn type_error(message: &str) -> Box<dyn std::error::Error> {
+    NamedError {
+        name: "TypeError".into(),
+        message: message.into(),
+        code: None,
+    }
+    .into()
 }

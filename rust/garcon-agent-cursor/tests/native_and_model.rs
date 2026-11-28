@@ -10,6 +10,23 @@ use garcon_cases::{CaseError, replay, text, unknown};
 use serde_json::{Value, json};
 
 #[test]
+fn cursor_cli_model_lines_match_bun() {
+    replay(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/models"),
+        |function, args| {
+            if function != "parseCursorModelsOutput" {
+                return Err(CaseError::unhandled(function));
+            }
+            let output = text(function, args.first())?
+                .ok_or_else(|| CaseError::undeliverable("model output must be a string"))?;
+            Ok(json!(
+                garcon_agent_cursor::cursor_models::parse_cursor_models_output(output)
+            ))
+        },
+    );
+}
+
+#[test]
 fn cursor_model_selection_matches_bun() {
     replay(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/acp-model-config"),

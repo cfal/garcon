@@ -995,6 +995,8 @@ name = "garcon-agent-codex"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
+ "encoding_rs",
  "futures",
  "garcon-agents-common",
  "garcon-base",
@@ -1009,6 +1011,7 @@ dependencies = [
  "oxc_parser",
  "oxc_semantic",
  "oxc_span",
+ "portable-pty",
  "regress",
  "serde",
  "serde_json",
@@ -1017,12 +1020,15 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]
 name = "garcon-agent-cursor"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "futures",
  "garcon-agents-common",
  "garcon-base",
  "garcon-cases",
@@ -1030,10 +1036,16 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "indexmap",
+ "libc",
+ "md-5",
  "regress",
+ "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]
@@ -1316,10 +1328,13 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures",
+ "garcon-agent-antigravity",
+ "garcon-agent-cursor",
  "garcon-agent-direct-anthropic-compatible",
  "garcon-agent-direct-openai-compatible",
  "garcon-agent-direct-openai-responses-compatible",
  "garcon-agent-opencode",
+ "garcon-agent-pi",
  "garcon-base",
  "garcon-cases",
  "garcon-contract",
@@ -2180,6 +2195,16 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest 0.10.7",
+]
 
 [[package]]
 name = "memchr"
