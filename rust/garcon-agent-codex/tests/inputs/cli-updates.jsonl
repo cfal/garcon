@@ -1,0 +1,5 @@
+{"fn":"codexStandaloneHome","args":["C:\\packages\\standalone\\0.171.0\\codex.exe"]}
+{"fn":"codexStandaloneHome","args":["/home/synthetic/PACKAGES/Standalone/bin/codex"]}
+{"fn":"codexStandaloneHome","args":["/synthetic/packages/standalone/older/packages/standalone/codex"]}
+{"fn":"parseCodexChannelRelease","args":["{\"tag_name\":\"rust-v0.171.0-alpha.1\"}"]}
+{"fn":"parseCodexChannelRelease","args":["{\"tag_name\":\"rust-v0.171.0\"} extra"]}

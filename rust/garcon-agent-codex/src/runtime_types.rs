@@ -70,7 +70,7 @@ impl CodexExecutionRequest {
 
 pub struct CodexStartRequest {
     pub execution: CodexExecutionRequest,
-    pub on_session_activated: Option<Rc<dyn Fn(CodexStartedSession)>>,
+    pub on_session_activated: Option<Rc<dyn Fn(CodexStartedSession) -> ExecutorResult<()>>>,
 }
 
 pub struct CodexResumeRequest {

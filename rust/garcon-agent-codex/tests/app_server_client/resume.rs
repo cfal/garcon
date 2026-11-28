@@ -85,7 +85,7 @@ async fn resume_reconciles_a_missing_path_and_reuses_the_writer_for_compaction()
             Rc::new(move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
                 let mut options = fixture.options("managed-resume");
                 options.env.insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), native_path.clone());
-                CodexAppServerClient::new(options)
+                Ok(CodexAppServerClient::new(options))
             })
         };
         let clock = Rc::new(ManualClock::new(0));
@@ -142,7 +142,7 @@ async fn concurrent_resume_and_compaction_do_not_replace_an_active_writer() {
                         options
                             .env
                             .insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), path.clone());
-                        CodexAppServerClient::new(options)
+                        Ok(CodexAppServerClient::new(options))
                     },
                 )
             };
@@ -220,7 +220,7 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
                         options
                             .env
                             .insert("SYNTHETIC_CODEX_SETTINGS_RELEASE".into(), release.clone());
-                        CodexAppServerClient::new(options)
+                        Ok(CodexAppServerClient::new(options))
                     },
                 )
             };

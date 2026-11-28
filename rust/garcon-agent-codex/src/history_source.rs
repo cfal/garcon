@@ -17,7 +17,7 @@ use crate::{
 };
 
 pub struct CodexHistoryService {
-    pub create_client: Rc<dyn Fn() -> CodexAppServerClient>,
+    pub create_client: Rc<dyn Fn() -> ExecutorResult<CodexAppServerClient>>,
     pub logger: Rc<dyn AgentLogger>,
 }
 

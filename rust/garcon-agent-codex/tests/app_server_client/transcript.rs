@@ -18,7 +18,7 @@ async fn native_evidence_keeps_pathless_identity_but_fails_closed_for_explicit_l
         .run_until(async {
             let fixture = Rc::new(Fixture::new(FIXTURE));
             let make_client =
-                Rc::new(move || CodexAppServerClient::new(fixture.options("no-rollout")));
+                Rc::new(move || Ok(CodexAppServerClient::new(fixture.options("no-rollout"))));
             let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
                 Rc::new({
                     let make_client = make_client.clone();

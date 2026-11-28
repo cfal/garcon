@@ -53,7 +53,7 @@ async fn pagination_and_rollout_evidence_match_bun_for_order_and_failures() {
                     }));
                     options.env.insert("SYNTHETIC_CODEX_TRACE".into(), trace.clone());
                     options.env.insert("SYNTHETIC_CODEX_MODE".into(), mode.into());
-                    CodexAppServerClient::new(options)
+                    Ok(CodexAppServerClient::new(options))
                 })
             };
             let source = PaginatedCodexHistorySource {

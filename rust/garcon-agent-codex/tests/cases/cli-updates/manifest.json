@@ -1,0 +1,13 @@
+{
+  "module": "server-agents/codex/src/agents/codex/cli-updates.ts",
+  "tests": [
+    "rust/garcon-agent-codex/tests/oracles/cli-updates.suite.ts"
+  ],
+  "inputs": "rust/garcon-agent-codex/tests/inputs/cli-updates.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 132,
+  "sha256": "21da6595116a7bb6858fd6f3da6a62c5a70ac010f67ba9df3d032adcfb77fae1"
+}
