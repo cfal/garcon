@@ -1,0 +1,588 @@
+//! Seeds the new ledger from the selected conversation or the forked native history.
+
+use std::{
+    cell::{Cell, RefCell},
+    error::Error,
+    future::ready,
+    rc::Rc,
+};
+
+use async_trait::async_trait;
+use futures::TryStreamExt;
+use garcon_base::{
+    domain_error::{DomainError, as_domain_error},
+    event_loop::EventLoopSteps,
+    log::{Logger, create_logger},
+};
+use garcon_chats::{
+    agent_ownership_journal::AgentOwnershipJournal,
+    chat_title::resolve_chat_title,
+    metadata_store::MetadataIndex,
+    preambles::boundary::{LifecyclePreambleBoundaryKind, create_preamble_boundary_binding},
+    registry_contracts::ChatRegistryEntry,
+    store::{ChatRegistry, NewChatRegistryEntry},
+};
+use garcon_contract::{
+    chat_id::ChatId,
+    chat_parentage::{ChatLineage, ChatLineageKind},
+    error_codes::ErrorCode,
+    preambles::ChatPreambleSelection,
+    transcript_notice_details::is_preamble_application_notice_detail,
+};
+use garcon_interface::producer::AgentEstablishedSession;
+use garcon_js::{Clock, clock::to_iso_string, json::Opaque};
+use garcon_ledger::{
+    contracts::{
+        LedgerNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft,
+        is_presentation_only_provider_row,
+    },
+    preamble_history::PreambleHistoryCollector,
+    projection::frozen_conversation_drafts,
+    store::{
+        InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal, TranscriptWatermark,
+    },
+};
+use garcon_stores::settings::SettingsStore;
+use uuid::Uuid;
+
+use crate::{
+    fork_native_history_reader::ForkNativeHistoryInput,
+    session_types::{ForkedAgentSessionOutcome, NativeForkCleanup, StartedAgentSession},
+    types::ExecutionOperationResult,
+};
+
+#[cfg(test)]
+mod tests;
+
+pub struct ForkSessionRequest<'a> {
+    pub source: &'a ChatRegistryEntry,
+    pub source_chat_id: &'a ChatId,
+    pub target_chat_id: &'a ChatId,
+    pub point: Option<ForkSessionPoint<'a>>,
+    pub signal: TranscriptReadSignal<'a>,
+}
+
+pub struct ForkSessionPoint<'a> {
+    pub ordinal: u64,
+    pub provider_meta: Option<&'a Opaque>,
+}
+
+#[async_trait(?Send)]
+pub trait ForkSessions {
+    async fn fork(
+        &self,
+        request: ForkSessionRequest<'_>,
+    ) -> ExecutionOperationResult<Option<ForkedAgentSessionOutcome>>;
+    async fn discard(&self, cleanup: &NativeForkCleanup) -> ExecutionOperationResult<()>;
+    async fn read_history(
+        &self,
+        input: ForkNativeHistoryInput<'_>,
+    ) -> ExecutionOperationResult<Option<Vec<LedgerRowDraft>>>;
+}
+
+pub struct ForkChatService {
+    pub registry: Rc<ChatRegistry>,
+    pub settings: Rc<SettingsStore>,
+    pub metadata: Rc<MetadataIndex>,
+    pub ledger: Rc<TranscriptLedgerStore>,
+    pub ownership: Rc<AgentOwnershipJournal>,
+    pub sessions: Rc<dyn ForkSessions>,
+    pub clock: Rc<dyn Clock>,
+    pub new_ownership_epoch: Option<Rc<dyn Fn() -> String>>,
+}
+
+pub struct ForkChatInput<'a> {
+    pub source: &'a ChatRegistryEntry,
+    pub source_chat_id: &'a ChatId,
+    pub target_chat_id: &'a ChatId,
+    pub signal: TranscriptReadSignal<'a>,
+    pub up_to_ordinal: Option<u64>,
+    pub allow_handoff_fork: bool,
+}
+
+pub struct ForkedChat {
+    pub source_chat_id: ChatId,
+    pub chat_id: ChatId,
+    pub agent_id: String,
+    pub agent_session_id: Option<String>,
+    pub native_cleanup: Option<NativeForkCleanup>,
+    rollback: ForkRollback,
+}
+
+impl ForkedChat {
+    pub async fn rollback(&self) -> ExecutionOperationResult<()> {
+        self.rollback.run().await
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{failure}")]
+pub struct ForkCreationCleanupError {
+    #[source]
+    failure: ForkCleanupErrors,
+    pub native_cleanup: NativeForkCleanup,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct ForkCleanupErrors {
+    message: String,
+    #[source]
+    primary: Box<dyn Error>,
+    pub other: Vec<Box<dyn Error>>,
+}
+
+impl ForkChatService {
+    pub async fn create(&self, input: ForkChatInput<'_>) -> ExecutionOperationResult<ForkedChat> {
+        let ForkChatInput {
+            source,
+            source_chat_id,
+            target_chat_id,
+            signal,
+            up_to_ordinal,
+            allow_handoff_fork,
+        } = input;
+        signal.check()?;
+        let started_at = self.clock.now_ms();
+        let source_view = self
+            .ledger
+            .current_view(source_chat_id)?
+            .ok_or_else(|| unavailable("Source transcript is unavailable"))?;
+        let watermark = self.ledger.high_watermark(source_chat_id)?;
+        let ordinal = up_to_ordinal.unwrap_or(watermark.ordinal);
+        if ordinal > watermark.ordinal {
+            return Err(unavailable("Fork message is outside the source transcript").into());
+        }
+        let selected = TranscriptWatermark {
+            view_id: watermark.view_id,
+            ordinal,
+        };
+        let rows = self
+            .ledger
+            .row_pages_through(source_chat_id, &selected, 1, Some(signal))
+            .try_fold(Vec::new(), |mut rows, page| {
+                rows.extend(page);
+                ready(Ok(rows))
+            })
+            .await?;
+        signal.check()?;
+        if matches!(rows.last().map(|row| &row.data), Some(LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(detail), .. })
+            if is_preamble_application_notice_detail(detail))
+        {
+            return Err(unavailable(
+                "Fork message cannot split a preamble application from its user input",
+            )
+            .into());
+        }
+        let mut steps = EventLoopSteps::new("fork-chat:project-source");
+        let anchor = match up_to_ordinal {
+            None => None,
+            Some(_) => {
+                native_fork_anchor(&rows, source_view.content_start_ordinal, signal, &mut steps)
+                    .await?
+            }
+        };
+        let mut native = None;
+        let mut cleanup = None;
+        if source
+            .agent_session_id
+            .as_ref()
+            .is_some_and(|id| !id.is_empty())
+            && (up_to_ordinal.is_none() || anchor.is_some())
+        {
+            let point = up_to_ordinal.map(|ordinal| ForkSessionPoint {
+                ordinal,
+                provider_meta: anchor.and_then(|anchor| anchor.provider_meta.as_ref()),
+            });
+            let request = ForkSessionRequest {
+                source,
+                source_chat_id,
+                target_chat_id,
+                point,
+                signal,
+            };
+            match self.sessions.fork(request).await {
+                Ok(Some(ForkedAgentSessionOutcome::Materialized {
+                    session,
+                    cleanup: owner,
+                })) => {
+                    native = Some(session);
+                    cleanup = Some(*owner);
+                }
+                Ok(Some(ForkedAgentSessionOutcome::Unmaterialized)) if !allow_handoff_fork => {
+                    signal.check()?;
+                    return Err(DomainError::new(ErrorCode::TRANSCRIPT_NOT_YET_PERSISTED,
+                        "The native fork is not materialized yet. Try again shortly or confirm a handoff fork.", 409, true).into());
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    signal.check()?;
+                    if !allow_handoff_fork
+                        || !as_domain_error(error.as_ref()).is_some_and(|error| {
+                            error.code == ErrorCode::TRANSCRIPT_NOT_YET_PERSISTED
+                        })
+                    {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        if let Err(error) = signal
+            .check()
+            .and_then(|()| validate_seed_receipt(source, native.as_ref()))
+        {
+            return Err(self
+                .discard_after_failure(error, cleanup.as_ref(), None)
+                .await);
+        }
+        let collision =
+            || -> Box<dyn Error> { format!("Chat ID collision: {target_chat_id}").into() };
+        match self.ledger.current_view(target_chat_id) {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                return Err(self
+                    .discard_after_failure(collision(), cleanup.as_ref(), None)
+                    .await);
+            }
+            Err(error) => {
+                return Err(self
+                    .discard_after_failure(error, cleanup.as_ref(), None)
+                    .await);
+            }
+        }
+        let native_seed = if let Some(fork) = &cleanup {
+            let history = async {
+                let mut evidence = PreambleHistoryCollector::default();
+                let first =
+                    rows.partition_point(|row| row.ordinal < source_view.content_start_ordinal);
+                for row in &rows[first..] {
+                    signal.check()?;
+                    evidence.add_row(row)?;
+                    steps.next().await;
+                }
+                let seed = self
+                    .sessions
+                    .read_history(ForkNativeHistoryInput {
+                        target_chat_id,
+                        source_session: source,
+                        fork,
+                        signal,
+                        preamble_evidence: &evidence.finish()?,
+                    })
+                    .await?;
+                signal.check()?;
+                Ok(seed)
+            }
+            .await;
+            match history {
+                Ok(seed) => seed,
+                Err(error) => {
+                    return Err(self
+                        .discard_after_failure(error, cleanup.as_ref(), Some(signal))
+                        .await);
+                }
+            }
+        } else {
+            None
+        };
+        let seed = async {
+            let at = native
+                .as_ref()
+                .map(|_| to_iso_string(self.clock.now_ms()))
+                .transpose()?;
+            let source_rows = if native_seed.is_some() {
+                &rows[..rows.partition_point(|row| row.ordinal < source_view.content_start_ordinal)]
+            } else {
+                &rows
+            };
+            let mut drafts = Vec::new();
+            for batch in source_rows.chunks(64) {
+                signal.check()?;
+                drafts.extend(frozen_conversation_drafts(batch));
+                steps.next().await;
+            }
+            let copied_rows = drafts.len();
+            if let (Some(native), Some(at)) = (&native, at) {
+                drafts.push(LedgerRowDraft {
+                    at,
+                    provider_meta: None,
+                    data: LedgerRowData::Session {
+                        detail: AgentEstablishedSession {
+                            agent_session_id: native.agent_session_id.clone(),
+                            native_session: native.native_session.clone(),
+                            native_seed_receipt: native.native_seed_receipt.clone(),
+                        },
+                    },
+                });
+            }
+            if let Some(native_seed) = native_seed {
+                drafts.extend(native_seed);
+            }
+            self.ledger
+                .seed_current_view(
+                    target_chat_id,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: copied_rows as u64 + 1,
+                        rows: &drafts,
+                    },
+                )
+                .await?;
+            Ok(copied_rows)
+        }
+        .await;
+        let copied_rows = match seed {
+            Ok(copied) => copied,
+            Err(error) => {
+                return Err(self
+                    .discard_after_failure(error, cleanup.as_ref(), None)
+                    .await);
+            }
+        };
+        let epoch = self
+            .new_ownership_epoch
+            .as_ref()
+            .map_or_else(|| Uuid::new_v4().to_string(), |new| new());
+        let entry = fork_entry(source, source_chat_id, &selected, native.as_ref(), epoch);
+        let added = self.registry.add_chat(NewChatRegistryEntry {
+            id: target_chat_id.clone(),
+            entry,
+        });
+        if !matches!(added, Ok(true)) {
+            let failure = added
+                .err()
+                .map_or_else(collision, |error| Box::new(error) as Box<dyn Error>);
+            self.ledger.delete_chat(target_chat_id)?;
+            return Err(self
+                .discard_after_failure(failure, cleanup.as_ref(), None)
+                .await);
+        }
+
+        let rollback = ForkRollback {
+            chat: target_chat_id.clone(),
+            settings: self.settings.clone(),
+            ownership: self.ownership.clone(),
+            sessions: self.sessions.clone(),
+            native: RefCell::new(cleanup.clone()),
+            complete: Cell::new(false),
+        };
+        let activate = async {
+            self.registry.flush().await?;
+            signal.check()?;
+            self.settings.ensure_in_normal(target_chat_id).await?;
+            signal.check()?;
+            if let Some(meta) = self
+                .metadata
+                .get_chat_metadata(source_chat_id)
+                .filter(|meta| !meta.first_message.is_empty())
+            {
+                self.metadata
+                    .add_new_chat_metadata(target_chat_id, &meta.first_message)?;
+            }
+            self.settings
+                .set_derived_session_name(
+                    target_chat_id,
+                    source_chat_id,
+                    || self.registry.list_chat_ids(),
+                    |id, name| {
+                        let meta = self.metadata.get_chat_metadata(id);
+                        resolve_chat_title(
+                            name,
+                            meta.as_ref().map(|meta| meta.first_message.as_str()),
+                        )
+                        .to_owned()
+                    },
+                )
+                .await?;
+            signal.check()
+        }
+        .await;
+        if let Err(error) = activate {
+            let failed = rollback.run().await;
+            let error = signal.check().err().unwrap_or(error);
+            return Err(match failed {
+                Ok(()) => error,
+                Err(failure) => {
+                    let failure = ForkCleanupErrors {
+                        message: format!("Failed to create and roll back fork {target_chat_id}"),
+                        primary: error,
+                        other: vec![failure],
+                    };
+                    match rollback.native.take() {
+                        Some(native_cleanup) => Box::new(ForkCreationCleanupError {
+                            failure,
+                            native_cleanup,
+                        }),
+                        None => Box::new(failure),
+                    }
+                }
+            });
+        }
+        create_logger("chats:fork").info(&format!("fork created: {source_chat_id} -> {target_chat_id}, copied {copied_rows} rows in {} ms", self.clock.now_ms() - started_at));
+        Ok(ForkedChat {
+            source_chat_id: source_chat_id.clone(),
+            chat_id: target_chat_id.clone(),
+            agent_id: source.agent_id.clone(),
+            agent_session_id: native.map(|session| session.agent_session_id),
+            native_cleanup: cleanup,
+            rollback,
+        })
+    }
+
+    async fn discard_after_failure(
+        &self,
+        error: Box<dyn Error>,
+        cleanup: Option<&NativeForkCleanup>,
+        signal: Option<TranscriptReadSignal<'_>>,
+    ) -> Box<dyn Error> {
+        let failure = match cleanup {
+            Some(cleanup) => self.sessions.discard(cleanup).await.err(),
+            None => None,
+        };
+        let error = signal
+            .and_then(|signal| signal.check().err())
+            .unwrap_or(error);
+        match failure {
+            Some(failure) => Box::new(ForkCleanupErrors {
+                message: error.to_string(),
+                primary: error,
+                other: vec![failure],
+            }),
+            None => error,
+        }
+    }
+
+    pub async fn rollback_target(&self, chat: &ChatId) -> ExecutionOperationResult<()> {
+        rollback_target(chat, &self.settings, &self.ownership).await
+    }
+}
+
+struct ForkRollback {
+    chat: ChatId,
+    settings: Rc<SettingsStore>,
+    ownership: Rc<AgentOwnershipJournal>,
+    sessions: Rc<dyn ForkSessions>,
+    native: RefCell<Option<NativeForkCleanup>>,
+    complete: Cell<bool>,
+}
+
+impl ForkRollback {
+    async fn run(&self) -> ExecutionOperationResult<()> {
+        if self.complete.get() {
+            return Ok(());
+        }
+        let local_error = rollback_target(&self.chat, &self.settings, &self.ownership)
+            .await
+            .err();
+        let native = self.native.borrow().clone();
+        let native_error = if let Some(cleanup) = native.as_ref() {
+            match self.sessions.discard(cleanup).await {
+                Ok(()) => {
+                    self.native.replace(None);
+                    None
+                }
+                Err(error) => Some(error),
+            }
+        } else {
+            None
+        };
+        let mut errors = local_error.into_iter().chain(native_error);
+        if let Some(primary) = errors.next() {
+            return Err(Box::new(ForkCleanupErrors {
+                message: format!("Failed to roll back fork {}", self.chat),
+                primary,
+                other: errors.collect(),
+            }));
+        }
+        self.complete.set(true);
+        Ok(())
+    }
+}
+
+async fn rollback_target(
+    chat: &ChatId,
+    settings: &SettingsStore,
+    ownership: &Rc<AgentOwnershipJournal>,
+) -> ExecutionOperationResult<()> {
+    let (order, name) = futures::join!(
+        settings.remove_from_all_order_lists(chat),
+        settings.remove_session_name(chat)
+    );
+    order?;
+    name?;
+    ownership.delete(chat).await
+}
+
+fn unavailable(message: &'static str) -> DomainError {
+    DomainError::new(ErrorCode::TRANSCRIPT_UNAVAILABLE, message, 422, false)
+}
+
+async fn native_fork_anchor<'a>(
+    rows: &'a [LedgerRow],
+    start: u64,
+    signal: TranscriptReadSignal<'_>,
+    steps: &mut EventLoopSteps,
+) -> ExecutionOperationResult<Option<&'a LedgerRow>> {
+    for row in rows.iter().rev().take_while(|row| row.ordinal >= start) {
+        signal.check()?;
+        if matches!(row.data, LedgerRowData::ProviderRow { .. })
+            && !is_presentation_only_provider_row(row)
+        {
+            return Ok(Some(row));
+        }
+        steps.next().await;
+    }
+    Ok(None)
+}
+
+fn validate_seed_receipt(
+    source: &ChatRegistryEntry,
+    native: Option<&StartedAgentSession>,
+) -> ExecutionOperationResult<()> {
+    let Some(native) = native else { return Ok(()) };
+    let Some(actual) = &native.native_seed_receipt else {
+        return Ok(());
+    };
+    let Some(mut expected) = source.native_seed_receipt.clone() else {
+        return Err("Forked agent returned an unexpected carried-context receipt".into());
+    };
+    expected
+        .agent_session_id
+        .clone_from(&native.agent_session_id);
+    if &expected != actual {
+        return Err("Forked agent returned an invalid carried-context receipt".into());
+    }
+    Ok(())
+}
+
+fn fork_entry(
+    source: &ChatRegistryEntry,
+    source_chat_id: &ChatId,
+    selection: &TranscriptWatermark,
+    native: Option<&StartedAgentSession>,
+    epoch: String,
+) -> ChatRegistryEntry {
+    let boundary = create_preamble_boundary_binding(LifecyclePreambleBoundaryKind::Fork, epoch);
+    ChatRegistryEntry {
+        agent_session_id: native.map(|session| session.agent_session_id.clone()),
+        native_session: native.and_then(|session| session.native_session.clone()),
+        native_seed_receipt: native.and_then(|session| session.native_seed_receipt.clone()),
+        agent_ownership_epoch: boundary.agent_ownership_epoch,
+        pending_preamble_boundary: Some(boundary.pending_preamble_boundary),
+        carry_over_segments: vec![],
+        carry_over_migration_quarantine: None,
+        parent_chat_id: None,
+        lineage: Some(ChatLineage {
+            source_chat_id: source_chat_id.clone(),
+            kind: ChatLineageKind::Fork,
+            transcript_view_id: selection.view_id.as_str().into(),
+            ordinal: selection.ordinal,
+        }),
+        preamble_selection: ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: source.preamble_selection.ordered_preamble_ids.clone(),
+        },
+        last_read_at: garcon_js::OptionalNullable::ABSENT,
+        ..source.clone()
+    }
+}
