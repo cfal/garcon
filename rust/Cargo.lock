@@ -1133,6 +1133,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-agent-shell"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "garcon-agents-common",
+ "garcon-base",
+ "garcon-cases",
+ "garcon-contract",
+ "garcon-interface",
+ "garcon-js",
+ "indexmap",
+ "libc",
+ "nix",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "garcon-agents-common"
 version = "0.0.0"
 dependencies = [
@@ -1328,6 +1352,7 @@ dependencies = [
  "bytes",
  "futures",
  "garcon-agent-antigravity",
+ "garcon-agent-claude",
  "garcon-agent-cursor",
  "garcon-agent-direct-anthropic-compatible",
  "garcon-agent-direct-openai-compatible",

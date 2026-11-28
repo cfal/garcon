@@ -5,10 +5,20 @@ import { Database } from 'bun:sqlite';
 import {
   cursorAcpStoreDbPath, cursorStreamJsonStoreDbPath, loadImportableCursorChatMessagesBySessionId,
 } from '../../../../server-agents/cursor/src/agents/cursor/history-loader.ts';
+import { diagnosticErrorCode } from '../../../../server/common/errors.ts';
 
 const [home, project, scenario] = process.argv.slice(2);
 if (!home || !project || !scenario) throw new Error('Expected synthetic home, project and scenario');
 const session = 'synthetic-session';
+if (scenario === 'diagnostic') {
+  try {
+    await loadImportableCursorChatMessagesBySessionId(session, project, home);
+  } catch (error) {
+    console.log(diagnosticErrorCode(error));
+    process.exit(0);
+  }
+  throw new Error('Expected the synthetic store to fail to load');
+}
 const file = scenario === 'stream'
   ? cursorStreamJsonStoreDbPath(session, project, home)
   : cursorAcpStoreDbPath(session, home);
