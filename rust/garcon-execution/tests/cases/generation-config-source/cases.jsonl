@@ -1,0 +1,6 @@
+{"id":"hasExplicitGenerationSelection#0","fn":"hasExplicitGenerationSelection","args":[{"agentId":"direct-openai-compatible","model":"configured-model"}],"result":true,"origin":"rust/garcon-execution/tests/inputs/generation-config-source.jsonl:1"}
+{"id":"hasExplicitGenerationSelection#1","fn":"hasExplicitGenerationSelection","args":[{"agentId":"alpha"}],"result":false,"origin":"rust/garcon-execution/tests/inputs/generation-config-source.jsonl:2"}
+{"id":"hasExplicitGenerationSelection#2","fn":"hasExplicitGenerationSelection","args":[{"agentId":"alpha","model":"  "}],"result":false,"origin":"rust/garcon-execution/tests/inputs/generation-config-source.jsonl:3"}
+{"id":"hasExplicitGenerationSelection#3","fn":"hasExplicitGenerationSelection","args":[false],"result":false,"origin":"rust/garcon-execution/tests/inputs/generation-config-source.jsonl:4"}
+{"id":"hasExplicitGenerationSelection#4","fn":"hasExplicitGenerationSelection","args":[null],"result":false,"origin":"rust/garcon-execution/tests/inputs/generation-config-source.jsonl:5"}
+{"id":"hasExplicitGenerationSelection#5","fn":"hasExplicitGenerationSelection","args":[{"agentId":"UNSUPPORTED","model":"preserve"}],"result":true,"origin":"rust/garcon-execution/tests/inputs/generation-config-source.jsonl:6"}
