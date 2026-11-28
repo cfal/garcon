@@ -4,6 +4,7 @@
 //! Local executor is injected by the binary that composes it; this crate never
 //! depends on an executor crate.
 
+mod chat_surface;
 pub mod config;
 pub mod execution;
 mod provider_configuration;
