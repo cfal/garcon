@@ -26,7 +26,6 @@ pub mod registry_contracts;
 pub mod registry_entry_codec;
 pub mod shares;
 pub mod store;
-pub mod task_worker;
 pub mod token_fitting;
 pub mod transcript_export;
 pub mod transcript_rendering;

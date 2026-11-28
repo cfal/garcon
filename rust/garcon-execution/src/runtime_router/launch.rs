@@ -207,7 +207,7 @@ impl RegisteredTurnRunner {
             if let Some(on_context) = &on_context { on_context(ContextPreparationPhase::StartingAgent)?; }
             let call = sending(&options, deadline);
             let context = self.context(chat, &entry, &options, &selection, &run_id, &integration, lease, call.clone(), submission).await?;
-            let request = AgentStartRequestV5 { context, prompt: outbound_prompt, attachments, carried_context: carryover.context };
+            let request = AgentStartRequestV5 { context, prompt: outbound_prompt, prompt_had_unpaired_surrogate: false, attachments, carried_context: carryover.context };
             Self::assert_admission(&options)?;
             self.options.endpoints.resolve_endpoint_reference(&selection)?;
             state.invoked = true;
@@ -285,6 +285,7 @@ impl RegisteredTurnRunner {
                 agent_session_id,
                 native_session: entry.native_session,
                 prompt: outbound_prompt,
+                prompt_had_unpaired_surrogate: false,
                 attachments,
             };
             Self::assert_admission(&options)?;

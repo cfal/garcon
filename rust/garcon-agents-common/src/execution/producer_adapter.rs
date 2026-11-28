@@ -229,6 +229,7 @@ impl AgentProducerAdapter {
             native_session,
             prompt,
             attachments,
+            ..
         } = request;
         let Prepared {
             operation,
@@ -389,6 +390,7 @@ impl AgentExecutionV5 for AgentProducerAdapter {
             prompt,
             attachments,
             carried_context,
+            ..
         } = request;
         let Prepared {
             operation,

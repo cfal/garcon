@@ -1,7 +1,10 @@
 use std::collections::VecDeque;
 
 use futures::{Stream, StreamExt};
-use garcon_base::stored_json::parse_stored_json;
+use garcon_base::{
+    domain_error::{DomainError, DomainErrorKind},
+    stored_json::parse_stored_json,
+};
 use garcon_contract::{
     chat_types::AgentSwitchMessage,
     transcript_seed::{
@@ -13,7 +16,7 @@ use tokio::task::spawn_blocking;
 
 use super::{writes::require_segment_id, *};
 use crate::carryover::{
-    page_codec::{check_signal, decode_carry_over_page, integrity},
+    page_codec::{CarryOverPageIntegrityError, check_signal, decode_carry_over_page, integrity},
     segment_types::parse_carry_over_segment_index,
     segments::{assert_segment_binding, carry_over_layout},
 };
@@ -26,7 +29,7 @@ impl CarryOverTranscriptStore {
         &self,
         refs: &[CarryOverSegmentRef],
         signal: Option<&CancellationToken>,
-    ) -> Result<(), CarryOverStoreError> {
+    ) -> Result<(), Box<dyn Error>> {
         let result = async {
             for reference in refs {
                 check_signal(signal)?;
@@ -47,14 +50,14 @@ impl CarryOverTranscriptStore {
             Ok(())
         }
         .await;
-        result.map_err(CarryOverStoreError::unavailable)
+        result.map_err(archive_unavailable)
     }
 
     pub async fn load_all(
         &self,
         refs: &[CarryOverSegmentRef],
         signal: Option<&CancellationToken>,
-    ) -> Result<Vec<ChatMessage>, CarryOverStoreError> {
+    ) -> Result<Vec<ChatMessage>, Box<dyn Error>> {
         Ok(self
             .load_page(refs, 0, archived_logical_count(refs), signal)
             .await?
@@ -67,7 +70,7 @@ impl CarryOverTranscriptStore {
         offset: u64,
         limit: u64,
         signal: Option<&CancellationToken>,
-    ) -> Result<CarryOverTranscriptPage, CarryOverStoreError> {
+    ) -> Result<CarryOverTranscriptPage, Box<dyn Error>> {
         let total = archived_logical_count(refs);
         let revision = carry_over_revision(refs, None);
         let mut messages = Vec::new();
@@ -121,11 +124,11 @@ impl CarryOverTranscriptStore {
         refs: &'a [CarryOverSegmentRef],
         max_messages_per_batch: u64,
         signal: Option<&'a CancellationToken>,
-    ) -> impl Stream<Item = Result<Vec<ChatMessage>, CarryOverStoreError>> + 'a {
+    ) -> impl Stream<Item = Result<Vec<ChatMessage>, Box<dyn Error>>> + 'a {
         let total = archived_logical_count(refs);
         futures::stream::try_unfold(0, move |offset| async move {
             if max_messages_per_batch == 0 || max_messages_per_batch > 9_007_199_254_740_991 {
-                return Err(CarryOverStoreError::InvalidBatchSize);
+                return Err("Carryover stream batch size must be positive".into());
             }
             if offset >= total {
                 return Ok(None);
@@ -144,7 +147,7 @@ impl CarryOverTranscriptStore {
         refs: &[CarryOverSegmentRef],
         max_bytes: Option<usize>,
         signal: Option<&CancellationToken>,
-    ) -> Result<Vec<ChatMessage>, CarryOverStoreError> {
+    ) -> Result<Vec<ChatMessage>, Box<dyn Error>> {
         let max_bytes = max_bytes.unwrap_or(PROJECTION_BYTE_LIMIT);
         let mut projection = ProjectionBuffer::new();
         let batches = self.stream(refs, PROJECTION_BATCH_LIMIT, signal);
@@ -184,10 +187,7 @@ impl CarryOverTranscriptStore {
         refs.to_vec()
     }
 
-    pub async fn read_index(
-        &self,
-        id: &str,
-    ) -> Result<Rc<CarryOverSegmentIndex>, CarryOverStoreError> {
+    pub async fn read_index(&self, id: &str) -> Result<Rc<CarryOverSegmentIndex>, Box<dyn Error>> {
         let id = require_segment_id(id)?;
         {
             let mut cache = self.0.index_cache.borrow_mut();
@@ -206,7 +206,7 @@ impl CarryOverTranscriptStore {
                 ) {
                     self.0.degraded_segments.borrow_mut().insert(id.into());
                 }
-                error.unavailable()
+                archive_unavailable(error.into())
             })?;
         let index = Rc::new(index);
         let mut cache = self.0.index_cache.borrow_mut();
@@ -231,7 +231,7 @@ impl CarryOverTranscriptStore {
         &self,
         reference: &CarryOverSegmentRef,
         signal: Option<&CancellationToken>,
-    ) -> Result<(), CarryOverStoreError> {
+    ) -> Result<(), Box<dyn Error>> {
         if reference.stored_message_count == 0 {
             return Ok(());
         }
@@ -243,7 +243,8 @@ impl CarryOverTranscriptStore {
             check_signal(signal)?;
             let messages =
                 decode_carry_over_page(&self.segment_dir(&index.id).join(&page.file), page, signal)
-                    .await?;
+                    .await
+                    .map_err(page_read_error)?;
             (digest, count) = spawn_blocking(move || {
                 for message in messages {
                     if count != 0 {
@@ -264,13 +265,13 @@ impl CarryOverTranscriptStore {
                 .degraded_segments
                 .borrow_mut()
                 .insert(reference.id.clone());
-            return Err(
-                CarryOverHistoryUnavailableError::new(io::Error::other(format!(
+            return Err(archive_unavailable(
+                format!(
                     "Carryover segment {} canonical digest mismatch",
                     reference.id
-                )))
+                )
                 .into(),
-            );
+            ));
         }
         Ok(())
     }
@@ -281,7 +282,7 @@ impl CarryOverTranscriptStore {
         start: u64,
         count: u64,
         signal: Option<&CancellationToken>,
-    ) -> Result<Vec<ChatMessage>, CarryOverStoreError> {
+    ) -> Result<Vec<ChatMessage>, Box<dyn Error>> {
         let end = reference
             .visible_message_count
             .min(start.saturating_add(count));
@@ -304,7 +305,8 @@ impl CarryOverTranscriptStore {
                     page,
                     signal,
                 )
-                .await?;
+                .await
+                .map_err(page_read_error)?;
                 let start = start.saturating_sub(first).min(decoded.len() as u64);
                 let end = end.saturating_sub(first).min(decoded.len() as u64);
                 messages.extend(
@@ -315,22 +317,21 @@ impl CarryOverTranscriptStore {
                 );
             }
             if messages.len() as u64 != end - start {
-                return Err(integrity("Carryover page range is incomplete").into());
+                return Err(page_read_error(integrity(
+                    "Carryover page range is incomplete",
+                )));
             }
             Ok(messages)
         }
         .await;
-        result.map_err(|error: CarryOverStoreError| {
-            if matches!(
-                error,
-                CarryOverStoreError::Page(CarryOverPageCodecError::Integrity(_))
-            ) {
+        result.map_err(|error| {
+            if error.is::<CarryOverPageIntegrityError>() {
                 self.0
                     .degraded_segments
                     .borrow_mut()
                     .insert(reference.id.clone());
             }
-            error.unavailable()
+            archive_unavailable(error)
         })
     }
 
@@ -338,7 +339,7 @@ impl CarryOverTranscriptStore {
         &self,
         index: &CarryOverSegmentIndex,
         signal: Option<&CancellationToken>,
-    ) -> Result<(), CarryOverStoreError> {
+    ) -> Result<(), Box<dyn Error>> {
         for page in &index.pages {
             check_signal(signal)?;
             let stat = fs::metadata(self.segment_dir(&index.id).join(&page.file)).await?;
@@ -355,6 +356,29 @@ impl CarryOverTranscriptStore {
             }
         }
         Ok(())
+    }
+}
+
+fn archive_unavailable(error: Box<dyn Error>) -> Box<dyn Error> {
+    if error.is::<LockAborted>()
+        || error
+            .downcast_ref::<DomainError>()
+            .is_some_and(|error| error.kind == DomainErrorKind::CarryOverHistoryUnavailable)
+    {
+        error
+    } else {
+        DomainError::new_carry_over_history_unavailable()
+            .with_cause(error)
+            .into()
+    }
+}
+
+fn page_read_error(error: CarryOverPageCodecError) -> Box<dyn Error> {
+    match error {
+        CarryOverPageCodecError::Aborted(error) => error.into(),
+        CarryOverPageCodecError::Io(error) => error.into(),
+        CarryOverPageCodecError::Integrity(error) => error.into(),
+        other => other.into(),
     }
 }
 

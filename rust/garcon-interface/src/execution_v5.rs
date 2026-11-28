@@ -70,6 +70,9 @@ pub struct AgentStartRequestV5 {
     #[serde(flatten)]
     pub context: AgentExecutionContextV5,
     pub prompt: String,
+    /// Set by the receiver before JSON normalization replaces lone surrogates.
+    #[serde(skip)]
+    pub prompt_had_unpaired_surrogate: bool,
     pub attachments: Vec<AgentAttachment>,
     pub carried_context: Option<CarriedContext>,
 }
@@ -82,6 +85,9 @@ pub struct AgentResumeRequestV5 {
     pub agent_session_id: String,
     pub native_session: Option<AgentNativeSessionRef>,
     pub prompt: String,
+    /// Set by the receiver before JSON normalization replaces lone surrogates.
+    #[serde(skip)]
+    pub prompt_had_unpaired_surrogate: bool,
     pub attachments: Vec<AgentAttachment>,
 }
 

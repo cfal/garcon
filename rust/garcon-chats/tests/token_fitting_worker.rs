@@ -1,15 +1,21 @@
 use std::{
+    future::Future,
+    pin::Pin,
     process::Command,
     sync::{Arc, mpsc},
     thread::{self, ThreadId},
 };
 
-use garcon_chats::{
-    task_worker::{TaskWorker, TaskWorkerError},
-    token_fitting::{
-        carryover::CompactionDestination,
-        client::{TokenFitting, TokenFittingWorker},
-    },
+use garcon_base::{
+    domain_error::as_domain_error,
+    errors::ErrorInput,
+    http_error::json_error_from_unknown,
+    keyed_lock::LockAborted,
+    task_worker::{TaskFailure, TaskWorker},
+};
+use garcon_chats::token_fitting::{
+    carryover::CompactionDestination,
+    client::{TokenFitting, TokenFittingWorker},
 };
 use garcon_contract::{chat_types::parse_chat_messages, error_codes::ErrorCode};
 use garcon_js::json;
@@ -27,8 +33,8 @@ enum Job {
     Exit,
 }
 
-fn worker() -> TaskWorker<Job, (u8, ThreadId), std::io::Error> {
-    TaskWorker::new("test", "Token fitting", |job, _| {
+fn worker() -> TaskWorker<Job, (), (u8, ThreadId)> {
+    TaskWorker::new("garcon-token-fitting-test", "Token fitting", |job, _, _| {
         let thread_id = thread::current().id();
         let value = match job {
             Job::Block { entered, release } => {
@@ -37,11 +43,17 @@ fn worker() -> TaskWorker<Job, (u8, ThreadId), std::io::Error> {
                 0
             }
             Job::Work(value) => value,
-            Job::Fail => return Err(std::io::Error::other("synthetic task failure")),
+            Job::Fail => return Err(TaskFailure::new("synthetic task failure")),
             Job::Exit => panic!("synthetic worker loss"),
         };
         Ok((value, thread_id))
     })
+}
+
+async fn start_pending<F: Future>(future: F) -> Pin<Box<F>> {
+    let mut future = Box::pin(future);
+    assert!(futures::poll!(&mut future).is_pending());
+    future
 }
 
 fn blocked_job() -> (Job, oneshot::Receiver<ThreadId>, mpsc::Sender<()>) {
@@ -63,22 +75,34 @@ async fn bounds_queued_tasks_and_releases_an_aborted_waiting_slot() {
         .run_until(async {
             let worker = worker();
             let (blocked, entered, release) = blocked_job();
-            let running = worker.run(blocked, None);
+            let running = start_pending(worker.run(blocked, vec![], None)).await;
             let running_thread = entered.await.unwrap();
             assert_ne!(running_thread, thread::current().id());
             let abort = CancellationToken::new();
-            let cancelled = worker.run(Job::Work(100), Some(&abort));
-            let waiters: Vec<_> = (1..=7)
-                .map(|value| worker.run(Job::Work(value), None))
-                .collect();
-            let err = worker.run(Job::Work(101), None).await.unwrap_err();
-            let domain = err.domain_error().unwrap();
+            let cancelled = start_pending(worker.run(Job::Work(100), vec![], Some(&abort))).await;
+            let mut waiters = Vec::new();
+            for value in 1..=7 {
+                waiters.push(start_pending(worker.run(Job::Work(value), vec![], None)).await);
+            }
+            let err = worker.run(Job::Work(101), vec![], None).await.unwrap_err();
+            let domain = as_domain_error(err.as_ref()).unwrap();
             assert_eq!(domain.code, ErrorCode::TRANSCRIPT_WORK_BUSY);
             assert_eq!(domain.status, 503);
             assert!(domain.retryable);
+            let response =
+                json_error_from_unknown(ErrorInput::Error(err.as_ref()), None, None, None).unwrap();
+            let body: Value = json::from_slice(response.body()).unwrap();
+            assert_eq!(response.status(), 503, "{body}");
+            assert_eq!(body["errorCode"], "TRANSCRIPT_WORK_BUSY");
+            assert_eq!(body["retryable"], true);
             abort.cancel();
-            let replacement = worker.run(Job::Work(8), None);
-            assert!(matches!(cancelled.await, Err(TaskWorkerError::Aborted(_))));
+            let mut replacement = Box::pin(worker.run(Job::Work(8), vec![], None));
+            let admitted = futures::poll!(&mut replacement);
+            assert!(
+                admitted.is_pending(),
+                "cancelled slot was not reusable: {admitted:?}"
+            );
+            assert!(cancelled.await.unwrap_err().is::<LockAborted>());
             release.send(()).unwrap();
             assert_eq!(running.await.unwrap(), (0, running_thread));
             for (index, waiting) in waiters.into_iter().enumerate() {
@@ -97,11 +121,12 @@ async fn abandons_an_aborted_running_task_and_serves_the_next_task_from_a_fresh_
             let worker = worker();
             let abort = CancellationToken::new();
             let (blocked, entered, release) = blocked_job();
-            let running = worker.run(blocked, Some(&abort));
+            let running = start_pending(worker.run(blocked, vec![], Some(&abort))).await;
             let old = entered.await.unwrap();
-            let next = worker.run(Job::Work(7), None);
+            let mut next = start_pending(worker.run(Job::Work(7), vec![], None)).await;
             abort.cancel();
-            assert!(matches!(running.await, Err(TaskWorkerError::Aborted(_))));
+            assert!(running.await.unwrap_err().is::<LockAborted>());
+            assert!(futures::poll!(&mut next).is_pending());
             release.send(()).unwrap();
             let (value, new) = next.await.unwrap();
             assert_eq!(value, 7);
@@ -116,17 +141,22 @@ async fn reports_task_failures_and_recovers_after_losing_the_worker() {
     LocalSet::new()
         .run_until(async {
             let worker = worker();
-            let (_, initial) = worker.run(Job::Work(1), None).await.unwrap();
-            let fail = worker.run(Job::Fail, None).await.unwrap_err();
+            let (_, initial) = worker.run(Job::Work(1), vec![], None).await.unwrap();
+            let fail = worker.run(Job::Fail, vec![], None).await.unwrap_err();
             assert_eq!(fail.to_string(), "synthetic task failure");
-            assert_eq!(worker.run(Job::Work(2), None).await.unwrap(), (2, initial));
-            let exit = worker.run(Job::Exit, None);
-            let next = worker.run(Job::Work(3), None);
             assert_eq!(
-                exit.await.unwrap_err().to_string(),
-                "Token fitting worker exited"
+                worker.run(Job::Work(2), vec![], None).await.unwrap(),
+                (2, initial)
             );
-            let (value, replacement) = next.await.unwrap();
+            let (exit, next) = tokio::join!(
+                worker.run(Job::Exit, vec![], None),
+                worker.run(Job::Work(3), vec![], None),
+            );
+            assert_eq!(
+                exit.unwrap_err().to_string(),
+                "Token fitting worker failed: synthetic worker loss"
+            );
+            let (value, replacement) = next.unwrap();
             assert_eq!(value, 3);
             assert_ne!(replacement, initial);
             worker.close();
@@ -140,9 +170,9 @@ async fn rejects_running_queued_and_later_tasks_once_closed() {
         .run_until(async {
             let worker = worker();
             let (blocked, entered, release) = blocked_job();
-            let running = worker.run(blocked, None);
+            let running = start_pending(worker.run(blocked, vec![], None)).await;
             entered.await.unwrap();
-            let waiting = worker.run(Job::Work(1), None);
+            let waiting = start_pending(worker.run(Job::Work(1), vec![], None)).await;
             worker.close();
             assert_eq!(
                 running.await.unwrap_err().to_string(),
@@ -154,7 +184,7 @@ async fn rejects_running_queued_and_later_tasks_once_closed() {
             );
             assert_eq!(
                 worker
-                    .run(Job::Work(2), None)
+                    .run(Job::Work(2), vec![], None)
                     .await
                     .unwrap_err()
                     .to_string(),
