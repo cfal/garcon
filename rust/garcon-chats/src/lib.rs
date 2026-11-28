@@ -16,6 +16,7 @@ pub mod chat_snapshot;
 pub mod chat_tag_mutation_service;
 pub mod chat_title;
 pub mod chat_transient_feed;
+pub mod handoff_artifact;
 pub mod last_selected_chat_state;
 pub mod metadata_store;
 pub mod native_activity;
