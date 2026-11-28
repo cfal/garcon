@@ -1,0 +1,98 @@
+use std::{path::Path, rc::Rc};
+
+use garcon_chats::{
+    chat_list_projector::ChatListProjector, metadata_store::MetadataIndex, store::ChatRegistry,
+    transcript_export::TranscriptExportService, transcript_rendering::TranscriptRenderingWorker,
+};
+use garcon_http::{
+    compose_routes::{DuplicateRoute, RouteMap, compose_routes},
+    http_route_types::Route,
+    rate_limit::RateLimiter,
+    routes::{
+        chat_export::create_chat_export_routes,
+        shares::{ShareApiRoutes, ShareClock, create_share_api_routes, shared_chat_limiter},
+    },
+};
+use garcon_interface::resources::ExecutorResult;
+use garcon_js::Clock;
+use garcon_ledger::view_reader::TranscriptViewReader;
+use garcon_stores::{
+    settings::SettingsStore,
+    shares::{ShareStore, ShareStoreOptions},
+};
+use tokio_util::task::TaskTracker;
+
+pub(super) struct TranscriptArtifactRoutes {
+    rendering: Rc<TranscriptRenderingWorker>,
+    shares: Rc<ShareStore>,
+    limiter: Rc<RateLimiter<ShareClock>>,
+    writes: TaskTracker,
+    base_path: String,
+    clock: Rc<dyn Clock>,
+}
+
+impl TranscriptArtifactRoutes {
+    pub(super) async fn open(
+        workspace: &Path,
+        base_path: String,
+        trust_proxy: bool,
+        clock: Rc<dyn Clock>,
+    ) -> ExecutorResult<Self> {
+        let rendering = Rc::new(TranscriptRenderingWorker::new());
+        let shares = Rc::new(ShareStore::new(
+            workspace,
+            ShareStoreOptions {
+                clock: clock.clone(),
+                ..ShareStoreOptions::new(rendering.clone())
+            },
+        ));
+        shares.init().await?;
+        let limiter = shared_chat_limiter(trust_proxy, clock.clone());
+        Ok(Self {
+            rendering,
+            shares,
+            limiter,
+            writes: TaskTracker::new(),
+            base_path,
+            clock,
+        })
+    }
+
+    pub(super) fn routes(
+        &self,
+        registry: &Rc<ChatRegistry>,
+        settings: &Rc<SettingsStore>,
+        metadata: &Rc<MetadataIndex>,
+        projector: &Rc<ChatListProjector>,
+        reader: &Rc<TranscriptViewReader>,
+    ) -> Result<RouteMap<Route>, DuplicateRoute> {
+        let export = Rc::new(TranscriptExportService::new(
+            projector.clone(),
+            reader.clone(),
+            self.rendering.clone(),
+            self.clock.clone(),
+        ));
+        let shares = Rc::new(ShareApiRoutes {
+            shares: self.shares.clone(),
+            registry: registry.clone(),
+            settings: settings.clone(),
+            metadata: metadata.clone(),
+            transcripts: reader.clone(),
+            base_path: self.base_path.clone(),
+            clock: self.clock.clone(),
+            limiter: self.limiter.clone(),
+            writes: self.writes.clone(),
+        });
+        compose_routes([
+            &create_chat_export_routes(&export),
+            &create_share_api_routes(&shares),
+        ])
+    }
+
+    pub(super) async fn close(&self) {
+        self.writes.close();
+        self.limiter.dispose();
+        self.rendering.close();
+        self.writes.wait().await;
+    }
+}

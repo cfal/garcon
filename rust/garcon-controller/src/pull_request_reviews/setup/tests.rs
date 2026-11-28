@@ -621,7 +621,12 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
                 let route = routes[url.path()].iter().find(|(method, _)| *method == request.method()).unwrap().1;
                 let Route::Ported { handler, .. } = route else { panic!("fixture route not mounted"); };
                 let context = HttpRouteContext { principal: Some(ServerPrincipal::Local), peer };
-                handler(request, url, context).await.unwrap().map(|body| body.unwrap_or_default().into())
+                handler(request, url, context).await.unwrap().map(|body| {
+                    let garcon_http::http_route_types::RouteBody::Buffered(body) = body else {
+                        panic!("expected buffered review response");
+                    };
+                    garcon_http::file_response::buffered_body(body.unwrap_or_default())
+                })
             }
         }, shutdown.clone()));
         assert_eq!(scenario.steps.len(), golden.cases.len());

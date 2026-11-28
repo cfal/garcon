@@ -49,7 +49,7 @@ use garcon_ledger::{
 use garcon_stores::{executors::config_store::ExecutorConfigStore, settings::SettingsStore};
 use indexmap::IndexMap;
 
-use super::{ChatReadPorts, ChatReadStartup, ChatReadStorage};
+use super::{ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes};
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -57,6 +57,8 @@ type BindBrowser = dyn FnOnce(BrowserChatServices) -> ExecutorResult<Rc<BrowserS
 
 pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) workspace: &'a Path,
+    pub(crate) base_path: String,
+    pub(crate) trust_proxy: bool,
     pub(crate) instance_id: String,
     pub(crate) local: Rc<dyn ExecutionRuntimeApi>,
     pub(crate) config: Rc<ExecutorConfigStore>,
@@ -83,6 +85,7 @@ pub(crate) struct StartedChatSurface {
     ledger: Rc<TranscriptLedgerService>,
     metadata: Rc<MetadataIndex>,
     reader: Rc<TranscriptViewReader>,
+    artifacts: Rc<TranscriptArtifactRoutes>,
     wiring: Rc<ServerEventWiring>,
     off_permissions: Box<dyn Fn()>,
     logger: Rc<dyn Logger>,
@@ -93,6 +96,8 @@ pub(crate) async fn start_chat_surface(
 ) -> ExecutorResult<StartedChatSurface> {
     let ChatSurfaceOptions {
         workspace,
+        base_path,
+        trust_proxy,
         instance_id,
         local,
         config,
@@ -101,6 +106,9 @@ pub(crate) async fn start_chat_surface(
         clock,
         bind_browser,
     } = options;
+    let artifacts = Rc::new(
+        TranscriptArtifactRoutes::open(workspace, base_path, trust_proxy, clock.clone()).await?,
+    );
     let provider_access = providers.access();
     let events = Rc::new(RefCell::new(Weak::<ServerEventWiring>::new()));
     let mut opened = None;
@@ -256,6 +264,7 @@ pub(crate) async fn start_chat_surface(
     let settings = opened.storage.settings.clone();
     let ledger = opened.storage.transcript.service.clone();
     let surface = ChatReadStartup {
+        artifacts: artifacts.clone(),
         registry: chats.clone(),
         settings: settings.clone(),
         transcript: opened.storage.transcript,
@@ -333,6 +342,7 @@ pub(crate) async fn start_chat_surface(
         ledger,
         metadata: surface.metadata,
         reader: surface.reader,
+        artifacts,
         wiring,
         off_permissions,
         logger,
@@ -359,6 +369,7 @@ impl StartedChatSurface {
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.execution.manager.quiesce();
         self.reader.close();
+        self.artifacts.close().await;
         let mut error = None;
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, self.wiring.wait_for_idle()).await;
         record_error(

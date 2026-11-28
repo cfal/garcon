@@ -390,6 +390,8 @@ async fn bind_controller(
     })?;
     let chats = start_chat_surface(ChatSurfaceOptions {
         workspace: lease.workspace_dir(),
+        base_path: config.base_path.clone(),
+        trust_proxy: config.trust_proxy_enabled,
         instance_id: runtime.identity.instance_id.clone(),
         local: local.clone(),
         config: executors.clone(),
