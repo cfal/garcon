@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "garcon-agent-amp",
   "garcon-agent-antigravity",
   "garcon-agent-claude",
   "garcon-agent-codex",
@@ -8,6 +9,7 @@ members = [
   "garcon-agent-direct-anthropic-compatible",
   "garcon-agent-direct-openai-compatible",
   "garcon-agent-direct-openai-responses-compatible",
+  "garcon-agent-factory",
   "garcon-agent-opencode",
   "garcon-agent-pi",
   "garcon-agent-shell",
@@ -25,6 +27,7 @@ members = [
   "garcon-js",
   "garcon-ledger",
   "garcon-link",
+  "garcon-outbound",
   "garcon-runtime",
   "garcon-search",
   "garcon-server",
@@ -49,6 +52,7 @@ garcon-interface = { path = "garcon-interface" }
 garcon-js = { path = "garcon-js" }
 garcon-ledger = { path = "garcon-ledger" }
 garcon-link = { path = "garcon-link" }
+garcon-outbound = { path = "garcon-outbound" }
 garcon-stores = { path = "garcon-stores" }
 async-trait = "0.1"
 bytes = "1"

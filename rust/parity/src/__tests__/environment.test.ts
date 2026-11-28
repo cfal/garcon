@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { lstat, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolve } from 'node:path';
+import { runFixtureGit } from '../../../../integration-tests/support/git-fixture.js';
 import { startServer, type ServerBuild, type StartedServer } from '../environment.js';
 
 const repoRoot = resolve(import.meta.dir, '../../../..');
@@ -19,6 +20,17 @@ afterEach(async () => {
 });
 
 describe('startServer', () => {
+  test('seeds the same Git objects, with fake gh only in the GH fixture', async () => {
+    const git = await start({ account: 'none', projectFixture: 'git' });
+    const gh = await start({ account: 'none', projectFixture: 'gh' });
+    const commit = (server: StartedServer) => runFixtureGit(server.dirs.projectDir, 'rev-parse', 'HEAD');
+    expect(await commit(git)).toMatch(/^[0-9a-f]{40}\n$/);
+    expect(await commit(git)).toBe(await commit(gh));
+    expect(await runFixtureGit(git.dirs.projectDir, 'status', '--porcelain')).toBe(' M example.txt\n');
+    expect(Bun.which('gh', { PATH: join(git.dirs.root, 'bin') })).toBeNull();
+    expect(Bun.which('gh', { PATH: join(gh.dirs.root, 'bin') })).toBe(join(gh.dirs.root, 'bin', 'gh'));
+  });
+
   test('exposes only private links to sh, bash and git, regardless of the parent PATH', async () => {
     const harnessPath = process.env.PATH;
     process.env.PATH = '/agent-clis-on-this-machine:/usr/bin:/bin';

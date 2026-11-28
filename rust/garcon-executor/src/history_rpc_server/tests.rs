@@ -166,6 +166,7 @@ impl Fixture {
             integration_id: self.producers.scope.integration_id.clone(),
             method: method.into(),
             request: Opaque::from_value(request),
+            prompt_had_unpaired_surrogate: false,
         };
         self.server
             .handle(
