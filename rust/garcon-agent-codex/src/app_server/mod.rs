@@ -1,5 +1,6 @@
 pub mod approvals;
 pub mod cli;
+pub(crate) mod cli_process;
 pub mod client;
 pub mod command_display;
 pub mod config_overrides;
@@ -13,6 +14,7 @@ pub mod paginated_history_source;
 mod paginated_user_message_evidence;
 pub mod protocol;
 pub mod request_builders;
+pub mod run_single_query;
 pub mod runtime;
 pub mod runtime_session_state;
 pub mod runtime_support;

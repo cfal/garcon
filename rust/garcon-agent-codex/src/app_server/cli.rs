@@ -1,5 +1,8 @@
 use std::sync::LazyLock;
 
+use garcon_agents_common::environment::executable_override::resolve_executable_override;
+use garcon_interface::resources::ExecutorResult;
+use garcon_js::{path::native as path, trim};
 use regress::Regex;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +18,24 @@ pub enum CodexCommandSource {
 }
 
 pub const CODEX_CLI_NOT_FOUND: &str = "Codex CLI was not found on this executor. Put Codex on the service PATH or set GARCON_CODEX_CLI to its executable (codex.exe on Windows).";
+
+pub fn resolve_codex_cli(override_value: Option<&str>) -> ExecutorResult<ResolvedCodexCli> {
+    let Some(command) = override_value.map(trim).filter(|value| !value.is_empty()) else {
+        return Ok(ResolvedCodexCli {
+            command: if cfg!(windows) { "codex.exe" } else { "codex" }.into(),
+            source: CodexCommandSource::Path,
+        });
+    };
+    let command = if path::is_absolute(command) || path::basename(command) == command {
+        command.into()
+    } else {
+        resolve_executable_override(command, None, &std::env::current_dir()?.to_string_lossy())
+    };
+    Ok(ResolvedCodexCli {
+        command,
+        source: CodexCommandSource::Env,
+    })
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error(

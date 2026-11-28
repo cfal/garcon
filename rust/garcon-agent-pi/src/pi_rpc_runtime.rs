@@ -416,21 +416,21 @@ impl PiRpcRuntime {
                 exit.await?;
             }
         }
+        let current = self.session(id);
+        if current.as_ref().is_some_and(|current| {
+            let current = current.borrow();
+            current.turn.is_some()
+                || matches!(
+                    current.state,
+                    SessionState::Starting | SessionState::Prompting
+                )
+        }) {
+            return Err(format!("Session {id} is already running").into());
+        }
         let model = require_explicit_pi_model(&json!(request.execution.model))?.to_owned();
         let thinking = map_thinking_mode(Some(request.execution.thinking_mode));
-        if let Some(current) = self.session(id) {
-            let path = {
-                let current = current.borrow();
-                if current.turn.is_some()
-                    || matches!(
-                        current.state,
-                        SessionState::Starting | SessionState::Prompting
-                    )
-                {
-                    return Err(format!("Session {id} is already running").into());
-                }
-                current.native_path.clone()
-            };
+        if let Some(current) = current {
+            let path = current.borrow().native_path.clone();
             let existing = match path {
                 Some(path) => canonical_existing_pi_session_path(&path).await?.is_some(),
                 None => false,
@@ -692,16 +692,20 @@ impl PiRpcRuntime {
             session.native_path = Some(native::normalize(session_file));
         }
         let model = &data["model"];
-        let resolved = match (model["provider"].as_str(), model["id"].as_str()) {
-            (Some(provider), Some(id)) => format!("{provider}/{id}"),
-            _ => "unknown".to_owned(),
-        };
-        if resolved != session.borrow().model {
-            return Err(format!(
-                "Pi resolved model {resolved} instead of {}",
-                session.borrow().model
-            )
-            .into());
+        let resolved = model["provider"]
+            .as_str()
+            .zip(model["id"].as_str())
+            .map(|(provider, id)| format!("{provider}/{id}"));
+        {
+            let state = session.borrow();
+            if resolved.as_deref() != Some(state.model.as_str()) {
+                return Err(format!(
+                    "Pi resolved model {} instead of {}",
+                    resolved.as_deref().unwrap_or("unknown"),
+                    state.model
+                )
+                .into());
+            }
         }
         if let Some(expected) = map_thinking_mode(Some(request.thinking_mode)) {
             let effective = resolve_pi_thinking_level(model, expected).as_str();

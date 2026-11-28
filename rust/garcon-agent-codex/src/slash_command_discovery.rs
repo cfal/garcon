@@ -44,7 +44,7 @@ struct DiscoveryState {
 }
 
 struct Discovery {
-    create_client: Rc<dyn Fn() -> CodexAppServerClient>,
+    create_client: Rc<dyn Fn() -> ExecutorResult<CodexAppServerClient>>,
     logger: Rc<dyn AgentLogger>,
     state: RefCell<DiscoveryState>,
 }
@@ -54,7 +54,7 @@ pub struct CodexSkillDiscovery(Rc<Discovery>);
 
 impl CodexSkillDiscovery {
     pub fn new(
-        create_client: Rc<dyn Fn() -> CodexAppServerClient>,
+        create_client: Rc<dyn Fn() -> ExecutorResult<CodexAppServerClient>>,
         logger: Rc<dyn AgentLogger>,
     ) -> Self {
         Self(Rc::new(Discovery {
@@ -113,7 +113,7 @@ impl CodexSkillDiscovery {
                 state.next_probe += 1;
                 let discovery = self.clone();
                 let path = project_path.to_owned();
-                let client = (self.0.create_client)();
+                let client = (self.0.create_client)()?;
                 state.active_clients.insert(probe, client.clone());
                 let task = async move {
                     let result = discovery

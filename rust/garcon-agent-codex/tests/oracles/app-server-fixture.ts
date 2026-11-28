@@ -177,6 +177,16 @@ for await (const line of input) {
           },
         } });
       }
+      const release = process.env.SYNTHETIC_CODEX_SETTINGS_RELEASE;
+      if (release) {
+        const timer = setInterval(() => {
+          if (!existsSync(release)) return;
+          clearInterval(timer);
+          write({ id, result: {} });
+        }, 5);
+        timer.unref();
+        break;
+      }
       write({ id, result: {} });
       break;
     }
