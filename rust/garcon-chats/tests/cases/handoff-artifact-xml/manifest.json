@@ -1,0 +1,30 @@
+{
+  "module": "server/controller/chats/handoff-artifact/xml.ts",
+  "tests": [
+    "rust/garcon-chats/tests/oracles/handoff-artifact.cases.ts",
+    "server/controller/chats/handoff-artifact/__tests__/xml.test.js",
+    "server/controller/chats/handoff-artifact/__tests__/schedule-refit.test.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "renderFittedHandoffArtifact",
+      "argument": 0,
+      "guard": "rust/garcon-chats/tests/oracles/handoff-artifact.guards.ts#isArtifactInput",
+      "dropped": 14,
+      "kept": 60
+    },
+    {
+      "fn": "renderHandoffArtifactXml",
+      "argument": 0,
+      "guard": "rust/garcon-chats/tests/oracles/handoff-artifact.guards.ts#isArtifactXmlInput",
+      "dropped": 5,
+      "kept": 60
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 162,
+  "sha256": "f07e64e1f183a2a2daca349807dc194ce90e80ac41fe249d5e8bd1153cdefcc2"
+}

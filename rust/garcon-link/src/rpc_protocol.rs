@@ -226,6 +226,9 @@ pub struct ExecutorRpcRequest {
     pub integration_id: String,
     pub method: String,
     pub request: Opaque,
+    /// Inbound metadata from the original JSON text; not a wire field.
+    #[serde(skip)]
+    pub prompt_had_unpaired_surrogate: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

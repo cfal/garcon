@@ -1,0 +1,45 @@
+{
+  "module": "server/controller/chats/handoff-artifact/projection.ts",
+  "tests": [
+    "rust/garcon-chats/tests/oracles/handoff-artifact.cases.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "foldHandoffArtifactEntries",
+      "argument": 0,
+      "guard": "rust/garcon-chats/tests/oracles/handoff-artifact.guards.ts#isExportEntries",
+      "dropped": 63,
+      "kept": 60
+    },
+    {
+      "fn": "renderHandoffArtifactEntry",
+      "argument": 0,
+      "guard": "rust/garcon-chats/tests/oracles/handoff-artifact.guards.ts#isArtifactEntry",
+      "dropped": 13,
+      "kept": 60
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [
+    {
+      "path": "$.args[0].cost",
+      "type": "a function",
+      "where": "args",
+      "at": "server/controller/chats/handoff-artifact/xml.ts:45:26",
+      "fn": "selectHandoffArtifactEntries",
+      "count": 1
+    },
+    {
+      "path": "$.args[0].cost",
+      "type": "a function",
+      "where": "args",
+      "at": "server/controller/chats/handoff-artifact/xml.ts:64:25",
+      "fn": "selectHandoffArtifactEntries",
+      "count": 1
+    }
+  ],
+  "cases": 127,
+  "sha256": "1505ddd6d0801c4a61903fce87239c1ea896031922ed6f7c8d99146e3b078fef"
+}

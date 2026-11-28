@@ -4,7 +4,7 @@ mod data_url_redaction;
 mod markdown;
 #[cfg(test)]
 mod tests;
-mod values;
+pub(crate) mod values;
 mod xml;
 
 use std::{collections::HashMap, rc::Rc};

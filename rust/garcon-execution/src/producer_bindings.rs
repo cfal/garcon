@@ -28,6 +28,7 @@ use garcon_interface::{
     },
 };
 use garcon_js::performance_now_ms;
+use garcon_ledger::producer_lease::ProducerLease;
 use tokio::sync::watch;
 
 use crate::{
@@ -37,8 +38,35 @@ use crate::{
 };
 
 pub trait TranscriptProducerLease: ProducerLeaseState + AgentProducerSink {
-    fn on_closed(&self, listener: Box<dyn FnOnce()>);
-    fn close(&self);
+    fn on_closed(self: Rc<Self>, listener: Box<dyn FnOnce()>);
+    fn close(&self) -> ExecutorResult<()>;
+}
+
+impl ProducerLeaseState for ProducerLease {
+    fn closed(&self) -> bool {
+        ProducerLease::closed(self)
+    }
+}
+
+impl TranscriptProducerLease for ProducerLease {
+    fn on_closed(self: Rc<Self>, listener: Box<dyn FnOnce()>) {
+        let listener = RefCell::new(Some(listener));
+        // INFALLIBLE: only this one-shot callback runs here and it returns Ok.
+        let _off = ProducerLease::on_closed(
+            &self,
+            Rc::new(move || {
+                if let Some(listener) = listener.take() {
+                    listener();
+                }
+                Ok(())
+            }),
+        )
+        .expect("infallible binding close listener");
+    }
+
+    fn close(&self) -> ExecutorResult<()> {
+        ProducerLease::close(self)
+    }
 }
 
 /// Scope is read on every registration attempt and can fail on an offline executor.
@@ -230,7 +258,7 @@ impl ProducerBindings {
         let closing = registration.clone();
         let producers = integration.producers.clone();
         let events = self.events.clone();
-        lease.on_closed(Box::new(move || {
+        lease.clone().on_closed(Box::new(move || {
             if let Some(owner) = owner.upgrade() {
                 owner.leases.borrow_mut().remove(&key);
             }
@@ -382,7 +410,9 @@ impl ProducerBindings {
                 if let Err(error) = self.events.on_publication_failed(&chat_id, &lease, &error) {
                     self.events.on_error(error.as_ref());
                 }
-                lease.close();
+                if let Err(error) = lease.close() {
+                    self.events.on_error(error.as_ref());
+                }
                 return;
             }
             Control(AgentProducerControlEvent::PublicationGap) => {

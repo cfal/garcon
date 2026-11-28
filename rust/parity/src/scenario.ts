@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { ProjectFixture } from './environment.js';
 import type { Json } from './wildcard.js';
 
 // `auth` selects the credential a request carries: the parity session token
@@ -45,6 +46,7 @@ export interface Scenario {
   server?: {
     basePath?: string;
     files?: Record<string, string>;
+    projectFixture?: ProjectFixture;
     // `none` starts the server without a provisioned account.
     account?: 'provisioned' | 'none';
     // `disabled` starts the server with authentication disabled.
@@ -67,6 +69,10 @@ function assertScenario(value: unknown, file: string): asserts value is Scenario
   }
   if (scenario.server?.auth !== undefined && scenario.server.auth !== 'enabled' && scenario.server.auth !== 'disabled') {
     throw new Error(`${file}: server.auth is "enabled" or "disabled"`);
+  }
+  const fixture = scenario.server?.projectFixture;
+  if (fixture !== undefined && fixture !== 'git' && fixture !== 'gh') {
+    throw new Error(`${file}: server.projectFixture is "git" or "gh"`);
   }
   const names = new Set<string>();
   for (const step of scenario.steps) {

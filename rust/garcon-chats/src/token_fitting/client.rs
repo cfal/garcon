@@ -1,12 +1,14 @@
-//! Carryover client of `token-fitting/client.ts`. The shares-export unit
-//! adds the separate handoff-artifact rendering operation.
+//! Worker client for carryover and handoff fitting.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use garcon_base::task_worker::{TaskWorker, TaskWorkerResult};
 use garcon_contract::{chat_types::ChatMessage, transcript_seed::CarriedContext};
+use garcon_ledger::codec::StoredLedgerRow;
 use tokio_util::sync::CancellationToken;
+
+use crate::handoff_artifact::{HandoffFitting, HandoffRenderRequest, RenderedHandoffArtifact};
 
 use super::{
     carryover::{CarryoverAssessment, CompactionDestination, CompactionPromptFit},
@@ -41,7 +43,7 @@ pub trait TokenFitting {
 }
 
 pub struct TokenFittingWorker {
-    worker: TaskWorker<TokenFittingJob, (), TokenFittingResult>,
+    worker: TaskWorker<TokenFittingJob, StoredLedgerRow, TokenFittingResult>,
 }
 
 impl Default for TokenFittingWorker {
@@ -53,9 +55,11 @@ impl Default for TokenFittingWorker {
 impl TokenFittingWorker {
     pub fn new() -> Self {
         Self {
-            worker: TaskWorker::new("garcon-token-fitting", "Token fitting", |job, _, stop| {
-                run_token_fitting_task(job, stop)
-            }),
+            worker: TaskWorker::new(
+                "garcon-token-fitting",
+                "Token fitting",
+                run_token_fitting_task,
+            ),
         }
     }
 
@@ -71,7 +75,11 @@ impl TokenFittingWorker {
     ) -> TaskWorkerResult<TokenFittingResult> {
         // Every attempt reads the same immutable transcript without cloning its rows.
         self.worker
-            .run(TokenFittingJob { task, messages }, Vec::new(), signal)
+            .run(
+                TokenFittingJob::Carryover { task, messages },
+                Vec::new(),
+                signal,
+            )
             .await
     }
 }
@@ -120,6 +128,25 @@ impl TokenFitting for TokenFittingWorker {
         let task = TokenFittingTask::ProjectCompactedCarryover { summary };
         match self.run(task, messages, signal).await? {
             TokenFittingResult::Context(context) => Ok(context),
+            _ => Err("Token fitting worker sent an invalid event".into()),
+        }
+    }
+}
+
+#[async_trait(?Send)]
+impl HandoffFitting for TokenFittingWorker {
+    async fn render_handoff_artifact(
+        &self,
+        request: HandoffRenderRequest,
+        rows: Vec<StoredLedgerRow>,
+        signal: Option<&CancellationToken>,
+    ) -> TaskWorkerResult<Option<RenderedHandoffArtifact>> {
+        match self
+            .worker
+            .run(TokenFittingJob::Handoff(request), rows, signal)
+            .await?
+        {
+            TokenFittingResult::Handoff(artifact) => Ok(artifact.map(|artifact| *artifact)),
             _ => Err("Token fitting worker sent an invalid event".into()),
         }
     }

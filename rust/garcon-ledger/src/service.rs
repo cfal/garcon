@@ -22,12 +22,13 @@ mod carryover;
 mod commit_notifications;
 mod input;
 mod listeners;
+mod notices;
 mod permissions;
 mod producer;
-pub use carryover::CarryoverNoticeInput;
 use commit_notifications::CommitNotifications;
 pub use commit_notifications::{TranscriptCommitListener, TranscriptCommitWork};
 pub use input::AppendInput;
+pub use notices::TranscriptNoticeInput;
 pub use permissions::{
     PermissionActionability, PermissionActionabilityChange, PermissionResolutionClaim,
     RetiredPermissionControl,

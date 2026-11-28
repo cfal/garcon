@@ -1,0 +1,1134 @@
+{
+  "scenario": "chat-transcript-seeded",
+  "cases": [
+    {
+      "name": "target-missing-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId query parameter is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "target-not-found",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/rows?chatId=1999999999999999"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "target",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "success": true,
+            "transcriptViewId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/rows?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "newest-empty",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "hasMore": false,
+            "historyState": {
+              "kind": "complete"
+            },
+            "lastOrdinal": 0,
+            "limit": 20,
+            "messages": [],
+            "nextBeforeOrdinal": null,
+            "pageNewestOrdinal": 0,
+            "pageOldestOrdinal": 0,
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "raw-before-without-view",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "transcriptViewId query parameter is required for earlier pages",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&beforeOrdinal=1"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "raw-activation-with-before",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "activation purpose is valid only for newest history",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&beforeOrdinal=1&transcriptViewId={{target.body.transcriptViewId}}&purpose=activation"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "raw-stale-view",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Transcript view changed while paging",
+            "errorCode": "STALE_TRANSCRIPT_VIEW",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId=foreign-view"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "raw-positive-integer-validation",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "limit must be a positive integer",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=2.5"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "raw-js-number-query",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "hasMore": false,
+            "historyState": {
+              "kind": "complete"
+            },
+            "lastOrdinal": 0,
+            "limit": 200,
+            "messages": [],
+            "nextBeforeOrdinal": null,
+            "pageNewestOrdinal": 0,
+            "pageOldestOrdinal": 0,
+            "resendCandidates": [],
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=%20%2B2e2%20"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "raw-limit-clamp",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "hasMore": false,
+            "historyState": {
+              "kind": "complete"
+            },
+            "lastOrdinal": 0,
+            "limit": 200,
+            "messages": [],
+            "nextBeforeOrdinal": null,
+            "pageNewestOrdinal": 0,
+            "pageOldestOrdinal": 0,
+            "resendCandidates": [],
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=9007199254740991"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "raw-invalid-purpose",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "purpose must be activation",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&purpose=older"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "raw-before-zero",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "beforeOrdinal must be a positive integer",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&beforeOrdinal=0"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "append-notice",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "clientMessageId": "row-a",
+            "clientRequestId": "request-a",
+            "commandType": "chat-row-add",
+            "disclosure": "expanded",
+            "format": "plain",
+            "ordinal": 1,
+            "presentation": {
+              "style": "notice"
+            },
+            "status": "appended",
+            "success": true,
+            "timestamp": "{{timestamp}}",
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "retry-notice",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "clientMessageId": "row-a",
+            "clientRequestId": "request-a-retry",
+            "commandType": "chat-row-add",
+            "disclosure": "expanded",
+            "format": "plain",
+            "ordinal": 1,
+            "presentation": {
+              "style": "notice"
+            },
+            "status": "duplicate",
+            "success": true,
+            "timestamp": "{{timestamp}}",
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-changed-retry",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "The row identity was already used for different content.",
+            "errorCode": "IDEMPOTENCY_CONFLICT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-stale-write",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "The transcript changed before the row was added.",
+            "errorCode": "STALE_TRANSCRIPT_VIEW",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "append-error",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "clientMessageId": "row-b",
+            "clientRequestId": "request-b",
+            "commandType": "chat-row-add",
+            "disclosure": "collapsed",
+            "format": "markdown",
+            "ordinal": 2,
+            "presentation": {
+              "style": "error"
+            },
+            "status": "appended",
+            "success": true,
+            "timestamp": "{{timestamp}}",
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "newest-row",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "hasMore": true,
+            "historyState": {
+              "kind": "complete"
+            },
+            "lastOrdinal": 2,
+            "limit": 1,
+            "messages": [
+              {
+                "message": {
+                  "content": "**second body**",
+                  "disclosure": "collapsed",
+                  "format": "markdown",
+                  "presentation": {
+                    "style": "error"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Synthetic error",
+                  "type": "cli-row"
+                },
+                "ordinal": 2
+              }
+            ],
+            "nextBeforeOrdinal": 2,
+            "pageNewestOrdinal": 2,
+            "pageOldestOrdinal": 2,
+            "resendCandidates": [],
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=1"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "earlier-row",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "hasMore": false,
+            "historyState": {
+              "kind": "complete"
+            },
+            "lastOrdinal": 2,
+            "limit": 1,
+            "messages": [
+              {
+                "message": {
+                  "content": "first body\n",
+                  "disclosure": "expanded",
+                  "format": "plain",
+                  "presentation": {
+                    "style": "notice"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Synthetic notice",
+                  "type": "cli-row"
+                },
+                "ordinal": 1
+              }
+            ],
+            "nextBeforeOrdinal": null,
+            "pageNewestOrdinal": 1,
+            "pageOldestOrdinal": 1,
+            "resendCandidates": [],
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=1&beforeOrdinal={{newest-row.body.nextBeforeOrdinal}}&transcriptViewId={{target.body.transcriptViewId}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-with-rows",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chat": {
+              "activity": {
+                "createdAt": "{{timestamp}}",
+                "lastActivityAt": null
+              },
+              "activityStatus": null,
+              "agentId": "direct-openai-compatible",
+              "agentOwnershipEpoch": "fixture-epoch",
+              "apiProviderId": null,
+              "canReloadFromNativeHistory": false,
+              "carryOverRevision": "carry-v1:0",
+              "id": "1000000000000001",
+              "model": null,
+              "modelEndpointId": null,
+              "modelProtocol": null,
+              "permissionMode": "default",
+              "projectPath": "/srv/seeded-project",
+              "tags": [],
+              "thinkingMode": "none",
+              "title": "New Session"
+            },
+            "control": {
+              "queue": {
+                "entries": [],
+                "pause": null,
+                "recentlyDispatched": [],
+                "reorderRevision": 0,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": null,
+              "version": 0
+            },
+            "messageLimit": 2,
+            "observedAt": "{{timestamp}}",
+            "processingPhase": null,
+            "transcript": {
+              "availability": "available",
+              "hasMore": false,
+              "lastOrdinal": 2,
+              "messages": [
+                {
+                  "message": {
+                    "content": "first body\n",
+                    "disclosure": "expanded",
+                    "format": "plain",
+                    "presentation": {
+                      "style": "notice"
+                    },
+                    "timestamp": "{{timestamp}}",
+                    "title": "Synthetic notice",
+                    "type": "cli-row"
+                  },
+                  "ordinal": 1
+                },
+                {
+                  "message": {
+                    "content": "**second body**",
+                    "disclosure": "collapsed",
+                    "format": "markdown",
+                    "presentation": {
+                      "style": "error"
+                    },
+                    "timestamp": "{{timestamp}}",
+                    "title": "Synthetic error",
+                    "type": "cli-row"
+                  },
+                  "ordinal": 2
+                }
+              ],
+              "nextBeforeOrdinal": null,
+              "pageNewestOrdinal": 2,
+              "pageOldestOrdinal": 1,
+              "transcriptViewId": "{{target.body.transcriptViewId}}"
+            },
+            "transientFeed": {
+              "chatId": "1000000000000001",
+              "rows": [],
+              "serverInstanceId": "{{uuid}}",
+              "transcriptViewId": "{{target.body.transcriptViewId}}",
+              "transientRevision": 0
+            }
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/snapshot?chatId=1000000000000001&limit=2"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "combined-backward",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "anchorsRemaining": 2,
+            "chatId": "1000000000000001",
+            "direction": "backward",
+            "endOrdinal": 3,
+            "historyState": {
+              "kind": "complete"
+            },
+            "lastOrdinal": 2,
+            "messages": [
+              {
+                "message": {
+                  "content": "first body\n",
+                  "disclosure": "expanded",
+                  "format": "plain",
+                  "presentation": {
+                    "style": "notice"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Synthetic notice",
+                  "type": "cli-row"
+                },
+                "ordinal": 1
+              },
+              {
+                "message": {
+                  "content": "**second body**",
+                  "disclosure": "collapsed",
+                  "format": "markdown",
+                  "presentation": {
+                    "style": "error"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Synthetic error",
+                  "type": "cli-row"
+                },
+                "ordinal": 2
+              }
+            ],
+            "pageStatus": "exhausted",
+            "resendCandidates": [],
+            "startOrdinal": 1,
+            "transcriptViewId": "{{target.body.transcriptViewId}}",
+            "watermarkOrdinal": 2
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/combined-messages"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "combined-forward-at-pinned-watermark",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "anchorsRemaining": 2,
+            "chatId": "1000000000000001",
+            "direction": "forward",
+            "endOrdinal": 2,
+            "historyState": {
+              "kind": "complete"
+            },
+            "lastOrdinal": 2,
+            "messages": [
+              {
+                "message": {
+                  "content": "first body\n",
+                  "disclosure": "expanded",
+                  "format": "plain",
+                  "presentation": {
+                    "style": "notice"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Synthetic notice",
+                  "type": "cli-row"
+                },
+                "ordinal": 1
+              }
+            ],
+            "pageStatus": "exhausted",
+            "resendCandidates": [],
+            "startOrdinal": 1,
+            "transcriptViewId": "{{target.body.transcriptViewId}}",
+            "watermarkOrdinal": 1
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/combined-messages"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "combined-cursor-ahead",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Transcript cursor is ahead of the current view",
+            "errorCode": "TRANSCRIPT_CURSOR_AHEAD",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/combined-messages"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "combined-view-required",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid combined history request: cursor requires a view",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/combined-messages"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-surrogate-in-title",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "title must contain well-formed Unicode",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-surrogate-in-content",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "content must contain well-formed Unicode",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-surrogates-in-both-fields-with-title-first",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "title must contain well-formed Unicode",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "accept-genuine-replacement-characters",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "clientMessageId": "row-unicode",
+            "clientRequestId": "request-unicode",
+            "commandType": "chat-row-add",
+            "disclosure": "expanded",
+            "format": "plain",
+            "ordinal": 3,
+            "presentation": {
+              "style": "notice"
+            },
+            "status": "appended",
+            "success": true,
+            "timestamp": "{{timestamp}}",
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "read-genuine-replacement-characters",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "hasMore": true,
+            "historyState": {
+              "kind": "complete"
+            },
+            "lastOrdinal": 3,
+            "limit": 1,
+            "messages": [
+              {
+                "message": {
+                  "content": "valid � 🚀",
+                  "disclosure": "expanded",
+                  "format": "plain",
+                  "presentation": {
+                    "style": "notice"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "valid �",
+                  "type": "cli-row"
+                },
+                "ordinal": 3
+              }
+            ],
+            "nextBeforeOrdinal": 3,
+            "pageNewestOrdinal": 3,
+            "pageOldestOrdinal": 3,
+            "resendCandidates": [],
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=1"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "subscribe-at-pinned-watermark",
+      "expected": {
+        "close": null,
+        "frames": [
+          {
+            "chatId": "1000000000000001",
+            "clientRequestId": "seeded-subscribe",
+            "firstOrdinal": 2,
+            "hasMore": false,
+            "lastOrdinal": 2,
+            "messages": [
+              {
+                "message": {
+                  "content": "**second body**",
+                  "disclosure": "collapsed",
+                  "format": "markdown",
+                  "presentation": {
+                    "style": "error"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Synthetic error",
+                  "type": "cli-row"
+                },
+                "ordinal": 2
+              }
+            ],
+            "nextAfterOrdinal": 2,
+            "resendCandidates": [],
+            "throughOrdinal": 2,
+            "transcriptViewId": "{{target.body.transcriptViewId}}",
+            "transientFeed": {
+              "chatId": "1000000000000001",
+              "rows": [],
+              "serverInstanceId": "{{uuid}}",
+              "transcriptViewId": "{{target.body.transcriptViewId}}",
+              "transientRevision": 0
+            },
+            "type": "chat-subscribed"
+          }
+        ],
+        "opened": true,
+        "protocol": "garcon-v1",
+        "refusal": null,
+        "request": {
+          "auth": "token",
+          "path": "/ws",
+          "protocols": [
+            "(default)"
+          ]
+        }
+      },
+      "noise": []
+    },
+    {
+      "name": "subscribe-rejects-stale-view",
+      "expected": {
+        "close": null,
+        "frames": [
+          {
+            "chatId": "1000000000000001",
+            "clientRequestId": "seeded-stale",
+            "code": "STALE_TRANSCRIPT_VIEW",
+            "message": "Transcript view foreign-view was replaced by {{target.body.transcriptViewId}}",
+            "requestType": "chat-subscribe",
+            "retryable": false,
+            "type": "client-request-error"
+          }
+        ],
+        "opened": true,
+        "protocol": "garcon-v1",
+        "refusal": null,
+        "request": {
+          "auth": "token",
+          "path": "/ws",
+          "protocols": [
+            "(default)"
+          ]
+        }
+      },
+      "noise": []
+    }
+  ]
+}

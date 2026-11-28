@@ -1,0 +1,38 @@
+{
+  "name": "git-repository",
+  "description": "Exercise native Git repository reads and real index mutations on an isolated deterministic repository.",
+  "server": {
+    "projectFixture": "git",
+    "files": { "project/untracked.txt": "untracked\n" }
+  },
+  "steps": [
+    { "name": "status", "http": { "method": "GET", "path": "/api/v1/git/status?project={{projectDir}}" } },
+    { "name": "missing-project", "http": { "method": "GET", "path": "/api/v1/git/status" } },
+    { "name": "outside-base", "http": { "method": "GET", "path": "/api/v1/git/status?project={{workspaceDir}}" } },
+    { "name": "remote-unavailable", "http": { "method": "GET", "path": "/api/v1/git/status?project={{projectDir}}&executorId=33333333-3333-4333-8333-333333333333" } },
+    { "name": "duplicate-project", "http": { "method": "GET", "path": "/api/v1/git/status?project=.&project=." } },
+    { "name": "branches", "http": { "method": "GET", "path": "/api/v1/git/branches?project={{projectDir}}" } },
+    { "name": "refs", "http": { "method": "GET", "path": "/api/v1/git/refs?project={{projectDir}}&sort=name&direction=desc&limit=0x2" } },
+    { "name": "refs-invalid-sort", "http": { "method": "GET", "path": "/api/v1/git/refs?project={{projectDir}}&sort=name" } },
+    { "name": "remotes", "http": { "method": "GET", "path": "/api/v1/git/remotes?project={{projectDir}}" } },
+    { "name": "remote-status", "http": { "method": "GET", "path": "/api/v1/git/remote-status?project={{projectDir}}" } },
+    { "name": "targets", "http": { "method": "GET", "path": "/api/v1/git/targets?project={{projectDir}}" } },
+    { "name": "worktrees", "http": { "method": "GET", "path": "/api/v1/git/worktrees?project={{projectDir}}" } },
+    { "name": "graph", "http": { "method": "GET", "path": "/api/v1/git/graph?project={{projectDir}}&limit=1" } },
+    { "name": "file-history", "http": { "method": "GET", "path": "/api/v1/git/file-history?project={{projectDir}}&file=example.txt" } },
+    { "name": "blame", "http": { "method": "GET", "path": "/api/v1/git/blame?project={{projectDir}}&file=example.txt&limit=1" } },
+    { "name": "conflicts", "http": { "method": "GET", "path": "/api/v1/git/conflicts?project={{projectDir}}" } },
+    { "name": "stashes", "http": { "method": "GET", "path": "/api/v1/git/stashes?project={{projectDir}}" } },
+    { "name": "invalid-destination", "http": { "method": "POST", "path": "/api/v1/git/worktrees/create", "json": { "project": "{{projectDir}}", "worktreePath": "{{workspaceDir}}/outside", "newBranch": "not-created" } } },
+    { "name": "reject-extra-fields", "http": { "method": "POST", "path": "/api/v1/git/stage-paths", "json": { "project": "{{projectDir}}", "paths": ["example.txt"], "mode": "stage", "extra": true } } },
+    { "name": "reject-mixed-target", "http": { "method": "POST", "path": "/api/v1/git/stage-paths?project=.", "json": { "project": "{{projectDir}}", "paths": ["example.txt"], "mode": "stage" } } },
+    { "name": "stage", "http": { "method": "POST", "path": "/api/v1/git/stage-paths", "json": { "project": "{{projectDir}}", "paths": ["example.txt"], "mode": "stage" } } },
+    { "name": "status-after-stage", "http": { "method": "GET", "path": "/api/v1/git/status?project={{projectDir}}" } },
+    { "name": "commit-index", "http": { "method": "POST", "path": "/api/v1/git/commit-index", "json": { "project": "{{projectDir}}", "message": "Record synthetic change" } } },
+    { "name": "graph-after-commit", "http": { "method": "GET", "path": "/api/v1/git/graph?project={{projectDir}}" } },
+    { "name": "create-branch", "http": { "method": "POST", "path": "/api/v1/git/create-branch", "json": { "project": "{{projectDir}}", "branch": "fixture-feature" } } },
+    { "name": "branch-after-create", "http": { "method": "GET", "path": "/api/v1/git/branches?project={{projectDir}}" } },
+    { "name": "delete-untracked", "http": { "method": "POST", "path": "/api/v1/git/delete-untracked", "json": { "project": "{{projectDir}}", "file": "untracked.txt" } } },
+    { "name": "status-after-delete", "http": { "method": "GET", "path": "/api/v1/git/status?project={{projectDir}}" } }
+  ]
+}

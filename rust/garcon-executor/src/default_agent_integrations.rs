@@ -19,11 +19,13 @@ pub(crate) fn default_agent_integrations() -> Vec<&'static dyn AgentIntegrationC
         &DirectAnthropicCompatibleIntegration,
         &OpenCodeAgentIntegration,
         // Amp
+        &garcon_agent_amp::AmpAgentIntegration,
         // Cursor
         &garcon_agent_cursor::CursorAgentIntegration,
         // Antigravity
         &garcon_agent_antigravity::AntigravityAgentIntegration,
         // Factory
+        &garcon_agent_factory::FactoryAgentIntegration,
         // Pi
         &garcon_agent_pi::PiAgentIntegration,
         // Shell (Linux and macOS only)

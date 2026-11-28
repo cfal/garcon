@@ -3,13 +3,14 @@
   "tests": [
     "server/controller/chats/transcript-export/__tests__/markdown.test.js",
     "server/controller/chats/transcript-export/__tests__/xml.test.js",
-    "server/controller/chats/transcript-export/__tests__/tool-result-images.test.ts"
+    "server/controller/chats/transcript-export/__tests__/tool-result-images.test.ts",
+    "server/controller/chats/handoff-artifact/__tests__/schedule-refit.test.ts"
   ],
   "inputs": null,
   "guards": [],
   "jsonArguments": [],
   "bunVersion": "1.4.3",
   "notCaptured": [],
-  "cases": 94,
-  "sha256": "32645741b0a8b6bfcd4c44067ff9d413042379a4f56ededd77c1c8217238dbe4"
+  "cases": 135,
+  "sha256": "f459d306e8574ca60ae85b0c58b9185f2cc06a8032cd39a1991c96f6d169d377"
 }

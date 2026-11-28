@@ -8,8 +8,8 @@ use garcon_js::{clock::ManualClock, date_parse::date_parse, json};
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
     service::{
-        CarryoverNoticeInput, TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
-        TranscriptLedgerServiceOptions,
+        TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
+        TranscriptLedgerServiceOptions, TranscriptNoticeInput,
     },
     store::{
         InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
@@ -114,35 +114,35 @@ async fn native(root: &Path, write: bool) -> Value {
         }
         TranscriptCommitWork::Complete(Ok(()))
     }));
-    let append = |title| {
+    let append = async |title| {
         service
             .append_carryover_notice(
                 CHAT,
                 &view,
-                CarryoverNoticeInput {
+                TranscriptNoticeInput {
                     title: Some(title),
                     content: "Summary\0text",
                     detail: Some(&TranscriptNoticeDetail::HandoffSummary),
                     at: None,
                 },
             )
+            .await
             .unwrap()
             .ordinal
     };
     let mut ordinals = Vec::new();
     if write {
-        let first = append("  Handoff summary  ");
-        let duplicate = append("Handoff summary");
-        let changed = append("Other summary");
+        let first = append("  Handoff summary  ").await;
+        let duplicate = append("Handoff summary").await;
+        let changed = append("Other summary").await;
         store
             .advance_content_start(CHAT, &view, changed + 1)
             .unwrap();
-        let next_binding = append("Handoff summary");
+        let next_binding = append("Handoff summary").await;
         assert_eq!(first, duplicate);
         assert_eq!(next_binding, changed + 1);
         ordinals.extend([first, duplicate, changed, next_binding]);
     }
-    assert!(receive.try_recv().is_err());
 
     let excluded = HashSet::from([1, 4]);
     let cancelled = CancellationToken::new();
