@@ -12,11 +12,13 @@ use garcon_js::path::native;
 use hyper::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue,
 };
-use hyper::{Method, StatusCode};
+use hyper::{Method, Response, StatusCode};
 
 use crate::app_title::{PublicAppTitle, apply_manifest_title, inject_app_title_into_shell};
 use crate::asset_cache::{AssetCache, FileVersion};
 use crate::compression::NativeResponse;
+use crate::file_response::FileResponseBody;
+use crate::http_route_types::RouteBody;
 
 /// Content types Bun assigns to file responses, for the extensions a web build
 /// contains. Bun adds `Content-Disposition` to some other types, so unlisted
@@ -193,17 +195,21 @@ pub async fn serve(
 }
 
 fn file_response(pathname: &str, content_type: &'static str, contents: Bytes) -> NativeResponse {
+    NativeResponse {
+        status: StatusCode::OK,
+        headers: file_headers(pathname, content_type, contents.len() as u64),
+        body: contents,
+    }
+}
+
+fn file_headers(pathname: &str, content_type: &'static str, length: u64) -> HeaderMap {
     let mut headers = HeaderMap::new();
     if let Some(cache_control) = cache_control(pathname) {
         headers.insert(CACHE_CONTROL, HeaderValue::from_static(cache_control));
     }
-    headers.insert(CONTENT_LENGTH, HeaderValue::from(contents.len()));
+    headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
-    NativeResponse {
-        status: StatusCode::OK,
-        headers,
-        body: contents,
-    }
+    headers
 }
 
 pub(crate) async fn read_path(build_dir: &Path, pathname: &str) -> Option<(PathBuf, Bytes)> {
@@ -266,33 +272,50 @@ pub async fn serve_manifest(
 
 /// Serves a path selected by the controller's static route table. Unlike the
 /// front door, the controller has to answer files with unlisted extensions.
-pub async fn serve_path(build_dir: &Path, pathname: &str) -> NativeResponse {
-    let Some((path, contents)) = read_path(build_dir, pathname).await else {
-        return not_found();
+pub(crate) async fn serve_path(build_dir: &Path, pathname: &str) -> Response<RouteBody> {
+    let file = async {
+        let (path, _) = resolve(build_dir, pathname).await?;
+        let file = FileResponseBody::open(&path).await.ok()?;
+        Some((path, file))
+    }
+    .await;
+    let Some((path, file)) = file else {
+        let missing = not_found();
+        let mut response = Response::new(RouteBody::Buffered(Some(missing.body)));
+        *response.status_mut() = missing.status;
+        *response.headers_mut() = missing.headers;
+        return response;
     };
     let filename = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    if let Some(content_type) = content_type_for(filename) {
-        return file_response(pathname, content_type, contents);
-    }
-    let extension = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or_default();
-    let content_type = match extension.to_ascii_lowercase().as_str() {
-        "eot" => "application/vnd.ms-fontobject",
-        "pdf" => "application/pdf",
-        "webmanifest" => "application/manifest+json",
-        "zip" => "application/zip",
-        _ => "application/octet-stream",
-    };
-    let mut response = file_response(pathname, content_type, contents);
-    if !filename.contains('"')
+    let known_type = content_type_for(filename);
+    let content_type = known_type.unwrap_or_else(|| {
+        match path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "eot" => "application/vnd.ms-fontobject",
+            "pdf" => "application/pdf",
+            "webmanifest" => "application/manifest+json",
+            "zip" => "application/zip",
+            _ => "application/octet-stream",
+        }
+    });
+    let length = file.len();
+    let mut response = Response::new(RouteBody::File(file));
+    *response.headers_mut() = file_headers(pathname, content_type, length);
+    if known_type.is_none()
+        && !filename.contains('"')
         && let Ok(disposition) = HeaderValue::try_from(format!("filename=\"{filename}\""))
     {
-        response.headers.insert(CONTENT_DISPOSITION, disposition);
+        response
+            .headers_mut()
+            .insert(CONTENT_DISPOSITION, disposition);
     }
     response
 }
@@ -367,6 +390,7 @@ mod tests {
 
     #[tokio::test]
     async fn serves_native_files_with_the_same_path_resolution_as_the_original() {
+        use http_body_util::BodyExt;
         let root = tempfile::tempdir().unwrap();
         let assets = root.path().join("_app/immutable");
         std::fs::create_dir_all(&assets).unwrap();
@@ -374,28 +398,41 @@ mod tests {
         std::fs::write(assets.join("app.js"), "app()").unwrap();
         std::fs::write(assets.join("unicode-\u{fc}.txt"), "payload").unwrap();
         let response = serve_path(root.path(), "/_app/immutable/no-extension").await;
-        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            response.headers[CONTENT_DISPOSITION],
+            response.headers()[CONTENT_DISPOSITION],
             "filename=\"no-extension\""
         );
-        assert_eq!(response.headers[CONTENT_TYPE], "application/octet-stream");
-        assert_eq!(response.headers[CONTENT_LENGTH], "7");
-        assert_eq!(response.body, "payload");
-        let response = serve_path(root.path(), "/_app//immutable/app.js/").await;
-        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.headers()[CONTENT_TYPE], "application/octet-stream");
+        assert_eq!(response.headers()[CONTENT_LENGTH], "7");
+        let RouteBody::File(file) = response.into_body() else {
+            panic!("expected file body")
+        };
+        let length = file.len();
         assert_eq!(
-            response.headers[CONTENT_TYPE],
+            file.into_body(0, length, None)
+                .await
+                .unwrap()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes(),
+            "payload"
+        );
+        let response = serve_path(root.path(), "/_app//immutable/app.js/").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[CONTENT_TYPE],
             "text/javascript;charset=utf-8"
         );
-        assert!(!response.headers.contains_key(CONTENT_DISPOSITION));
+        assert!(!response.headers().contains_key(CONTENT_DISPOSITION));
         for path in [
             "/_app/immutable/",
             "/_app/immutable/unicode-%C3%BC.txt",
             "//_app/immutable/app.js",
         ] {
             assert_eq!(
-                serve_path(root.path(), path).await.status,
+                serve_path(root.path(), path).await.status(),
                 StatusCode::NOT_FOUND
             );
         }
@@ -474,8 +511,8 @@ mod tests {
         let build = tempfile::tempdir().unwrap();
         std::fs::write(build.path().join("quoted\"filename.bin"), "fixture").unwrap();
         let response = serve_path(build.path(), "/quoted\"filename.bin").await;
-        assert_eq!(response.status, StatusCode::OK);
-        assert_eq!(response.headers[CONTENT_TYPE], "application/octet-stream");
-        assert!(!response.headers.contains_key(CONTENT_DISPOSITION));
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CONTENT_TYPE], "application/octet-stream");
+        assert!(!response.headers().contains_key(CONTENT_DISPOSITION));
     }
 }
