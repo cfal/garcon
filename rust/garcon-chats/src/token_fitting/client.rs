@@ -1,12 +1,14 @@
-//! Carryover client of `token-fitting/client.ts`. The fork-handoff unit
-//! adds the separate handoff-artifact rendering operation.
+//! Worker client for carryover and handoff fitting.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use garcon_base::{errors::NamedError, task_worker::TaskWorkerResult};
 use garcon_contract::{chat_types::ChatMessage, transcript_seed::CarriedContext};
+use garcon_ledger::codec::StoredLedgerRow;
 use tokio_util::sync::CancellationToken;
 
+use crate::handoff_artifact::{HandoffFitting, HandoffRenderRequest, RenderedHandoffArtifact};
 use crate::task_worker::{TaskWorker, TaskWorkerError};
 
 use super::{
@@ -76,7 +78,7 @@ impl TokenFitting for TokenFittingWorker {
         match self
             .worker
             .run(
-                TokenFittingJob {
+                TokenFittingJob::Carryover {
                     task: TokenFittingTask::AssessCarryover,
                     messages,
                 },
@@ -104,7 +106,7 @@ impl TokenFitting for TokenFittingWorker {
         };
         match self
             .worker
-            .run(TokenFittingJob { task, messages }, signal)
+            .run(TokenFittingJob::Carryover { task, messages }, signal)
             .await?
         {
             TokenFittingResult::Prompt(prompt) => Ok(prompt),
@@ -121,11 +123,39 @@ impl TokenFitting for TokenFittingWorker {
         let task = TokenFittingTask::ProjectCompactedCarryover { summary };
         match self
             .worker
-            .run(TokenFittingJob { task, messages }, signal)
+            .run(TokenFittingJob::Carryover { task, messages }, signal)
             .await?
         {
             TokenFittingResult::Context(context) => Ok(context),
             _ => Err(TaskWorkerError::Task(TokenFittingTaskError::InvalidEvent)),
+        }
+    }
+}
+
+#[async_trait(?Send)]
+impl HandoffFitting for TokenFittingWorker {
+    async fn render_handoff_artifact(
+        &self,
+        request: HandoffRenderRequest,
+        rows: Vec<StoredLedgerRow>,
+        signal: Option<&CancellationToken>,
+    ) -> TaskWorkerResult<Option<RenderedHandoffArtifact>> {
+        match self
+            .worker
+            .run(TokenFittingJob::Handoff { request, rows }, signal)
+            .await
+        {
+            Ok(TokenFittingResult::Handoff(artifact)) => Ok(artifact.map(|artifact| *artifact)),
+            Ok(_) => Err(TokenFittingTaskError::InvalidEvent.into()),
+            Err(TaskWorkerError::Busy(error)) => Err(error.into()),
+            Err(TaskWorkerError::Aborted(error)) => Err(error.into()),
+            Err(TaskWorkerError::Task(TokenFittingTaskError::Handoff(error))) => Err(NamedError {
+                name: "Error".into(),
+                message: error.message,
+                code: error.code,
+            }
+            .into()),
+            Err(error) => Err(error.into()),
         }
     }
 }

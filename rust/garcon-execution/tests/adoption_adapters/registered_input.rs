@@ -1,0 +1,288 @@
+use std::cell::RefCell;
+
+use futures::future::LocalBoxFuture;
+use garcon_base::{domain_error::as_domain_error, errors::error_metadata};
+use garcon_chats::registry_contracts::ChatRegistryEntry;
+use garcon_contract::{
+    chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
+    chat_types::UserMessage,
+    input_format::InputFormat,
+    preambles::{
+        ChatPreambleSelection, PendingPreambleBoundary, Preamble, PreambleDefinition,
+        PreambleScope, PreambleTagFilter, PreambleTagMatchMode,
+    },
+};
+use garcon_execution::{
+    accepted_input_transcript::{AcceptedInputTranscriptPort, IdentifiedUserInput},
+    registered_input::{InputPreambleSelection, RegisteredInputTranscript},
+    types::{ExecutionOperationResult, UserInputAdmissionOptions, UserInputCommandType},
+};
+use garcon_interface::services::AgentLiteralExecution;
+use garcon_ledger::{
+    contracts::{LedgerRowData, TranscriptView, transcript_view_id},
+    service::TranscriptLedgerService,
+    sqlite_operations::LedgerResult,
+    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
+    view_reader::TranscriptViewAdoption,
+};
+
+use super::{
+    AgentDirectory, AgentRegistry, AgentRegistryOptions, AgentRuntimeRouterOptions, CaseError,
+    ChatRegistry, ChatRegistryPatch, IdleFacets, LocalSet, NewChatRegistryEntry, Opaque, Rc,
+    SourceDirectory, Value, create_logger, fixture_integration, install_unhandled_rejection_policy,
+    json, parse_chat_id, replay, text,
+};
+
+const CHAT: &str = "1783725900000200";
+const AT: &str = "2026-08-15T00:00:00.000Z";
+const PREAMBLE: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
+const ID: &str = "synthetic-input";
+type Effects = Rc<RefCell<Vec<&'static str>>>;
+
+struct Adoption(Rc<TranscriptLedgerStore>, Effects);
+
+impl TranscriptViewAdoption for Adoption {
+    fn ensure<'a>(
+        &'a self,
+        chat: &'a str,
+        _: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        Box::pin(async {
+            self.1.borrow_mut().push("adopt");
+            Ok(self.0.current_view(chat)?.expect("test view"))
+        })
+    }
+}
+
+struct Preambles(Effects);
+
+impl InputPreambleSelection for Preambles {
+    fn resolve(&self, session: &ChatRegistryEntry) -> Vec<Preamble> {
+        self.0.borrow_mut().push("preambles");
+        assert_eq!(session.preamble_selection.ordered_preamble_ids, [PREAMBLE]);
+        vec![Preamble {
+            id: PREAMBLE.into(),
+            definition: PreambleDefinition {
+                enabled: false,
+                title: "Synthetic preamble".into(),
+                snippet_short_name: None,
+                content: "synthetic body".into(),
+                scope: PreambleScope::Global,
+                agent_ids: vec![],
+                tag_filter: PreambleTagFilter {
+                    mode: PreambleTagMatchMode::Any,
+                    tags: vec![],
+                },
+            },
+            created_at: AT.into(),
+            updated_at: AT.into(),
+        }]
+    }
+
+    fn assert_composition(
+        &self,
+        chat: &str,
+        eligible: &[Preamble],
+    ) -> ExecutionOperationResult<()> {
+        assert_eq!(chat, CHAT);
+        assert_eq!(eligible[0].id, PREAMBLE);
+        Ok(())
+    }
+}
+
+fn boundary() -> PendingPreambleBoundary {
+    PendingPreambleBoundary::NewChat {
+        ownership_epoch: "epoch-a".into(),
+    }
+}
+
+async fn trace(scenario: &str) -> Value {
+    let root = tempfile::tempdir().unwrap();
+    let chats = ChatRegistry::open(root.path()).await.unwrap();
+    let ledger_root = root.path().join("ledger");
+    let store = Rc::new(
+        TranscriptLedgerStore::new(ledger_root.to_str().unwrap(), Default::default()).unwrap(),
+    );
+    let service = Rc::new(TranscriptLedgerService::new(
+        store.clone(),
+        Default::default(),
+    ));
+    let mut chat = NewChatRegistryEntry::new(
+        parse_chat_id(&json!(CHAT)).unwrap(),
+        "test".into(),
+        "notes".into(),
+        "/project".into(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![PREAMBLE.into()],
+        },
+    );
+    chat.entry.agent_ownership_epoch = "epoch-a".into();
+    chat.entry.pending_preamble_boundary =
+        matches!(scenario, "boundary" | "slash" | "repair" | "literal").then(boundary);
+    chats.add_chat(chat).unwrap();
+    if scenario != "missing-view" {
+        store
+            .initialize_current_view(
+                CHAT,
+                InitializeViewInput {
+                    view_id: Some(transcript_view_id("synthetic-view").unwrap()),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+    }
+    let mut integration = fixture_integration(None, None, None);
+    if scenario == "literal" {
+        Rc::get_mut(&mut integration).unwrap().literal_execution = Some(AgentLiteralExecution {
+            selection_label: "Mode".into(),
+            input_format_by_model: Opaque::from_value(json!({"notes-markdown":"markdown"})),
+        });
+    }
+    let directory = Rc::new(AgentDirectory::new(Rc::new(SourceDirectory {
+        integration: Some(integration),
+        effects: Default::default(),
+    })));
+    let effects = Effects::default();
+    let logger = Rc::new(create_logger("test"));
+    let pending = scenario == "ownership";
+    let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
+        runtime: AgentRuntimeRouterOptions {
+            registry: Rc::new(IdleFacets),
+            directory: directory.clone(),
+            ledger: Rc::new(IdleFacets),
+            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+        },
+        directory: directory.clone(),
+        get_carry_over_revision: Rc::new(|_| String::new()),
+        ownership_transfer_pending: Rc::new(move |_| pending),
+        logger,
+    }));
+    let adapter = RegisteredInputTranscript {
+        chats: chats.clone(),
+        directory,
+        registry,
+        ownership_pending: Rc::new(move |_| pending),
+        service: service.clone(),
+        store: store.clone(),
+        adoption: Rc::new(Adoption(store.clone(), effects.clone())),
+        preambles: Rc::new(Preambles(effects.clone())),
+        selection_admission_lock: Rc::default(),
+    };
+    let options = UserInputAdmissionOptions {
+        client_request_id: Some("synthetic-request".into()),
+        client_message_id: Some(ID.into()),
+        turn_id: (scenario != "missing-turn").then(|| "synthetic-turn".into()),
+        command_type: Some(match scenario {
+            "compact" => UserInputCommandType::AgentCompact,
+            "steer" => UserInputCommandType::Steer,
+            _ => UserInputCommandType::AgentRun,
+        }),
+        model: (scenario == "literal").then(|| "notes-markdown".into()),
+        transcript_view_id: (scenario == "stale").then(|| "other-view".into()),
+        ..Default::default()
+    };
+    let identified = || IdentifiedUserInput {
+        client_request_id: "synthetic-request",
+        options: &options,
+    };
+    let message = UserMessage {
+        content: if scenario == "slash" {
+            " /help".into()
+        } else {
+            "synthetic input".into()
+        },
+        timestamp: AT.into(),
+        images: None,
+        presentation: None,
+        metadata: matches!(scenario, "literal" | "forged").then(|| {
+            let mut metadata = ChatMessageMetadata::default();
+            metadata.content_mode = Some(ChatContentMode::Literal);
+            metadata.content_format = Some(InputFormat::Plain);
+            metadata
+        }),
+    };
+    let mut results = Vec::new();
+    let result: ExecutionOperationResult<()> = async {
+        let result = if matches!(scenario, "boundary" | "ownership") {
+            adapter
+                .admit_input(CHAT, message.clone(), identified())
+                .await?
+        } else {
+            adapter.admit_queued_input(CHAT, message.clone(), identified())?
+        };
+        results.push(result.inserted);
+        if scenario == "repair" {
+            chats
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        pending_preamble_boundary: Some(Some(boundary())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            results.push(
+                adapter
+                    .admit_queued_input(CHAT, message.clone(), identified())?
+                    .inserted,
+            );
+        }
+        if scenario == "conflict" {
+            adapter.admit_queued_input(
+                CHAT,
+                UserMessage {
+                    content: "different input".into(),
+                    ..message
+                },
+                identified(),
+            )?;
+        }
+        if scenario == "discard" {
+            adapter.discard_prepared_input(CHAT, Some(ID))?;
+        }
+        Ok(())
+    }
+    .await;
+    let error = result.err().map(|error| json!({"name":error_metadata(error.as_ref()).name,
+        "message":error.to_string(), "code":as_domain_error(error.as_ref()).map(|error| error.code.as_str())}));
+    let rows = store
+        .existing_current_view(CHAT)
+        .unwrap()
+        .map(|_| store.current_rows(CHAT).unwrap())
+        .unwrap_or_default();
+    let metadata = rows.iter().find_map(|row| match &row.data {
+        LedgerRowData::UserInput { detail } => detail.message.metadata.as_ref(),
+        _ => None,
+    });
+    let prepared = service.take_prepared_input(CHAT, Some(ID));
+    let result = json!({"results":results,"error":error,"effects":&*effects.borrow(),
+        "kinds":rows.iter().map(|row| row.data.kind()).collect::<Vec<_>>(),
+        "pending":chats.get_chat(CHAT).unwrap().pending_preamble_boundary,
+        "mode":metadata.and_then(|meta| meta.content_mode),"format":metadata.and_then(|meta| meta.content_format),
+        "prepared":prepared.as_ref().map(|input| &input.provider_prefix)});
+    service.close().unwrap();
+    chats.flush().await.unwrap();
+    result
+}
+
+#[test]
+fn registered_input_matches_bun() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let local = LocalSet::new();
+    replay(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/registered-input"),
+        |function, args| {
+            if function != "registeredInputTrace" {
+                return Err(CaseError::unhandled(function));
+            }
+            let scenario = text(function, args.first())?
+                .ok_or_else(|| CaseError::undeliverable("missing scenario"))?;
+            Ok(local.block_on(&runtime, trace(scenario)))
+        },
+    );
+}

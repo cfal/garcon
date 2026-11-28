@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-execution/tests/support/steer-file-context-oracle.ts",
+  "tests": [],
+  "inputs": "rust/garcon-execution/tests/inputs/steer-file-context.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 6,
+  "sha256": "8c0875c49757dfe49e01f65cd1a69a93efdf743b2dcba4b32b8f9ab13ed9af78"
+}

@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Deferred, withTimeout } from '../../../integration-tests/support/deferred.js';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../integration-tests/support/fixture-auth.js';
 import { frontDoorEnvironment, isolatedEnvironment, pumpLines } from '../../../integration-tests/support/garcon-process.js';
+import { runFixtureGit, runFixtureGitAt } from '../../../integration-tests/support/git-fixture.js';
 
 const READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
 const STARTUP_TIMEOUT_MS = 60_000;
@@ -13,6 +14,8 @@ const WEB_BUILD_FIXTURE = 'rust/parity/fixtures/web-build';
 // intentionally absent from the server's PATH.
 const SERVER_TOOLS = ['sh', 'bash', 'git'];
 const SYSTEM_PATH = '/usr/bin:/bin';
+const FIXTURE_COMMIT_DATE = '2026-01-03T12:00:00Z';
+export type ProjectFixture = 'git' | 'gh';
 
 export interface ParityDirectories {
   root: string;
@@ -51,6 +54,7 @@ export interface StartedServer {
 export interface ServerOptions {
   basePath?: string;
   files?: Record<string, string>;
+  projectFixture?: ProjectFixture;
   // Defaults to the fixture build; benchmarks serve a real production build.
   webBuildDir?: string;
   // Extra environment for this server, such as a unit kill switch.
@@ -131,20 +135,43 @@ async function seedFiles(dirs: ParityDirectories, files: Record<string, string>)
   }
 }
 
+async function seedProjectFixture(repoRoot: string, dirs: ParityDirectories, bin: string, fixture: ProjectFixture): Promise<void> {
+  const project = dirs.projectDir;
+  await runFixtureGit(project, 'init', '-b', 'main', '--template=', '--object-format=sha1');
+  await runFixtureGit(project, 'config', 'user.name', 'Parity Fixture');
+  await runFixtureGit(project, 'config', 'user.email', 'parity@example.invalid');
+  await writeFile(join(project, 'example.txt'), 'initial\n');
+  await runFixtureGit(project, 'add', '--', 'example.txt');
+  await runFixtureGitAt(project, FIXTURE_COMMIT_DATE, 'commit', '-m', 'Initial synthetic commit');
+  await runFixtureGit(project, 'branch', 'fixture-base');
+  await writeFile(join(project, 'example.txt'), 'initial\nchanged\n');
+  if (fixture === 'gh') {
+    await runFixtureGit(project, 'remote', 'add', 'origin', 'https://git.example.invalid/parity/repository.git');
+    await writeFile(join(project, 'gh-fixture.json'), JSON.stringify({ label: 'parity' }));
+    await copyFile(join(repoRoot, 'server/remote/__tests__/fixtures/fake-gh.js'), join(bin, 'gh'));
+    await chmod(join(bin, 'gh'), 0o700);
+    await symlink(process.execPath, join(bin, 'bun'));
+  }
+}
+
 export async function startServer(repoRoot: string, build: ServerBuild, options: ServerOptions = {}): Promise<StartedServer> {
   const dirs = await createDirectories();
-  const path = await createToolPath(dirs.root).catch(async (error: unknown) => {
+  const unprovisioned = options.account === 'none';
+  const { path, credentials, fallbackLogPath } = await (async () => {
+    const path = await createToolPath(dirs.root);
+    // A fixed username keeps recorded responses that echo it comparable.
+    const credentials = unprovisioned
+      ? { username: 'parity', password: '' }
+      : await prepareFixtureAuth(dirs.configDir, 'parity');
+    if (options.projectFixture) await seedProjectFixture(repoRoot, dirs, path, options.projectFixture);
+    await seedFiles(dirs, options.files ?? {});
+    const fallbackLogPath = join(dirs.root, 'fallback.log');
+    await writeFile(fallbackLogPath, '');
+    return { path, credentials, fallbackLogPath };
+  })().catch(async (error: unknown) => {
     await rm(dirs.root, { recursive: true, force: true });
     throw error;
   });
-  const unprovisioned = options.account === 'none';
-  // A fixed username keeps recorded responses that echo it comparable.
-  const credentials = unprovisioned
-    ? { username: 'parity', password: '' }
-    : await prepareFixtureAuth(dirs.configDir, 'parity');
-  await seedFiles(dirs, options.files ?? {});
-  const fallbackLogPath = join(dirs.root, 'fallback.log');
-  await writeFile(fallbackLogPath, '');
 
   const args = [
     '--port', '0',
@@ -168,6 +195,11 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       GARCON_WEB_BUILD_DIR: options.webBuildDir ?? join(repoRoot, WEB_BUILD_FIXTURE),
       ...options.environment,
       PATH: path,
+      ...(options.projectFixture ? {
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_DATE: FIXTURE_COMMIT_DATE,
+        GIT_COMMITTER_DATE: FIXTURE_COMMIT_DATE,
+      } : {}),
     }),
     stdin: 'ignore',
     stdout: 'pipe',

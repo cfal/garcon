@@ -1,0 +1,1091 @@
+{
+  "scenario": "chat-read-seeded",
+  "cases": [
+    {
+      "name": "list-before-selection",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "lastSelectedChatId": null,
+            "sessions": [
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "pinned-epoch",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000003",
+                "isActive": false,
+                "isArchived": false,
+                "isPinned": true,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "pinned",
+                "parentChatId": null,
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "Pinned synthetic chat",
+                  "lastMessage": "Pinned synthetic chat"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [],
+                "thinkingMode": "none",
+                "title": "Pinned synthetic chat"
+              },
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "normal-epoch",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000002",
+                "isActive": false,
+                "isArchived": false,
+                "isPinned": false,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "normal",
+                "parentChatId": "1000000000000003",
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "New Session",
+                  "lastMessage": "New Session"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [
+                  "synthetic"
+                ],
+                "thinkingMode": "none",
+                "title": "New Session"
+              },
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "archived-epoch",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000001",
+                "isActive": false,
+                "isArchived": true,
+                "isPinned": false,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "archived",
+                "parentChatId": null,
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "New Session",
+                  "lastMessage": "New Session"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [],
+                "thinkingMode": "none",
+                "title": "New Session"
+              }
+            ],
+            "total": 3
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "details-no-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId query parameter is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/details"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "details-unknown-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/details?chatId=1999999999999999"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "details-seeded-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "agentSessionId": null,
+            "carryOver": {
+              "archivedMessageCount": 0,
+              "revision": "carry-v1:0",
+              "segments": []
+            },
+            "chatId": "1000000000000002",
+            "createdAt": null,
+            "firstMessage": "",
+            "lastActivityAt": null,
+            "transcriptSource": null
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/details?chatId=1000000000000002"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-no-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId must be a canonical Garcon chat ID",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/snapshot"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-invalid-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId must be a canonical Garcon chat ID",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/snapshot?chatId=%201000000000000002"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-unknown-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/snapshot?chatId=1999999999999999&limit=0"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-zero-limit",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chat": {
+              "activity": {
+                "createdAt": "{{timestamp}}",
+                "lastActivityAt": null
+              },
+              "activityStatus": null,
+              "agentId": "direct-openai-compatible",
+              "agentOwnershipEpoch": "normal-epoch",
+              "apiProviderId": null,
+              "canReloadFromNativeHistory": false,
+              "carryOverRevision": "carry-v1:0",
+              "id": "1000000000000002",
+              "model": null,
+              "modelEndpointId": null,
+              "modelProtocol": null,
+              "permissionMode": "default",
+              "projectPath": "/srv/seeded-project",
+              "tags": [
+                "synthetic"
+              ],
+              "thinkingMode": "none",
+              "title": "New Session"
+            },
+            "control": {
+              "queue": {
+                "entries": [],
+                "pause": null,
+                "recentlyDispatched": [],
+                "reorderRevision": 0,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": null,
+              "version": 0
+            },
+            "messageLimit": 0,
+            "observedAt": "{{timestamp}}",
+            "processingPhase": null,
+            "transcript": {
+              "availability": "not-requested"
+            },
+            "transientFeed": {
+              "chatId": "1000000000000002",
+              "rows": [],
+              "serverInstanceId": "{{uuid}}",
+              "transcriptViewId": "pending:normal-epoch",
+              "transientRevision": 0
+            }
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/snapshot?chatId=1000000000000002&limit=0"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-zero-padded-limit",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chat": {
+              "activity": {
+                "createdAt": "{{timestamp}}",
+                "lastActivityAt": null
+              },
+              "activityStatus": null,
+              "agentId": "direct-openai-compatible",
+              "agentOwnershipEpoch": "normal-epoch",
+              "apiProviderId": null,
+              "canReloadFromNativeHistory": false,
+              "carryOverRevision": "carry-v1:0",
+              "id": "1000000000000002",
+              "model": null,
+              "modelEndpointId": null,
+              "modelProtocol": null,
+              "permissionMode": "default",
+              "projectPath": "/srv/seeded-project",
+              "tags": [
+                "synthetic"
+              ],
+              "thinkingMode": "none",
+              "title": "New Session"
+            },
+            "control": {
+              "queue": {
+                "entries": [],
+                "pause": null,
+                "recentlyDispatched": [],
+                "reorderRevision": 0,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": null,
+              "version": 0
+            },
+            "messageLimit": 0,
+            "observedAt": "{{timestamp}}",
+            "processingPhase": null,
+            "transcript": {
+              "availability": "not-requested"
+            },
+            "transientFeed": {
+              "chatId": "1000000000000002",
+              "rows": [],
+              "serverInstanceId": "{{uuid}}",
+              "transcriptViewId": "pending:normal-epoch",
+              "transientRevision": 0
+            }
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/snapshot?chatId=1000000000000002&limit=000"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-invalid-limits",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "limit must be an integer from 0 through 200",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/snapshot?chatId=1000000000000002&limit=1e2"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-too-large-limit",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "limit must be an integer from 0 through 200",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/snapshot?chatId=1000000000000002&limit=9007199254740992"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-first-value-wins",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chat": {
+              "activity": {
+                "createdAt": "{{timestamp}}",
+                "lastActivityAt": null
+              },
+              "activityStatus": null,
+              "agentId": "direct-openai-compatible",
+              "agentOwnershipEpoch": "normal-epoch",
+              "apiProviderId": null,
+              "canReloadFromNativeHistory": false,
+              "carryOverRevision": "carry-v1:0",
+              "id": "1000000000000002",
+              "model": null,
+              "modelEndpointId": null,
+              "modelProtocol": null,
+              "permissionMode": "default",
+              "projectPath": "/srv/seeded-project",
+              "tags": [
+                "synthetic"
+              ],
+              "thinkingMode": "none",
+              "title": "New Session"
+            },
+            "control": {
+              "queue": {
+                "entries": [],
+                "pause": null,
+                "recentlyDispatched": [],
+                "reorderRevision": 0,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": null,
+              "version": 0
+            },
+            "messageLimit": 0,
+            "observedAt": "{{timestamp}}",
+            "processingPhase": null,
+            "transcript": {
+              "availability": "not-requested"
+            },
+            "transientFeed": {
+              "chatId": "1000000000000002",
+              "rows": [],
+              "serverInstanceId": "{{uuid}}",
+              "transcriptViewId": "pending:normal-epoch",
+              "transientRevision": 0
+            }
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/snapshot?chatId=1000000000000002&chatId=1999999999999999&limit=0&limit=-1"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "set-selection",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "lastSelectedChatId": "1000000000000002",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/last-selected"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "selection-unknown-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/last-selected"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "selection-missing-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/last-selected"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "selection-blank-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/last-selected"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "selection-numeric-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/last-selected"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "list-retains-selection",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "lastSelectedChatId": "1000000000000002",
+            "sessions": [
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "pinned-epoch",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000003",
+                "isActive": false,
+                "isArchived": false,
+                "isPinned": true,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "pinned",
+                "parentChatId": null,
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "Pinned synthetic chat",
+                  "lastMessage": "Pinned synthetic chat"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [],
+                "thinkingMode": "none",
+                "title": "Pinned synthetic chat"
+              },
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "normal-epoch",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000002",
+                "isActive": false,
+                "isArchived": false,
+                "isPinned": false,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "normal",
+                "parentChatId": "1000000000000003",
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "New Session",
+                  "lastMessage": "New Session"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [
+                  "synthetic"
+                ],
+                "thinkingMode": "none",
+                "title": "New Session"
+              },
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "archived-epoch",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000001",
+                "isActive": false,
+                "isArchived": true,
+                "isPinned": false,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "archived",
+                "parentChatId": null,
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "New Session",
+                  "lastMessage": "New Session"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [],
+                "thinkingMode": "none",
+                "title": "New Session"
+              }
+            ],
+            "total": 3
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "clear-selection",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "lastSelectedChatId": null,
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/last-selected"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "list-after-clearing-selection",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "lastSelectedChatId": null,
+            "sessions": [
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "pinned-epoch",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000003",
+                "isActive": false,
+                "isArchived": false,
+                "isPinned": true,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "pinned",
+                "parentChatId": null,
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "Pinned synthetic chat",
+                  "lastMessage": "Pinned synthetic chat"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [],
+                "thinkingMode": "none",
+                "title": "Pinned synthetic chat"
+              },
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "normal-epoch",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000002",
+                "isActive": false,
+                "isArchived": false,
+                "isPinned": false,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "normal",
+                "parentChatId": "1000000000000003",
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "New Session",
+                  "lastMessage": "New Session"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [
+                  "synthetic"
+                ],
+                "thinkingMode": "none",
+                "title": "New Session"
+              },
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "archived-epoch",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000001",
+                "isActive": false,
+                "isArchived": true,
+                "isPinned": false,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "archived",
+                "parentChatId": null,
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "New Session",
+                  "lastMessage": "New Session"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [],
+                "thinkingMode": "none",
+                "title": "New Session"
+              }
+            ],
+            "total": 3
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "reconnect-with-existing-and-missing-controls",
+      "expected": {
+        "close": null,
+        "frames": [
+          {
+            "clientRequestId": "seeded-reconnect",
+            "controlResults": [
+              {
+                "chatId": "1000000000000002",
+                "control": {
+                  "queue": {
+                    "entries": [],
+                    "pause": null,
+                    "recentlyDispatched": [],
+                    "reorderRevision": 0,
+                    "steeringEntryId": null
+                  },
+                  "serverInstanceId": "{{uuid}}",
+                  "updatedAt": null,
+                  "version": 0
+                },
+                "outcome": "snapshot"
+              },
+              {
+                "chatId": "1999999999999999",
+                "outcome": "not-found"
+              },
+              {
+                "chatId": "1000000000000003",
+                "control": {
+                  "queue": {
+                    "entries": [],
+                    "pause": null,
+                    "recentlyDispatched": [],
+                    "reorderRevision": 0,
+                    "steeringEntryId": null
+                  },
+                  "serverInstanceId": "{{uuid}}",
+                  "updatedAt": null,
+                  "version": 0
+                },
+                "outcome": "snapshot"
+              }
+            ],
+            "processing": {
+              "chats": [],
+              "outcome": "snapshot"
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "reconnect-state"
+          }
+        ],
+        "opened": true,
+        "protocol": "garcon-v1",
+        "refusal": null,
+        "request": {
+          "auth": "token",
+          "path": "/ws",
+          "protocols": [
+            "(default)"
+          ]
+        }
+      },
+      "noise": []
+    }
+  ]
+}

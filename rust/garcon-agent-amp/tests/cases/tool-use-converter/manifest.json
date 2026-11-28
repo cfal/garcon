@@ -1,0 +1,19 @@
+{
+  "module": "server-agents/amp/src/agents/amp/tool-use-converter.ts",
+  "tests": [
+    "server-agents/amp/src/agents/amp/__tests__/tool-use-converter.test.js"
+  ],
+  "inputs": "rust/garcon-agent-amp/tests/inputs/tool-use-converter.jsonl",
+  "guards": [],
+  "jsonArguments": [
+    {
+      "fn": "convertAmpToolUse",
+      "argument": 1
+    }
+  ],
+  "instances": true,
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 86,
+  "sha256": "d8ae4e6c0ebee382b2331623aedcfc003091703b5fd3d20351b30092294bd6e9"
+}

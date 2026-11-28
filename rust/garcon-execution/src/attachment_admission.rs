@@ -41,9 +41,15 @@ pub trait AttachmentAgentCapabilities {
     ) -> FileAttachmentAdmission;
 }
 
-struct CatalogCapabilities {
+pub(crate) struct CatalogCapabilities {
     directory: Rc<AgentDirectory>,
     catalog: Rc<AgentCatalogService>,
+}
+
+impl CatalogCapabilities {
+    pub(crate) fn new(directory: Rc<AgentDirectory>, catalog: Rc<AgentCatalogService>) -> Self {
+        Self { directory, catalog }
+    }
 }
 
 impl AttachmentAgentCapabilities for CatalogCapabilities {
@@ -103,7 +109,7 @@ impl QueuedAttachmentAdmission {
     ) -> Self {
         Self {
             chats,
-            agents: CatalogCapabilities { directory, catalog },
+            agents: CatalogCapabilities::new(directory, catalog),
         }
     }
 }

@@ -75,6 +75,10 @@ generated variants of every step: missing and forged
 credentials, HEAD, trailing and doubled slashes, dot segments, encoded
 traversal, non-ASCII path segments, and malformed or non-ASCII JSON bodies.
 
+`server.projectFixture` accepts only `git` or `gh`. Both create the same
+synthetic repository with fixed author, dates, and content; `gh` also installs
+the repository's fake GitHub CLI in the private PATH, with no credentials.
+
 ```bash
 bun run parity:record        # run the original twice per scenario, write golden/
 bun run parity:replay        # the original must replay its own recordings
