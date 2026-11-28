@@ -1352,6 +1352,7 @@ dependencies = [
  "bytes",
  "futures",
  "garcon-agent-antigravity",
+ "garcon-agent-claude",
  "garcon-agent-cursor",
  "garcon-agent-direct-anthropic-compatible",
  "garcon-agent-direct-openai-compatible",
