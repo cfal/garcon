@@ -60,31 +60,45 @@ impl BrowserRead {
     }
 }
 
-pub fn create_gh_routes(executors: Rc<ExecutorManager>) -> RouteMap<Route> {
+pub fn create_gh_routes(executors: Rc<ExecutorManager>, budget_ms: f64) -> RouteMap<Route> {
     RouteMap::from([
         (
             "/api/v1/gh/status".into(),
-            [(Method::GET, route(&executors, BrowserRead::Status))].into(),
+            [(
+                Method::GET,
+                route(&executors, BrowserRead::Status, budget_ms),
+            )]
+            .into(),
         ),
         (
             "/api/v1/gh/pull-requests".into(),
-            [(Method::GET, route(&executors, BrowserRead::List))].into(),
+            [(Method::GET, route(&executors, BrowserRead::List, budget_ms))].into(),
         ),
         (
             "/api/v1/gh/pull-request".into(),
-            [(Method::GET, route(&executors, BrowserRead::Detail))].into(),
+            [(
+                Method::GET,
+                route(&executors, BrowserRead::Detail, budget_ms),
+            )]
+            .into(),
         ),
     ])
 }
 
-fn route(executors: &Rc<ExecutorManager>, operation: BrowserRead) -> Route {
+fn route(executors: &Rc<ExecutorManager>, operation: BrowserRead, budget_ms: f64) -> Route {
     let executors = Rc::clone(executors);
     Route::new(Default::default(), move |request, url, _| {
         let executors = Rc::clone(&executors);
         async move {
-            execute(&executors, operation, &url, request.body().cancellation())
-                .await
-                .or_else(|error| git_route_failure(error.as_ref()))
+            execute(
+                &executors,
+                operation,
+                &url,
+                request.body().cancellation(),
+                budget_ms,
+            )
+            .await
+            .or_else(|error| git_route_failure(error.as_ref()))
         }
     })
 }
@@ -94,6 +108,7 @@ async fn execute(
     operation: BrowserRead,
     url: &Url,
     signal: &CancellationToken,
+    budget_ms: f64,
 ) -> RouteResult {
     let mut seen = HashSet::new();
     for (key, _) in url.query_pairs() {
@@ -109,7 +124,7 @@ async fn execute(
     let method = operation.method();
     let options = Some(ExecutorCallOptions {
         signal: Some(signal.clone()),
-        timeout_ms: Some(gh_operation_timeout_ms(method) as f64),
+        timeout_ms: Some(budget_ms.min(gh_operation_timeout_ms(method) as f64)),
         ..Default::default()
     });
     let service = async {

@@ -53,6 +53,13 @@ const server = Bun.serve({
   websocket: {
     message(socket, data) {
       const request = JSON.parse(String(data)) as { type: string; clientRequestId?: string };
+      if (request.type === 'terminal-detach') {
+        const reply = { type: 'terminal-terminated', terminalId: 'probe', attachmentId: 'wanted' };
+        socket.send(JSON.stringify({ ...reply, attachmentId: 'another-attachment' }));
+        socket.send(JSON.stringify({ type: 'unrelated', attachmentId: 'wanted' }));
+        socket.send(JSON.stringify(reply));
+        return;
+      }
       const reply = request.clientRequestId === undefined
         ? { type: 'ws-fault', error: 'not ported' }
         : { type: 'client-request-error', clientRequestId: request.clientRequestId,

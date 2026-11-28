@@ -1,0 +1,527 @@
+{
+  "scenario": "git-review",
+  "cases": [
+    {
+      "name": "history",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "commits": [
+              {
+                "author": "Parity Fixture",
+                "authorDate": "{{timestamp}}",
+                "authorEmail": "parity@example.invalid",
+                "committer": "Parity Fixture",
+                "committerDate": "{{timestamp}}",
+                "committerEmail": "parity@example.invalid",
+                "hash": "891ae915803ade89b595d960c263ce2e51685ebc",
+                "parents": [],
+                "refs": [
+                  "HEAD -> main",
+                  "fixture-base"
+                ],
+                "shortHash": "891ae91",
+                "subject": "Initial synthetic commit"
+              }
+            ],
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "nextOffset": 1,
+            "project": "{{projectDir}}",
+            "ref": "HEAD"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/history/commits"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "historical-snapshot",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "commit": {
+              "author": "Parity Fixture",
+              "authorDate": "{{timestamp}}",
+              "authorEmail": "parity@example.invalid",
+              "body": "",
+              "committer": "Parity Fixture",
+              "committerDate": "{{timestamp}}",
+              "committerEmail": "parity@example.invalid",
+              "hash": "891ae915803ade89b595d960c263ce2e51685ebc",
+              "parents": [],
+              "refs": [
+                "HEAD -> main",
+                "fixture-base"
+              ],
+              "shortHash": "891ae91",
+              "subject": "Initial synthetic commit"
+            },
+            "documentId": "{{uuid}}",
+            "executorId": "local",
+            "files": [
+              {
+                "additions": 1,
+                "bodyFingerprint": "92a986c85fbc39da",
+                "bodyState": "unloaded",
+                "category": "normal",
+                "deletions": 0,
+                "estimatedRows": 2,
+                "isBinary": false,
+                "isGenerated": false,
+                "isTooLarge": false,
+                "path": "example.txt",
+                "rawStatus": "A",
+                "status": "added"
+              }
+            ],
+            "firstBodyCandidates": [
+              "example.txt"
+            ],
+            "instanceId": "{{uuid}}",
+            "limits": {
+              "bodyConcurrency": 4,
+              "maxBodyBatchFiles": 24,
+              "maxContextLines": 50,
+              "maxFilePatchBytes": 5000000,
+              "maxFileRows": 50000,
+              "maxLineBytes": 20000,
+              "maxLoadedPatchBytes": 10000000,
+              "maxLoadedRows": 100000,
+              "maxSummaryFiles": 10000
+            },
+            "parentOptions": [],
+            "project": "{{projectDir}}",
+            "selectedParent": null,
+            "status": "ready"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/history/commit/snapshot"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "quick-summary",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "branch": "main",
+            "diffStats": {
+              "additions": 1,
+              "deletions": 0
+            },
+            "executorId": "local",
+            "hasChanges": true,
+            "hasUntracked": false,
+            "instanceId": "{{uuid}}",
+            "project": "{{projectDir}}",
+            "status": "ready"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/quick-summary"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "fingerprint",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "changedPathCount": 1,
+            "executorId": "local",
+            "fingerprint": "v1:[..hex:16]",
+            "fingerprintVersion": 1,
+            "instanceId": "{{uuid}}",
+            "project": "{{projectDir}}",
+            "status": "ready"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/working-tree/fingerprint"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.body.value.fingerprint"
+      ]
+    },
+    {
+      "name": "workbench",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "firstBodyCandidates": [
+              "example.txt"
+            ],
+            "instanceId": "{{uuid}}",
+            "project": "{{projectDir}}",
+            "reviewSummary": {
+              "context": 2,
+              "documentId": "{{uuid}}",
+              "files": [
+                {
+                  "additions": 1,
+                  "bodyFingerprint": "[..hex:16]",
+                  "bodyState": "unloaded",
+                  "category": "normal",
+                  "deletions": 0,
+                  "estimatedRows": 2,
+                  "indexStatus": " ",
+                  "isBinary": false,
+                  "isGenerated": false,
+                  "isTooLarge": false,
+                  "path": "example.txt",
+                  "workTreeStatus": "M"
+                }
+              ],
+              "limits": {
+                "bodyConcurrency": 4,
+                "maxBodyBatchFiles": 24,
+                "maxContextLines": 50,
+                "maxFilePatchBytes": 5000000,
+                "maxFileRows": 50000,
+                "maxLineBytes": 20000,
+                "maxLoadedPatchBytes": 10000000,
+                "maxLoadedRows": 100000,
+                "maxSummaryFiles": 10000
+              },
+              "mode": "working",
+              "project": "{{projectDir}}"
+            },
+            "selectedFile": "example.txt",
+            "snapshotId": "{{uuid}}",
+            "status": "ready",
+            "target": {
+              "branch": "main",
+              "label": "project",
+              "projectPath": "{{projectDir}}",
+              "repoRoot": "{{projectDir}}",
+              "source": "chat-project",
+              "worktreePath": "{{projectDir}}"
+            },
+            "tree": {
+              "hasCommits": true,
+              "root": [
+                {
+                  "additions": 1,
+                  "category": "normal",
+                  "changeKind": "modified",
+                  "deletions": 0,
+                  "hasUnstaged": true,
+                  "indexStatus": " ",
+                  "kind": "file",
+                  "name": "example.txt",
+                  "path": "example.txt",
+                  "staged": false,
+                  "unstagedFacet": {
+                    "category": "normal",
+                    "changeKind": "modified",
+                    "stats": {
+                      "additions": 1,
+                      "deletions": 0
+                    },
+                    "status": "M"
+                  },
+                  "workTreeStatus": "M"
+                }
+              ],
+              "statsState": "loaded"
+            },
+            "workbenchFingerprint": "v1:[..hex:16]"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/workbench/snapshot"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.body.value.reviewSummary.files[0].bodyFingerprint",
+        "$.body.value.workbenchFingerprint"
+      ]
+    },
+    {
+      "name": "body",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "deferredFiles": [],
+            "documentId": "{{workbench.body.reviewSummary.documentId}}",
+            "errors": {},
+            "executorId": "local",
+            "files": {
+              "example.txt": {
+                "bodyFingerprint": "[..hex:16]",
+                "bodyState": "loaded",
+                "category": "normal",
+                "isBinary": false,
+                "isTooLarge": false,
+                "patch": "diff --git a/example.txt b/example.txt\nindex e79c5e8..255dbaa 100644\n--- a/example.txt\n+++ b/example.txt\n@@ -1 +1,2 @@\n initial\n+changed\n",
+                "patchBytes": 137,
+                "patchDigest": "3b43215d0a0a3f68c9400f0380dcdc7d2532eef0a40b6991c7bfade22de9c61c",
+                "path": "example.txt",
+                "renderedRowCount": 3
+              }
+            },
+            "instanceId": "{{workbench.body.instanceId}}",
+            "status": "ready"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/review-documents/files"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.body.value.files[\"example.txt\"].bodyFingerprint"
+      ]
+    },
+    {
+      "name": "working-tree",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "documentId": "{{uuid}}",
+            "effectiveFromHash": "891ae915803ade89b595d960c263ce2e51685ebc",
+            "executorId": "local",
+            "files": [
+              {
+                "additions": 1,
+                "bodyFingerprint": "[..hex:16]",
+                "bodyState": "unloaded",
+                "category": "normal",
+                "deletions": 0,
+                "estimatedRows": 2,
+                "isBinary": false,
+                "isGenerated": false,
+                "isTooLarge": false,
+                "path": "example.txt",
+                "rawStatus": "M",
+                "status": "modified"
+              }
+            ],
+            "firstBodyCandidates": [
+              "example.txt"
+            ],
+            "from": {
+              "hash": "891ae915803ade89b595d960c263ce2e51685ebc",
+              "kind": "revision",
+              "label": "HEAD",
+              "requestedRevision": "HEAD",
+              "shortHash": "891ae91"
+            },
+            "instanceId": "{{workbench.body.instanceId}}",
+            "limits": {
+              "bodyConcurrency": 4,
+              "maxBodyBatchFiles": 24,
+              "maxContextLines": 50,
+              "maxFilePatchBytes": 5000000,
+              "maxFileRows": 50000,
+              "maxLineBytes": 20000,
+              "maxLoadedPatchBytes": 10000000,
+              "maxLoadedRows": 100000,
+              "maxSummaryFiles": 10000
+            },
+            "mode": "direct",
+            "project": "{{projectDir}}",
+            "repoRoot": "{{projectDir}}",
+            "status": "ready",
+            "to": {
+              "branch": "main",
+              "fingerprint": "v1:[..hex:16]",
+              "headHash": "891ae915803ade89b595d960c263ce2e51685ebc",
+              "kind": "working-tree",
+              "label": "Working Tree",
+              "shortFingerprint": "[..hex:8]"
+            }
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/comparisons/snapshot"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.body.value.files[0].bodyFingerprint",
+        "$.body.value.to.fingerprint",
+        "$.body.value.to.shortFingerprint"
+      ]
+    },
+    {
+      "name": "working-tree-fresh",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "changedEndpoints": [],
+            "executorId": "local",
+            "fromHash": "{{working-tree.body.from.hash}}",
+            "instanceId": "{{workbench.body.instanceId}}",
+            "project": "{{projectDir}}",
+            "status": "ready",
+            "to": {
+              "fingerprint": "{{working-tree.body.to.fingerprint}}",
+              "kind": "working-tree"
+            }
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/comparisons/freshness"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "no-merge-base-mode-for-working-tree",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Working Tree comparisons require direct mode.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/comparisons/snapshot"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-hunk",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "hunkIndex must be a non-negative integer.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/stage-hunk"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "stage-rejects-expired-document",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid Git stageHunk request",
+            "errorCode": "GIT_INVALID_INPUT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/stage-hunk"
+        },
+        "status": 400
+      },
+      "noise": []
+    }
+  ]
+}

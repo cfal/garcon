@@ -65,11 +65,27 @@ impl TranscriptLedgerService {
         view_id: &TranscriptViewId,
         input: TranscriptNoticeInput<'_>,
     ) -> LedgerResult<LedgerRow> {
+        self.append_carryover_notice_in_steps(
+            chat_id,
+            view_id,
+            input,
+            EventLoopSteps::new("ledger:find-carryover-notice"),
+        )
+        .await
+    }
+
+    async fn append_carryover_notice_in_steps(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        input: TranscriptNoticeInput<'_>,
+        mut steps: EventLoopSteps,
+    ) -> LedgerResult<LedgerRow> {
         let notice = normalize_notice(input)?;
-        let mut steps = EventLoopSteps::new("ledger:find-carryover-notice");
         let mut first = 0;
         let mut after = 0;
         let mut found = None;
+        // Bun scans synchronously; batches here recheck the binding and tail after yielding.
         while let Some(current) = self
             .store
             .current_view(chat_id)?
@@ -158,5 +174,116 @@ fn timestamp_at_or_after<'a>(candidate: &'a str, floor: Option<&'a str>) -> &'a 
         (None, _) => floor,
         (Some(at), Some(min)) if at < min => floor,
         _ => candidate,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    use crate::{
+        contracts::transcript_view_id,
+        errors::LedgerError,
+        service::TranscriptLedgerServiceOptions,
+        store::{InitializeViewInput, StageViewInput, TranscriptLedgerStore},
+    };
+
+    fn per_batch_steps() -> EventLoopSteps {
+        let now = Cell::new(0.0);
+        EventLoopSteps::with_clock("test:carryover-notice", move || {
+            now.set(now.get() + 11.0);
+            now.get()
+        })
+    }
+
+    fn summary() -> TranscriptNoticeInput<'static> {
+        TranscriptNoticeInput {
+            title: Some("Handoff summary"),
+            content: "Synthetic summary",
+            detail: Some(&TranscriptNoticeDetail::HandoffSummary),
+            at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn rechecks_both_the_tail_and_view_after_a_carryover_notice_batch_yields() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = Rc::new(
+                    TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default())
+                        .unwrap(),
+                );
+                let service = TranscriptLedgerService::new(
+                    store.clone(),
+                    TranscriptLedgerServiceOptions::default(),
+                );
+                let view = transcript_view_id("original").unwrap();
+                let replacement = transcript_view_id("replacement").unwrap();
+                let filler = LedgerRowDraft {
+                    at: "2026-11-28T09:00:00.000Z".into(),
+                    provider_meta: None,
+                    data: LedgerRowData::Notice {
+                        message: "Unrelated".into(),
+                        detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
+                    },
+                };
+                store
+                    .initialize_current_view(
+                        "chat",
+                        InitializeViewInput {
+                            view_id: Some(view.clone()),
+                            content_start_ordinal: 1,
+                            rows: &vec![filler; (NOTICE_SCAN_ROWS + 1) as usize],
+                        },
+                    )
+                    .unwrap();
+                store
+                    .stage_view(
+                        "chat",
+                        StageViewInput {
+                            view_id: replacement.clone(),
+                            content_start_ordinal: 1,
+                            rows: &[],
+                        },
+                    )
+                    .await
+                    .unwrap();
+
+                let pending = service.append_carryover_notice_in_steps(
+                    "chat",
+                    &view,
+                    summary(),
+                    per_batch_steps(),
+                );
+                let mut pending = std::pin::pin!(pending);
+                assert!(futures::poll!(pending.as_mut()).is_pending());
+                let committed = service.append_notice("chat", &view, summary()).unwrap();
+                assert_eq!(pending.await.unwrap(), committed);
+                assert_eq!(
+                    store.high_watermark("chat").unwrap().ordinal,
+                    committed.ordinal
+                );
+
+                let pending = service.append_carryover_notice_in_steps(
+                    "chat",
+                    &view,
+                    summary(),
+                    per_batch_steps(),
+                );
+                let mut pending = std::pin::pin!(pending);
+                assert!(futures::poll!(pending.as_mut()).is_pending());
+                service
+                    .replace_current_view("chat", &view, &replacement)
+                    .unwrap();
+                let error = pending.await.unwrap_err();
+                assert!(matches!(
+                    error.downcast_ref(),
+                    Some(LedgerError::StaleView { .. })
+                ));
+                assert_eq!(store.high_watermark("chat").unwrap().ordinal, 0);
+            })
+            .await;
     }
 }

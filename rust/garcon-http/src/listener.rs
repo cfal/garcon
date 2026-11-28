@@ -13,7 +13,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::header::{CONNECTION, HOST, HeaderValue};
 use http::{Request, Response, StatusCode, Version};
-use http_body_util::{Full, LengthLimitError, Limited};
+use http_body_util::{LengthLimitError, Limited};
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -24,13 +24,15 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 
+use crate::file_response::{HttpResponseBody, buffered_body};
+
 // Bun counts the entire request head, including the request line and CRLFs.
 const MAX_REQUEST_HEAD_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_HEADERS: usize = 198;
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
 pub type HttpRequest = Request<RequestBody>;
-pub type HttpResponse = Response<Full<Bytes>>;
+pub type HttpResponse = Response<HttpResponseBody>;
 
 pub struct RequestBody {
     body: Limited<Incoming>,
@@ -309,7 +311,7 @@ where
 }
 
 fn empty_and_close(status: StatusCode) -> HttpResponse {
-    let mut response = Response::new(Full::default());
+    let mut response = Response::new(buffered_body(Bytes::new()));
     *response.status_mut() = status;
     response
         .headers_mut()
@@ -347,7 +349,7 @@ mod tests {
                 calls_for_handler.set(calls_for_handler.get() + 1);
                 async move {
                     let _ = request.into_body().collect().await;
-                    Response::new(Full::new(Bytes::from_static(b"accepted")))
+                    Response::new(buffered_body(Bytes::from_static(b"accepted")))
                 }
             },
             shutdown.clone(),
@@ -455,7 +457,7 @@ mod tests {
                         if path == "/wait" || path == "/disable" {
                             tokio::time::sleep(Duration::from_millis(260)).await;
                         }
-                        Response::new(Full::new(Bytes::from_static(b"ok")))
+                        Response::new(buffered_body(Bytes::from_static(b"ok")))
                     },
                     shutdown.clone(),
                 ));
@@ -499,7 +501,7 @@ mod tests {
                         crate::compression::finish_native(request.method(), request.headers(), response, true)
                             .await
                             .unwrap()
-                            .map(|body| Full::new(body.unwrap_or_default()))
+                            .map(|body| buffered_body(body.unwrap_or_default()))
                     },
                     shutdown.clone(),
                 ));

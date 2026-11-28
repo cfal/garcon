@@ -1,0 +1,11 @@
+{
+  "module": "server/controller/scheduled-prompts/scheduler.ts",
+  "tests": [],
+  "inputs": "rust/garcon-execution/tests/inputs/scheduled-prompt-cron.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 9,
+  "sha256": "ced1b52d508f09dd32c200200f3559e6aebd60e96f74df0a7bc35a5693b8d759"
+}
