@@ -1,16 +1,22 @@
 //! Chat authority for the controller.
 
 pub mod agent_child_turn_replies;
+pub mod agent_command_composition;
 pub mod agent_command_rejections;
 pub mod agent_command_replies;
 pub mod agent_delegation;
 pub mod agent_ownership_journal;
 pub mod agent_ownership_journal_format;
+pub mod agent_resume_controller;
+pub mod agent_schedule_controller;
+pub mod agent_start_controller;
 pub mod agent_start_progress;
+pub mod agent_stop_controller;
 pub mod carryover;
 pub mod chat_activity_outcomes;
 pub mod chat_activity_status;
 pub mod chat_id_allocator;
+pub mod chat_id_discovery_controller;
 pub mod chat_list_projector;
 pub mod chat_message_reader;
 pub mod chat_order_ranking;
@@ -22,6 +28,8 @@ pub mod chat_tag_mutation_service;
 pub mod chat_title;
 pub mod chat_transient_feed;
 pub mod handoff_artifact;
+pub mod inter_agent_message_composition;
+pub mod inter_agent_message_controller;
 pub mod last_selected_chat_state;
 pub mod metadata_store;
 pub mod native_activity;
