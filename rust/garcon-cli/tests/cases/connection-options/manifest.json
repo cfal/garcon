@@ -1,0 +1,28 @@
+{
+  "module": "cli/connection-options.ts",
+  "tests": [
+    "cli/__tests__/connection-options.test.ts"
+  ],
+  "inputs": "rust/garcon-cli/tests/inputs/connection-options.jsonl",
+  "guards": [
+    {
+      "fn": "connectionOptionEntries",
+      "argument": 0,
+      "guard": "rust/garcon-cli/tests/oracles/valid-connection-options.ts#isCliConnectionOptions",
+      "dropped": 30,
+      "kept": 60
+    },
+    {
+      "fn": "connectionCommandPrefix",
+      "argument": 0,
+      "guard": "rust/garcon-cli/tests/oracles/valid-connection-options.ts#isCliConnectionOptions",
+      "dropped": 30,
+      "kept": 60
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 127,
+  "sha256": "24a365bf6f595e05347f949374129656485965a466fdff69f102a5cf64b9a335"
+}

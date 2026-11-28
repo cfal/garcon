@@ -1,0 +1,3 @@
+{"fn":"connectionOptionEntries","args":[{"runtime":"auto","configDir":"/config"}]}
+{"fn":"connectionCommandPrefix","args":[{"runtime":"controller","configDir":"/private/worker's config","serverUrl":"http://127.0.0.1:8080/prefix"}]}
+{"fn":"connectionCommandPrefix","args":[{"runtime":"executor","configDir":"C:\\Garcon Config\\","serverUrl":"http://[::1]:8080"}]}

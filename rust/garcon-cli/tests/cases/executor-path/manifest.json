@@ -1,0 +1,11 @@
+{
+  "module": "cli/executor-path.ts",
+  "tests": [],
+  "inputs": "rust/garcon-cli/tests/inputs/executor-path.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 16,
+  "sha256": "74246fb6b5a4f84f5f24aed75acf4ecdf6374ad17654e0cd201277741fabc167"
+}

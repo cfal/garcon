@@ -1,0 +1,20 @@
+[package]
+name = "garcon-cli"
+version = "0.0.0"
+description = "Garcon's command-line client."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+garcon-contract.workspace = true
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+garcon-cases.workspace = true

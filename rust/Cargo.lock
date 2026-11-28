@@ -1316,6 +1316,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-cli"
+version = "0.0.0"
+dependencies = [
+ "garcon-cases",
+ "garcon-contract",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "garcon-contract"
 version = "0.0.0"
 dependencies = [
@@ -1402,6 +1414,7 @@ dependencies = [
  "garcon-agent-amp",
  "garcon-agent-antigravity",
  "garcon-agent-claude",
+ "garcon-agent-codex",
  "garcon-agent-cursor",
  "garcon-agent-direct-anthropic-compatible",
  "garcon-agent-direct-openai-compatible",

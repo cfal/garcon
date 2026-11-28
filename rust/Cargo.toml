@@ -18,6 +18,7 @@ members = [
   "garcon-bench",
   "garcon-cases",
   "garcon-chats",
+  "garcon-cli",
   "garcon-contract",
   "garcon-controller",
   "garcon-execution",
