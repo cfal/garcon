@@ -1,0 +1,457 @@
+use garcon_cases::{CaseError, replay, unknown};
+use garcon_contract::chat_types::AssistantMessage;
+use garcon_ledger::{
+    contracts::{LedgerRowDraft, transcript_view_id},
+    store::InitializeViewInput,
+};
+use serde::Deserialize;
+use std::path::Path;
+use tokio::{sync::Notify, task::LocalSet};
+
+use super::*;
+
+const AT: &str = "2030-01-01T12:00:00.000Z";
+
+struct NullLogger;
+impl AgentLogger for NullLogger {
+    fn debug(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+    fn info(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+    fn warn(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+    fn error(&self, _: &str, _: Option<&indexmap::IndexMap<String, Opaque>>) {}
+}
+
+struct Adoption {
+    store: Rc<TranscriptLedgerStore>,
+    gate: Notify,
+    started: Notify,
+    calls: RefCell<Vec<String>>,
+    unavailable: Cell<bool>,
+}
+
+#[async_trait(?Send)]
+impl TranscriptSearchAdoption for Adoption {
+    async fn ensure(
+        &self,
+        chat_id: &str,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<TranscriptView> {
+        self.calls.borrow_mut().push(chat_id.into());
+        self.started.notify_one();
+        tokio::select! {
+            () = self.gate.notified() => {
+                if self.unavailable.replace(false) {
+                    return Err(NamedError {
+                        name: "Error".into(),
+                        message: "Executor unavailable".into(),
+                        code: Some("EXECUTOR_UNAVAILABLE".into()),
+                    }.into());
+                }
+                Ok(seed(&self.store, chat_id, &[message("syntheticmarker legacy")]))
+            },
+            () = signal.cancelled() => Err(NamedError { name: "AbortError".into(), message: "Aborted".into(), code: None }.into()),
+        }
+    }
+}
+
+struct Fixture {
+    controller: Rc<TranscriptSearchController>,
+    store: Rc<TranscriptLedgerStore>,
+    registry: Rc<RefCell<Vec<String>>>,
+    adoption: Rc<Adoption>,
+    _workspace: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new(ids: &[&str]) -> Self {
+        let workspace = tempfile::tempdir().unwrap();
+        let store = Rc::new(
+            TranscriptLedgerStore::new(
+                workspace.path().join("ledgers").to_str().unwrap(),
+                Default::default(),
+            )
+            .unwrap(),
+        );
+        let ledger = Rc::new(TranscriptLedgerService::new(
+            store.clone(),
+            Default::default(),
+        ));
+        let logger = Rc::new(NullLogger);
+        let registry = Rc::new(RefCell::new(
+            ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+        ));
+        let adoption = Rc::new(Adoption {
+            store: store.clone(),
+            gate: Notify::new(),
+            started: Notify::new(),
+            calls: RefCell::default(),
+            unavailable: Cell::default(),
+        });
+        let controller = TranscriptSearchController::new(TranscriptSearchControllerDeps {
+            list_chat_ids: Rc::new({
+                let registry = registry.clone();
+                move || registry.borrow().clone()
+            }),
+            has_chat: Rc::new({
+                let registry = registry.clone();
+                move |id| registry.borrow().iter().any(|item| item == id)
+            }),
+            store: store.clone(),
+            ledger,
+            adoption: adoption.clone(),
+            service: TranscriptSearchService::new(
+                garcon_search::transcript_search_service::TranscriptSearchServiceOptions {
+                    workspace_directory: workspace.path().into(),
+                    logger: logger.clone(),
+                    reader_request_timeout: None,
+                },
+            ),
+            logger,
+            timeout: None,
+            activities: Rc::default(),
+        });
+        Self {
+            controller,
+            store,
+            registry,
+            adoption,
+            _workspace: workspace,
+        }
+    }
+
+    async fn search(
+        &self,
+        ids: &[&str],
+        signal: Option<&CancellationToken>,
+    ) -> ExecutorResult<ChatSearchResponse> {
+        let ids = ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        self.controller
+            .search(TranscriptSearchOptions {
+                query: "syntheticmarker",
+                text_tokens: None,
+                allowed_chat_ids: &ids,
+                sort: ChatSearchSort::Relevance,
+                mode: None,
+                offset: 0.0,
+                limit: None,
+                snippet_limit: None,
+                signal,
+            })
+            .await
+    }
+}
+
+fn message(content: &str) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::ProviderRow {
+            message: ChatMessage::Assistant(AssistantMessage {
+                timestamp: AT.into(),
+                content: content.into(),
+                questions: None,
+            }),
+        },
+    }
+}
+
+fn seed(store: &TranscriptLedgerStore, chat_id: &str, rows: &[LedgerRowDraft]) -> TranscriptView {
+    store
+        .initialize_current_view(
+            chat_id,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id(&format!("view-{chat_id}")).unwrap()),
+                content_start_ordinal: 1,
+                rows,
+            },
+        )
+        .unwrap()
+}
+
+#[tokio::test]
+async fn startup_backfills_sequentially_without_query_side_adoption_and_only_indexes_current_views()
+{
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&["first", "legacy"]);
+                let first = seed(&f.store, "first", &[message("syntheticmarker first")]);
+                f.controller.initialize(true).await.unwrap();
+                f.adoption.started.notified().await;
+                let before = f
+                    .search(&["first", "legacy", "legacy"], None)
+                    .await
+                    .unwrap();
+                assert_eq!(before.index.unindexed_chat_count, 1);
+                assert_eq!(
+                    before
+                        .results
+                        .iter()
+                        .map(|result| result.chat_id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["first"]
+                );
+                assert_eq!(f.adoption.calls.borrow().as_slice(), ["legacy"]);
+                f.adoption.gate.notify_one();
+                let job = f.controller.resync_tail.borrow().clone().unwrap();
+                job.wait().await;
+                let after = f.search(&["first", "legacy"], None).await.unwrap();
+                assert_eq!(after.index.indexed_chat_count, 2);
+                assert_eq!(after.index.unindexed_chat_count, 0);
+                assert_eq!(after.results.len(), 2);
+                assert!(
+                    f.controller
+                        .validate_result_view("first", first.view_id.as_str())
+                        .unwrap()
+                );
+                assert!(
+                    !f.controller
+                        .validate_result_view("first", "stale-view")
+                        .unwrap()
+                );
+                let signal = CancellationToken::new();
+                signal.cancel();
+                let aborted = f.search(&["first"], Some(&signal)).await.unwrap_err();
+                assert_eq!(error_metadata(aborted.as_ref()).name, "AbortError");
+                f.registry.borrow_mut().retain(|id| id != "first");
+                f.controller.delete_chat("first");
+                assert!(
+                    !f.controller
+                        .validate_result_view("first", first.view_id.as_str())
+                        .unwrap()
+                );
+                f.controller.close().await;
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&["first"]);
+                let initial = seed(&f.store, "first", &[message("syntheticmarker first")]);
+                f.controller.start().await.unwrap();
+                let resync = f.controller.resync_tail.borrow().clone().unwrap();
+                resync.wait().await;
+                for suffix in ["second", "third"] {
+                    let rows = f
+                        .store
+                        .append(
+                            "first",
+                            &initial.view_id,
+                            &[message(&format!("syntheticmarker {suffix}"))],
+                        )
+                        .unwrap();
+                    f.controller.on_commit(&TranscriptCommitEvent::Rows {
+                        chat_id: "first".into(),
+                        view_id: initial.view_id.clone(),
+                        rows,
+                    });
+                }
+                let append = f
+                    .controller
+                    .chat_tails
+                    .borrow()
+                    .get("first")
+                    .unwrap()
+                    .clone();
+                append.wait().await;
+                let result = f.search(&["first"], None).await.unwrap();
+                assert_eq!(result.results[0].matched_message_count, 3);
+                assert_eq!(f.controller.admissions.borrow().indexed["first"].ordinal, 3);
+                let indexed = f.controller.deps.service.chat_states().await.unwrap();
+                f.controller.close().await;
+                let disabled = f.search(&["first"], None).await.unwrap_err();
+                assert_eq!(
+                    disabled.downcast_ref::<DomainError>().unwrap().code,
+                    ErrorCode::SEARCH_INDEX_UNAVAILABLE
+                );
+                let reopened = TranscriptSearchController::new(TranscriptSearchControllerDeps {
+                    list_chat_ids: Rc::new(|| vec!["first".into()]),
+                    has_chat: Rc::new(|id| id == "first"),
+                    store: f.store.clone(),
+                    ledger: f.controller.deps.ledger.clone(),
+                    adoption: f.adoption.clone(),
+                    logger: f.controller.deps.logger.clone(),
+                    service: TranscriptSearchService::new(
+                        garcon_search::transcript_search_service::TranscriptSearchServiceOptions {
+                            workspace_directory: f._workspace.path().into(),
+                            logger: Rc::new(NullLogger),
+                            reader_request_timeout: None,
+                        },
+                    ),
+                    timeout: None,
+                    activities: Rc::default(),
+                });
+                reopened.start().await.unwrap();
+                let resync = reopened.resync_tail.borrow().clone().unwrap();
+                resync.wait().await;
+                assert_eq!(reopened.deps.service.chat_states().await.unwrap(), indexed);
+                reopened.close().await;
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn disabling_cancels_an_adoption_and_cleans_up_the_derived_index() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&["legacy"]);
+                f.controller.initialize(true).await.unwrap();
+                f.adoption.started.notified().await;
+                f.controller.disable_and_delete().await.unwrap();
+                assert!(f.store.existing_current_view("legacy").unwrap().is_none());
+                assert!(!f._workspace.path().join("transcript-search").exists());
+                let error = f.search(&[], None).await.unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<DomainError>().unwrap().code,
+                    ErrorCode::TRANSCRIPT_SEARCH_DISABLED
+                );
+                f.controller.close().await;
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn readiness_retries_failed_adoption_after_the_outstanding_attempt_settles() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let f = Fixture::new(&["legacy"]);
+                f.adoption.unavailable.set(true);
+                f.controller.initialize(true).await.unwrap();
+                f.adoption.started.notified().await;
+                let ready = tokio::task::spawn_local({
+                    let controller = f.controller.clone();
+                    async move { controller.source_available("legacy").await }
+                });
+                tokio::task::yield_now().await;
+                f.adoption.gate.notify_one();
+                f.adoption.started.notified().await;
+                let during = f.search(&["legacy"], None).await.unwrap();
+                assert_eq!(during.index.indexed_chat_count, 0);
+                assert_eq!(during.index.unindexed_chat_count, 1);
+                assert_eq!(f.adoption.calls.borrow().as_slice(), ["legacy", "legacy"]);
+                let tail = f
+                    .controller
+                    .chat_tails
+                    .borrow()
+                    .get("legacy")
+                    .cloned()
+                    .unwrap();
+                f.adoption.gate.notify_one();
+                ready.await.unwrap();
+                tail.wait().await;
+                let result = f.search(&["legacy"], None).await.unwrap();
+                assert_eq!(result.index.failed_chat_count, 0);
+                assert_eq!(result.results[0].chat_id, "legacy");
+                f.controller.source_available("legacy").await;
+                assert_eq!(f.adoption.calls.borrow().len(), 2);
+                f.controller.close().await;
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchCase {
+    query: String,
+    allowed_chat_ids: Vec<String>,
+    sort: ChatSearchSort,
+    mode: Option<ChatSearchResultMode>,
+    text_tokens: Option<Vec<String>>,
+    offset: f64,
+    limit: Option<f64>,
+    snippet_limit: Option<f64>,
+}
+
+async fn search_catalog(case: SearchCase, state: &str) -> Value {
+    let f = Fixture::new(&["first", "second"]);
+    seed(
+        &f.store,
+        "first",
+        &[
+            message("syntheticmarker alpha"),
+            message("syntheticmarker bravo"),
+            message("unrelated text"),
+        ],
+    );
+    seed(&f.store, "second", &[message("syntheticmarker charlie")]);
+    let signal = CancellationToken::new();
+    match state {
+        "closed" => f.controller.close().await,
+        "disabled" => (),
+        "ready" | "aborted" => {
+            f.controller.start().await.unwrap();
+            let tail = f.controller.resync_tail.borrow().clone().unwrap();
+            tail.wait().await;
+            if state == "aborted" {
+                signal.cancel();
+            }
+        }
+        other => panic!("unknown search fixture state: {other}"),
+    }
+    let result = f
+        .controller
+        .search(TranscriptSearchOptions {
+            query: &case.query,
+            text_tokens: case.text_tokens.as_deref(),
+            allowed_chat_ids: &case.allowed_chat_ids,
+            sort: case.sort,
+            mode: case.mode,
+            offset: case.offset,
+            limit: case.limit,
+            snippet_limit: case.snippet_limit,
+            signal: (state == "aborted").then_some(&signal),
+        })
+        .await;
+    f.controller.close().await;
+    match result {
+        Ok(result) => garcon_js::json::from_str(&serde_json::to_string(&result).unwrap()).unwrap(),
+        Err(error) => {
+            if let Some(error) = error.downcast_ref::<DomainError>() {
+                json!({"code": error.code.as_str(), "message": error.message, "status": error.status, "retryable": error.retryable})
+            } else {
+                assert_eq!(error_metadata(error.as_ref()).name, "AbortError");
+                json!({"aborted": true})
+            }
+        }
+    }
+}
+
+#[test]
+fn controller_queries_match_the_original() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/search-controller");
+    replay(cases, |function, args| {
+        if function != "searchCatalog" {
+            return Err(CaseError::unhandled(function));
+        }
+        let input = unknown(function, args.first())?;
+        let case = serde_json::from_value(input.into_owned())
+            .map_err(|error| CaseError::undeliverable(error.to_string()))?;
+        let state = args.get(1).and_then(Value::as_str).unwrap_or("ready");
+        Ok(LocalSet::new().block_on(&runtime, async {
+            tokio::time::timeout(Duration::from_secs(15), search_catalog(case, state))
+                .await
+                .unwrap()
+        }))
+    });
+}
