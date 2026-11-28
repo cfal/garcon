@@ -118,6 +118,7 @@ pub(crate) async fn start_chat_surface(
     let execution = start_execution_reads(
         ExecutionStartup {
             executor_config: config.clone(),
+            provider_access: provider_access.clone(),
             server_instance_id: instance_id.clone(),
             local,
             resolve_credential: Rc::new(move |executor, _, request| {

@@ -66,13 +66,14 @@ use garcon_ledger::{
     store::TranscriptLedgerStore,
 };
 use garcon_stores::{
-    api_providers::endpoint_resolver::ApiProviderEndpointResolver,
+    api_providers::{access::ApiProviderAccess, endpoint_resolver::ApiProviderEndpointResolver},
     executors::config_store::ExecutorConfigStore,
 };
 
 pub struct ExecutionStartup {
     /// The shell opens this once for provider authority and the connection route.
     pub executor_config: Rc<ExecutorConfigStore>,
+    pub provider_access: Rc<ApiProviderAccess>,
     pub server_instance_id: String,
     pub local: Rc<dyn ExecutionRuntimeApi>,
     pub resolve_credential: ResolveExecutorCredential,
@@ -124,7 +125,6 @@ pub struct ExecutionReadBindings {
 
 pub struct ExecutionRuntimeBindings {
     pub preamble_selection: Rc<dyn InputPreambleSelection>,
-    pub endpoints: Rc<ApiProviderEndpointResolver>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub launch_context: Rc<dyn LaunchContext>,
     pub max_sessions: f64,
@@ -135,6 +135,8 @@ pub struct ExecutionRuntimeBindings {
 pub struct ExecutionReadHandles {
     pub manager: Rc<ExecutorManager>,
     pub directory: Rc<AgentDirectory>,
+    pub catalog: Rc<AgentCatalogService>,
+    pub endpoints: Rc<ApiProviderEndpointResolver>,
     pub registry: Rc<AgentRegistry>,
     pub queries: Rc<dyn ChatExecutionQueries>,
     command_ledger: Rc<CommandLedger>,
@@ -210,7 +212,7 @@ impl ExecutionReadHandles {
             store: dispatch.ledger_store.clone(),
             file_mentions: self.manager.clone(),
             adoption: self.adoption.clone(),
-            endpoints: runtime.endpoints.clone(),
+            endpoints: self.endpoints.clone(),
             context: runtime.launch_context.clone(),
             max_sessions: runtime.max_sessions,
             logger: Rc::new(create_logger("agents:runtime-router")),
@@ -244,10 +246,7 @@ impl ExecutionReadHandles {
                     attachment_admission: Rc::new(QueuedAttachmentAdmission::new(
                         dispatch.chats.clone(),
                         self.directory.clone(),
-                        Rc::new(AgentCatalogService::new(
-                            self.directory.clone(),
-                            runtime.endpoints,
-                        )),
+                        self.catalog.clone(),
                     )),
                     working_directory_settlement: Some(Rc::new(WorkingDirectorySettler::new(
                         Rc::new(RegisteredWorkingDirectory {
@@ -365,6 +364,7 @@ where
             options.unhandled_rejections,
             manager.clone(),
             directory,
+            options.provider_access,
             retain_executor_references,
             bindings,
         )?;
@@ -388,9 +388,26 @@ fn finish_reads(
     unhandled_rejections: Rc<UnhandledRejectionPolicy>,
     manager: Rc<ExecutorManager>,
     directory: Rc<AgentDirectory>,
+    provider_access: Rc<ApiProviderAccess>,
     retain_executor_references: RetainExecutorReferences,
     bindings: ExecutionReadBindings,
 ) -> ExecutionOperationResult<ExecutionReadHandles> {
+    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+        provider_access,
+        Rc::new({
+            let directory = directory.clone();
+            move |agent_id, executor_id| {
+                directory
+                    .get(agent_id, Some(executor_id))
+                    .map(|agent| agent.descriptor.supported_endpoint_protocols.clone())
+                    .unwrap_or_default()
+            }
+        }),
+    ));
+    let catalog = Rc::new(AgentCatalogService::new(
+        directory.clone(),
+        endpoints.clone(),
+    ));
     let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
         runtime: AgentRuntimeRouterOptions {
             registry: Rc::new(RouterChats(bindings.chats.clone())),
@@ -451,6 +468,8 @@ fn finish_reads(
     Ok(ExecutionReadHandles {
         manager,
         directory,
+        catalog,
+        endpoints,
         registry,
         queries,
         command_ledger,
