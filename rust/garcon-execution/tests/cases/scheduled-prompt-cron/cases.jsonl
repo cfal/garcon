@@ -1,0 +1,9 @@
+{"id":"cronExpressionForUtcInstant#0","fn":"cronExpressionForUtcInstant","args":["2030-12-31T23:59:00.000Z"],"result":"59 23 31 12 *","origin":"rust/garcon-execution/tests/inputs/scheduled-prompt-cron.jsonl:1"}
+{"id":"cronExpressionForUtcInstant#1","fn":"cronExpressionForUtcInstant","args":["2030-01-01T00:00:00.000Z"],"result":"0 0 1 1 *","origin":"rust/garcon-execution/tests/inputs/scheduled-prompt-cron.jsonl:2"}
+{"id":"cronExpressionForUtcInstant#2","fn":"cronExpressionForUtcInstant","args":["2030-01-02T00:30:00+04:00"],"result":"30 20 1 1 *","origin":"rust/garcon-execution/tests/inputs/scheduled-prompt-cron.jsonl:3"}
+{"id":"cronExpressionForUtcInstant#3","fn":"cronExpressionForUtcInstant","args":["2024-02-29T18:59:59.000Z"],"result":"59 18 29 2 *","origin":"rust/garcon-execution/tests/inputs/scheduled-prompt-cron.jsonl:4"}
+{"id":"cronExpressionForUtcInstant#4","fn":"cronExpressionForUtcInstant","args":["1969-12-31T23:59:01.000Z"],"result":"59 23 31 12 *","origin":"rust/garcon-execution/tests/inputs/scheduled-prompt-cron.jsonl:5"}
+{"id":"cronExpressionForUtcInstant#5","fn":"cronExpressionForUtcInstant","args":["+010000-04-02T21:00:00.000Z"],"result":"0 21 2 4 *","origin":"rust/garcon-execution/tests/inputs/scheduled-prompt-cron.jsonl:6"}
+{"id":"cronExpressionForUtcInstant#6","fn":"cronExpressionForUtcInstant","args":["invalid"],"result":"NaN NaN NaN NaN *","origin":"rust/garcon-execution/tests/inputs/scheduled-prompt-cron.jsonl:7"}
+{"id":"cronExpressionForUtcInstant#7","fn":"cronExpressionForUtcInstant","args":[""],"result":"NaN NaN NaN NaN *","origin":"rust/garcon-execution/tests/inputs/scheduled-prompt-cron.jsonl:8"}
+{"id":"cronExpressionForUtcInstant#8","fn":"cronExpressionForUtcInstant","args":["__proto__"],"result":"NaN NaN NaN NaN *","origin":"rust/garcon-execution/tests/inputs/scheduled-prompt-cron.jsonl:9"}

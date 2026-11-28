@@ -1,0 +1,13 @@
+{
+  "module": "rust/garcon-execution/tests/support/single-query-oracle.ts",
+  "tests": [
+    "server/controller/agents/__tests__/executor-routing.test.ts"
+  ],
+  "inputs": "rust/garcon-execution/tests/inputs/single-query.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 4,
+  "sha256": "92b48235c807f9130886be89ca9893919d678dd8c6a861da9265bbad04046d26"
+}

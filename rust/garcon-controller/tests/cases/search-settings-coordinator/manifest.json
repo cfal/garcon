@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-controller/tests/oracles/search-settings-coordinator.ts",
+  "tests": [],
+  "inputs": "rust/garcon-controller/tests/inputs/search-settings-coordinator.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 15,
+  "sha256": "32e075621edf6ca69a67fe64c34780b4538467dbc6194a5570f8a9246301df21"
+}
