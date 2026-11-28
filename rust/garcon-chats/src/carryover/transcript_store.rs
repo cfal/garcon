@@ -9,13 +9,12 @@ use std::{
 };
 
 use garcon_base::{
-    domain_error::{DomainError, as_domain_error},
     errors::{DiagnosticError, ErrorMetadata},
     json_file_store::{WriteFileError, sync_directory},
     keyed_lock::LockAborted,
     stored_json::MalformedStoredJsonError,
 };
-use garcon_contract::{chat_types::ChatMessage, error_codes::ErrorCode};
+use garcon_contract::chat_types::ChatMessage;
 use garcon_js::{Clock, SystemClock};
 use indexmap::{IndexMap, IndexSet};
 use tokio::{fs, sync::Mutex};
@@ -27,7 +26,7 @@ use crate::registry_contracts::{CarryOverMigrationQuarantine, CarryOverSegmentRe
 use super::{
     page_codec::CarryOverPageCodecError,
     segment_types::{CarryOverSegmentIndex, CarryOverSegmentIndexError, SeedSanitationOutcome},
-    segments::{CarryOverSegmentBindingError, archived_logical_count, carry_over_revision},
+    segments::{archived_logical_count, carry_over_revision},
 };
 
 mod adoption;
@@ -56,49 +55,6 @@ impl DiagnosticError for CarryOverTranscriptCollision {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error(transparent)]
-pub struct CarryOverHistoryUnavailableError(DomainError);
-
-impl CarryOverHistoryUnavailableError {
-    fn new(cause: impl Into<Box<dyn Error>>) -> Self {
-        Self(
-            DomainError::new(
-                ErrorCode::CARRYOVER_HISTORY_UNAVAILABLE,
-                "Archived chat history is unavailable.",
-                422,
-                false,
-            )
-            .with_cause(cause.into()),
-        )
-    }
-
-    pub fn domain_error(&self) -> &DomainError {
-        &self.0
-    }
-}
-
-impl DiagnosticError for CarryOverHistoryUnavailableError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "CarryOverHistoryUnavailableError",
-            code: Some(self.0.code.as_str()),
-        }
-    }
-}
-
-pub fn as_carry_over_domain_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a DomainError> {
-    if let Some(archive) = error.downcast_ref::<CarryOverHistoryUnavailableError>() {
-        return Some(archive.domain_error());
-    }
-    if let Some(CarryOverStoreError::Unavailable(archive)) =
-        error.downcast_ref::<CarryOverStoreError>()
-    {
-        return Some(archive.domain_error());
-    }
-    as_domain_error(error)
-}
-
-#[derive(Debug, thiserror::Error)]
 pub enum CarryOverStoreError {
     #[error(transparent)]
     Aborted(#[from] LockAborted),
@@ -107,27 +63,17 @@ pub enum CarryOverStoreError {
     #[error(transparent)]
     Collision(#[from] CarryOverTranscriptCollision),
     #[error(transparent)]
-    Unavailable(#[from] CarryOverHistoryUnavailableError),
-    #[error(transparent)]
-    Binding(#[from] CarryOverSegmentBindingError),
-    #[error(transparent)]
     InvalidIndex(#[from] CarryOverSegmentIndexError),
     #[error(transparent)]
     InvalidJson(#[from] MalformedStoredJsonError),
     #[error(transparent)]
     Write(#[from] WriteFileError),
     #[error(transparent)]
-    Json(#[from] serde_json::Error),
-    #[error(transparent)]
-    Worker(#[from] tokio::task::JoinError),
-    #[error(transparent)]
     Page(CarryOverPageCodecError),
     #[error("Carryover segment ID must be a lowercase UUID")]
     InvalidSegmentId,
     #[error("Carryover segment must contain at least one message")]
     EmptySegment,
-    #[error("Carryover stream batch size must be positive")]
-    InvalidBatchSize,
 }
 
 impl From<CarryOverPageCodecError> for CarryOverStoreError {
@@ -136,15 +82,6 @@ impl From<CarryOverPageCodecError> for CarryOverStoreError {
             CarryOverPageCodecError::Aborted(error) => Self::Aborted(error),
             CarryOverPageCodecError::Io(error) => Self::Io(error),
             other => Self::Page(other),
-        }
-    }
-}
-
-impl CarryOverStoreError {
-    fn unavailable(self) -> Self {
-        match self {
-            Self::Aborted(_) | Self::Unavailable(_) => self,
-            cause => CarryOverHistoryUnavailableError::new(cause).into(),
         }
     }
 }

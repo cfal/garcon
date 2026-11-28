@@ -27,7 +27,6 @@ use garcon_execution::{
     agent_registry::AdoptionChatRegistry,
     registered_input::InputPreambleSelection,
     runtime_router::LaunchContext,
-    transcript_notice_writer::{AppendTranscriptNotice, TranscriptNoticeInput},
     types::{ChatExecutionCommands, ExecutionOperationResult},
 };
 use garcon_executor::{Executor, ExecutorOptions};
@@ -114,22 +113,11 @@ impl LaunchContext for Idle {
         unexpected()
     }
 
-    fn append_carryover_notice(
+    async fn append_carryover_notice(
         &self,
         _: &str,
         _: &TranscriptViewId,
         _: CarryOverNotice,
-    ) -> ExecutionOperationResult<()> {
-        unexpected()
-    }
-}
-
-impl AppendTranscriptNotice for Idle {
-    fn append_notice(
-        &self,
-        _: &str,
-        _: &TranscriptViewId,
-        _: TranscriptNoticeInput<'_>,
     ) -> ExecutionOperationResult<()> {
         unexpected()
     }
