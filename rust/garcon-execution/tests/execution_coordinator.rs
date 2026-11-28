@@ -60,6 +60,8 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "support/queue_commands.rs"]
 mod queue_commands;
+#[path = "support/session_commands.rs"]
+mod session_commands;
 
 const CHAT: &str = "chat-1";
 const VIEW: &str = "view-1";

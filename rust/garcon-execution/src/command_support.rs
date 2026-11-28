@@ -94,6 +94,10 @@ pub(crate) fn require_request_id(value: &str) -> Result<&str, CommandValidationE
     require_bounded_id(value, "clientRequestId", COMMAND_CORRELATION_ID_MAX_BYTES)
 }
 
+pub(crate) fn require_message_id(value: &str) -> Result<&str, CommandValidationError> {
+    require_bounded_id(value, "clientMessageId", COMMAND_CORRELATION_ID_MAX_BYTES)
+}
+
 pub(crate) fn require_queue_entry_id<'a>(
     value: &'a str,
     field: &str,

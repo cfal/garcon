@@ -3,6 +3,7 @@
 pub mod accepted_input_handler;
 pub mod accepted_input_transcript;
 pub mod agent_registry;
+pub mod agent_run_command_input;
 pub mod agent_turn_receipt_projector;
 pub mod attachment_admission;
 pub mod catalog_service;
@@ -45,6 +46,7 @@ pub mod registered_working_directory;
 pub mod remote_client;
 pub mod runtime_router;
 pub mod runtime_router_errors;
+pub mod session_commands;
 pub mod session_loss_retry;
 pub mod session_settings_service;
 pub mod session_types;

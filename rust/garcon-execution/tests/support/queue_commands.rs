@@ -35,9 +35,9 @@ use serde_json::{Map, Value, json};
 use std::{cell::Cell, error::Error, path::Path, rc::Rc};
 use tokio::task::LocalSet;
 
-const CHAT: &str = "1783725900000000";
+pub(super) const CHAT: &str = "1783725900000000";
 
-struct Transcript;
+pub(super) struct Transcript;
 
 impl TranscriptViewAdoption for Transcript {
     fn ensure<'a>(
@@ -56,7 +56,7 @@ impl TranscriptViewAdoption for Transcript {
     }
 }
 
-struct Offline;
+pub(super) struct Offline;
 
 impl ExecutionIntegrationDirectory for Offline {
     fn require_integration(
@@ -101,20 +101,25 @@ fn replays_registry_backed_queue_commands() {
     });
 }
 
-async fn trace(steps: Vec<(String, Map<String, Value>)>) -> ExecutionOperationResult<Value> {
-    let root = tempfile::tempdir()?;
-    let chats = ChatRegistry::open(root.path()).await?;
-    let id = parse_chat_id(&json!(CHAT))?;
+pub(super) async fn chat_registry(path: &Path) -> ExecutionOperationResult<Rc<ChatRegistry>> {
+    let chats = ChatRegistry::open(path).await?;
     let row = json!({
-        "agentId": "test", "model": "test-model", "agentOwnershipEpoch": "owner",
-        "projectPath": "/project", "agentSettingsById": {},
+        "agentId": "test", "model": "test-model", "agentOwnershipEpoch": "owner", "projectPath": "/project",
+        "agentSettingsById": {"test": {"ownerId": "test", "schemaVersion": 1, "values": {}}},
         "carryOverSegments": [], "carryOverMigrationQuarantine": null, "nativeSeedReceipt": null,
         "parentChatId": null, "lineage": null,
     });
     chats.add_chat(NewChatRegistryEntry {
-        id: id.clone(),
+        id: parse_chat_id(&json!(CHAT))?,
         entry: normalize_chat_registry_entry(row.as_object().unwrap(), CHAT)?,
     })?;
+    Ok(chats)
+}
+
+async fn trace(steps: Vec<(String, Map<String, Value>)>) -> ExecutionOperationResult<Value> {
+    let root = tempfile::tempdir()?;
+    let chats = chat_registry(root.path()).await?;
+    let id = parse_chat_id(&json!(CHAT))?;
     let sequence = Cell::new(0);
     let new_id: Rc<dyn Fn() -> String> = Rc::new(move || {
         let id = sequence.get() + 1;
