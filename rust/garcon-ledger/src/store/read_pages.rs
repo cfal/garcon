@@ -101,6 +101,23 @@ impl TranscriptLedgerStore {
         })
     }
 
+    pub(crate) fn notice_rows_in_range(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        after: u64,
+        through: u64,
+    ) -> LedgerResult<Vec<LedgerRow>> {
+        self.read(chat_id, |entry| {
+            assert_current(entry, view_id)?;
+            let sql = format!(
+                "SELECT {STORED_COLUMNS} FROM transcript_rows
+                WHERE view_id = ? AND ordinal > ? AND ordinal <= ? AND kind = 'notice' ORDER BY ordinal"
+            );
+            read_rows(&entry.db, &sql, params![view_id.as_str(), bind_ordinal(after), bind_ordinal(through)])
+        })
+    }
+
     pub fn current_rows(&self, chat_id: &str) -> LedgerResult<Vec<LedgerRow>> {
         self.read(chat_id, |entry| {
             let view = require_current(entry)?;

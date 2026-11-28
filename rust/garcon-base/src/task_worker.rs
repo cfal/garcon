@@ -153,6 +153,7 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
         let (reply, result) = oneshot::channel();
         let mut result = RetireReply(result);
         let token = self.closed.child_token();
+        // INFALLIBLE: this run owns the payload and only dispatch takes it.
         let (task, items) = payload.0.take().expect("pending payload is consumed once");
         let job = Job {
             task,
@@ -221,16 +222,17 @@ impl<T: Send + 'static, I: Send + 'static, O: Send + 'static> TaskWorker<T, I, O
 
     fn dispatch(&self, job: Job<T, I, O>) -> TaskWorkerResult<()> {
         let mut thread = self.thread.borrow_mut();
-        if thread.is_none() {
-            match spawn_worker(self.thread_name.clone(), self.handler.clone()) {
-                Ok(worker) => *thread = Some(worker),
+        let sender = match &mut *thread {
+            Some(sender) => sender,
+            slot @ None => match spawn_worker(self.thread_name.clone(), self.handler.clone()) {
+                Ok(worker) => slot.insert(worker),
                 Err(error) => {
                     drop_off_core(job);
                     return Err(self.worker_error(&format!("worker failed: {error}")));
                 }
-            }
-        }
-        if let Err(mpsc::SendError(job)) = thread.as_ref().expect("worker was started").send(job) {
+            },
+        };
+        if let Err(mpsc::SendError(job)) = sender.send(job) {
             drop_off_core(job);
             thread.take();
             return Err(self.worker_error("worker exited"));

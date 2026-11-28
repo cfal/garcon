@@ -25,7 +25,10 @@ use garcon_interface::errors::{
 };
 use garcon_js::{
     is_safe_integer,
-    json::{Opaque, as_number, parse},
+    json::{
+        Opaque, as_number, contains_unpaired_surrogate_escape, parse,
+        parse_replacing_unpaired_surrogate_values,
+    },
 };
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -1003,6 +1006,7 @@ impl ExecutorRpc {
             integration_id: call.integration_id.clone(),
             method: call.method.clone(),
             request: call.request.clone(),
+            prompt_had_unpaired_surrogate: false,
         })?;
         assert_rpc_request_size(&call.method, self.transport.lane, payload.len())
             .map_err(SessionError::from)?;
@@ -1192,6 +1196,9 @@ impl ExecutorRpc {
                         integration_id: integration_id.to_owned(),
                         method: method.to_owned(),
                         request: opaque_field(&frame, "request"),
+                        prompt_had_unpaired_surrogate: prompt_had_unpaired_surrogate(
+                            method, payload, &frame,
+                        ),
                     },
                     payload.len(),
                 )
@@ -1660,6 +1667,16 @@ fn frame_reply(id: &str, result: RpcResult) -> ReplyFrame<'_> {
     }
 }
 
+fn prompt_had_unpaired_surrogate(method: &str, raw: &str, frame: &Value) -> bool {
+    matches!(method, "execution.start" | "execution.resume")
+        && frame["request"]["prompt"]
+            .as_str()
+            .is_some_and(|prompt| prompt.contains('\u{fffd}'))
+        && contains_unpaired_surrogate_escape(raw.as_bytes())
+        && parse_replacing_unpaired_surrogate_values(raw, false)
+            .is_ok_and(|marked| marked["request"]["prompt"] == Value::Bool(false))
+}
+
 fn opaque_field(value: &Value, key: &str) -> Opaque {
     Opaque::from_value(value.get(key).cloned().unwrap_or(Value::Null))
 }
@@ -1791,6 +1808,47 @@ mod tests {
         *to_worker.outgoing.borrow_mut() = Some(Rc::new(worker_endpoint));
         *to_controller.outgoing.borrow_mut() = Some(Rc::new(controller_endpoint));
         (controller, worker)
+    }
+
+    #[tokio::test]
+    async fn launch_prompt_surrogate_metadata_comes_only_from_the_raw_prompt() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (_controller, worker) = pair(
+                    "surrogate-scope",
+                    RpcLane::Primary,
+                    ExecutorRpcContinuity::default(),
+                    ExecutorRpcContinuity::default(),
+                );
+                let (send, mut requests) = tokio::sync::mpsc::unbounded_channel();
+                worker.handle(Rc::new(move |request, _, _, _| {
+                    send.send(request).unwrap();
+                    Box::pin(async { Ok(None) })
+                }));
+                for (index, (method, prompt, other, expected)) in [
+                    ("execution.start", r#""\ud800""#, r#""plain""#, true),
+                    ("execution.resume", r#""\udfff""#, r#""plain""#, true),
+                    ("execution.start", r#""\ufffd""#, r#""plain""#, false),
+                    ("execution.resume", r#""\ufffd""#, r#""\ud800""#, false),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let seq = index + 1;
+                    let raw = format!(
+                        r#"{{"type":"request","id":"call-{seq}","seq":{seq},"integrationId":"shell","method":"{method}","request":{{"prompt":{prompt},"other":{other}}}}}"#
+                    );
+                    worker.receive(&raw).unwrap();
+                    let request = tokio::time::timeout(Duration::from_secs(2), requests.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(request.request["prompt"], "\u{fffd}");
+                    assert_eq!(request.prompt_had_unpaired_surrogate, expected);
+                    assert!(!serialize(request.as_ref()).unwrap().contains("promptHadUnpairedSurrogate"));
+                }
+            })
+            .await;
     }
 
     #[tokio::test]
