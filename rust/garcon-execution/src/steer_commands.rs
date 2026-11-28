@@ -1,5 +1,7 @@
-//! Inline steering, including requests allowed to wait in the queue.
-//! Steering a previously queued entry has its own command path.
+//! Captures and delivers inline steering and steering from the queue.
+
+mod queued_entry;
+pub use queued_entry::{DeliveredQueueEntrySteer, QueueEntrySteerResponse, QueuedQueueEntrySteer};
 
 use std::{
     future::{Future, poll_fn},
@@ -42,6 +44,7 @@ use crate::{
     directory::AgentDirectory,
     execution_errors::execution_domain_error,
     file_mentions_port::ResolveFileMentions,
+    queue_steer_error::QueueEntrySteerError,
     steer_file_context::{SteerFileContext, SteerFileContextInput},
     steering_errors::{
         SteerDeliveryError, SteerDeliveryFailureOutcome, steer_turn_changed_error,
@@ -154,55 +157,36 @@ impl SteerCommands {
         let acceptance = steer_acceptance(&input, &request_id, &message_id);
         let mut outcome_turn = observed.as_ref().map(|target| target.turn_id.clone());
         let integration = initial_chat.as_ref().map(|chat| chat.agent_id.clone());
-        let result = async {
-            let queued = self
-                .preparation_lock
-                .run_exclusive(
-                    &key,
-                    || async {
-                        let binding = initial_chat.as_ref();
-                        let preparation = SteerFileContextInput {
-                            chat_id: &chat,
-                            client_request_id: &request_id,
-                            content: &input.content,
-                            project_path: binding.map(|chat| chat.project_path.as_str()),
-                            executor_id: binding.and_then(|chat| chat.executor_id.as_deref()),
-                        };
-                        let provider_content = if can_wait(&input) {
-                            self.file_context.resolve_or_typed(preparation).await
-                        } else {
-                            self.file_context.resolve(preparation).await?
-                        };
-                        let command = InlineSteer {
-                            input,
-                            initial_chat,
-                            observed,
-                            acceptance,
-                            provider_content,
-                            message_id,
-                            deadline,
-                        };
-                        let mut response =
-                            Box::pin(self.options.support.chat_mutation_lock.run_exclusive(
-                                &key,
-                                || self.submit_locked(command, &mut outcome_turn),
-                                None,
-                            ));
-                        // Queues the command lock before the next steer may prepare.
-                        let first =
-                            poll_fn(|context| Poll::Ready(response.as_mut().poll(context))).await;
-                        Ok::<_, Box<dyn std::error::Error>>((first, response))
-                    },
-                    None,
-                )
-                .await??;
-            let (first, response) = queued;
-            match first {
-                Poll::Ready(result) => result?,
-                Poll::Pending => response.await?,
-            }
-        }
-        .await;
+        let result = self
+            .prepare_ordered(
+                &key,
+                async {
+                    let binding = initial_chat.as_ref();
+                    let preparation = SteerFileContextInput {
+                        chat_id: &chat,
+                        client_request_id: &request_id,
+                        content: &input.content,
+                        project_path: binding.map(|chat| chat.project_path.as_str()),
+                        executor_id: binding.and_then(|chat| chat.executor_id.as_deref()),
+                    };
+                    let provider_content = if can_wait(&input) {
+                        self.file_context.resolve_or_typed(preparation).await
+                    } else {
+                        self.file_context.resolve(preparation).await?
+                    };
+                    Ok(InlineSteer {
+                        input,
+                        initial_chat,
+                        observed,
+                        acceptance,
+                        provider_content,
+                        message_id,
+                        deadline,
+                    })
+                },
+                |command| self.submit_locked(command, &mut outcome_turn),
+            )
+            .await;
         self.log_outcome(
             &chat,
             &request_id,
@@ -211,6 +195,41 @@ impl SteerCommands {
             &result,
         );
         result
+    }
+
+    async fn prepare_ordered<I, O, F>(
+        &self,
+        key: &str,
+        prepare: impl Future<Output = ExecutionOperationResult<I>>,
+        submit: impl FnOnce(I) -> F,
+    ) -> ExecutionOperationResult<O>
+    where
+        F: Future<Output = ExecutionOperationResult<O>>,
+    {
+        let (first, response) = self
+            .preparation_lock
+            .run_exclusive(
+                key,
+                || async {
+                    let input = prepare.await?;
+                    let mut response =
+                        Box::pin(self.options.support.chat_mutation_lock.run_exclusive(
+                            key,
+                            || submit(input),
+                            None,
+                        ));
+                    // Registers the mutation lock waiter before releasing preparation order.
+                    let first =
+                        poll_fn(|context| Poll::Ready(response.as_mut().poll(context))).await;
+                    Ok::<_, Box<dyn std::error::Error>>((first, response))
+                },
+                None,
+            )
+            .await??;
+        match first {
+            Poll::Ready(result) => result?,
+            Poll::Pending => response.await?,
+        }
     }
 
     async fn submit_locked(
@@ -398,6 +417,19 @@ impl SteerCommands {
         deadline: f64,
     ) -> ExecutionOperationResult<Option<CapturedSteerTarget>> {
         let control = self.options.queue.read_chat_execution_control(chat).await?;
+        if control
+            .entries
+            .iter()
+            .any(|entry| entry.kind == QueueEntryKind::Steer)
+        {
+            self.assert_steerable(chat)?;
+            return Ok(None);
+        }
+        self.capture_queueable_target(chat, observed, deadline)
+            .await
+    }
+
+    fn assert_steerable(&self, chat: &str) -> ExecutionOperationResult<()> {
         if let Some(chat) = self.options.support.chats.get_chat(chat)
             && let Some(integration) = self
                 .options
@@ -407,13 +439,16 @@ impl SteerCommands {
         {
             return Err(steering_unsupported_error().into());
         }
-        if control
-            .entries
-            .iter()
-            .any(|entry| entry.kind == QueueEntryKind::Steer)
-        {
-            return Ok(None);
-        }
+        Ok(())
+    }
+
+    async fn capture_queueable_target(
+        &self,
+        chat: &str,
+        observed: Option<CapturedSteerTarget>,
+        deadline: f64,
+    ) -> ExecutionOperationResult<Option<CapturedSteerTarget>> {
+        self.assert_steerable(chat)?;
         match self.current_target(chat, observed, deadline).await {
             Err(error)
                 if !execution_domain_error(error.as_ref())
@@ -534,29 +569,7 @@ impl SteerCommands {
                 details["status"] = json!(response.accepted.status);
                 logger.info(&format!("steer queued {details}"));
             }
-            Err(error) => {
-                let code = if let Some(error) = error.downcast_ref::<CommandValidationError>() {
-                    error.code
-                } else {
-                    execution_domain_error(error.as_ref())
-                        .map_or(ErrorCode::INTERNAL_ERROR, |error| {
-                            steer_error_status(error.code).0
-                        })
-                };
-                details["errorCode"] = json!(code.as_str());
-                if let Some(error) = error.downcast_ref::<SteerDeliveryError>() {
-                    details["sendAttempted"] =
-                        json!(error.outcome == SteerDeliveryFailureOutcome::Unknown);
-                }
-                if matches!(
-                    code,
-                    ErrorCode::STEER_OUTCOME_UNKNOWN | ErrorCode::INTERNAL_ERROR
-                ) {
-                    logger.error(&format!("steer failed {details}"));
-                } else {
-                    logger.warn(&format!("steer rejected {details}"));
-                }
-            }
+            Err(error) => log_failure(logger, details, error.as_ref()),
         }
     }
 }
@@ -610,7 +623,16 @@ fn delivered(
     turn: String,
     status: CommandStatus,
 ) -> SteerResponse {
-    SteerResponse::Delivered(SteerCommandResponse {
+    SteerResponse::Delivered(delivered_ack(record, chat, turn, status))
+}
+
+fn delivered_ack(
+    record: CommandLedgerRecord,
+    chat: ChatId,
+    turn: String,
+    status: CommandStatus,
+) -> SteerCommandResponse {
+    SteerCommandResponse {
         accepted: AgentTurnAcknowledgement {
             success: true,
             command_type: SteerCommandType::Steer,
@@ -622,7 +644,39 @@ fn delivered(
             tag_mutation: None,
         },
         relationships: Default::default(),
-    })
+    }
+}
+
+fn log_failure(
+    logger: &dyn Logger,
+    mut details: serde_json::Value,
+    error: &(dyn std::error::Error + 'static),
+) {
+    let code = if let Some(error) = error.downcast_ref::<CommandValidationError>() {
+        error.code
+    } else {
+        execution_domain_error(error).map_or(ErrorCode::INTERNAL_ERROR, |error| {
+            queued_entry::queue_error_status(error.code).0
+        })
+    };
+    details["errorCode"] = json!(code.as_str());
+    if let Some(error) = error.downcast_ref::<SteerDeliveryError>() {
+        details["sendAttempted"] = json!(error.outcome == SteerDeliveryFailureOutcome::Unknown);
+    }
+    if let Some(error) = error.downcast_ref::<QueueEntrySteerError>() {
+        details["deliveryOutcome"] = json!(error.delivery_outcome);
+    }
+    if matches!(
+        code,
+        ErrorCode::STEER_OUTCOME_UNKNOWN
+            | ErrorCode::QUEUE_STEER_FINALIZATION_FAILED
+            | ErrorCode::QUEUE_STEER_RECOVERY_FAILED
+            | ErrorCode::INTERNAL_ERROR
+    ) {
+        logger.error(&format!("steer failed {details}"));
+    } else {
+        logger.warn(&format!("steer rejected {details}"));
+    }
 }
 
 fn steer_error_status(code: ErrorCode) -> (ErrorCode, u16) {
