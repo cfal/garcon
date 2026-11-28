@@ -100,6 +100,7 @@ test('keeps healthy models available if agy disappears after credentials are con
   });
 }, TURN_TIMEOUT_MS);
 
+// The fixture depends on Linux rejecting exec with ETXTBSY while the executable is open for writing.
 test.skipIf(process.platform !== 'linux')('retries post-login discovery after temporary spawn pressure on the executor', async () => {
   let busyExecutable: FileHandle | undefined;
   const releaseExecutable = async () => {
@@ -131,7 +132,6 @@ test.skipIf(process.platform !== 'linux')('retries post-login discovery after te
     async prepareWorkspace(dirs) {
       const binary = join(dirs.home, 'fixture-agy');
       await writeFile(binary, "#!/bin/sh\nprintf 'fixture-model\\tFixture model\\n'\n", { mode: 0o700 });
-      // Linux rejects exec with ETXTBSY while the executable is open for writing.
       busyExecutable = await open(binary, 'r+');
     },
     afterGarconStop: releaseExecutable,

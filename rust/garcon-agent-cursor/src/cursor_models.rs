@@ -29,9 +29,12 @@ fn title_case(value: &str) -> String {
 }
 
 pub fn parse_cursor_models_output(output: &str) -> Vec<AgentModelOption> {
-    static BULLET: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[-*]\s+").expect("valid constant model bullet pattern"));
+    static BULLET: LazyLock<Regex> = LazyLock::new(|| {
+        // INFALLIBLE: This is the original's fixed bullet pattern.
+        Regex::new(r"^[-*]\s+").expect("valid constant model bullet pattern")
+    });
     static MODEL: LazyLock<Regex> = LazyLock::new(|| {
+        // INFALLIBLE: This is the original's fixed model line pattern.
         Regex::new(r"^([a-zA-Z0-9][a-zA-Z0-9._:/+-]*)(?:\s+[-\u2013\u2014]\s+(.+)|\s+\((.+)\))?$")
             .expect("valid constant model line pattern")
     });

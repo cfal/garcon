@@ -295,7 +295,7 @@ describe('Markdown transcript export', () => {
 });
 
 function entry(ordinal, category, message) {
-  return { kind: 'message', ordinal, category, message };
+  return { kind: 'message', ordinal, category, message: { ...message } };
 }
 
 function model(entries, overrides = {}) {
