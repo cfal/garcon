@@ -10,6 +10,7 @@ mod executor_target;
 pub mod executors;
 pub mod files;
 pub mod gh;
+pub mod git;
 mod git_http_error;
 pub mod preambles;
 pub mod project_resolution;
