@@ -14,12 +14,15 @@ async-trait.workspace = true
 base64 = "0.23"
 bytes.workspace = true
 futures.workspace = true
+garcon-agent-amp = { path = "../garcon-agent-amp" }
 garcon-agent-antigravity = { path = "../garcon-agent-antigravity" }
 garcon-agent-claude = { path = "../garcon-agent-claude" }
+garcon-agent-codex = { path = "../garcon-agent-codex" }
 garcon-agent-cursor = { path = "../garcon-agent-cursor" }
 garcon-agent-direct-anthropic-compatible = { path = "../garcon-agent-direct-anthropic-compatible" }
 garcon-agent-direct-openai-compatible = { path = "../garcon-agent-direct-openai-compatible" }
 garcon-agent-direct-openai-responses-compatible = { path = "../garcon-agent-direct-openai-responses-compatible" }
+garcon-agent-factory = { path = "../garcon-agent-factory" }
 garcon-agent-opencode = { path = "../garcon-agent-opencode" }
 garcon-agent-pi = { path = "../garcon-agent-pi" }
 garcon-base.workspace = true

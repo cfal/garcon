@@ -111,6 +111,10 @@ impl AgentRegistry {
     pub fn runtime_sessions(&self) -> &RuntimeSessions {
         &self.sessions
     }
+
+    pub(crate) fn runtime_router(&self) -> &AgentRuntimeRouter {
+        &self.runtime
+    }
 }
 
 impl ExecutorAvailabilitySessions for AgentRegistry {

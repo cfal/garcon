@@ -940,6 +940,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-agent-amp"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "garcon-agents-common",
+ "garcon-base",
+ "garcon-cases",
+ "garcon-contract",
+ "garcon-interface",
+ "garcon-js",
+ "indexmap",
+ "nix",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "garcon-agent-antigravity"
 version = "0.0.0"
 dependencies = [
@@ -1085,6 +1106,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-agent-factory"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "garcon-agents-common",
+ "garcon-base",
+ "garcon-cases",
+ "garcon-contract",
+ "garcon-interface",
+ "garcon-js",
+ "indexmap",
+ "nix",
+ "regress",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "garcon-agent-opencode"
 version = "0.0.0"
 dependencies = [
@@ -1169,8 +1213,8 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-outbound",
  "indexmap",
- "ipnet",
  "libc",
  "memchr",
  "murmur3",
@@ -1258,7 +1302,9 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "garcon-ledger",
+ "garcon-stores",
  "indexmap",
+ "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1302,7 +1348,7 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "garcon-ledger",
- "garcon-search",
+ "garcon-outbound",
  "garcon-stores",
  "indexmap",
  "serde",
@@ -1353,12 +1399,15 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures",
+ "garcon-agent-amp",
  "garcon-agent-antigravity",
  "garcon-agent-claude",
+ "garcon-agent-codex",
  "garcon-agent-cursor",
  "garcon-agent-direct-anthropic-compatible",
  "garcon-agent-direct-openai-compatible",
  "garcon-agent-direct-openai-responses-compatible",
+ "garcon-agent-factory",
  "garcon-agent-opencode",
  "garcon-agent-pi",
  "garcon-base",
@@ -1386,6 +1435,7 @@ dependencies = [
 name = "garcon-http"
 version = "0.0.0"
 dependencies = [
+ "async-compression",
  "async-trait",
  "base64 0.23.1",
  "bytes",
@@ -1514,6 +1564,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-outbound"
+version = "0.0.0"
+dependencies = [
+ "futures",
+ "garcon-base",
+ "garcon-interface",
+ "garcon-js",
+ "ipnet",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "garcon-runtime"
 version = "0.0.0"
 dependencies = [
@@ -1583,6 +1650,7 @@ dependencies = [
  "garcon-executor",
  "garcon-http",
  "garcon-interface",
+ "garcon-js",
  "garcon-ledger",
  "garcon-stores",
  "http-body-util",
@@ -1604,12 +1672,14 @@ version = "0.0.0"
 dependencies = [
  "argon2",
  "async-trait",
+ "base64 0.23.1",
  "bcrypt",
  "garcon-base",
  "garcon-cases",
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-ledger",
  "garcon-link",
  "getrandom 0.4.3",
  "indexmap",

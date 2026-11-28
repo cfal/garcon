@@ -1,0 +1,13 @@
+{
+  "module": "rust/garcon-execution/tests/support/registered-input-oracle.ts",
+  "tests": [
+    "server/controller/agents/__tests__/registry-session-cache.test.js"
+  ],
+  "inputs": "rust/garcon-execution/tests/inputs/registered-input.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 14,
+  "sha256": "ecd96f9dd52dd6d7051cc1fa1b4da98b945238779b17ae3b49c348750f08f100"
+}

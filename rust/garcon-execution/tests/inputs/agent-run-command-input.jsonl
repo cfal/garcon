@@ -1,0 +1,4 @@
+{"fn":"agentRunCommandPayloadTrace","args":[{}]}
+{"fn":"agentRunCommandPayloadTrace","args":[{"apiProviderId":null,"modelEndpointId":null,"modelProtocol":null,"model":"model","excludedResendOrdinals":[9,3,9]}]}
+{"fn":"agentRunCommandPayloadTrace","args":[{"permissionMode":"manualBypass","thinkingMode":"none","agentSettings":{"ownerId":"test","schemaVersion":1,"values":{}},"expectedAgentId":"test","expectedAgentOwnershipEpoch":"epoch","tagsToAdd":["Synthetic","other"],"permissionFallbackPolicy":"require-explicit-bypass"}]}
+{"fn":"agentRunCommandPayloadTrace","args":[{"command":"","images":[{"data":"data:image/png;base64,AAAA","mimeType":"image/png","name":"screen.png"}]}]}

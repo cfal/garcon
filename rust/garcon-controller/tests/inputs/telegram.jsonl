@@ -1,0 +1,19 @@
+{"fn":"telegram","args":[{"kind":"configuration","token":"","replacements":["test-token",""," "]},{"status":200,"body":""}]}
+{"fn":"telegram","args":[{"kind":"send","token":"","chatId":"123","text":"hello"},{"status":200,"body":""}]}
+{"fn":"telegram","args":[{"kind":"send","token":"test-token","chatId":"","text":"hello"},{"status":200,"body":""}]}
+{"fn":"telegram","args":[{"kind":"send","token":"test-token","chatId":"123","text":"hello"},{"status":200,"body":"not JSON"}]}
+{"fn":"telegram","args":[{"kind":"send","token":"test-token","chatId":"123","text":"<b>hello</b>","html":true},{"status":400,"body":"Bad Request"}]}
+{"fn":"telegram","args":[{"kind":"send","token":"test-token","chatId":"123","text":"hello"},{"error":"network down"}]}
+{"fn":"telegram","args":[{"kind":"identity","token":"  test-token  "},{"status":200,"json":{"ok":true,"result":{"id":123,"username":"  @Garcon_Bot  ","first_name":"Garcon"}}}]}
+{"fn":"telegram","args":[{"kind":"identity","token":"test-token","override":" "},{"status":200,"body":""}]}
+{"fn":"telegram","args":[{"kind":"identity","token":"test-token"},{"status":200,"json":{"ok":true,"result":{"id":"123","username":"Bot"}}}]}
+{"fn":"telegram","args":[{"kind":"identity","token":"test-token"},{"status":200,"json":{"ok":true,"result":{"id":123,"username":"\u00a0"}}}]}
+{"fn":"telegram","args":[{"kind":"identity","token":"test-token"},{"status":401,"json":{"ok":false,"description":"Unauthorized"}}]}
+{"fn":"telegram","args":[{"kind":"identity","token":"test-token"},{"status":200,"body":"not JSON"}]}
+{"fn":"telegram","args":[{"kind":"identity","token":"test-token"},{"status":200,"json":{"ok":true,"result":null}}]}
+{"fn":"telegram","args":[{"kind":"identity","token":"test-token"},{"status":200,"body":"null"}]}
+{"fn":"telegram","args":[{"kind":"resolve","token":"test-token","code":" abc123 ","offset":null,"timeout":0},{"status":200,"json":{"ok":true,"result":[{"update_id":10,"message":{"text":"/start wrong","chat":{"id":1,"type":"private"}}},{"update_id":11,"message":{"text":"/start abc123","chat":{"id":2,"type":"group"}}},{"update_id":12,"message":{"text":"/START@Bot_1\nabc123","from":{"first_name":" Alice "},"chat":{"id":99999,"type":"private"}}},{"update_id":99}]}}]}
+{"fn":"telegram","args":[{"kind":"resolve","token":"test-token","code":"abc123","offset":22,"timeout":20},{"status":200,"json":{"ok":true,"result":[{"update_id":-4,"message":{"text":"/start@B\u00f6t abc123","chat":{"id":2,"type":"private"}}},{"update_id":8,"message":{"text":"/start abc123\nextra","chat":{"id":3,"type":"private"}}},{"message":{"text":"/start abc123","from":{"username":"@ALICE","first_name":" "},"chat":{"id":"-23","type":"private","first_name":" Example ","last_name":" Person "}}}]}}]}
+{"fn":"telegram","args":[{"kind":"resolve","token":"test-token","code":"abc123","offset":-2,"timeout":0},{"status":200,"json":{"ok":true,"result":[{"update_id":20},{"update_id":14,"message":{"text":"/start abc123","chat":{"type":"private"}}}]}}]}
+{"fn":"telegram","args":[{"kind":"resolve","token":"test-token","code":" ","offset":null,"timeout":20},{"status":200,"body":""}]}
+{"fn":"telegram","args":[{"kind":"resolve","token":"","code":" ","offset":null,"timeout":20},{"status":200,"body":""}]}

@@ -17,7 +17,7 @@ use garcon_interface::{
     transcript::AgentNativeSessionRef,
 };
 use garcon_js::{Clock, json, path::native, to_iso_string};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::ValueRef};
 use serde_json::{Value, json as object};
 use tokio::{fs, sync::OnceCell};
 use tokio_util::sync::CancellationToken;
@@ -169,9 +169,11 @@ impl ShellNativeStore {
             let mut query = db.prepare("SELECT * FROM session")?;
             let mut rows = query.query([])?;
             let matching = if let Some(header) = rows.next()? {
-                header.get::<_, i64>(0)? == 1
-                    && header.get::<_, String>(1)? == session_id
-                    && header.get::<_, String>(2)? == chat_id
+                matches!(
+                    header.get_ref("version"),
+                    Ok(ValueRef::Integer(1) | ValueRef::Real(1.0))
+                ) && matches!(header.get_ref("id"), Ok(ValueRef::Text(id)) if id == session_id.as_bytes())
+                    && matches!(header.get_ref("chat_id"), Ok(ValueRef::Text(owner)) if owner == chat_id.as_bytes())
             } else {
                 false
             };

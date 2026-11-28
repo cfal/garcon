@@ -1,0 +1,11 @@
+{
+  "module": "server-agents/amp/src/agents/amp/amp-stream-input.ts",
+  "tests": [],
+  "inputs": "rust/garcon-agent-amp/tests/inputs/stream-input.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 3,
+  "sha256": "afb66140a5bfb918adfff2a2a38e7d4d4b466756d0559b28e8bc3ef2255098d1"
+}

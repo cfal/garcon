@@ -1,0 +1,23 @@
+[package]
+name = "garcon-outbound"
+version = "0.0.0"
+description = "Shared outbound HTTP transport for Garcon."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+futures.workspace = true
+garcon-base.workspace = true
+garcon-interface.workspace = true
+garcon-js.workspace = true
+ipnet = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider", "json", "stream", "gzip", "brotli", "deflate", "zstd"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true

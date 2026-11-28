@@ -9,12 +9,61 @@ use garcon_contract::{
     command_output::CommandOutcomeKind,
     input_format::InputFormat,
 };
+use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::ManualClock;
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 const SESSION_ID: &str = "00000000-0000-4000-8000-000000000001";
 const CHAT_ID: &str = "synthetic-owner";
+
+#[tokio::test]
+async fn reads_header_columns_by_name_and_reports_invalid_header_types() {
+    let root = tempfile::tempdir().unwrap();
+    let host = conformance_host("shell", root.path()).unwrap();
+    let store = ShellNativeStore::new(host.agent_id, host.storage, Rc::new(ManualClock::new(0)));
+    let path = store.path(SESSION_ID).await.unwrap();
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE session (chat_id TEXT, id TEXT, version); CREATE TABLE records (seq INTEGER); INSERT INTO records VALUES (1)")
+            .unwrap();
+        db.execute(
+            "INSERT INTO session VALUES (?, ?, '1')",
+            [CHAT_ID, SESSION_ID],
+        )
+        .unwrap();
+    }
+    let error = store
+        .load(SESSION_ID, CHAT_ID)
+        .await
+        .err()
+        .expect("text version must fail");
+    let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+    assert_eq!(
+        error.code,
+        AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
+    );
+    assert_eq!(
+        error.to_string(),
+        "The selected shell history is missing or invalid."
+    );
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE session SET version = 1", []).unwrap();
+    drop(db);
+    assert!(store.load(SESSION_ID, CHAT_ID).await.is_ok());
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("DROP TABLE session", []).unwrap();
+    drop(db);
+    let error = store
+        .load(SESSION_ID, CHAT_ID)
+        .await
+        .err()
+        .expect("missing table must fail");
+    assert!(error.is::<rusqlite::Error>());
+    assert!(error.to_string().contains("no such table: session"));
+}
 
 #[cfg(unix)]
 #[tokio::test]
