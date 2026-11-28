@@ -334,7 +334,7 @@ impl PreparedCarryOverSegment {
         result.map_err(|cause| {
             CarryOverTranscriptCollision {
                 id: self.id().into(),
-                cause: Box::new(cause),
+                cause,
             }
             .into()
         })
