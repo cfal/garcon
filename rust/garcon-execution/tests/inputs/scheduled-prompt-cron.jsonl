@@ -1,0 +1,9 @@
+{"fn":"cronExpressionForUtcInstant","args":["2030-12-31T23:59:00.000Z"]}
+{"fn":"cronExpressionForUtcInstant","args":["2030-01-01T00:00:00.000Z"]}
+{"fn":"cronExpressionForUtcInstant","args":["2030-01-02T00:30:00+04:00"]}
+{"fn":"cronExpressionForUtcInstant","args":["2024-02-29T18:59:59.000Z"]}
+{"fn":"cronExpressionForUtcInstant","args":["1969-12-31T23:59:01.000Z"]}
+{"fn":"cronExpressionForUtcInstant","args":["+010000-04-02T21:00:00.000Z"]}
+{"fn":"cronExpressionForUtcInstant","args":["invalid"]}
+{"fn":"cronExpressionForUtcInstant","args":[""]}
+{"fn":"cronExpressionForUtcInstant","args":["__proto__"]}

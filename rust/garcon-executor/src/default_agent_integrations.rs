@@ -14,6 +14,7 @@ pub(crate) fn default_agent_integrations() -> Vec<&'static dyn AgentIntegrationC
         // Claude
         &ClaudeAgentIntegration,
         // Codex
+        &garcon_agent_codex::CodexAgentIntegration,
         &DirectOpenAiResponsesCompatibleIntegration,
         &DirectOpenAiCompatibleIntegration,
         &DirectAnthropicCompatibleIntegration,

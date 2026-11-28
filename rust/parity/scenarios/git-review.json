@@ -1,0 +1,18 @@
+{
+  "name": "git-review",
+  "description": "Pin review scopes, comparison inputs, and partial staging across native HTTP handlers.",
+  "server": { "projectFixture": "git" },
+  "steps": [
+    { "name": "history", "http": { "method": "POST", "path": "/api/v1/git/history/commits", "json": { "project": "{{projectDir}}", "limit": "0x1", "offset": 0 } } },
+    { "name": "historical-snapshot", "http": { "method": "POST", "path": "/api/v1/git/history/commit/snapshot", "json": { "project": "{{projectDir}}", "commit": "HEAD", "context": 2 } } },
+    { "name": "quick-summary", "http": { "method": "POST", "path": "/api/v1/git/quick-summary", "json": { "project": "{{projectDir}}" } } },
+    { "name": "fingerprint", "http": { "method": "POST", "path": "/api/v1/git/working-tree/fingerprint", "json": { "project": "{{projectDir}}" } } },
+    { "name": "workbench", "http": { "method": "POST", "path": "/api/v1/git/workbench/snapshot", "json": { "project": "{{projectDir}}", "mode": "working", "context": "0x2", "selectedFile": "example.txt" } } },
+    { "name": "body", "http": { "method": "POST", "path": "/api/v1/git/review-documents/files", "json": { "project": "{{projectDir}}", "document": { "executorId": "local", "instanceId": "{{workbench.body.instanceId}}", "documentId": "{{workbench.body.reviewSummary.documentId}}" }, "files": ["example.txt"], "purpose": "visible" } } },
+    { "name": "working-tree", "http": { "method": "POST", "path": "/api/v1/git/comparisons/snapshot", "json": { "project": "{{projectDir}}", "from": { "kind": "revision", "revision": "HEAD" }, "to": { "kind": "working-tree" }, "mode": "direct" } } },
+    { "name": "working-tree-fresh", "http": { "method": "POST", "path": "/api/v1/git/comparisons/freshness", "json": { "project": "{{projectDir}}", "from": { "kind": "revision", "revision": "HEAD", "hash": "{{working-tree.body.from.hash}}" }, "to": { "kind": "working-tree", "fingerprint": "{{working-tree.body.to.fingerprint}}" } } } },
+    { "name": "no-merge-base-mode-for-working-tree", "http": { "method": "POST", "path": "/api/v1/git/comparisons/snapshot", "json": { "project": "{{projectDir}}", "from": { "kind": "revision", "revision": "HEAD" }, "to": { "kind": "working-tree" }, "mode": "merge-base" } } },
+    { "name": "invalid-hunk", "http": { "method": "POST", "path": "/api/v1/git/stage-hunk", "json": { "project": "{{projectDir}}", "file": "example.txt", "mode": "stage", "hunkIndex": -1 } } },
+    { "name": "stage-rejects-expired-document", "http": { "method": "POST", "path": "/api/v1/git/stage-hunk", "json": { "project": "{{projectDir}}", "file": "example.txt", "mode": "stage", "contextLines": 2, "hunkIndex": 0, "document": { "executorId": "local", "instanceId": "{{workbench.body.instanceId}}", "documentId": "00000000-0000-4000-8000-000000000000" }, "bodyFingerprint": "expired", "patchDigest": "expired" } } }
+  ]
+}

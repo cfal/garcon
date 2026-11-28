@@ -1,9 +1,4 @@
-//! Native routes currently return buffered bodies. The first streaming route
-//! must port the ReadableStream behavior pinned by
-//! `server/controller/lib/__tests__/http-compression.test.js`: "slices Range
-//! responses without reading past the requested span", "pulls only on demand
-//! and forwards consumer cancellation", and "releases the source when the
-//! requested range finishes".
+//! Native routes return buffered JSON or a demand-driven file body.
 
 use std::error::Error;
 use std::future::Future;
@@ -15,7 +10,7 @@ use bytes::Bytes;
 use http::{HeaderMap, Response};
 use url::Url;
 
-use crate::listener::HttpRequest;
+use crate::{file_response::FileResponseBody, listener::HttpRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerPrincipal {
@@ -40,9 +35,15 @@ pub struct HttpRouteContext {
 
 pub type RouteResponse = Response<Option<Bytes>>;
 pub type RouteResult = Result<RouteResponse, Box<dyn Error>>;
+pub type FileRouteResult = Result<Response<RouteBody>, Box<dyn Error>>;
 pub type RouteFuture<'a, Output> = Pin<Box<dyn Future<Output = Output> + 'a>>;
 pub type RouteHandler =
-    Rc<dyn Fn(HttpRequest, Url, HttpRouteContext) -> RouteFuture<'static, RouteResult>>;
+    Rc<dyn Fn(HttpRequest, Url, HttpRouteContext) -> RouteFuture<'static, FileRouteResult>>;
+
+pub enum RouteBody {
+    Buffered(Option<Bytes>),
+    File(FileResponseBody),
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("not ported")]
@@ -69,6 +70,17 @@ impl Route {
     where
         F: Fn(HttpRequest, Url, HttpRouteContext) -> R + 'static,
         R: Future<Output = RouteResult> + 'static,
+    {
+        Self::with_file_body(metadata, move |request, url, context| {
+            let result = handler(request, url, context);
+            async move { result.await.map(|reply| reply.map(RouteBody::Buffered)) }
+        })
+    }
+
+    pub fn with_file_body<F, R>(metadata: RouteMetadata, handler: F) -> Self
+    where
+        F: Fn(HttpRequest, Url, HttpRouteContext) -> R + 'static,
+        R: Future<Output = FileRouteResult> + 'static,
     {
         Self::Ported {
             metadata,
