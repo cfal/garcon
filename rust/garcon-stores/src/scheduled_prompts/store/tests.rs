@@ -1,0 +1,404 @@
+use std::{path::Path, time::Duration};
+
+use garcon_cases::{CaseError, replay, unknown};
+use garcon_js::clock::ManualClock;
+use serde::Deserialize;
+use tempfile::TempDir;
+
+use super::*;
+
+const CLAIM_TIME: i64 = 1_893_499_200_000;
+const FIRST: &str = "2030-01-01T23:59:00.000Z";
+const SECOND: &str = "2030-01-02T00:00:00.000Z";
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "operation",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum Step {
+    Claim {
+        id: String,
+        at: String,
+    },
+    Reconcile {
+        at: String,
+        #[serde(default)]
+        include_current_minute: bool,
+    },
+    Create {
+        prompt: Box<ScheduledPrompt>,
+        revision: u64,
+    },
+    Replace {
+        prompt: Box<ScheduledPrompt>,
+        revision: u64,
+    },
+    Remove {
+        id: String,
+        revision: u64,
+    },
+    Restore {
+        prompt: Box<ScheduledPrompt>,
+    },
+    Reorder {
+        ids: Vec<String>,
+        revision: u64,
+    },
+}
+
+impl Step {
+    async fn run(self, store: &ScheduledPromptStore) -> Result<Value> {
+        Ok(match self {
+            Self::Claim { id, at } => {
+                serde_json::to_value(store.claim_occurrence(&id, &at).await?)?
+            }
+            Self::Reconcile {
+                at,
+                include_current_minute,
+            } => serde_json::to_value(
+                store
+                    .reconcile_missed(date_parse(&at).unwrap(), include_current_minute)
+                    .await?,
+            )?,
+            Self::Create { prompt, revision } => {
+                store.create(*prompt, revision).await?;
+                Value::Null
+            }
+            Self::Replace { prompt, revision } => {
+                serde_json::to_value(store.replace(*prompt, revision).await?)?
+            }
+            Self::Remove { id, revision } => {
+                serde_json::to_value(store.remove(&id, revision).await?)?
+            }
+            Self::Restore { prompt } => {
+                store.restore(*prompt).await?;
+                Value::Null
+            }
+            Self::Reorder { ids, revision } => {
+                store.reorder(&ids, revision).await?;
+                Value::Null
+            }
+        })
+    }
+}
+
+fn workspace_path(workspace: &TempDir) -> &str {
+    workspace.path().to_str().unwrap()
+}
+
+fn store(workspace: &TempDir) -> ScheduledPromptStore {
+    ScheduledPromptStore::new(
+        workspace_path(workspace),
+        Default::default(),
+        Rc::new(ManualClock::new(CLAIM_TIME)),
+    )
+}
+
+fn snapshot(store: &ScheduledPromptStore) -> Value {
+    json!({ "revision": store.revision(), "prompts": store.list() })
+}
+
+async fn run_store_script(input: &Value) -> Result<Value> {
+    let workspace = tempfile::tempdir()?;
+    let store = store(&workspace);
+    if let Some(seed) = input.get("seed") {
+        fs::write(
+            &store.file_path,
+            format!("{}\n", garcon_js::json::stringify(seed)),
+        )
+        .await?;
+    }
+    store.init().await?;
+    let initial = snapshot(&store);
+    let mut steps = Vec::new();
+    if let Some(raw_steps) = input.get("steps") {
+        let script: Vec<Step> = serde_json::from_value(raw_steps.clone())?;
+        for step in script {
+            let result = step.run(&store).await;
+            let next = snapshot(&store);
+            match result {
+                Ok(value) => steps.push(json!({"value": value, "snapshot": next})),
+                Err(error) => {
+                    let Some(domain) = error.downcast_ref::<ScheduledPromptDomainError>() else {
+                        return Err(error);
+                    };
+                    steps.push(json!({"error": {
+                        "code": domain.code, "message": domain.message,
+                        "status": domain.status, "retryable": domain.retryable
+                    }, "snapshot": next}));
+                }
+            }
+        }
+    }
+    let mut entries = fs::read_dir(workspace.path()).await?;
+    let mut backups = Vec::new();
+    while let Some(entry) = entries.next_entry().await? {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("scheduled-prompts.json.v")
+        {
+            backups.push(fs::read_to_string(entry.path()).await?);
+        }
+    }
+    let disk = match fs::read_to_string(&store.file_path).await {
+        Ok(contents) => Some(contents),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    Ok(json!({"initial": initial, "steps": steps, "backups": backups, "disk": disk}))
+}
+
+#[test]
+fn matches_the_original_store_scripts() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/scheduled-prompt-store");
+    let stats = replay(directory, |function, args| {
+        if function != "runStoreScript" {
+            return Err(CaseError::unhandled(function));
+        }
+        let input = unknown(function, args.first())?;
+        runtime
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(10), run_store_script(&input))
+                    .await
+                    .unwrap()
+            })
+            .map_err(|error| {
+                let metadata = garcon_base::errors::error_metadata(error.as_ref());
+                CaseError::new(metadata.name, error.to_string())
+            })
+    });
+    assert_eq!(stats.passed, stats.total);
+}
+
+fn prompt(id: &str, run_at: &str) -> ScheduledPrompt {
+    normalize_scheduled_prompt(&json!({
+        "id": id,
+        "enabled": true,
+        "schedule": {"type": "once", "nextRunAt": run_at},
+        "target": {"type": "new-chat", "agentId": "codex", "projectPath": "/synthetic",
+            "model": "model", "apiProviderId": id, "modelEndpointId": null, "modelProtocol": null,
+            "permissionMode": "default", "thinkingMode": "none", "agentSettingsById": {},
+            "preambleChoice": {"mode": "defaults"}},
+        "prompt": "Synthetic prompt",
+        "createdAt": FIRST,
+        "updatedAt": FIRST
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn both_implementations_read_each_others_writes() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let workspace = tempfile::tempdir().unwrap();
+        let store = store(&workspace);
+        store.init().await.unwrap();
+        store.create(prompt("a", FIRST), 0).await.unwrap();
+        store.create(prompt("b", SECOND), 1).await.unwrap();
+        let run_bun = |action| {
+            let mut command = tokio::process::Command::new("bun");
+            command
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/oracles/scheduled-prompt-store.ts"
+                ))
+                .args([workspace_path(&workspace), action])
+                .env("GARCON_LOG_LEVEL", "silent")
+                .kill_on_drop(true);
+            async move {
+                let result = command.output().await.unwrap();
+                assert!(
+                    result.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                String::from_utf8(result.stdout)
+                    .unwrap()
+                    .trim_end()
+                    .to_owned()
+            }
+        };
+        assert_eq!(run_bun("read").await, snapshot(&store).to_string());
+        let written_by_bun = run_bun("reorder").await;
+        store.init().await.unwrap();
+        assert_eq!(written_by_bun, snapshot(&store).to_string());
+        assert_eq!(store.revision(), 3);
+        assert_eq!(
+            store
+                .list()
+                .iter()
+                .map(|prompt| prompt.id.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "a"]
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&store.file_path)
+                    .await
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn failed_migration_leaves_its_original_and_reuses_the_private_backup() {
+    let workspace = tempfile::tempdir().unwrap();
+    let mut store = store(&workspace);
+    let source = b"{ \"version\": 3, \"prompts\": [] }\n";
+    fs::write(&store.file_path, source).await.unwrap();
+    let fixed_uuid = Uuid::nil();
+    let temporary_path = workspace.path().join(format!(
+        ".scheduled-prompts.json.{}.{fixed_uuid}.tmp",
+        std::process::id()
+    ));
+    fs::create_dir(&temporary_path).await.unwrap();
+    store.writer = Rc::new(JsonFileStore::new(SystemClock, move || fixed_uuid));
+    assert!(
+        !store
+            .init()
+            .await
+            .unwrap_err()
+            .downcast_ref::<ScheduledPromptWriteError>()
+            .unwrap()
+            .renamed
+    );
+    assert_eq!(fs::read(&store.file_path).await.unwrap(), source);
+    let backup = find_existing_backup(&store.file_path, source, 3)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(&backup).await.unwrap(), source);
+    fs::remove_dir(temporary_path).await.unwrap();
+    store.init().await.unwrap();
+    assert_eq!(
+        find_existing_backup(&store.file_path, source, 3)
+            .await
+            .unwrap(),
+        Some(backup)
+    );
+    assert_eq!(std::fs::read_dir(workspace.path()).unwrap().count(), 2);
+}
+
+#[tokio::test]
+async fn exclusive_backup_collision_does_not_delete_an_existing_file() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = store(&workspace);
+    let backup = format!("{}.v1-backup-20300101T120000000Z-00000000", store.file_path);
+    fs::write(&backup, b"Existing backup").await.unwrap();
+    let error = backup_file(
+        &store.file_path,
+        b"Synthetic source",
+        1,
+        CLAIM_TIME,
+        Uuid::nil(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(&backup).await.unwrap(), b"Existing backup");
+}
+
+struct UnconfirmedWrite;
+
+#[async_trait::async_trait(?Send)]
+impl ScheduledPromptWriter for UnconfirmedWrite {
+    async fn write(
+        &self,
+        path: &str,
+        file: &ScheduledPromptsFile,
+    ) -> std::result::Result<(), ScheduledPromptWriteError> {
+        JsonFileStore::default().write(path, file).await?;
+        Err(ScheduledPromptWriteError {
+            renamed: true,
+            source: io::Error::other("Directory sync failed").into(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn uncertain_write_fences_all_mutations_and_retains_both_provider_references() {
+    for operation in ["create", "replace", "remove", "claim", "reorder"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let mut current = store(&workspace);
+        current.init().await.unwrap();
+        let first = prompt("a", FIRST);
+        let second = prompt("b", SECOND);
+        current.create(first.clone(), 0).await.unwrap();
+        current.create(second.clone(), 1).await.unwrap();
+        current.writer = Rc::new(UnconfirmedWrite);
+        let mut candidate = first.clone();
+        let outcome = match operation {
+            "create" => current.create(prompt("c", FIRST), 2).await,
+            "replace" => {
+                let ScheduledPromptTarget::NewChat(target) = &mut candidate.target else {
+                    unreachable!()
+                };
+                target.api_provider_id = Some("c".into());
+                current.replace(candidate, 2).await.map(|_| ())
+            }
+            "remove" => current.remove("a", 2).await.map(|_| ()),
+            "claim" => current.claim_occurrence("a", FIRST).await.map(|_| ()),
+            "reorder" => current.reorder(&["b".into(), "a".into()], 2).await,
+            _ => unreachable!(),
+        };
+        assert!(
+            outcome
+                .unwrap_err()
+                .downcast_ref::<ScheduledPromptWriteError>()
+                .unwrap()
+                .renamed
+        );
+        assert_eq!(current.revision(), 2);
+        assert_eq!(current.list(), [first.clone(), second.clone()]);
+        assert!(current.references_api_provider("a"));
+        assert!(current.references_api_provider("b"));
+        assert_eq!(
+            current.references_api_provider("c"),
+            matches!(operation, "create" | "replace")
+        );
+        let disk = fs::read(&current.file_path).await.unwrap();
+        let failures = [
+            current.create(prompt("d", FIRST), 2).await,
+            current.replace(first.clone(), 2).await.map(|_| ()),
+            current.remove("a", 2).await.map(|_| ()),
+            current.claim_occurrence("a", FIRST).await.map(|_| ()),
+            current.restore(first.clone()).await,
+            current.reorder(&["b".into(), "a".into()], 2).await,
+            current
+                .reconcile_missed(CLAIM_TIME, false)
+                .await
+                .map(|_| ()),
+        ];
+        for error in failures.into_iter().map(|result| result.unwrap_err()) {
+            let domain = error.downcast_ref::<ScheduledPromptDomainError>().unwrap();
+            assert_eq!(
+                (domain.code.as_str(), domain.status),
+                ("SCHEDULED_PROMPT_STORAGE_UNAVAILABLE", 503)
+            );
+        }
+        assert_eq!(fs::read(&current.file_path).await.unwrap(), disk);
+        let restarted = store(&workspace);
+        restarted.init().await.unwrap();
+        assert_eq!(restarted.revision(), 3);
+        restarted.create(prompt("d", FIRST), 3).await.unwrap();
+    }
+}

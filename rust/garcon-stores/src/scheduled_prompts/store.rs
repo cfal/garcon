@@ -1,0 +1,829 @@
+//! Ports `server/controller/scheduled-prompts/store.ts`.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    error::Error,
+    io,
+    rc::Rc,
+};
+
+use garcon_base::{
+    errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
+    json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError, sync_directory},
+    keyed_lock::KeyedLock,
+    log::{Logger, create_logger},
+    stored_json::parse_stored_json,
+};
+use garcon_contract::{
+    executors::effective_executor_id,
+    garcon_schedule::scheduled_prompt_label,
+    scheduled_prompts::{
+        SCHEDULED_PROMPT_MAX_COUNT, ScheduledPrompt, ScheduledPromptSchedule,
+        ScheduledPromptTarget, normalize_scheduled_prompt,
+    },
+};
+use garcon_js::{
+    clock::{Clock, InvalidTimeValue, SystemClock, to_iso_string},
+    date_parse::date_parse,
+    is_safe_integer,
+    json::as_number,
+    path::native,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::{fs, io::AsyncWriteExt};
+use uuid::Uuid;
+
+type BoxError = Box<dyn Error>;
+type Result<T> = std::result::Result<T, BoxError>;
+pub type RetainScheduledReferences = Rc<dyn Fn(&[String], &[String]) -> Result<Box<dyn FnOnce()>>>;
+
+const FILE_NAME: &str = "scheduled-prompts.json";
+const FILE_VERSION: u64 = 4;
+const WRITE_LOCK: &str = "scheduled-prompts";
+const MINUTE_MS: i64 = 60_000;
+
+#[derive(Clone, Serialize)]
+struct ScheduledPromptsFile {
+    version: u64,
+    revision: u64,
+    prompts: Vec<ScheduledPrompt>,
+}
+
+impl Default for ScheduledPromptsFile {
+    fn default() -> Self {
+        Self {
+            version: FILE_VERSION,
+            revision: 0,
+            prompts: Vec::new(),
+        }
+    }
+}
+
+struct NormalizedScheduledPromptsFile {
+    file: ScheduledPromptsFile,
+    source_version: u64,
+    ignored_prompt_count: usize,
+    invalid_container_shape: bool,
+}
+
+impl Default for NormalizedScheduledPromptsFile {
+    fn default() -> Self {
+        Self {
+            file: ScheduledPromptsFile::default(),
+            source_version: FILE_VERSION,
+            ignored_prompt_count: 0,
+            invalid_container_shape: false,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OccurrenceClaim {
+    pub scheduled_prompt: ScheduledPrompt,
+    pub next_scheduled_prompt: Option<ScheduledPrompt>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciliationEvent {
+    pub scheduled_prompt_id: String,
+    pub prompt_label: String,
+    pub message: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciliationResult {
+    pub changed: bool,
+    pub events: Vec<ReconciliationEvent>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct ScheduledPromptDomainError {
+    pub code: String,
+    pub message: String,
+    pub status: u16,
+    pub retryable: bool,
+}
+
+impl ScheduledPromptDomainError {
+    pub fn new(code: impl Into<String>, message: impl Into<String>, status: u16) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            status,
+            retryable: false,
+        }
+    }
+}
+
+impl DiagnosticError for ScheduledPromptDomainError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata {
+            name: "ScheduledPromptDomainError",
+            code: Some(&self.code),
+        }
+    }
+}
+
+fn normalize_revision(value: &Value) -> Option<u64> {
+    as_number(value)
+        .filter(|&value| value >= 0.0 && is_safe_integer(value))
+        .map(|value| value as u64)
+}
+
+fn with_legacy_preamble_choice(value: &Value) -> Value {
+    let mut value = value.clone();
+    if let Some(target) = value.get_mut("target").and_then(Value::as_object_mut)
+        && target.get("type").and_then(Value::as_str) == Some("new-chat")
+    {
+        target.insert("preambleChoice".into(), json!({"mode": "defaults"}));
+    }
+    value
+}
+
+fn normalize_legacy_scheduled_prompt(value: &Value, version: u64) -> Option<ScheduledPrompt> {
+    let value = with_legacy_preamble_choice(value);
+    let raw = value.as_object()?;
+    let schedule = raw.get("schedule")?.as_object()?;
+    if schedule.get("type").and_then(Value::as_str) != Some("recurring") {
+        return normalize_scheduled_prompt(&value);
+    }
+    let converted = |field, minutes_per_unit, maximum| {
+        let interval = normalize_revision(schedule.get(field)?)?;
+        if !(1..=maximum).contains(&interval) {
+            return None;
+        }
+        let mut converted = raw.clone();
+        converted.insert(
+            "schedule".into(),
+            json!({
+                "type": "recurring",
+                "nextRunAt": schedule.get("nextRunAt")?,
+                "intervalMinutes": interval * minutes_per_unit,
+                "endAt": schedule.get("endAt")?,
+            }),
+        );
+        normalize_scheduled_prompt(&Value::Object(converted))
+    };
+    converted("intervalHours", 60, 3650 * 24).or_else(|| {
+        if version == 1 {
+            converted("intervalDays", 1440, 3650)
+        } else {
+            None
+        }
+    })
+}
+
+fn normalize_file(value: &Value) -> Result<NormalizedScheduledPromptsFile> {
+    let Some(raw) = value.as_object() else {
+        return Ok(NormalizedScheduledPromptsFile {
+            invalid_container_shape: true,
+            ..Default::default()
+        });
+    };
+    let version = raw.get("version");
+    let Some(source_version @ 1..=FILE_VERSION) = version.and_then(normalize_revision) else {
+        let version = version.map_or(ErrorInput::Undefined, ErrorInput::Json);
+        return Err(format!(
+            "Unsupported scheduled-prompts.json version: {}",
+            js_string(version)
+        )
+        .into());
+    };
+    let revision = raw.get("revision").and_then(normalize_revision);
+    let entries = raw.get("prompts").and_then(Value::as_array);
+    let mut seen = HashSet::new();
+    let mut prompts = Vec::new();
+    let mut ignored_prompt_count = 0;
+    for value in entries.into_iter().flatten() {
+        let prompt = match source_version {
+            1 | 2 => normalize_legacy_scheduled_prompt(value, source_version),
+            3 => normalize_scheduled_prompt(&with_legacy_preamble_choice(value)),
+            _ => normalize_scheduled_prompt(value),
+        };
+        if let Some(prompt) = prompt
+            && seen.insert(prompt.id.clone())
+        {
+            prompts.push(prompt);
+        } else {
+            ignored_prompt_count += 1;
+        }
+    }
+    Ok(NormalizedScheduledPromptsFile {
+        file: ScheduledPromptsFile {
+            version: FILE_VERSION,
+            revision: revision.unwrap_or(0),
+            prompts,
+        },
+        source_version,
+        ignored_prompt_count,
+        invalid_container_shape: (raw.contains_key("revision") && revision.is_none())
+            || (raw.contains_key("prompts") && entries.is_none()),
+    })
+}
+
+async fn read_file(file_path: &str) -> Result<(NormalizedScheduledPromptsFile, Option<Vec<u8>>)> {
+    let source = match fs::read(file_path).await {
+        Ok(source) => source,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok((Default::default(), None));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let value = parse_stored_json(
+        &String::from_utf8_lossy(&source),
+        &native::basename(file_path),
+    )?;
+    Ok((normalize_file(&value)?, Some(source)))
+}
+
+async fn find_existing_backup(
+    file_path: &str,
+    source: &[u8],
+    version: u64,
+) -> io::Result<Option<String>> {
+    let directory = native::dirname(file_path);
+    let prefix = format!("{}.v{version}-backup-", native::basename(file_path));
+    let mut entries = fs::read_dir(&directory).await?;
+    let mut names = Vec::new();
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(&prefix) {
+            names.push(name);
+        }
+    }
+    names.sort_by(|left, right| right.encode_utf16().cmp(left.encode_utf16()));
+    for name in names {
+        let path = native::join(&[&directory, &name]);
+        if let Ok(metadata) = fs::symlink_metadata(&path).await
+            && metadata.is_file()
+            && metadata.len() == source.len() as u64
+            && private_backup(&metadata)
+            && fs::read(&path).await.is_ok_and(|bytes| bytes == source)
+        {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
+fn private_backup(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o077 == 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        true
+    }
+}
+
+async fn backup_file(
+    file_path: &str,
+    source: &[u8],
+    version: u64,
+    now_ms: i64,
+    uuid: Uuid,
+) -> Result<String> {
+    if let Some(path) = find_existing_backup(file_path, source, version).await? {
+        return Ok(path);
+    }
+    let timestamp = to_iso_string(now_ms)?.replace(['-', ':', '.'], "");
+    let path = format!(
+        "{file_path}.v{version}-backup-{timestamp}-{}",
+        &uuid.simple().to_string()[..8]
+    );
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut candidate = options.open(&path).await?;
+    let written = async {
+        candidate.write_all(source).await?;
+        candidate.sync_all().await?;
+        drop(candidate);
+        sync_directory(native::dirname(file_path)).await
+    }
+    .await;
+    if let Err(error) = written {
+        let _ = fs::remove_file(&path).await;
+        return Err(error.into());
+    }
+    Ok(path)
+}
+
+fn not_found() -> ScheduledPromptDomainError {
+    ScheduledPromptDomainError::new(
+        "SCHEDULED_PROMPT_NOT_FOUND",
+        "Scheduled prompt not found",
+        404,
+    )
+}
+
+fn plural_suffix(count: i64) -> &'static str {
+    if count == 1 { "" } else { "s" }
+}
+
+pub fn next_run_at(schedule: &ScheduledPromptSchedule) -> &str {
+    match schedule {
+        ScheduledPromptSchedule::Once(schedule) => &schedule.next_run_at,
+        ScheduledPromptSchedule::Recurring(schedule) => &schedule.next_run_at,
+    }
+}
+
+#[derive(Default)]
+pub struct ScheduledPromptStoreOptions {
+    pub retain_executor_references: Option<RetainScheduledReferences>,
+    pub retain_provider_references: Option<RetainScheduledReferences>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{source}")]
+pub struct ScheduledPromptWriteError {
+    pub renamed: bool,
+    #[source]
+    source: BoxError,
+}
+
+#[async_trait::async_trait(?Send)]
+trait ScheduledPromptWriter {
+    async fn write(
+        &self,
+        path: &str,
+        file: &ScheduledPromptsFile,
+    ) -> std::result::Result<(), ScheduledPromptWriteError>;
+}
+
+#[async_trait::async_trait(?Send)]
+impl<C: Clock, G: Fn() -> Uuid> ScheduledPromptWriter for JsonFileStore<C, G> {
+    async fn write(
+        &self,
+        path: &str,
+        file: &ScheduledPromptsFile,
+    ) -> std::result::Result<(), ScheduledPromptWriteError> {
+        self.write_json_file_atomic(
+            path,
+            file,
+            JsonWriteOptions {
+                mode: Some(0o600),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|error| ScheduledPromptWriteError {
+            renamed: matches!(&error, WriteFileError::Atomic(error) if error.renamed),
+            source: error.into(),
+        })
+    }
+}
+
+#[must_use]
+pub struct ScheduledReferenceGuard(Option<Box<dyn FnOnce()>>);
+
+impl Drop for ScheduledReferenceGuard {
+    fn drop(&mut self) {
+        if let Some(release) = self.0.take() {
+            release();
+        }
+    }
+}
+
+pub struct ScheduledPromptStore {
+    file_path: String,
+    lock: KeyedLock,
+    file: RefCell<ScheduledPromptsFile>,
+    durability_unknown: Cell<bool>,
+    confirmed_providers: RefCell<Vec<String>>,
+    uncertain_providers: RefCell<HashSet<String>>,
+    options: ScheduledPromptStoreOptions,
+    writer: Rc<dyn ScheduledPromptWriter>,
+    clock: Rc<dyn Clock>,
+}
+
+impl ScheduledPromptStore {
+    pub fn new(
+        workspace: &str,
+        options: ScheduledPromptStoreOptions,
+        clock: Rc<dyn Clock>,
+    ) -> Self {
+        Self {
+            file_path: native::join(&[workspace, FILE_NAME]),
+            lock: KeyedLock::new(),
+            file: RefCell::default(),
+            durability_unknown: Cell::new(false),
+            confirmed_providers: RefCell::default(),
+            uncertain_providers: RefCell::default(),
+            options,
+            writer: Rc::new(JsonFileStore::default()),
+            clock,
+        }
+    }
+
+    pub async fn init(&self) -> Result<()> {
+        let (loaded, source) = read_file(&self.file_path).await?;
+        self.initialize_providers(&loaded.file);
+        let migrated = loaded.source_version != FILE_VERSION;
+        let backup =
+            if migrated || loaded.ignored_prompt_count != 0 || loaded.invalid_container_shape {
+                let bytes = source
+                    .as_deref()
+                    .ok_or("scheduled-prompts.json source is unavailable for backup")?;
+                let path = backup_file(
+                    &self.file_path,
+                    bytes,
+                    loaded.source_version,
+                    SystemClock.now_ms(),
+                    Uuid::new_v4(),
+                )
+                .await?;
+                format!(" Original file backed up to {path}.")
+            } else {
+                String::new()
+            };
+        let logger = create_logger("scheduled-prompts");
+        if loaded.invalid_container_shape {
+            logger.warn(&format!(
+                "Found invalid scheduled-prompts.json container data while loading.{backup}"
+            ));
+        }
+        if loaded.ignored_prompt_count != 0 {
+            let count = loaded.ignored_prompt_count;
+            let plural = plural_suffix(count as i64);
+            logger.warn(&format!("Ignored {count} invalid or duplicate scheduled prompt record{plural} while loading scheduled-prompts.json.{backup}"));
+        }
+        if migrated {
+            self.write(&loaded.file).await?;
+            logger.info(&format!("Migrated scheduled-prompts.json from version {} to version {FILE_VERSION}.{backup}", loaded.source_version));
+        }
+        self.file.replace(loaded.file);
+        self.durability_unknown.set(false);
+        Ok(())
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.file.borrow().revision
+    }
+
+    pub fn list(&self) -> Vec<ScheduledPrompt> {
+        self.file.borrow().prompts.clone()
+    }
+
+    pub fn references_api_provider(&self, id: &str) -> bool {
+        self.confirmed_providers
+            .borrow()
+            .iter()
+            .any(|candidate| candidate == id)
+            || self.uncertain_providers.borrow().contains(id)
+    }
+
+    pub fn get(&self, id: &str) -> Option<ScheduledPrompt> {
+        self.file
+            .borrow()
+            .prompts
+            .iter()
+            .find(|prompt| prompt.id == id)
+            .cloned()
+    }
+
+    pub async fn create(&self, prompt: ScheduledPrompt, expected_revision: u64) -> Result<()> {
+        self.mutate(Some(expected_revision), &[], &[], |draft| {
+            if draft.prompts.len() >= SCHEDULED_PROMPT_MAX_COUNT {
+                return Err(ScheduledPromptDomainError::new(
+                    "SCHEDULED_PROMPT_LIMIT_REACHED",
+                    format!(
+                        "A maximum of {SCHEDULED_PROMPT_MAX_COUNT} scheduled prompts is allowed"
+                    ),
+                    409,
+                )
+                .into());
+            }
+            if draft.prompts.iter().any(|entry| entry.id == prompt.id) {
+                return Err(ScheduledPromptDomainError::new(
+                    "SCHEDULED_PROMPT_ALREADY_EXISTS",
+                    "Scheduled prompt already exists",
+                    409,
+                )
+                .into());
+            }
+            draft.prompts.push(prompt);
+            Ok((true, ()))
+        })
+        .await
+    }
+
+    pub async fn replace(
+        &self,
+        mut prompt: ScheduledPrompt,
+        expected_revision: u64,
+    ) -> Result<ScheduledPrompt> {
+        self.mutate(Some(expected_revision), &[], &[], |draft| {
+            let previous = draft
+                .prompts
+                .iter_mut()
+                .find(|entry| entry.id == prompt.id)
+                .ok_or_else(not_found)?;
+            prompt.created_at.clone_from(&previous.created_at);
+            *previous = prompt.clone();
+            Ok((true, prompt))
+        })
+        .await
+    }
+
+    pub async fn remove(&self, id: &str, expected_revision: u64) -> Result<ScheduledPrompt> {
+        self.mutate(Some(expected_revision), &[], &[], |draft| {
+            let index = draft
+                .prompts
+                .iter()
+                .position(|entry| entry.id == id)
+                .ok_or_else(not_found)?;
+            Ok((true, draft.prompts.remove(index)))
+        })
+        .await
+    }
+
+    pub async fn restore(&self, prompt: ScheduledPrompt) -> Result<()> {
+        let (executors, providers) = match &prompt.target {
+            ScheduledPromptTarget::ExistingChat(_) => (vec![], vec![]),
+            ScheduledPromptTarget::NewChat(target) => (
+                vec![effective_executor_id(target.executor_id.as_deref())],
+                target.api_provider_id.iter().cloned().collect(),
+            ),
+        };
+        self.mutate(None, &executors, &providers, |draft| {
+            if let Some(previous) = draft.prompts.iter_mut().find(|entry| entry.id == prompt.id) {
+                *previous = prompt;
+            } else {
+                draft.prompts.push(prompt);
+            }
+            Ok((true, ()))
+        })
+        .await
+    }
+
+    pub async fn reorder(&self, ordered_ids: &[String], expected_revision: u64) -> Result<()> {
+        self.mutate(Some(expected_revision), &[], &[], |draft| {
+            let supplied: HashSet<_> = ordered_ids.iter().collect();
+            if ordered_ids.len() != draft.prompts.len()
+                || supplied.len() != ordered_ids.len()
+                || draft
+                    .prompts
+                    .iter()
+                    .any(|prompt| !supplied.contains(&prompt.id))
+            {
+                return Err(ScheduledPromptDomainError::new(
+                    "SCHEDULED_PROMPT_VALIDATION_FAILED",
+                    "orderedPromptIds must contain every current prompt exactly once",
+                    400,
+                )
+                .into());
+            }
+            let mut by_id: std::collections::HashMap<_, _> = draft
+                .prompts
+                .drain(..)
+                .map(|prompt| (prompt.id.clone(), prompt))
+                .collect();
+            draft.prompts = ordered_ids
+                .iter()
+                .filter_map(|id| by_id.remove(id))
+                .collect();
+            Ok((true, ()))
+        })
+        .await
+    }
+
+    pub async fn claim_occurrence(
+        &self,
+        id: &str,
+        expected_run_at: &str,
+    ) -> Result<Option<OccurrenceClaim>> {
+        self.mutate(None, &[], &[], |draft| {
+            let Some(index) = draft.prompts.iter().position(|prompt| {
+                prompt.id == id
+                    && prompt.enabled
+                    && next_run_at(&prompt.schedule) == expected_run_at
+            }) else {
+                return Ok((false, None));
+            };
+            let prompt = &mut draft.prompts[index];
+            let scheduled_prompt = prompt.clone();
+            let mut next_scheduled_prompt = None;
+            if let ScheduledPromptSchedule::Recurring(schedule) = &mut prompt.schedule {
+                let run_ms = date_parse(&schedule.next_run_at).ok_or(InvalidTimeValue)?;
+                let next = to_iso_string(run_ms + schedule.interval_minutes as i64 * MINUTE_MS)?;
+                if schedule.end_at.as_ref().is_none_or(|end| &next <= end) {
+                    schedule.next_run_at = next;
+                    prompt.updated_at = to_iso_string(self.clock.now_ms())?;
+                    next_scheduled_prompt = Some(prompt.clone());
+                }
+            }
+            if next_scheduled_prompt.is_none() {
+                draft.prompts.remove(index);
+            }
+            Ok((
+                true,
+                Some(OccurrenceClaim {
+                    scheduled_prompt,
+                    next_scheduled_prompt,
+                }),
+            ))
+        })
+        .await
+    }
+
+    pub async fn reconcile_missed(
+        &self,
+        now_ms: i64,
+        include_current_minute: bool,
+    ) -> Result<ReconciliationResult> {
+        let minute = now_ms.div_euclid(MINUTE_MS) * MINUTE_MS;
+        self.mutate(None, &[], &[], |draft| {
+            let mut events = Vec::new();
+            let mut next_prompts = Vec::with_capacity(draft.prompts.len());
+            for mut prompt in std::mem::take(&mut draft.prompts) {
+                let run_at = next_run_at(&prompt.schedule);
+                let missed = date_parse(run_at).is_some_and(|run_ms| {
+                    run_ms < minute || (include_current_minute && run_ms == minute)
+                });
+                if !prompt.enabled || !missed {
+                    next_prompts.push(prompt);
+                    continue;
+                }
+                let (keep, message) = match &mut prompt.schedule {
+                    ScheduledPromptSchedule::Once(schedule) => (false, format!(
+                        "Removed missed one-off prompt scheduled for {}.", schedule.next_run_at
+                    )),
+                    ScheduledPromptSchedule::Recurring(schedule) => {
+                        let run_ms = date_parse(&schedule.next_run_at).ok_or(InvalidTimeValue)?;
+                        let interval_ms = schedule.interval_minutes as i64 * MINUTE_MS;
+                        let elapsed_ms = minute - run_ms;
+                        let count = if include_current_minute {
+                            elapsed_ms / interval_ms + 1
+                        } else {
+                            (elapsed_ms + interval_ms - 1) / interval_ms
+                        };
+                        let next = to_iso_string(run_ms + count * interval_ms)?;
+                        let plural = plural_suffix(count);
+                        if schedule.end_at.as_ref().is_some_and(|end| &next > end) {
+                            (false, format!("Removed recurring prompt after skipping {count} missed occurrence{plural}."))
+                        } else {
+                            let message = format!("Skipped {count} missed occurrence{plural}; next run is {next}.");
+                            schedule.next_run_at = next;
+                            prompt.updated_at = to_iso_string(now_ms)?;
+                            (true, message)
+                        }
+                    }
+                };
+                events.push(ReconciliationEvent {
+                    scheduled_prompt_id: prompt.id.clone(),
+                    prompt_label: scheduled_prompt_label(&prompt.prompt),
+                    message,
+                });
+                if keep {
+                    next_prompts.push(prompt);
+                }
+            }
+            let changed = !events.is_empty();
+            draft.prompts = next_prompts;
+            Ok((changed, ReconciliationResult { changed, events }))
+        }).await
+    }
+
+    async fn mutate<T>(
+        &self,
+        expected_revision: Option<u64>,
+        inherited_executors: &[String],
+        inherited_providers: &[String],
+        change: impl FnOnce(&mut ScheduledPromptsFile) -> Result<(bool, T)>,
+    ) -> Result<T> {
+        self.lock.run_exclusive(WRITE_LOCK, || async {
+            if self.durability_unknown.get() {
+                return Err(ScheduledPromptDomainError::new(
+                    "SCHEDULED_PROMPT_STORAGE_UNAVAILABLE",
+                    "Scheduled prompt durability is unknown. Restart the controller before changing or dispatching schedules.",
+                    503,
+                ).into());
+            }
+            let mut draft = self.file.borrow().clone();
+            if expected_revision.is_some_and(|expected| expected != draft.revision) {
+                let mut error = ScheduledPromptDomainError::new(
+                    "SCHEDULED_PROMPT_REVISION_CONFLICT", "Scheduled prompts changed; refresh and try again", 409,
+                );
+                error.retryable = true;
+                return Err(error.into());
+            }
+            let (changed, result) = change(&mut draft)?;
+            if changed {
+                draft.revision = (draft.revision as f64 + 1.0) as u64;
+                self.publish(draft, inherited_executors, inherited_providers).await?;
+            }
+            Ok(result)
+        }, None).await?
+    }
+
+    pub fn retain_executors(
+        &self,
+        next: &[String],
+        previous: &[String],
+    ) -> Result<ScheduledReferenceGuard> {
+        Ok(ScheduledReferenceGuard(
+            self.options
+                .retain_executor_references
+                .as_ref()
+                .map(|retain| retain(next, previous))
+                .transpose()?,
+        ))
+    }
+
+    pub fn retain_providers(
+        &self,
+        next: &[String],
+        previous: &[String],
+    ) -> Result<ScheduledReferenceGuard> {
+        Ok(ScheduledReferenceGuard(
+            self.options
+                .retain_provider_references
+                .as_ref()
+                .map(|retain| retain(next, previous))
+                .transpose()?,
+        ))
+    }
+
+    async fn publish(
+        &self,
+        draft: ScheduledPromptsFile,
+        inherited_executors: &[String],
+        inherited_providers: &[String],
+    ) -> Result<()> {
+        let mut previous_executors = schedule_executors(&self.file.borrow());
+        previous_executors.extend_from_slice(inherited_executors);
+        let _executors = self.retain_executors(&schedule_executors(&draft), &previous_executors)?;
+        let providers = schedule_providers(&draft);
+        let mut previous_providers = self.confirmed_providers.borrow().clone();
+        previous_providers.extend(self.uncertain_providers.borrow().iter().cloned());
+        previous_providers.extend_from_slice(inherited_providers);
+        let _providers = self.retain_providers(&providers, &previous_providers)?;
+        if let Err(error) = self.write(&draft).await {
+            if error.renamed {
+                self.uncertain_providers.borrow_mut().extend(providers);
+            }
+            return Err(error.into());
+        }
+        self.initialize_providers(&draft);
+        self.file.replace(draft);
+        Ok(())
+    }
+
+    fn initialize_providers(&self, file: &ScheduledPromptsFile) {
+        self.confirmed_providers.replace(schedule_providers(file));
+        self.uncertain_providers.borrow_mut().clear();
+    }
+
+    async fn write(
+        &self,
+        file: &ScheduledPromptsFile,
+    ) -> std::result::Result<(), ScheduledPromptWriteError> {
+        self.writer
+            .write(&self.file_path, file)
+            .await
+            .inspect_err(|error| {
+                if error.renamed {
+                    self.durability_unknown.set(true);
+                }
+            })
+    }
+}
+
+fn new_chat_targets(
+    file: &ScheduledPromptsFile,
+) -> impl Iterator<Item = &garcon_contract::scheduled_prompts::NewChatScheduledPromptTarget> {
+    file.prompts
+        .iter()
+        .filter_map(|prompt| match &prompt.target {
+            ScheduledPromptTarget::NewChat(target) => Some(target.as_ref()),
+            ScheduledPromptTarget::ExistingChat(_) => None,
+        })
+}
+
+fn schedule_executors(file: &ScheduledPromptsFile) -> Vec<String> {
+    new_chat_targets(file)
+        .map(|target| effective_executor_id(target.executor_id.as_deref()))
+        .collect()
+}
+
+fn schedule_providers(file: &ScheduledPromptsFile) -> Vec<String> {
+    new_chat_targets(file)
+        .filter_map(|target| target.api_provider_id.as_ref())
+        .filter(|id| !id.is_empty())
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

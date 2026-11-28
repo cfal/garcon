@@ -33,7 +33,7 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
                 Rc::new(move || {
                     let mut options = fixture.options(mode);
                     options.env.insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), child_path.clone());
-                    CodexAppServerClient::new(options)
+                    Ok(CodexAppServerClient::new(options))
                 })
             };
             let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(

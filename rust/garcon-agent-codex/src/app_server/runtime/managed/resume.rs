@@ -271,7 +271,7 @@ impl CodexAppServerRuntime {
                     request.execution.assert_open()?;
                 }
                 if source.settings.has_pending_configuration() {
-                    source.settings.with_delivery(async {}).await;
+                    source.settings.wait_for_configuration().await;
                     request.execution.assert_open()?;
                     if !self.is_retained(source) {
                         return Err(busy("Codex session changed while updating settings").into());

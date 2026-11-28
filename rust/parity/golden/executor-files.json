@@ -1,0 +1,1025 @@
+{
+  "scenario": "executor-files",
+  "cases": [
+    {
+      "name": "tree",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "directory": {
+              "breadcrumbs": [
+                {
+                  "name": "project",
+                  "path": "{{projectDir}}"
+                }
+              ],
+              "parentPath": null,
+              "path": "{{projectDir}}",
+              "relativePath": ""
+            },
+            "entries": [
+              {
+                "modified": "{{timestamp}}",
+                "name": "nested",
+                "path": "{{projectDir}}/nested",
+                "permissionsRwx": "rwxrwxr-x",
+                "relativePath": "nested",
+                "size": 4096,
+                "type": "directory"
+              },
+              {
+                "modified": "{{timestamp}}",
+                "name": "README.txt",
+                "path": "{{projectDir}}/README.txt",
+                "permissionsRwx": "rw-rw-r--",
+                "relativePath": "README.txt",
+                "size": 23,
+                "type": "file"
+              }
+            ],
+            "fileRootPath": "{{projectDir}}",
+            "homeDirectory": null
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/tree"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "tree-path-is-absolute",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "directory": {
+              "breadcrumbs": [
+                {
+                  "name": "project",
+                  "path": "{{projectDir}}"
+                },
+                {
+                  "name": "nested",
+                  "path": "{{projectDir}}/nested"
+                }
+              ],
+              "parentPath": "{{projectDir}}",
+              "path": "{{projectDir}}/nested",
+              "relativePath": "nested"
+            },
+            "entries": [
+              {
+                "modified": "{{timestamp}}",
+                "name": ".json",
+                "path": "{{projectDir}}/nested/.json",
+                "permissionsRwx": "rw-rw-r--",
+                "relativePath": "nested/.json",
+                "size": 3,
+                "type": "file"
+              },
+              {
+                "modified": "{{timestamp}}",
+                "name": "sample.JS",
+                "path": "{{projectDir}}/nested/sample.JS",
+                "permissionsRwx": "rw-rw-r--",
+                "relativePath": "nested/sample.JS",
+                "size": 25,
+                "type": "file"
+              },
+              {
+                "modified": "{{timestamp}}",
+                "name": "untyped.fixture-unknown",
+                "path": "{{projectDir}}/nested/untyped.fixture-unknown",
+                "permissionsRwx": "rw-rw-r--",
+                "relativePath": "nested/untyped.fixture-unknown",
+                "size": 6,
+                "type": "file"
+              }
+            ],
+            "fileRootPath": "{{projectDir}}",
+            "homeDirectory": null
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/tree?executorId=local&path={{projectDir}}/nested"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "tree-not-found",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "File or directory not found",
+            "errorCode": "FILE_TREE_DIRECTORY_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/tree?path={{projectDir}}/missing"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "tree-not-a-directory",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "File tree path must identify a directory",
+            "errorCode": "FILE_TREE_DIRECTORY_REQUIRED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/tree?path={{projectDir}}/README.txt"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "tree-outside-base",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Path must be under project root",
+            "errorCode": "outside_project_base",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/tree?path={{workspaceDir}}"
+        },
+        "status": 403
+      },
+      "noise": []
+    },
+    {
+      "name": "browse-outside-base",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Path must be under project root",
+            "errorCode": "FILE_OUTSIDE_ROOT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/browse?path={{workspaceDir}}"
+        },
+        "status": 403
+      },
+      "noise": []
+    },
+    {
+      "name": "browse-nested",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": []
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/browse?path={{projectDir}}/nested"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "browse-remote-unavailable",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Executor is unavailable",
+            "errorCode": "EXECUTOR_UNAVAILABLE",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/browse?executorId={{uuid}}"
+        },
+        "status": 503
+      },
+      "noise": []
+    },
+    {
+      "name": "duplicate-executor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid executor ID",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/browse?executorId=local&executorId=local"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-executor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid executor ID",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/browse?executorId=remote"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "list-files",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": [
+            {
+              "name": ".json",
+              "path": "{{projectDir}}/nested/.json",
+              "relativePath": "nested/.json",
+              "type": "file"
+            },
+            {
+              "name": "sample.JS",
+              "path": "{{projectDir}}/nested/sample.JS",
+              "relativePath": "nested/sample.JS",
+              "type": "file"
+            },
+            {
+              "name": "untyped.fixture-unknown",
+              "path": "{{projectDir}}/nested/untyped.fixture-unknown",
+              "relativePath": "nested/untyped.fixture-unknown",
+              "type": "file"
+            },
+            {
+              "name": "README.txt",
+              "path": "{{projectDir}}/README.txt",
+              "relativePath": "README.txt",
+              "type": "file"
+            }
+          ]
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/list?projectPath={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "list-not-a-project",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Project path is not a directory: README.txt",
+            "errorCode": "PROJECT_PATH_NOT_DIRECTORY",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/list?projectPath=README.txt"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "list-missing-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/list?chatId=1999999999999999"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "list-target-required",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId or projectPath is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/list"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "identity",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "identity": {
+              "canonicalFileRootPath": "{{projectDir}}",
+              "executorId": "local",
+              "normalizedRelativePath": "README.txt"
+            },
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/identity?projectPath=.&path=./README.txt"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "identity-on-chat-project",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "identity": {
+              "canonicalFileRootPath": "{{projectDir}}/nested",
+              "executorId": "local",
+              "normalizedRelativePath": "sample.JS"
+            },
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/identity?chatId=1000000000000001&projectPath=missing&path=sample.JS"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "chat-executor-changed",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "The chat executor changed",
+            "errorCode": "STALE_CHAT_OWNERSHIP",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/identity?chatId=1000000000000002&executorId=local&path=sample.JS"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "chat-remote-not-local",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Executor is unavailable",
+            "errorCode": "EXECUTOR_UNAVAILABLE",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/identity?chatId=1000000000000002&path=sample.JS"
+        },
+        "status": 503
+      },
+      "noise": []
+    },
+    {
+      "name": "identity-empty-file-path",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid file path",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/identity?projectPath=.&path="
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "identity-null-in-path",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid file path",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/identity?projectPath=.&path=README%00.txt"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-revision",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "status": "missing"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/revision?projectPath=.&path=missing.txt"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "text",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "content": "first line\nsecond line\n",
+            "path": "{{projectDir}}/README.txt",
+            "revision": "v1:[..base64url:43]"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/text?projectPath=.&path=README.txt"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.body.value.revision"
+      ]
+    },
+    {
+      "name": "revision",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "revision": "v1:[..base64url:43]",
+            "status": "ready"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/revision?projectPath=.&path=README.txt"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.body.value.revision"
+      ]
+    },
+    {
+      "name": "content-untyped",
+      "expected": {
+        "body": {
+          "kind": "bytes",
+          "length": 6,
+          "sha256": "032cf110eabd21af12698acce2bb87019709c53c86d26df7e8318824494d6dfc"
+        },
+        "headers": {
+          "content-length": "6",
+          "content-type": "application/octet-stream",
+          "x-garcon-file-revision": "v1:[..base64url:43]"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/content?projectPath=.&path=nested/untyped.fixture-unknown"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.headers[\"x-garcon-file-revision\"]"
+      ]
+    },
+    {
+      "name": "content-js",
+      "expected": {
+        "body": {
+          "kind": "text",
+          "value": "export const sample = 1;\n"
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "text/javascript",
+          "vary": "Accept-Encoding",
+          "x-garcon-file-revision": "v1:[..base64url:43]"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/content?projectPath=.&path=nested/sample.JS"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.headers[\"x-garcon-file-revision\"]"
+      ]
+    },
+    {
+      "name": "content-dotfile",
+      "expected": {
+        "body": {
+          "kind": "bytes",
+          "length": 3,
+          "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+        },
+        "headers": {
+          "content-length": "3",
+          "content-type": "application/octet-stream",
+          "x-garcon-file-revision": "v1:[..base64url:43]"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/content?projectPath=.&path=nested/.json"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.headers[\"x-garcon-file-revision\"]"
+      ]
+    },
+    {
+      "name": "content-path-outside-root",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Path must be under project root",
+            "errorCode": "FILE_OUTSIDE_ROOT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/content?projectPath=nested&path=../README.txt"
+        },
+        "status": 403
+      },
+      "noise": []
+    },
+    {
+      "name": "read-without-authority",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/files/text?projectPath=.&path=README.txt"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-body-target",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "File targets must be supplied in the URL, not the request body",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/files/text?projectPath=.&path=README.txt"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-stale-save",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "File changed on disk",
+            "errorCode": "FILE_REVISION_CONFLICT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/files/text?projectPath=.&path=README.txt"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "save",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "message": "File saved successfully",
+            "path": "{{projectDir}}/README.txt",
+            "revision": "v1:[..base64url:43]",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/files/text?projectPath=.&path=README.txt"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.body.value.revision"
+      ]
+    },
+    {
+      "name": "text-after-save",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "content": "updated 雪\n",
+            "path": "{{projectDir}}/README.txt",
+            "revision": "v1:[..base64url:43]"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/files/text?projectPath=.&path=README.txt"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.body.value.revision"
+      ]
+    },
+    {
+      "name": "reject-body-parent",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Directory targets must be supplied in the URL, not the request body",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/files/directories?path={{projectDir}}"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-reserved-name",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Directory name is reserved",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/files/directories?path={{projectDir}}"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "create-directory",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "created",
+            "path": "{{projectDir}}/created",
+            "type": "directory"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/files/directories?path={{projectDir}}"
+        },
+        "status": 201
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-duplicate-directory",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "A file or directory with that name already exists",
+            "errorCode": "FILE_ALREADY_EXISTS",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/files/directories?path={{projectDir}}"
+        },
+        "status": 409
+      },
+      "noise": []
+    }
+  ]
+}

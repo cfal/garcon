@@ -515,6 +515,30 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         .args(routes.iter().flat_map(|(path, methods)| {
             methods.keys().map(move |method| format!("{method} {path}"))
         }))
+        // The controller mounts these with live execution state and chat stores.
+        .args([
+            "GET /api/v1/chats",
+            "GET /api/v1/chats/details",
+            "GET /api/v1/chats/messages",
+            "GET /api/v1/chats/rows",
+            "GET /api/v1/chats/snapshot",
+            "GET /api/v1/files/browse",
+            "GET /api/v1/files/content",
+            "GET /api/v1/files/identity",
+            "GET /api/v1/files/list",
+            "GET /api/v1/files/revision",
+            "GET /api/v1/files/text",
+            "GET /api/v1/files/tree",
+            "GET /api/v1/gh/pull-request",
+            "GET /api/v1/gh/pull-requests",
+            "GET /api/v1/gh/status",
+            "GET /api/v1/projects/resolve",
+            "POST /api/v1/chats/combined-messages",
+            "POST /api/v1/chats/rows",
+            "POST /api/v1/files/directories",
+            "PUT /api/v1/chats/last-selected",
+            "PUT /api/v1/files/text",
+        ])
         .current_dir(root)
         .output()
         .unwrap();

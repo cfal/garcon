@@ -11,46 +11,41 @@ use garcon_chats::agent_ownership_journal::{
     OwnershipLedger,
 };
 use garcon_chats::{
-    registry_contracts::CarryOverSegmentRef,
+    carryover::{
+        context::CreateCarriedContextInput,
+        outcome::{CarryOverNotice, CarryOverOutcome},
+    },
+    registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
     store::{ChatRegistry, ChatRegistryOptions},
 };
-use garcon_contract::{
-    agents::{AgentExecutionPolicy, AgentModelOption},
-    chat_types::{ChatMessage, UserMessage},
-};
+use garcon_contract::{chat_types::ChatMessage, preambles::Preamble};
 use garcon_controller::execution::{
-    ExecutionAdoption, ExecutionCommandBindings, ExecutionFoundation, ExecutionReadBindings,
-    ExecutionRuntimeBindings, ExecutionStartup, start_execution, start_execution_reads,
+    ExecutionAdoption, ExecutionFoundation, ExecutionReadBindings, ExecutionRuntimeBindings,
+    ExecutionStartup, start_execution, start_execution_reads,
 };
 use garcon_execution::{
-    accepted_input_transcript::{
-        AcceptedInputTranscriptPort, AcceptedInputTranscriptResult, IdentifiedUserInput,
-    },
     agent_registry::AdoptionChatRegistry,
-    catalog_service::{AgentCatalogService, CatalogEndpointResolver, ModelImageSupport},
-    control_state::StoredControlInputEntry,
-    queued_steer_delivery::QueuedSteerContent,
-    session_types::{AgentSteerOptions, RunAgentTurnOptions},
-    turn_terminal_settlement::{
-        TurnEventMetadata, WorkingDirectorySettlement, WorkingDirectorySettlementPort,
-    },
-    types::{
-        AgentTurnRunnerPort, ChatExecutionCommands, ExecutionOperationResult, PrepareSteerDelivery,
-        UserInputAdmissionOptions,
-    },
+    registered_input::InputPreambleSelection,
+    runtime_router::LaunchContext,
+    transcript_notice_writer::{AppendTranscriptNotice, TranscriptNoticeInput},
+    types::{ChatExecutionCommands, ExecutionOperationResult},
 };
 use garcon_executor::{Executor, ExecutorOptions};
-use garcon_interface::{
-    execution_runtime::{ExecutionRuntimeApi, ExecutorAvailability},
-    services::{AgentSteerResult, AgentSteerTarget},
-};
+use garcon_interface::execution_runtime::{ExecutionRuntimeApi, ExecutorAvailability};
 use garcon_ledger::{
     adoption::{CarryoverQuarantine, TranscriptAdoptionOptions, TranscriptFrozenHistory},
+    contracts::TranscriptViewId,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
     store::TranscriptLedgerStore,
 };
-use garcon_stores::executors::config_store::ExecutorConfigStore;
+use garcon_stores::{
+    api_providers::{
+        access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
+        endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
+    },
+    executors::config_store::ExecutorConfigStore,
+};
 use serde_json::json;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
@@ -99,115 +94,43 @@ impl OwnershipLedger for Idle {
     }
 }
 
+impl InputPreambleSelection for Idle {
+    fn resolve(&self, _: &ChatRegistryEntry) -> Vec<Preamble> {
+        panic!("unexpected preamble resolution")
+    }
+
+    fn assert_composition(&self, _: &str, _: &[Preamble]) -> ExecutionOperationResult<()> {
+        unexpected()
+    }
+}
+
 #[async_trait(?Send)]
-impl AgentTurnRunnerPort for Idle {
-    async fn run_agent_turn(
+impl LaunchContext for Idle {
+    async fn create_carried_context(
+        &self,
+        _: CreateCarriedContextInput<'_>,
+        _: &[u64],
+    ) -> ExecutionOperationResult<CarryOverOutcome> {
+        unexpected()
+    }
+
+    fn append_carryover_notice(
         &self,
         _: &str,
-        _: &str,
-        _: RunAgentTurnOptions,
+        _: &TranscriptViewId,
+        _: CarryOverNotice,
     ) -> ExecutionOperationResult<()> {
         unexpected()
     }
-    async fn capture_steer_target(
-        &self,
-        _: &str,
-        _: Option<f64>,
-    ) -> ExecutionOperationResult<Option<AgentSteerTarget>> {
-        unexpected()
-    }
-    async fn steer_input(
-        &self,
-        _: &str,
-        _: &str,
-        _: &AgentSteerOptions,
-        _: Option<&AgentSteerTarget>,
-        _: PrepareSteerDelivery<'_>,
-        _: Option<f64>,
-    ) -> ExecutionOperationResult<AgentSteerResult> {
-        unexpected()
-    }
-    async fn abort_session(&self, _: &str) -> ExecutionOperationResult<bool> {
-        unexpected()
-    }
-    fn is_chat_running(&self, _: &str) -> bool {
-        false
-    }
 }
 
-#[async_trait(?Send)]
-impl AcceptedInputTranscriptPort for Idle {
-    fn has_matching_input(
+impl AppendTranscriptNotice for Idle {
+    fn append_notice(
         &self,
         _: &str,
-        _: &UserMessage,
-        _: &UserInputAdmissionOptions,
-    ) -> ExecutionOperationResult<bool> {
-        unexpected()
-    }
-    async fn admit_input(
-        &self,
-        _: &str,
-        _: UserMessage,
-        _: IdentifiedUserInput<'_>,
-    ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
-        unexpected()
-    }
-    fn admit_queued_input(
-        &self,
-        _: &str,
-        _: UserMessage,
-        _: IdentifiedUserInput<'_>,
-    ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
-        unexpected()
-    }
-    fn discard_prepared_input(&self, _: &str, _: Option<&str>) -> ExecutionOperationResult<()> {
-        unexpected()
-    }
-}
-
-#[async_trait(?Send)]
-impl ExecutionCommandBindings for Idle {
-    fn execution_policy(&self, _: &str) -> AgentExecutionPolicy {
-        AgentExecutionPolicy::Conversation
-    }
-    fn append_control_receipt(
-        &self,
-        _: &str,
-        _: &StoredControlInputEntry,
+        _: &TranscriptViewId,
+        _: TranscriptNoticeInput<'_>,
     ) -> ExecutionOperationResult<()> {
-        unexpected()
-    }
-    async fn resolve_steer_content(
-        &self,
-        _: QueuedSteerContent<'_>,
-    ) -> ExecutionOperationResult<String> {
-        unexpected()
-    }
-}
-
-impl CatalogEndpointResolver for Idle {
-    fn model_supports_images(&self, _: ModelImageSupport<'_>) -> ExecutionOperationResult<bool> {
-        unexpected()
-    }
-
-    fn get_model_options(
-        &self,
-        _: &str,
-        _: &str,
-    ) -> ExecutionOperationResult<Vec<AgentModelOption>> {
-        unexpected()
-    }
-}
-
-#[async_trait(?Send)]
-impl WorkingDirectorySettlementPort for Idle {
-    async fn settle(
-        &self,
-        _: &str,
-        _: &TurnEventMetadata,
-        _: &dyn Fn() -> bool,
-    ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
         unexpected()
     }
 }
@@ -338,7 +261,21 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
             assert_eq!(controls.server_instance_id, "process-instance");
             assert!(controls.entries.is_empty());
             let adoption = reads.adoption.clone();
-            let directory = reads.directory.clone();
+            ApiProviderAssignmentStore::initialize_fresh_workspace(root)
+                .await
+                .unwrap();
+            let path = root.to_str().unwrap();
+            let access = ApiProviderAccess::new(
+                ApiProviderStore::open(path, Rc::new(garcon_js::SystemClock))
+                    .await
+                    .unwrap(),
+                ApiProviderAssignmentStore::open(path).await.unwrap(),
+                Rc::new(|id| id == "local"),
+            );
+            let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+                access,
+                Rc::new(|_, _| vec![]),
+            ));
             let mut handles = reads
                 .bind_runtime(Box::new({
                     let adoption = adoption.clone();
@@ -347,11 +284,11 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                         assert!(registry.get_running_chat_ids_snapshot().is_empty());
                         let fixture = Rc::new(Idle);
                         Ok(ExecutionRuntimeBindings {
-                            turn_runner: fixture.clone(),
-                            input_transcript: fixture.clone(),
-                            commands: fixture.clone(),
-                            catalog: Rc::new(AgentCatalogService::new(directory, fixture.clone())),
-                            working_directory_settlement: fixture,
+                            preamble_selection: fixture.clone(),
+                            endpoints,
+                            chat_mutation_lock: Rc::default(),
+                            launch_context: fixture,
+                            max_sessions: 50.0,
                         })
                     }
                 }))

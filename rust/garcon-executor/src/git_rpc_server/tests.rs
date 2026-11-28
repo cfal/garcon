@@ -13,6 +13,7 @@ fn call(method: &str, request: Value) -> ExecutorRpcRequest {
         integration_id: String::new(),
         method: method.into(),
         request: Opaque::from_value(request),
+        prompt_had_unpaired_surrogate: false,
     }
 }
 

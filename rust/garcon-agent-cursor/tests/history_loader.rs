@@ -10,6 +10,7 @@ use garcon_agent_cursor::{
     },
 };
 use garcon_agents_common::direct::conformance_host::conformance_host;
+use garcon_base::errors::{ErrorInput, diagnostic_error_code};
 use garcon_contract::agent_integration::AgentSettingsEnvelope;
 use garcon_interface::{
     native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentImportedTranscriptRow},
@@ -19,6 +20,105 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 const SESSION: &str = "synthetic-session";
+
+async fn bun_diagnostic(home: &str) -> String {
+    let oracle = tokio::process::Command::new("bun")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/oracles/history-wire.ts"
+        ))
+        .args([home, home, "diagnostic"])
+        .kill_on_drop(true)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        oracle.status.success(),
+        "{}",
+        String::from_utf8_lossy(&oracle.stderr)
+    );
+    String::from_utf8(oracle.stdout).unwrap().trim_end().into()
+}
+
+async fn load_error(home: &str, signal: CancellationToken) -> Box<dyn std::error::Error> {
+    load_importable_cursor_chat_messages_by_session_id(
+        SESSION.into(),
+        home.into(),
+        Some(home.into()),
+        signal,
+    )
+    .await
+    .unwrap_err()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn keeps_real_path_diagnostics_even_if_cancelled() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_str().unwrap();
+        let db = cursor_acp_store_db_path(SESSION, Some(home)).unwrap();
+        let parent = Path::new(&db).parent().unwrap();
+        fs::create_dir_all(parent.parent().unwrap()).unwrap();
+        fs::write(parent, []).unwrap();
+        let signal = CancellationToken::new();
+        signal.cancel();
+        let error = load_error(home, signal.clone()).await;
+        assert!(error.is::<std::io::Error>());
+        let original = bun_diagnostic(home).await;
+        assert_eq!(original, "ENOTDIR");
+        assert_eq!(diagnostic_error_code(ErrorInput::Error(&*error)), original);
+
+        fs::remove_file(parent).unwrap();
+        fs::create_dir(parent).unwrap();
+        fs::write(&db, []).unwrap();
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o600)).unwrap();
+        // A privileged test runner can still traverse directories without search permission.
+        if let Err(blocked) = fs::symlink_metadata(&db) {
+            assert_eq!(blocked.kind(), std::io::ErrorKind::PermissionDenied);
+            let error = load_error(home, signal).await;
+            assert!(error.is::<std::io::Error>());
+            let original = bun_diagnostic(home).await;
+            assert_eq!(original, "EACCES");
+            assert_eq!(diagnostic_error_code(ErrorInput::Error(&*error)), original);
+        }
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn distinguishes_a_range_error_from_cancelled_history_load() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_str().unwrap();
+        let db = store(&cursor_acp_store_db_path(SESSION, Some(home)).unwrap());
+        blob(
+            &db,
+            "synthetic",
+            &json!({"role":"user","timestamp":8640000000000001_u64,"content":"Synthetic"}),
+        );
+        drop(db);
+        let error = load_error(home, CancellationToken::new()).await;
+        assert!(error.is::<garcon_js::InvalidTimeValue>());
+        let original = bun_diagnostic(home).await;
+        assert_eq!(original, "RangeError");
+        assert_eq!(diagnostic_error_code(ErrorInput::Error(&*error)), original);
+
+        let signal = CancellationToken::new();
+        signal.cancel();
+        let error = load_error(home, signal).await;
+        assert_eq!(
+            diagnostic_error_code(ErrorInput::Error(&*error)),
+            "AbortError"
+        );
+    })
+    .await
+    .unwrap();
+}
 
 #[test]
 fn rejects_unsafe_native_ids_before_looking_at_either_store() {

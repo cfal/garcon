@@ -4,7 +4,7 @@ use std::{error::Error, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_base::{
-    errors::{ErrorInput, error_metadata},
+    errors::{DiagnosticError, ErrorInput, error_metadata},
     keyed_lock::KeyedLock,
 };
 use garcon_contract::{
@@ -196,9 +196,15 @@ impl WorkingDirectorySettlementPort for WorkingDirectorySettler {
 }
 
 fn js_error_string(error: &(dyn Error + 'static)) -> String {
-    let name = match execution_error_input(error) {
-        ErrorInput::Diagnostic(error) => error.diagnostic_metadata().name,
-        _ => error_metadata(error).name,
+    let name = if let Some(error) = error.downcast_ref::<garcon_chats::store::RegistryError>() {
+        error.diagnostic_metadata().name
+    } else if let Some(error) = error.downcast_ref::<garcon_ledger::errors::LedgerError>() {
+        error.diagnostic_metadata().name
+    } else {
+        match execution_error_input(error) {
+            ErrorInput::Diagnostic(error) => error.diagnostic_metadata().name,
+            _ => error_metadata(error).name,
+        }
     };
     let message = error.to_string();
     if message.is_empty() {

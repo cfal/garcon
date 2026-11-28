@@ -1,0 +1,19 @@
+{
+  "module": "server-agents/factory/src/agents/factory/tool-use-converter.ts",
+  "tests": [
+    "server-agents/factory/src/agents/factory/__tests__/tool-use-converter.test.js"
+  ],
+  "inputs": "rust/garcon-agent-factory/tests/inputs/tool-use-converter.jsonl",
+  "guards": [],
+  "jsonArguments": [
+    {
+      "fn": "convertFactoryToolUse",
+      "argument": 1
+    }
+  ],
+  "instances": true,
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 79,
+  "sha256": "9cf4f08293fc8064df7ad10a78a68c7570572dfbe63000f080df3528fa90d32c"
+}

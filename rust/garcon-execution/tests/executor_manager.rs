@@ -63,6 +63,8 @@ type AvailabilityListener = Rc<dyn Fn(ExecutorAvailability)>;
 
 #[path = "executor_manager/availability.rs"]
 mod availability;
+#[path = "executor_manager/working_directory.rs"]
+mod working_directory;
 
 struct Runtime {
     id: String,
