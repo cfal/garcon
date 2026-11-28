@@ -17,6 +17,7 @@ futures.workspace = true
 garcon-agent-amp = { path = "../garcon-agent-amp" }
 garcon-agent-antigravity = { path = "../garcon-agent-antigravity" }
 garcon-agent-claude = { path = "../garcon-agent-claude" }
+garcon-agent-codex = { path = "../garcon-agent-codex" }
 garcon-agent-cursor = { path = "../garcon-agent-cursor" }
 garcon-agent-direct-anthropic-compatible = { path = "../garcon-agent-direct-anthropic-compatible" }
 garcon-agent-direct-openai-compatible = { path = "../garcon-agent-direct-openai-compatible" }

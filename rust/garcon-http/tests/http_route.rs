@@ -96,6 +96,86 @@ const HOST: &str = "Host: localhost\r\n";
 const AUTHORIZED: &str = "Host: localhost\r\nAuthorization: Bearer fixture\r\n";
 
 #[tokio::test]
+async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
+    use garcon_http::{file_response::FileResponseBody, http_route_types::RouteBody};
+    use http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG};
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let file = root.path().join("data.txt");
+            let route = Route::with_file_body(
+                RouteMetadata {
+                    no_auth: true,
+                    ..Default::default()
+                },
+                move |_, url, _| {
+                    let file = file.clone();
+                    async move {
+                        let file = FileResponseBody::open(&file).await?;
+                        let mut response = Response::builder()
+                            .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+                            .header(ETAG, "\"current\"");
+                        if url.path() != "/implicit" {
+                            response = response.header(CONTENT_LENGTH, file.len());
+                        }
+                        Ok(response.body(RouteBody::File(file))?)
+                    }
+                },
+            );
+            let router = HttpRouter::new(
+                ["/explicit", "/implicit"]
+                    .into_iter()
+                    .map(|path| (path.into(), [(Method::GET, route.clone())].into()))
+                    .collect(),
+                HttpRouteOptions {
+                    base_path: String::new(),
+                    ..options(Rc::new(Cell::new(false)), false)
+                },
+                Rc::new(FixtureAuth),
+            )
+            .unwrap();
+            let (addr, shutdown) = start(router).await;
+            let root = root.path().to_owned();
+            let output = tokio::task::spawn_blocking(move || {
+                let run = |port: Option<u16>| {
+                    let mut command = Command::new("bun");
+                    command
+                        .arg(concat!(
+                            env!("CARGO_MANIFEST_DIR"),
+                            "/tests/oracles/file-response.ts"
+                        ))
+                        .arg(&root);
+                    if let Some(port) = port {
+                        command.arg(port.to_string());
+                    }
+                    let output = command.output().unwrap();
+                    assert!(
+                        output.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    garcon_js::json::parse(&String::from_utf8(output.stdout).unwrap()).unwrap()
+                };
+                let original = run(None);
+                let native = run(Some(addr.port()));
+                (original, native)
+            })
+            .await
+            .unwrap();
+            shutdown.cancel();
+            let (mut original, native) = output;
+            assert_eq!(
+                original["consumer"],
+                serde_json::json!({ "stoppedBeforeEof": true, "cancelled": true })
+            );
+            original.as_object_mut().unwrap().shift_remove("consumer");
+            assert_eq!(native, original);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn unmatched_paths_and_methods_validate_host_unless_shutting_down() {
     LocalSet::new()
         .run_until(async {
@@ -461,6 +541,49 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/gh/pull-request",
             "GET /api/v1/gh/pull-requests",
             "GET /api/v1/gh/status",
+            "GET /api/v1/git/status",
+            "POST /api/v1/git/initial-commit",
+            "POST /api/v1/git/commit",
+            "GET /api/v1/git/branches",
+            "GET /api/v1/git/refs",
+            "POST /api/v1/git/checkout",
+            "POST /api/v1/git/create-branch",
+            "POST /api/v1/git/history/commits",
+            "POST /api/v1/git/history/commit/snapshot",
+            "POST /api/v1/git/comparisons/snapshot",
+            "POST /api/v1/git/comparisons/freshness",
+            "GET /api/v1/git/remote-status",
+            "POST /api/v1/git/fetch",
+            "POST /api/v1/git/pull",
+            "POST /api/v1/git/push",
+            "GET /api/v1/git/remotes",
+            "POST /api/v1/git/discard",
+            "POST /api/v1/git/delete-untracked",
+            "POST /api/v1/git/workbench/snapshot",
+            "POST /api/v1/git/working-tree/fingerprint",
+            "POST /api/v1/git/quick-summary",
+            "POST /api/v1/git/review-documents/files",
+            "POST /api/v1/git/stage-selection",
+            "POST /api/v1/git/stage-hunk",
+            "GET /api/v1/git/worktrees",
+            "GET /api/v1/git/targets",
+            "POST /api/v1/git/worktrees/create",
+            "POST /api/v1/git/worktrees/remove",
+            "POST /api/v1/git/revert-commit",
+            "POST /api/v1/git/commit-index",
+            "POST /api/v1/git/stage-paths",
+            "GET /api/v1/git/conflicts",
+            "GET /api/v1/git/conflict-details",
+            "POST /api/v1/git/conflict/accept",
+            "POST /api/v1/git/conflict/resolve",
+            "GET /api/v1/git/stashes",
+            "POST /api/v1/git/stash/create",
+            "POST /api/v1/git/stash/apply",
+            "POST /api/v1/git/stash/pop",
+            "POST /api/v1/git/stash/drop",
+            "GET /api/v1/git/file-history",
+            "GET /api/v1/git/blame",
+            "GET /api/v1/git/graph",
             "GET /api/v1/projects/resolve",
             "POST /api/v1/chats/combined-messages",
             "POST /api/v1/chats/rows",

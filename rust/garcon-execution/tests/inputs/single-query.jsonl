@@ -1,0 +1,4 @@
+{"fn":"singleQueryTrace","args":["local",10000]}
+{"fn":"singleQueryTrace","args":["online",1234]}
+{"fn":"singleQueryTrace","args":["online",-1]}
+{"fn":"singleQueryTrace","args":["offline",1234]}

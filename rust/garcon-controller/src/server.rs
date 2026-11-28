@@ -15,6 +15,7 @@ use garcon_base::server_runtime::{
     log_server_ready, publish_server_runtime, remove_server_runtime,
 };
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
+use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
 use garcon_http::app_title::resolve_public_app_title;
 use garcon_http::compose_routes::compose_routes;
@@ -25,7 +26,7 @@ use garcon_http::routes::chat_boards::create_chat_board_routes;
 use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
     auth::AuthRoutes, create_edge_routes, executors::create_executor_connection_routes,
-    files::create_files_routes, gh::create_gh_routes,
+    files::create_files_routes, gh::create_gh_routes, git::create_git_routes,
     project_resolution::create_project_resolution_routes, r#static::StaticRoutes,
     tickets::create_ticket_routes,
 };
@@ -473,6 +474,12 @@ async fn bind_controller(
                 clock,
             },
         ));
+        let idle = config.http_idle_timeout_seconds.0;
+        let git_budget_ms = if idle > 0.0 {
+            (idle * 1000.0 - 2000.0).max(1000.0)
+        } else {
+            GH_DETAIL_TIMEOUT_MS as f64
+        };
         let routes = compose_routes([
             &edge_routes,
             &create_executor_connection_routes(
@@ -483,7 +490,8 @@ async fn bind_controller(
             &create_ticket_routes(&tickets),
             &chats.routes,
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
-            &create_gh_routes(chats.execution.manager.clone()),
+            &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),
+            &create_git_routes(chats.execution.manager.clone(), git_budget_ms),
             &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
             &providers.routes(&browser_sockets),
             &catalog_routes,
