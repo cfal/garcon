@@ -12,6 +12,7 @@ const responses = {
   model: { provider: 'synthetic', id: 'model', reasoning: false },
 };
 const send = (frame: unknown) => process.stdout.write(JSON.stringify(frame) + '\n');
+const requestedModel = Bun.argv[Bun.argv.indexOf('--model') + 1];
 for await (const line of createInterface({ input: process.stdin })) {
   const command = JSON.parse(line);
   const reply = (data?: object) => send({
@@ -23,7 +24,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply();
       break;
     case 'get_state':
-      reply(responses);
+      reply(requestedModel === 'unknown' ? { ...responses, model: undefined } : responses);
       break;
     case 'prompt':
       reply({ disposition: 'started' });

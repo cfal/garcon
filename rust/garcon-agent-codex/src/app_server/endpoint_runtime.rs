@@ -10,7 +10,8 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    build::prepare_compiled_runtime::CompiledCodexModelCatalog, runtime_types::CodexProviderConfig,
+    build::prepare_compiled_runtime::CompiledCodexModelCatalog, config::CodexConfig,
+    runtime_types::CodexProviderConfig,
 };
 
 use super::model_catalog::with_codex_model_catalog;
@@ -120,6 +121,20 @@ pub async fn build_codex_host_provider_config(
     } else {
         Ok(None)
     }
+}
+
+pub fn build_codex_host_environment(
+    config: &CodexConfig,
+) -> ExecutorResult<IndexMap<String, String>> {
+    Ok([
+        ("CODEX_API_KEY", config.codex_api_key()?),
+        ("OPENAI_API_KEY", config.openai_api_key()?),
+        ("OPENAI_BASE_URL", config.openai_base_url()?),
+        ("CODEX_HOME", Some(config.home()?)),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| Some((key.into(), value?)))
+    .collect())
 }
 
 fn codex_provider_id_for_endpoint(endpoint_id: &str) -> String {

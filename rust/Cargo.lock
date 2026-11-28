@@ -995,6 +995,8 @@ name = "garcon-agent-codex"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
+ "encoding_rs",
  "futures",
  "garcon-agents-common",
  "garcon-base",
@@ -1009,6 +1011,7 @@ dependencies = [
  "oxc_parser",
  "oxc_semantic",
  "oxc_span",
+ "portable-pty",
  "regress",
  "serde",
  "serde_json",
@@ -1017,6 +1020,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]
@@ -1125,6 +1129,30 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "garcon-agent-shell"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "garcon-agents-common",
+ "garcon-base",
+ "garcon-cases",
+ "garcon-contract",
+ "garcon-interface",
+ "garcon-js",
+ "indexmap",
+ "libc",
+ "nix",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
  "uuid",
 ]
 
@@ -1324,11 +1352,13 @@ dependencies = [
  "bytes",
  "futures",
  "garcon-agent-antigravity",
+ "garcon-agent-claude",
  "garcon-agent-cursor",
  "garcon-agent-direct-anthropic-compatible",
  "garcon-agent-direct-openai-compatible",
  "garcon-agent-direct-openai-responses-compatible",
  "garcon-agent-opencode",
+ "garcon-agent-pi",
  "garcon-base",
  "garcon-cases",
  "garcon-contract",

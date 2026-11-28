@@ -1,0 +1,23 @@
+{
+  "module": "server/controller/chats/transcript-export/xml.ts",
+  "tests": [
+    "server/controller/chats/transcript-export/__tests__/markdown.test.js",
+    "server/controller/chats/transcript-export/__tests__/xml.test.js",
+    "server/controller/chats/transcript-export/__tests__/tool-result-images.test.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "renderTranscriptExportXml",
+      "argument": 0,
+      "guard": "rust/garcon-chats/tests/oracles/transcript-export.guards.ts#isExportModel",
+      "dropped": 54,
+      "kept": 60
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 74,
+  "sha256": "762c599aff029e8f30feba44e65cbb60f448b884270a93802021822b2924d3d3"
+}
