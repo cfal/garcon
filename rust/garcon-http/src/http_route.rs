@@ -15,14 +15,15 @@ use http::header::{
 };
 use http::{Method, Response, StatusCode};
 use tokio::io::AsyncWriteExt;
+use url::Url;
 
 use super::compose_routes::{DuplicateRoute, RouteMap, compose_routes};
 use super::compression::{finish_native, finish_native_file};
 use super::file_response::buffered_body;
 use super::http_request::request_url;
 use super::http_route_types::{
-    AuthenticateHttpRequest, HttpRouteContext, Route, RouteBody, RouteMetadata, RouteResponse,
-    RouteResult, ServerPrincipal, UnportedRequest,
+    AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, Route, RouteBody, RouteMetadata,
+    RouteResponse, RouteResult, ServerPrincipal, UnportedRequest,
 };
 use super::listener::{HttpRequest, HttpResponse};
 use super::route_table::RouteTable;
@@ -226,19 +227,16 @@ impl HttpRouter {
         let headers = request.headers().clone();
         let uri = request.uri().clone();
         let context = HttpRouteContext::new(principal, peer);
-        let result = match route {
-            Route::Ported { handler, .. } => handler(request, url, context).await,
-            Route::Unported(_) => Err(Box::new(UnportedRequest) as Box<dyn Error>),
-        };
-        let reply = match result {
+        let reply = match invoke_raw_route(route, request, url, context).await {
             Ok(reply) => reply,
-            Err(error) if error.is::<MalformedJsonError>() => {
-                malformed_json_response().map(RouteBody::Buffered)
-            }
-            Err(error) if error.is::<UnportedRequest>() => self
-                .mark_unported(&method, uri.path())
-                .await
-                .map(RouteBody::Buffered),
+            Err(error) if error.is::<UnportedRequest>() => mark_unported(
+                self.options.unported_log.as_deref(),
+                &self.logger,
+                &method,
+                uri.path(),
+            )
+            .await
+            .map(RouteBody::Buffered),
             Err(error) => return Err(error),
         };
         let (parts, body) = reply.into_parts();
@@ -263,21 +261,45 @@ impl HttpRouter {
         }
     }
 
-    async fn mark_unported(&self, method: &Method, path: &str) -> RouteResponse {
-        if let Some(log) = &self.options.unported_log
-            && let Err(error) = log_unported(log, method.as_str(), path).await
-        {
-            self.logger
-                .error(&format!("Could not write the unported route log: {error}"));
-        }
-        unported_response()
-    }
-
     fn unhandled(&self, error: &dyn Error) -> RouteResponse {
-        self.logger
-            .error(&format!("Unhandled route error: {error}"));
-        route_error("Internal server error", 500.0, None, None)
+        unhandled_route_error(&self.logger, error)
     }
+}
+
+pub(crate) async fn invoke_raw_route(
+    route: &Route,
+    request: HttpRequest,
+    url: Url,
+    context: HttpRouteContext,
+) -> FileRouteResult {
+    let Route::Ported { handler, .. } = route else {
+        return Err(UnportedRequest.into());
+    };
+    match handler(request, url, context).await {
+        Err(error) if error.is::<MalformedJsonError>() => {
+            Ok(malformed_json_response().map(RouteBody::Buffered))
+        }
+        reply => reply,
+    }
+}
+
+pub(crate) async fn mark_unported(
+    log: Option<&Path>,
+    logger: &dyn Logger,
+    method: &Method,
+    path: &str,
+) -> RouteResponse {
+    if let Some(log) = log
+        && let Err(error) = log_unported(log, method.as_str(), path).await
+    {
+        logger.error(&format!("Could not write the unported route log: {error}"));
+    }
+    unported_response()
+}
+
+pub(crate) fn unhandled_route_error(logger: &dyn Logger, error: &dyn Error) -> RouteResponse {
+    logger.error(&format!("Unhandled route error: {error}"));
+    route_error("Internal server error", 500.0, None, None)
 }
 
 fn into_http(reply: RouteResponse) -> HttpResponse {

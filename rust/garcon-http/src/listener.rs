@@ -13,7 +13,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::header::{CONNECTION, HOST, HeaderValue};
 use http::{Request, Response, StatusCode, Version};
-use http_body_util::{LengthLimitError, Limited};
+use http_body_util::{Full, LengthLimitError, Limited};
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -35,16 +35,32 @@ pub type HttpRequest = Request<RequestBody>;
 pub type HttpResponse = Response<HttpResponseBody>;
 
 pub struct RequestBody {
-    body: Limited<Incoming>,
-    exceeded: Rc<Cell<bool>>,
-    idle: Arc<ConnectionIdle>,
+    source: RequestBodySource,
     cancellation: CancellationToken,
 }
 
+enum RequestBodySource {
+    Incoming {
+        body: Limited<Incoming>,
+        exceeded: Rc<Cell<bool>>,
+        idle: Arc<ConnectionIdle>,
+    },
+    Buffered(Full<Bytes>),
+}
+
 impl RequestBody {
+    pub(crate) fn buffered(body: Bytes, cancellation: CancellationToken) -> Self {
+        Self {
+            source: RequestBodySource::Buffered(Full::new(body)),
+            cancellation,
+        }
+    }
+
     /// Disables the idle timeout until this request's handler returns.
     pub fn disable_idle_timeout(&self) {
-        self.idle.deadline_millis.store(0, Ordering::Relaxed);
+        if let RequestBodySource::Incoming { idle, .. } = &self.source {
+            idle.deadline_millis.store(0, Ordering::Relaxed);
+        }
     }
 
     pub fn cancellation(&self) -> &CancellationToken {
@@ -60,19 +76,33 @@ impl Body for RequestBody {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
-        let result = Pin::new(&mut self.body).poll_frame(cx);
-        if matches!(&result, Poll::Ready(Some(Err(error))) if error.is::<LengthLimitError>()) {
-            self.exceeded.set(true);
+        match &mut self.source {
+            RequestBodySource::Incoming { body, exceeded, .. } => {
+                let result = Pin::new(body).poll_frame(cx);
+                if matches!(&result, Poll::Ready(Some(Err(error))) if error.is::<LengthLimitError>())
+                {
+                    exceeded.set(true);
+                }
+                result
+            }
+            RequestBodySource::Buffered(body) => Pin::new(body)
+                .poll_frame(cx)
+                .map(|frame| frame.map(|frame| frame.map_err(|never| match never {}))),
         }
-        result
     }
 
     fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
+        match &self.source {
+            RequestBodySource::Incoming { body, .. } => body.is_end_stream(),
+            RequestBodySource::Buffered(body) => body.is_end_stream(),
+        }
     }
 
     fn size_hint(&self) -> SizeHint {
-        self.body.size_hint()
+        match &self.source {
+            RequestBodySource::Incoming { body, .. } => body.size_hint(),
+            RequestBodySource::Buffered(body) => body.size_hint(),
+        }
     }
 }
 
@@ -297,9 +327,11 @@ where
     let cancellation = CancellationToken::new();
     let _cancel_on_drop = cancellation.clone().drop_guard();
     let request = request.map(|body| RequestBody {
-        body: Limited::new(body, body_limit),
-        exceeded: Rc::clone(&exceeded),
-        idle,
+        source: RequestBodySource::Incoming {
+            body: Limited::new(body, body_limit),
+            exceeded: Rc::clone(&exceeded),
+            idle,
+        },
         cancellation,
     });
     let response = handler(request, peer).await;
