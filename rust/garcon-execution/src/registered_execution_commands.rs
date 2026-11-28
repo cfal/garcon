@@ -51,10 +51,14 @@ pub fn append_control_receipt(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::{cell::RefCell, rc::Rc};
 
     use garcon_contract::transcript_notice_details::TranscriptNoticeDetail;
-    use garcon_ledger::contracts::TranscriptViewId;
+    use garcon_ledger::{
+        contracts::TranscriptViewId,
+        service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
+        store::{InitializeViewInput, TranscriptLedgerStore},
+    };
     use serde_json::{Value, json};
 
     use crate::control_state::{StoredControlInput, StoredControlReceipt};
@@ -115,5 +119,47 @@ mod tests {
                 json!(["chat","bound-view","Synthetic receipt","receipt content", {"type":"chat-id-disclosure"},"2026-11-28T12:34:56.000Z"])
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn queued_receipt_commits_and_reaches_ledger_fanout() {
+        tokio::task::LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap());
+            let chat = "1783725900000000";
+            let view_id = transcript_view_id("captured-view").unwrap();
+            store.initialize_current_view(chat, InitializeViewInput {
+                view_id: Some(view_id.clone()), content_start_ordinal: 1, rows: &[],
+            }).unwrap();
+            let service = TranscriptLedgerService::new(store.clone(), Default::default());
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let stop = service.subscribe(Rc::new({
+                let seen = seen.clone();
+                move |event| {
+                    seen.borrow_mut().push(event);
+                    TranscriptCommitWork::Complete(Ok(()))
+                }
+            }));
+            append_control_receipt(&service, chat, &StoredControlInputEntry {
+                id: "entry".into(),
+                input: StoredControlInput {
+                    content: "input".into(),
+                    transcript_view_id: view_id.to_string(),
+                    created_at: "2026-11-28T12:34:56.000Z".into(),
+                    receipt: Some(StoredControlReceipt {
+                        title: "Synthetic notice".into(),
+                        content: "Synthetic receipt".into(),
+                        detail: Box::new(TranscriptNoticeDetail::ChatIdDisclosure),
+                    }),
+                },
+            }).unwrap();
+            assert!(seen.borrow().is_empty());
+            let rows = store.replay_rows(chat, &view_id, 0, 1, 1).unwrap();
+            assert_eq!(rows[0].at, "2026-11-28T12:34:56.000Z");
+            tokio::task::yield_now().await;
+            assert!(matches!(&*seen.borrow()[0], TranscriptCommitEvent::Rows { rows: published, .. } if published == &rows));
+            stop();
+            service.close().unwrap();
+        }).await;
     }
 }

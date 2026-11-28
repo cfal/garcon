@@ -58,7 +58,7 @@ use crate::{
         StartSessionOptions, assert_execution_admission_open,
     },
     steering_errors::steering_unsupported_error,
-    transcript_notice_writer::{AppendTranscriptNotice, TranscriptNoticeInput},
+    transcript_notice_writer::TranscriptNoticeInput,
     turn_identity::TurnCommandType,
     turn_operation::{TurnOperationIds, operation_identity, operation_metadata},
     turn_terminal_settlement::TurnExecutionSnapshot,
@@ -73,13 +73,13 @@ use super::preparation::{
 const EXECUTOR_OUTPUT_GAP_NOTICE: &str = "Some agent output could not be delivered from the executor. Reload from native history after this turn finishes to recover it.";
 
 #[async_trait(?Send)]
-pub trait LaunchContext: AppendTranscriptNotice {
+pub trait LaunchContext {
     async fn create_carried_context(
         &self,
         input: CreateCarriedContextInput<'_>,
         excluded_ordinals: &[u64],
     ) -> ExecutionOperationResult<CarryOverOutcome>;
-    fn append_carryover_notice(
+    async fn append_carryover_notice(
         &self,
         chat: &str,
         view: &TranscriptViewId,
@@ -119,7 +119,6 @@ impl RegisteredTurnRunner {
             registry: Rc::downgrade(&options.registry),
             ledger: options.ledger.clone(),
             store: options.store.clone(),
-            context: options.context.clone(),
             logger: options.logger.clone(),
         };
         let new_id = options.new_id.clone();
@@ -202,7 +201,8 @@ impl RegisteredTurnRunner {
             Self::assert_admission(&options)?;
             let carryover = resolve_carry_over_outcome(outcome);
             if let Some(notice) = carryover.notice {
-                self.options.context.append_carryover_notice(chat, &transcript_view_id(&view_id)?, notice)?;
+                self.options.context.append_carryover_notice(chat, &transcript_view_id(&view_id)?, notice).await?;
+                Self::assert_admission(&options)?;
             }
             if let Some(on_context) = &on_context { on_context(ContextPreparationPhase::StartingAgent)?; }
             let call = sending(&options, deadline);
@@ -592,7 +592,6 @@ struct BindingEvents {
     registry: Weak<AgentRegistry>,
     ledger: Rc<TranscriptLedgerService>,
     store: Rc<TranscriptLedgerStore>,
-    context: Rc<dyn LaunchContext>,
     logger: Rc<dyn Logger>,
 }
 
@@ -637,7 +636,7 @@ impl ProducerBindingEvents for BindingEvents {
             && !lease.closed()
             && let Some(view) = self.store.current_view(chat)?
         {
-            self.context.append_notice(
+            self.ledger.append_notice(
                 chat,
                 &view.view_id,
                 TranscriptNoticeInput {
