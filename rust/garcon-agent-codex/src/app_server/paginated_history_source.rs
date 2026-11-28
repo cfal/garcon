@@ -54,13 +54,13 @@ pub struct PaginatedCodexHistorySource {
     pub native_path: String,
     pub thread_id: String,
     pub created_at: String,
-    pub create_client: Rc<dyn Fn() -> CodexAppServerClient>,
+    pub create_client: Rc<dyn Fn() -> ExecutorResult<CodexAppServerClient>>,
 }
 
 impl PaginatedCodexHistorySource {
     pub async fn load(&self, signal: &CancellationToken) -> ExecutorResult<Vec<HistoryMessage>> {
         check_aborted(signal)?;
-        let client = (self.create_client)();
+        let client = (self.create_client)()?;
         let loaded = self.load_with(&client, signal).await;
         let result = match loaded {
             Err(error) => match check_aborted(signal) {

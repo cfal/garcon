@@ -6,7 +6,7 @@ use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     resources::ExecutorResult,
 };
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{Mutex, Notify, oneshot};
 
 use super::super::{
     client::CodexAppServerClient,
@@ -39,6 +39,7 @@ struct ThreadSettings {
     thread_id: String,
     timeout: Duration,
     updates: Mutex<()>,
+    configuration_settled: Notify,
     state: RefCell<ThreadState>,
 }
 
@@ -59,6 +60,7 @@ impl CodexSourceThreadSettings {
             thread_id,
             timeout,
             updates: Mutex::new(()),
+            configuration_settled: Notify::new(),
             state: RefCell::new(ThreadState {
                 confirmed,
                 permission_mode,
@@ -81,7 +83,14 @@ impl CodexSourceThreadSettings {
         let source = self.clone();
         let task = tokio::task::spawn_local(async move {
             let result = source.apply_thread_settings(target).await;
-            source.0.state.borrow_mut().reservations -= 1;
+            let remaining = {
+                let mut state = source.0.state.borrow_mut();
+                state.reservations -= 1;
+                state.reservations
+            };
+            if remaining == 0 {
+                source.0.configuration_settled.notify_waiters();
+            }
             result
         });
         async move { task.await? }.boxed_local()
@@ -129,6 +138,13 @@ impl CodexSourceThreadSettings {
     pub fn has_pending_configuration(&self) -> bool {
         let state = self.0.state.borrow();
         state.pending.is_some() || state.reservations > 0
+    }
+
+    pub(super) async fn wait_for_configuration(&self) {
+        // A queued reservation exists before its update task can lock the delivery lane.
+        while self.has_pending_configuration() {
+            self.0.configuration_settled.notified().await;
+        }
     }
 
     pub fn provider_owns_effort(&self) -> bool {
@@ -229,3 +245,6 @@ impl CodexSourceThreadSettings {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
