@@ -35,6 +35,7 @@ use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::Route,
     server_event_wiring::ServerEventWiring,
+    terminal_controller::TerminalController,
     ws::{BrowserChatServices, BrowserSockets},
 };
 use garcon_interface::{
@@ -53,7 +54,8 @@ use super::{ChatReadPorts, ChatReadStartup, ChatReadStorage};
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
-type BindBrowser = dyn FnOnce(BrowserChatServices) -> ExecutorResult<Rc<BrowserSockets>>;
+type BindBrowser =
+    dyn FnOnce(BrowserChatServices, Rc<TerminalController>) -> ExecutorResult<Rc<BrowserSockets>>;
 
 pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) workspace: &'a Path,
@@ -78,6 +80,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) routes: RouteMap<Route>,
     pub(crate) settings: Rc<SettingsStore>,
     pub(crate) sockets: Rc<BrowserSockets>,
+    pub(crate) terminals: Rc<TerminalController>,
     pub(crate) execution: ExecutionReadHandles,
     chats: Rc<ChatRegistry>,
     ledger: Rc<TranscriptLedgerService>,
@@ -294,11 +297,15 @@ pub(crate) async fn start_chat_surface(
         },
     }
     .compose();
+    let terminals = TerminalController::new(execution.manager.clone());
     let bound = surface.and_then(|surface| {
-        let sockets = bind_browser(BrowserChatServices {
-            subscriptions: surface.socket.subscriptions.clone(),
-            session_state: surface.socket.session_state.clone(),
-        })?;
+        let sockets = bind_browser(
+            BrowserChatServices {
+                subscriptions: surface.socket.subscriptions.clone(),
+                session_state: surface.socket.session_state.clone(),
+            },
+            terminals.clone(),
+        )?;
         let (wiring, off_permissions) = surface.wire_events(
             chats.clone(),
             &ledger,
@@ -328,6 +335,7 @@ pub(crate) async fn start_chat_surface(
         routes: surface.routes,
         settings,
         sockets,
+        terminals,
         execution,
         chats,
         ledger,

@@ -26,7 +26,8 @@ export interface WebSocketStep {
   auth?: RequestAuth;
   protocols?: string[];
   send?: Json[];
-  // Replies carry a `clientRequestId` the step sent, except for unported faults.
+  // Replies carry a `clientRequestId` or terminal `attachmentId` the step sent,
+  // except for unported faults.
   // They are collected until `frames` arrive, the socket closes, or the
   // socket stays quiet for `quietMs`. Unsolicited broadcasts are not
   // recorded, since their timing is not controlled by the step.
@@ -47,6 +48,7 @@ export interface Scenario {
     basePath?: string;
     files?: Record<string, string>;
     projectFixture?: ProjectFixture;
+    terminalFixture?: 'quiet-shell';
     // `none` starts the server without a provisioned account.
     account?: 'provisioned' | 'none';
     // `disabled` starts the server with authentication disabled.
@@ -73,6 +75,9 @@ function assertScenario(value: unknown, file: string): asserts value is Scenario
   const fixture = scenario.server?.projectFixture;
   if (fixture !== undefined && fixture !== 'git' && fixture !== 'gh') {
     throw new Error(`${file}: server.projectFixture is "git" or "gh"`);
+  }
+  if (scenario.server?.terminalFixture !== undefined && scenario.server.terminalFixture !== 'quiet-shell') {
+    throw new Error(`${file}: server.terminalFixture is "quiet-shell"`);
   }
   const names = new Set<string>();
   for (const step of scenario.steps) {

@@ -1,0 +1,28 @@
+{
+  "name": "executor-terminals",
+  "description": "Create and control an executor-owned terminal, and fence WebSocket requests by their attachment.",
+  "server": { "terminalFixture": "quiet-shell" },
+  "steps": [
+    { "name": "inventory", "http": { "method": "GET", "path": "/api/v1/terminals" } },
+    { "name": "remote-unavailable", "http": { "method": "GET", "path": "/api/v1/terminals?executorId=33333333-3333-4333-8333-333333333333" } },
+    { "name": "invalid-executor", "http": { "method": "GET", "path": "/api/v1/terminals?executorId=remote" } },
+    { "name": "missing-runtime", "http": { "method": "POST", "path": "/api/v1/terminals", "json": { "requestId": "missing-runtime", "requestedInitialWorkingDirectory": null } } },
+    { "name": "create", "http": { "method": "POST", "path": "/api/v1/terminals", "json": { "requestId": "create-terminal", "expectedTerminalRuntimeId": "{{inventory.body.terminalRuntimeId}}", "requestedInitialWorkingDirectory": "{{projectDir}}" } } },
+    { "name": "rename", "http": { "method": "PATCH", "path": "/api/v1/terminals", "json": { "terminalId": "{{create.body.terminal.terminalId}}", "title": "Synthetic terminal" } } },
+    { "name": "attach-with-old-epoch", "ws": {
+      "path": "/ws", "frames": 1,
+      "send": [{ "type": "terminal-attach", "terminalId": "{{create.body.terminal.terminalId}}", "attachmentId": "stale-browser-attachment", "attachmentEpoch": "obsolete-epoch", "clientId": "synthetic-browser", "afterSequence": 0, "intent": "restore" }]
+    } },
+    { "name": "input-without-attachment", "ws": {
+      "path": "/ws", "frames": 1,
+      "send": [{ "type": "terminal-input", "terminalId": "{{create.body.terminal.terminalId}}", "attachmentId": "unowned-attachment", "data": "synthetic input" }]
+    } },
+    { "name": "terminate", "http": { "method": "DELETE", "path": "/api/v1/terminals", "json": { "terminalId": "{{create.body.terminal.terminalId}}", "requestId": "remove-terminal" } } },
+    { "name": "inventory-after-terminate", "http": { "method": "GET", "path": "/api/v1/terminals" } },
+    { "name": "create-for-attach", "http": { "method": "POST", "path": "/api/v1/terminals", "json": { "requestId": "attach-terminal", "expectedTerminalRuntimeId": "{{inventory.body.terminalRuntimeId}}", "requestedInitialWorkingDirectory": "{{projectDir}}" } } },
+    { "name": "attach-to-running-terminal", "ws": {
+      "path": "/ws", "frames": 1,
+      "send": [{ "type": "terminal-attach", "terminalId": "{{create-for-attach.body.terminal.terminalId}}", "attachmentId": "live-browser-attachment", "attachmentEpoch": "{{inventory.body.attachmentEpoch}}", "clientId": "synthetic-browser", "afterSequence": 0, "intent": "restore" }]
+    } }
+  ]
+}

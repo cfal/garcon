@@ -19,6 +19,7 @@ pub mod runtime;
 pub mod scheduled_prompts;
 pub mod snippets;
 pub mod r#static;
+pub mod terminals;
 pub mod tickets;
 mod transcript_history_error;
 
