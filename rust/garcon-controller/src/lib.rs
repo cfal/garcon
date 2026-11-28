@@ -7,6 +7,7 @@
 pub mod config;
 pub mod execution;
 mod provider_configuration;
+pub mod search;
 pub mod server;
 pub mod workspace_lease;
 pub mod workspace_version;
