@@ -1197,6 +1197,7 @@ name = "garcon-chats"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "brotli",
  "futures",
  "garcon-base",
  "garcon-cases",
@@ -1277,6 +1278,7 @@ dependencies = [
  "garcon-link",
  "garcon-stores",
  "indexmap",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1522,6 +1524,7 @@ dependencies = [
  "garcon-http",
  "garcon-interface",
  "garcon-ledger",
+ "garcon-stores",
  "http-body-util",
  "hyper",
  "hyper-util",
