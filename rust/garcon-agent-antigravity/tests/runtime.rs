@@ -25,12 +25,14 @@ use garcon_agents_common::{
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentAttachmentKind},
     agent_integration::AgentSettingsEnvelope,
+    chat_command_contracts::PermissionDecisionPayload,
     chat_modes::{PermissionMode, ThinkingMode},
 };
 use garcon_interface::{
     integration::AgentIntegrationClass,
     native_history::AgentHistoryImportRequest,
-    services::AgentSingleQueryRequest,
+    producer::{AgentProviderPermissionLifecycle, AgentRequestedPermission},
+    services::{AgentSingleQueryRequest, AgentSteerResult},
     testing::{AgentIntegrationConformanceOptions, run_agent_integration_conformance},
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
@@ -297,6 +299,20 @@ async fn rejects_unavailable_models_unconfirmed_modes_and_unsupported_input_befo
             (
                 "default",
                 PermissionMode::Default,
+                "send",
+                "malformed-options",
+                "Antigravity returned invalid session config options.",
+            ),
+            (
+                "default",
+                PermissionMode::Plan,
+                "send",
+                "no-plan",
+                "Antigravity does not offer the plan mode for this session.",
+            ),
+            (
+                "default",
+                PermissionMode::Default,
                 "   ",
                 "",
                 "Antigravity needs a message or an image to send.",
@@ -318,6 +334,106 @@ async fn rejects_unavailable_models_unconfirmed_modes_and_unsupported_input_befo
             }
             runtime.shutdown();
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resumes_after_ignored_cancel_without_selecting_an_unavailable_remembered_default() {
+    bounded(async {
+        let peer = Peer::new(None);
+        let (runtime, send, mut events) = peer.runtime();
+        let mut request = peer.request(&send, "hold", "first");
+        request
+            .env_overrides
+            .insert("GARCON_TEST_AGY_SETTING".into(), "ignore-cancel".into());
+        runtime.start_session(start(request)).await.unwrap();
+        peer.wait_for_method("session/prompt").await;
+        assert!(runtime.abort("session-1"));
+        let mut request = peer.request(&send, "Only new text.", "second");
+        request.env_overrides.insert(
+            "GARCON_TEST_AGY_SETTING".into(),
+            "resume-default-unavailable".into(),
+        );
+        runtime.run_turn(resume(request)).await.unwrap();
+        assert_eq!(peer.method_params("initialize").len(), 2);
+        assert_eq!(peer.method_params("session/resume").len(), 1);
+        assert_eq!(peer.method_params("session/prompt").len(), 2);
+        assert!(peer.method_params("session/set_model").is_empty());
+        assert!(matches!(
+            ended(&mut events).await.0,
+            ProviderRunOutcome::Finished { .. }
+        ));
+        runtime.shutdown();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn accept_edits_keeps_non_edit_permissions_interactive_and_uses_the_native_deny_id() {
+    bounded(async {
+        let peer = Peer::new(None);
+        let (runtime, send, mut events) = peer.runtime();
+        let mut request = peer.request(&send, "permission", "first");
+        request.permission_mode = PermissionMode::AcceptEdits;
+        runtime.start_session(start(request)).await.unwrap();
+        let decision = loop {
+            if let AgentRuntimeEvent::Permission {
+                lifecycle: AgentProviderPermissionLifecycle::Requested(AgentRequestedPermission::Requested { requested_tool, .. }),
+                decision: Some(decision), ..
+            } = events.recv().await.unwrap() {
+                assert_eq!(requested_tool.tool_id(), "tool-1");
+                break decision;
+            }
+        };
+        assert!(runtime.capture_steer_target("session-1").is_none());
+        decision.respond(PermissionDecisionPayload { allow: false, always_allow: None, response: None }).await.unwrap();
+        let (_, rows) = ended(&mut events).await;
+        assert!(rows.iter().any(|row| row["content"] == "Denied."));
+        assert!(peer.frames().iter().any(|frame| frame["id"] == "permission-1" && frame["result"]["outcome"]["optionId"] == "deny"));
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test]
+async fn a_refused_steer_leaves_the_predecessor_in_charge() {
+    bounded(async {
+        let peer = Peer::new(None);
+        let (runtime, send, mut events) = peer.runtime();
+        let mut request = peer.request(&send, "hold", "first");
+        request
+            .env_overrides
+            .insert("GARCON_TEST_AGY_SETTING".into(), "refuse-steer".into());
+        runtime.start_session(start(request)).await.unwrap();
+        let result = runtime
+            .steer(RuntimeSteerRequest {
+                question_reply: None,
+                chat_id: "chat-1".into(),
+                project_path: peer.work(),
+                agent_session_id: "session-1".into(),
+                native_session: None,
+                target: runtime.capture_steer_target("session-1"),
+                input: "Refused.".into(),
+                client_message_id: "steer-1".into(),
+                prepare_delivery: Rc::new(|| Box::pin(async { Ok(()) })),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(result, AgentSteerResult::Rejected { .. }));
+        assert!(runtime.is_running("session-1"));
+        assert!(runtime.abort("session-1"));
+        runtime
+            .run_turn(resume(peer.request(&send, "Fresh turn.", "second")))
+            .await
+            .unwrap();
+        let (_, rows) = ended(&mut events).await;
+        assert!(rows.iter().any(|row| row["content"] == "Fresh turn."));
+        assert!(!rows.iter().any(|row| {
+            row["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("Refused."))
+        }));
+        runtime.shutdown();
     })
     .await;
 }
