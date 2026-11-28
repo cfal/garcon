@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::future::{Future, poll_fn};
 use std::io;
@@ -11,9 +11,9 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::header::{CONNECTION, HOST, HeaderValue};
+use http::header::{CONNECTION, EXPECT, HOST, HeaderValue};
 use http::{Request, Response, StatusCode, Version};
-use http_body_util::{Full, LengthLimitError, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -33,7 +33,7 @@ pub type HttpRequest = Request<RequestBody>;
 pub type HttpResponse = Response<Full<Bytes>>;
 
 pub struct RequestBody {
-    body: Limited<Incoming>,
+    body: Rc<RefCell<Limited<Incoming>>>,
     exceeded: Rc<Cell<bool>>,
     idle: Arc<ConnectionIdle>,
     cancellation: CancellationToken,
@@ -55,10 +55,10 @@ impl Body for RequestBody {
     type Error = Box<dyn Error + Send + Sync>;
 
     fn poll_frame(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
-        let result = Pin::new(&mut self.body).poll_frame(cx);
+        let result = Pin::new(&mut *self.body.borrow_mut()).poll_frame(cx);
         if matches!(&result, Poll::Ready(Some(Err(error))) if error.is::<LengthLimitError>()) {
             self.exceeded.set(true);
         }
@@ -66,11 +66,11 @@ impl Body for RequestBody {
     }
 
     fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
+        self.body.borrow().is_end_stream()
     }
 
     fn size_hint(&self) -> SizeHint {
-        self.body.size_hint()
+        self.body.borrow().size_hint()
     }
 }
 
@@ -294,16 +294,37 @@ where
     let exceeded = Rc::new(Cell::new(false));
     let cancellation = CancellationToken::new();
     let _cancel_on_drop = cancellation.clone().drop_guard();
-    let request = request.map(|body| RequestBody {
-        body: Limited::new(body, body_limit),
-        exceeded: Rc::clone(&exceeded),
-        idle,
-        cancellation,
-    });
+    let expects_continue = request
+        .headers()
+        .get(EXPECT)
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"100-continue"));
+    let (parts, body) = request.into_parts();
+    let body = Rc::new(RefCell::new(Limited::new(body, body_limit)));
+    let request = Request::from_parts(
+        parts,
+        RequestBody {
+            body: body.clone(),
+            exceeded: Rc::clone(&exceeded),
+            idle,
+            cancellation,
+        },
+    );
     let response = handler(request, peer).await;
     if exceeded.get() {
         empty_and_close(StatusCode::PAYLOAD_TOO_LARGE)
     } else {
+        // Dropping an unread Hyper body can close the socket while the client
+        // is uploading and reset the response. Discard it without delaying the
+        // response or asking a client waiting on 100 Continue to start sending.
+        if !expects_continue
+            && !body.borrow().is_end_stream()
+            && let Ok(body) = Rc::try_unwrap(body)
+        {
+            tokio::task::spawn_local(async move {
+                let mut body = body.into_inner();
+                while let Some(Ok(_)) = body.frame().await {}
+            });
+        }
         response
     }
 }
@@ -423,6 +444,84 @@ mod tests {
                     .unwrap();
                 shutdown.cancel();
                 task.await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn rejection_replies_before_consuming_the_upload() {
+        LocalSet::new().run_until(async {
+            let listener = Listener::bind("0.0.0.0", 0, 2 * 1024 * 1024, 4).await.unwrap();
+            let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
+            let shutdown = CancellationToken::new();
+            let server = tokio::task::spawn_local(listener.serve(
+                |_, _| async {
+                    Response::builder()
+                        .status(StatusCode::UNAUTHORIZED)
+                        .header("content-type", "application/json")
+                        .body(Full::new(Bytes::from_static(br#"{"success":false,"error":"Invalid token","errorCode":"AUTH_SESSION_INVALID","retryable":false}"#)))
+                        .unwrap()
+                },
+                shutdown.clone(),
+            ));
+            let result = tokio::process::Command::new("bun")
+                .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/rejected-upload.ts"))
+                .arg(format!("http://{addr}/upload"))
+                .output()
+                .await
+                .unwrap();
+            shutdown.cancel();
+            server.await.unwrap();
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn discard_after_rejection_stops_at_the_body_limit() {
+        LocalSet::new()
+            .run_until(async {
+                let listener = Listener::bind("0.0.0.0", 0, 64, 0).await.unwrap();
+                let addr =
+                    SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
+                let shutdown = CancellationToken::new();
+                let server = tokio::task::spawn_local(listener.serve(
+                    |_, _| async {
+                        let mut response = Response::new(Full::new(Bytes::from_static(b"Denied")));
+                        *response.status_mut() = StatusCode::UNAUTHORIZED;
+                        response
+                    },
+                    shutdown.clone(),
+                ));
+                let mut stream = TcpStream::connect(addr).await.unwrap();
+                stream
+                    .write_all(
+                        b"POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+                let mut response = Vec::new();
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    while !response.ends_with(b"\r\n\r\nDenied") {
+                        response.push(stream.read_u8().await.unwrap());
+                    }
+                })
+                .await
+                .unwrap();
+                assert!(response.starts_with(b"HTTP/1.1 401 "));
+                stream
+                    .write_all(format!("41\r\n{}\r\n", "x".repeat(65)).as_bytes())
+                    .await
+                    .unwrap();
+                // The peer never finishes the chunked upload; the byte limit,
+                // not an idle timeout, terminates the discard.
+                let mut tail = Vec::new();
+                tokio::time::timeout(Duration::from_secs(3), stream.read_to_end(&mut tail))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(tail.is_empty());
+                shutdown.cancel();
+                server.await.unwrap();
             })
             .await;
     }

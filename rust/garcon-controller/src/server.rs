@@ -21,6 +21,7 @@ use garcon_http::compose_routes::compose_routes;
 use garcon_http::http_request::HttpAuthentication;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter};
 use garcon_http::listener::Listener;
+use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
     auth::AuthRoutes, create_edge_routes, executors::create_executor_connection_routes,
     r#static::StaticRoutes, tickets::create_ticket_routes,
@@ -37,6 +38,7 @@ use garcon_stores::auth::passwords::BunPasswords;
 use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
+use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use garcon_stores::settings::SettingsStore;
 use garcon_stores::telegram_settings_store::TelegramSettingsStore;
@@ -64,6 +66,7 @@ pub struct Controller {
     browser_sockets: Rc<BrowserSockets>,
     executors: Rc<ExecutorConfigStore>,
     tickets: Rc<TicketRuntime>,
+    canvases: Rc<CanvasStore>,
     listener_shutdown: CancellationToken,
     lease_lost: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
@@ -191,6 +194,7 @@ impl Controller {
             browser_sockets,
             executors,
             tickets,
+            canvases,
         } = match result {
             Ok(values) => values,
             Err(error) => {
@@ -229,6 +233,7 @@ impl Controller {
             browser_sockets,
             executors,
             tickets,
+            canvases,
             listener_shutdown,
             lease_lost,
             shutting_down,
@@ -252,6 +257,7 @@ impl Controller {
         let listener = self.listener.await;
         self.auth_routes.drain().await;
         self.executors.drain().await;
+        self.canvases.drain().await;
         self.tickets.close();
         let runtime = remove_server_runtime(self.runtime_file, &self.instance_id).await;
         let lease = self.lease.release().await;
@@ -272,6 +278,7 @@ struct BoundController {
     browser_sockets: Rc<BrowserSockets>,
     executors: Rc<ExecutorConfigStore>,
     tickets: Rc<TicketRuntime>,
+    canvases: Rc<CanvasStore>,
 }
 
 async fn bind_controller(
@@ -314,6 +321,7 @@ async fn bind_controller(
     )
     .await?;
     TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?;
+    let canvases = CanvasStore::new(&lease.workspace_dir().to_string_lossy(), clock.clone());
     let catalog_routes = catalog_configuration::initialize_catalog_routes(
         &lease.workspace_dir().to_string_lossy(),
         clock.as_ref(),
@@ -385,6 +393,7 @@ async fn bind_controller(
         &create_ticket_routes(&tickets),
         &providers.routes(&browser_sockets),
         &catalog_routes,
+        &create_canvas_routes(&canvases),
     ])?;
     let router = HttpRouter::new(
         routes,
@@ -430,6 +439,7 @@ async fn bind_controller(
         browser_sockets,
         executors,
         tickets,
+        canvases,
     })
 }
 
