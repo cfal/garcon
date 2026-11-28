@@ -290,6 +290,7 @@ impl Controller {
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
+        self.chats.quiesce_carryover();
         self.logger.info("server: shutting down...");
         self.listener_shutdown.cancel();
         self.browser_sockets.shutdown().await;

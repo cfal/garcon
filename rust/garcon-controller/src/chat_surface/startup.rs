@@ -346,6 +346,10 @@ pub(crate) async fn start_chat_surface(
 }
 
 impl StartedChatSurface {
+    pub(crate) fn quiesce_carryover(&self) {
+        self.carryover.quiesce();
+    }
+
     pub(crate) fn registry(&self) -> Rc<ChatRegistry> {
         self.chats.clone()
     }
@@ -361,7 +365,7 @@ impl StartedChatSurface {
     }
 
     pub(crate) async fn dispose(mut self) -> ExecutorResult<()> {
-        self.carryover.quiesce();
+        self.quiesce_carryover();
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.execution.manager.quiesce();
