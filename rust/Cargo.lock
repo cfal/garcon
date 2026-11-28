@@ -1333,6 +1333,7 @@ dependencies = [
  "garcon-agent-direct-openai-compatible",
  "garcon-agent-direct-openai-responses-compatible",
  "garcon-agent-opencode",
+ "garcon-agent-pi",
  "garcon-base",
  "garcon-cases",
  "garcon-contract",
