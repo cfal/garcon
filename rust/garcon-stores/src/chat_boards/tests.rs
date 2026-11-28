@@ -1,0 +1,269 @@
+use std::{cell::RefCell, path::Path, process::Command, rc::Rc};
+
+use garcon_base::{chat_board_error::as_chat_board_error, json_file_store::JsonFileStore};
+use garcon_contract::chat_boards::{
+    ChatBoardCatalog, ChatBoardInvalidationReason, CreateChatBoardRequest, DeleteChatBoardRequest,
+    ReorderChatBoardsRequest, UpdateChatBoardRequest,
+};
+use serde_json::{Value, json};
+use tokio::{fs, task::LocalSet};
+
+use super::{
+    Result,
+    errors::ChatBoardCatalogCommittedUnknownError,
+    service::ChatBoardService,
+    store::{CatalogWriter, ChatBoardStore},
+};
+
+const BUN_ID: &str = "ad055ad1-84b9-44ae-83e6-8670941b7d8d";
+const RUST_ID: &str = "00000000-0000-4000-8000-000000000001";
+const OTHER_ID: &str = "00000000-0000-4000-8000-000000000002";
+
+fn bun(operation: &str, directory: &Path) -> Value {
+    let version = Command::new("bun").arg("--version").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), "1.4.3");
+    let output = Command::new("bun")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/oracles/chat-boards-disk.ts"
+        ))
+        .arg(operation)
+        .arg(directory)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    garcon_js::json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn bun_and_rust_read_each_others_durable_board_catalogs() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let before = bun("write", root.path());
+            let store = ChatBoardStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(store.snapshot()).unwrap(),
+                before["catalog"]
+            );
+            let path = root.path().join("chat-boards.json");
+            assert_eq!(
+                fs::read_to_string(&path).await.unwrap(),
+                before["disk"].as_str().unwrap()
+            );
+            let commit = store
+                .create_with_generated_id("  Rust board  ".into(), 2, || RUST_ID.into())
+                .await
+                .unwrap();
+            assert_eq!(commit.catalog.boards[0].id, BUN_ID);
+            assert_eq!(commit.catalog.boards[1].name, "Rust board");
+            let after = bun("read", root.path());
+            assert_eq!(
+                serde_json::to_value(&commit.catalog).unwrap(),
+                after["catalog"]
+            );
+            assert_eq!(
+                fs::read_to_string(&path).await.unwrap(),
+                after["disk"].as_str().unwrap()
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    fs::metadata(&path).await.unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn emits_the_exact_committed_revision_and_reason_once() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("chat-boards.json");
+        let store = ChatBoardStore::open(root.path().to_str().unwrap()).await.unwrap();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let observer = events.clone();
+        let service = ChatBoardService::new(store, Some(Rc::new(|| RUST_ID.into())), Some(Rc::new(move |event| {
+            let durable: ChatBoardCatalog = garcon_js::json::from_slice(&std::fs::read(&path)?)?;
+            observer.borrow_mut().push(json!({"durableRevision": durable.revision, "event": event}));
+            Ok(())
+        })));
+        let created = service.create(CreateChatBoardRequest { name: "Board".into(), expected_revision: 0 }).await.unwrap();
+        let mut changed = created.catalog.boards[0].clone();
+        changed.name = "Renamed".into();
+        service.update(UpdateChatBoardRequest { board: changed, expected_revision: 1 }).await.unwrap();
+        service.reorder(ReorderChatBoardsRequest { ordered_board_ids: vec![RUST_ID.into()], expected_revision: 2 }).await.unwrap();
+        let stale = service.remove(DeleteChatBoardRequest { board_id: RUST_ID.into(), expected_revision: 2 }).await.unwrap_err();
+        let stale = as_chat_board_error(stale.as_ref()).unwrap();
+        assert_eq!(stale.code, "CHAT_BOARD_REVISION_CONFLICT");
+        assert_eq!(stale.catalog.as_ref().map(|catalog| catalog.revision), Some(3));
+        service.remove(DeleteChatBoardRequest { board_id: RUST_ID.into(), expected_revision: 3 }).await.unwrap();
+        let reasons = [ChatBoardInvalidationReason::Created, ChatBoardInvalidationReason::Updated, ChatBoardInvalidationReason::Reordered, ChatBoardInvalidationReason::Removed];
+        let events = events.borrow();
+        assert_eq!(events.len(), reasons.len());
+        for (i, (event, reason)) in events.iter().zip(reasons).enumerate() {
+            let revision = i + 1;
+            assert_eq!(*event, json!({"durableRevision":revision,"event":{"type":"chat-boards-invalidated","revision":revision,"reason":reason}}));
+        }
+    }).await;
+}
+
+struct UnconfirmedWrite;
+
+#[async_trait::async_trait(?Send)]
+impl CatalogWriter for UnconfirmedWrite {
+    async fn write(&self, path: &str, payload: &[u8]) -> Result<()> {
+        JsonFileStore::default()
+            .write_file_atomic(path, payload, Some(0o600))
+            .await?;
+        Err(
+            ChatBoardCatalogCommittedUnknownError(std::io::Error::other("directory sync").into())
+                .into(),
+        )
+    }
+}
+
+#[tokio::test]
+async fn publishes_an_invalidation_but_fences_changes_after_unconfirmed_durability() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = ChatBoardStore::open_with_writer(
+                root.path().to_str().unwrap(),
+                Rc::new(UnconfirmedWrite),
+            )
+            .await
+            .unwrap();
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let observer = events.clone();
+            let service = ChatBoardService::new(
+                store.clone(),
+                Some(Rc::new(|| RUST_ID.into())),
+                Some(Rc::new(move |event| {
+                    observer.borrow_mut().push(serde_json::to_value(event)?);
+                    Ok(())
+                })),
+            );
+            let error = service
+                .create(CreateChatBoardRequest {
+                    name: "Board".into(),
+                    expected_revision: 0,
+                })
+                .await
+                .err()
+                .unwrap();
+            let error = as_chat_board_error(error.as_ref()).unwrap();
+            assert_eq!(error.code, "CHAT_BOARD_CATALOG_SAVE_UNKNOWN");
+            assert_eq!(error.status, 503);
+            assert_eq!(store.snapshot().revision, 1);
+            assert_eq!(store.snapshot().boards[0].id, RUST_ID);
+            let error = service.acquire_revision(1).await.err().unwrap();
+            assert_eq!(
+                as_chat_board_error(error.as_ref()).unwrap().code,
+                "CHAT_BOARD_CATALOG_SAVE_UNKNOWN"
+            );
+            let error = service
+                .remove(DeleteChatBoardRequest {
+                    board_id: RUST_ID.into(),
+                    expected_revision: 1,
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(
+                as_chat_board_error(error.as_ref()).unwrap().code,
+                "CHAT_BOARD_CATALOG_SAVE_UNKNOWN"
+            );
+            assert_eq!(
+                *events.borrow(),
+                [json!({"type":"chat-boards-invalidated","revision":1,"reason":"created"})]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn serializes_competing_same_revision_mutations() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = ChatBoardStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let (first, second) = tokio::join!(
+                store.create_with_generated_id("First".into(), 0, || RUST_ID.into()),
+                store.create_with_generated_id("Second".into(), 0, || OTHER_ID.into()),
+            );
+            let (committed, loser) = match (first, second) {
+                (Ok(commit), Err(error)) | (Err(error), Ok(commit)) => (commit, error),
+                _ => panic!("expected exactly one revision-zero mutation to commit"),
+            };
+            let loser = as_chat_board_error(loser.as_ref()).unwrap();
+            assert_eq!(loser.code, "CHAT_BOARD_REVISION_CONFLICT");
+            assert_eq!(loser.catalog.as_ref(), Some(&committed.catalog));
+            let before = store.snapshot();
+            assert_eq!(before.revision, 1);
+            assert_eq!(before.boards.len(), 1);
+            let bad_order = store.reorder(Vec::new(), 1).await.err().unwrap();
+            assert_eq!(
+                as_chat_board_error(bad_order.as_ref()).unwrap().code,
+                "CHAT_BOARD_VALIDATION_FAILED"
+            );
+            assert_eq!(store.snapshot(), before);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_malformed_persisted_data_without_echoing_or_changing_it() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("chat-boards.json");
+    let invalid = br#"{"boards": SYNTHETIC_SENTINEL}"#;
+    fs::write(&path, invalid).await.unwrap();
+    let error = ChatBoardStore::open(root.path().to_str().unwrap())
+        .await
+        .err()
+        .unwrap();
+    let message = error.to_string();
+    assert!(message.contains(path.to_str().unwrap()), "{message}");
+    assert!(
+        message.contains("chat-boards.json is not valid JSON"),
+        "{message}"
+    );
+    assert!(!message.contains("SYNTHETIC_SENTINEL"), "{message}");
+    assert_eq!(fs::read(&path).await.unwrap(), invalid);
+}
+
+#[tokio::test]
+async fn does_not_turn_a_committed_mutation_into_a_failure_when_a_listener_throws() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = ChatBoardStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let service = ChatBoardService::new(
+                store,
+                Some(Rc::new(|| RUST_ID.into())),
+                Some(Rc::new(|_| Err("listener failed".into()))),
+            );
+            let response = service
+                .create(CreateChatBoardRequest {
+                    expected_revision: 0,
+                    name: "Board".into(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(response.catalog.revision, 1);
+            assert_eq!(service.snapshot(), response.catalog);
+        })
+        .await;
+}

@@ -5,6 +5,7 @@
 
 pub mod api_providers;
 pub mod auth;
+pub mod chat_boards;
 pub mod chat_canvas;
 pub mod executors;
 pub mod preambles;

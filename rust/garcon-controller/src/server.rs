@@ -21,6 +21,7 @@ use garcon_http::compose_routes::compose_routes;
 use garcon_http::http_request::HttpAuthentication;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter};
 use garcon_http::listener::Listener;
+use garcon_http::routes::chat_boards::create_chat_board_routes;
 use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
     auth::AuthRoutes, create_edge_routes, executors::create_executor_connection_routes,
@@ -35,6 +36,7 @@ use garcon_stores::auth::passwords::BunPasswords;
 use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
+use garcon_stores::chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service};
 use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use garcon_stores::settings::SettingsStore;
@@ -74,6 +76,7 @@ pub struct Controller {
     browser_sockets: Rc<BrowserSockets>,
     executors: Rc<ExecutorConfigStore>,
     tickets: Rc<TicketRuntime>,
+    boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
     listener_shutdown: CancellationToken,
     lease_lost: CancellationToken,
@@ -228,6 +231,7 @@ impl Controller {
             browser_sockets,
             executors,
             tickets,
+            boards,
             canvases,
         } = match result {
             Ok(values) => values,
@@ -267,6 +271,7 @@ impl Controller {
             browser_sockets,
             executors,
             tickets,
+            boards,
             canvases,
             listener_shutdown,
             lease_lost,
@@ -291,6 +296,7 @@ impl Controller {
         let listener = self.listener.await;
         self.auth_routes.drain().await;
         self.executors.drain().await;
+        self.boards.drain().await;
         self.canvases.drain().await;
         let local = self.local.dispose().await;
         self.tickets.close();
@@ -315,6 +321,7 @@ struct BoundController {
     browser_sockets: Rc<BrowserSockets>,
     executors: Rc<ExecutorConfigStore>,
     tickets: Rc<TicketRuntime>,
+    boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
 }
 
@@ -405,6 +412,18 @@ async fn bind_controller(
         clock.clone(),
         unported_log.clone(),
     )?;
+    let board_sockets = Rc::downgrade(&browser_sockets);
+    let boards = initialize_chat_board_service(
+        &lease.workspace_dir().to_string_lossy(),
+        Some(Rc::new(move |event| {
+            if let Some(sockets) = board_sockets.upgrade() {
+                let payload = serde_json::to_vec(&event)?;
+                sockets.publish("chat", &payload.into());
+            }
+            Ok(())
+        })),
+    )
+    .await?;
     let ticket_sockets = browser_sockets.clone();
     let tickets = Rc::new(initialize_tickets(
         lease.workspace_dir(),
@@ -432,6 +451,7 @@ async fn bind_controller(
         &create_ticket_routes(&tickets),
         &providers.routes(&browser_sockets),
         &catalog_routes,
+        &create_chat_board_routes(&boards),
         &create_canvas_routes(&canvases),
     ])?;
     let router = HttpRouter::new(
@@ -475,6 +495,7 @@ async fn bind_controller(
         browser_sockets,
         executors,
         tickets,
+        boards,
         canvases,
     })
 }
