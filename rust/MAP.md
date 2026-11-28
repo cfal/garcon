@@ -199,7 +199,7 @@ Parallel after the core milestone.
 
 | Unit | Scope | Oracle | State |
 | --- | --- | --- | --- |
-| cli | `garcon-cli` in Rust | `garcon-cli*` and `executor-cli*` suites with real CLI processes; the 38 CLI unit test files ported | open |
+| cli | `garcon-cli` in Rust | `garcon-cli*` and `executor-cli*` suites with real CLI processes; the 38 CLI unit test files ported | claimed by agent-codex 2026-11-28; plan requested |
 
 ## Workstreams
 
@@ -398,6 +398,15 @@ ADR-031. One is open:
    not occur. The port fails the same way and leaves the existing file.
    Proceeding with that; say if the original should be corrected as well or
    if the port should delete the file as the original does.
+
+3. Startup migrations of older workspace formats. `server/controller/migrations/`
+   (about 3,300 lines: chat ID migration, the chat relationships split, core
+   record migration, fork ordinals, carryover) upgrade workspaces written by
+   older releases. They are not in any unit. Recommendation: do not port
+   them; the Rust server opens a workspace in the current format and refuses
+   an older one with a clear message naming the last TypeScript release to
+   open it with once. The ledger's legacy history import is current
+   behavior and is ported. Say if the migrations should be ported instead.
 
 ## Out of scope
 
