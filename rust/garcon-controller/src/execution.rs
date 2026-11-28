@@ -23,7 +23,6 @@ use garcon_chats::{
 };
 use garcon_contract::{agents::AgentExecutionPolicy, executors::effective_executor_id};
 use garcon_execution::{
-    accepted_input_transcript::AcceptedInputTranscriptPort,
     agent_registry::{AgentRegistry, AgentRegistryOptions, RegistryCarryOverRevision},
     attachment_admission::QueuedAttachmentAdmission,
     catalog_service::AgentCatalogService,
@@ -44,6 +43,7 @@ use garcon_execution::{
     project_admission::ProjectAdmission,
     queued_steer_delivery::QueuedSteerContent,
     reference_writes::RetainExecutorReferences,
+    registered_input::{InputPreambleSelection, RegisteredInputTranscript},
     remote_client::RemoteExecutorClientFactory,
     runtime_router::{
         AgentRuntimeRouterOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
@@ -131,7 +131,7 @@ pub struct ExecutionReadBindings {
 
 pub struct ExecutionRuntimeBindings {
     pub turn_runner: Rc<dyn AgentTurnRunnerPort>,
-    pub input_transcript: Rc<dyn AcceptedInputTranscriptPort>,
+    pub preamble_selection: Rc<dyn InputPreambleSelection>,
     pub commands: Rc<dyn ExecutionCommandBindings>,
     pub catalog: Rc<AgentCatalogService>,
     pub working_directory_settlement: Rc<dyn WorkingDirectorySettlementPort>,
@@ -154,6 +154,7 @@ pub struct ExecutionReadHandles {
 struct PendingDispatch {
     startup: ChatExecutionStartup,
     chats: Rc<ChatRegistry>,
+    ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
     ledger_store: Rc<TranscriptLedgerStore>,
     selection_admission_lock: Rc<KeyedLock>,
@@ -210,7 +211,19 @@ impl ExecutionReadHandles {
         let coordinator = dispatch.startup.bind(
             ChatExecutionDispatchDeps {
                 turn_runner: runtime.turn_runner,
-                input_transcript: runtime.input_transcript,
+                input_transcript: Rc::new(RegisteredInputTranscript {
+                    chats: dispatch.chats.clone(),
+                    directory: self.directory.clone(),
+                    registry: self.registry.clone(),
+                    ownership_pending: Rc::new(move |chat_id| {
+                        dispatch.ownership.has_pending(chat_id)
+                    }),
+                    service: dispatch.ledger.clone(),
+                    store: dispatch.ledger_store.clone(),
+                    adoption: self.adoption.clone(),
+                    preambles: runtime.preamble_selection,
+                    selection_admission_lock: dispatch.selection_admission_lock.clone(),
+                }),
                 get_drain_options: Rc::new({
                     let chats = dispatch.chats.clone();
                     move |chat_id| queue_drain_options(&chats, chat_id)
@@ -393,7 +406,7 @@ fn finish_reads(
         wire_executor_availability_observers(ExecutorAvailabilityObservers {
             executors: manager.clone(),
             sessions: registry.clone(),
-            ownership: bindings.ownership,
+            ownership: bindings.ownership.clone(),
             publish_processing: bindings.publish_executor_processing,
             on_ready: Rc::new({
                 let (queue, logger) = (queue.clone(), logger.clone());
@@ -419,6 +432,7 @@ fn finish_reads(
         dispatch: Some(PendingDispatch {
             startup,
             chats: bindings.chats,
+            ownership: bindings.ownership,
             ledger: bindings.ledger,
             ledger_store: bindings.ledger_store,
             selection_admission_lock: bindings.selection_admission_lock,

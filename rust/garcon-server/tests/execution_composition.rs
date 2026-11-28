@@ -11,32 +11,30 @@ use garcon_chats::agent_ownership_journal::{
     OwnershipLedger,
 };
 use garcon_chats::{
-    registry_contracts::CarryOverSegmentRef,
+    registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
     store::{ChatRegistry, ChatRegistryOptions},
 };
 use garcon_contract::{
     agents::{AgentExecutionPolicy, AgentModelOption},
-    chat_types::{ChatMessage, UserMessage},
+    chat_types::ChatMessage,
+    preambles::Preamble,
 };
 use garcon_controller::execution::{
     ExecutionAdoption, ExecutionCommandBindings, ExecutionFoundation, ExecutionReadBindings,
     ExecutionRuntimeBindings, ExecutionStartup, start_execution, start_execution_reads,
 };
 use garcon_execution::{
-    accepted_input_transcript::{
-        AcceptedInputTranscriptPort, AcceptedInputTranscriptResult, IdentifiedUserInput,
-    },
     agent_registry::AdoptionChatRegistry,
     catalog_service::{AgentCatalogService, CatalogEndpointResolver, ModelImageSupport},
     control_state::StoredControlInputEntry,
     queued_steer_delivery::QueuedSteerContent,
+    registered_input::InputPreambleSelection,
     session_types::{AgentSteerOptions, RunAgentTurnOptions},
     turn_terminal_settlement::{
         TurnEventMetadata, WorkingDirectorySettlement, WorkingDirectorySettlementPort,
     },
     types::{
         AgentTurnRunnerPort, ChatExecutionCommands, ExecutionOperationResult, PrepareSteerDelivery,
-        UserInputAdmissionOptions,
     },
 };
 use garcon_executor::{Executor, ExecutorOptions};
@@ -135,33 +133,12 @@ impl AgentTurnRunnerPort for Idle {
     }
 }
 
-#[async_trait(?Send)]
-impl AcceptedInputTranscriptPort for Idle {
-    fn has_matching_input(
-        &self,
-        _: &str,
-        _: &UserMessage,
-        _: &UserInputAdmissionOptions,
-    ) -> ExecutionOperationResult<bool> {
-        unexpected()
+impl InputPreambleSelection for Idle {
+    fn resolve(&self, _: &ChatRegistryEntry) -> Vec<Preamble> {
+        panic!("unexpected preamble resolution")
     }
-    async fn admit_input(
-        &self,
-        _: &str,
-        _: UserMessage,
-        _: IdentifiedUserInput<'_>,
-    ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
-        unexpected()
-    }
-    fn admit_queued_input(
-        &self,
-        _: &str,
-        _: UserMessage,
-        _: IdentifiedUserInput<'_>,
-    ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
-        unexpected()
-    }
-    fn discard_prepared_input(&self, _: &str, _: Option<&str>) -> ExecutionOperationResult<()> {
+
+    fn assert_composition(&self, _: &str, _: &[Preamble]) -> ExecutionOperationResult<()> {
         unexpected()
     }
 }
@@ -348,7 +325,7 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                         let fixture = Rc::new(Idle);
                         Ok(ExecutionRuntimeBindings {
                             turn_runner: fixture.clone(),
-                            input_transcript: fixture.clone(),
+                            preamble_selection: fixture.clone(),
                             commands: fixture.clone(),
                             catalog: Rc::new(AgentCatalogService::new(directory, fixture.clone())),
                             working_directory_settlement: fixture,

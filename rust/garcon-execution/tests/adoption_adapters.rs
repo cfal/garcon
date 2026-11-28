@@ -57,6 +57,8 @@ use garcon_ledger::adoption::{
 };
 use serde_json::{Value, json};
 
+#[path = "adoption_adapters/registered_input.rs"]
+mod registered_input;
 #[path = "adoption_adapters/transcript_commits.rs"]
 mod transcript_commits;
 #[path = "adoption_adapters/transcript_mutation.rs"]
