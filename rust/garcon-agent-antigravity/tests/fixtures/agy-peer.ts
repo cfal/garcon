@@ -46,10 +46,17 @@ for await (const line of createInterface({ input: process.stdin })) {
       send(reply(id, {}));
       break;
     case 'session/new':
-      send(reply(id, { sessionId, models: { currentModelId, availableModels }, configOptions: [mode] }));
+      send(reply(id, {
+        sessionId, models: { currentModelId, availableModels },
+        configOptions: setting === 'malformed-options' ? [{}] : setting === 'no-plan'
+          ? [{ ...mode, options: mode.options.filter(option => option.value !== 'plan') }]
+          : [mode],
+      }));
       break;
     case 'session/resume':
-      send(reply(id, { models: { currentModelId, availableModels } }));
+      send(reply(id, { models: setting === 'resume-default-unavailable'
+        ? { currentModelId: 'gemini-test-high', availableModels: availableModels.slice(1) }
+        : { currentModelId, availableModels } }));
       break;
     case 'session/set_model':
       currentModelId = params.modelId;
@@ -63,7 +70,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     case 'session/prompt': {
       const input = params.prompt[0]?.text;
       if (pending !== null) {
-        if (permission) send({ id, error: { code: -32603, message: refusal } });
+        if (permission || setting === 'refuse-steer') send({ id, error: { code: -32603, message: refusal } });
         else {
           send(end(pending));
           pending = null;

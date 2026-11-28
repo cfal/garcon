@@ -181,6 +181,104 @@ async fn api_key_status_runs_version_only_and_does_not_offer_login() {
     .await;
 }
 
+#[tokio::test]
+async fn disappearing_binary_after_authentication_has_no_selectable_models() {
+    bounded(async {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("agy");
+        executable(&binary, "#!/bin/sh\ntest \"$1\" = --version\n");
+        let config = AntigravityConfig::new(environment(
+            &binary,
+            Some("gemini-api-key"),
+            Some("test-key"),
+        ));
+        let account = AntigravityAccount::new(config, logger(root.path()));
+        assert!(
+            account
+                .auth
+                .status(CancellationToken::new())
+                .await
+                .unwrap()
+                .authenticated
+        );
+        fs::remove_file(&binary).await.unwrap();
+        assert!(
+            account
+                .catalog
+                .snapshot(catalog_request(false, false))
+                .await
+                .unwrap()
+                .models
+                .is_empty()
+        );
+        assert_eq!(
+            error_code(
+                account
+                    .catalog
+                    .snapshot(catalog_request(true, true))
+                    .await
+                    .unwrap_err()
+            ),
+            Code::BINARY_NOT_FOUND
+        );
+        account.stop();
+    })
+    .await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn retries_native_discovery_after_the_executable_is_no_longer_busy() {
+    bounded(async {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("agy");
+        executable(
+            &binary,
+            "#!/bin/sh\nprintf 'fixture-model\\tFixture Model\\n'\n",
+        );
+        let occupied = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&binary)
+            .unwrap();
+        let config = AntigravityConfig::new(environment(&binary, None, None));
+        let account = AntigravityAccount::new(config, logger(root.path()));
+        assert_eq!(
+            account
+                .catalog
+                .snapshot(catalog_request(false, false))
+                .await
+                .unwrap()
+                .models[0]
+                .value,
+            "default"
+        );
+        let error = account
+            .catalog
+            .snapshot(catalog_request(true, true))
+            .await
+            .unwrap_err();
+        let error = error.downcast::<AgentIntegrationError>().unwrap();
+        assert_eq!(error.code, Code::UNAVAILABLE);
+        assert!(error.retryable);
+        drop(occupied);
+        let snapshot = account
+            .catalog
+            .snapshot(catalog_request(true, true))
+            .await
+            .unwrap();
+        assert_eq!(
+            snapshot
+                .models
+                .iter()
+                .map(|model| model.value.as_str())
+                .collect::<Vec<_>>(),
+            ["default", "fixture-model"]
+        );
+        account.stop();
+    })
+    .await;
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn fences_unfinished_model_and_headless_auth_probes_across_successful_login() {
