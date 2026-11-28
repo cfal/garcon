@@ -9,6 +9,8 @@ pub mod combined_messages;
 mod executor_target;
 pub mod executors;
 pub mod files;
+pub mod gh;
+mod git_http_error;
 pub mod preambles;
 pub mod project_resolution;
 pub mod runtime;
