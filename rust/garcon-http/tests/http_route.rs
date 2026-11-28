@@ -96,6 +96,86 @@ const HOST: &str = "Host: localhost\r\n";
 const AUTHORIZED: &str = "Host: localhost\r\nAuthorization: Bearer fixture\r\n";
 
 #[tokio::test]
+async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
+    use garcon_http::{file_response::FileResponseBody, http_route_types::RouteBody};
+    use http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG};
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let file = root.path().join("data.txt");
+            let route = Route::with_file_body(
+                RouteMetadata {
+                    no_auth: true,
+                    ..Default::default()
+                },
+                move |_, url, _| {
+                    let file = file.clone();
+                    async move {
+                        let file = FileResponseBody::open(&file).await?;
+                        let mut response = Response::builder()
+                            .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+                            .header(ETAG, "\"current\"");
+                        if url.path() != "/implicit" {
+                            response = response.header(CONTENT_LENGTH, file.len());
+                        }
+                        Ok(response.body(RouteBody::File(file))?)
+                    }
+                },
+            );
+            let router = HttpRouter::new(
+                ["/explicit", "/implicit"]
+                    .into_iter()
+                    .map(|path| (path.into(), [(Method::GET, route.clone())].into()))
+                    .collect(),
+                HttpRouteOptions {
+                    base_path: String::new(),
+                    ..options(Rc::new(Cell::new(false)), false)
+                },
+                Rc::new(FixtureAuth),
+            )
+            .unwrap();
+            let (addr, shutdown) = start(router).await;
+            let root = root.path().to_owned();
+            let output = tokio::task::spawn_blocking(move || {
+                let run = |port: Option<u16>| {
+                    let mut command = Command::new("bun");
+                    command
+                        .arg(concat!(
+                            env!("CARGO_MANIFEST_DIR"),
+                            "/tests/oracles/file-response.ts"
+                        ))
+                        .arg(&root);
+                    if let Some(port) = port {
+                        command.arg(port.to_string());
+                    }
+                    let output = command.output().unwrap();
+                    assert!(
+                        output.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    garcon_js::json::parse(&String::from_utf8(output.stdout).unwrap()).unwrap()
+                };
+                let original = run(None);
+                let native = run(Some(addr.port()));
+                (original, native)
+            })
+            .await
+            .unwrap();
+            shutdown.cancel();
+            let (mut original, native) = output;
+            assert_eq!(
+                original["consumer"],
+                serde_json::json!({ "stoppedBeforeEof": true, "cancelled": true })
+            );
+            original.as_object_mut().unwrap().shift_remove("consumer");
+            assert_eq!(native, original);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn unmatched_paths_and_methods_validate_host_unless_shutting_down() {
     LocalSet::new()
         .run_until(async {

@@ -8,6 +8,7 @@ pub mod asset_cache;
 mod auth_body;
 pub mod compose_routes;
 pub mod compression;
+pub mod file_response;
 pub mod http_request;
 pub mod http_route;
 pub mod http_route_types;

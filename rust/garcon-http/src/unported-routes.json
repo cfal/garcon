@@ -105,7 +105,6 @@
   {"method":"DELETE","path":"/api/v1/app/saved-searches"},
   {"method":"PUT","path":"/api/v1/app/saved-searches/reorder"},
   {"method":"GET","path":"/api/v1/models"},
-  {"method":"POST","path":"/api/v1/scheduled-prompts/render"},
   {"method":"GET","path":"/api/v1/scheduled-prompts"},
   {"method":"POST","path":"/api/v1/scheduled-prompts"},
   {"method":"PUT","path":"/api/v1/scheduled-prompts"},
