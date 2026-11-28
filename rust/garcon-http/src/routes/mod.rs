@@ -9,6 +9,7 @@ pub mod combined_messages;
 pub mod executors;
 pub mod preambles;
 pub mod runtime;
+pub mod scheduled_prompts;
 pub mod snippets;
 pub mod r#static;
 pub mod tickets;
@@ -30,6 +31,9 @@ pub fn create_edge_routes(
     compose_routes([
         &auth::create_auth_routes(auth_routes),
         &runtime::create_runtime_routes(runtime, workspace_name),
+        &scheduled_prompts::create_scheduled_prompt_render_routes(Rc::new(
+            garcon_js::clock::SystemClock,
+        )),
         &r#static::create_static_routes(static_routes),
     ])
 }
