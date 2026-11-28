@@ -61,6 +61,30 @@ fn execution_dtos_round_trip_bun_json() {
 }
 
 #[test]
+fn prompt_surrogate_fact_is_not_sent_or_read_over_the_wire() {
+    let lines = fixtures();
+    let mut start: AgentStartRequestV5 = from_str(&lines[0]).unwrap();
+    let mut resume: AgentResumeRequestV5 = from_str(&lines[1]).unwrap();
+    assert!(!start.prompt_had_unpaired_surrogate);
+    assert!(!resume.prompt_had_unpaired_surrogate);
+
+    start.prompt_had_unpaired_surrogate = true;
+    resume.prompt_had_unpaired_surrogate = true;
+    assert_eq!(serde_json::to_string(&start).unwrap(), lines[0]);
+    assert_eq!(serde_json::to_string(&resume).unwrap(), lines[1]);
+
+    let with_claim = |wire: &str| {
+        let mut value: serde_json::Value = from_str(wire).unwrap();
+        value["promptHadUnpairedSurrogate"] = true.into();
+        serde_json::to_string(&value).unwrap()
+    };
+    let start: AgentStartRequestV5 = from_str(&with_claim(&lines[0])).unwrap();
+    let resume: AgentResumeRequestV5 = from_str(&with_claim(&lines[1])).unwrap();
+    assert!(!start.prompt_had_unpaired_surrogate);
+    assert!(!resume.prompt_had_unpaired_surrogate);
+}
+
+#[test]
 fn configuration_dtos_round_trip_bun_json() {
     let lines = fixtures();
     round_trip::<AgentSessionConfiguration>(&lines[4]);

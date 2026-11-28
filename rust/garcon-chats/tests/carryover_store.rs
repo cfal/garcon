@@ -1,13 +1,18 @@
 use std::{fs, path::Path, process::Command, rc::Rc, time::Duration};
 
-use garcon_base::{errors::error_metadata, keyed_lock::LockAborted};
+use garcon_base::{
+    domain_error::as_domain_error,
+    errors::{ErrorInput, error_metadata},
+    http_error::json_error_from_unknown,
+    keyed_lock::LockAborted,
+};
 use garcon_chats::{
     carryover::{
         garbage_collector::{CarryOverGarbageCollector, CarryOverGarbageCollectorDeps},
         segment_types::SeedSanitationOutcome,
         transcript_store::{
             CarryOverStoreError, CarryOverTranscriptStore, PrepareCarryOverSegmentRequest,
-            PreparedCarryOverSegment, as_carry_over_domain_error,
+            PreparedCarryOverSegment,
         },
     },
     registry_contracts::CarryOverSegmentRef,
@@ -79,6 +84,7 @@ async fn adoption_reads_the_captured_archive_and_preserves_errors_across_erasure
     );
     assert_eq!(metadata.name, "CarryOverHistoryUnavailableError");
     assert_eq!(error.to_string(), "Archived chat history is unavailable.");
+    assert_eq!(as_domain_error(error.as_ref()).unwrap().status, 422);
 }
 
 fn bun(mode: &str, workspace: &Path) -> Value {
@@ -279,10 +285,13 @@ async fn preserves_one_gap_and_asks_when_projection_eviction_leaves_the_lossless
     assert_eq!(store.load_all(&refs, None).await.unwrap(), history);
     let abort = CancellationToken::new();
     abort.cancel();
-    assert!(matches!(
-        store.load_all(&refs, Some(&abort)).await,
-        Err(CarryOverStoreError::Aborted(_))
-    ));
+    assert!(
+        store
+            .load_all(&refs, Some(&abort))
+            .await
+            .unwrap_err()
+            .is::<LockAborted>()
+    );
 
     let index = store.read_index(FIRST).await.unwrap();
     let path = dir
@@ -291,15 +300,22 @@ async fn preserves_one_gap_and_asks_when_projection_eviction_leaves_the_lossless
         .join(FIRST)
         .join(&index.pages[0].file);
     fs::write(path, b"corrupt").unwrap();
-    let error = store.load_all(&refs, None).await.unwrap_err();
+    let erased = store.load_all(&refs, None).await.unwrap_err();
+    let response =
+        json_error_from_unknown(ErrorInput::Error(erased.as_ref()), None, None, None).unwrap();
+    let body: Value = json::from_slice(response.body()).unwrap();
+    assert_eq!(response.status(), 422, "{body}");
+    assert_eq!(body["errorCode"], "CARRYOVER_HISTORY_UNAVAILABLE");
+    assert_eq!(body["retryable"], false);
+    let domain = as_domain_error(erased.as_ref()).unwrap();
+    assert_eq!(domain.code, ErrorCode::CARRYOVER_HISTORY_UNAVAILABLE);
+    assert_eq!(domain.kind.name(), "CarryOverHistoryUnavailableError");
+    assert!(std::error::Error::source(domain).is_some());
+    let error = store.assert_available(&refs, None).await.unwrap_err();
     assert_eq!(
-        as_carry_over_domain_error(&error).unwrap().code,
+        as_domain_error(error.as_ref()).unwrap().code,
         ErrorCode::CARRYOVER_HISTORY_UNAVAILABLE
     );
-    assert!(matches!(
-        store.assert_available(&refs, None).await,
-        Err(CarryOverStoreError::Unavailable(_))
-    ));
 }
 
 #[tokio::test(start_paused = true)]

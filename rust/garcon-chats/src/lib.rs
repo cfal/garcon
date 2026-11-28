@@ -1,7 +1,12 @@
 //! Chat authority for the controller.
 
+pub mod agent_child_turn_replies;
+pub mod agent_command_rejections;
+pub mod agent_command_replies;
+pub mod agent_delegation;
 pub mod agent_ownership_journal;
 pub mod agent_ownership_journal_format;
+pub mod agent_start_progress;
 pub mod carryover;
 pub mod chat_activity_outcomes;
 pub mod chat_activity_status;
@@ -26,7 +31,6 @@ pub mod registry_contracts;
 pub mod registry_entry_codec;
 pub mod shares;
 pub mod store;
-pub mod task_worker;
 pub mod token_fitting;
 pub mod transcript_export;
 pub mod transcript_rendering;

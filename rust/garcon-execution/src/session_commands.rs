@@ -12,7 +12,6 @@ use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
 };
 use garcon_contract::{
-    async_user_questions::async_question_reply_text,
     chat_command_contracts::{
         AgentRunCommandRequest, AgentTurnAcknowledgement, AgentTurnCommandResponse, CommandStatus,
         PermissionFallbackPolicy,
@@ -22,12 +21,11 @@ use garcon_contract::{
         ApplyChatTagDeltaRequest, CHAT_TAG_ERROR_CODES, ChatTagSaveFailedCode,
         ChatTagSaveUnknownCode, CommandTagMutationOutcome,
     },
-    chat_types::ChatMessage,
     error_codes::ErrorCode,
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
 };
 use garcon_js::{OptionalNullable, json::Opaque};
-use garcon_ledger::{contracts::LedgerRowData, store::TranscriptLedgerStore};
+use garcon_ledger::store::TranscriptLedgerStore;
 
 use crate::{
     agent_run_command_input::{agent_run_command_payload, run_exclusions, run_options_for_command},
@@ -37,11 +35,11 @@ use crate::{
     chat_command_settlement::ChatCommandSettlement,
     command_ledger::{
         CommandLedger, CommandLedgerRecord, CommandLedgerStatus, LedgerAcceptInput,
-        LedgerAcceptResult, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
-        command_payload_hash,
+        PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key, command_payload_hash,
     },
     command_support::{
-        CommandSupport, assert_content, require_message_id, require_request_id, validation,
+        CommandSupport, QuestionReplyInput, accepted_record, assert_content, assert_question_reply,
+        idempotency_conflict, require_message_id, require_request_id, validation,
     },
     command_validation_error::CommandValidationError,
     control_state::StoredChatExecutionControlState,
@@ -113,7 +111,18 @@ impl SessionCommands {
         self.support
             .assert_current_transcript_view(chat_id, &input.transcript_view_id)
             .await?;
-        self.assert_question_reply(&input)?;
+        assert_question_reply(
+            &self.support.chats,
+            &self.transcripts,
+            QuestionReplyInput {
+                chat_id,
+                transcript_view_id: &input.transcript_view_id,
+                content: &input.command,
+                expected_agent_id: input.expected_agent_id.as_deref(),
+                expected_epoch: input.expected_agent_ownership_epoch.as_deref(),
+                reply: input.question_reply.as_ref(),
+            },
+        )?;
         let request = require_request_id(&input.client_request_id)?;
         let message = require_message_id(&input.client_message_id)?;
         let payload = agent_run_command_payload(&input, message)?;
@@ -137,11 +146,7 @@ impl SessionCommands {
                     entry_id: None,
                 })
                 .await?;
-            let (record, duplicate) = match accepted {
-                LedgerAcceptResult::Accepted { record } => (record, false),
-                LedgerAcceptResult::Duplicate { record } => (record, true),
-                LedgerAcceptResult::Conflict { .. } => return Err(idempotency_conflict().into()),
-            };
+            let (record, duplicate) = accepted_record(accepted)?;
             self.schedule(record, duplicate, &input, message, deadline)
                 .await?
         };
@@ -374,73 +379,6 @@ impl SessionCommands {
         Ok(())
     }
 
-    fn assert_question_reply(
-        &self,
-        input: &AgentRunCommandRequest,
-    ) -> ExecutionOperationResult<()> {
-        let Some(reply) = input.question_reply.as_ref() else {
-            return Ok(());
-        };
-        let chat_id = input.chat_id.as_str();
-        if self.support.chats.get_chat(chat_id).is_none_or(|chat| {
-            input.expected_agent_id.as_ref() != Some(&chat.agent_id)
-                || input.expected_agent_ownership_epoch.as_ref()
-                    != Some(&chat.agent_ownership_epoch)
-        }) {
-            return Err(validation(
-                ErrorCode::STALE_CHAT_OWNERSHIP,
-                "The question belongs to a previous chat owner",
-                409,
-            )
-            .into());
-        }
-        let invalid_source = || {
-            validation(
-                ErrorCode::VALIDATION_FAILED,
-                "The question source or reply text is invalid",
-                400,
-            )
-        };
-        let view = self.transcripts.current_view(chat_id)?;
-        let (Some(source), Some(view)) = (reply.source.as_ref(), view) else {
-            return Err(invalid_source().into());
-        };
-        if source.chat_id != chat_id
-            || source.transcript_view_id != input.transcript_view_id
-            || view.view_id.as_str() != source.transcript_view_id
-            || source.ordinal < view.content_start_ordinal
-            || source.ordinal > self.transcripts.high_watermark(chat_id)?.ordinal
-            || input.command != async_question_reply_text(reply)
-        {
-            return Err(invalid_source().into());
-        }
-        let rows = self.transcripts.replay_rows(
-            chat_id,
-            &view.view_id,
-            source.ordinal.saturating_sub(1),
-            source.ordinal,
-            1,
-        )?;
-        if let Some(LedgerRowData::ProviderRow {
-            message: ChatMessage::Assistant(message),
-        }) = rows.first().map(|row| &row.data)
-            && let Some(questions) = &message.questions
-            && questions
-                .questions
-                .iter()
-                .find(|question| question.id == reply.question_id)
-                .is_some_and(|question| question.prompt == reply.question)
-        {
-            return Ok(());
-        }
-        Err(validation(
-            ErrorCode::VALIDATION_FAILED,
-            "The source does not contain this question",
-            400,
-        )
-        .into())
-    }
-
     async fn apply_post_admission_tags(
         &self,
         mut response: AgentTurnCommandResponse,
@@ -486,14 +424,6 @@ fn requested<'a>(input: &'a OptionalNullable<String>, stored: Option<&'a str>) -
     } else {
         input.as_deref()
     }
-}
-
-fn idempotency_conflict() -> CommandValidationError {
-    validation(
-        ErrorCode::IDEMPOTENCY_CONFLICT,
-        "clientRequestId was reused with different payload",
-        409,
-    )
 }
 
 fn replay_direct(

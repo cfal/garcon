@@ -28,7 +28,7 @@ use garcon_http::routes::{
     auth::AuthRoutes, create_edge_routes, executors::create_executor_connection_routes,
     files::create_files_routes, gh::create_gh_routes, git::create_git_routes,
     project_resolution::create_project_resolution_routes, r#static::StaticRoutes,
-    tickets::create_ticket_routes,
+    terminals::create_terminal_routes, tickets::create_ticket_routes,
 };
 use garcon_http::ws::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets};
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
@@ -406,6 +406,8 @@ async fn bind_controller(
     })?;
     let chats = start_chat_surface(ChatSurfaceOptions {
         workspace: lease.workspace_dir(),
+        base_path: config.base_path.clone(),
+        trust_proxy: config.trust_proxy_enabled,
         instance_id: runtime.identity.instance_id.clone(),
         local: local.clone(),
         config: executors.clone(),
@@ -415,7 +417,7 @@ async fn bind_controller(
         bind_browser: Box::new({
             let instance_id = runtime.identity.instance_id.clone();
             let (auth, clock, unported_log) = (auth.clone(), clock.clone(), unported_log.clone());
-            move |chat| {
+            move |chat, terminals| {
                 BrowserSockets::new_with_chat_services(
                     socket_options,
                     auth,
@@ -423,6 +425,7 @@ async fn bind_controller(
                     clock,
                     unported_log,
                     chat,
+                    terminals,
                 )
             }
         }),
@@ -492,6 +495,7 @@ async fn bind_controller(
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
             &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),
             &create_git_routes(chats.execution.manager.clone(), git_budget_ms),
+            &create_terminal_routes(chats.terminals.clone()),
             &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
             &providers.routes(&browser_sockets),
             &catalog_routes,

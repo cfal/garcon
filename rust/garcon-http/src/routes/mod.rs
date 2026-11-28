@@ -3,6 +3,7 @@ pub mod auth;
 pub mod chat_boards;
 pub mod chat_canvases;
 pub mod chat_details;
+pub mod chat_export;
 pub mod chat_messages;
 pub mod chat_rows;
 pub mod chat_snapshot;
@@ -19,8 +20,10 @@ pub mod project_resolution;
 pub mod pull_request_reviews;
 pub mod runtime;
 pub mod scheduled_prompts;
+pub mod shares;
 pub mod snippets;
 pub mod r#static;
+pub mod terminals;
 pub mod tickets;
 mod transcript_history_error;
 
