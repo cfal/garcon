@@ -1,0 +1,11 @@
+{
+  "module": "server-agents/shell/src/source.ts",
+  "tests": [],
+  "inputs": "rust/garcon-agent-shell/tests/inputs/source.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 20,
+  "sha256": "3cdbecb570d405eb3e1ffbb061a02bf551e11a2393d97578c4378e97f2cf8d1e"
+}
