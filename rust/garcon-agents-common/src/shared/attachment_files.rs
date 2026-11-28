@@ -1,6 +1,8 @@
 //! Ports `server-agents/common/src/shared/attachment-files.ts`.
 
-use std::borrow::Cow;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{borrow::Cow, future::Future};
 
 use garcon_contract::attachments::chat_attachment_extension;
 use garcon_interface::resources::ExecutorResult;
@@ -28,9 +30,19 @@ pub struct MaterializedAttachmentFiles<'a> {
 impl MaterializedAttachmentFiles<'_> {
     /// Removes the files written, whatever has become of them.
     pub async fn cleanup(&self) {
-        if let Some(directory) = &self.directory {
-            let _ = tokio::fs::remove_dir_all(directory).await;
-        }
+        cleanup_directory(self.directory.as_deref()).await;
+    }
+
+    /// Returns cleanup that outlives the attachment input. Dropping it does not remove anything.
+    pub fn into_cleanup(self) -> impl Future<Output = ()> + 'static + use<> {
+        let directory = self.directory;
+        async move { cleanup_directory(directory.as_deref()).await }
+    }
+}
+
+async fn cleanup_directory(directory: Option<&str>) {
+    if let Some(directory) = directory {
+        let _ = tokio::fs::remove_dir_all(directory).await;
     }
 }
 
@@ -46,9 +58,12 @@ pub async fn materialize_attachment_files<'a>(
     if attachments.is_empty() {
         return Ok(MaterializedAttachmentFiles::default());
     }
-    let directory = tempfile::Builder::new()
-        .prefix(&format!("{directory_prefix}-"))
-        .tempdir_in(std::env::temp_dir())?;
+    let prefix = format!("{directory_prefix}-");
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(&prefix);
+    #[cfg(unix)]
+    builder.permissions(std::fs::Permissions::from_mode(0o700));
+    let directory = builder.tempdir_in(std::env::temp_dir())?;
     let path = directory.path().to_string_lossy().into_owned();
     let files = write_attachments(&path, attachments).await?;
     let _ = directory.keep();
@@ -373,6 +388,48 @@ mod tests {
             .unwrap();
         assert!(none.files.is_empty());
         none.cleanup().await;
+    }
+
+    #[tokio::test]
+    async fn owned_cleanup_can_remove_an_empty_materialization_after_the_input_is_gone() {
+        let (directory, cleanup) = {
+            let invalid = Owned {
+                data: "not a data url".to_owned(),
+                name: None,
+                mime_type: None,
+            };
+            let materialized =
+                materialize_attachment_files("garcon-attachment-test", &[invalid.input()])
+                    .await
+                    .unwrap();
+            assert!(materialized.files.is_empty());
+            (
+                materialized.directory.clone().unwrap(),
+                materialized.into_cleanup(),
+            )
+        };
+        assert!(tokio::fs::metadata(&directory).await.unwrap().is_dir());
+        cleanup.await;
+        assert_eq!(
+            tokio::fs::metadata(&directory).await.unwrap_err().kind(),
+            std::io::ErrorKind::NotFound,
+        );
+    }
+
+    #[tokio::test]
+    async fn dropping_uninvoked_cleanup_leaves_the_directory_untouched() {
+        let input = Owned {
+            data: "not a data url".to_owned(),
+            name: None,
+            mime_type: None,
+        };
+        let materialized = materialize_attachment_files("garcon-attachment-test", &[input.input()])
+            .await
+            .unwrap();
+        let directory = materialized.directory.clone().unwrap();
+        drop(materialized.into_cleanup());
+        assert!(tokio::fs::metadata(&directory).await.unwrap().is_dir());
+        tokio::fs::remove_dir(&directory).await.unwrap();
     }
 
     #[test]
