@@ -1,0 +1,212 @@
+//! Ports `server/controller/chats/agent-start-progress.ts`.
+
+use std::{
+    cell::{Cell, RefCell},
+    error::Error,
+    rc::Rc,
+};
+
+use garcon_base::{
+    domain_error::DomainError,
+    errors::error_metadata,
+    log::{Logger, create_logger},
+};
+use garcon_contract::{
+    agent_start_progress::{
+        AGENT_START_PROGRESS_CONTENT, AgentStartProgressNoticeDetail, AgentStartProgressNoticeKind,
+        AgentStartProgressPhase,
+    },
+    transcript_notice_details::TranscriptNoticeDetail,
+};
+use garcon_ledger::{
+    contracts::{LedgerRowData, RunOutcome, TranscriptViewId},
+    service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
+    sqlite_operations::LedgerResult,
+};
+use tokio_util::sync::CancellationToken;
+
+use crate::agent_command_replies::{AgentCommandNotice, AgentCommandNotices};
+
+type Unsubscribe = Box<dyn Fn()>;
+
+pub struct AgentStartProgress {
+    notices: Rc<dyn AgentCommandNotices>,
+    chat_id: String,
+    turn_id: String,
+    view_id: TranscriptViewId,
+    last_phase: Cell<Option<AgentStartProgressPhase>>,
+    signal: CancellationToken,
+    done: CancellationToken,
+    unsubscribe: RefCell<Option<Unsubscribe>>,
+}
+
+impl AgentStartProgress {
+    pub fn new(
+        notices: Rc<dyn AgentCommandNotices>,
+        ledger: &TranscriptLedgerService,
+        chat_id: &str,
+        turn_id: &str,
+        signal: CancellationToken,
+    ) -> LedgerResult<Rc<Self>> {
+        let view_id = notices
+            .existing_current_view(chat_id)?
+            .ok_or("Accepted child has no transcript view")?;
+        let progress = Rc::new(Self {
+            notices,
+            chat_id: chat_id.to_owned(),
+            turn_id: turn_id.to_owned(),
+            view_id,
+            last_phase: Cell::new(None),
+            signal,
+            done: CancellationToken::new(),
+            unsubscribe: RefCell::default(),
+        });
+        progress.unsubscribe.replace(Some(ledger.subscribe(Rc::new({
+            let weak = Rc::downgrade(&progress);
+            move |event| {
+                if let Some(progress) = weak.upgrade() {
+                    progress.on_commit(&event);
+                }
+                TranscriptCommitWork::Complete(Ok(()))
+            }
+        }))));
+        if !progress.signal.is_cancelled() {
+            let weak = Rc::downgrade(&progress);
+            let done = progress.done.clone();
+            let signal = progress.signal.clone();
+            tokio::task::spawn_local(async move {
+                tokio::select! {
+                    biased;
+                    () = done.cancelled() => {},
+                    () = signal.cancelled() => if let Some(progress) = weak.upgrade() {
+                        progress.finish_failure(AgentStartProgressPhase::Interrupted, None);
+                    },
+                }
+            });
+        }
+        Ok(progress)
+    }
+
+    pub fn report(
+        &self,
+        phase: AgentStartProgressPhase,
+        explanation: Option<&str>,
+    ) -> LedgerResult<()> {
+        use AgentStartProgressPhase::*;
+        if self.done.is_cancelled()
+            || self.last_phase.get() == Some(phase)
+            || (self.signal.is_cancelled() && !matches!(phase, Failed | Interrupted))
+        {
+            return Ok(());
+        }
+        if self.notices.existing_current_view(&self.chat_id)?.as_ref() != Some(&self.view_id) {
+            return Ok(());
+        }
+        // INFALLIBLE: the contract defines content for every phase.
+        let content = AGENT_START_PROGRESS_CONTENT
+            .iter()
+            .find(|(candidate, _)| *candidate == phase)
+            .expect("progress phase has content")
+            .1;
+        let content = explanation
+            .filter(|explanation| !explanation.is_empty())
+            .map_or_else(
+                || content.to_owned(),
+                |explanation| format!("{content} {explanation}"),
+            );
+        self.notices.append_notice(
+            &self.chat_id,
+            &self.view_id,
+            AgentCommandNotice {
+                title: "Agent startup".to_owned(),
+                content,
+                at: None,
+                detail: TranscriptNoticeDetail::AgentStartProgress(
+                    AgentStartProgressNoticeDetail {
+                        kind: AgentStartProgressNoticeKind::AgentStartProgress,
+                        phase,
+                    },
+                ),
+            },
+        )?;
+        self.last_phase.set(Some(phase));
+        if matches!(phase, Started | Failed | Interrupted) {
+            self.dispose();
+        }
+        Ok(())
+    }
+
+    pub fn fail(self: &Rc<Self>, error: &(dyn Error + 'static)) {
+        let explanation = error
+            .downcast_ref::<DomainError>()
+            .map(|error| error.message.as_str());
+        if self.signal.is_cancelled() {
+            // Already queued commit notifications precede the abort fallback.
+            let progress = self.clone();
+            let explanation = explanation.map(str::to_owned);
+            tokio::task::spawn_local(async move {
+                progress
+                    .finish_failure(AgentStartProgressPhase::Interrupted, explanation.as_deref());
+            });
+        } else {
+            self.finish_failure(AgentStartProgressPhase::Failed, explanation);
+        }
+    }
+
+    fn finish_failure(&self, phase: AgentStartProgressPhase, explanation: Option<&str>) {
+        if let Err(error) = self.report(phase, explanation) {
+            let name = error_metadata(error.as_ref()).name;
+            create_logger("agent-start-progress").warn(&format!(
+                "Startup outcome notice could not be recorded: chatId={} errorType={name}",
+                self.chat_id
+            ));
+        }
+        self.dispose();
+    }
+
+    fn on_commit(&self, event: &TranscriptCommitEvent) {
+        match event {
+            TranscriptCommitEvent::ViewReplaced {
+                chat_id,
+                previous_view_id,
+                ..
+            } if chat_id == &self.chat_id && previous_view_id == &self.view_id => self.dispose(),
+            TranscriptCommitEvent::RunEnded {
+                chat_id,
+                view_id,
+                run_id,
+                row,
+                ..
+            } if chat_id == &self.chat_id
+                && view_id == &self.view_id
+                && run_id == &self.turn_id =>
+            {
+                match row.data {
+                    LedgerRowData::RunEnded {
+                        outcome: RunOutcome::Failed,
+                        ..
+                    } => self.finish_failure(AgentStartProgressPhase::Failed, None),
+                    LedgerRowData::RunEnded {
+                        outcome: RunOutcome::Interrupted,
+                        ..
+                    } => self.finish_failure(AgentStartProgressPhase::Interrupted, None),
+                    _ => self.dispose(),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn dispose(&self) {
+        self.done.cancel();
+        if let Some(unsubscribe) = self.unsubscribe.take() {
+            unsubscribe();
+        }
+    }
+}
+
+impl Drop for AgentStartProgress {
+    fn drop(&mut self) {
+        self.dispose();
+    }
+}

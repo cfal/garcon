@@ -1,0 +1,6 @@
+{"fn":"isDirectDelegatedChild","args":["1000000000000001","1000000000000002",{"parentChatId":"1000000000000001"}]}
+{"fn":"isDirectDelegatedChild","args":["1000000000000001","1000000000000001",{"parentChatId":"1000000000000001"}]}
+{"fn":"isDirectDelegatedChild","args":["1000000000000001","1000000000000002",{"parentChatId":"1000000000000003"}]}
+{"fn":"isDirectDelegatedChild","args":["1000000000000001","1000000000000002",null]}
+{"fn":"isDirectDelegatedChild","args":["1000000000000001","1000000000000002",{"parentChatId":null}]}
+{"fn":"isDirectDelegatedChild","args":["__proto__","\u212a\u0131\u4e2d\ud83d\ude00e\u0301",{"parentChatId":"__proto__"}]}
