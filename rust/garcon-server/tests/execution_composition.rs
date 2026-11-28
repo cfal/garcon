@@ -30,9 +30,7 @@ use garcon_execution::{
     queued_steer_delivery::QueuedSteerContent,
     registered_input::InputPreambleSelection,
     session_types::{AgentSteerOptions, RunAgentTurnOptions},
-    turn_terminal_settlement::{
-        TurnEventMetadata, WorkingDirectorySettlement, WorkingDirectorySettlementPort,
-    },
+    transcript_notice_writer::{AppendTranscriptNotice, TranscriptNoticeInput},
     types::{
         AgentTurnRunnerPort, ChatExecutionCommands, ExecutionOperationResult, PrepareSteerDelivery,
     },
@@ -44,6 +42,7 @@ use garcon_interface::{
 };
 use garcon_ledger::{
     adoption::{CarryoverQuarantine, TranscriptAdoptionOptions, TranscriptFrozenHistory},
+    contracts::TranscriptViewId,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
     store::TranscriptLedgerStore,
@@ -177,14 +176,13 @@ impl CatalogEndpointResolver for Idle {
     }
 }
 
-#[async_trait(?Send)]
-impl WorkingDirectorySettlementPort for Idle {
-    async fn settle(
+impl AppendTranscriptNotice for Idle {
+    fn append_notice(
         &self,
         _: &str,
-        _: &TurnEventMetadata,
-        _: &dyn Fn() -> bool,
-    ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
+        _: &TranscriptViewId,
+        _: TranscriptNoticeInput<'_>,
+    ) -> ExecutionOperationResult<()> {
         unexpected()
     }
 }
@@ -328,7 +326,8 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                             preamble_selection: fixture.clone(),
                             commands: fixture.clone(),
                             catalog: Rc::new(AgentCatalogService::new(directory, fixture.clone())),
-                            working_directory_settlement: fixture,
+                            chat_mutation_lock: Rc::default(),
+                            notices: fixture,
                         })
                     }
                 }))

@@ -44,6 +44,7 @@ use garcon_execution::{
     queued_steer_delivery::QueuedSteerContent,
     reference_writes::RetainExecutorReferences,
     registered_input::{InputPreambleSelection, RegisteredInputTranscript},
+    registered_working_directory::RegisteredWorkingDirectory,
     remote_client::RemoteExecutorClientFactory,
     runtime_router::{
         AgentRuntimeRouterOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
@@ -51,8 +52,9 @@ use garcon_execution::{
     session_types::{
         PersistedChatExecutionConfig, RunAgentTurnOptions, require_chat_execution_config,
     },
-    turn_terminal_settlement::WorkingDirectorySettlementPort,
+    transcript_notice_writer::AppendTranscriptNotice,
     types::{AgentTurnRunnerPort, ChatExecutionQueries, ExecutionOperationResult},
+    working_directory_settlement::WorkingDirectorySettler,
 };
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_js::clock::{SystemClock, performance_now_ms};
@@ -134,7 +136,8 @@ pub struct ExecutionRuntimeBindings {
     pub preamble_selection: Rc<dyn InputPreambleSelection>,
     pub commands: Rc<dyn ExecutionCommandBindings>,
     pub catalog: Rc<AgentCatalogService>,
-    pub working_directory_settlement: Rc<dyn WorkingDirectorySettlementPort>,
+    pub chat_mutation_lock: Rc<KeyedLock>,
+    pub notices: Rc<dyn AppendTranscriptNotice>,
 }
 
 /// Startup's read phase. Neither a coordinator nor a command facet is
@@ -238,6 +241,15 @@ impl ExecutionReadHandles {
                         self.directory.clone(),
                         runtime.catalog,
                     )),
+                    working_directory_settlement: Some(Rc::new(WorkingDirectorySettler::new(
+                        Rc::new(RegisteredWorkingDirectory {
+                            chats: dispatch.chats.clone(),
+                            executors: self.manager.clone(),
+                            ledger: dispatch.ledger_store.clone(),
+                            notices: runtime.notices,
+                        }),
+                        runtime.chat_mutation_lock,
+                    ))),
                     host: Rc::new(CoordinatorHost {
                         chats: dispatch.chats,
                         manager: self.manager.clone(),
@@ -245,7 +257,6 @@ impl ExecutionReadHandles {
                         command_ledger: self.command_ledger.clone(),
                         commands: runtime.commands,
                     }),
-                    working_directory_settlement: Some(runtime.working_directory_settlement),
                     selection_admission_lock: dispatch.selection_admission_lock,
                     unhandled_rejections: dispatch.unhandled_rejections,
                 },
