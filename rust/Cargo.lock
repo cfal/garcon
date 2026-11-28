@@ -1085,6 +1085,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "garcon-agent-factory"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "garcon-agents-common",
+ "garcon-base",
+ "garcon-cases",
+ "garcon-contract",
+ "garcon-interface",
+ "garcon-js",
+ "indexmap",
+ "nix",
+ "regress",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "garcon-agent-opencode"
 version = "0.0.0"
 dependencies = [

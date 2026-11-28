@@ -1,0 +1,15 @@
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"id":"r","name":"R_e-a d","input":{"filePath":"/work/\u4e2d\ud83d\ude00","startLine":"0x10","numLines":"","endLine":"Infinity"}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"id":"r2","toolName":"read","parameters":{"path":"/work/a","offset":"\u00a0-2.5\u00a0","limit":"+0x10"}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"id":"e","toolName":"Edit","parameters":{"oldString":"old","new_str":"new","changes":[{"path":"/work/a","kind":"update"}]}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"toolId":"Apply_Patch","parameters":null,"input":{"file_path":"/work/a","old_string":"","new_string":"new"}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"toolName":" GReP ","parameters":{"pattern":"^todo","path":"/work"}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"toolName":"Glob","parameters":{"pattern":"**/*.ts"}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"toolName":"Create","input":{"path":"/work/new","content":""}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"toolName":"WebSearch","input":{"query":"\u0131 \u212a e\u0301"}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"toolName":"fetch-url","parameters":{"url":"https://example.invalid/a","objective":"Read"}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"toolName":"Task","parameters":{"subagentType":"review","description":"Review","prompt":"Check output","model":"synthetic","resume":"prior"}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"toolName":"Toda\u00a0unknown","parameters":{"3":"third","2":"second","__proto__":{"id":0},"constructor":"synthetic","toString":true}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"toolName":"TodoWrite","parameters":{"todos":"1.\u00a0[in_progress]\tReview\n[completed] Done\n2. [invalid] Ignore\n3. [pending]   \n5. [pending] One\u2028Two"}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"toolName":"TodoWrite","input":{"items":[{"content":"Valid","status":"pending"},{"content":"Unknown","status":"invalid"}]}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"toolName":"Execute","input":{"command":17,"cmd":"ignored non-nullish precedence"}}]}
+{"fn":"convertFactoryToolUse","args":["2026-01-01T00:00:00.000Z",{"name":"Read","parameters":[],"input":{"file_path":"/work/not-used"}}]}
