@@ -1297,6 +1297,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures",
+ "garcon-agent-claude",
  "garcon-agent-direct-anthropic-compatible",
  "garcon-agent-direct-openai-compatible",
  "garcon-agent-direct-openai-responses-compatible",
