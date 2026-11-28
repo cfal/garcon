@@ -622,7 +622,7 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
                 let Route::Ported { handler, .. } = route else { panic!("fixture route not mounted"); };
                 let context = HttpRouteContext { principal: Some(ServerPrincipal::Local), peer };
                 handler(request, url, context).await.unwrap().map(|body| match body {
-                    RouteBody::Buffered(body) => body.unwrap_or_default().into(),
+                    RouteBody::Buffered(body) => garcon_http::file_response::buffered_body(body.unwrap_or_default()),
                     RouteBody::File(_) => panic!("fixture routes answer with buffered bodies"),
                 })
             }

@@ -19,7 +19,7 @@ const FILE_CHUNK_BYTES: usize = 64 * 1024;
 
 pub type HttpResponseBody = UnsyncBoxBody<Bytes, io::Error>;
 
-pub(crate) fn buffered_body(bytes: Bytes) -> HttpResponseBody {
+pub fn buffered_body(bytes: Bytes) -> HttpResponseBody {
     Full::new(bytes)
         .map_err(|never: Infallible| match never {})
         .boxed_unsync()
