@@ -597,6 +597,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn start_sweeps_unreferenced_carryover_but_preserves_registry_roots() {
+        use garcon_chats::{
+            carryover::{
+                segment_types::SeedSanitationOutcome,
+                transcript_store::{CarryOverTranscriptStore, PrepareCarryOverSegmentRequest},
+            },
+            registry_entry_codec::normalize_chat_registry_entry,
+            store::{ChatRegistry, NewChatRegistryEntry},
+        };
+        use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
+
+        LocalSet::new()
+            .run_until(async {
+                const CHAT: &str = "1787000000000000";
+                const ROOT: &str = "11111111-1111-4111-8111-111111111111";
+                const ORPHAN: &str = "22222222-2222-4222-8222-222222222222";
+                const AT: &str = "2026-01-01T00:00:00.000Z";
+                let dir = tempfile::tempdir().unwrap();
+                let config = config(dir.path());
+                let workspace = Path::new(&config.workspace_dir);
+                fs::create_dir_all(workspace).await.unwrap();
+                open_workspace(workspace).await.unwrap();
+                let archive = CarryOverTranscriptStore::new(workspace, Default::default());
+                archive.initialize().await.unwrap();
+                for id in [ROOT, ORPHAN] {
+                    let prepared = archive
+                        .prepare_segment(PrepareCarryOverSegmentRequest {
+                            operation_id: "fixture",
+                            id,
+                            seed_sanitation: SeedSanitationOutcome::NotApplicable,
+                            messages: vec![ChatMessage::Assistant(AssistantMessage {
+                                timestamp: AT.into(),
+                                content: "Synthetic archive".into(),
+                                questions: None,
+                            })],
+                            signal: None,
+                        })
+                        .await
+                        .unwrap();
+                    prepared.commit().await.unwrap();
+                    prepared.release_root();
+                }
+                let abandoned = workspace.join("carryover-transcripts/tmp/abandoned");
+                fs::create_dir(&abandoned).await.unwrap();
+                let registry = ChatRegistry::open(workspace).await.unwrap();
+                let raw = serde_json::json!({
+                    "agentId": "codex", "agentOwnershipEpoch": "fixture-epoch",
+                    "projectPath": "/fixture", "model": "fixture-model",
+                    "agentSettingsById": {}, "parentChatId": null, "lineage": null,
+                    "nativeSeedReceipt": null, "carryOverMigrationQuarantine": null,
+                    "preambleSelection": {"revision": 0, "orderedPreambleIds": []},
+                    "carryOverSegments": [{"id": ROOT, "agentId": "codex", "model": "fixture-model",
+                        "capturedAt": AT, "storedMessageCount": 1, "visibleMessageCount": 1, "trailingHandoff": null}],
+                });
+                registry
+                    .add_chat(NewChatRegistryEntry {
+                        id: garcon_contract::chat_id::parse_chat_id(&Value::String(CHAT.into())).unwrap(),
+                        entry: normalize_chat_registry_entry(raw.as_object().unwrap(), CHAT).unwrap(),
+                    })
+                    .unwrap();
+                registry.flush().await.unwrap();
+                drop(registry);
+
+                let segments = workspace.join("carryover-transcripts/segments");
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                assert!(segments.join(ROOT).is_dir());
+                assert!(!segments.join(ORPHAN).exists());
+                assert!(!abandoned.exists());
+                controller.shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn initializes_telegram_secrets_before_publishing_readiness() {
         LocalSet::new()
             .run_until(async {

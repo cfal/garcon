@@ -49,7 +49,7 @@ use garcon_ledger::{
 use garcon_stores::{executors::config_store::ExecutorConfigStore, settings::SettingsStore};
 use indexmap::IndexMap;
 
-use super::{ChatReadPorts, ChatReadStartup, ChatReadStorage};
+use super::{ChatReadPorts, ChatReadStartup, ChatReadStorage, carryover::CarryoverLifecycle};
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -69,6 +69,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
 struct OpenedChatStores {
     storage: ChatReadStorage,
     ownership: Rc<AgentOwnershipJournal>,
+    carryover: Rc<CarryoverLifecycle>,
     metadata: Rc<MetadataIndex>,
     metadata_source: Rc<LedgerMetadataSource>,
     chat_mutation_lock: Rc<KeyedLock>,
@@ -81,6 +82,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) execution: ExecutionReadHandles,
     chats: Rc<ChatRegistry>,
     ledger: Rc<TranscriptLedgerService>,
+    carryover: Rc<CarryoverLifecycle>,
     metadata: Rc<MetadataIndex>,
     reader: Rc<TranscriptViewReader>,
     wiring: Rc<ServerEventWiring>,
@@ -193,6 +195,8 @@ pub(crate) async fn start_chat_surface(
                     },
                 )
                 .await?;
+                let carryover_lifecycle =
+                    CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await?;
                 let adoption = storage.transcript_adoption(
                     foundation.directory,
                     carryover,
@@ -226,6 +230,7 @@ pub(crate) async fn start_chat_surface(
                 *opened = Some(OpenedChatStores {
                     storage,
                     ownership,
+                    carryover: carryover_lifecycle,
                     metadata,
                     metadata_source,
                     chat_mutation_lock,
@@ -331,6 +336,7 @@ pub(crate) async fn start_chat_surface(
         execution,
         chats,
         ledger,
+        carryover: opened.carryover,
         metadata: surface.metadata,
         reader: surface.reader,
         wiring,
@@ -355,6 +361,7 @@ impl StartedChatSurface {
     }
 
     pub(crate) async fn dispose(mut self) -> ExecutorResult<()> {
+        self.carryover.quiesce();
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.execution.manager.quiesce();
@@ -368,6 +375,7 @@ impl StartedChatSurface {
         );
         (self.off_permissions)();
         self.execution.unsubscribe();
+        self.carryover.close();
         record_error(
             &mut error,
             self.execution.manager.dispose().await,
