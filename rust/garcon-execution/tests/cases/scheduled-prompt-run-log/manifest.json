@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-execution/tests/oracles/scheduled-prompt-run-log.ts",
+  "tests": [],
+  "inputs": "rust/garcon-execution/tests/inputs/scheduled-prompt-run-log.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 5,
+  "sha256": "af60aea2ca67a5579980bff84d71208aeee2942f3dade8bbf22bfb3c3d6cbd55"
+}
