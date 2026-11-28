@@ -408,6 +408,13 @@ ADR-031. One is open:
    open it with once. The ledger's legacy history import is current
    behavior and is ported. Say if the migrations should be ported instead.
 
+4. The CLI and a configured proxy. The original CLI (Bun 1.4.3 `fetch`) sends
+   its requests to the local controller or gateway through `HTTP_PROXY` when
+   `NO_PROXY` does not exclude loopback, bearer included. The port mirrors
+   that. Recommendation from the session porting the CLI: never proxy the
+   CLI's loopback requests. Say if the port should deviate; the original
+   would keep its behavior unless changed too.
+
 ## Out of scope
 
 - The SPA in `web/` and the native client in `native/`.
