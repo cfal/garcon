@@ -1,4 +1,5 @@
-use super::fixture_with_ids;
+use super::{ChatExecutionCoordinator, Duration, Notify, fixture_with_ids};
+use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::{domain_error::as_domain_error, keyed_lock::KeyedLock};
 use garcon_cases::{CaseError, replay, round_tripped};
@@ -10,6 +11,7 @@ use garcon_contract::{
     chat_command_contracts::{
         parse_queue_entry_create_command_request, parse_queue_entry_delete_command_request,
         parse_queue_entry_move_command_request, parse_queue_entry_replace_command_request,
+        parse_steer_command_request,
     },
     chat_id::{ChatId, parse_chat_id},
     executors::AgentExecutionTarget,
@@ -20,15 +22,18 @@ use garcon_execution::{
     command_validation_error::CommandValidationError,
     control_state::to_client_chat_execution_control_state,
     directory::{AgentDirectory, ExecutionIntegrationDirectory},
+    file_mentions_port::ResolveFileMentions,
     queue_commands::{QueueAction, QueueCommands},
+    steer_commands::{SteerCommandOptions, SteerCommands},
     types::{ExecutionOperationResult, QueueEntryMutationError, QueuePauseChangedError},
 };
 use garcon_interface::integration::AgentIntegration;
+use garcon_interface::resources::ExecutorCallOptions;
 use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_ledger::{
     contracts::{TranscriptView, TranscriptViewStatus, transcript_view_id},
     sqlite_operations::LedgerResult,
-    store::TranscriptReadSignal,
+    store::{TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
 use serde_json::{Map, Value, json};
@@ -57,6 +62,47 @@ impl TranscriptViewAdoption for Transcript {
 }
 
 pub(super) struct Offline;
+
+struct Mentions;
+
+#[derive(Default)]
+struct BlockingMentions {
+    first_started: Notify,
+    first_released: Notify,
+    second_started: Notify,
+}
+
+#[async_trait(?Send)]
+impl ResolveFileMentions for BlockingMentions {
+    async fn resolve(
+        &self,
+        content: &str,
+        _: &str,
+        _: Option<&str>,
+        _: ExecutorCallOptions,
+    ) -> ExecutionOperationResult<String> {
+        if content == "first" {
+            self.first_started.notify_one();
+            self.first_released.notified().await;
+        } else {
+            self.second_started.notify_one();
+        }
+        Ok(content.into())
+    }
+}
+
+#[async_trait(?Send)]
+impl ResolveFileMentions for Mentions {
+    async fn resolve(
+        &self,
+        content: &str,
+        _: &str,
+        _: Option<&str>,
+        _: ExecutorCallOptions,
+    ) -> ExecutionOperationResult<String> {
+        Ok(format!("resolved: {content}"))
+    }
+}
 
 impl ExecutionIntegrationDirectory for Offline {
     fn require_integration(
@@ -118,8 +164,28 @@ pub(super) async fn chat_registry(path: &Path) -> ExecutionOperationResult<Rc<Ch
 
 async fn trace(steps: Vec<(String, Map<String, Value>)>) -> ExecutionOperationResult<Value> {
     let root = tempfile::tempdir()?;
-    let chats = chat_registry(root.path()).await?;
+    let (commands, queue) = command_fixture(root.path()).await?;
+    let steer = steer_fixture(&commands, root.path(), Rc::new(Mentions))?;
     let id = parse_chat_id(&json!(CHAT))?;
+    let mut values = Vec::new();
+    for (op, fields) in steps {
+        let mut input =
+            json!({"chatId": CHAT, "clientMessageId": "message", "transcriptViewId": "view-1"});
+        input.as_object_mut().unwrap().extend(fields);
+        values.push(
+            run_step(&commands, &steer, &id, &op, input)
+                .await
+                .unwrap_or_else(|error| error_response(&*error)),
+        );
+    }
+    queue.wait_for_execution_owners().await;
+    Ok(json!({ "values": values, "wire": serde_json::to_string(&values)? }))
+}
+
+async fn command_fixture(
+    path: &Path,
+) -> ExecutionOperationResult<(Rc<QueueCommands>, Rc<ChatExecutionCoordinator>)> {
+    let chats = chat_registry(path).await?;
     let sequence = Cell::new(0);
     let new_id: Rc<dyn Fn() -> String> = Rc::new(move || {
         let id = sequence.get() + 1;
@@ -131,7 +197,7 @@ async fn trace(steps: Vec<(String, Map<String, Value>)>) -> ExecutionOperationRe
     ports.ready.set(false);
     let commands = Rc::new(QueueCommands {
         support: CommandSupport {
-            chats: chats.clone(),
+            chats,
             adoption: Rc::new(Transcript),
             chat_mutation_lock: Rc::new(KeyedLock::new()),
             now: Rc::new(|| 0.0),
@@ -144,28 +210,95 @@ async fn trace(steps: Vec<(String, Map<String, Value>)>) -> ExecutionOperationRe
         new_id,
         directory: Rc::new(AgentDirectory::new(Rc::new(Offline))),
     });
-    let mut values = Vec::new();
-    for (op, fields) in steps {
-        let mut input =
-            json!({"chatId": CHAT, "clientMessageId": "message", "transcriptViewId": "view-1"});
-        input.as_object_mut().unwrap().extend(fields);
-        values.push(
-            run_step(&commands, &id, &op, input)
-                .await
-                .unwrap_or_else(|error| error_response(&*error)),
-        );
-    }
-    queue.wait_for_execution_owners().await;
-    Ok(json!({ "values": values, "wire": serde_json::to_string(&values)? }))
+    Ok((commands, queue))
+}
+
+fn steer_fixture(
+    commands: &QueueCommands,
+    path: &Path,
+    file_mentions: Rc<dyn ResolveFileMentions>,
+) -> ExecutionOperationResult<Rc<SteerCommands>> {
+    Ok(SteerCommands::new(SteerCommandOptions {
+        support: commands.support.clone(),
+        queue: commands.queue.clone(),
+        ledger: commands.ledger.clone(),
+        directory: commands.directory.clone(),
+        transcripts: Rc::new(TranscriptLedgerStore::new(
+            path.to_str().unwrap(),
+            Default::default(),
+        )?),
+        file_mentions,
+        logger: Rc::new(garcon_base::log::create_logger("test")),
+        new_id: commands.new_id.clone(),
+    }))
+}
+
+#[tokio::test]
+async fn resolves_file_context_without_holding_the_chat_mutation_lock_and_keeps_admission_order() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (commands, queue) = command_fixture(root.path()).await.unwrap();
+            let mentions = Rc::new(BlockingMentions::default());
+            let steers = steer_fixture(&commands, root.path(), mentions.clone()).unwrap();
+            let submit = |content| {
+                let steers = steers.clone();
+                let input = parse_steer_command_request(&json!({
+                "chatId":CHAT,"transcriptViewId":"view-1","content":content,
+                "clientRequestId":content,"clientMessageId":content,"whenTurnUnavailable":"queue",
+            })).unwrap();
+                tokio::task::spawn_local(async move { steers.submit(input).await.unwrap() })
+            };
+            let first = submit("first");
+            mentions.first_started.notified().await;
+            let (second,) = tokio::time::timeout(
+                Duration::from_secs(1),
+                commands.support.chat_mutation_lock.run_exclusive(
+                    &format!("chat:{CHAT}"),
+                    || async {
+                        let second = submit("second");
+                        mentions.first_released.notify_one();
+                        mentions.second_started.notified().await;
+                        assert!(
+                            queue
+                                .read_chat_execution_control(CHAT)
+                                .await
+                                .unwrap()
+                                .entries
+                                .is_empty()
+                        );
+                        (second,)
+                    },
+                    None,
+                ),
+            )
+            .await
+            .expect("file context cannot hold or wait on the mutation lock")
+            .unwrap();
+            first.await.unwrap();
+            second.await.unwrap();
+            let state = queue.read_chat_execution_control(CHAT).await.unwrap();
+            assert_eq!(
+                state
+                    .entries
+                    .iter()
+                    .map(|entry| entry.content.as_str())
+                    .collect::<Vec<_>>(),
+                ["first", "second"]
+            );
+        })
+        .await;
 }
 
 async fn run_step(
     commands: &Rc<QueueCommands>,
+    steer: &Rc<SteerCommands>,
     chat: &ChatId,
     op: &str,
     input: Value,
 ) -> ExecutionOperationResult<Value> {
     Ok(match op {
+        "steer" => serde_json::to_value(steer.submit(parse_steer_command_request(&input)?).await?)?,
         "create" => serde_json::to_value(
             commands
                 .create(parse_queue_entry_create_command_request(&input)?)

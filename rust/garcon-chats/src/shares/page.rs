@@ -4,16 +4,23 @@ use garcon_js::{json, trim, utf16};
 use garcon_stores::shares::ShareSnapshotHeader;
 use regex::Regex;
 
-static TITLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<title>[^<]*</title>").unwrap());
+static TITLE: LazyLock<Regex> = LazyLock::new(|| {
+    // INFALLIBLE: the HTML title pattern is fixed.
+    Regex::new(r"<title>[^<]*</title>").expect("literal HTML title pattern")
+});
 static APPLE_TITLE: LazyLock<Regex> = LazyLock::new(|| {
     const S: &str =
         r"[\t-\r \x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]";
+    // INFALLIBLE: both the meta tag pattern and its spacing class are fixed.
     Regex::new(&format!(
         r#"<meta{S}+name="apple-mobile-web-app-title"{S}+content="[^"]*"{S}*/?>"#
     ))
-    .unwrap()
+    .expect("literal Apple title pattern")
 });
-static BODY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<body[^>]*>").unwrap());
+static BODY: LazyLock<Regex> = LazyLock::new(|| {
+    // INFALLIBLE: the HTML body pattern is fixed.
+    Regex::new(r"<body[^>]*>").expect("literal HTML body pattern")
+});
 const FALLBACK_ID: &str = "garcon-shared-fallback";
 
 pub struct SharePage<'a> {

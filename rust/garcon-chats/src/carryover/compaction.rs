@@ -1,10 +1,12 @@
 //! Ports `server/controller/chats/carryover/compaction.ts`.
 
-use std::{error::Error, rc::Rc, sync::Arc};
+use std::{error::Error, rc::Rc, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
+    errors::NamedError,
+    keyed_lock::LockAborted,
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -38,6 +40,7 @@ pub const CARRYOVER_COMPACTION_STARTED_NOTICE: &str =
 
 const SUMMARY_OPEN: &str = "<summary>";
 const SUMMARY_CLOSE: &str = "</summary>";
+const GENERATION_PROVIDER_TIMEOUT_MS: u64 = 110_000;
 
 #[derive(Debug, Clone)]
 pub struct CompactionSelection {
@@ -129,16 +132,30 @@ impl CarryOverCompactionService {
         &self,
         signal: Option<&CancellationToken>,
     ) -> Result<Selection, Box<dyn Error>> {
+        let selection_signal =
+            signal.map_or_else(CancellationToken::new, CancellationToken::child_token);
+        let deadline = tokio::time::sleep(Duration::from_millis(GENERATION_PROVIDER_TIMEOUT_MS));
         let Some(settings) = (self.deps.get_compaction_settings)()?
             .filter(|settings| settings.enabled == Some(true))
         else {
             return Ok(Selection::Disabled);
         };
-        let Some(selection) = self
-            .deps
-            .agents
-            .resolve_compaction_selection(&settings.selection, signal)
-            .await?
+        let selected = tokio::select! {
+            biased;
+            () = selection_signal.cancelled() => return Err(LockAborted.into()),
+            () = deadline => {
+                selection_signal.cancel();
+                return Err(NamedError {
+                    name: "TimeoutError".into(),
+                    message: "The operation timed out.".into(),
+                    code: None,
+                }.into());
+            }
+            result = self.deps.agents.resolve_compaction_selection(
+                &settings.selection, Some(&selection_signal),
+            ) => result?,
+        };
+        let Some(selection) = selected
             .filter(|selection| !selection.agent_id.is_empty() && !selection.model.is_empty())
         else {
             return Ok(Selection::Unresolved);
