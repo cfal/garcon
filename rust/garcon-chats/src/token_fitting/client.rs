@@ -1,23 +1,19 @@
-//! Carryover client of `token-fitting/client.ts`. The fork-handoff unit
+//! Carryover client of `token-fitting/client.ts`. The shares-export unit
 //! adds the separate handoff-artifact rendering operation.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use garcon_base::task_worker::{TaskWorker, TaskWorkerResult};
 use garcon_contract::{chat_types::ChatMessage, transcript_seed::CarriedContext};
 use tokio_util::sync::CancellationToken;
 
-use crate::task_worker::{TaskWorker, TaskWorkerError};
-
 use super::{
     carryover::{CarryoverAssessment, CompactionDestination, CompactionPromptFit},
-    tasks::{
-        TokenFittingJob, TokenFittingResult, TokenFittingTask, TokenFittingTaskError,
-        run_token_fitting_task,
-    },
+    tasks::{TokenFittingJob, TokenFittingResult, TokenFittingTask, run_token_fitting_task},
 };
 
-pub type TokenFittingError = TaskWorkerError<TokenFittingTaskError>;
+pub type TokenFittingError = Box<dyn std::error::Error>;
 
 #[async_trait(?Send)]
 pub trait TokenFitting {
@@ -45,7 +41,7 @@ pub trait TokenFitting {
 }
 
 pub struct TokenFittingWorker {
-    worker: TaskWorker<TokenFittingJob, TokenFittingResult, TokenFittingTaskError>,
+    worker: TaskWorker<TokenFittingJob, (), TokenFittingResult>,
 }
 
 impl Default for TokenFittingWorker {
@@ -57,12 +53,26 @@ impl Default for TokenFittingWorker {
 impl TokenFittingWorker {
     pub fn new() -> Self {
         Self {
-            worker: TaskWorker::new("token-fitting", "Token fitting", run_token_fitting_task),
+            worker: TaskWorker::new("garcon-token-fitting", "Token fitting", |job, _, stop| {
+                run_token_fitting_task(job, stop)
+            }),
         }
     }
 
     pub fn close(&self) {
         self.worker.close();
+    }
+
+    async fn run(
+        &self,
+        task: TokenFittingTask,
+        messages: Arc<Vec<ChatMessage>>,
+        signal: Option<&CancellationToken>,
+    ) -> TaskWorkerResult<TokenFittingResult> {
+        // Every attempt reads the same immutable transcript without cloning its rows.
+        self.worker
+            .run(TokenFittingJob { task, messages }, Vec::new(), signal)
+            .await
     }
 }
 
@@ -74,18 +84,11 @@ impl TokenFitting for TokenFittingWorker {
         signal: Option<&CancellationToken>,
     ) -> Result<CarryoverAssessment, TokenFittingError> {
         match self
-            .worker
-            .run(
-                TokenFittingJob {
-                    task: TokenFittingTask::AssessCarryover,
-                    messages,
-                },
-                signal,
-            )
+            .run(TokenFittingTask::AssessCarryover, messages, signal)
             .await?
         {
             TokenFittingResult::Assessment(assessment) => Ok(assessment),
-            _ => Err(TaskWorkerError::Task(TokenFittingTaskError::InvalidEvent)),
+            _ => Err("Token fitting worker sent an invalid event".into()),
         }
     }
 
@@ -102,13 +105,9 @@ impl TokenFitting for TokenFittingWorker {
             context_window_tokens,
             maximum_entry_budget_tokens,
         };
-        match self
-            .worker
-            .run(TokenFittingJob { task, messages }, signal)
-            .await?
-        {
+        match self.run(task, messages, signal).await? {
             TokenFittingResult::Prompt(prompt) => Ok(prompt),
-            _ => Err(TaskWorkerError::Task(TokenFittingTaskError::InvalidEvent)),
+            _ => Err("Token fitting worker sent an invalid event".into()),
         }
     }
 
@@ -119,13 +118,9 @@ impl TokenFitting for TokenFittingWorker {
         signal: Option<&CancellationToken>,
     ) -> Result<CarriedContext, TokenFittingError> {
         let task = TokenFittingTask::ProjectCompactedCarryover { summary };
-        match self
-            .worker
-            .run(TokenFittingJob { task, messages }, signal)
-            .await?
-        {
+        match self.run(task, messages, signal).await? {
             TokenFittingResult::Context(context) => Ok(context),
-            _ => Err(TaskWorkerError::Task(TokenFittingTaskError::InvalidEvent)),
+            _ => Err("Token fitting worker sent an invalid event".into()),
         }
     }
 }
