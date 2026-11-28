@@ -198,6 +198,7 @@ pub(crate) struct ChatReadStartup {
 
 pub(crate) struct ChatReadSurface {
     pub routes: RouteMap<Route>,
+    pub projector: Rc<ChatListProjector>,
     pub reader: Rc<TranscriptViewReader>,
     pub metadata: Rc<MetadataIndex>,
     pub metadata_source: Rc<LedgerMetadataSource>,
@@ -310,7 +311,7 @@ impl ChatReadStartup {
                 archived_logical_count: self.ports.archived_logical_count,
             })),
             &create_chat_snapshot_routes(&Rc::new(ChatSnapshotRoutes {
-                summaries: projector,
+                summaries: projector.clone(),
                 execution: self.ports.execution.clone(),
                 pages: reader.clone(),
                 feeds: feeds.clone(),
@@ -355,6 +356,7 @@ impl ChatReadStartup {
         };
         Ok(ChatReadSurface {
             routes,
+            projector,
             reader,
             metadata,
             metadata_source,
