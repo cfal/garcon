@@ -70,8 +70,9 @@ function assertScenario(value: unknown, file: string): asserts value is Scenario
   if (scenario.server?.auth !== undefined && scenario.server.auth !== 'enabled' && scenario.server.auth !== 'disabled') {
     throw new Error(`${file}: server.auth is "enabled" or "disabled"`);
   }
-  if (value.server?.projectFixture !== undefined && value.server.projectFixture !== 'git' && value.server.projectFixture !== 'gh') {
-    throw new Error(file + ': server.projectFixture is "git" or "gh"');
+  const fixture = scenario.server?.projectFixture;
+  if (fixture !== undefined && fixture !== 'git' && fixture !== 'gh') {
+    throw new Error(`${file}: server.projectFixture is "git" or "gh"`);
   }
   const names = new Set<string>();
   for (const step of scenario.steps) {
