@@ -1,0 +1,11 @@
+{
+  "module": "server/controller/preambles/selection.ts",
+  "tests": [],
+  "inputs": "rust/garcon-stores/tests/inputs/preamble-selection.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 12,
+  "sha256": "8686995117ec762b96ea6d8bd7273615b0b9634db6dcaa2936fd198d9dffb395"
+}
