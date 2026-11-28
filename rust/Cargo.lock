@@ -1319,12 +1319,23 @@ dependencies = [
 name = "garcon-cli"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "garcon-cases",
  "garcon-contract",
+ "garcon-js",
+ "garcon-outbound",
+ "getrandom 0.4.3",
+ "hmac 0.12.1",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "url",
 ]
 
 [[package]]

@@ -10,11 +10,28 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+base64 = "0.23"
 garcon-contract.workspace = true
+garcon-js.workspace = true
+garcon-outbound.workspace = true
+getrandom = "0.4"
+hmac = "0.12"
 regex = "1"
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+url.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
 
 [dev-dependencies]
 garcon-cases.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "http_policy"
+harness = false
