@@ -23,6 +23,7 @@ use garcon_http::http_route::{HttpRouteOptions, HttpRouter};
 use garcon_http::listener::Listener;
 use garcon_http::routes::{
     auth::AuthRoutes, create_edge_routes, executors::create_executor_connection_routes,
+    files::create_files_routes, project_resolution::create_project_resolution_routes,
     r#static::StaticRoutes, tickets::create_ticket_routes,
 };
 use garcon_http::ws::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets};
@@ -453,6 +454,8 @@ async fn bind_controller(
             ),
             &create_ticket_routes(&tickets),
             &chats.routes,
+            &create_files_routes(chats.registry(), chats.execution.manager.clone()),
+            &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
             &providers.routes(&browser_sockets),
             &catalog_routes,
         ])?;

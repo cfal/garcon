@@ -1,0 +1,438 @@
+{
+  "scenario": "gh",
+  "cases": [
+    {
+      "name": "status",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "authenticated": true,
+            "available": true,
+            "executorId": "local",
+            "host": "git.example.invalid",
+            "instanceId": "{{uuid}}",
+            "login": "parity",
+            "reason": "authenticated"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/status"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "status-remote-unavailable",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Executor is unavailable",
+            "errorCode": "EXECUTOR_UNAVAILABLE",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/status?executorId={{uuid}}"
+        },
+        "status": 503
+      },
+      "noise": []
+    },
+    {
+      "name": "status-invalid-executor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid executor ID",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/status?executorId=worker"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "status-duplicate-field",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid GitHub request fields",
+            "errorCode": "GIT_INVALID_INPUT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/status?executorId=local&executorId=local"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "status-unexpected-field",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid GitHub request fields",
+            "errorCode": "GIT_INVALID_INPUT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/status?project=."
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "list-pull-requests",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "pulls": [
+              {
+                "additions": 1,
+                "author": "parity",
+                "authorAssociation": "member",
+                "authorIsBot": false,
+                "authoredByViewer": true,
+                "baseRefName": "main",
+                "changedFiles": 1,
+                "checksState": "none",
+                "createdAt": "{{timestamp}}",
+                "deletions": 1,
+                "headRefName": "feature",
+                "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "isCrossRepository": false,
+                "isDraft": false,
+                "labels": [],
+                "number": 1,
+                "reviewDecision": null,
+                "reviewRequest": null,
+                "state": "open",
+                "title": "parity",
+                "updatedAt": "{{timestamp}}",
+                "url": "https://git.example.invalid/parity/repository/pull/1"
+              }
+            ],
+            "repo": {
+              "nameWithOwner": "parity/repository",
+              "url": "https://git.example.invalid/parity/repository"
+            },
+            "viewerLogin": "parity"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/pull-requests?executorId=local&project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "list-without-project",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid GitHub listPullRequests request",
+            "errorCode": "GIT_INVALID_INPUT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/pull-requests"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "list-outside-base",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Path is outside the allowed base directory",
+            "errorCode": "GIT_OUTSIDE_BASE",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/pull-requests?project={{workspaceDir}}"
+        },
+        "status": 403
+      },
+      "noise": []
+    },
+    {
+      "name": "pull-request-detail",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "additions": 1,
+            "author": "parity",
+            "baseRefName": "main",
+            "body": "",
+            "changedFiles": 1,
+            "checks": [],
+            "createdAt": "{{timestamp}}",
+            "deletions": 1,
+            "executorId": "local",
+            "fileBodies": {
+              "example.txt": {
+                "bodyFingerprint": "b8cf97b6594bc6fb",
+                "bodyState": "loaded",
+                "category": "normal",
+                "isBinary": false,
+                "isTooLarge": false,
+                "patch": "@@ -1 +1 @@\n-initial\n+changed\n",
+                "patchBytes": 30,
+                "path": "example.txt",
+                "renderedRowCount": 3
+              }
+            },
+            "files": [
+              {
+                "additions": 1,
+                "bodyFingerprint": "b8cf97b6594bc6fb",
+                "bodyState": "loaded",
+                "category": "normal",
+                "deletions": 1,
+                "estimatedRows": 3,
+                "indexStatus": " ",
+                "isBinary": false,
+                "isGenerated": false,
+                "isTooLarge": false,
+                "path": "example.txt",
+                "workTreeStatus": "M"
+              }
+            ],
+            "headRefName": "feature",
+            "headRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "instanceId": "{{uuid}}",
+            "isDraft": false,
+            "mergeable": "unknown",
+            "number": 1,
+            "reviewDecision": null,
+            "state": "open",
+            "threads": [
+              {
+                "comments": [
+                  {
+                    "author": "unknown",
+                    "body": "synthetic comment",
+                    "createdAt": "",
+                    "id": 1
+                  }
+                ],
+                "diffHunk": "",
+                "id": "1",
+                "isOutdated": false,
+                "line": 1,
+                "path": "example.txt",
+                "side": "after"
+              }
+            ],
+            "title": "parity",
+            "updatedAt": "{{timestamp}}",
+            "url": "https://git.example.invalid/parity/repository/pull/1"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/pull-request?project={{projectDir}}&number=0x1&repositoryHost=git.example.invalid&repositoryName=parity%2Frepository"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-pull-request",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Pull request not found.",
+            "errorCode": "GH_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/pull-request?project={{projectDir}}&number=2&repositoryHost=git.example.invalid&repositoryName=parity%2Frepository"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-pull-request-number",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid GitHub getPullRequest request",
+            "errorCode": "GIT_INVALID_INPUT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/pull-request?project={{projectDir}}&number=1.5&repositoryHost=git.example.invalid&repositoryName=parity%2Frepository"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-repository",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid GitHub getPullRequest request",
+            "errorCode": "GIT_INVALID_INPUT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/gh/pull-request?project={{projectDir}}&number=1&repositoryHost=git.example.invalid"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "no-authority",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/gh/status"
+        },
+        "status": 401
+      },
+      "noise": []
+    }
+  ]
+}

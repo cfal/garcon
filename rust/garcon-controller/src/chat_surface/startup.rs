@@ -340,6 +340,10 @@ pub(crate) async fn start_chat_surface(
 }
 
 impl StartedChatSurface {
+    pub(crate) fn registry(&self) -> Rc<ChatRegistry> {
+        self.chats.clone()
+    }
+
     pub(crate) fn repair_metadata(&self) {
         let wiring = self.wiring.clone();
         let logger = self.logger.clone();
