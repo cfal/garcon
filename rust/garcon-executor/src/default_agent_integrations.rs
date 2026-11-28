@@ -18,6 +18,7 @@ pub(crate) fn default_agent_integrations() -> Vec<&'static dyn AgentIntegrationC
         &OpenCodeAgentIntegration,
         // Amp
         // Cursor
+        &garcon_agent_cursor::CursorAgentIntegration,
         // Antigravity
         &garcon_agent_antigravity::AntigravityAgentIntegration,
         // Factory
