@@ -1,0 +1,1011 @@
+{
+  "scenario": "shares-export",
+  "cases": [
+    {
+      "name": "unauthenticated-export",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/chats/export?chatId=1000000000000001"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-chat-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId query parameter is required exactly once",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/export?format=invalid"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "duplicate-chat-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId query parameter is required exactly once",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/export?chatId=1&chatId=1000000000000001"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "duplicate-format",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "format query parameter must be provided at most once",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/export?chatId=bad&format=xml&format="
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "empty-format",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "format must be markdown or xml",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/export?chatId=bad&format=&exclude=bad"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-exclusion",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "exclude must be one of: tool-calls, tool-results, reasoning, permissions, diagnostics, handoffs",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/export?chatId=bad&exclude=BAD"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-chat-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Chat ID must be a valid 16-digit Unix-microsecond timestamp",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/export?chatId=bad"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "unknown-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/export?chatId=1999999999999999"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "unauthenticated-publish",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "none",
+          "method": "POST",
+          "path": "/api/v1/chats/share"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "publish-missing-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/share"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "publish-malformed-body",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/share"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "publish-missing-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/share"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "status-before-publish",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "isShared": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/share/status?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-missing-token",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Share not found",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/shared"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-unknown-token",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Share not found",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/shared?token=11111111111111111111111111111111"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "view",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "success": true,
+            "transcriptViewId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/rows?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "notice",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "clientMessageId": "fixture-row-a",
+            "clientRequestId": "fixture-a",
+            "commandType": "chat-row-add",
+            "disclosure": "expanded",
+            "format": "plain",
+            "ordinal": 1,
+            "presentation": {
+              "style": "notice"
+            },
+            "status": "appended",
+            "success": true,
+            "timestamp": "{{timestamp}}",
+            "transcriptViewId": "{{view.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "diagnostic",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "clientMessageId": "fixture-row-b",
+            "clientRequestId": "fixture-b",
+            "commandType": "chat-row-add",
+            "disclosure": "collapsed",
+            "format": "markdown",
+            "ordinal": 2,
+            "presentation": {
+              "style": "error"
+            },
+            "status": "appended",
+            "success": true,
+            "timestamp": "{{timestamp}}",
+            "transcriptViewId": "{{view.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "export-markdown",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "document": "# Transcript export — Fixture title\n\nChat `1000000000000001` · Agent `direct-openai-compatible` · Model `fixture-model`\n\n## [1] CLI row — CLI notice: Fixture notice\n\nFirst line <&>\n\n- format: `plain`\n\n## [2] CLI row — CLI error: Fixture error\n\n**Second line**\n\n- format: `markdown`\n",
+            "entryCount": 2,
+            "exclusions": [],
+            "format": "markdown",
+            "generatedAt": "{{timestamp}}",
+            "lastOrdinal": 2,
+            "omitted": [],
+            "success": true,
+            "totalEntryCount": 2,
+            "transcriptViewId": "{{view.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/export?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "export-xml",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "document": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<transcript-export version=\"1\">\n  <chat id=\"1000000000000001\" title=\"Fixture title\" agent=\"direct-openai-compatible\" model=\"fixture-model\"/>\n  <omitted diagnostics=\"2\"/>\n  <entries>\n  </entries>\n</transcript-export>\n",
+            "entryCount": 0,
+            "exclusions": [
+              "reasoning",
+              "diagnostics"
+            ],
+            "format": "xml",
+            "generatedAt": "{{timestamp}}",
+            "lastOrdinal": 2,
+            "omitted": [
+              {
+                "category": "reasoning",
+                "count": 0
+              },
+              {
+                "category": "diagnostics",
+                "count": 2
+              }
+            ],
+            "success": true,
+            "totalEntryCount": 2,
+            "transcriptViewId": "{{view.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/export?chatId=1000000000000001&format=xml&exclude=reasoning&exclude=diagnostics&exclude=reasoning"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "publish",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "shareToken": "[..base64url:32]",
+            "shareUrl": "/tools/shared/[..base64url:32]",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/share"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.body.value.shareToken",
+        "$.body.value.shareUrl"
+      ]
+    },
+    {
+      "name": "snapshot-newest",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "page": {
+              "end": 2,
+              "nextBefore": 1,
+              "snapshotVersion": "{{timestamp}}",
+              "start": 1,
+              "totalMessages": 2
+            },
+            "snapshot": {
+              "agentId": "direct-openai-compatible",
+              "messages": [
+                {
+                  "content": "**Second line**",
+                  "disclosure": "collapsed",
+                  "format": "markdown",
+                  "presentation": {
+                    "style": "error"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Fixture error",
+                  "type": "cli-row"
+                }
+              ],
+              "model": "fixture-model",
+              "shareToken": "{{publish.body.shareToken}}",
+              "sharedAt": "{{timestamp}}",
+              "title": "Fixture title"
+            }
+          }
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/shared?token={{publish.body.shareToken}}&limit=1"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "status",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "isShared": true,
+            "shareToken": "{{publish.body.shareToken}}",
+            "shareUrl": "/tools/shared/{{publish.body.shareToken}}",
+            "sharedAt": "{{timestamp}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/share/status?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-earlier",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "page": {
+              "end": 1,
+              "nextBefore": null,
+              "snapshotVersion": "{{snapshot-newest.body.page.snapshotVersion}}",
+              "start": 0,
+              "totalMessages": 2
+            },
+            "snapshot": {
+              "agentId": "direct-openai-compatible",
+              "messages": [
+                {
+                  "content": "First line <&>",
+                  "disclosure": "expanded",
+                  "format": "plain",
+                  "presentation": {
+                    "style": "notice"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Fixture notice",
+                  "type": "cli-row"
+                }
+              ],
+              "model": "fixture-model",
+              "shareToken": "{{publish.body.shareToken}}",
+              "sharedAt": "{{snapshot-newest.body.page.snapshotVersion}}",
+              "title": "Fixture title"
+            }
+          }
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/shared?token={{publish.body.shareToken}}&limit=1&before={{snapshot-newest.body.page.nextBefore}}&version={{snapshot-newest.body.page.snapshotVersion}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-stale",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "page": {
+              "end": 2,
+              "nextBefore": 1,
+              "reset": true,
+              "snapshotVersion": "{{snapshot-newest.body.page.snapshotVersion}}",
+              "start": 1,
+              "totalMessages": 2
+            },
+            "snapshot": {
+              "agentId": "direct-openai-compatible",
+              "messages": [
+                {
+                  "content": "**Second line**",
+                  "disclosure": "collapsed",
+                  "format": "markdown",
+                  "presentation": {
+                    "style": "error"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Fixture error",
+                  "type": "cli-row"
+                }
+              ],
+              "model": "fixture-model",
+              "shareToken": "{{publish.body.shareToken}}",
+              "sharedAt": "{{snapshot-newest.body.page.snapshotVersion}}",
+              "title": "Fixture title"
+            }
+          }
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/shared?token={{publish.body.shareToken}}&limit=1&before=0&version=old"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-all",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "page": {
+              "end": 2,
+              "nextBefore": null,
+              "snapshotVersion": "{{snapshot-newest.body.page.snapshotVersion}}",
+              "start": 0,
+              "totalMessages": 2
+            },
+            "snapshot": {
+              "agentId": "direct-openai-compatible",
+              "messages": [
+                {
+                  "content": "First line <&>",
+                  "disclosure": "expanded",
+                  "format": "plain",
+                  "presentation": {
+                    "style": "notice"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Fixture notice",
+                  "type": "cli-row"
+                },
+                {
+                  "content": "**Second line**",
+                  "disclosure": "collapsed",
+                  "format": "markdown",
+                  "presentation": {
+                    "style": "error"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Fixture error",
+                  "type": "cli-row"
+                }
+              ],
+              "model": "fixture-model",
+              "shareToken": "{{publish.body.shareToken}}",
+              "sharedAt": "{{snapshot-newest.body.page.snapshotVersion}}",
+              "title": "Fixture title"
+            }
+          }
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/shared?token={{publish.body.shareToken}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "republish",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "shareToken": "{{publish.body.shareToken}}",
+            "shareUrl": "/tools/shared/{{publish.body.shareToken}}",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/share"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "unauthenticated-revoke",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "none",
+          "method": "DELETE",
+          "path": "/api/v1/chats/share?chatId=1000000000000001"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "revoke",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "DELETE",
+          "path": "/api/v1/chats/share?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "status-after-revoke",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "isShared": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/share/status?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "snapshot-after-revoke",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Share not found",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/shared?token={{publish.body.shareToken}}"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "revoke-absent",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Share not found",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "DELETE",
+          "path": "/api/v1/chats/share?chatId=1000000000000001"
+        },
+        "status": 404
+      },
+      "noise": []
+    }
+  ]
+}

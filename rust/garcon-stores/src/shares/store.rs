@@ -227,6 +227,7 @@ impl ShareStore {
                     let Some(snapshot) = decode_legacy_share_snapshot(token, raw) else {
                         continue;
                     };
+                    // INFALLIBLE: decoding succeeded using the same index normalizer.
                     let entry = normalize_share_index_entry(token, raw)
                         .expect("legacy snapshot checked its entry");
                     self.files

@@ -517,10 +517,13 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         }))
         // The controller mounts these with live execution state and chat stores.
         .args([
+            "DELETE /api/v1/chats/share",
             "GET /api/v1/chats",
             "GET /api/v1/chats/details",
+            "GET /api/v1/chats/export",
             "GET /api/v1/chats/messages",
             "GET /api/v1/chats/rows",
+            "GET /api/v1/chats/share/status",
             "GET /api/v1/chats/snapshot",
             "GET /api/v1/files/browse",
             "GET /api/v1/files/content",
@@ -576,12 +579,14 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/git/blame",
             "GET /api/v1/git/graph",
             "GET /api/v1/projects/resolve",
+            "GET /api/v1/shared",
             "GET /api/v1/terminals",
             "POST /api/v1/terminals",
             "PATCH /api/v1/terminals",
             "DELETE /api/v1/terminals",
             "POST /api/v1/chats/combined-messages",
             "POST /api/v1/chats/rows",
+            "POST /api/v1/chats/share",
             "POST /api/v1/files/directories",
             "PUT /api/v1/chats/last-selected",
             "PUT /api/v1/files/text",

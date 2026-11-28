@@ -1,0 +1,47 @@
+{
+  "name": "shares-export",
+  "description": "Authenticated export and share management, frozen public snapshot paging, republishing and revocation under a base path.",
+  "server": {
+    "basePath": "/tools",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}},\"chatNames\":{\"1000000000000001\":\"Fixture title\\nprivate title tail\"}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"fixture-epoch\",\"agentSettingsById\":{},\"model\":\"fixture-model\",\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    { "name": "unauthenticated-export", "http": { "method": "GET", "path": "/api/v1/chats/export?chatId=1000000000000001", "auth": "none" } },
+    { "name": "missing-chat-id", "http": { "method": "GET", "path": "/api/v1/chats/export?format=invalid" } },
+    { "name": "duplicate-chat-id", "http": { "method": "GET", "path": "/api/v1/chats/export?chatId=1&chatId=1000000000000001" } },
+    { "name": "duplicate-format", "http": { "method": "GET", "path": "/api/v1/chats/export?chatId=bad&format=xml&format=" } },
+    { "name": "empty-format", "http": { "method": "GET", "path": "/api/v1/chats/export?chatId=bad&format=&exclude=bad" } },
+    { "name": "invalid-exclusion", "http": { "method": "GET", "path": "/api/v1/chats/export?chatId=bad&exclude=BAD" } },
+    { "name": "invalid-chat-id", "http": { "method": "GET", "path": "/api/v1/chats/export?chatId=bad" } },
+    { "name": "unknown-chat", "http": { "method": "GET", "path": "/api/v1/chats/export?chatId=1999999999999999" } },
+    { "name": "unauthenticated-publish", "http": { "method": "POST", "path": "/api/v1/chats/share", "auth": "none", "json": { "chatId": "1000000000000001" } } },
+    { "name": "publish-missing-id", "http": { "method": "POST", "path": "/api/v1/chats/share", "json": { "chatId": false } } },
+    { "name": "publish-malformed-body", "http": { "method": "POST", "path": "/api/v1/chats/share", "headers": { "Content-Type": "application/json" }, "body": "{" } },
+    { "name": "publish-missing-chat", "http": { "method": "POST", "path": "/api/v1/chats/share", "json": { "chatId": "1999999999999999" } } },
+    { "name": "status-before-publish", "http": { "method": "GET", "path": "/api/v1/chats/share/status?chatId=1000000000000001" } },
+    { "name": "snapshot-missing-token", "http": { "method": "GET", "path": "/api/v1/shared", "auth": "none" } },
+    { "name": "snapshot-unknown-token", "http": { "method": "GET", "path": "/api/v1/shared?token=11111111111111111111111111111111", "auth": "none" } },
+    { "name": "view", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "notice", "http": { "method": "POST", "path": "/api/v1/chats/rows", "json": { "clientRequestId": "fixture-a", "clientMessageId": "fixture-row-a", "chatId": "1000000000000001", "transcriptViewId": "{{view.body.transcriptViewId}}", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "title": "Fixture notice", "content": "First line <&>" } } },
+    { "name": "diagnostic", "http": { "method": "POST", "path": "/api/v1/chats/rows", "json": { "clientRequestId": "fixture-b", "clientMessageId": "fixture-row-b", "chatId": "1000000000000001", "transcriptViewId": "{{view.body.transcriptViewId}}", "presentation": { "style": "error" }, "format": "markdown", "disclosure": "collapsed", "title": "Fixture error", "content": "**Second line**" } } },
+    { "name": "export-markdown", "http": { "method": "GET", "path": "/api/v1/chats/export?chatId=1000000000000001" } },
+    { "name": "export-xml", "http": { "method": "GET", "path": "/api/v1/chats/export?chatId=1000000000000001&format=xml&exclude=reasoning&exclude=diagnostics&exclude=reasoning" } },
+    { "name": "publish", "http": { "method": "POST", "path": "/api/v1/chats/share", "json": { "chatId": " 1000000000000001 " } } },
+    { "name": "snapshot-newest", "http": { "method": "GET", "path": "/api/v1/shared?token={{publish.body.shareToken}}&limit=1", "auth": "none" } },
+    { "name": "status", "http": { "method": "GET", "path": "/api/v1/chats/share/status?chatId=1000000000000001" } },
+    { "name": "snapshot-earlier", "http": { "method": "GET", "path": "/api/v1/shared?token={{publish.body.shareToken}}&limit=1&before={{snapshot-newest.body.page.nextBefore}}&version={{snapshot-newest.body.page.snapshotVersion}}", "auth": "none" } },
+    { "name": "snapshot-stale", "http": { "method": "GET", "path": "/api/v1/shared?token={{publish.body.shareToken}}&limit=1&before=0&version=old", "auth": "none" } },
+    { "name": "snapshot-all", "http": { "method": "GET", "path": "/api/v1/shared?token={{publish.body.shareToken}}", "auth": "none" } },
+    { "name": "republish", "http": { "method": "POST", "path": "/api/v1/chats/share", "json": { "chatId": "1000000000000001" } } },
+    { "name": "unauthenticated-revoke", "http": { "method": "DELETE", "path": "/api/v1/chats/share?chatId=1000000000000001", "auth": "none" } },
+    { "name": "revoke", "http": { "method": "DELETE", "path": "/api/v1/chats/share?chatId=1000000000000001" } },
+    { "name": "status-after-revoke", "http": { "method": "GET", "path": "/api/v1/chats/share/status?chatId=1000000000000001" } },
+    { "name": "snapshot-after-revoke", "http": { "method": "GET", "path": "/api/v1/shared?token={{publish.body.shareToken}}", "auth": "none" } },
+    { "name": "revoke-absent", "http": { "method": "DELETE", "path": "/api/v1/chats/share?chatId=1000000000000001" } }
+  ]
+}
