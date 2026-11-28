@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use bytes::Bytes;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_contract::terminal::parse_terminal_stream_client_message;
 use garcon_contract::ws_events::{
     ChatProcessingSnapshotResult, ClientRequestErrorCode, ClientRequestErrorMessage,
     ReconnectStateMessage, SessionWsMessage, WsFaultMessage, WsPongMessage,
@@ -21,6 +22,7 @@ use serde_json::Value;
 use crate::http_route::log_unported;
 
 use super::server_sockets::PrimaryRequests;
+use super::terminal_stream::TerminalStreams;
 use super::{chat_session_state::BrowserChatServices, primary_delivery::PrimaryPeer};
 
 pub(super) struct PrimaryHandler {
@@ -28,6 +30,7 @@ pub(super) struct PrimaryHandler {
     clock: Rc<dyn Clock>,
     unported_log: Option<PathBuf>,
     chat_services: Option<BrowserChatServices>,
+    terminal_streams: Option<TerminalStreams>,
     logger: ScopedLogger,
 }
 
@@ -42,6 +45,7 @@ impl PrimaryHandler {
             clock,
             unported_log,
             chat_services: None,
+            terminal_streams: None,
             logger: create_logger("ws:primary"),
         }
     }
@@ -51,18 +55,28 @@ impl PrimaryHandler {
         self
     }
 
+    pub(super) fn with_terminal_streams(mut self, terminals: TerminalStreams) -> Self {
+        self.terminal_streams = Some(terminals);
+        self
+    }
+
+    #[cfg(test)]
     async fn reply(&self, input: &[u8]) -> Option<Reply> {
         let Ok(raw) = json::parse(&String::from_utf8_lossy(input)) else {
             return Some(Reply::fault("Malformed JSON"));
         };
+        self.reply_raw(&raw).await
+    }
+
+    async fn reply_raw(&self, raw: &Value) -> Option<Reply> {
         if is_terminal_stream_client_message_type(&raw["type"])
             && let Some(request_type) = raw["type"].as_str()
         {
             return Some(Reply::unported(request_type, None, None));
         }
-        let request = match parse_client_ws_message(&raw) {
+        let request = match parse_client_ws_message(raw) {
             Ok(Some(request)) => request,
-            Ok(None) => return malformed_request(&raw),
+            Ok(None) => return malformed_request(raw),
             Err(error) => return Some(Reply::fault(error.to_string())),
         };
         match request {
@@ -154,8 +168,22 @@ impl PrimaryHandler {
 
 #[async_trait::async_trait(?Send)]
 impl PrimaryRequests for PrimaryHandler {
-    async fn message(&self, peer: &PrimaryPeer, bytes: Bytes) {
-        let Some(reply) = self.reply(&bytes).await else {
+    async fn message(&self, peer: &Rc<PrimaryPeer>, bytes: Bytes) {
+        let reply = match json::parse(&String::from_utf8_lossy(&bytes)) {
+            Ok(raw) => {
+                if let Some(terminals) = &self.terminal_streams
+                    && is_terminal_stream_client_message_type(&raw["type"])
+                {
+                    terminals
+                        .message(peer, parse_terminal_stream_client_message(&raw))
+                        .await;
+                    return;
+                }
+                self.reply_raw(&raw).await
+            }
+            Err(_) => Some(Reply::fault("Malformed JSON")),
+        };
+        let Some(reply) = reply else {
             return;
         };
         match reply.encode() {
@@ -171,6 +199,18 @@ impl PrimaryRequests for PrimaryHandler {
         {
             self.logger
                 .error(&format!("Could not write the unported route log: {error}"));
+        }
+    }
+
+    fn closed(&self, peer: &Rc<PrimaryPeer>) {
+        if let Some(terminals) = &self.terminal_streams {
+            terminals.closed(peer);
+        }
+    }
+
+    fn drained(&self, peer: &Rc<PrimaryPeer>) {
+        if let Some(terminals) = &self.terminal_streams {
+            terminals.drained(peer);
         }
     }
 }

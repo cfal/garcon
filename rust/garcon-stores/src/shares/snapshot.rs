@@ -145,10 +145,12 @@ pub fn encode_published_share_snapshot(
     messages: &[Value],
 ) -> Result<Vec<u8>, serde_json::Error> {
     let mut value = serde_json::to_value(header)?;
+    // INFALLIBLE: ShareSnapshotHeader always serializes as an object.
     let object = value
         .as_object_mut()
         .expect("the snapshot header is an object");
     if let Some((key, token)) = object.shift_remove_entry("shareToken") {
+        // INFALLIBLE: ShareSnapshotHeader never skips messageCount.
         let position = object
             .keys()
             .position(|key| key == "messageCount")
@@ -185,6 +187,7 @@ pub async fn read_share_snapshot_range(
     let mut finish = |part: &mut Vec<u8>, range: &mut Range<u64>| {
         if header.is_none() {
             let value = decode_share_snapshot_header(token, &String::from_utf8_lossy(part))?;
+            // INFALLIBLE: selection is consumed only when the header is set.
             *range = select.take().expect("selection is made once")(&value);
             header = Some(value);
         } else {

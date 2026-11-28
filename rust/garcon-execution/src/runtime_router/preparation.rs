@@ -96,6 +96,23 @@ pub(super) async fn validate_endpoint(
     admission: Option<&dyn AgentExecutionAdmission>,
     deadline: Option<f64>,
 ) -> ExecutionOperationResult<()> {
+    validate_endpoint_with_signal(
+        resolver,
+        integration,
+        selection,
+        retry_signal(admission),
+        deadline,
+    )
+    .await
+}
+
+pub(super) async fn validate_endpoint_with_signal(
+    resolver: &ApiProviderEndpointResolver,
+    integration: &AgentIntegration,
+    selection: &ResolvedModelSelection,
+    signal: Option<SessionLossRetrySignal<'_>>,
+    deadline: Option<f64>,
+) -> ExecutionOperationResult<()> {
     let Some(endpoint) = to_agent_endpoint_selection(resolver, selection)? else {
         return Ok(());
     };
@@ -105,7 +122,6 @@ pub(super) async fn validate_endpoint(
             integration.descriptor.id
         )
     })?;
-    let signal = retry_signal(admission);
     retry_after_session_loss(
         || {
             endpoints.validate(

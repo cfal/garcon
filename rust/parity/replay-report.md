@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12409/12409 cases
-Matched natively: 122/12409 cases
-Matched via fallback: 12287/12409 cases
-Unported: 0/12409 cases
-Blocked by an unported step: 0/12409 cases
-After an unported write: 0/12409 cases
-Mismatching: 0/12409 cases
+Passed: 12464/12464 cases
+Matched natively: 122/12464 cases
+Matched via fallback: 12342/12464 cases
+Unported: 0/12464 cases
+Blocked by an unported step: 0/12464 cases
+After an unported write: 0/12464 cases
+Mismatching: 0/12464 cases
 
 ## Scenarios
 
@@ -44,6 +44,7 @@ Mismatching: 0/12409 cases
 | chat-transcript-seeded | 31/31 | 0/31 | 0 | 0 | 0 | 0 |
 | duplicate-http-headers | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
 | executor-files | 36/36 | 0/36 | 0 | 0 | 0 | 0 |
+| executor-terminals | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
 | executors-connection | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
 | executors-seeded | 271/271 | 0/271 | 0 | 0 | 0 | 0 |
 | executors | 600/600 | 0/600 | 0 | 0 | 0 | 0 |
@@ -52,6 +53,7 @@ Mismatching: 0/12409 cases
 | folders | 112/112 | 0/112 | 0 | 0 | 0 | 0 |
 | gh | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
 | git-repository | 28/28 | 0/28 | 0 | 0 | 0 | 0 |
+| git-review | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
 | models | 299/299 | 0/299 | 0 | 0 | 0 | 0 |
 | preambles-count-limit | 25/25 | 0/25 | 0 | 0 | 0 | 0 |
 | preambles-seeded | 102/102 | 0/102 | 0 | 0 | 0 | 0 |
@@ -67,6 +69,7 @@ Mismatching: 0/12409 cases
 | scheduled-prompts-size-limits | 59/59 | 0/59 | 0 | 0 | 0 | 0 |
 | scheduled-prompts | 776/776 | 0/776 | 0 | 0 | 0 | 0 |
 | settings-shell | 7/7 | 0/7 | 0 | 0 | 0 | 0 |
+| shares-export | 32/32 | 0/32 | 0 | 0 | 0 | 0 |
 | snippets-count-limit | 49/49 | 0/49 | 0 | 0 | 0 | 0 |
 | snippets-seeded | 215/215 | 0/215 | 0 | 0 | 0 | 0 |
 | snippets-size-limits | 30/30 | 0/30 | 0 | 0 | 0 | 0 |

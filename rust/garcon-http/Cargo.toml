@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "zstd"] }
 async-trait.workspace = true
 base64 = "0.23"
 bytes.workspace = true
@@ -37,7 +38,7 @@ sha1 = "0.10"
 subtle = "2"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
-tokio-util = { workspace = true, features = ["rt"] }
+tokio-util = { workspace = true, features = ["io", "rt"] }
 url.workspace = true
 uuid = { version = "1", features = ["v4"] }
 yawc = { version = "0.5.0", default-features = false, features = ["zlib"] }

@@ -19,10 +19,12 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use yawc::OpCode;
 
+use crate::terminal_controller::TerminalController;
 use crate::websocket_auth::{BrowserAuth, BrowserClose, BrowserPrincipal};
 use crate::websocket_capacity::{Reservation, WebSocketAdmissionController};
 
 use super::primary_delivery::{PrimaryPeer, PrimarySocketDelivery};
+use super::terminal_stream::TerminalStreams;
 use super::transport::{BrowserTransport, PrimaryTransport};
 use super::{chat_session_state::BrowserChatServices, primary::PrimaryHandler};
 
@@ -90,7 +92,9 @@ impl BrowserSocketLimits {
 
 #[async_trait::async_trait(?Send)]
 pub(crate) trait PrimaryRequests {
-    async fn message(&self, peer: &PrimaryPeer, bytes: Bytes);
+    async fn message(&self, peer: &Rc<PrimaryPeer>, bytes: Bytes);
+    fn closed(&self, _peer: &Rc<PrimaryPeer>) {}
+    fn drained(&self, _peer: &Rc<PrimaryPeer>) {}
 }
 
 pub struct BrowserSockets {
@@ -127,11 +131,16 @@ impl BrowserSockets {
         clock: Rc<dyn Clock>,
         unported_log: Option<PathBuf>,
         chat: BrowserChatServices,
+        terminals: Rc<TerminalController>,
     ) -> Result<Rc<Self>, Box<dyn Error>> {
         Self::with_handler(
             options,
             auth,
-            Rc::new(PrimaryHandler::new(instance_id, clock, unported_log).with_chat_services(chat)),
+            Rc::new(
+                PrimaryHandler::new(instance_id, clock.clone(), unported_log)
+                    .with_chat_services(chat)
+                    .with_terminal_streams(TerminalStreams::new(terminals, clock)),
+            ),
         )
     }
 
@@ -244,6 +253,7 @@ impl BrowserSockets {
             self.drive(&peer, &transport).await;
         }
         self.delivery.remove(id);
+        self.primary.closed(&peer);
         transport.finish().await;
     }
 
@@ -267,7 +277,14 @@ impl BrowserSockets {
                     }
                     continue;
                 }
-                frame = poll_fn(|cx| transport.poll_frame(cx)) => frame,
+                frame = poll_fn(|cx| {
+                    let pending = transport.buffered_amount() > 0;
+                    let frame = transport.poll_frame(cx);
+                    if pending && transport.buffered_amount() == 0 && peer.is_open() {
+                        self.primary.drained(peer);
+                    }
+                    frame
+                }) => frame,
             };
             let Ok(Some(frame)) = frame else {
                 break;
@@ -414,7 +431,7 @@ mod tests {
 
     #[async_trait::async_trait(?Send)]
     impl PrimaryRequests for Echo {
-        async fn message(&self, peer: &PrimaryPeer, bytes: Bytes) {
+        async fn message(&self, peer: &Rc<PrimaryPeer>, bytes: Bytes) {
             use super::super::transport::SendResult;
 
             match bytes.as_ref() {
@@ -705,7 +722,7 @@ mod tests {
         frame
     }
 
-    async fn server_frame(stream: &mut tokio::net::TcpStream) -> (u8, Vec<u8>) {
+    async fn server_frame(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> (u8, Vec<u8>) {
         use tokio::io::AsyncReadExt;
         let opcode = stream.read_u8().await.unwrap();
         let size = stream.read_u8().await.unwrap();
@@ -713,6 +730,109 @@ mod tests {
         let mut payload = vec![0; usize::from(size)];
         stream.read_exact(&mut payload).await.unwrap();
         (opcode, payload)
+    }
+
+    #[tokio::test]
+    async fn slow_terminal_reader_resumes_a_full_attachment_queue_without_sending_another_frame() {
+        use garcon_contract::terminal::{TerminalStreamServerMessage, TerminalStreamServerPayload};
+        use tokio::io::AsyncWriteExt;
+
+        use super::super::{terminal_output_queue::TerminalOutputQueue, transport::SendResult};
+
+        #[derive(Default)]
+        struct SlowReader {
+            queue: RefCell<TerminalOutputQueue>,
+            filled: tokio::sync::Notify,
+            drains: Cell<usize>,
+        }
+
+        #[async_trait::async_trait(?Send)]
+        impl PrimaryRequests for SlowReader {
+            async fn message(&self, peer: &Rc<PrimaryPeer>, _: Bytes) {
+                assert_eq!(
+                    peer.send(Bytes::from_static(b"queued-first")),
+                    SendResult::Queued
+                );
+                let message = TerminalStreamServerMessage {
+                    payload: TerminalStreamServerPayload::TerminalTerminated {
+                        terminal_id: "fixture".into(),
+                    },
+                    attachment_id: Some("attachment".into()),
+                };
+                let mut queue = self.queue.borrow_mut();
+                queue.backpressured = true;
+                for index in 0..256 {
+                    assert!(queue.enqueue(&message, Bytes::from(format!("queued-{index:03}"))));
+                }
+                assert!(!queue.enqueue(&message, Bytes::from_static(b"overflow")));
+                self.filled.notify_one();
+            }
+
+            fn drained(&self, peer: &Rc<PrimaryPeer>) {
+                self.drains.set(self.drains.get() + 1);
+                let mut queue = self.queue.borrow_mut();
+                queue.backpressured = false;
+                while let Some(payload) = queue.next() {
+                    match peer.send(payload) {
+                        SendResult::Sent(_) => continue,
+                        SendResult::Queued => {
+                            queue.backpressured = true;
+                            break;
+                        }
+                        SendResult::Dropped => panic!("slow terminal reader was dropped"),
+                    }
+                }
+            }
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                let handler = Rc::new(SlowReader::default());
+                let fixture = Fixture::with_primary(
+                    true,
+                    "",
+                    1,
+                    Rc::new(JsonFileStore::default()),
+                    handler.clone(),
+                )
+                .await;
+                let reservation = fixture
+                    .sockets
+                    .admission
+                    .try_reserve(Uuid::new_v4())
+                    .unwrap();
+                let (server, mut client) = tokio::io::duplex(8);
+                let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+                let sockets = fixture.sockets.clone();
+                let driver = tokio::task::spawn_local(async move {
+                    sockets
+                        .open_transport(transport, reservation, BrowserPrincipal::Local)
+                        .await;
+                });
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    client.write_all(&client_frame(1, b"fill")).await.unwrap();
+                    handler.filled.notified().await;
+                    assert_eq!(handler.drains.get(), 0);
+                    assert_eq!(
+                        server_frame(&mut client).await,
+                        (0x81, b"queued-first".to_vec())
+                    );
+                    for index in 0..256 {
+                        assert_eq!(
+                            server_frame(&mut client).await,
+                            (0x81, format!("queued-{index:03}").into_bytes())
+                        );
+                    }
+                    assert!(handler.drains.get() > 1);
+                    assert!(handler.queue.borrow_mut().next().is_none());
+                })
+                .await
+                .expect("terminal delivery did not resume after drain");
+                drop(client);
+                driver.await.unwrap();
+                fixture.stop().await;
+            })
+            .await;
     }
 
     #[derive(Default)]
@@ -724,7 +844,7 @@ mod tests {
 
     #[async_trait::async_trait(?Send)]
     impl PrimaryRequests for BarrierHandler {
-        async fn message(&self, peer: &PrimaryPeer, bytes: Bytes) {
+        async fn message(&self, peer: &Rc<PrimaryPeer>, bytes: Bytes) {
             self.starts.borrow_mut().push(bytes.clone());
             if bytes == "first" {
                 self.first_entered.notify_one();

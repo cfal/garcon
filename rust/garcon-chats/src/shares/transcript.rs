@@ -66,6 +66,7 @@ fn pretty(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
+        // INFALLIBLE: an opaque JSON value serializes into memory.
         value => serde_json::to_string_pretty(&Opaque::from_value(value.clone()))
             .expect("JSON value serializes"),
     }

@@ -166,9 +166,7 @@ impl ShellNativeStore {
         let db = open_database(&path)?;
         db.execute_batch("PRAGMA synchronous = EXTRA;")?;
         {
-            let mut query = db
-                .prepare("SELECT version, id, chat_id FROM session")
-                .map_err(|_| unavailable())?;
+            let mut query = db.prepare("SELECT * FROM session")?;
             let mut rows = query.query([])?;
             let matching = if let Some(header) = rows.next()? {
                 matches!(

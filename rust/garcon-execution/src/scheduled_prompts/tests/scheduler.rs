@@ -1,0 +1,710 @@
+use super::*;
+use crate::scheduled_prompts::scheduler::*;
+use garcon_base::domain_error::DomainError;
+use garcon_contract::{
+    agents::AgentExecutionPolicy,
+    error_codes::ErrorCode,
+    executor_path::ExecutorPath,
+    executors::ExecutorId,
+    garcon_schedule::{garcon_schedule_action_content, parse_garcon_schedule},
+    project_resolution::{ProjectInspectOptions, ProjectInspector, ProjectResolution},
+    scheduled_prompts::*,
+};
+use garcon_js::OptionalNullable;
+use garcon_stores::scheduled_prompts::store::{
+    ScheduledPromptDomainError, ScheduledPromptStore, ScheduledPromptStoreOptions, next_run_at,
+};
+use tokio::{sync::Notify, task::LocalSet};
+
+const FIRST: &str = "2030-01-01T09:00:00.000Z";
+const SECOND: &str = "2030-01-01T10:00:00.000Z";
+const REMOTE: &str = "a2b34567-0123-4567-8abc-0123456789ab";
+
+#[derive(Default)]
+struct FakeCron {
+    jobs: RefCell<Vec<Rc<FakeJob>>>,
+    fail: Cell<bool>,
+}
+
+struct FakeJob {
+    schedule: CronSchedule,
+    callback: CronCallback,
+    stopped: Cell<bool>,
+}
+
+impl CronJob for Rc<FakeJob> {
+    fn stop(&self) {
+        self.stopped.set(true);
+    }
+}
+
+impl CronRuntime for FakeCron {
+    fn schedule(
+        &self,
+        schedule: CronSchedule,
+        callback: CronCallback,
+    ) -> ExecutorResult<Box<dyn CronJob>> {
+        if self.fail.replace(false) {
+            return Err("Synthetic cron registration failure".into());
+        }
+        let job = Rc::new(FakeJob {
+            schedule,
+            callback,
+            stopped: Cell::default(),
+        });
+        self.jobs.borrow_mut().push(job.clone());
+        Ok(Box::new(job))
+    }
+}
+
+impl FakeCron {
+    fn at(&self, time: &str) -> Rc<FakeJob> {
+        let millis = date_parse(time).unwrap();
+        self.jobs
+            .borrow()
+            .iter()
+            .rev()
+            .find(|job| job.schedule == CronSchedule::UtcInstant(millis))
+            .unwrap()
+            .clone()
+    }
+}
+
+struct Validation {
+    policy: Cell<AgentExecutionPolicy>,
+    selection: RefCell<ScheduledPromptExecutionSelection>,
+    unready: Cell<bool>,
+    unknown: Cell<bool>,
+    preamble_calls: Cell<usize>,
+}
+
+impl Default for Validation {
+    fn default() -> Self {
+        Self {
+            policy: Cell::new(AgentExecutionPolicy::Conversation),
+            selection: RefCell::new(ScheduledPromptExecutionSelection {
+                agent_id: "synthetic-literal".into(),
+                agent_ownership_epoch: Some("synthetic-epoch".into()),
+                model: Some("notes".into()),
+            }),
+            unready: Cell::default(),
+            unknown: Cell::default(),
+            preamble_calls: Cell::default(),
+        }
+    }
+}
+
+impl ScheduledPromptValidation for Validation {
+    fn get_chat(&self, id: &str) -> Option<ScheduledPromptChat> {
+        (id == "123").then(|| ScheduledPromptChat {
+            executor_id: None,
+            selection: self.selection.borrow().clone(),
+        })
+    }
+    fn has_agent(&self, _: &str, _: Option<&str>) -> bool {
+        !self.unknown.get()
+    }
+    fn assert_executor_ready(&self, _: Option<&str>) -> ExecutorResult<()> {
+        if self.unready.get() {
+            return Err(DomainError::new(
+                ErrorCode::EXECUTOR_NOT_FOUND,
+                "Synthetic executor is not ready",
+                404,
+                false,
+            )
+            .into());
+        }
+        Ok(())
+    }
+    fn assert_execution_mode_selection_supported(
+        &self,
+        _: &NewChatScheduledPromptTarget,
+    ) -> ExecutorResult<()> {
+        Ok(())
+    }
+    fn chat_execution_policy(&self, _: &str) -> ExecutorResult<AgentExecutionPolicy> {
+        Ok(self.policy.get())
+    }
+    fn execution_policy(&self, _: &str, _: Option<&str>) -> ExecutorResult<AgentExecutionPolicy> {
+        Ok(self.policy.get())
+    }
+    fn validate_explicit_preamble_selection(
+        &self,
+        _: &str,
+        _: &NewChatScheduledPromptTarget,
+        _: &[String],
+    ) -> ExecutorResult<()> {
+        self.preamble_calls.set(self.preamble_calls.get() + 1);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Inspector {
+    entered: Notify,
+    proceed: Notify,
+    hold: Cell<bool>,
+    executor: RefCell<Option<String>>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl ProjectInspector for Inspector {
+    async fn inspect(
+        &self,
+        path: ExecutorPath,
+        executor: OptionalNullable<ExecutorId>,
+        _: Option<ProjectInspectOptions>,
+    ) -> ProjectResolution {
+        self.executor.replace(executor.as_option().cloned());
+        if self.hold.get() {
+            self.entered.notify_one();
+            self.proceed.notified().await;
+        }
+        ProjectResolution::Available {
+            effective_project_key: path,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Dispatch {
+    calls: RefCell<Vec<(String, String)>>,
+    before: RefCell<Option<Rc<dyn Fn()>>>,
+    fail: Cell<bool>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl ScheduledPromptDispatch for Dispatch {
+    async fn dispatch(
+        &self,
+        prompt: &ScheduledPrompt,
+        occurrence: &str,
+    ) -> ExecutorResult<ScheduledPromptDispatchOutcome> {
+        self.calls
+            .borrow_mut()
+            .push((prompt.id.clone(), occurrence.into()));
+        if let Some(callback) = self.before.borrow().as_ref() {
+            callback();
+        }
+        if self.fail.get() {
+            return Err("Synthetic\n dispatch failure".into());
+        }
+        Ok(ScheduledPromptDispatchOutcome {
+            outcome: ScheduledPromptRunOutcome::Sent,
+            chat_id: "123".into(),
+            message: "Synthetic acknowledgement".into(),
+        })
+    }
+}
+
+struct Fixture {
+    scheduler: Rc<ScheduledPromptScheduler>,
+    store: Rc<ScheduledPromptStore>,
+    validation: Rc<Validation>,
+    inspector: Rc<Inspector>,
+    dispatcher: Rc<Dispatch>,
+    cron: Rc<FakeCron>,
+    clock: Rc<ManualClock>,
+    invalidations: Rc<RefCell<Vec<ScheduledPromptsInvalidationReason>>>,
+    workspace: tempfile::TempDir,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let fixture = Self::unstarted(date_parse("2030-01-01T08:00:00.000Z").unwrap());
+        fixture
+            .scheduler
+            .start(fixture.clock.now_ms())
+            .await
+            .unwrap();
+        fixture
+    }
+
+    fn unstarted(now: i64) -> Self {
+        let workspace = tempfile::tempdir().unwrap();
+        let clock = Rc::new(ManualClock::new(now));
+        let store = Rc::new(ScheduledPromptStore::new(
+            workspace.path().to_str().unwrap(),
+            ScheduledPromptStoreOptions::default(),
+            clock.clone(),
+        ));
+        let dispatcher = Rc::new(Dispatch::default());
+        let validation = Rc::new(Validation::default());
+        let inspector = Rc::new(Inspector::default());
+        let cron = Rc::new(FakeCron::default());
+        let scheduler = ScheduledPromptScheduler::new(ScheduledPromptSchedulerDependencies {
+            store: store.clone(),
+            run_log: ScheduledPromptRunLog::default(),
+            dispatcher: dispatcher.clone(),
+            validation: validation.clone(),
+            inspect_project: inspector.clone(),
+            cron: cron.clone(),
+            clock: clock.clone(),
+        });
+        let invalidations = Rc::new(RefCell::new(Vec::new()));
+        let trace = invalidations.clone();
+        scheduler.on_invalidated(Rc::new(move |reason| trace.borrow_mut().push(reason)));
+        Self {
+            scheduler,
+            store,
+            validation,
+            inspector,
+            dispatcher,
+            cron,
+            clock,
+            invalidations,
+            workspace,
+        }
+    }
+
+    fn time(&self, instant: &str) {
+        self.clock.set(date_parse(instant).unwrap());
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SchedulerScript {
+    prompts: Vec<ScheduledPrompt>,
+    now: String,
+    steps: Vec<SchedulerStep>,
+    fail_dispatch: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "operation", rename_all = "camelCase")]
+enum SchedulerStep {
+    Fire {
+        index: usize,
+        at: String,
+    },
+    SetEnabled {
+        at: String,
+        #[serde(flatten)]
+        request: SetScheduledPromptEnabledRequest,
+    },
+    Snapshot {
+        at: String,
+    },
+    Stop {
+        at: String,
+    },
+}
+
+async fn run_scheduler_script(script: SchedulerScript) -> ExecutorResult<Value> {
+    let f = Fixture::unstarted(date_parse(&script.now).unwrap());
+    f.dispatcher.fail.set(script.fail_dispatch);
+    tokio::fs::write(
+        f.workspace.path().join("scheduled-prompts.json"),
+        serde_json::to_vec(&json!({
+            "version":4, "revision":0, "prompts":script.prompts,
+        }))?,
+    )
+    .await?;
+    f.scheduler.start(f.clock.now_ms()).await?;
+    let initial = f.scheduler.snapshot();
+    let mut snapshots = Vec::new();
+    for step in script.steps {
+        match step {
+            SchedulerStep::Fire { index, at } => {
+                f.time(&at);
+                let job = f.cron.jobs.borrow()[index].clone();
+                (job.callback)().await;
+            }
+            SchedulerStep::SetEnabled { at, request } => {
+                f.time(&at);
+                f.scheduler.set_enabled(request).await?;
+            }
+            SchedulerStep::Snapshot { at } => {
+                f.time(&at);
+                f.scheduler.snapshot_after_reconciliation().await?;
+            }
+            SchedulerStep::Stop { at } => {
+                f.time(&at);
+                f.scheduler.stop();
+            }
+        }
+        snapshots.push(f.scheduler.snapshot());
+    }
+    let jobs: Vec<_> = f
+        .cron
+        .jobs
+        .borrow()
+        .iter()
+        .map(|job| {
+            let expression = match job.schedule {
+                CronSchedule::Hourly => "@hourly".into(),
+                CronSchedule::UtcInstant(at) => {
+                    cron_expression_for_utc_instant(&garcon_js::to_iso_string(at).unwrap())
+                }
+            };
+            json!({"expression": expression, "stopped": job.stopped.get()})
+        })
+        .collect();
+    Ok(json!({
+        "initial": initial, "snapshots": snapshots, "jobs": jobs,
+        "calls": &*f.dispatcher.calls.borrow(), "reasons": &*f.invalidations.borrow(),
+    }))
+}
+
+#[tokio::test]
+async fn accepts_parser_to_scheduler_recurrence_at_one_acceptance_clock() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        for (token, interval) in [
+            ("1m", 1),
+            ("5m", 5),
+            ("90m", 90),
+            ("366d", 366 * 1440),
+            ("3650d", 3650 * 1440),
+        ] {
+            let f = Fixture::new().await;
+            f.time("2030-01-01T12:00:20.000Z");
+            let source = format!("<garcon-schedule every=\"{token}\" />");
+            let parsed = parse_garcon_schedule(&source).unwrap();
+            let prompt = garcon_schedule_action_content(&parsed.body);
+            let input = ScheduleForChatRequest {
+                chat_id: "123".into(),
+                first_run: parsed.first_run,
+                interval_minutes: parsed.interval_minutes,
+                end_at_utc: parsed.end_at_utc,
+                busy_behavior: parsed.busy_behavior,
+                prompt: prompt.clone(),
+            };
+            let saved = f
+                .scheduler
+                .schedule_for_chat(&input, Some(f.clock.now_ms()))
+                .await
+                .unwrap();
+            let scheduled = saved.scheduled_prompt;
+            assert_eq!(scheduled.prompt, prompt);
+            let ScheduledPromptSchedule::Recurring(schedule) = scheduled.schedule else {
+                panic!("recurring")
+            };
+            assert_eq!(schedule.interval_minutes, interval);
+            assert_eq!(
+                date_parse(&schedule.next_run_at),
+                Some(f.clock.now_ms() + interval as i64 * 60_000 + 40_000)
+            );
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[test]
+fn replays_occurrence_callbacks_and_invalidation_from_the_original() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    replay(cases("scheduled-prompt-scheduler"), |function, args| {
+        if function != "runSchedulerScript" {
+            return Err(CaseError::unhandled(function));
+        }
+        let input = unknown(function, args.first())?;
+        let script = serde_json::from_value(input.into_owned())
+            .map_err(|error| CaseError::undeliverable(error.to_string()))?;
+        runtime
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(10), run_scheduler_script(script))
+                    .await
+                    .unwrap()
+            })
+            .map_err(|error| CaseError::new("Error", error.to_string()))
+    });
+}
+
+fn definition(run_at: &str) -> Value {
+    json!({
+        "schedule": {"type":"recurring","firstRunAtUtc":run_at,"intervalMinutes":60,"endAtUtc":null},
+        "target": {"type":"existing-chat","chatId":"123","busyBehavior":"queue"},
+        "prompt":"  Synthetic note\n",
+    })
+}
+
+fn new_chat_definition(run_at: &str) -> Value {
+    let mut input = definition(run_at);
+    input["target"] = json!({
+        "type":"new-chat", "executorId":REMOTE, "agentId":"codex", "projectPath":"/synthetic/project",
+        "model":"synthetic", "apiProviderId":null, "modelEndpointId":null, "modelProtocol":null,
+        "thinkingMode":"none", "permissionMode":"default", "agentSettingsById":{},
+        "preambleChoice":{"mode":"explicit","orderedPreambleIds":[]},
+    });
+    input
+}
+
+fn code<'a>(error: &'a (dyn std::error::Error + 'static)) -> &'a str {
+    error
+        .downcast_ref::<ScheduledPromptDomainError>()
+        .unwrap()
+        .code
+        .as_str()
+}
+
+#[tokio::test]
+async fn pins_literal_selections_through_creation_editing_and_store_restart() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let f = Fixture::new().await;
+        f.validation.policy.set(AgentExecutionPolicy::Literal);
+        let selection = f.validation.selection.borrow().clone();
+        let mut input = json!({"chatId":"123", "duration":"1h", "prompt":"  Synthetic note\n", "expectedSelection":selection});
+        let created = f.scheduler.schedule_in(&input, None).await.unwrap();
+        let id = created.scheduled_prompt.id;
+        assert_eq!(created.scheduled_prompt.prompt, "  Synthetic note\n");
+        assert_eq!(next_run_at(&created.scheduled_prompt.schedule), FIRST);
+        f.validation.selection.borrow_mut().model = Some("changed-model".into());
+        assert_eq!(code(f.scheduler.schedule_in(&input, None).await.unwrap_err().as_ref()), "SCHEDULED_PROMPT_SELECTION_CHANGED");
+        let edited = f.scheduler.update(&id, 1, &definition(SECOND)).await.unwrap();
+        let ScheduledPromptTarget::ExistingChat(target) = &edited.prompts[0].target else { panic!("existing chat") };
+        assert_eq!(target.expected_selection.as_ref(), Some(&selection));
+        f.store.init().await.unwrap();
+        assert_eq!(f.store.get(&id).unwrap(), edited.prompts[0]);
+        input["expectedSelection"] = Value::Null;
+        assert_eq!(code(f.scheduler.schedule_in(&input, None).await.unwrap_err().as_ref()), "SCHEDULED_PROMPT_VALIDATION_FAILED");
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn claims_and_registers_the_next_occurrence_before_dispatch() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        for interval in [1, 5, 60, 90] {
+            let f = Fixture::new().await;
+            let mut raw = definition(FIRST);
+            raw["schedule"]["intervalMinutes"] = json!(interval);
+            let created = f.scheduler.create(0, &raw).await.unwrap();
+            let id = created.scheduled_prompt.id.clone();
+            let next =
+                garcon_js::clock::to_iso_string(date_parse(FIRST).unwrap() + interval * 60_000)
+                    .unwrap();
+            let (check_store, check_cron) = (f.store.clone(), f.cron.clone());
+            f.dispatcher.before.replace(Some(Rc::new(move || {
+                assert_eq!(check_store.revision(), 2);
+                assert_eq!(next_run_at(&check_store.get(&id).unwrap().schedule), next);
+                assert!(!check_cron.at(&next).stopped.get());
+            })));
+            f.time(FIRST);
+            (f.cron.at(FIRST).callback)().await;
+            let state = f.scheduler.snapshot_after_reconciliation().await.unwrap();
+            assert_eq!(state.run_log.len(), 1);
+            assert_eq!(
+                state.run_log[0].scheduled_prompt_id.as_deref(),
+                Some(created.scheduled_prompt.id.as_str())
+            );
+            assert_eq!(
+                f.invalidations.borrow().last(),
+                Some(&ScheduledPromptsInvalidationReason::Executed)
+            );
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn keeps_local_occurrences_claimable_while_create_or_update_awaits_a_remote_project() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        for update in [false, true] {
+            let f = Fixture::new().await;
+            let first = f.scheduler.create(0, &definition(FIRST)).await.unwrap();
+            let second = f.scheduler.create(1, &definition(SECOND)).await.unwrap();
+            f.inspector.hold.set(true);
+            let remote = new_chat_definition(SECOND);
+            let edit = async {
+                if update {
+                    f.scheduler
+                        .update(&second.scheduled_prompt.id, 2, &remote)
+                        .await
+                        .map(|_| ())
+                } else {
+                    f.scheduler.create(2, &remote).await.map(|_| ())
+                }
+            };
+            let local = async {
+                f.inspector.entered.notified().await;
+                assert_eq!(f.inspector.executor.borrow().as_deref(), Some(REMOTE));
+                f.time(FIRST);
+                (f.cron.at(FIRST).callback)().await;
+                assert_eq!(
+                    f.dispatcher.calls.borrow().as_slice(),
+                    [(first.scheduled_prompt.id, FIRST.into())]
+                );
+                f.inspector.proceed.notify_one();
+            };
+            let (result, ()) = tokio::join!(edit, local);
+            assert_eq!(
+                code(result.unwrap_err().as_ref()),
+                "SCHEDULED_PROMPT_REVISION_CONFLICT"
+            );
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn rejects_unready_executors_before_inventory_and_project_inspection() {
+    let f = Fixture::new().await;
+    f.validation.unready.set(true);
+    f.validation.unknown.set(true);
+    let error = f
+        .scheduler
+        .create(0, &new_chat_definition(FIRST))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<DomainError>().unwrap().code,
+        ErrorCode::EXECUTOR_NOT_FOUND
+    );
+    assert!(f.inspector.executor.borrow().is_none());
+    assert!(f.store.list().is_empty());
+}
+
+#[tokio::test]
+async fn keeps_replaced_handles_fenced_and_a_paused_state_when_registration_fails() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let f = Fixture::new().await;
+        let created = f.scheduler.create(0, &definition(FIRST)).await.unwrap();
+        let id = created.scheduled_prompt.id;
+        let old = f.cron.at(FIRST);
+        f.scheduler
+            .update(&id, 1, &definition(SECOND))
+            .await
+            .unwrap();
+        assert!(old.stopped.get());
+        let replacement = f.cron.at(SECOND);
+        f.time(FIRST);
+        (old.callback)().await;
+        assert!(!replacement.stopped.get());
+        assert!(f.dispatcher.calls.borrow().is_empty());
+        let request = |revision, enabled| SetScheduledPromptEnabledRequest {
+            expected_revision: revision,
+            id: id.clone(),
+            enabled,
+        };
+        assert_eq!(
+            code(
+                f.scheduler
+                    .set_enabled(request(1, false))
+                    .await
+                    .unwrap_err()
+                    .as_ref()
+            ),
+            "SCHEDULED_PROMPT_REVISION_CONFLICT"
+        );
+        assert!(!replacement.stopped.get());
+        f.scheduler.set_enabled(request(2, false)).await.unwrap();
+        assert!(replacement.stopped.get());
+        f.time("2030-01-01T12:00:00.000Z");
+        f.cron.fail.set(true);
+        assert_eq!(
+            f.scheduler
+                .set_enabled(request(3, true))
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Synthetic cron registration failure"
+        );
+        assert!(!f.store.get(&id).unwrap().enabled);
+        let resumed = f.scheduler.set_enabled(request(5, true)).await.unwrap();
+        assert_eq!(
+            next_run_at(&resumed.prompts[0].schedule),
+            "2030-01-01T13:00:00.000Z"
+        );
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn attributes_missed_and_failed_one_off_occurrences_after_removal() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let f = Fixture::new().await;
+        f.store
+            .create(
+                stored_prompt("missed", json!({"type":"once","nextRunAt":FIRST})),
+                0,
+            )
+            .await
+            .unwrap();
+        f.store
+            .create(
+                stored_prompt("failed", json!({"type":"once","nextRunAt":SECOND})),
+                1,
+            )
+            .await
+            .unwrap();
+        f.scheduler.stop();
+        f.time(FIRST);
+        f.scheduler.start(f.clock.now_ms()).await.unwrap();
+        f.dispatcher.fail.set(true);
+        f.time(SECOND);
+        (f.cron.at(SECOND).callback)().await;
+        let state = f.scheduler.snapshot_after_reconciliation().await.unwrap();
+        assert!(state.prompts.is_empty());
+        assert_eq!(state.run_log.len(), 2);
+        assert_eq!(
+            state.run_log[0].scheduled_prompt_id.as_deref(),
+            Some("missed")
+        );
+        assert_eq!(
+            state.run_log[0].prompt_label.as_deref(),
+            Some("Synthetic prompt missed")
+        );
+        assert_eq!(state.run_log[0].outcome, ScheduledPromptRunOutcome::Missed);
+        assert_eq!(
+            state.run_log[1].scheduled_prompt_id.as_deref(),
+            Some("failed")
+        );
+        assert_eq!(
+            state.run_log[1].prompt_label.as_deref(),
+            Some("Synthetic prompt failed")
+        );
+        assert_eq!(
+            state.run_log[1].message,
+            "Prompt failed: Synthetic dispatch failure."
+        );
+        assert_eq!(state.run_log[1].outcome, ScheduledPromptRunOutcome::Failed);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn real_cron_fires_at_utc_instant_and_hour_and_can_be_stopped() {
+    LocalSet::new()
+        .run_until(async {
+            let clock = Rc::new(ManualClock::new(
+                date_parse("2030-01-01T08:58:00.000Z").unwrap(),
+            ));
+            let cron = TokioCronRuntime(clock.clone());
+            let count = Rc::new(Cell::new(0));
+            let callback: CronCallback = {
+                let count = count.clone();
+                Rc::new(move || {
+                    count.set(count.get() + 1);
+                    Box::pin(async {})
+                })
+            };
+            let job = cron
+                .schedule(
+                    CronSchedule::UtcInstant(date_parse(FIRST).unwrap()),
+                    callback.clone(),
+                )
+                .unwrap();
+            let hourly = cron.schedule(CronSchedule::Hourly, callback).unwrap();
+            tokio::task::yield_now().await;
+            clock.advance(119_000);
+            tokio::time::advance(Duration::from_secs(119)).await;
+            assert_eq!(count.get(), 0);
+            clock.advance(1000);
+            tokio::time::advance(Duration::from_secs(1)).await;
+            tokio::task::yield_now().await;
+            assert_eq!(count.get(), 2);
+            job.stop();
+            hourly.stop();
+            clock.advance(3_600_000);
+            tokio::time::advance(Duration::from_secs(3600)).await;
+            assert_eq!(count.get(), 2);
+        })
+        .await;
+}

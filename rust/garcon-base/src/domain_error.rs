@@ -34,6 +34,7 @@ pub enum DomainErrorKind {
         reason: ProjectUnavailableReason,
     },
     OwnershipTransferPending,
+    CarryOverHistoryUnavailable,
 }
 
 impl DomainErrorKind {
@@ -44,6 +45,7 @@ impl DomainErrorKind {
             DomainErrorKind::Validation => "ValidationDomainError",
             DomainErrorKind::ProjectUnavailable { .. } => "ProjectUnavailableError",
             DomainErrorKind::OwnershipTransferPending => "OwnershipTransferPendingError",
+            DomainErrorKind::CarryOverHistoryUnavailable => "CarryOverHistoryUnavailableError",
         }
     }
 }
@@ -102,6 +104,18 @@ impl DomainError {
                 "This chat is completing an agent handoff. Try again shortly.",
                 409,
                 true,
+            )
+        }
+    }
+
+    pub fn new_carry_over_history_unavailable() -> Self {
+        Self {
+            kind: DomainErrorKind::CarryOverHistoryUnavailable,
+            ..Self::new(
+                ErrorCode::CARRYOVER_HISTORY_UNAVAILABLE,
+                "Archived chat history is unavailable.",
+                422,
+                false,
             )
         }
     }

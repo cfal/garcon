@@ -55,6 +55,7 @@ export interface ServerOptions {
   basePath?: string;
   files?: Record<string, string>;
   projectFixture?: ProjectFixture;
+  terminalFixture?: 'quiet-shell';
   // Defaults to the fixture build; benchmarks serve a real production build.
   webBuildDir?: string;
   // Extra environment for this server, such as a unit kill switch.
@@ -164,6 +165,10 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       ? { username: 'parity', password: '' }
       : await prepareFixtureAuth(dirs.configDir, 'parity');
     if (options.projectFixture) await seedProjectFixture(repoRoot, dirs, path, options.projectFixture);
+    if (options.terminalFixture === 'quiet-shell') {
+      await copyFile(join(repoRoot, 'rust/parity/fixtures/quiet-terminal.sh'), join(path, 'quiet-terminal'));
+      await chmod(join(path, 'quiet-terminal'), 0o700);
+    }
     await seedFiles(dirs, options.files ?? {});
     const fallbackLogPath = join(dirs.root, 'fallback.log');
     await writeFile(fallbackLogPath, '');
@@ -195,6 +200,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       GARCON_WEB_BUILD_DIR: options.webBuildDir ?? join(repoRoot, WEB_BUILD_FIXTURE),
       ...options.environment,
       PATH: path,
+      ...(options.terminalFixture === 'quiet-shell' ? { GARCON_TERMINAL_SHELL: join(path, 'quiet-terminal') } : {}),
       ...(options.projectFixture ? {
         GIT_CONFIG_NOSYSTEM: '1',
         GIT_AUTHOR_DATE: FIXTURE_COMMIT_DATE,

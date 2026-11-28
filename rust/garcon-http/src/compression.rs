@@ -15,6 +15,8 @@ use http::header::{
 };
 use http::{Method, Response, StatusCode};
 
+use crate::file_response::{FileResponseBody, HttpResponseBody, buffered_body};
+
 const MIN_COMPRESSED_BYTES: usize = 1024;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
@@ -243,14 +245,14 @@ fn declared_length(headers: &HeaderMap) -> Option<f64> {
     value.parse::<f64>().ok()
 }
 
-fn should_skip(method: &Method, response: &NativeResponse, enabled: bool) -> bool {
+fn should_skip(method: &Method, status: StatusCode, headers: &HeaderMap, enabled: bool) -> bool {
     !enabled
         || method == Method::HEAD
-        || matches!(response.status.as_u16(), 101 | 204 | 304)
-        || response.headers.contains_key(CONTENT_ENCODING)
-        || has_no_transform(fetch_header_value(&response.headers, &CACHE_CONTROL).as_deref())
-        || !is_compressible(fetch_header_value(&response.headers, &CONTENT_TYPE).as_deref())
-        || declared_length(&response.headers)
+        || matches!(status.as_u16(), 101 | 204 | 304)
+        || headers.contains_key(CONTENT_ENCODING)
+        || has_no_transform(fetch_header_value(headers, &CACHE_CONTROL).as_deref())
+        || !is_compressible(fetch_header_value(headers, &CONTENT_TYPE).as_deref())
+        || declared_length(headers)
             .is_some_and(|length| length.is_finite() && length < MIN_COMPRESSED_BYTES as f64)
 }
 
@@ -294,7 +296,7 @@ pub fn finish(
     enabled: bool,
     encode: impl FnOnce(Encoding, &Bytes) -> std::io::Result<Bytes>,
 ) -> NativeResponse {
-    if should_skip(method, &response, enabled) {
+    if should_skip(method, response.status, &response.headers, enabled) {
         return response;
     }
     let mut response = response;
@@ -374,55 +376,76 @@ fn parse_single_range(value: &str, total: u64) -> Option<ByteRange> {
     })
 }
 
+fn requested_range(
+    method: &Method,
+    request: &HeaderMap,
+    status: StatusCode,
+    headers: &HeaderMap,
+) -> Option<(u64, ByteRange)> {
+    if method != Method::GET
+        || status != StatusCode::OK
+        || headers.contains_key(CONTENT_ENCODING)
+        || headers.contains_key(CONTENT_RANGE)
+    {
+        return None;
+    }
+    let total = safe_unsigned(&fetch_header_value(headers, &CONTENT_LENGTH)?)?;
+    if request.contains_key(IF_RANGE) {
+        let validator = fetch_header_value(request, &IF_RANGE)?;
+        let inner = validator.strip_prefix('"')?.strip_suffix('"')?;
+        if inner.contains('"') || fetch_header_value(headers, &ETAG).as_ref() != Some(&validator) {
+            return None;
+        }
+    }
+    Some((
+        total,
+        parse_single_range(&fetch_header_value(request, &RANGE)?, total)?,
+    ))
+}
+
+fn write_range_headers(
+    status: &mut StatusCode,
+    headers: &mut HeaderMap,
+    total: u64,
+    range: &ByteRange,
+) {
+    headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    match range {
+        ByteRange::Unsatisfiable => {
+            *status = StatusCode::RANGE_NOT_SATISFIABLE;
+            headers.insert(CONTENT_RANGE, header_value(format!("bytes */{total}")));
+            headers.remove(CONTENT_LENGTH);
+        }
+        ByteRange::Satisfiable { start, end } => {
+            *status = StatusCode::PARTIAL_CONTENT;
+            headers.insert(
+                CONTENT_RANGE,
+                header_value(format!("bytes {start}-{end}/{total}")),
+            );
+            headers.insert(CONTENT_LENGTH, HeaderValue::from(end - start + 1));
+        }
+    }
+}
+
 fn select_range(
     method: &Method,
     request: &HeaderMap,
     response: &mut NativeResponse,
 ) -> Option<bool> {
-    if method != Method::GET
-        || response.status != StatusCode::OK
-        || response.headers.contains_key(CONTENT_ENCODING)
-        || response.headers.contains_key(CONTENT_RANGE)
-    {
-        return None;
-    }
-    let total = safe_unsigned(&fetch_header_value(&response.headers, &CONTENT_LENGTH)?)?;
-    if request.contains_key(IF_RANGE) {
-        let validator = fetch_header_value(request, &IF_RANGE)?;
-        let inner = validator.strip_prefix('"')?.strip_suffix('"')?;
-        if inner.contains('"')
-            || fetch_header_value(&response.headers, &ETAG).as_ref() != Some(&validator)
-        {
-            return None;
-        }
-    }
-    let range = parse_single_range(&fetch_header_value(request, &RANGE)?, total)?;
-    response
-        .headers
-        .insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    match range {
-        ByteRange::Unsatisfiable => {
-            response.status = StatusCode::RANGE_NOT_SATISFIABLE;
-            response
-                .headers
-                .insert(CONTENT_RANGE, header_value(format!("bytes */{total}")));
-            response.headers.remove(CONTENT_LENGTH);
-            Some(false)
-        }
-        ByteRange::Satisfiable { start, end } => {
-            let from = usize::try_from(start).ok()?.min(response.body.len());
-            let to = usize::try_from(end + 1).ok()?.min(response.body.len());
-            response.status = StatusCode::PARTIAL_CONTENT;
-            response.headers.insert(
-                CONTENT_RANGE,
-                header_value(format!("bytes {start}-{end}/{total}")),
-            );
-            response
-                .headers
-                .insert(CONTENT_LENGTH, HeaderValue::from(end - start + 1));
-            response.body = response.body.slice(from..to);
-            Some(true)
-        }
+    let (total, range) = requested_range(method, request, response.status, &response.headers)?;
+    let slice = match range {
+        ByteRange::Unsatisfiable => None,
+        ByteRange::Satisfiable { start, end } => Some(
+            usize::try_from(start).ok()?.min(response.body.len())
+                ..usize::try_from(end + 1).ok()?.min(response.body.len()),
+        ),
+    };
+    write_range_headers(&mut response.status, &mut response.headers, total, &range);
+    if let Some(slice) = slice {
+        response.body = response.body.slice(slice);
+        Some(true)
+    } else {
+        Some(false)
     }
 }
 
@@ -457,7 +480,7 @@ pub async fn finish_native(
             }
             _ => {}
         }
-    } else if !should_skip(method, &response, enabled) {
+    } else if !should_skip(method, response.status, &response.headers, enabled) {
         if let Some(encoding) =
             negotiate_encoding(fetch_header_value(request, &ACCEPT_ENCODING).as_deref())
         {
@@ -476,6 +499,60 @@ pub async fn finish_native(
         parts,
         has_body.then_some(response.body),
     ))
+}
+
+pub(crate) async fn finish_native_file(
+    method: &Method,
+    request: &HeaderMap,
+    response: Response<FileResponseBody>,
+    enabled: bool,
+) -> std::io::Result<Response<HttpResponseBody>> {
+    let (mut parts, file) = response.into_parts();
+    let (mut start, mut length) = (0, file.len());
+    let mut encoding = None;
+    if request.contains_key(RANGE) {
+        match requested_range(method, request, parts.status, &parts.headers) {
+            Some((total, range)) => {
+                write_range_headers(&mut parts.status, &mut parts.headers, total, &range);
+                match range {
+                    ByteRange::Unsatisfiable => {
+                        return Ok(Response::from_parts(parts, buffered_body(Bytes::new())));
+                    }
+                    ByteRange::Satisfiable { start: from, end } => {
+                        start = from;
+                        length = end - from + 1;
+                        if length >= 256 {
+                            stream_framing(&mut parts.headers);
+                        }
+                    }
+                }
+            }
+            None if parts.status == StatusCode::OK => stream_framing(&mut parts.headers),
+            None => {}
+        }
+    } else if !should_skip(method, parts.status, &parts.headers, enabled) {
+        encoding = negotiate_encoding(fetch_header_value(request, &ACCEPT_ENCODING).as_deref());
+        append_vary_accept_encoding(&mut parts.headers);
+        if let Some(encoding) = encoding {
+            parts
+                .headers
+                .insert(CONTENT_ENCODING, HeaderValue::from_static(encoding.token()));
+            weaken_strong_etag(&mut parts.headers);
+            stream_framing(&mut parts.headers);
+        }
+    }
+    if !parts.headers.contains_key(TRANSFER_ENCODING) {
+        parts
+            .headers
+            .entry(CONTENT_LENGTH)
+            .or_insert_with(|| length.into());
+    }
+    let body = if method == Method::HEAD || (length == 0 && encoding.is_none()) {
+        buffered_body(Bytes::new())
+    } else {
+        file.into_body(start, length, encoding).await?
+    };
+    Ok(Response::from_parts(parts, body))
 }
 
 // Bun 1.4.3 coalesces selected ranges smaller than 256 bytes; larger slices
