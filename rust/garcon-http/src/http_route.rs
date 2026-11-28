@@ -14,15 +14,15 @@ use http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION,
 };
 use http::{Method, Response, StatusCode};
-use http_body_util::Full;
 use tokio::io::AsyncWriteExt;
 
 use super::compose_routes::{DuplicateRoute, RouteMap, compose_routes};
-use super::compression::finish_native;
+use super::compression::{finish_native, finish_native_file};
+use super::file_response::buffered_body;
 use super::http_request::request_url;
 use super::http_route_types::{
-    AuthenticateHttpRequest, HttpRouteContext, Route, RouteMetadata, RouteResponse, RouteResult,
-    ServerPrincipal, UnportedRequest,
+    AuthenticateHttpRequest, HttpRouteContext, Route, RouteBody, RouteMetadata, RouteResponse,
+    RouteResult, ServerPrincipal, UnportedRequest,
 };
 use super::listener::{HttpRequest, HttpResponse};
 use super::route_table::RouteTable;
@@ -98,40 +98,37 @@ impl HttpRouter {
     }
 
     pub async fn handle(&self, request: HttpRequest, peer: SocketAddr) -> HttpResponse {
-        self.dispatch(request, peer)
-            .await
-            .map(|body| Full::new(body.unwrap_or_default()))
-    }
-
-    async fn dispatch(&self, request: HttpRequest, peer: SocketAddr) -> RouteResponse {
         let method = request.method();
         let pathname = request.uri().path();
         if !self.options.base_path.is_empty()
             && pathname == self.options.base_path
             && (*method == Method::GET || *method == Method::HEAD)
         {
-            return self
-                .redirect_at_mount(&request)
-                .unwrap_or_else(|error| self.unhandled(&*error));
+            return into_http(
+                self.redirect_at_mount(&request)
+                    .unwrap_or_else(|error| self.unhandled(&*error)),
+            );
         }
         let Some((_, route)) = self.table.lookup(method, pathname) else {
             if self.options.shutting_down.get() {
-                return shutting_down();
+                return into_http(shutting_down());
             }
             let url = match request_url(&request) {
                 Ok(url) => url,
-                Err(error) => return self.unhandled(&error),
+                Err(error) => return into_http(self.unhandled(&error)),
             };
             if let Some(sockets) = &self.browser_sockets
                 && let Some(path) = strip_base_path(url.path(), &self.options.base_path)
                 && let Some(target) = upgrade_target(&request, path)
             {
-                return sockets
-                    .upgrade(request, target)
-                    .await
-                    .unwrap_or_else(|error| self.unhandled(&*error));
+                return into_http(
+                    sockets
+                        .upgrade(request, target)
+                        .await
+                        .unwrap_or_else(|error| self.unhandled(&*error)),
+                );
             }
-            return not_found(method);
+            return into_http(not_found(method));
         };
         let metadata = match route {
             Route::Ported { metadata, .. } | Route::Unported(metadata) => metadata,
@@ -139,7 +136,7 @@ impl HttpRouter {
         let mut response = self
             .wrap_route(route, metadata, request, peer)
             .await
-            .unwrap_or_else(|error| self.unhandled(&*error));
+            .unwrap_or_else(|error| into_http(self.unhandled(&*error)));
         for (name, value) in &metadata.response_headers {
             response.headers_mut().insert(name.clone(), value.clone());
         }
@@ -172,9 +169,9 @@ impl HttpRouter {
         metadata: &RouteMetadata,
         request: HttpRequest,
         peer: SocketAddr,
-    ) -> RouteResult {
+    ) -> Result<HttpResponse, Box<dyn Error>> {
         if self.options.shutting_down.get() {
-            return Ok(shutting_down());
+            return Ok(into_http(shutting_down()));
         }
         let principal = if self.options.auth_disabled {
             Some(ServerPrincipal::Local)
@@ -183,7 +180,7 @@ impl HttpRouter {
         } else {
             let result = self.auth.authenticate(&request).await;
             if self.options.shutting_down.get() {
-                return Ok(shutting_down());
+                return Ok(into_http(shutting_down()));
             }
             match result {
                 Ok(principal) => Some(principal),
@@ -193,13 +190,15 @@ impl HttpRouter {
                             .headers_mut()
                             .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
                     }
-                    return Ok(finish_native(
-                        request.method(),
-                        request.headers(),
-                        *rejection,
-                        self.options.compression_enabled,
-                    )
-                    .await?);
+                    return Ok(into_http(
+                        finish_native(
+                            request.method(),
+                            request.headers(),
+                            *rejection,
+                            self.options.compression_enabled,
+                        )
+                        .await?,
+                    ));
                 }
             }
         };
@@ -207,37 +206,61 @@ impl HttpRouter {
             && let Some(mismatch) =
                 cli_instance_mismatch(&request, self.options.server_instance_id.as_deref())
         {
-            return Ok(mismatch);
+            return Ok(into_http(mismatch));
         }
         let mut url = request_url(&request)?;
         let Some(pathname) = strip_base_path(url.path(), &self.options.base_path) else {
-            return Ok(finish_native(
-                request.method(),
-                request.headers(),
-                not_found(request.method()),
-                self.options.compression_enabled,
-            )
-            .await?);
+            return Ok(into_http(
+                finish_native(
+                    request.method(),
+                    request.headers(),
+                    not_found(request.method()),
+                    self.options.compression_enabled,
+                )
+                .await?,
+            ));
         };
         let pathname = pathname.to_owned();
         url.set_path(&pathname);
         let method = request.method().clone();
         let headers = request.headers().clone();
         let uri = request.uri().clone();
-        let reply = match route {
-            Route::Ported { handler, .. } => {
-                match handler(request, url, HttpRouteContext::new(principal, peer)).await {
-                    Ok(reply) => reply,
-                    Err(error) if error.is::<MalformedJsonError>() => malformed_json_response(),
-                    Err(error) if error.is::<UnportedRequest>() => {
-                        self.mark_unported(&method, uri.path()).await
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-            Route::Unported(_) => self.mark_unported(&method, uri.path()).await,
+        let context = HttpRouteContext::new(principal, peer);
+        let result = match route {
+            Route::Ported { handler, .. } => handler(request, url, context).await,
+            Route::Unported(_) => Err(Box::new(UnportedRequest) as Box<dyn Error>),
         };
-        Ok(finish_native(&method, &headers, reply, self.options.compression_enabled).await?)
+        let reply = match result {
+            Ok(reply) => reply,
+            Err(error) if error.is::<MalformedJsonError>() => {
+                malformed_json_response().map(RouteBody::Buffered)
+            }
+            Err(error) if error.is::<UnportedRequest>() => self
+                .mark_unported(&method, uri.path())
+                .await
+                .map(RouteBody::Buffered),
+            Err(error) => return Err(error),
+        };
+        let (parts, body) = reply.into_parts();
+        let enabled = self.options.compression_enabled;
+        match body {
+            RouteBody::Buffered(body) => Ok(into_http(
+                finish_native(
+                    &method,
+                    &headers,
+                    Response::from_parts(parts, body),
+                    enabled,
+                )
+                .await?,
+            )),
+            RouteBody::File(file) => Ok(finish_native_file(
+                &method,
+                &headers,
+                Response::from_parts(parts, file),
+                enabled,
+            )
+            .await?),
+        }
     }
 
     async fn mark_unported(&self, method: &Method, path: &str) -> RouteResponse {
@@ -255,6 +278,10 @@ impl HttpRouter {
             .error(&format!("Unhandled route error: {error}"));
         route_error("Internal server error", 500.0, None, None)
     }
+}
+
+fn into_http(reply: RouteResponse) -> HttpResponse {
+    reply.map(|body| buffered_body(body.unwrap_or_default()))
 }
 
 pub fn cli_instance_mismatch<B>(

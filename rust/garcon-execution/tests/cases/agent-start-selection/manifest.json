@@ -1,0 +1,13 @@
+{
+  "module": "rust/garcon-execution/tests/support/agent-start-selection-oracle.ts",
+  "tests": [
+    "server/controller/agents/__tests__/agent-start-selection-service.test.js"
+  ],
+  "inputs": "rust/garcon-execution/tests/inputs/agent-start-selection.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 15,
+  "sha256": "44a189d32ad1cb85c67b254e2b431a5b27d9f93daa78ec2c08127aeff194dfc8"
+}

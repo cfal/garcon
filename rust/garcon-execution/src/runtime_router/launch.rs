@@ -374,7 +374,10 @@ impl RegisteredTurnRunner {
         Ok((lease, run_id))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "start and resume supply the same captured launch inputs without a second context type"
+    )]
     async fn context(
         &self,
         chat: &str,
