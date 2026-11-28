@@ -52,6 +52,17 @@ async fn reads_header_columns_by_name_and_reports_invalid_header_types() {
     db.execute("UPDATE session SET version = 1", []).unwrap();
     drop(db);
     assert!(store.load(SESSION_ID, CHAT_ID).await.is_ok());
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("DROP TABLE session", []).unwrap();
+    drop(db);
+    let error = store
+        .load(SESSION_ID, CHAT_ID)
+        .await
+        .err()
+        .expect("missing table must fail");
+    assert!(error.is::<rusqlite::Error>());
+    assert!(error.to_string().contains("no such table: session"));
 }
 
 #[cfg(unix)]
