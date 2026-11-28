@@ -50,25 +50,21 @@ pub fn create_static_routes(options: StaticRoutes) -> RouteMap<Route> {
         }
     });
     let file_options = Rc::clone(&options);
-    let file = Route::new(public.clone(), move |request, url, _| {
+    let file = Route::with_file_body(public.clone(), move |request, url, _| {
         let options = Rc::clone(&file_options);
         let head = request.method() == Method::HEAD;
         async move {
             let mut file = serve_path(&options.web_build_dir, url.path()).await;
             if head {
                 // Bun adds this implicit header only when sending the file body.
-                file.headers.remove(CONTENT_DISPOSITION);
+                file.headers_mut().remove(CONTENT_DISPOSITION);
             }
-            Ok(as_route_response(file))
+            Ok(file)
         }
     });
-    let worker = Route::new(public, move |_, _, _| {
+    let worker = Route::with_file_body(public, move |_, _, _| {
         let options = Rc::clone(&options);
-        async move {
-            Ok(as_route_response(
-                serve_path(&options.web_build_dir, "/service-worker.js").await,
-            ))
-        }
+        async move { Ok(serve_path(&options.web_build_dir, "/service-worker.js").await) }
     });
     let get = |route| [(Method::GET, route)].into();
     RouteMap::from([
