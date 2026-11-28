@@ -1016,6 +1016,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -1099,6 +1100,31 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "garcon-agent-pi"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "garcon-agents-common",
+ "garcon-base",
+ "garcon-cases",
+ "garcon-contract",
+ "garcon-interface",
+ "garcon-js",
+ "indexmap",
+ "nix",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "url",
  "uuid",
 ]
 
@@ -1196,6 +1222,7 @@ name = "garcon-chats"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "brotli",
  "futures",
  "garcon-base",
  "garcon-cases",
@@ -1276,6 +1303,7 @@ dependencies = [
  "garcon-link",
  "garcon-stores",
  "indexmap",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1299,6 +1327,7 @@ dependencies = [
  "garcon-agent-direct-anthropic-compatible",
  "garcon-agent-direct-openai-compatible",
  "garcon-agent-direct-openai-responses-compatible",
+ "garcon-agent-opencode",
  "garcon-base",
  "garcon-cases",
  "garcon-contract",
@@ -1522,6 +1551,7 @@ dependencies = [
  "garcon-http",
  "garcon-interface",
  "garcon-ledger",
+ "garcon-stores",
  "http-body-util",
  "hyper",
  "hyper-util",
