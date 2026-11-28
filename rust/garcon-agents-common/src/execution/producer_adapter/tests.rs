@@ -213,6 +213,7 @@ fn resume(request: &AgentStartRequestV5) -> AgentResumeRequestV5 {
         agent_session_id: "session-1".into(),
         native_session: None,
         prompt: request.prompt.clone(),
+        prompt_had_unpaired_surrogate: request.prompt_had_unpaired_surrogate,
         attachments: request.attachments.clone(),
     }
 }
