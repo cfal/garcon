@@ -5,6 +5,8 @@ use std::{
     process::Command,
     rc::Rc,
     sync::Arc,
+    task::Poll,
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -31,6 +33,7 @@ use garcon_chats::{
 use garcon_contract::{
     chat_modes::ThinkingMode,
     chat_types::ChatMessage,
+    error_codes::ErrorCode,
     settings::{GenerationSelectionUiSettings, normalize_agent_switch_compaction_ui_settings},
     transcript_seed::CarriedContext,
 };
@@ -109,6 +112,7 @@ struct Agents {
     calls: Calls,
     uses_tools: bool,
     replies: RefCell<VecDeque<String>>,
+    stalled_lookup: Option<Rc<RefCell<Option<CancellationToken>>>>,
 }
 
 #[async_trait(?Send)]
@@ -116,8 +120,12 @@ impl CarryOverCompactionAgents for Agents {
     async fn resolve_compaction_selection(
         &self,
         _: &GenerationSelectionUiSettings,
-        _: Option<&CancellationToken>,
+        signal: Option<&CancellationToken>,
     ) -> Result<Option<CompactionSelection>, Box<dyn Error>> {
+        if let Some(seen) = &self.stalled_lookup {
+            *seen.borrow_mut() = signal.cloned();
+            return std::future::pending().await;
+        }
         Ok(Some(CompactionSelection {
             executor_id: "local".into(),
             agent_id: "claude".into(),
@@ -193,6 +201,7 @@ async fn compaction_progress_permission_gate_and_retry_trace_match_bun() {
             agents: Rc::new(Agents {
                 calls: calls.clone(),
                 uses_tools: name == "unsafe",
+                stalled_lookup: None,
                 replies: RefCell::new(replies.iter().map(|reply| (*reply).to_owned()).collect()),
             }),
             fitting: Rc::new(Fitting {
@@ -263,6 +272,87 @@ async fn compaction_progress_permission_gate_and_retry_trace_match_bun() {
             "{name}"
         );
     }
+}
+
+fn stalled_service(seen: Rc<RefCell<Option<CancellationToken>>>) -> CarryOverCompactionService {
+    let calls = Calls::default();
+    CarryOverCompactionService::new(CarryOverCompactionDeps {
+        agents: Rc::new(Agents {
+            calls: calls.clone(),
+            uses_tools: false,
+            replies: RefCell::default(),
+            stalled_lookup: Some(seen),
+        }),
+        fitting: Rc::new(Fitting {
+            calls,
+            has_history: true,
+            can_reduce: true,
+        }),
+        get_compaction_settings: Rc::new(|| {
+            Ok(normalize_agent_switch_compaction_ui_settings(
+                &json!({ "enabled": true }),
+            ))
+        }),
+        on_compaction_started: None,
+    })
+}
+
+fn selection_input(signal: &CancellationToken) -> CarryOverCompactionInput<'_> {
+    CarryOverCompactionInput {
+        on_compaction_started: None,
+        operation: CarryOverCompactionOperation::AgentSwitch,
+        chat_id: "synthetic",
+        messages: Arc::default(),
+        destination: CompactionDestination {
+            agent_id: "codex".into(),
+            model: "next".into(),
+            prompt: None,
+        },
+        signal: Some(signal),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_compaction_selection_times_out_without_aborting_the_caller() {
+    let seen = Rc::default();
+    let service = stalled_service(Rc::clone(&seen));
+    let caller = CancellationToken::new();
+    let mut plan = Box::pin(service.plan_for(selection_input(&caller)));
+    assert!(futures::poll!(&mut plan).is_pending());
+    let selection = seen.borrow().clone().unwrap();
+    tokio::time::advance(Duration::from_millis(109_999)).await;
+    assert!(futures::poll!(&mut plan).is_pending());
+    assert!(!selection.is_cancelled());
+
+    tokio::time::advance(Duration::from_millis(1)).await;
+    let Poll::Ready(Err(error)) = futures::poll!(&mut plan) else {
+        panic!("selection was still pending at the 110-second deadline");
+    };
+    let domain = as_domain_error(error.as_ref()).unwrap();
+    assert_eq!(domain.code, ErrorCode::CARRYOVER_COMPACTION_UNAVAILABLE);
+    assert_eq!(domain.status, 422);
+    assert!(!domain.retryable);
+    assert_eq!(
+        domain.message,
+        "Agent-switch compaction is unavailable: the configured model could not be resolved (The operation timed out.). The agent switch was not performed. Choose a different compaction model in Settings."
+    );
+    assert!(selection.is_cancelled());
+    assert!(!caller.is_cancelled());
+}
+
+#[tokio::test(start_paused = true)]
+async fn caller_abort_is_not_reported_as_a_compaction_selection_timeout() {
+    let seen = Rc::default();
+    let service = stalled_service(Rc::clone(&seen));
+    let caller = CancellationToken::new();
+    let mut plan = Box::pin(service.plan_for(selection_input(&caller)));
+    assert!(futures::poll!(&mut plan).is_pending());
+    caller.cancel();
+    let Poll::Ready(Err(error)) = futures::poll!(&mut plan) else {
+        panic!("selection was still pending after caller cancellation");
+    };
+    assert!(error.is::<LockAborted>());
+    assert!(seen.borrow().as_ref().unwrap().is_cancelled());
 }
 
 fn prepared(epoch: &str) -> PreparedCarryover {
