@@ -14,7 +14,6 @@ use garcon_execution::{
         LaunchContext, RegisteredTurnRunner, RegisteredTurnRunnerOptions, RuntimeTranscriptLedger,
     },
     session_types::RunAgentTurnOptions,
-    transcript_notice_writer::{AppendTranscriptNotice, TranscriptNoticeInput},
     types::{AgentTurnRunnerPort, ExecutionOperationResult},
 };
 use garcon_interface::{
@@ -220,17 +219,6 @@ impl ResolveFileMentions for Setup {
     }
 }
 
-impl AppendTranscriptNotice for Setup {
-    fn append_notice(
-        &self,
-        _: &str,
-        _: &TranscriptViewId,
-        _: TranscriptNoticeInput<'_>,
-    ) -> ExecutionOperationResult<()> {
-        unused()
-    }
-}
-
 #[async_trait(?Send)]
 impl LaunchContext for Setup {
     async fn create_carried_context(
@@ -252,7 +240,7 @@ impl LaunchContext for Setup {
         }
         Ok(CarryOverOutcome::NoHistory)
     }
-    fn append_carryover_notice(
+    async fn append_carryover_notice(
         &self,
         _: &str,
         _: &TranscriptViewId,
