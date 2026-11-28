@@ -10,9 +10,15 @@ use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::{
     chat_id::ChatId,
     scheduled_prompts::{ScheduledPromptRunOutcome, normalize_scheduled_prompt},
+    template_tokens::RuntimeTemplateValues,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Clock, clock::ManualClock, date_parse::date_parse};
+use garcon_js::{
+    Clock, InvalidTimeValue,
+    clock::{ManualClock, to_iso_string},
+    date_parse::{IntlTimeZone, date_parse},
+    utf16,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -101,13 +107,25 @@ async fn dispatch_script(script: DispatchScript) -> Value {
         at: ManualClock::default(),
         reads: Cell::default(),
     });
-    let dispatcher = ScheduledPromptDispatcher::new(
+    let zone = IntlTimeZone::parse("America/Los_Angeles").unwrap();
+    let dispatcher = ScheduledPromptDispatcher::with_template_values(
         commands.clone(),
         Rc::new(move || {
             count.set(count.get() + 1);
             Ok(ids.borrow_mut().pop_front().unwrap())
         }),
         clock.clone(),
+        Rc::new(move |chat_id, at| {
+            let iso = to_iso_string(at)?;
+            Ok(RuntimeTemplateValues {
+                chat_id: chat_id.into(),
+                current_date: utf16::slice(&iso, 0, Some(10)).into(),
+                current_date_local: zone
+                    .calendar_day(at)
+                    .map_err(|_| InvalidTimeValue)?
+                    .to_string(),
+            })
+        }),
     );
     let mut results = Vec::new();
     for (scheduled_for, at) in script.scheduled_for.iter().zip(script.instants) {
@@ -127,26 +145,6 @@ async fn dispatch_script(script: DispatchScript) -> Value {
 
 #[test]
 fn replays_dispatch_arguments_and_outcomes_from_the_original() {
-    const CHILD: &str = "GARCON_SCHEDULED_DISPATCH_ORACLE";
-    if std::env::var_os(CHILD).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "scheduled_prompts::tests::replays_dispatch_arguments_and_outcomes_from_the_original",
-                "--test-threads=1",
-            ])
-            .env(CHILD, "1")
-            .env("TZ", "America/Los_Angeles")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        );
-        return;
-    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

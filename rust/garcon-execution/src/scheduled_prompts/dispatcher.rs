@@ -14,10 +14,10 @@ use garcon_contract::{
         ScheduledPromptRunOutcome, ScheduledPromptTarget, render_scheduled_chat_title,
         render_scheduled_prompt, scheduled_prompt_fits_rendered_limit,
     },
-    template_tokens::runtime_template_values,
+    template_tokens::{RuntimeTemplateValues, runtime_template_values},
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Clock, OptionalNullable, json::Opaque};
+use garcon_js::{Clock, InvalidTimeValue, OptionalNullable, json::Opaque};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -88,7 +88,11 @@ pub struct ScheduledPromptDispatcher {
     commands: Rc<dyn ScheduledPromptCommands>,
     allocate_chat_id: Rc<dyn Fn() -> ExecutorResult<ChatId>>,
     clock: Rc<dyn Clock>,
+    template_values: ScheduledTemplateValues,
 }
+
+pub type ScheduledTemplateValues =
+    Rc<dyn Fn(&str, i64) -> Result<RuntimeTemplateValues, InvalidTimeValue>>;
 
 impl ScheduledPromptDispatcher {
     pub fn new(
@@ -96,10 +100,25 @@ impl ScheduledPromptDispatcher {
         allocate_chat_id: Rc<dyn Fn() -> ExecutorResult<ChatId>>,
         clock: Rc<dyn Clock>,
     ) -> Self {
+        Self::with_template_values(
+            commands,
+            allocate_chat_id,
+            clock,
+            Rc::new(runtime_template_values),
+        )
+    }
+
+    pub fn with_template_values(
+        commands: Rc<dyn ScheduledPromptCommands>,
+        allocate_chat_id: Rc<dyn Fn() -> ExecutorResult<ChatId>>,
+        clock: Rc<dyn Clock>,
+        template_values: ScheduledTemplateValues,
+    ) -> Self {
         Self {
             commands,
             allocate_chat_id,
             clock,
+            template_values,
         }
     }
 
@@ -128,7 +147,7 @@ impl ScheduledPromptDispatcher {
                         chat_id: target.chat_id.clone(),
                         command: render_scheduled_prompt(
                             &prompt.prompt,
-                            &runtime_template_values(&target.chat_id, at)?,
+                            &(self.template_values)(&target.chat_id, at)?,
                         )?,
                         busy_behavior: target.busy_behavior,
                         expected_selection: target.expected_selection.clone(),
@@ -158,7 +177,7 @@ impl ScheduledPromptDispatcher {
             }
             ScheduledPromptTarget::NewChat(target) => {
                 let chat_id = (self.allocate_chat_id)()?;
-                let values = runtime_template_values(&chat_id, at)?;
+                let values = (self.template_values)(&chat_id, at)?;
                 let input = ScheduledChatStartInput {
                     chat_id: chat_id.clone(),
                     client_request_id,
