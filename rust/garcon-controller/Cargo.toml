@@ -19,7 +19,9 @@ garcon-http.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
 garcon-ledger.workspace = true
+garcon-search = { path = "../garcon-search" }
 garcon-stores.workspace = true
+indexmap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
