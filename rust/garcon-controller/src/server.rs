@@ -35,7 +35,6 @@ use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
-use garcon_stores::settings::SettingsStore;
 use garcon_stores::telegram_settings_store::TelegramSettingsStore;
 use garcon_stores::tickets::{
     service::TicketServiceOptions,
@@ -45,6 +44,7 @@ use tokio::fs;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use super::chat_surface::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
 use super::config::{HELP_TEXT, ServerConfig, initialize_server_config, is_help_requested};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
@@ -70,6 +70,8 @@ pub struct Controller {
     listener: JoinHandle<()>,
     auth_routes: Rc<AuthRoutes>,
     browser_sockets: Rc<BrowserSockets>,
+    chats: StartedChatSurface,
+    providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     tickets: Rc<TicketRuntime>,
     listener_shutdown: CancellationToken,
@@ -223,6 +225,8 @@ impl Controller {
             instance_id,
             auth_routes,
             browser_sockets,
+            chats,
+            providers,
             executors,
             tickets,
         } = match result {
@@ -252,6 +256,7 @@ impl Controller {
                 base_path: Some(&config.base_path),
             },
         );
+        chats.repair_metadata();
         Ok(Self {
             address,
             runtime_file,
@@ -261,6 +266,8 @@ impl Controller {
             listener,
             auth_routes,
             browser_sockets,
+            chats,
+            providers,
             executors,
             tickets,
             listener_shutdown,
@@ -285,13 +292,14 @@ impl Controller {
         self.browser_sockets.shutdown().await;
         let listener = self.listener.await;
         self.auth_routes.drain().await;
+        self.providers.drain().await;
         self.executors.drain().await;
-        let local = self.local.dispose().await;
+        let chats = self.chats.dispose().await;
         self.tickets.close();
         let runtime = remove_server_runtime(self.runtime_file, &self.instance_id).await;
         let lease = self.lease.release().await;
         listener?;
-        local?;
+        chats?;
         runtime?;
         lease?;
         Ok(())
@@ -307,6 +315,8 @@ struct BoundController {
     instance_id: String,
     auth_routes: Rc<AuthRoutes>,
     browser_sockets: Rc<BrowserSockets>,
+    chats: StartedChatSurface,
+    providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     tickets: Rc<TicketRuntime>,
 }
@@ -346,32 +356,12 @@ async fn bind_controller(
     let executors = ExecutorConfigStore::open(&lease.workspace_dir().to_string_lossy()).await?;
     let providers =
         ProviderConfiguration::open(profiles, lease.workspace_dir(), &executors).await?;
-    let credentials = providers.local_credentials();
-    let settings = SettingsStore::open(
-        &lease.workspace_dir().to_string_lossy(),
-        providers.settings_options(),
-    )
-    .await?;
     TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?;
     let catalog_routes = catalog_configuration::initialize_catalog_routes(
         &lease.workspace_dir().to_string_lossy(),
         clock.as_ref(),
     )
     .await?;
-    let title_settings = settings.clone();
-    let edge_routes = create_edge_routes(
-        Rc::clone(&runtime),
-        config.workspace_name.clone(),
-        StaticRoutes {
-            web_build_dir: PathBuf::from(&config.web_build_dir),
-            base_path: config.base_path.clone(),
-            app_title: Rc::new(move || {
-                let current = title_settings.snapshot();
-                resolve_public_app_title(&current.ui, current.remote_settings_version)
-            }),
-        },
-        &auth_routes,
-    )?;
     let unported_log = std::env::var_os("GARCON_RS_UNPORTED_LOG")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
@@ -381,76 +371,116 @@ async fn bind_controller(
     if config.http_idle_timeout_seconds.0 > f64::from(u8::MAX) {
         return Err("Bun.serve expects idleTimeout to be 255 or less".into());
     }
-    let browser_sockets = BrowserSockets::new(
-        BrowserSocketOptions {
-            max_clients: config.max_ws_clients.0 as usize,
-            limits: BrowserSocketLimits::from_config(
-                config.ws_max_payload_length,
-                config.ws_idle_timeout_seconds,
-                config.ws_backpressure_limit,
-            )?,
-            auth_disabled: config.auth_disabled,
-            shutting_down: Rc::clone(&shutting_down),
-        },
-        auth.clone(),
-        runtime.identity.instance_id.clone(),
-        clock.clone(),
-        unported_log.clone(),
-    )?;
-    let ticket_sockets = browser_sockets.clone();
-    let tickets = Rc::new(initialize_tickets(
-        lease.workspace_dir(),
-        TicketServiceOptions {
-            chat_exists: None,
-            commands_enabled: Rc::new(move || {
-                let commands = settings.feature_settings().agent_commands;
-                commands.enabled && commands.tickets
-            }),
-            on_invalidated: Some(Rc::new(move |revision| {
-                let payload = serde_json::to_vec(&TicketsInvalidatedMessage::new(revision))?;
-                ticket_sockets.publish("chat", &payload.into());
-                Ok(())
-            })),
-            clock,
-        },
-    ));
-    let routes = compose_routes([
-        &edge_routes,
-        &create_executor_connection_routes(
-            &executors,
-            config.public_url.clone(),
-            config.base_path.clone(),
-        ),
-        &create_ticket_routes(&tickets),
-        &providers.routes(&browser_sockets),
-        &catalog_routes,
-    ])?;
-    let router = HttpRouter::new(
-        routes,
-        HttpRouteOptions {
-            base_path: config.base_path.clone(),
-            auth_disabled: config.auth_disabled,
-            compression_enabled: config.http_compression_enabled,
-            server_instance_id: Some(runtime.identity.instance_id.clone()),
-            shutting_down,
-            unported_log,
-        },
-        Rc::new(HttpAuthentication::new(
-            auth,
-            runtime.local_capability.clone(),
-        )),
-    )?
-    .with_browser_sockets(browser_sockets.clone());
+    let socket_options = BrowserSocketOptions {
+        max_clients: config.max_ws_clients.0 as usize,
+        limits: BrowserSocketLimits::from_config(
+            config.ws_max_payload_length,
+            config.ws_idle_timeout_seconds,
+            config.ws_backpressure_limit,
+        )?,
+        auth_disabled: config.auth_disabled,
+        shutting_down: Rc::clone(&shutting_down),
+    };
     let local = start_local(LocalExecutorContext {
         config,
         workspace_dir: lease.workspace_dir(),
-        credentials,
+        credentials: providers.local_credentials(),
     })?;
-    let (listener, address, runtime_file) = match bind_listener(config, &runtime, logger).await {
-        Ok(listener) => listener,
+    let chats = start_chat_surface(ChatSurfaceOptions {
+        workspace: lease.workspace_dir(),
+        instance_id: runtime.identity.instance_id.clone(),
+        local: local.clone(),
+        config: executors.clone(),
+        providers: &providers,
+        logger: Rc::new(logger.clone()),
+        clock: clock.clone(),
+        bind_browser: Box::new({
+            let instance_id = runtime.identity.instance_id.clone();
+            let (auth, clock, unported_log) = (auth.clone(), clock.clone(), unported_log.clone());
+            move |chat| {
+                BrowserSockets::new_with_chat_services(
+                    socket_options,
+                    auth,
+                    instance_id,
+                    clock,
+                    unported_log,
+                    chat,
+                )
+            }
+        }),
+    })
+    .await?;
+    let browser_sockets = chats.sockets.clone();
+    let bound = async {
+        let settings = chats.settings.clone();
+        let title_settings = settings.clone();
+        let edge_routes = create_edge_routes(
+            Rc::clone(&runtime),
+            config.workspace_name.clone(),
+            StaticRoutes {
+                web_build_dir: PathBuf::from(&config.web_build_dir),
+                base_path: config.base_path.clone(),
+                app_title: Rc::new(move || {
+                    let current = title_settings.snapshot();
+                    resolve_public_app_title(&current.ui, current.remote_settings_version)
+                }),
+            },
+            &auth_routes,
+        )?;
+        let ticket_sockets = browser_sockets.clone();
+        let tickets = Rc::new(initialize_tickets(
+            lease.workspace_dir(),
+            TicketServiceOptions {
+                chat_exists: None,
+                commands_enabled: Rc::new(move || {
+                    let commands = settings.feature_settings().agent_commands;
+                    commands.enabled && commands.tickets
+                }),
+                on_invalidated: Some(Rc::new(move |revision| {
+                    let payload = serde_json::to_vec(&TicketsInvalidatedMessage::new(revision))?;
+                    ticket_sockets.publish("chat", &payload.into());
+                    Ok(())
+                })),
+                clock,
+            },
+        ));
+        let routes = compose_routes([
+            &edge_routes,
+            &create_executor_connection_routes(
+                &executors,
+                config.public_url.clone(),
+                config.base_path.clone(),
+            ),
+            &create_ticket_routes(&tickets),
+            &chats.routes,
+            &providers.routes(&browser_sockets),
+            &catalog_routes,
+        ])?;
+        let router = HttpRouter::new(
+            routes,
+            HttpRouteOptions {
+                base_path: config.base_path.clone(),
+                auth_disabled: config.auth_disabled,
+                compression_enabled: config.http_compression_enabled,
+                server_instance_id: Some(runtime.identity.instance_id.clone()),
+                shutting_down,
+                unported_log,
+            },
+            Rc::new(HttpAuthentication::new(
+                auth,
+                runtime.local_capability.clone(),
+            )),
+        )?
+        .with_browser_sockets(browser_sockets.clone());
+        let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
+        Ok::<_, Box<dyn Error>>((router, listener, address, runtime_file, tickets))
+    }
+    .await;
+    let (router, listener, address, runtime_file, tickets) = match bound {
+        Ok(bound) => bound,
         Err(error) => {
-            if let Err(dispose) = local.dispose().await {
-                logger.warn(&format!("Failed to dispose Local executor: {dispose}"));
+            if let Err(dispose) = chats.dispose().await {
+                logger.warn(&format!("Failed to dispose chat surface: {dispose}"));
             }
             return Err(error);
         }
@@ -464,6 +494,8 @@ async fn bind_controller(
         instance_id: runtime.identity.instance_id.clone(),
         auth_routes,
         browser_sockets,
+        chats,
+        providers,
         executors,
         tickets,
     })
@@ -503,7 +535,7 @@ mod tests {
     use super::*;
     use crate::config::{ConfigEnvironment, parse_server_config};
     use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
-    use garcon_stores::settings::SettingsStoreOptions;
+    use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
     use serde_json::Value;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
