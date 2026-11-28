@@ -398,7 +398,7 @@ async fn project_read(
                 )
                 .await?;
             let mut response = json_response(StatusCode::OK, &result.files)?;
-                if result.truncated {
+            if result.truncated {
                 response
                     .headers_mut()
                     .insert(FILE_LIST_TRUNCATED, HeaderValue::from_static("true"));
