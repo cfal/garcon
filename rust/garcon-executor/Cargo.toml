@@ -14,6 +14,7 @@ async-trait.workspace = true
 base64 = "0.23"
 bytes.workspace = true
 futures.workspace = true
+garcon-agent-amp = { path = "../garcon-agent-amp" }
 garcon-agent-antigravity = { path = "../garcon-agent-antigravity" }
 garcon-agent-claude = { path = "../garcon-agent-claude" }
 garcon-agent-cursor = { path = "../garcon-agent-cursor" }
