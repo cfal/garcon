@@ -4,6 +4,7 @@
 
 pub mod abortable_wait;
 pub mod bounded_text_stream;
+pub mod chat_board_error;
 pub mod concurrency;
 pub mod domain_error;
 pub mod errors;

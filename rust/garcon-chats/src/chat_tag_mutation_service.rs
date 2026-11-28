@@ -4,10 +4,8 @@
 use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::{
-    errors::{DiagnosticError, ErrorMetadata},
-    keyed_lock::KeyedLock,
-};
+pub use garcon_base::chat_board_error::ChatBoardDomainError;
+use garcon_base::keyed_lock::KeyedLock;
 use garcon_contract::{
     chat_boards::{
         ChatBoardCatalog, ChatBoardColumn, ChatBoardMatchMode, calculate_chat_tag_transition,
@@ -34,39 +32,6 @@ type BoxError = Box<dyn Error>;
 
 const BOARD_REVISION_CONFLICT: &str = "CHAT_BOARD_REVISION_CONFLICT";
 const TAG_REVISION_CONFLICT: &str = "CHAT_TAG_REVISION_CONFLICT";
-
-#[derive(Debug, thiserror::Error)]
-#[error("{message}")]
-pub struct ChatBoardDomainError {
-    pub code: String,
-    pub message: String,
-    pub status: u16,
-    pub retryable: bool,
-    pub catalog: Option<ChatBoardCatalog>,
-    pub current_tags: Option<Vec<String>>,
-}
-
-impl ChatBoardDomainError {
-    pub fn new(code: &str, message: &str, status: u16, retryable: bool) -> Self {
-        Self {
-            code: code.into(),
-            message: message.into(),
-            status,
-            retryable,
-            catalog: None,
-            current_tags: None,
-        }
-    }
-}
-
-impl DiagnosticError for ChatBoardDomainError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "ChatBoardDomainError",
-            code: Some(&self.code),
-        }
-    }
-}
 
 /// Holds the catalog revision stable until the tag write settles.
 pub trait TagCatalogLease {

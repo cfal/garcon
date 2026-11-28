@@ -16,6 +16,7 @@ use garcon_js::{InvalidTimeValue, json::as_number, number_to_string};
 use serde_json::Value;
 
 use crate::{
+    chat_board_error::as_chat_board_error,
     domain_error::as_domain_error,
     executor_disconnect::as_agent_call_error,
     http_body::MalformedJsonError,
@@ -183,6 +184,9 @@ pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a>
         };
     }
     if let Some(error) = error.downcast_ref::<NamedError>() {
+        return error.diagnostic_metadata();
+    }
+    if let Some(error) = as_chat_board_error(error) {
         return error.diagnostic_metadata();
     }
     if let Some(error) = error.downcast_ref::<crate::ticket_error::TicketDomainError>() {
