@@ -7,6 +7,7 @@ mod catalog_budget;
 pub mod errors;
 pub mod matching;
 mod project_path_service;
+pub mod selection;
 pub mod service;
 pub mod setup;
 pub mod store;
