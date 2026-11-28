@@ -1,0 +1,284 @@
+{
+  "scenario": "shared-representations",
+  "cases": [
+    {
+      "name": "direct-text",
+      "expected": {
+        "body": {
+          "kind": "text",
+          "value": "# Fixture < notice\n\nSynthetic content\n"
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "text/plain; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept, Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/shared/llm/fixture_token"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "head-text",
+      "expected": {
+        "body": {
+          "kind": "empty"
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-length": "38",
+          "content-type": "text/plain; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "HEAD",
+          "path": "/shared/llm/fixture_token"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "direct-text-ignores-range-without-a-declared-length",
+      "expected": {
+        "body": {
+          "kind": "text",
+          "value": "# Fixture < notice\n\nSynthetic content\n"
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-length": "38",
+          "content-type": "text/plain; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/shared/llm/fixture_token"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "page-defaults-to-text",
+      "expected": {
+        "body": {
+          "kind": "text",
+          "value": "# Fixture < notice\n\nSynthetic content\n"
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "text/plain; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept, Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/shared/fixture_token"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "html-page",
+      "expected": {
+        "body": {
+          "kind": "text",
+          "value": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta name=\"apple-mobile-web-app-title\" content=\"Fixture &amp; Review\" />\n\t\t<link rel=\"manifest\" href=\"/tools/site.webmanifest\" />\n\t\t<link rel=\"icon\" href=\"/tools/icons/icon.svg\" type=\"image/svg+xml\" />\n\t\t<title>Fixture &lt; notice · Fixture &amp; Review</title>\n\t\t<meta property=\"og:type\" content=\"article\" />\n\t\t<meta property=\"og:site_name\" content=\"Fixture &amp; Review\" />\n\t\t<meta property=\"og:title\" content=\"Fixture &lt; notice\" />\n\t\t<meta property=\"og:description\" content=\"Fixture &lt; notice\" />\n\t\t<meta property=\"og:url\" content=\"{{origin}}/tools/shared/fixture_token\" />\n\t\t<meta name=\"twitter:card\" content=\"summary\" />\n\t\t<meta name=\"twitter:title\" content=\"Fixture &lt; notice\" />\n\t\t<meta name=\"twitter:description\" content=\"Fixture &lt; notice\" />\n\t\t<link rel=\"alternate\" type=\"text/plain\" title=\"Plain-text transcript for LLMs\" href=\"/tools/shared/llm/fixture_token\" />\n\t\t<script>globalThis.__GARCON_BASE__ = \"/tools\";</script>\n\t\t\t<script>globalThis.__GARCON_APP_TITLE__={\"title\":\"Fixture & Review\",\"version\":4}</script>\n\t</head>\n\t<body><main id=\"garcon-shared-fallback\"><h1>Fixture &lt; notice</h1><p>Shared direct-openai-compatible conversation with 1 messages.</p><p><a href=\"/tools/shared/llm/fixture_token\">Read the full plain-text transcript</a></p></main><script>document.getElementById(\"garcon-shared-fallback\")?.remove()</script>\n\t\t<div id=\"app\">Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. </div>\n\t\t<script type=\"module\" src=\"/tools/_app/immutable/entry/start.js\"></script>\n\t</body>\n</html>\n"
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "text/html; charset=utf-8",
+          "link": "</tools/shared/llm/fixture_token>; rel=\"alternate\"; type=\"text/plain\"",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept, Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/shared/fixture_token"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "prefers-the-higher-quality-text",
+      "expected": {
+        "body": {
+          "kind": "text",
+          "value": "# Fixture < notice\n\nSynthetic content\n"
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "text/plain; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept, Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/shared/fixture_token"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "joins-accept-fields",
+      "expected": {
+        "body": {
+          "kind": "text",
+          "value": "# Fixture < notice\n\nSynthetic content\n"
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "text/plain; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept, Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/shared/fixture_token",
+          "rawHeaders": [
+            [
+              "Accept",
+              "text/plain"
+            ],
+            [
+              "Accept",
+              "text/html"
+            ]
+          ]
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "unsupported-representation",
+      "expected": {
+        "body": {
+          "kind": "bytes",
+          "length": 14,
+          "sha256": "5e08fb869bdfd099766860b8fb11bef1632adb7085f7a9d0c82568913ab2c966"
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept, Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/shared/fixture_token"
+        },
+        "status": 406
+      },
+      "noise": []
+    },
+    {
+      "name": "decodes-one-path-component",
+      "expected": {
+        "body": {
+          "kind": "text",
+          "value": "# Fixture < notice\n\nSynthetic content\n"
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "text/plain; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept, Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/shared/llm/%66ixture%5Ftoken"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "malformed-token-is-not-found",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Share not found",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/shared/llm/%FF"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "unknown-page-returns-shell",
+      "expected": {
+        "body": {
+          "kind": "text",
+          "value": "<!doctype html>\n<html lang=\"en\">\n\t<head>\n\t\t<meta charset=\"utf-8\" />\n\t\t<meta name=\"apple-mobile-web-app-title\" content=\"Fixture &amp; Review\" />\n\t\t<link rel=\"manifest\" href=\"/tools/site.webmanifest\" />\n\t\t<link rel=\"icon\" href=\"/tools/icons/icon.svg\" type=\"image/svg+xml\" />\n\t\t<title>Fixture &amp; Review</title>\n\t\t<script>globalThis.__GARCON_BASE__ = \"/tools\";</script>\n\t\t\t<script>globalThis.__GARCON_APP_TITLE__={\"title\":\"Fixture & Review\",\"version\":4}</script>\n\t</head>\n\t<body>\n\t\t<div id=\"app\">Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. Parity fixture shell. </div>\n\t\t<script type=\"module\" src=\"/tools/_app/immutable/entry/start.js\"></script>\n\t</body>\n</html>\n"
+        },
+        "headers": {
+          "cache-control": "no-cache, no-store, must-revalidate",
+          "content-encoding": "gzip",
+          "content-type": "text/html; charset=utf-8",
+          "referrer-policy": "no-referrer",
+          "vary": "Accept, Accept-Encoding",
+          "x-robots-tag": "noindex, nofollow, noarchive"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/shared/no-such-share"
+        },
+        "status": 200
+      },
+      "noise": []
+    }
+  ]
+}

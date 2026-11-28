@@ -103,20 +103,26 @@ async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let file = root.path().join("data.txt");
+            let dir = root.path().to_owned();
             let route = Route::with_file_body(
                 RouteMetadata {
                     no_auth: true,
                     ..Default::default()
                 },
                 move |_, url, _| {
-                    let file = file.clone();
+                    let file = dir.join(if url.path().starts_with("/short") {
+                        "short.txt"
+                    } else if url.path().starts_with("/empty") {
+                        "empty.txt"
+                    } else {
+                        "data.txt"
+                    });
                     async move {
                         let file = FileResponseBody::open(&file).await?;
                         let mut response = Response::builder()
                             .header(CONTENT_TYPE, "text/plain; charset=utf-8")
                             .header(ETAG, "\"current\"");
-                        if url.path() != "/implicit" {
+                        if !url.path().ends_with("implicit") {
                             response = response.header(CONTENT_LENGTH, file.len());
                         }
                         Ok(response.body(RouteBody::File(file))?)
@@ -124,10 +130,16 @@ async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
                 },
             );
             let router = HttpRouter::new(
-                ["/explicit", "/implicit"]
-                    .into_iter()
-                    .map(|path| (path.into(), [(Method::GET, route.clone())].into()))
-                    .collect(),
+                [
+                    "/explicit",
+                    "/implicit",
+                    "/short-implicit",
+                    "/short-explicit",
+                    "/empty-implicit",
+                ]
+                .into_iter()
+                .map(|path| (path.into(), [(Method::GET, route.clone())].into()))
+                .collect(),
                 HttpRouteOptions {
                     base_path: String::new(),
                     ..options(Rc::new(Cell::new(false)), false)
@@ -170,6 +182,29 @@ async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
                 serde_json::json!({ "stoppedBeforeEof": true, "cancelled": true })
             );
             original.as_object_mut().unwrap().shift_remove("consumer");
+            // On HEAD with Range fallback Bun sends chunked, but Hyper sends no framing header.
+            for index in [13, 14] {
+                let case = &mut original["responses"][index];
+                assert_eq!(case["headers"]["transfer-encoding"], "chunked");
+                case["headers"]
+                    .as_object_mut()
+                    .unwrap()
+                    .shift_remove("transfer-encoding");
+                assert_eq!(native["responses"][index]["headers"], serde_json::json!({}));
+                assert_eq!(
+                    garcon_js::json::as_number(&native["responses"][index]["length"]),
+                    Some(0.0)
+                );
+            }
+            for (index, (native, original)) in native["responses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(original["responses"].as_array().unwrap())
+                .enumerate()
+            {
+                assert_eq!(native, original, "wire file-response case {index}");
+            }
             assert_eq!(native, original);
         })
         .await;
@@ -537,6 +572,8 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/gh/status",
             "GET /api/v1/projects/resolve",
             "GET /api/v1/shared",
+            "GET /shared/:token",
+            "GET /shared/llm/:token",
             "POST /api/v1/chats/combined-messages",
             "POST /api/v1/chats/rows",
             "POST /api/v1/chats/share",

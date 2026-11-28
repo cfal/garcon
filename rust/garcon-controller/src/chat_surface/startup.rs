@@ -34,6 +34,7 @@ use garcon_execution::directory::AgentDirectory;
 use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::Route,
+    routes::shares::SharedPageOptions,
     server_event_wiring::ServerEventWiring,
     ws::{BrowserChatServices, BrowserSockets},
 };
@@ -59,6 +60,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) workspace: &'a Path,
     pub(crate) base_path: String,
     pub(crate) trust_proxy: bool,
+    pub(crate) shared_page: SharedPageOptions,
     pub(crate) instance_id: String,
     pub(crate) local: Rc<dyn ExecutionRuntimeApi>,
     pub(crate) config: Rc<ExecutorConfigStore>,
@@ -98,6 +100,7 @@ pub(crate) async fn start_chat_surface(
         workspace,
         base_path,
         trust_proxy,
+        shared_page,
         instance_id,
         local,
         config,
@@ -107,7 +110,14 @@ pub(crate) async fn start_chat_surface(
         bind_browser,
     } = options;
     let artifacts = Rc::new(
-        TranscriptArtifactRoutes::open(workspace, base_path, trust_proxy, clock.clone()).await?,
+        TranscriptArtifactRoutes::open(
+            workspace,
+            base_path,
+            trust_proxy,
+            shared_page,
+            clock.clone(),
+        )
+        .await?,
     );
     let provider_access = providers.access();
     let events = Rc::new(RefCell::new(Weak::<ServerEventWiring>::new()));

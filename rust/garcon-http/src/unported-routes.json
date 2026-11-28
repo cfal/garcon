@@ -74,8 +74,6 @@
   {"method":"PUT","path":"/api/v1/chat-boards/order"},
   {"method":"POST","path":"/api/v1/tickets/project-default","noStore":true},
   {"method":"GET","path":"/api/v1/chats/ticket-source","noStore":true},
-  {"method":"GET","path":"/shared/:token","noAuth":true,"responseHeaders":{"X-Robots-Tag":"noindex, nofollow, noarchive","Referrer-Policy":"no-referrer"}},
-  {"method":"GET","path":"/shared/llm/:token","noAuth":true,"responseHeaders":{"X-Robots-Tag":"noindex, nofollow, noarchive","Referrer-Policy":"no-referrer"}},
   {"method":"GET","path":"/api/v1/terminals"},
   {"method":"POST","path":"/api/v1/terminals"},
   {"method":"PATCH","path":"/api/v1/terminals"},
