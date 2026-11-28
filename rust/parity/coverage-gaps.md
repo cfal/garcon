@@ -174,6 +174,27 @@ the native session does not read `chats.json` to reproduce
 still a no-op. Terminal stream handling and chat event broadcasts are
 outside the edge unit.
 
+## Worker quadrant
+
+The following `integration-tests/tests/server/` suites construct TypeScript
+runtime services or Noise peers in the test process instead of launching a
+worker through the selectable process fixture. `GARCON_TEST_WORKER=rust` does
+not change these peers. Identical outcomes are not Rust-worker coverage.
+
+- `executor-cli-response-limits.test.ts`
+- `executor-git-prefetch-cancellation.test.ts`
+- `executor-history-cancellation.test.ts`
+- `executor-launch-cancellation.test.ts`
+- `executor-launch-reconnect.test.ts`
+- `executor-permission-reconnect.test.ts`
+- `executor-project-cancellation.test.ts`
+- `executor-resource-retention.test.ts`
+- `executor-scheduler-isolation.test.ts`
+- `executor-session-setup.test.ts`
+- `executor-terminal-pressure.test.ts`
+- `files-cancellation.test.ts`
+- `lazy-native-compaction.test.ts`
+
 ## Ledger responsiveness
 
 - The original eagerly cascades abandoned staging rows during a synchronous
