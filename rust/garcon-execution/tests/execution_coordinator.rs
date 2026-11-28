@@ -58,6 +58,9 @@ use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
+#[path = "support/queue_commands.rs"]
+mod queue_commands;
+
 const CHAT: &str = "chat-1";
 const VIEW: &str = "view-1";
 const TIME: &str = "1970-01-01T00:01:00.123Z";
@@ -270,6 +273,18 @@ impl RunEndedCommittedSource for CommittedTerminals {
 }
 
 fn fixture(scenario: &str) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
+    let sequence = Cell::new(0);
+    fixture_with_ids(scenario, move || {
+        let id = sequence.get() + 1;
+        sequence.set(id);
+        format!("id-{id}")
+    })
+}
+
+fn fixture_with_ids(
+    scenario: &str,
+    new_id: impl Fn() -> String + 'static,
+) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
     let ports = Rc::new(Ports {
         scenario: scenario.into(),
         ready: Cell::new(!matches!(scenario, "receipt" | "receipt-failure" | "stale")),
@@ -284,7 +299,6 @@ fn fixture(scenario: &str) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
         settling: Notify::new(),
         settlement: Notify::new(),
     });
-    let sequence = Cell::new(0);
     let repository = Rc::new(InMemoryChatExecutionControlRepository::new("server".into()));
     if scenario == "hidden-paused" {
         let mut control = repository.load(CHAT);
@@ -314,11 +328,7 @@ fn fixture(scenario: &str) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
             },
         },
         Rc::new(ManualClock::new(60_123)),
-        move || {
-            let id = sequence.get() + 1;
-            sequence.set(id);
-            format!("id-{id}")
-        },
+        new_id,
         || 0.0,
     );
     let log = ports.clone();
