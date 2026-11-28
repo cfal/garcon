@@ -1,0 +1,11 @@
+{"fn":"searchCatalog","args":[{"query":"syntheticmarker","allowedChatIds":["second","first"],"sort":"created","offset":0}]}
+{"fn":"searchCatalog","args":[{"query":"syntheticmarker","allowedChatIds":["second","first"],"sort":"activity","offset":1,"limit":1,"snippetLimit":1}]}
+{"fn":"searchCatalog","args":[{"query":"syntheticmarker","allowedChatIds":["first","missing","first","missing"],"sort":"relevance","offset":0}]}
+{"fn":"searchCatalog","args":[{"query":"not-present","allowedChatIds":["first","second"],"sort":"relevance","offset":0}]}
+{"fn":"searchCatalog","args":[{"query":"syntheticmarker","textTokens":["charlie"],"allowedChatIds":["first","second"],"sort":"relevance","offset":0}]}
+{"fn":"searchCatalog","args":[{"query":"syntheticmarker","allowedChatIds":["first","second"],"sort":"relevance","offset":0,"mode":"prefix","limit":1,"snippetLimit":1}]}
+{"fn":"searchCatalog","args":[{"query":"syntheticmarker","allowedChatIds":["first"],"sort":"relevance","offset":1,"mode":"prefix","snippetLimit":1}]}
+{"fn":"searchCatalog","args":[{"query":"syntheticmarker","allowedChatIds":["first"],"sort":"relevance","offset":-9,"limit":0,"snippetLimit":2.5}]}
+{"fn":"searchCatalog","args":[{"query":"syntheticmarker","allowedChatIds":[],"sort":"relevance","offset":0},"disabled"]}
+{"fn":"searchCatalog","args":[{"query":"syntheticmarker","allowedChatIds":[],"sort":"relevance","offset":0},"aborted"]}
+{"fn":"searchCatalog","args":[{"query":"syntheticmarker","allowedChatIds":[],"sort":"relevance","offset":0},"closed"]}

@@ -161,6 +161,29 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
+    fn archived_history_unavailable_keeps_its_domain_status_after_erasure() {
+        let error: Box<dyn std::error::Error> = DomainError::new_carry_over_history_unavailable()
+            .with_cause(std::io::Error::other("synthetic corrupt page").into())
+            .into();
+        let domain = as_domain_error(error.as_ref()).unwrap();
+        assert_eq!(domain.kind.name(), "CarryOverHistoryUnavailableError");
+        assert_eq!(domain.code, ErrorCode::CARRYOVER_HISTORY_UNAVAILABLE);
+        assert!(error.source().is_some());
+        let response =
+            json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None).unwrap();
+        assert_eq!(response.status(), 422);
+        assert_eq!(
+            from_slice::<Value>(response.body()).unwrap(),
+            json!({
+                "success": false,
+                "error": "Archived chat history is unavailable.",
+                "errorCode": "CARRYOVER_HISTORY_UNAVAILABLE",
+                "retryable": false,
+            })
+        );
+    }
+
+    #[test]
     fn emits_the_shared_error_envelope() {
         let response = json_error(
             "Rate limited",

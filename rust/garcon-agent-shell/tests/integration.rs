@@ -111,6 +111,7 @@ async fn run(model: &str, prompt: &str, format: InputFormat) {
             }),
         },
         prompt: prompt.to_owned(),
+        prompt_had_unpaired_surrogate: false,
         attachments: Vec::new(),
         carried_context: None,
     };

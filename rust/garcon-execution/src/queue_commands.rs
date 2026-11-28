@@ -22,8 +22,8 @@ use crate::{
         LedgerAcceptResult,
     },
     command_support::{
-        CommandSupport, assert_content, command_result_from_record, require_queue_entry_id,
-        require_request_id, validation,
+        CommandSupport, accepted_record, assert_content, command_result_from_record,
+        require_queue_entry_id, require_request_id, validation,
     },
     control_projection::ClientChatExecutionControlState,
     control_state::{StoredChatExecutionControlState, to_client_chat_execution_control_state},
@@ -119,7 +119,7 @@ impl QueueCommands {
             Some(accepted) => accepted,
             None => self.ledger.accept(&acceptance).await?,
         };
-        let (record, duplicate) = record(accepted)?;
+        let (record, duplicate) = accepted_record(accepted)?;
         let entry_id = record
             .entry_id
             .as_deref()
@@ -291,7 +291,7 @@ impl QueueCommands {
                     .ledger
                     .accept(&accept_input(kind, &chat, &request_id, &entry, payload)?)
                     .await?;
-                let (record, duplicate) = record(accepted)?;
+                let (record, duplicate) = accepted_record(accepted)?;
                 if duplicate && record.status != CommandLedgerStatus::Accepted {
                     let control = owner
                         .queue
@@ -476,19 +476,6 @@ fn accept_input(
         turn_id: None,
         entry_id: Some(entry.into()),
     })
-}
-
-fn record(accepted: LedgerAcceptResult) -> ExecutionOperationResult<(CommandLedgerRecord, bool)> {
-    match accepted {
-        LedgerAcceptResult::Accepted { record } => Ok((record, false)),
-        LedgerAcceptResult::Duplicate { record } => Ok((record, true)),
-        LedgerAcceptResult::Conflict { .. } => Err(validation(
-            ErrorCode::IDEMPOTENCY_CONFLICT,
-            "clientRequestId was reused with different payload",
-            409,
-        )
-        .into()),
-    }
 }
 
 fn accepted_command(

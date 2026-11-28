@@ -1,0 +1,645 @@
+//! Inline steering, including requests allowed to wait in the queue.
+//! Steering a previously queued entry has its own command path.
+
+use std::{
+    future::{Future, poll_fn},
+    rc::Rc,
+    task::Poll,
+};
+
+use garcon_base::{
+    domain_error::DomainError, interactive_deadline::interactive_deadline_at,
+    keyed_lock::KeyedLock, log::Logger,
+};
+use garcon_chats::registry_contracts::ChatRegistryEntry;
+use garcon_contract::{
+    chat_command_contracts::{
+        AgentTurnAcknowledgement, CommandAcceptedResponse, CommandStatus, QueuedSteerDelivery,
+        SteerCommandRequest, SteerCommandResponse, SteerCommandType, SteerUnavailableTurnPolicy,
+    },
+    chat_id::{ChatId, parse_chat_id},
+    error_codes::{ErrorCode, is_error_code},
+    queue_state::QueueEntryKind,
+};
+use garcon_js::json::Opaque;
+use garcon_ledger::store::TranscriptLedgerStore;
+use serde::Serialize;
+use serde_json::json;
+
+use crate::{
+    chat_command_settlement::ChatCommandSettlement,
+    command_ledger::{
+        CommandLedger, CommandLedgerError, CommandLedgerRecord, CommandLedgerStatus,
+        LedgerAcceptInput,
+    },
+    command_support::{
+        CommandSupport, QuestionReplyInput, accepted_record, assert_content, assert_question_reply,
+        command_result_from_record, require_message_id, require_request_id, validation,
+    },
+    command_validation_error::CommandValidationError,
+    control_projection::ClientChatExecutionControlState,
+    control_state::to_client_chat_execution_control_state,
+    directory::AgentDirectory,
+    execution_errors::execution_domain_error,
+    file_mentions_port::ResolveFileMentions,
+    steer_file_context::{SteerFileContext, SteerFileContextInput},
+    steering_errors::{
+        SteerDeliveryError, SteerDeliveryFailureOutcome, steer_turn_changed_error,
+        steering_unsupported_error,
+    },
+    types::{
+        AcceptedExecutionCommand, AcceptedQueueSteerCreate, AcceptedSteerInput,
+        CapturedSteerTarget, ChatExecutionCommands, CommandSettlementPort,
+        ExecutionOperationResult,
+    },
+};
+
+const CAPACITY_MESSAGE: &str = "Steering is temporarily unavailable because the server has retained its maximum number of steering identities";
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum SteerResponse {
+    Delivered(SteerCommandResponse),
+    Queued(QueuedSteerResponse),
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedSteerResponse {
+    #[serde(flatten)]
+    pub accepted: CommandAcceptedResponse,
+    pub delivery: QueuedSteerDelivery,
+    pub entry_id: String,
+    pub control: ClientChatExecutionControlState,
+}
+
+pub struct SteerCommandOptions {
+    pub support: CommandSupport,
+    pub queue: Rc<dyn ChatExecutionCommands>,
+    pub ledger: Rc<CommandLedger>,
+    pub directory: Rc<AgentDirectory>,
+    pub transcripts: Rc<TranscriptLedgerStore>,
+    pub file_mentions: Rc<dyn ResolveFileMentions>,
+    pub logger: Rc<dyn Logger>,
+    pub new_id: Rc<dyn Fn() -> String>,
+}
+
+pub struct SteerCommands {
+    options: SteerCommandOptions,
+    preparation_lock: KeyedLock,
+    file_context: SteerFileContext,
+    settlement: Rc<ChatCommandSettlement>,
+}
+
+struct InlineSteer {
+    input: SteerCommandRequest,
+    initial_chat: Option<ChatRegistryEntry>,
+    observed: Option<CapturedSteerTarget>,
+    acceptance: LedgerAcceptInput,
+    provider_content: String,
+    message_id: String,
+    deadline: f64,
+}
+
+impl SteerCommands {
+    pub fn new(options: SteerCommandOptions) -> Rc<Self> {
+        Rc::new(Self {
+            preparation_lock: KeyedLock::new(),
+            file_context: SteerFileContext::new(
+                options.file_mentions.clone(),
+                options.logger.clone(),
+            ),
+            settlement: Rc::new(ChatCommandSettlement::new(options.ledger.clone())),
+            options,
+        })
+    }
+
+    pub async fn submit(
+        self: &Rc<Self>,
+        input: SteerCommandRequest,
+    ) -> ExecutionOperationResult<SteerResponse> {
+        assert_content(&input.content, None)?;
+        let request = require_request_id(&input.client_request_id)?.to_owned();
+        let message = require_message_id(&input.client_message_id)?.to_owned();
+        let initial_chat = self.options.support.chats.get_chat(input.chat_id.as_str());
+        let deadline = interactive_deadline_at((self.options.support.now)());
+        let owner = self.clone();
+        tokio::task::spawn_local(async move {
+            owner
+                .prepare_and_submit(input, request, message, initial_chat, deadline)
+                .await
+        })
+        .await?
+    }
+
+    async fn prepare_and_submit(
+        &self,
+        input: SteerCommandRequest,
+        request_id: String,
+        message_id: String,
+        initial_chat: Option<ChatRegistryEntry>,
+        deadline: f64,
+    ) -> ExecutionOperationResult<SteerResponse> {
+        let chat = input.chat_id.to_string();
+        let key = format!("chat:{chat}");
+        let observed = if initial_chat.is_some() {
+            self.options
+                .queue
+                .capture_steer_target(&chat, deadline)
+                .await
+                .unwrap_or(None)
+        } else {
+            None
+        };
+        let acceptance = steer_acceptance(&input, &request_id, &message_id);
+        let mut outcome_turn = observed.as_ref().map(|target| target.turn_id.clone());
+        let integration = initial_chat.as_ref().map(|chat| chat.agent_id.clone());
+        let result = async {
+            let queued = self
+                .preparation_lock
+                .run_exclusive(
+                    &key,
+                    || async {
+                        let binding = initial_chat.as_ref();
+                        let preparation = SteerFileContextInput {
+                            chat_id: &chat,
+                            client_request_id: &request_id,
+                            content: &input.content,
+                            project_path: binding.map(|chat| chat.project_path.as_str()),
+                            executor_id: binding.and_then(|chat| chat.executor_id.as_deref()),
+                        };
+                        let provider_content = if can_wait(&input) {
+                            self.file_context.resolve_or_typed(preparation).await
+                        } else {
+                            self.file_context.resolve(preparation).await?
+                        };
+                        let command = InlineSteer {
+                            input,
+                            initial_chat,
+                            observed,
+                            acceptance,
+                            provider_content,
+                            message_id,
+                            deadline,
+                        };
+                        let mut response =
+                            Box::pin(self.options.support.chat_mutation_lock.run_exclusive(
+                                &key,
+                                || self.submit_locked(command, &mut outcome_turn),
+                                None,
+                            ));
+                        // Queues the command lock before the next steer may prepare.
+                        let first =
+                            poll_fn(|context| Poll::Ready(response.as_mut().poll(context))).await;
+                        Ok::<_, Box<dyn std::error::Error>>((first, response))
+                    },
+                    None,
+                )
+                .await??;
+            let (first, response) = queued;
+            match first {
+                Poll::Ready(result) => result?,
+                Poll::Pending => response.await?,
+            }
+        }
+        .await;
+        self.log_outcome(
+            &chat,
+            &request_id,
+            integration.as_deref(),
+            outcome_turn.as_deref(),
+            &result,
+        );
+        result
+    }
+
+    async fn submit_locked(
+        &self,
+        steer: InlineSteer,
+        outcome_turn: &mut Option<String>,
+    ) -> ExecutionOperationResult<SteerResponse> {
+        let InlineSteer {
+            input,
+            initial_chat,
+            observed,
+            acceptance,
+            provider_content,
+            message_id,
+            deadline,
+        } = steer;
+        let chat = input.chat_id.as_str();
+        let queue = self.options.queue.as_ref();
+        if initial_chat.is_none() {
+            if let Some(result) = self.options.ledger.observe(&acceptance).await? {
+                return self.duplicate(accepted_record(result)?.0).await;
+            }
+            return Err(validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404).into());
+        }
+        self.options
+            .support
+            .assert_current_transcript_view(chat, &input.transcript_view_id)
+            .await?;
+        let current = self.options.support.chats.get_chat(chat);
+        if let Some(expected) = &input.expected_agent_ownership_epoch
+            && current
+                .as_ref()
+                .is_none_or(|chat| &chat.agent_ownership_epoch != expected)
+        {
+            return Err(validation(
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                "Chat ownership changed before steering",
+                409,
+            )
+            .into());
+        }
+        if let Some(expected) = &input.expected_agent_id
+            && current
+                .as_ref()
+                .is_none_or(|chat| &chat.agent_id != expected)
+        {
+            return Err(validation(
+                ErrorCode::EXPECTED_AGENT_MISMATCH,
+                "Chat agent changed before steering",
+                409,
+            )
+            .into());
+        }
+        assert_question_reply(
+            &self.options.support.chats,
+            &self.options.transcripts,
+            QuestionReplyInput {
+                chat_id: chat,
+                transcript_view_id: &input.transcript_view_id,
+                content: &input.content,
+                expected_agent_id: input.expected_agent_id.as_deref(),
+                expected_epoch: input.expected_agent_ownership_epoch.as_deref(),
+                reply: input.question_reply.as_ref(),
+            },
+        )?;
+        let can_wait = can_wait(&input);
+        if input.question_reply.is_some() && can_wait {
+            return Err(validation(
+                ErrorCode::VALIDATION_FAILED,
+                "Question replies cannot be queued",
+                400,
+            )
+            .into());
+        }
+        let accepted = match self.options.ledger.accept(&acceptance).await {
+            Err(CommandLedgerError::SteerIdentityCapacity(_)) => {
+                return Err(
+                    validation(ErrorCode::STEER_CAPACITY_EXHAUSTED, CAPACITY_MESSAGE, 503).into(),
+                );
+            }
+            result => result?,
+        };
+        let (record, duplicate) = accepted_record(accepted)?;
+        *outcome_turn = record.turn_id.clone();
+        if duplicate {
+            return self.duplicate(record).await;
+        }
+        *outcome_turn = observed.as_ref().map(|target| target.turn_id.clone());
+        let command = accepted_command(&record);
+        if !self.options.support.chats.has_chat(chat) {
+            let error = DomainError::new(
+                ErrorCode::SESSION_NOT_FOUND,
+                "Session not found",
+                404,
+                false,
+            );
+            self.settlement
+                .settle_steer_failure(&command, &error, None)
+                .await?;
+            return Err(error.into());
+        }
+        let result = if can_wait {
+            self.queueable_target(chat, observed, deadline).await
+        } else {
+            self.current_target(chat, observed, deadline).await
+        };
+        let target = match result {
+            Ok(target) => target,
+            Err(error) => {
+                self.settlement
+                    .settle_steer_failure(&command, error.as_ref(), None)
+                    .await?;
+                return Err(error);
+            }
+        };
+        *outcome_turn = target.as_ref().map(|target| target.turn_id.clone());
+        if can_wait
+            && target
+                .as_ref()
+                .is_none_or(|target| target.provider_target.is_none())
+        {
+            let result = queue
+                .enqueue_accepted_steer(AcceptedQueueSteerCreate {
+                    command: AcceptedExecutionCommand {
+                        key: command.key,
+                        chat_id: command.chat_id,
+                        client_request_id: command.client_request_id,
+                        turn_id: None,
+                        entry_id: (self.options.new_id)(),
+                    },
+                    content: input.content,
+                    client_message_id: message_id,
+                    transcript_view_id: input.transcript_view_id,
+                    settlement: self.settlement.clone(),
+                })
+                .await?;
+            return Ok(SteerResponse::Queued(QueuedSteerResponse {
+                accepted: command_result_from_record(
+                    record,
+                    input.chat_id,
+                    status(result.duplicate),
+                ),
+                delivery: QueuedSteerDelivery::Queued,
+                entry_id: result.entry_id,
+                control: to_client_chat_execution_control_state(&result.control),
+            }));
+        }
+        let Some(target) = target else {
+            let error = DomainError::new(
+                ErrorCode::STEER_TURN_UNAVAILABLE,
+                "There is no active turn to steer",
+                409,
+                false,
+            );
+            self.settlement
+                .settle_steer_failure(&command, &error, None)
+                .await?;
+            return Err(error.into());
+        };
+        let result = queue
+            .deliver_accepted_steer(AcceptedSteerInput {
+                command,
+                content: input.content,
+                provider_content,
+                target,
+                client_message_id: message_id,
+                transcript_view_id: input.transcript_view_id,
+                question_reply: input.question_reply,
+                user_message_presentation: input.user_message_presentation,
+                settlement: self.settlement.clone(),
+            })
+            .await?;
+        Ok(delivered(
+            record,
+            input.chat_id,
+            result.turn_id,
+            CommandStatus::Accepted,
+        ))
+    }
+
+    async fn queueable_target(
+        &self,
+        chat: &str,
+        observed: Option<CapturedSteerTarget>,
+        deadline: f64,
+    ) -> ExecutionOperationResult<Option<CapturedSteerTarget>> {
+        let control = self.options.queue.read_chat_execution_control(chat).await?;
+        if let Some(chat) = self.options.support.chats.get_chat(chat)
+            && let Some(integration) = self
+                .options
+                .directory
+                .get(&chat.agent_id, chat.executor_id.as_deref())
+            && integration.steering.is_none()
+        {
+            return Err(steering_unsupported_error().into());
+        }
+        if control
+            .entries
+            .iter()
+            .any(|entry| entry.kind == QueueEntryKind::Steer)
+        {
+            return Ok(None);
+        }
+        match self.current_target(chat, observed, deadline).await {
+            Err(error)
+                if !execution_domain_error(error.as_ref())
+                    .is_some_and(|error| error.code == ErrorCode::OPERATION_UNSUPPORTED) =>
+            {
+                Ok(None)
+            }
+            outcome => outcome,
+        }
+    }
+
+    async fn current_target(
+        &self,
+        chat: &str,
+        observed: Option<CapturedSteerTarget>,
+        deadline: f64,
+    ) -> ExecutionOperationResult<Option<CapturedSteerTarget>> {
+        if observed
+            .as_ref()
+            .is_some_and(|target| target.provider_target.is_some())
+        {
+            return Ok(observed);
+        }
+        let current = self
+            .options
+            .queue
+            .capture_steer_target(chat, deadline)
+            .await
+            .map_err(|error| {
+                if execution_domain_error(error.as_ref()).is_some() {
+                    error
+                } else {
+                    Box::new(SteerDeliveryError::new(
+                        error,
+                        SteerDeliveryFailureOutcome::NotSent,
+                    ))
+                }
+            })?;
+        if let (Some(before), Some(after)) = (&observed, &current)
+            && before.turn_id != after.turn_id
+        {
+            return Err(steer_turn_changed_error().into());
+        }
+        Ok(current)
+    }
+
+    async fn duplicate(
+        &self,
+        record: CommandLedgerRecord,
+    ) -> ExecutionOperationResult<SteerResponse> {
+        if record.status == CommandLedgerStatus::Finished {
+            if let Some(turn) = record.turn_id.clone() {
+                let chat = parse_chat_id(&json!(record.chat_id))?;
+                return Ok(delivered(record, chat, turn, CommandStatus::Duplicate));
+            }
+            if let Some(entry) = record.entry_id.clone() {
+                let chat = parse_chat_id(&json!(record.chat_id))?;
+                let control = self
+                    .options
+                    .queue
+                    .read_chat_execution_control(&record.chat_id)
+                    .await?;
+                return Ok(SteerResponse::Queued(QueuedSteerResponse {
+                    accepted: command_result_from_record(record, chat, CommandStatus::Duplicate),
+                    delivery: QueuedSteerDelivery::Queued,
+                    entry_id: entry,
+                    control: to_client_chat_execution_control_state(&control),
+                }));
+            }
+        }
+        if matches!(
+            record.status,
+            CommandLedgerStatus::Failed | CommandLedgerStatus::Rejected
+        ) {
+            let code = record
+                .error_code()
+                .and_then(|code| is_error_code(&json!(code)))
+                .unwrap_or(ErrorCode::INTERNAL_ERROR);
+            let (code, http_status) = steer_error_status(code);
+            return Err(validation(
+                code,
+                record.error().map_or(
+                    "The previous steering attempt did not complete",
+                    String::as_str,
+                ),
+                http_status,
+            )
+            .into());
+        }
+        let error = SteerDeliveryError::new(
+            "The previous steering attempt has no recorded terminal outcome".into(),
+            SteerDeliveryFailureOutcome::Unknown,
+        );
+        self.settlement
+            .settle_steer_failure(&accepted_command(&record), &error, None)
+            .await?;
+        Err(error.into())
+    }
+
+    fn log_outcome(
+        &self,
+        chat: &str,
+        request: &str,
+        integration: Option<&str>,
+        turn: Option<&str>,
+        result: &ExecutionOperationResult<SteerResponse>,
+    ) {
+        let mut details = json!({"chatId":chat,"clientRequestId":request,"integrationId":integration,"turnId":turn,"source":"inline"});
+        let logger = self.options.logger.as_ref();
+        match result {
+            Ok(SteerResponse::Delivered(response)) => {
+                details["turnId"] = json!(response.accepted.turn_id);
+                details["status"] = json!(response.accepted.status);
+                logger.info(&format!("steer accepted {details}"));
+            }
+            Ok(SteerResponse::Queued(response)) => {
+                details["entryId"] = json!(response.entry_id);
+                details["status"] = json!(response.accepted.status);
+                logger.info(&format!("steer queued {details}"));
+            }
+            Err(error) => {
+                let code = if let Some(error) = error.downcast_ref::<CommandValidationError>() {
+                    error.code
+                } else {
+                    execution_domain_error(error.as_ref())
+                        .map_or(ErrorCode::INTERNAL_ERROR, |error| {
+                            steer_error_status(error.code).0
+                        })
+                };
+                details["errorCode"] = json!(code.as_str());
+                if let Some(error) = error.downcast_ref::<SteerDeliveryError>() {
+                    details["sendAttempted"] =
+                        json!(error.outcome == SteerDeliveryFailureOutcome::Unknown);
+                }
+                if matches!(
+                    code,
+                    ErrorCode::STEER_OUTCOME_UNKNOWN | ErrorCode::INTERNAL_ERROR
+                ) {
+                    logger.error(&format!("steer failed {details}"));
+                } else {
+                    logger.warn(&format!("steer rejected {details}"));
+                }
+            }
+        }
+    }
+}
+
+fn can_wait(input: &SteerCommandRequest) -> bool {
+    input.when_turn_unavailable == Some(SteerUnavailableTurnPolicy::Queue)
+}
+
+fn steer_acceptance(
+    input: &SteerCommandRequest,
+    request: &str,
+    message: &str,
+) -> LedgerAcceptInput {
+    LedgerAcceptInput {
+        command_type: "steer".into(),
+        chat_id: input.chat_id.to_string(),
+        client_request_id: request.into(),
+        payload: Opaque::from_value(json!({
+            "chatId":input.chat_id, "transcriptViewId":input.transcript_view_id, "content":input.content,
+            "clientMessageId":message, "userMessagePresentation":input.user_message_presentation,
+            "whenTurnUnavailable":input.when_turn_unavailable.unwrap_or(SteerUnavailableTurnPolicy::Reject),
+            "questionReply":input.question_reply, "expectedAgentId":input.expected_agent_id,
+            "expectedAgentOwnershipEpoch":input.expected_agent_ownership_epoch,
+        })),
+        turn_id: None,
+        entry_id: None,
+    }
+}
+
+fn accepted_command(record: &CommandLedgerRecord) -> AcceptedExecutionCommand {
+    AcceptedExecutionCommand {
+        key: record.key.clone(),
+        chat_id: record.chat_id.clone(),
+        client_request_id: record.client_request_id.clone(),
+        turn_id: None,
+        entry_id: None,
+    }
+}
+
+fn status(duplicate: bool) -> CommandStatus {
+    if duplicate {
+        CommandStatus::Duplicate
+    } else {
+        CommandStatus::Accepted
+    }
+}
+
+fn delivered(
+    record: CommandLedgerRecord,
+    chat: ChatId,
+    turn: String,
+    status: CommandStatus,
+) -> SteerResponse {
+    SteerResponse::Delivered(SteerCommandResponse {
+        accepted: AgentTurnAcknowledgement {
+            success: true,
+            command_type: SteerCommandType::Steer,
+            client_request_id: record.client_request_id,
+            chat_id: chat,
+            turn_id: turn,
+            status,
+            accepted_at: record.accepted_at,
+            tag_mutation: None,
+        },
+        relationships: Default::default(),
+    })
+}
+
+fn steer_error_status(code: ErrorCode) -> (ErrorCode, u16) {
+    let status = match code {
+        ErrorCode::VALIDATION_FAILED => 400,
+        ErrorCode::SESSION_NOT_FOUND => 404,
+        ErrorCode::OPERATION_UNSUPPORTED => 422,
+        ErrorCode::IDEMPOTENCY_CONFLICT
+        | ErrorCode::STEER_PROVIDER_REJECTED
+        | ErrorCode::STEER_TURN_UNAVAILABLE
+        | ErrorCode::STEER_TURN_CHANGED
+        | ErrorCode::STEER_TURN_NOT_STEERABLE => 409,
+        ErrorCode::SERVER_SHUTTING_DOWN
+        | ErrorCode::EXECUTOR_UNAVAILABLE
+        | ErrorCode::STEER_CAPACITY_EXHAUSTED => 503,
+        ErrorCode::STEER_NOT_DELIVERED | ErrorCode::STEER_OUTCOME_UNKNOWN => 500,
+        _ => return (ErrorCode::INTERNAL_ERROR, 500),
+    };
+    (code, status)
+}
