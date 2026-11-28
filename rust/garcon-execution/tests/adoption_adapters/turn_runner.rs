@@ -1,0 +1,434 @@
+use futures::future::LocalBoxFuture;
+use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_chats::carryover::{
+    context::CreateCarriedContextInput,
+    outcome::{CarryOverNotice, CarryOverOutcome},
+};
+use garcon_contract::{
+    chat_modes::{PermissionMode, ThinkingMode},
+    preambles::ChatPreambleSelection,
+};
+use garcon_execution::{
+    file_mentions_port::ResolveFileMentions,
+    runtime_router::{
+        LaunchContext, RegisteredTurnRunner, RegisteredTurnRunnerOptions, RuntimeTranscriptLedger,
+    },
+    session_types::RunAgentTurnOptions,
+    transcript_notice_writer::{AppendTranscriptNotice, TranscriptNoticeInput},
+    types::{AgentTurnRunnerPort, ExecutionOperationResult},
+};
+use garcon_interface::{
+    errors::{AgentCallError, AgentDeliveryOutcome},
+    execution_v5::{AgentExecutionContextV5, AgentExecutionKind},
+    producer::{
+        AgentLaunchOutcome, AgentProducerControlEvent, AgentProducerNotificationEvent,
+        AgentRunFailureDetail,
+    },
+    resources::create_agent_resource_ref,
+    services::AgentLiteralExecution,
+};
+use garcon_js::OptionalNullable;
+use garcon_ledger::{
+    contracts::{LedgerRowData, TranscriptView, TranscriptViewId, transcript_view_id},
+    service::TranscriptLedgerService,
+    sqlite_operations::LedgerResult,
+    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
+    view_reader::TranscriptViewAdoption,
+};
+use garcon_stores::api_providers::{
+    access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
+    endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
+};
+
+use super::*;
+
+struct Peer {
+    scenario: String,
+    effects: Effects,
+    binding: RefCell<Option<AgentProducerBinding>>,
+    listener: RefCell<Option<Rc<NotificationListener>>>,
+}
+
+type NotificationListener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
+
+impl Peer {
+    fn scope(&self) -> AgentResourceScope {
+        AgentResourceScope {
+            executor_id: REMOTE.into(),
+            instance_id: "instance".into(),
+            integration_id: "test".into(),
+        }
+    }
+
+    fn launch(
+        &self,
+        action: &str,
+        context: AgentExecutionContextV5,
+        prompt: &str,
+        session: Option<&str>,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        assert_eq!(context.producer_binding.scope, self.scope());
+        self.effects.borrow_mut().push(json!([
+            action,
+            context.run_id,
+            context.model,
+            prompt,
+            session,
+            context.permission_mode,
+            context.thinking_mode,
+            options.and_then(|options| options.dispatch_deadline)
+        ]));
+        match self.scenario.as_str() {
+            "launch-unknown" | "launch-reconciled" => Err(AgentCallError::new(
+                AgentDeliveryOutcome::Unknown,
+                "synthetic lost reply",
+            )
+            .into()),
+            "launch-rejected" => {
+                Err(AgentCallError::new(AgentDeliveryOutcome::Rejected, "synthetic refusal").into())
+            }
+            _ => Ok(create_agent_resource_ref(
+                self.scope(),
+                AgentExecutionKind::Execution,
+                || "handle".into(),
+            )),
+        }
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentExecutionV5 for Peer {
+    async fn start(
+        &self,
+        request: AgentStartRequestV5,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        self.launch("start", request.context, &request.prompt, None, options)
+    }
+    async fn resume(
+        &self,
+        request: AgentResumeRequestV5,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        self.launch(
+            "resume",
+            request.context,
+            &request.prompt,
+            Some(&request.agent_session_id),
+            options,
+        )
+    }
+    async fn abort(
+        &self,
+        _: AgentExecutionHandle,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<bool> {
+        Ok(true)
+    }
+    async fn running_sessions(
+        &self,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Vec<AgentRunningSession>> {
+        unused()
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentProducers for Peer {
+    fn scope(&self) -> ExecutorResult<AgentResourceScope> {
+        Ok(self.scope())
+    }
+    async fn bind(
+        &self,
+        request: AgentProducerBindRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        self.effects
+            .borrow_mut()
+            .push(json!(["bind", request.chat_id]));
+        self.binding.replace(Some(request.binding));
+        Ok(())
+    }
+    async fn close(
+        &self,
+        _: AgentProducerBinding,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        Ok(())
+    }
+    fn detach(&self, _: AgentProducerBinding) {}
+    fn subscribe(&self, listener: Rc<NotificationListener>) -> Box<dyn Fn()> {
+        self.listener.replace(Some(listener));
+        Box::new(|| {})
+    }
+}
+
+struct RouterChats(Rc<ChatRegistry>);
+
+impl RuntimeRouterChats for RouterChats {
+    fn get_chat(&self, chat: &str) -> Option<RoutingChat> {
+        let entry = self.0.get_chat(chat)?;
+        Some(RoutingChat {
+            agent_id: entry.agent_id,
+            native_session: entry.native_session,
+            agent_session_id: entry.agent_session_id,
+            execution: garcon_execution::session_types::PersistedChatExecutionConfig {
+                executor_id: entry.executor_id,
+                project_path: Some(entry.project_path),
+                model: Some(entry.model),
+                permission_mode: Some(entry.permission_mode.as_str().into()),
+                thinking_mode: Some(entry.thinking_mode.as_str().into()),
+                agent_settings_by_id: Some(entry.agent_settings_by_id),
+            },
+        })
+    }
+}
+
+struct Setup {
+    peer: Rc<Peer>,
+    store: Rc<TranscriptLedgerStore>,
+}
+
+impl TranscriptViewAdoption for Setup {
+    fn ensure<'a>(
+        &'a self,
+        chat: &'a str,
+        _: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        Box::pin(async move {
+            self.peer.effects.borrow_mut().push(json!(["adopt", chat]));
+            Ok(self.store.current_view(chat)?.unwrap())
+        })
+    }
+}
+
+#[async_trait(?Send)]
+impl ResolveFileMentions for Setup {
+    async fn resolve(
+        &self,
+        prompt: &str,
+        path: &str,
+        executor: Option<&str>,
+        _: ExecutorCallOptions,
+    ) -> ExecutionOperationResult<String> {
+        self.peer
+            .effects
+            .borrow_mut()
+            .push(json!(["files", prompt, path, executor]));
+        Ok(format!("resolved: {prompt}"))
+    }
+}
+
+impl AppendTranscriptNotice for Setup {
+    fn append_notice(
+        &self,
+        _: &str,
+        _: &TranscriptViewId,
+        _: TranscriptNoticeInput<'_>,
+    ) -> ExecutionOperationResult<()> {
+        unused()
+    }
+}
+
+#[async_trait(?Send)]
+impl LaunchContext for Setup {
+    async fn create_carried_context(
+        &self,
+        input: CreateCarriedContextInput<'_>,
+        excluded_ordinals: &[u64],
+    ) -> ExecutionOperationResult<CarryOverOutcome> {
+        assert!(excluded_ordinals.is_empty());
+        self.peer.effects.borrow_mut().push(json!([
+            "carryover",
+            input.chat_id,
+            input.destination_prompt,
+            input.transcript_view_id
+        ]));
+        if self.peer.scenario == "setup-unknown" {
+            return Err(
+                AgentCallError::new(AgentDeliveryOutcome::Unknown, "synthetic lost reply").into(),
+            );
+        }
+        Ok(CarryOverOutcome::NoHistory)
+    }
+    fn append_carryover_notice(
+        &self,
+        _: &str,
+        _: &TranscriptViewId,
+        _: CarryOverNotice,
+    ) -> ExecutionOperationResult<()> {
+        unused()
+    }
+}
+
+async fn trace(scenario: &str) -> Value {
+    let root = tempfile::tempdir().unwrap();
+    let chats = ChatRegistry::open(root.path()).await.unwrap();
+    let mut entry = NewChatRegistryEntry::new(
+        parse_chat_id(&json!(CHAT)).unwrap(),
+        "test".into(),
+        "saved".into(),
+        "/project".into(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    entry.entry.agent_ownership_epoch = "epoch-a".into();
+    entry.entry.executor_id = OptionalNullable::some(REMOTE.into());
+    entry.entry.agent_session_id = (scenario == "resume").then(|| "native-session".into());
+    chats.add_chat(entry).unwrap();
+    let ledger_root = root.path().join("ledger");
+    let store = Rc::new(
+        TranscriptLedgerStore::new(ledger_root.to_str().unwrap(), Default::default()).unwrap(),
+    );
+    store
+        .initialize_current_view(
+            CHAT,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id("view-1").unwrap()),
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .unwrap();
+    let ledger = Rc::new(TranscriptLedgerService::new(
+        store.clone(),
+        Default::default(),
+    ));
+    let effects = Effects::default();
+    let peer = Rc::new(Peer {
+        scenario: scenario.into(),
+        effects: effects.clone(),
+        binding: RefCell::default(),
+        listener: RefCell::default(),
+    });
+    let setup = Rc::new(Setup {
+        peer: peer.clone(),
+        store: store.clone(),
+    });
+    let mut integration = fixture_integration(None, None, None);
+    {
+        let integration = Rc::get_mut(&mut integration).unwrap();
+        integration.producers = peer.clone();
+        integration.execution = peer.clone();
+        integration.descriptor.supported_permission_modes = vec![PermissionMode::Default];
+        integration.descriptor.supported_thinking_modes = vec![ThinkingMode::Low];
+        if scenario == "literal" {
+            integration.literal_execution = Some(AgentLiteralExecution {
+                selection_label: "Mode".into(),
+                input_format_by_model: Opaque::from_value(json!({})),
+            });
+        }
+    }
+    let directory = Rc::new(AgentDirectory::new(Rc::new(DirectoryFixture(integration))));
+    let logger = Rc::new(create_logger("test"));
+    let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
+        runtime: AgentRuntimeRouterOptions {
+            registry: Rc::new(RouterChats(chats.clone())),
+            directory: directory.clone(),
+            ledger: Rc::new(RuntimeTranscriptLedger(ledger.clone())),
+            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+        },
+        directory: directory.clone(),
+        get_carry_over_revision: Rc::new(|_| String::new()),
+        ownership_transfer_pending: Rc::new(|_| false),
+        logger: logger.clone(),
+    }));
+    ApiProviderAssignmentStore::initialize_fresh_workspace(root.path())
+        .await
+        .unwrap();
+    let path = root.path().to_str().unwrap();
+    let access = ApiProviderAccess::new(
+        ApiProviderStore::open(path, Rc::new(garcon_js::SystemClock))
+            .await
+            .unwrap(),
+        ApiProviderAssignmentStore::open(path).await.unwrap(),
+        Rc::new(|id| id == REMOTE),
+    );
+    let runner = RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
+        chats: chats.clone(),
+        directory,
+        registry,
+        ledger: ledger.clone(),
+        store: store.clone(),
+        file_mentions: setup.clone(),
+        adoption: setup.clone(),
+        endpoints: Rc::new(ApiProviderEndpointResolver::new(
+            access,
+            Rc::new(|_, _| vec![]),
+        )),
+        context: setup,
+        max_sessions: 50.0,
+        logger,
+        new_id: Rc::new(|| "synthetic-reference".into()),
+    });
+    let result = runner
+        .run_agent_turn(
+            CHAT,
+            "synthetic prompt",
+            RunAgentTurnOptions {
+                client_request_id: Some("synthetic-request".into()),
+                turn_id: Some("synthetic-turn".into()),
+                model: Some("override".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+    if scenario == "launch-reconciled" {
+        let listener = peer.listener.borrow().clone().unwrap();
+        listener(AgentProducerNotification {
+            binding: peer.binding.borrow().clone().unwrap(),
+            event: AgentProducerNotificationEvent::Control(
+                AgentProducerControlEvent::LaunchSettled {
+                    run_id: "synthetic-turn".into(),
+                    outcome: AgentLaunchOutcome::Failed {
+                        error: AgentRunFailureDetail {
+                            code: "UNAVAILABLE".into(),
+                            message: Some("worker proved the launch absent".into()),
+                        },
+                    },
+                },
+            ),
+        })
+        .unwrap();
+    }
+    let failure = result.err().map(|error| {
+        let outcome = as_agent_call_error(error.as_ref()).map(|error| error.outcome.as_str());
+        json!({"message": error.to_string(), "outcome": outcome})
+    });
+    let rows = store.current_rows(CHAT).unwrap();
+    let terminal = rows.iter().find_map(|row| match &row.data {
+        LedgerRowData::RunEnded { error, .. } => error.as_ref(),
+        _ => None,
+    });
+    let result = json!({"effects":&*effects.borrow(),"error":failure,"terminal":terminal,
+        "active":ledger.active_run_id(CHAT),"model":chats.get_chat(CHAT).unwrap().model});
+    ledger.close().unwrap();
+    chats.flush().await.unwrap();
+    result
+}
+
+#[test]
+fn registered_turn_runner_matches_bun() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let local = LocalSet::new();
+    replay(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/cases/registered-turn-runner"
+        ),
+        |function, args| {
+            if function != "registeredTurnRunnerTrace" {
+                return Err(CaseError::unhandled(function));
+            }
+            let scenario = text(function, args.first())?
+                .ok_or_else(|| CaseError::undeliverable("missing scenario"))?;
+            Ok(local.block_on(&runtime, trace(scenario)))
+        },
+    );
+}

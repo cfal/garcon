@@ -52,6 +52,7 @@ test.each([
   ['[one]( data:text/plain,fixture)[two](https://example.test)', '[one]( [data URL omitted from export])[two](https://example.test)'],
   ['![preview](data:image/png;base64,AA==)after', '![preview]([data URL omitted from export])after'],
   ['[one](data:text/plain,part(inner))after', '[one]([data URL omitted from export])after'],
+  [String.raw`[x](data:text/plain,abc\ def)`, '[x]([data URL omitted from export] def)'],
   ['[review](data:text/plain,part(inner)[tag](value)BODY)', '[review]([data URL omitted from export])'],
   ['[review](<data:text/plain,prefix BODY>)', '[review](<[data URL omitted from export]>)'],
   ['[review](data:text/plain,prefix\u00a0BODY)', '[review]([data URL omitted from export])'],

@@ -1,0 +1,844 @@
+{
+  "scenario": "git-repository",
+  "cases": [
+    {
+      "name": "status",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "added": [],
+            "branch": "main",
+            "deleted": [],
+            "executorId": "local",
+            "hasCommits": true,
+            "instanceId": "{{uuid}}",
+            "modified": [
+              "example.txt"
+            ],
+            "untracked": [
+              "untracked.txt"
+            ]
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/status?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-project",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Missing required parameter: project.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/status"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "outside-base",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Path is outside the allowed base directory",
+            "errorCode": "GIT_OUTSIDE_BASE",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/status?project={{workspaceDir}}"
+        },
+        "status": 403
+      },
+      "noise": []
+    },
+    {
+      "name": "remote-unavailable",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Executor is unavailable",
+            "errorCode": "EXECUTOR_UNAVAILABLE",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/status?project={{projectDir}}&executorId={{uuid}}"
+        },
+        "status": 503
+      },
+      "noise": []
+    },
+    {
+      "name": "duplicate-project",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Duplicate project",
+            "errorCode": "GIT_INVALID_INPUT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/status?project=.&project=."
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "branches",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "branches": [
+              "fixture-base",
+              "main"
+            ],
+            "executorId": "local",
+            "instanceId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/branches?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "refs",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "refs": [
+              {
+                "isCurrent": true,
+                "kind": "local-branch",
+                "name": "main",
+                "ref": "refs/heads/main",
+                "updatedAt": "{{timestamp}}"
+              },
+              {
+                "kind": "local-branch",
+                "name": "fixture-base",
+                "ref": "refs/heads/fixture-base",
+                "updatedAt": "{{timestamp}}"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/refs?project={{projectDir}}&sort=name&direction=desc&limit=0x2"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "refs-invalid-sort",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid ref sort. Expected sort=name|updated and direction=asc|desc together.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/refs?project={{projectDir}}&sort=name"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "remotes",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "remotes": []
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/remotes?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "remote-status",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "branch": "main",
+            "executorId": "local",
+            "hasRemote": false,
+            "hasUpstream": false,
+            "instanceId": "{{uuid}}",
+            "message": "No remote tracking branch configured",
+            "remoteName": null
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/remote-status?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "targets",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "targets": [
+              {
+                "branch": "main",
+                "isCurrent": true,
+                "isMissing": false,
+                "label": "project",
+                "projectPath": "{{projectDir}}",
+                "repoRoot": "{{projectDir}}",
+                "source": "chat-project",
+                "worktreePath": "{{projectDir}}"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/targets?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "worktrees",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "worktrees": [
+              {
+                "branch": "main",
+                "isCurrent": true,
+                "isMain": true,
+                "isPathMissing": false,
+                "lastModifiedAt": "{{timestamp}}",
+                "name": "main",
+                "path": "{{projectDir}}"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/worktrees?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "graph",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "commits": [
+              {
+                "author": "Parity Fixture",
+                "date": "11 months ago",
+                "decorations": [
+                  "HEAD -> main",
+                  "fixture-base"
+                ],
+                "graph": "*",
+                "hash": "891ae915803ade89b595d960c263ce2e51685ebc",
+                "parents": [],
+                "subject": "Initial synthetic commit"
+              }
+            ],
+            "executorId": "local",
+            "instanceId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/graph?project={{projectDir}}&limit=1"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "file-history",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "commits": [
+              {
+                "author": "Parity Fixture",
+                "date": "2026-01-03 12:00:00 +0000",
+                "email": "parity@example.invalid",
+                "hash": "891ae915803ade89b595d960c263ce2e51685ebc",
+                "subject": "Initial synthetic commit"
+              }
+            ],
+            "executorId": "local",
+            "instanceId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/file-history?project={{projectDir}}&file=example.txt"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "blame",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "lines": [
+              {
+                "author": "Parity Fixture",
+                "authorMail": "<parity@example.invalid>",
+                "authorTime": "{{timestamp}}",
+                "commit": "891ae915803ade89b595d960c263ce2e51685ebc",
+                "content": "initial",
+                "finalLine": 1,
+                "line": 1,
+                "originalLine": 1,
+                "summary": "Initial synthetic commit"
+              }
+            ],
+            "truncated": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/blame?project={{projectDir}}&file=example.txt&limit=1"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "conflicts",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "conflicts": [],
+            "executorId": "local",
+            "instanceId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/conflicts?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "stashes",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "stashes": []
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/stashes?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-destination",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Path is outside the allowed base directory",
+            "errorCode": "GIT_OUTSIDE_BASE",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/worktrees/create"
+        },
+        "status": 403
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-extra-fields",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid Git stagePaths request fields",
+            "errorCode": "GIT_INVALID_INPUT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/stage-paths"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-mixed-target",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Git body-routed requests do not accept query parameters",
+            "errorCode": "GIT_INVALID_INPUT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/stage-paths?project=."
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "stage",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/stage-paths"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "status-after-stage",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "added": [],
+            "branch": "main",
+            "deleted": [],
+            "executorId": "local",
+            "hasCommits": true,
+            "instanceId": "{{uuid}}",
+            "modified": [
+              "example.txt"
+            ],
+            "untracked": [
+              "untracked.txt"
+            ]
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/status?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "commit-index",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "output": "[main e3137af] Record synthetic change\n 1 file changed, 1 insertion(+)\n",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/commit-index"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "graph-after-commit",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "commits": [
+              {
+                "author": "Parity Fixture",
+                "date": "11 months ago",
+                "decorations": [
+                  "HEAD -> main"
+                ],
+                "graph": "*",
+                "hash": "e3137aff31bbd2836d3f39319541389d43ad2d77",
+                "parents": [
+                  "891ae915803ade89b595d960c263ce2e51685ebc"
+                ],
+                "subject": "Record synthetic change"
+              },
+              {
+                "author": "Parity Fixture",
+                "date": "11 months ago",
+                "decorations": [
+                  "fixture-base"
+                ],
+                "graph": "*",
+                "hash": "891ae915803ade89b595d960c263ce2e51685ebc",
+                "parents": [],
+                "subject": "Initial synthetic commit"
+              }
+            ],
+            "executorId": "local",
+            "instanceId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/graph?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "create-branch",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "output": "",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/create-branch"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "branch-after-create",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "branches": [
+              "fixture-base",
+              "fixture-feature",
+              "main"
+            ],
+            "executorId": "local",
+            "instanceId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/branches?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "delete-untracked",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "message": "Untracked file untracked.txt deleted successfully",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/delete-untracked"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "status-after-delete",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "added": [],
+            "branch": "fixture-feature",
+            "deleted": [],
+            "executorId": "local",
+            "hasCommits": true,
+            "instanceId": "{{uuid}}",
+            "modified": [],
+            "untracked": []
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/status?project={{projectDir}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    }
+  ]
+}

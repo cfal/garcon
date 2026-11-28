@@ -1,0 +1,461 @@
+use std::{
+    cell::RefCell,
+    path::Path,
+    rc::{Rc, Weak},
+    time::Duration,
+};
+
+use crate::execution::{
+    ExecutionReadBindings, ExecutionReadHandles, ExecutionStartup, start_execution_reads,
+};
+use crate::provider_configuration::ProviderConfiguration;
+use async_trait::async_trait;
+use garcon_base::{
+    KeyedLock,
+    errors::NamedError,
+    event_loop_stalls::ActivityTracker,
+    log::{Logger, create_logger},
+    unhandled_rejection_policy::install_unhandled_rejection_policy,
+};
+use garcon_chats::{
+    agent_ownership_journal::{
+        AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipJournalOptions,
+        OwnershipLedger,
+    },
+    carryover::{
+        segments::{archived_logical_count, carry_over_revision},
+        transcript_store::{CarryOverTranscriptStore, CarryOverTranscriptStoreOptions},
+    },
+    metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
+    store::{ChatRegistry, ChatRegistryOptions, ReferenceLease, RetainReferences},
+};
+use garcon_contract::{chat_id::parse_chat_id, executors::LOCAL_EXECUTOR_ID};
+use garcon_execution::directory::AgentDirectory;
+use garcon_http::{
+    compose_routes::RouteMap,
+    http_route_types::Route,
+    server_event_wiring::ServerEventWiring,
+    ws::{BrowserChatServices, BrowserSockets},
+};
+use garcon_interface::{
+    execution_runtime::ExecutionRuntimeApi, host::AgentLogger, resources::ExecutorResult,
+};
+use garcon_js::{Clock, clock::performance_now_ms, json::Opaque};
+use garcon_ledger::{
+    service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
+    store::TranscriptLedgerStore,
+    view_reader::TranscriptViewReader,
+};
+use garcon_stores::{executors::config_store::ExecutorConfigStore, settings::SettingsStore};
+use indexmap::IndexMap;
+
+use super::{ChatReadPorts, ChatReadStartup, ChatReadStorage};
+
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+
+type BindBrowser = dyn FnOnce(BrowserChatServices) -> ExecutorResult<Rc<BrowserSockets>>;
+
+pub(crate) struct ChatSurfaceOptions<'a> {
+    pub(crate) workspace: &'a Path,
+    pub(crate) instance_id: String,
+    pub(crate) local: Rc<dyn ExecutionRuntimeApi>,
+    pub(crate) config: Rc<ExecutorConfigStore>,
+    pub(crate) providers: &'a ProviderConfiguration,
+    pub(crate) logger: Rc<dyn Logger>,
+    pub(crate) clock: Rc<dyn Clock>,
+    pub(crate) bind_browser: Box<BindBrowser>,
+}
+
+struct OpenedChatStores {
+    storage: ChatReadStorage,
+    ownership: Rc<AgentOwnershipJournal>,
+    metadata: Rc<MetadataIndex>,
+    metadata_source: Rc<LedgerMetadataSource>,
+    chat_mutation_lock: Rc<KeyedLock>,
+}
+
+pub(crate) struct StartedChatSurface {
+    pub(crate) routes: RouteMap<Route>,
+    pub(crate) settings: Rc<SettingsStore>,
+    pub(crate) sockets: Rc<BrowserSockets>,
+    pub(crate) execution: ExecutionReadHandles,
+    chats: Rc<ChatRegistry>,
+    ledger: Rc<TranscriptLedgerService>,
+    metadata: Rc<MetadataIndex>,
+    reader: Rc<TranscriptViewReader>,
+    wiring: Rc<ServerEventWiring>,
+    off_permissions: Box<dyn Fn()>,
+    logger: Rc<dyn Logger>,
+}
+
+pub(crate) async fn start_chat_surface(
+    options: ChatSurfaceOptions<'_>,
+) -> ExecutorResult<StartedChatSurface> {
+    let ChatSurfaceOptions {
+        workspace,
+        instance_id,
+        local,
+        config,
+        providers,
+        logger,
+        clock,
+        bind_browser,
+    } = options;
+    let provider_access = providers.access();
+    let events = Rc::new(RefCell::new(Weak::<ServerEventWiring>::new()));
+    let mut opened = None;
+    let execution = start_execution_reads(
+        ExecutionStartup {
+            executor_config: config.clone(),
+            server_instance_id: instance_id.clone(),
+            local,
+            resolve_credential: Rc::new(move |executor, _, request| {
+                let access = provider_access.clone();
+                Box::pin(async move {
+                    if request.signal.is_cancelled() {
+                        return Err(NamedError {
+                            name: "AbortError".into(),
+                            message: "The operation was aborted.".into(),
+                            code: None,
+                        }
+                        .into());
+                    }
+                    Ok(Some(
+                        access.resolve_credential(&executor, &request.reference)?,
+                    ))
+                })
+            }),
+            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+        },
+        {
+            let opened = &mut opened;
+            let (clock, logger, events) = (clock.clone(), logger.clone(), events.clone());
+            let ledger_instance_id = instance_id.clone();
+            move |foundation| async move {
+                providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
+                let mut settings_options = providers.settings_options();
+                let retain_executors = foundation.retain_chat_executor_references();
+                let retain_providers: Option<RetainReferences> = settings_options
+                    .retain_provider_references
+                    .clone()
+                    .map(|retain| {
+                        Rc::new(move |next: &[String], current: &[String]| {
+                            retain(next, current).map(ReferenceLease::new)
+                        }) as RetainReferences
+                    });
+                settings_options.retain_executor_references = Some(Rc::new({
+                    let retain = retain_executors.clone();
+                    move |next, current| {
+                        let lease = retain(next, current)?;
+                        Ok(Box::new(move || drop(lease)))
+                    }
+                }));
+                let carryover = Rc::new(CarryOverTranscriptStore::new(
+                    workspace,
+                    CarryOverTranscriptStoreOptions {
+                        clock: clock.clone(),
+                        ..Default::default()
+                    },
+                ));
+                carryover.initialize().await?;
+                let storage = ChatReadStorage::open(
+                    workspace,
+                    ChatRegistryOptions {
+                        retain_executor_references: Some(retain_executors.clone()),
+                        retain_provider_references: retain_providers.clone(),
+                        ..Default::default()
+                    },
+                    settings_options,
+                    TranscriptLedgerServiceOptions {
+                        clock: Some(clock.clone()),
+                        server_instance_id: Some(ledger_instance_id),
+                        on_listener_error: Some(Rc::new(move |error| {
+                            logger.warn(&format!("Transcript commit listener failed: {error}"));
+                        })),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+                let ownership = AgentOwnershipJournal::open(
+                    workspace,
+                    storage.registry.clone(),
+                    Rc::new(OwnershipDirectory(foundation.directory.clone())),
+                    Rc::new(OwnershipTranscript {
+                        ledger: storage.transcript.service.clone(),
+                        store: storage.transcript.store.clone(),
+                    }),
+                    Rc::new(move |id| id == LOCAL_EXECUTOR_ID || config.get(id).is_some()),
+                    OwnershipJournalOptions {
+                        retain_executor_references: Some(retain_executors),
+                        retain_provider_references: retain_providers,
+                        clock: clock.clone(),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+                let adoption = storage.transcript_adoption(
+                    foundation.directory,
+                    carryover,
+                    None,
+                    Rc::new(AdoptionLogger(create_logger("transcript-adoption"))),
+                    clock.clone(),
+                );
+                let (metadata, metadata_source) = storage.open_metadata(workspace, clock).await?;
+                let chat_mutation_lock = Rc::new(KeyedLock::new());
+                let selection_admission_lock = Rc::new(KeyedLock::new());
+                let bindings = ExecutionReadBindings {
+                    chats: storage.registry.clone(),
+                    ownership: ownership.clone(),
+                    ledger_store: storage.transcript.store.clone(),
+                    ledger: storage.transcript.service.clone(),
+                    adoption,
+                    get_carry_over_revision: Rc::new(|entry| {
+                        carry_over_revision(
+                            &entry.carry_over_segments,
+                            entry.carry_over_migration_quarantine.as_ref(),
+                        )
+                    }),
+                    selection_admission_lock,
+                    publish_executor_processing: Rc::new(move |executor| {
+                        let wiring = events.borrow().upgrade();
+                        if let Some(wiring) = wiring {
+                            wiring.executor_processing_invalidated(executor);
+                        }
+                    }),
+                };
+                *opened = Some(OpenedChatStores {
+                    storage,
+                    ownership,
+                    metadata,
+                    metadata_source,
+                    chat_mutation_lock,
+                });
+                Ok(bindings)
+            }
+        },
+    )
+    .await;
+    let mut execution = match execution {
+        Ok(execution) => execution,
+        Err(error) => {
+            if let Some(opened) = opened {
+                let mut cleanup_error = None;
+                record_error(
+                    &mut cleanup_error,
+                    opened.storage.transcript.service.close(),
+                    logger.as_ref(),
+                );
+                opened.metadata.close().await;
+            }
+            return Err(error);
+        }
+    };
+    // INFALLIBLE: read execution startup returns handles only after the stores binder succeeds.
+    let opened = opened.expect("execution startup completed the chat stores binder");
+    let chats = opened.storage.registry.clone();
+    let settings = opened.storage.settings.clone();
+    let ledger = opened.storage.transcript.service.clone();
+    let surface = ChatReadStartup {
+        registry: chats.clone(),
+        settings: settings.clone(),
+        transcript: opened.storage.transcript,
+        adoption: execution.adoption.clone(),
+        ownership_journal: opened.ownership,
+        metadata: opened.metadata.clone(),
+        metadata_source: opened.metadata_source,
+        chat_mutation_lock: opened.chat_mutation_lock,
+        server_instance_id: instance_id,
+        clock: clock.clone(),
+        logger: logger.clone(),
+        ports: ChatReadPorts {
+            agents: execution.registry.clone(),
+            directory: execution.directory.clone(),
+            archived_logical_count,
+            execution: execution.queries.clone(),
+            executors: execution.manager.clone(),
+            notify_operational_notice: Rc::new({
+                let clock = clock.clone();
+                let events = events.clone();
+                move |chat, notice_type, message, detail| {
+                    let wiring = events.borrow().upgrade();
+                    if let Some(wiring) = wiring {
+                        let chat = parse_chat_id(&serde_json::Value::String(chat.into()))?;
+                        wiring.notify_operational_notice(
+                            &chat,
+                            notice_type,
+                            message.into(),
+                            Some(detail),
+                            clock.as_ref(),
+                        )?;
+                    }
+                    Ok(())
+                }
+            }),
+        },
+    }
+    .compose();
+    let bound = surface.and_then(|surface| {
+        let sockets = bind_browser(BrowserChatServices {
+            subscriptions: surface.socket.subscriptions.clone(),
+            session_state: surface.socket.session_state.clone(),
+        })?;
+        let (wiring, off_permissions) = surface.wire_events(
+            chats.clone(),
+            &ledger,
+            &execution,
+            &sockets,
+            Rc::new(ActivityTracker::new(performance_now_ms)),
+        );
+        Ok((surface, sockets, wiring, off_permissions))
+    });
+    let (surface, sockets, wiring, off_permissions) = match bound {
+        Ok(bound) => bound,
+        Err(error) => {
+            execution.unsubscribe();
+            let mut cleanup_error = None;
+            record_error(
+                &mut cleanup_error,
+                execution.manager.dispose().await,
+                logger.as_ref(),
+            );
+            record_error(&mut cleanup_error, ledger.close(), logger.as_ref());
+            opened.metadata.close().await;
+            return Err(error);
+        }
+    };
+    events.replace(Rc::downgrade(&wiring));
+    Ok(StartedChatSurface {
+        routes: surface.routes,
+        settings,
+        sockets,
+        execution,
+        chats,
+        ledger,
+        metadata: surface.metadata,
+        reader: surface.reader,
+        wiring,
+        off_permissions,
+        logger,
+    })
+}
+
+impl StartedChatSurface {
+    pub(crate) fn registry(&self) -> Rc<ChatRegistry> {
+        self.chats.clone()
+    }
+
+    pub(crate) fn repair_metadata(&self) {
+        let wiring = self.wiring.clone();
+        let logger = self.logger.clone();
+        tokio::task::spawn_local(async move {
+            if let Err(error) = wiring.repair_chat_metadata().await {
+                logger.warn(&format!("Metadata repair failed: {error}"));
+            }
+        });
+    }
+
+    pub(crate) async fn dispose(mut self) -> ExecutorResult<()> {
+        let metadata = self.metadata.clone();
+        let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
+        self.execution.manager.quiesce();
+        self.reader.close();
+        let mut error = None;
+        let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, self.wiring.wait_for_idle()).await;
+        record_error(
+            &mut error,
+            drained.unwrap_or_else(|_| Err("server: shutdown background phases timed out".into())),
+            self.logger.as_ref(),
+        );
+        (self.off_permissions)();
+        self.execution.unsubscribe();
+        record_error(
+            &mut error,
+            self.execution.manager.dispose().await,
+            self.logger.as_ref(),
+        );
+        record_error(&mut error, self.ledger.close(), self.logger.as_ref());
+        record_error(
+            &mut error,
+            metadata_closed.await.map_err(Into::into),
+            self.logger.as_ref(),
+        );
+        record_error(
+            &mut error,
+            self.metadata.flush().await,
+            self.logger.as_ref(),
+        );
+        record_error(
+            &mut error,
+            self.chats.flush().await.map_err(Into::into),
+            self.logger.as_ref(),
+        );
+        error.map_or(Ok(()), Err)
+    }
+}
+
+fn record_error(
+    first: &mut Option<Box<dyn std::error::Error>>,
+    result: ExecutorResult<()>,
+    logger: &dyn Logger,
+) {
+    if let Err(error) = result {
+        logger.warn(&format!("server: shutdown cleanup error: {error}"));
+        first.get_or_insert(error);
+    }
+}
+
+struct AdoptionLogger(garcon_base::log::ScopedLogger);
+
+type AdoptionFields = IndexMap<String, Opaque>;
+
+impl AgentLogger for AdoptionLogger {
+    fn debug(&self, message: &str, fields: Option<&AdoptionFields>) {
+        self.0.debug(&adoption_log(message, fields));
+    }
+
+    fn info(&self, message: &str, fields: Option<&AdoptionFields>) {
+        self.0.info(&adoption_log(message, fields));
+    }
+
+    fn warn(&self, message: &str, fields: Option<&AdoptionFields>) {
+        self.0.warn(&adoption_log(message, fields));
+    }
+
+    fn error(&self, message: &str, fields: Option<&AdoptionFields>) {
+        self.0.error(&adoption_log(message, fields));
+    }
+}
+
+fn adoption_log(message: &str, fields: Option<&AdoptionFields>) -> String {
+    match fields.and_then(|fields| serde_json::to_string(fields).ok()) {
+        Some(fields) => format!("{message} {fields}"),
+        None => message.into(),
+    }
+}
+
+struct OwnershipDirectory(Rc<AgentDirectory>);
+
+impl OwnershipAgentDirectory for OwnershipDirectory {
+    fn get(&self, agent_id: &str, executor_id: Option<&str>) -> Option<OwnershipAgent> {
+        self.0
+            .get(agent_id, executor_id)
+            .map(|agent| OwnershipAgent {
+                agent_id: agent.descriptor.id.clone(),
+                settings: agent.settings.clone(),
+                native_sessions: agent.native_sessions.clone(),
+            })
+    }
+}
+
+struct OwnershipTranscript {
+    ledger: Rc<TranscriptLedgerService>,
+    store: Rc<TranscriptLedgerStore>,
+}
+
+#[async_trait(?Send)]
+impl OwnershipLedger for OwnershipTranscript {
+    async fn delete_chat(&self, chat_id: &str) -> ExecutorResult<()> {
+        self.ledger.close_chat(chat_id)?;
+        self.store.delete_chat(chat_id)
+    }
+}

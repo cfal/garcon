@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-execution/tests/support/registered-turn-runner-oracle.ts",
+  "tests": [],
+  "inputs": "rust/garcon-execution/tests/inputs/registered-turn-runner.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 7,
+  "sha256": "ba8d99d1a9d4342eccc38793fb41b1c79960cf578230053ca973e7bfcd6f49d9"
+}
