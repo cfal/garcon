@@ -50,6 +50,7 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::Serialize;
+use serde_json::value::RawValue;
 use subtle::ConstantTimeEq;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
@@ -253,7 +254,7 @@ impl Gateway {
                 return Ok(response);
             }
         };
-        let envelope = request_envelope(&expected, route, &url, body)?;
+        let (envelope, raw_request) = request_envelope(&expected, route, &url, body)?;
         let call = parse_controller_cli_request(&envelope).map_err(shared_error)?;
         let policy = cli_policy(call.http.operation, &call.http.body);
         let _lease = self.admit(policy.pool, lane)?;
@@ -267,14 +268,14 @@ impl Gateway {
                 "The captured executor connection is unavailable",
             ));
         }
-        let result = rpc
-            .call(
-                "",
-                "controllerCli.request",
-                envelope,
-                rpc_options(abort, timeout),
-            )
-            .await?;
+        let options = rpc_options(abort, timeout);
+        let result = match raw_request {
+            Some(raw_request) => rpc.call_controller_cli_raw(raw_request, options).await,
+            None => {
+                rpc.call("", "controllerCli.request", envelope, options)
+                    .await
+            }
+        }?;
         let result = result.ok_or_else(unconfirmed)?;
         let result = parse_cli_http_response(&result).map_err(shared_error)?;
         let status = StatusCode::from_u16(result.status).map_err(shared_error)?;
@@ -323,15 +324,29 @@ struct HttpCall {
     #[serde(flatten)]
     route: CliRoute,
     query: Vec<[String; 2]>,
-    body: Opaque,
+    body: CliBody,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum CliBody {
+    Parsed(Opaque),
+    Raw(Box<RawValue>),
+}
+
+impl CliBody {
+    fn empty() -> Self {
+        Self::Parsed(Opaque::from_value(serde_json::Value::Null))
+    }
 }
 
 fn request_envelope(
     expected: &str,
     route: CliRoute,
     url: &Url,
-    body: Opaque,
-) -> GatewayResult<Opaque> {
+    body: CliBody,
+) -> GatewayResult<(Opaque, Option<Box<RawValue>>)> {
+    let preserve_raw = matches!(body, CliBody::Raw(_));
     let value = Envelope {
         expected_server_instance_id: expected,
         http: HttpCall {
@@ -343,8 +358,13 @@ fn request_envelope(
             body,
         },
     };
-    let bytes = serde_json::to_vec(&value).map_err(shared_error)?;
-    json::from_slice(&bytes).map_err(shared_error)
+    let text = serde_json::to_string(&value).map_err(shared_error)?;
+    let parsed = json::from_str(&text).map_err(shared_error)?;
+    let raw = preserve_raw
+        .then(|| RawValue::from_string(text))
+        .transpose()
+        .map_err(shared_error)?;
+    Ok((parsed, raw))
 }
 
 fn rpc_options(abort: &CancellationToken, timeout: Option<u64>) -> RpcCallOptions {
@@ -369,7 +389,7 @@ fn first_header(headers: &HeaderMap, name: HeaderName) -> Option<String> {
     )
 }
 
-async fn read_body(request: Request<Incoming>, lane: RpcLane) -> GatewayResult<Opaque> {
+async fn read_body(request: Request<Incoming>, lane: RpcLane) -> GatewayResult<CliBody> {
     let limit = cli_request_bytes(lane);
     let length = fetch_header_value(request.headers(), &header::CONTENT_LENGTH);
     if length
@@ -382,7 +402,7 @@ async fn read_body(request: Request<Incoming>, lane: RpcLane) -> GatewayResult<O
     if !request.headers().contains_key(header::TRANSFER_ENCODING)
         && length.as_deref().is_none_or(|length| length == "0")
     {
-        return Ok(Opaque::from_value(serde_json::Value::Null));
+        return Ok(CliBody::empty());
     }
     let content_type = first_header(request.headers(), header::CONTENT_TYPE);
     let mut incoming = request.into_body();
@@ -408,7 +428,7 @@ async fn read_body(request: Request<Incoming>, lane: RpcLane) -> GatewayResult<O
         }
     }
     if bytes.is_empty() {
-        return Ok(Opaque::from_value(serde_json::Value::Null));
+        return Ok(CliBody::empty());
     }
     if !content_type
         .as_deref()
@@ -423,8 +443,15 @@ async fn read_body(request: Request<Incoming>, lane: RpcLane) -> GatewayResult<O
         ));
     }
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    json::from_slice(bytes)
-        .map_err(|_| reject(ErrorCode::VALIDATION_FAILED, "Malformed JSON", 400, false))
+    let malformed = || reject(ErrorCode::VALIDATION_FAILED, "Malformed JSON", 400, false);
+    let parsed = json::from_slice(bytes).map_err(|_| malformed())?;
+    if json::contains_unpaired_surrogate_escape(bytes) {
+        let text = String::from_utf8(bytes.to_vec()).map_err(|_| malformed())?;
+        let raw = RawValue::from_string(text).map_err(|_| malformed())?;
+        Ok(CliBody::Raw(raw))
+    } else {
+        Ok(CliBody::Parsed(parsed))
+    }
 }
 
 fn reject(code: ErrorCode, message: &'static str, status: u16, retryable: bool) -> SessionError {
