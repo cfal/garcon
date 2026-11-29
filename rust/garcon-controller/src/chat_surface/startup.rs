@@ -38,7 +38,7 @@ use garcon_execution::{
     session_settings_service::SettingsCommitCallback,
 };
 use garcon_http::{
-    compose_routes::{RouteMap, compose_routes},
+    compose_routes::{DuplicateRoute, RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
         chat_archive::create_chat_archive_routes, chat_commands::ForkHandoffRoutes,
@@ -69,6 +69,7 @@ use tokio_util::task::TaskTracker;
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
     carryover::CarryoverLifecycle,
+    commands::{ChatReloadOptions, chat_command_routes, chat_reload_handler},
     fork_handoff::{ForkHandoffOptions, bind_fork_handoff},
     runtime_binding::{RuntimeBindingOptions, abort_execution_on_shutdown, runtime_bindings},
     startup_events::{ChatSurfaceEvent, ChatSurfaceEvents},
@@ -99,6 +100,7 @@ struct OpenedChatStores {
     storage: ChatReadStorage,
     ownership: Rc<AgentOwnershipJournal>,
     carryover: Rc<CarryoverLifecycle>,
+    carryover_archive: Rc<CarryOverTranscriptStore>,
     adoption: Rc<ExecutionAdoption>,
     metadata: Rc<MetadataIndex>,
     metadata_source: Rc<LedgerMetadataSource>,
@@ -250,7 +252,7 @@ pub(crate) async fn start_chat_surface(
     let selection_admission_lock = Rc::new(KeyedLock::new());
     let mut execution = match foundation.build_execution(
         instance_id.clone(),
-        unhandled_rejections,
+        unhandled_rejections.clone(),
         ExecutionStores {
             chats: opened.storage.registry.clone(),
             ownership: opened.ownership.clone(),
@@ -332,9 +334,21 @@ pub(crate) async fn start_chat_surface(
         ])?;
         let sockets = bind_browser(
             BrowserChatServices {
-                subscriptions: surface.socket.subscriptions.clone(),
-                session_state: surface.socket.session_state.clone(),
-                reload: surface.socket.reload.clone(),
+                subscriptions: surface.subscriptions.clone(),
+                session_state: surface.session_state.clone(),
+                reload: Some(chat_reload_handler(ChatReloadOptions {
+                    chats: chats.clone(),
+                    ledger: ledger.clone(),
+                    reader: surface.reader.clone(),
+                    carryover: opened.carryover_archive.clone(),
+                    adoption: opened.adoption.clone(),
+                    directory: execution.directory.clone(),
+                    registry: execution.registry.clone(),
+                    coordinator: execution.coordinator.clone(),
+                    chat_mutation_lock: opened.chat_mutation_lock.clone(),
+                    unhandled_rejections,
+                    clock: clock.clone(),
+                })),
             },
             terminals.clone(),
         )?;
@@ -624,7 +638,7 @@ async fn open_chat_stores(
         CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await?;
     let adoption = storage.transcript_adoption(
         foundation.directory.clone(),
-        carryover,
+        carryover.clone(),
         Some(Rc::new(move |chat_id| {
             events.publish(ChatSurfaceEvent::CatalogChanged(chat_id))
         })),
@@ -637,6 +651,7 @@ async fn open_chat_stores(
         storage,
         ownership,
         carryover: carryover_lifecycle,
+        carryover_archive: carryover,
         adoption,
         metadata,
         metadata_source,
@@ -649,6 +664,14 @@ impl StartedChatSurface {
         &self,
     ) -> Rc<crate::search::settings_coordinator::TranscriptSearchSettingsCoordinator> {
         self.search.settings()
+    }
+
+    pub(crate) fn command_routes(&self) -> Result<RouteMap<Route>, DuplicateRoute> {
+        chat_command_routes(
+            &self.chats,
+            &self.execution,
+            self.fork_handoff.handoff.clone(),
+        )
     }
 
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
