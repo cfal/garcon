@@ -334,6 +334,10 @@ impl AgentExecutionAdmission for ProgressAdmission {
         self.admission.signal()
     }
 
+    fn abort_reason(&self) -> Option<String> {
+        self.admission.abort_reason()
+    }
+
     async fn mark_started(&self) -> ExecutionOperationResult<()> {
         self.admission.mark_started().await?;
         self.progress.report(AgentStartProgressPhase::Started, None)

@@ -8,10 +8,10 @@ use garcon_contract::{
     chat_clear::parse_clear_chat_request,
     chat_command_contracts::{
         AgentRunCommandRequest, AgentTurnAcknowledgement, PartialChatRelationships,
-        parse_agent_run_command_request, parse_queue_entry_create_command_request,
-        parse_queue_entry_delete_command_request, parse_queue_entry_move_command_request,
-        parse_queue_entry_replace_command_request, parse_queue_mutation_request,
-        parse_queue_resume_request,
+        QueueEntryCreateCommandRequest, parse_agent_run_command_request,
+        parse_queue_entry_create_command_request, parse_queue_entry_delete_command_request,
+        parse_queue_entry_move_command_request, parse_queue_entry_replace_command_request,
+        parse_queue_mutation_request, parse_queue_resume_request,
     },
     error_codes::ErrorCode,
 };
@@ -21,9 +21,12 @@ use garcon_execution::{
     control_projection::ClientChatExecutionControlState,
     control_state::{StoredChatExecutionControlState, to_client_chat_execution_control_state},
     handoff_commands::HandoffCommands,
-    queue_commands::{QueueAction, QueueCommands},
+    queue_commands::{QueueAction, QueueCommands, QueueEntryResponse},
     session_commands::{CommandExecutionControlError, SessionCommands},
-    types::{ChatExecutionQueries, QueueEntryMutationError, QueuePauseChangedError},
+    types::{
+        ChatExecutionQueries, ExecutionOperationResult, QueueEntryMutationError,
+        QueuePauseChangedError,
+    },
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_js::OptionalNullable;
@@ -69,26 +72,18 @@ pub fn create_chat_queue_routes(
     });
     let write = |command| {
         let commands = commands.clone();
-        Route::new(Default::default(), move |request, _, context| {
-            let commands = commands.clone();
-            async move {
-                let body = read_json_body(request).await?;
-                if let Err(error) = context.assert_current() {
-                    return command_error(&error);
-                }
-                match write_queue(&commands, command, &body).await {
-                    Ok(reply) => Ok(reply),
-                    Err(error) => queue_error(error.as_ref()),
-                }
-            }
-        })
+        queue_write_route(async move |body| write_queue(&commands, command, body).await)
+    };
+    let create = {
+        let commands = commands.clone();
+        queue_entry_create_route(async move |input| commands.create(input).await)
     };
     RouteMap::from([
         ("/api/v1/chats/queue".into(), [(Method::GET, read)].into()),
         (
             "/api/v1/chats/queue/entries".into(),
             [
-                (Method::POST, write(QueueCommand::Create)),
+                (Method::POST, create),
                 (Method::PUT, write(QueueCommand::Replace)),
                 (Method::DELETE, write(QueueCommand::Delete)),
             ]
@@ -111,6 +106,33 @@ pub fn create_chat_queue_routes(
             [(Method::POST, write(QueueCommand::Resume))].into(),
         ),
     ])
+}
+
+fn queue_write_route(write: impl AsyncFn(&Value) -> RouteResult + 'static) -> Route {
+    let write = Rc::new(write);
+    Route::new(Default::default(), move |request, _, context| {
+        let write = write.clone();
+        async move {
+            let body = read_json_body(request).await?;
+            if let Err(error) = context.assert_current() {
+                return command_error(&error);
+            }
+            write(&body)
+                .await
+                .or_else(|error| queue_error(error.as_ref()))
+        }
+    })
+}
+
+fn queue_entry_create_route(
+    create: impl AsyncFn(QueueEntryCreateCommandRequest) -> ExecutionOperationResult<QueueEntryResponse>
+    + 'static,
+) -> Route {
+    queue_write_route(async move |body| {
+        let mut input = parse_queue_entry_create_command_request(body).map_err(validation)?;
+        validate_attachments(&mut input.images)?;
+        Ok(json_response(StatusCode::ACCEPTED, &create(input).await?)?)
+    })
 }
 
 #[derive(Serialize)]
@@ -162,7 +184,6 @@ async fn read_queue(
 
 #[derive(Clone, Copy)]
 enum QueueCommand {
-    Create,
     Replace,
     Delete,
     Move,
@@ -178,14 +199,6 @@ async fn write_queue(
 ) -> RouteResult {
     use QueueCommand::*;
     match command {
-        Create => {
-            let mut input = parse_queue_entry_create_command_request(body).map_err(validation)?;
-            validate_attachments(&mut input.images)?;
-            Ok(json_response(
-                StatusCode::ACCEPTED,
-                &commands.create(input).await?,
-            )?)
-        }
         Replace => {
             let input = parse_queue_entry_replace_command_request(body).map_err(validation)?;
             Ok(json_response(
@@ -358,17 +371,25 @@ fn relationships(registry: &ChatRegistry, chat_id: &str) -> PartialChatRelations
 }
 
 pub fn create_chat_clear_routes(service: Rc<TranscriptClearService>) -> RouteMap<Route> {
+    clear_routes(async move |request, signal| service.clear(request, signal).await)
+}
+
+fn clear_routes(
+    clear: impl AsyncFn(
+        garcon_contract::chat_clear::ClearChatRequest,
+        tokio_util::sync::CancellationToken,
+    ) -> Result<garcon_contract::chat_clear::ClearChatResponse, Box<dyn Error>>
+    + 'static,
+) -> RouteMap<Route> {
+    let clear = Rc::new(clear);
     let post = Route::new(Default::default(), move |request, _, _| {
-        let service = service.clone();
+        let clear = clear.clone();
         async move {
             let signal = request.body().cancellation().clone();
             let body = read_json_body(request).await?;
             let outcome = async {
                 let input = parse_clear_chat_request(&body).map_err(validation)?;
-                Ok(json_response(
-                    StatusCode::OK,
-                    &service.clear(input, signal).await?,
-                )?)
+                Ok(json_response(StatusCode::OK, &clear(input, signal).await?)?)
             }
             .await;
             outcome.or_else(|error: Box<dyn Error>| unknown_error_response(error.as_ref()))
@@ -376,6 +397,11 @@ pub fn create_chat_clear_routes(service: Rc<TranscriptClearService>) -> RouteMap
     });
     RouteMap::from([("/api/v1/chats/clear".into(), [(Method::POST, post)].into())])
 }
+
+#[cfg(test)]
+mod clear_tests;
+#[cfg(test)]
+mod queue_entry_tests;
 
 fn validation(
     error: garcon_contract::command_request_validation::CommandRequestValidationError,

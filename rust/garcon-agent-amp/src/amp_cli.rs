@@ -16,7 +16,7 @@ use garcon_agents_common::{
     chats::artificial_native_path::create_artificial_native_path,
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
-        RuntimeSteerTarget, runtime_rows,
+        RuntimeSteerTarget, publish_contained, runtime_event_type, runtime_rows,
     },
     lifecycle::{
         process_control::TerminationSignal,
@@ -318,6 +318,8 @@ struct PendingEcho {
 
 struct TurnState {
     operation: AgentRuntimeOperation,
+    logger: Rc<dyn AgentLogger>,
+    session_id: String,
     started_at: i64,
     completed: CancellationToken,
     aborted: Cell<bool>,
@@ -387,9 +389,11 @@ impl AmpCliRuntime {
         })
     }
 
-    fn turn(&self, operation: AgentRuntimeOperation) -> Turn {
+    fn turn(&self, session_id: &str, operation: AgentRuntimeOperation) -> Turn {
         Rc::new(TurnState {
             operation,
+            logger: self.0.logger.clone(),
+            session_id: session_id.to_owned(),
             started_at: self.0.clock.now_ms(),
             completed: CancellationToken::new(),
             aborted: Cell::new(false),
@@ -427,7 +431,7 @@ impl AmpCliRuntime {
             return Err(format!("Amp thread {id} is already bound to another chat").into());
         }
         let session = self.session(&id, &execution.chat_id);
-        let turn = self.turn(execution.operation.clone());
+        let turn = self.turn(&session.id, execution.operation.clone());
         session.active.replace(Some(turn.clone()));
         let started = AmpStartedSession {
             agent_session_id: id.clone(),
@@ -492,7 +496,7 @@ impl AmpCliRuntime {
                 .insert(id.clone(), session.clone());
             session
         };
-        let turn = self.turn(execution.operation.clone());
+        let turn = self.turn(&session.id, execution.operation.clone());
         session.active.replace(Some(turn.clone()));
         session.last_activity_at.set(turn.started_at);
         self.launch_turn(&session, &turn, &request.start, false)
@@ -614,15 +618,18 @@ impl AmpCliRuntime {
             false,
         );
         let sending = write_input(turn, &frame);
+        tokio::pin!(sending);
         let result = match signal {
             Some(signal) => tokio::select! {
                 biased;
-                _ = signal.cancelled() => { drop(self.terminate(session, turn)); check_abort(Some(signal)) }
-                result = sending => result,
+                _ = signal.cancelled() => {
+                    drop(self.terminate(session, turn));
+                    sending.await
+                }
+                result = &mut sending => result,
             },
             None => sending.await,
         };
-        check_abort(signal)?;
         if let Err(error) = result {
             if !turn.aborted.get() {
                 let code = exit_code_after_input_failure(child.wait()).await;
@@ -638,7 +645,7 @@ impl AmpCliRuntime {
             }
             return Err(error);
         }
-        Ok(())
+        check_abort(signal)
     }
 
     async fn read_stdout(
@@ -1205,7 +1212,18 @@ fn unknown_steer(message: String) -> AgentSteerResult {
 }
 
 fn publish(turn: &Turn, event: AgentRuntimeEvent) {
-    (turn.operation.publish)(event);
+    // A publisher failure must not leave a turn waiting for settlement.
+    let event_type = runtime_event_type(&event);
+    if let Some(error) = publish_contained(&turn.operation.publish, event) {
+        turn.logger.warn(
+            "Amp publisher rejected an event.",
+            Some(&fields([
+                ("sessionId", json!(turn.session_id)),
+                ("eventType", json!(event_type)),
+                ("error", json!(error)),
+            ])),
+        );
+    }
 }
 
 fn publish_messages(turn: &Turn, rows: impl IntoIterator<Item = ChatMessage>) {

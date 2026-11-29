@@ -1,8 +1,13 @@
 import crypto from 'node:crypto';
+import { assertExecutionOpen } from '../../../../server-agents/common/src/execution/admission.ts';
+import { createAgentProducerAdapter } from '../../../../server-agents/common/src/execution/producer-adapter.ts';
+import { createAgentResourceRef } from '../../../../server-agents/interface/src/contracts/resources.ts';
 import { DomainError } from '../../../../server/common/domain-error.ts';
 import { KeyedPromiseLock } from '../../../../server/common/keyed-lock.ts';
 import { ChatExecutionCoordinator } from '../../../../server/controller/chat-execution/chat-execution-coordinator.ts';
 import { InMemoryChatExecutionControlRepository } from '../../../../server/controller/chat-execution/chat-execution-control-repository.ts';
+import { ChatCommandSettlement } from '../../../../server/controller/commands/chat-command-settlement.ts';
+import { CommandLedger } from '../../../../server/controller/commands/command-ledger.ts';
 
 const CHAT = 'chat-1';
 const VIEW = 'view-1';
@@ -12,6 +17,7 @@ const CASES = [
   'provider', 'startup', 'coalesced', 'terminal', 'snapshot', 'hidden', 'hidden-paused',
   'hidden-missing', 'receipt', 'receipt-failure', 'stale', 'fallback', 'ambiguous', 'plain-stop',
   'shutdown', 'deletion', 'suppressed-drain',
+  'admission-stop', 'admission-shutdown', 'admission-deletion',
 ] as const;
 type Scenario = typeof CASES[number];
 
@@ -250,6 +256,58 @@ async function trace(scenario: Scenario) {
       await execution.createChatQueueEntry(CHAT, 'queued');
       await execution.deleteChatQueueFile(CHAT);
       break;
+    case 'admission-stop':
+    case 'admission-shutdown':
+    case 'admission-deletion': {
+      const ledger = new CommandLedger();
+      const accepted = await ledger.accept({
+        commandType: 'chat-start', chatId: CHAT, clientRequestId: 'request',
+        turnId: FIRST.turnId, payload: {},
+      });
+      const scope = { executorId: 'local', instanceId: 'instance', integrationId: 'fixture' };
+      const logger = { debug() {}, info() {}, warn() {}, error() {} };
+      const adapter = createAgentProducerAdapter({
+        async start({ admission }) {
+          launched.resolve(FIRST.turnId);
+          await new Promise<void>((resolve) => {
+            admission.signal.addEventListener('abort', () => resolve(), { once: true });
+          });
+          assertExecutionOpen(admission);
+          throw new Error('Expected aborted execution');
+        },
+        async resume() { throw new Error('Unexpected resume'); },
+        async abort() { return false; },
+        runningSessions: () => [],
+      }, { scope, logger });
+      const binding = createAgentResourceRef(scope, 'producer');
+      await adapter.producers.bind({ binding, chatId: CHAT });
+      const failed = result(() => execution.runInitialInput({
+        command: accepted.record,
+        content: 'synthetic',
+        options: { ...FIRST, clientRequestId: 'request' },
+        settlement: new ChatCommandSettlement(ledger),
+        admissionDeadline: null,
+        async dispatch(admission) {
+          await adapter.execution.start({
+            chatId: CHAT, projectPath: '/fixture', model: 'fixture', permissionMode: 'default',
+            thinkingMode: 'none', settings: { ownerId: 'fixture', schemaVersion: 1, values: {} }, endpoint: null,
+            runId: 'run', producerBinding: binding, prompt: 'synthetic', attachments: [], carriedContext: null,
+          }, { signal: admission.signal });
+        },
+      }));
+      await Promise.race([
+        launched.promise,
+        failed.then((failure) => { throw new Error(`Launch never entered admission: ${JSON.stringify(failure)}`); }),
+      ]);
+      if (scenario === 'admission-stop') await execution.stopActiveTurn(CHAT);
+      else if (scenario === 'admission-shutdown') execution.beginShutdown();
+      else await execution.deleteChatQueueFile(CHAT);
+      await failed;
+      const record = await ledger.getTurnRecord(CHAT, FIRST.turnId);
+      if (record?.status !== 'failed' || !record.error) throw new Error('Expected failed command receipt');
+      values.push({ error: record.error, errorCode: record.errorCode });
+      break;
+    }
   }
   await execution.waitForDispatches();
   await execution.waitForExecutionOwners();
@@ -261,4 +319,11 @@ async function trace(scenario: Scenario) {
     control: state.controlEntries.map((entry) => entry.content),
     pause: state.pause?.kind ?? null,
   };
+}
+
+if (import.meta.main) {
+  const scenarios = ['admission-stop', 'admission-shutdown', 'admission-deletion'] as const;
+  const errors = [];
+  for (const scenario of scenarios) errors.push((await coordinatorTrace(scenario)).values[0]);
+  console.log(JSON.stringify(errors));
 }

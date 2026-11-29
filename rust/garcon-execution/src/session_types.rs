@@ -101,8 +101,10 @@ pub fn assert_execution_admission_open(
     admission: Option<&dyn AgentExecutionAdmission>,
     abort_reason: impl FnOnce() -> Box<dyn Error>,
 ) -> ExecutionOperationResult<()> {
-    if admission.is_some_and(|admission| admission.signal().is_cancelled()) {
-        return Err(abort_reason());
+    if let Some(admission) = admission.filter(|admission| admission.signal().is_cancelled()) {
+        return Err(admission
+            .abort_reason()
+            .map_or_else(abort_reason, Into::into));
     }
     Ok(())
 }

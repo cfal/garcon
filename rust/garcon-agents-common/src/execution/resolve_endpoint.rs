@@ -4,12 +4,13 @@ use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_contract::agent_execution::AgentEndpointSelection;
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
+    execution::AgentExecutionAdmission,
     host::{AgentApiProviderReader, AgentResolveCredentialRequest},
     resources::ExecutorResult,
 };
 use tokio_util::sync::CancellationToken;
 
-use super::admission::check_signal;
+use super::admission::{assert_execution_open, check_signal};
 
 // The credential must not enter diagnostics through a derived Debug implementation.
 pub struct ResolvedAgentEndpoint {
@@ -22,7 +23,30 @@ pub async fn resolve_agent_endpoint(
     selection: Option<AgentEndpointSelection>,
     signal: &CancellationToken,
 ) -> ExecutorResult<Option<ResolvedAgentEndpoint>> {
-    check_signal(Some(signal))?;
+    resolve_endpoint(api_providers, selection, signal, || {
+        check_signal(Some(signal))
+    })
+    .await
+}
+
+pub(crate) async fn resolve_agent_endpoint_with_admission(
+    api_providers: &dyn AgentApiProviderReader,
+    selection: Option<AgentEndpointSelection>,
+    admission: &dyn AgentExecutionAdmission,
+) -> ExecutorResult<Option<ResolvedAgentEndpoint>> {
+    resolve_endpoint(api_providers, selection, admission.signal(), || {
+        assert_execution_open(admission)
+    })
+    .await
+}
+
+async fn resolve_endpoint(
+    api_providers: &dyn AgentApiProviderReader,
+    selection: Option<AgentEndpointSelection>,
+    signal: &CancellationToken,
+    check: impl Fn() -> ExecutorResult<()>,
+) -> ExecutorResult<Option<ResolvedAgentEndpoint>> {
+    check()?;
     let Some(selection) = selection else {
         return Ok(None);
     };
@@ -44,7 +68,7 @@ pub async fn resolve_agent_endpoint(
             if call_error(error.as_ref())
                 .is_some_and(|error| error.outcome != AgentDeliveryOutcome::Rejected) =>
         {
-            check_signal(Some(signal))?;
+            check()?;
             return Err(AgentCallError::new(
                 AgentDeliveryOutcome::Rejected,
                 "Provider credential could not be read from the controller. Try again.",
@@ -53,7 +77,7 @@ pub async fn resolve_agent_endpoint(
         }
         Err(error) => return Err(error),
     };
-    check_signal(Some(signal))?;
+    check()?;
     let credential = credential.ok_or_else(|| {
         AgentCallError::with_code(
             AgentDeliveryOutcome::Rejected,

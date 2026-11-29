@@ -4,12 +4,17 @@ use std::rc::Rc;
 
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
-    project_resolution::ProjectResolution, slash_commands::SlashCommandsResponse,
+    project_resolution::ProjectResolution,
+    slash_commands::{SlashCommand, SlashCommandsResponse},
 };
-use garcon_execution::{agent_registry::AgentRegistry, executor_manager::ExecutorManager};
+use garcon_execution::{
+    agent_registry::AgentRegistry, executor_manager::ExecutorManager,
+    types::ExecutionOperationResult,
+};
 use garcon_interface::resources::ExecutorCallOptions;
 use garcon_js::trim;
 use http::{Method, Response, StatusCode};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
@@ -28,23 +33,48 @@ pub fn create_commands_routes(
     executors: Rc<ExecutorManager>,
     agents: Rc<AgentRegistry>,
 ) -> RouteMap<Route> {
+    commands_routes(
+        registry,
+        async move |path, executor, signal| {
+            executors
+                .inspect_project(
+                    path,
+                    Some(executor),
+                    Some(ExecutorCallOptions {
+                        signal: Some(signal),
+                        ..Default::default()
+                    }),
+                )
+                .await
+        },
+        async move |agent, project, executor| {
+            agents
+                .get_slash_commands(agent, project, Some(executor))
+                .await
+        },
+    )
+}
+
+fn commands_routes(
+    registry: Rc<ChatRegistry>,
+    inspect: impl AsyncFn(
+        String,
+        &str,
+        CancellationToken,
+    ) -> ExecutionOperationResult<ProjectResolution>
+    + 'static,
+    discover: impl AsyncFn(&str, &str, &str) -> ExecutionOperationResult<Vec<SlashCommand>> + 'static,
+) -> RouteMap<Route> {
+    let inspect = Rc::new(inspect);
+    let discover = Rc::new(discover);
     let route = Route::new(Default::default(), move |request, url, _| {
-        let (registry, executors, agents) = (registry.clone(), executors.clone(), agents.clone());
+        let (registry, inspect, discover) = (registry.clone(), inspect.clone(), discover.clone());
         async move {
             let signal = request.body().cancellation();
             let result: RouteResult = async {
                 let target = capture_executor(&url, &registry)?;
                 let path = project_path(&target, &url)?;
-                let resolution = executors
-                    .inspect_project(
-                        path.clone(),
-                        Some(&target.executor_id),
-                        Some(ExecutorCallOptions {
-                            signal: Some(signal.clone()),
-                            ..Default::default()
-                        }),
-                    )
-                    .await?;
+                let resolution = inspect(path.clone(), &target.executor_id, signal.clone()).await?;
                 check_binding(&registry, &target)?;
                 let project_path = match resolution {
                     ProjectResolution::Available {
@@ -62,9 +92,7 @@ pub fn create_commands_routes(
                 else {
                     return Ok(route_error("agent is required", 400.0, None, None));
                 };
-                let commands = agents
-                    .get_slash_commands(agent, &project_path, Some(&target.executor_id))
-                    .await?;
+                let commands = discover(agent, &project_path, &target.executor_id).await?;
                 Ok(json_response(
                     StatusCode::OK,
                     &SlashCommandsResponse { commands },
@@ -82,3 +110,6 @@ pub fn create_commands_routes(
     });
     RouteMap::from([("/api/v1/commands".into(), [(Method::GET, route)].into())])
 }
+
+#[cfg(test)]
+mod tests;

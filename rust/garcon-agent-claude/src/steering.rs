@@ -619,6 +619,21 @@ mod tests {
     }
 
     #[test]
+    fn keeps_deferred_idle_fenced_when_one_of_several_native_inputs_starts() {
+        let steering = ClaudeTurnSteeringState::default();
+        steering.mark_submitted("steer-1".into());
+        steering.mark_submitted("steer-2".into());
+        steering.remember_provider_idle();
+        steering.observe(&lifecycle("steer-1", "queued")).unwrap();
+        steering.observe(&lifecycle("steer-1", "started")).unwrap();
+
+        assert!(steering.has_deferred_idle());
+        assert!(steering.blocks_idle_settlement());
+        assert_eq!(steering.active_count(), 1);
+        assert_eq!(steering.submitted_count(), 1);
+    }
+
+    #[test]
     fn distinguishes_queued_replay_from_duplicate_replay_and_tracks_terminal_phase() {
         let state = ClaudeTurnSteeringState::default();
         state.mark_submitted("a".into());

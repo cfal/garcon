@@ -391,6 +391,12 @@ the user corrects how a port behaves, the correction is added under
   reuses the planted artifact. Planting in the worktree needs none of this
   (see Tests). A run after a restore counts only if the build recompiled the
   crate.
+- The original's own unit tests run on a build machine with
+  `GARCON_PROJECT_BASE_DIR` set to the mirrored repository root (the parent of
+  the directory the wrapper starts in), scoped to that test command: fixtures
+  that use the current directory as a project path are otherwise refused as
+  outside the project base. The two inventory checks that need Git metadata
+  pass only on the manager's machine.
 - A gate for a commit that touches a `Cargo.toml` includes
   `cargo test -p garcon-server --test workspace_structure`, and a gate for
   shared code runs the tests of every crate that uses it.

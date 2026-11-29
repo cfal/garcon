@@ -222,7 +222,10 @@ impl RegisteredTurnRunner {
             self.options.endpoints.resolve_endpoint_reference(&selection)?;
             state.invoked = true;
             self.options.registry.runtime_sessions().mark_launch_dispatched(chat, &run_id);
-            let outcome = integration.execution.start(request, Some(call)).await;
+            let outcome = integration
+                .execution
+                .start_with_admission(request, Some(call), options.execution_admission.clone())
+                .await;
             self.launch_settled(chat, &entry.agent_id, &run_id, outcome)?;
             Self::assert_admission(&options)?;
             let exists = if integration.literal_execution.is_some() { self.options.chats.has_chat(chat) } else {
@@ -312,7 +315,10 @@ impl RegisteredTurnRunner {
                 .registry
                 .runtime_sessions()
                 .mark_launch_dispatched(chat, &run_id);
-            let outcome = integration.execution.resume(request, Some(call)).await;
+            let outcome = integration
+                .execution
+                .resume_with_admission(request, Some(call), options.execution_admission.clone())
+                .await;
             self.launch_settled(chat, &entry.agent_id, &run_id, outcome)
         }
         .await;

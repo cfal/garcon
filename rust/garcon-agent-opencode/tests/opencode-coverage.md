@@ -142,31 +142,34 @@ another name is named, and still needs the original's name.
 | convert every stored message without holding the event loop for the whole session | Missing. |
 ## history-loader.test.js
 
-| Original title | Rust counterpart or missing assertion |
+All counterparts are in `src/agents/opencode/history_loader/tests.rs`.
+
+| Original title | Rust counterpart |
 | --- | --- |
-| loads user, assistant, thinking, tool use, and tool result messages | recording `history-loader` (`convertHistory`). |
-| carries stable part and message identities identically for stored and live rows | Missing. |
-| hides provider-owned compaction messages and an overflow replay | recording `history-loader` (`convertHistory`). |
-| keeps a different prompt when overflow compaction finishes without replaying the original | recording `history-loader` (`convertHistory`). |
-| hides synthetic continuation prompts but keeps real text from mixed user messages | Missing. |
-| restores terminal tools from aborted assistants without turning an abort into an error row | recording `history-loader` (`convertHistory`). |
-| omits pending and running tools from native history | Missing. |
-| restores a failed compaction error without exposing its internal summary | recording `history-loader` (`convertHistory`). |
-| restores a manual compaction boundary anchored to the successful summary | recording `history-loader` (`convertHistory`). |
-| reloads an aborted manual compaction as no boundary at all | recording `history-loader` (`convertHistory`). |
-| reloads an aborted automatic compaction summary as nothing | Missing. |
-| reloads a finish-error summary without an error object as a provider failure | Missing. |
-| reloads an incomplete summary as no boundary | Missing. |
-| returns an empty transcript when the session id is missing | Missing. |
-| returns an empty transcript on SDK failures | Missing. |
-| [TLV5-ADOPT.07-OPENCODE-UNIT-01] rejects invalid stored parts and recognized content payloads before retry | `src/agents/opencode/history_loader/tests.rs` `rejects_bad_stored_parts_and_can_reload_the_same_source_after_repair` carries this title under another name; it still needs the original's name. |
-| restores submitted images from stored user file parts | recording `history-loader` (`convertHistory`). |
-| [TLV5-ADOPT.07-OPENCODE-UNIT-02] fails legacy import for a recorded session the provider cannot return | Missing. `src/agents/opencode/integration.rs` `resolves_a_path_only_legacy_session_without_starting_opencode` covers the path-only legacy session, not the failed one. |
-| [TLV5-ADOPT.08-OPENCODE-NATIVE-UNIT-01] rejects invalid selected parts and recognized content payloads before retry | Missing. selected-part validation is covered only through `rejects_bad_stored_parts_and_can_reload_the_same_source_after_repair`. |
-| preserves cancellation when the scoped session request rejects | `src/agents/opencode/history_loader/tests.rs` `cancellation_wins_over_errors_on_the_scoped_get` carries this title under another name; it still needs the original's name. |
-| preserves cancellation when the scoped session request resolves with an error | `src/agents/opencode/history_loader/tests.rs` `cancellation_wins_over_errors_on_the_scoped_get` carries this title under another name; it still needs the original's name. |
-| passes directory when loading transcript messages | `src/agents/opencode/history_loader/tests.rs` `validates_the_directory_before_reading_native_messages` carries this title under another name; it still needs the original's name. |
-| normalizes stored glob and grep results to structured counts | recording `tool-result-converter` (captured from this file). |
+| loads user, assistant, thinking, tool use, and tool result messages | `loads_user_assistant_thinking_tool_use_and_tool_result_messages` |
+| carries stable part and message identities identically for stored and live rows | `carries_stable_part_and_message_identities_identically_for_stored_and_live_rows` |
+| hides provider-owned compaction messages and an overflow replay | `hides_provider_owned_compaction_messages_and_an_overflow_replay` |
+| keeps a different prompt when overflow compaction finishes without replaying the original | `keeps_a_different_prompt_when_overflow_compaction_finishes_without_replaying_the_original` |
+| hides synthetic continuation prompts but keeps real text from mixed user messages | `hides_synthetic_continuation_prompts_but_keeps_real_text_from_mixed_user_messages` |
+| restores terminal tools from aborted assistants without turning an abort into an error row | `restores_terminal_tools_from_aborted_assistants_without_turning_an_abort_into_an_error_row` |
+| omits pending and running tools from native history | `omits_pending_and_running_tools_from_native_history` |
+| restores a failed compaction error without exposing its internal summary | `restores_a_failed_compaction_error_without_exposing_its_internal_summary` |
+| restores a manual compaction boundary anchored to the successful summary | `restores_a_manual_compaction_boundary_anchored_to_the_successful_summary` |
+| reloads an aborted manual compaction as no boundary at all | `reloads_an_aborted_manual_compaction_as_no_boundary_at_all` |
+| reloads an aborted automatic compaction summary as nothing | `reloads_an_aborted_automatic_compaction_summary_as_nothing` |
+| reloads a finish-error summary without an error object as a provider failure | `reloads_a_finish_error_summary_without_an_error_object_as_a_provider_failure` |
+| reloads an incomplete summary as no boundary | `reloads_an_incomplete_summary_as_no_boundary` |
+| returns an empty transcript when the session id is missing | `returns_an_empty_transcript_when_the_session_id_is_missing` |
+| returns an empty transcript on SDK failures | `returns_an_empty_transcript_on_sdk_failures` |
+| [TLV5-ADOPT.07-OPENCODE-UNIT-01] rejects invalid stored parts and recognized content payloads before retry | `rejects_invalid_stored_parts_and_recognized_content_payloads_before_retry` |
+| restores submitted images from stored user file parts | `restores_submitted_images_from_stored_user_file_parts` |
+| [TLV5-ADOPT.07-OPENCODE-UNIT-02] fails legacy import for a recorded session the provider cannot return | `fails_legacy_import_for_a_recorded_session_the_provider_cannot_return` |
+| [TLV5-ADOPT.08-OPENCODE-NATIVE-UNIT-01] rejects invalid selected parts and recognized content payloads before retry | `rejects_invalid_selected_parts_and_recognized_content_payloads_before_retry` |
+| preserves cancellation when the scoped session request rejects | `preserves_cancellation_when_the_scoped_session_request_rejects` |
+| preserves cancellation when the scoped session request resolves with an error | `preserves_cancellation_when_the_scoped_session_request_resolves_with_an_error` |
+| passes directory when loading transcript messages | `passes_directory_when_loading_transcript_messages` |
+| normalizes stored glob and grep results to structured counts | `normalizes_stored_glob_and_grep_results_to_structured_counts` |
+
 ## idle-retirement.test.js
 
 | Original title | Rust counterpart or missing assertion |
@@ -231,35 +234,38 @@ another name is named, and still needs the original's name.
 | preserves the metadata-inheritance collision warning | Not applicable: reaches the collision warning through accessors that return a different ID on each read, which a JSON value cannot express. |
 ## operation-routing.test.js
 
-| Original title | Rust counterpart or missing assertion |
+All counterparts are in `src/agents/opencode/opencode/tests/operation_routing.rs`.
+
+| Original title | Rust counterpart |
 | --- | --- |
-| captures only the final HTTP assistant multipart response, independently of streamed parts | recording `prompt-response`. |
-| [TLV5-L07.07-OPENCODE-UNIT-01] preserves an established operation when a replacement start fails | Missing. |
-| [TLV5-L07.05-OPENCODE-UNIT-01] logs and drops output without an operation identity | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
-| quietly drops fork replay from unknown sessions but warns for managed sessions | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
-| [TLV5-PERM.09-OPENCODE-UNIT-01] logs and drops a permission without an operation identity | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
-| logs and drops a question without an operation identity | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
-| routes an OpenCode question and retains its capability after a failed reply | Missing. |
-| rejects an OpenCode question when the generic question response is skipped | Missing. |
-| rejects an owned question that has no renderable prompts | `src/agents/opencode/permissions/tests.rs` `rejects_an_unrenderable_question_without_publishing_a_permission` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "rejects an empty question request instead of leaving the turn blocked". |
-| treats a missing unrenderable-question request as already settled | Missing. |
-| treats a missing manual-bypass permission request as already settled | Missing. |
-| routes a task child permission through its exact parent operation and hides child output | `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "surfaces a task child blocker without exposing its transcript". |
-| routes a task child question through its exact parent operation | `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "surfaces a nested task blocker through its exact ancestor operation". |
-| reports a turn steerable once OpenCode records its prompt | Missing. |
-| [TLV5-L07.03-OPENCODE-UNIT-01] publishes late named rows and permissions through the operation that produced them | `integration-tests/tests/server/opencode-scripted-model.test.ts` "[TLV5-L07.03-OPENCODE-SCRIPTED-01] accumulates transcript and preview across a second turn". |
-| drops old session-scoped terminal events after a successor binds | `integration-tests/tests/server/opencode-event-stream.test.ts` "fails an active turn before reconnect and ignores late events from the retired turn". |
-| keeps an exact permission capability pending after a failed forward | Missing. |
-| [TLV5-PERM.01-OPENCODE-UNIT-01] [TLV5-PERM.04-OPENCODE-UNIT-01] keeps reused provider permission ids bound to separate decision capabilities | Missing. |
-| [TLV5-L07.04-OPENCODE-UNIT-01] does not cross-route equal provider message identities from different sessions | `tests/pure/operation_routes.rs` `does_not_resolve_unnamed_events_or_cross_session_identity_boundaries` carries this title under another name; it still needs the original's name. |
-| publishes separate automatic boundaries while hiding compaction summary chains | recording `compaction-routing`; `integration-tests/tests/server/opencode-scripted-compaction.test.ts` "threshold compaction shows a boundary and pins native markers". |
-| keeps an automatic summary failure internal when the prompt fails | Missing. |
-| routes a post-compaction answer and hides provider-created user bookkeeping | `integration-tests/tests/server/opencode-scripted-compaction.test.ts` "first-turn overflow compacts without replay and continues". |
-| drops compaction parts without a session or an observed prompt exactly once | recording `compaction-routing` (`adoptPartRoute`). |
-| drops compaction parts for completed and aborted sessions exactly once | recording `compaction-routing` (`adoptPartRoute`). |
-| does not adopt into another session after the owning route retires | Missing. |
-| drops malformed compaction identities once without transcript content | Missing. |
-| logs one fixed warning when compaction identities collide | Missing. the collision warning is asserted at the route level by `refuses_malformed_and_colliding_compaction_identities_without_logging`, which asserts no log in its own scenario. |
+| captures only the final HTTP assistant multipart response, independently of streamed parts | `captures_only_the_final_http_assistant_multipart_response_independently_of_streamed_parts` |
+| [TLV5-L07.07-OPENCODE-UNIT-01] preserves an established operation when a replacement start fails | `preserves_an_established_operation_when_a_replacement_start_fails` |
+| [TLV5-L07.05-OPENCODE-UNIT-01] logs and drops output without an operation identity | `logs_and_drops_output_without_an_operation_identity` |
+| quietly drops fork replay from unknown sessions but warns for managed sessions | `quietly_drops_fork_replay_from_unknown_sessions_but_warns_for_managed_sessions` |
+| [TLV5-PERM.09-OPENCODE-UNIT-01] logs and drops a permission without an operation identity | `logs_and_drops_a_permission_without_an_operation_identity` |
+| logs and drops a question without an operation identity | `logs_and_drops_a_question_without_an_operation_identity` |
+| routes an OpenCode question and retains its capability after a failed reply | `routes_an_open_code_question_and_retains_its_capability_after_a_failed_reply` |
+| rejects an OpenCode question when the generic question response is skipped | `rejects_an_open_code_question_when_the_generic_question_response_is_skipped` |
+| rejects an owned question that has no renderable prompts | `rejects_an_owned_question_that_has_no_renderable_prompts` |
+| treats a missing unrenderable-question request as already settled | `treats_a_missing_unrenderable_question_request_as_already_settled` |
+| treats a missing manual-bypass permission request as already settled | `treats_a_missing_manual_bypass_permission_request_as_already_settled` |
+| routes a task child permission through its exact parent operation and hides child output | `routes_a_task_child_permission_through_its_exact_parent_operation_and_hides_child_output` |
+| routes a task child question through its exact parent operation | `routes_a_task_child_question_through_its_exact_parent_operation` |
+| reports a turn steerable once OpenCode records its prompt | `reports_a_turn_steerable_once_opencode_records_its_prompt` |
+| [TLV5-L07.03-OPENCODE-UNIT-01] publishes late named rows and permissions through the operation that produced them | `publishes_late_named_rows_and_permissions_through_the_operation_that_produced_them` |
+| drops old session-scoped terminal events after a successor binds | `drops_old_session_scoped_terminal_events_after_a_successor_binds` |
+| keeps an exact permission capability pending after a failed forward | `keeps_an_exact_permission_capability_pending_after_a_failed_forward` |
+| [TLV5-PERM.01-OPENCODE-UNIT-01] [TLV5-PERM.04-OPENCODE-UNIT-01] keeps reused provider permission ids bound to separate decision capabilities | `keeps_reused_provider_permission_ids_bound_to_separate_decision_capabilities` |
+| [TLV5-L07.04-OPENCODE-UNIT-01] does not cross-route equal provider message identities from different sessions | `does_not_cross_route_equal_provider_message_identities_from_different_sessions` |
+| publishes separate automatic boundaries while hiding compaction summary chains | `publishes_separate_automatic_boundaries_while_hiding_compaction_summary_chains` |
+| keeps an automatic summary failure internal when the prompt fails | `keeps_an_automatic_summary_failure_internal_when_the_prompt_fails` |
+| routes a post-compaction answer and hides provider-created user bookkeeping | `routes_a_post_compaction_answer_and_hides_provider_created_user_bookkeeping` |
+| drops compaction parts without a session or an observed prompt exactly once | `drops_compaction_parts_without_a_session_or_an_observed_prompt_exactly_once` |
+| drops compaction parts for completed and aborted sessions exactly once | `drops_compaction_parts_for_completed_and_aborted_sessions_exactly_once` |
+| does not adopt into another session after the owning route retires | `does_not_adopt_into_another_session_after_the_owning_route_retires` |
+| drops malformed compaction identities once without transcript content | `drops_malformed_compaction_identities_once_without_transcript_content` |
+| logs one fixed warning when compaction identities collide | `logs_one_fixed_warning_when_compaction_identities_collide` |
+
 ## permissions.test.js
 
 | Original title | Rust counterpart or missing assertion |
@@ -344,9 +350,9 @@ another name is named, and still needs the original's name.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| activates after admission and before prompt dispatch | Missing. |
-| deletes the unannounced session when start fails before activation | Missing. |
-| fences session activation when shutdown crosses session creation | Missing. |
+| activates after admission and before prompt dispatch | `src/agents/opencode/opencode/tests/session_activation.rs` `activates_after_admission_and_before_prompt_dispatch`. |
+| deletes the unannounced session when start fails before activation | `src/agents/opencode/opencode/tests/session_activation.rs` `deletes_the_unannounced_session_when_start_fails_before_activation`. |
+| fences session activation when shutdown crosses session creation | `src/agents/opencode/opencode/tests/session_activation.rs` `fences_session_activation_when_shutdown_crosses_session_creation`. |
 ## session-identity-plugin.test.js
 
 | Original title | Rust counterpart or missing assertion |
@@ -384,19 +390,19 @@ another name is named, and still needs the original's name.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| uses promptAsync as literal same-turn steering and waits for its exact provider part | `src/agents/opencode/steering/tests.rs`: `uses_prompt_async_as_literal_same_turn_steering_and_waits_for_its_exact_provider_part`. |
-| defers idle settlement while delivery preparation is in flight | Missing. |
-| keeps accepted-steering specificity and quiesces before recovery | Missing. |
-| quiesces an unconfirmed steering delivery before the next turn | `src/agents/opencode/steering/tests.rs`: `quiesces_an_unconfirmed_steering_delivery_before_the_next_turn`. |
-| retires the provider process after an unconfirmed steer on a finished turn | Missing. |
-| fences %s cleanup when the replacement starts %s quiescence settles | Missing. |
-| preserves an accepted steering revert across provider process retirement | Missing. |
-| reports a provider rejection after delivery preparation without accepting it | Missing. |
-| rejects a target captured for a previous turn | `src/agents/opencode/steering/tests.rs`: `rejects_a_target_captured_for_a_previous_turn`. |
-| reverts accepted but unconsumed steering before a post-stop turn | Missing. |
-| quiesces a stopped turn before its delayed abort handle reaches the runtime | Missing. |
-| re-arms quiescence when a late steering acknowledgement remains unconsumed | Missing. |
-| does not re-arm quiescence after an acknowledged Stop | Missing. |
+| uses promptAsync as literal same-turn steering and waits for its exact provider part | `src/agents/opencode/opencode/tests/steering.rs` `uses_prompt_async_as_literal_same_turn_steering_and_waits_for_its_exact_provider_part`. |
+| defers idle settlement while delivery preparation is in flight | `src/agents/opencode/opencode/tests/steering.rs` `defers_idle_settlement_while_delivery_preparation_is_in_flight`. |
+| keeps accepted-steering specificity and quiesces before recovery | `src/agents/opencode/opencode/tests/steering.rs` `keeps_accepted_steering_specificity_and_quiesces_before_recovery`. |
+| quiesces an unconfirmed steering delivery before the next turn | `src/agents/opencode/opencode/tests/steering.rs` `quiesces_an_unconfirmed_steering_delivery_before_the_next_turn`. |
+| retires the provider process after an unconfirmed steer on a finished turn | `src/agents/opencode/opencode/tests/steering.rs` `retires_the_provider_process_after_an_unconfirmed_steer_on_a_finished_turn`. |
+| fences %s cleanup when the replacement starts %s quiescence settles | `src/agents/opencode/opencode/tests/steering.rs` `fences_cleanup_when_the_replacement_starts_quiescence_settles` (resume and compact admission, each with the replacement starting before and after quiescence settles). |
+| preserves an accepted steering revert across provider process retirement | `src/agents/opencode/opencode/tests/steering.rs` `preserves_an_accepted_steering_revert_across_provider_process_retirement`. |
+| reports a provider rejection after delivery preparation without accepting it | `src/agents/opencode/opencode/tests/steering.rs` `reports_a_provider_rejection_after_delivery_preparation_without_accepting_it`. |
+| rejects a target captured for a previous turn | `src/agents/opencode/opencode/tests/steering.rs` `rejects_a_target_captured_for_a_previous_turn`. |
+| reverts accepted but unconsumed steering before a post-stop turn | `src/agents/opencode/opencode/tests/steering.rs` `reverts_accepted_but_unconsumed_steering_before_a_post_stop_turn`. |
+| quiesces a stopped turn before its delayed abort handle reaches the runtime | `src/agents/opencode/opencode/tests/steering.rs` `quiesces_a_stopped_turn_before_its_delayed_abort_handle_reaches_the_runtime`. |
+| re-arms quiescence when a late steering acknowledgement remains unconsumed | `src/agents/opencode/steering/tests.rs` `re_arms_quiescence_when_a_late_steering_acknowledgement_remains_unconsumed`. |
+| does not re-arm quiescence after an acknowledged Stop | `src/agents/opencode/steering/tests.rs` `does_not_re_arm_quiescence_after_an_acknowledged_stop`. |
 ## thinking-variant.test.js
 
 | Original title | Rust counterpart or missing assertion |

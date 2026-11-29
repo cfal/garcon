@@ -81,7 +81,9 @@ pub async fn get_claude_auth_status(
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+    use std::path::Path;
+
+    use garcon_cases::fixtures::write_executable;
 
     use super::*;
 
@@ -129,14 +131,14 @@ mod tests {
             ("printf '%s\n' 'synthetic non-JSON'", (true, true, "")),
             ("exit 1", (false, true, "")),
         ] {
-            fs::write(
+            write_executable(
                 &binary,
                 format!(
                     "#!/bin/sh\n[ \"$1\" = auth ] && [ \"$2\" = status ] || exit 2\n{script}\n"
                 ),
+                0o700,
             )
             .unwrap();
-            fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
             let status = get_claude_auth_status(binary.as_os_str(), None, None).await;
             compare_original(&binary, None, None, &status).await;
             assert_eq!(

@@ -18,7 +18,8 @@ use garcon_contract::{
 use garcon_execution::{
     catalog_service::{AgentModelQuery, is_catalog_executor_failure},
     model_catalog_cache::{
-        CatalogSnapshotError, ModelCatalog, ModelCatalogSnapshot, build_catalog_response,
+        CatalogSnapshotError, ModelCatalog, ModelCatalogResponseCache, ModelCatalogSnapshot,
+        build_catalog_response,
     },
     types::ExecutionOperationResult,
 };
@@ -64,15 +65,85 @@ impl ModelCatalog for AgentCatalogRoutes {
     }
 }
 
+#[async_trait(?Send)]
+trait SelectedAgentModels: ModelCatalog {
+    async fn get_entry(
+        &self,
+        agent: &str,
+        executor: &str,
+        strict: bool,
+    ) -> ExecutionOperationResult<Option<AgentCatalogEntry>>;
+
+    fn assert_available(&self, agent: &str, executor: &str) -> ExecutionOperationResult<()>;
+    fn requires_strict(&self, agent: &str, executor: &str) -> bool;
+}
+
+#[async_trait(?Send)]
+impl SelectedAgentModels for AgentCatalogRoutes {
+    async fn get_entry(
+        &self,
+        agent: &str,
+        executor: &str,
+        strict: bool,
+    ) -> ExecutionOperationResult<Option<AgentCatalogEntry>> {
+        self.agents
+            .catalog
+            .get_agent_catalog_entry(
+                agent,
+                AgentModelQuery {
+                    executor_id: Some(executor),
+                    strict,
+                    ..Default::default()
+                },
+            )
+            .await
+    }
+
+    fn assert_available(&self, agent: &str, executor: &str) -> ExecutionOperationResult<()> {
+        assert_agent_available(self, agent, executor)
+    }
+
+    fn requires_strict(&self, agent: &str, executor: &str) -> bool {
+        self.agents
+            .catalog
+            .requires_strict_model_discovery(agent, Some(executor))
+    }
+}
+
 pub fn create_models_routes(
     services: Rc<AgentCatalogRoutes>,
     clock: Rc<dyn Clock>,
 ) -> RouteMap<Route> {
+    let cache = services.response_cache.clone();
+    let executors = services.executors.clone();
+    model_routes(services, cache, clock, move |executor| {
+        executors.instance_id(executor)
+    })
+}
+
+fn model_routes(
+    services: Rc<impl SelectedAgentModels + 'static>,
+    cache: Rc<ModelCatalogResponseCache>,
+    clock: Rc<dyn Clock>,
+    instance: impl Fn(&str) -> Result<String, DomainError> + 'static,
+) -> RouteMap<Route> {
+    let instance = Rc::new(instance);
     let route = Route::new(Default::default(), move |request, url, _| {
         let services = services.clone();
+        let cache = cache.clone();
         let clock = clock.clone();
+        let instance = instance.clone();
         async move {
-            match get_models(&services, clock.as_ref(), request.headers(), &url).await {
+            match get_models(
+                &services,
+                &cache,
+                clock.as_ref(),
+                request.headers(),
+                &url,
+                instance.as_ref(),
+            )
+            .await
+            {
                 Ok(response) => Ok(response),
                 Err(error) => {
                     let error = error
@@ -87,59 +158,54 @@ pub fn create_models_routes(
 }
 
 async fn get_models(
-    services: &Rc<AgentCatalogRoutes>,
+    services: &Rc<impl SelectedAgentModels + 'static>,
+    cache: &Rc<ModelCatalogResponseCache>,
     clock: &dyn Clock,
     headers: &HeaderMap,
     url: &Url,
+    instance: impl Fn(&str) -> Result<String, DomainError>,
 ) -> RouteResult {
     let executor = requested_executor(url)?.unwrap_or_else(|| LOCAL_EXECUTOR_ID.into());
-    let instance_id = services.executors.instance_id(&executor)?;
+    let instance_id = instance(&executor)?;
     let login = query_value(url, LOGIN_INSTANCE_QUERY);
-    let mut response = on_login_instance(
-        || services.executors.instance_id(&executor),
-        login.as_deref(),
-        async {
-            if let Some(agent) = query_value(url, "agent").filter(|agent| !agent.is_empty()) {
-                return agent_models(services, &agent, &executor).await;
-            }
-            if login.is_none() {
-                let snapshot = services
-                    .response_cache
-                    .get_snapshot(services.clone(), Some(&executor), Some(&instance_id))
-                    .await?;
-                return catalog_response(headers, &snapshot);
-            }
-            let confirming: Vec<_> = url
-                .query_pairs()
-                .filter_map(|(key, value)| (key == LOGIN_AGENT_QUERY).then_some(value.into_owned()))
-                .collect();
-            services.response_cache.clear(Some(&executor));
-            let snapshot =
-                build_catalog_response(services.as_ref(), &executor, Some(&confirming), clock)
-                    .await
-                    .map_err(|error| -> Box<dyn std::error::Error> {
-                        if !confirming.is_empty()
-                            && !is_catalog_executor_failure(error.as_ref())
-                            && as_agent_integration_error(error.as_ref()).is_some_and(|error| {
-                                error.code == AgentIntegrationErrorCode::UNAVAILABLE
-                            })
-                        {
-                            return DomainError::new(
-                                ErrorCode::MODEL_DISCOVERY_UNAVAILABLE,
-                                "Model discovery is temporarily unavailable.",
-                                503,
-                                true,
-                            )
-                            .with_cause(error)
-                            .into();
-                        }
-                        error
-                    })?;
-            catalog_response(headers, &snapshot)
-        },
-    )
+    let mut response = on_login_instance(|| instance(&executor), login.as_deref(), async {
+        if let Some(agent) = query_value(url, "agent").filter(|agent| !agent.is_empty()) {
+            return agent_models(services.as_ref(), &agent, &executor).await;
+        }
+        if login.is_none() {
+            return get_full_catalog(services.clone(), cache, &executor, &instance_id, headers)
+                .await;
+        }
+        let confirming: Vec<_> = url
+            .query_pairs()
+            .filter_map(|(key, value)| (key == LOGIN_AGENT_QUERY).then_some(value.into_owned()))
+            .collect();
+        cache.clear(Some(&executor));
+        let snapshot =
+            build_catalog_response(services.as_ref(), &executor, Some(&confirming), clock)
+                .await
+                .map_err(|error| -> Box<dyn std::error::Error> {
+                    if !confirming.is_empty()
+                        && !is_catalog_executor_failure(error.as_ref())
+                        && as_agent_integration_error(error.as_ref()).is_some_and(|error| {
+                            error.code == AgentIntegrationErrorCode::UNAVAILABLE
+                        })
+                    {
+                        return DomainError::new(
+                            ErrorCode::MODEL_DISCOVERY_UNAVAILABLE,
+                            "Model discovery is temporarily unavailable.",
+                            503,
+                            true,
+                        )
+                        .with_cause(error)
+                        .into();
+                    }
+                    error
+                })?;
+        catalog_response(headers, &snapshot)
+    })
     .await?;
-    if instance_id != services.executors.instance_id(&executor)? {
+    if instance_id != instance(&executor)? {
         return Err(DomainError::new(
             ErrorCode::EXECUTOR_UNAVAILABLE,
             "Executor changed during model discovery.",
@@ -157,13 +223,25 @@ async fn get_models(
     Ok(response)
 }
 
-async fn agent_models(services: &AgentCatalogRoutes, agent: &str, executor: &str) -> RouteResult {
-    let catalog = &services.agents.catalog;
-    let query = || AgentModelQuery {
-        executor_id: Some(executor),
-        ..Default::default()
-    };
-    let Some(mut entry) = catalog.get_agent_catalog_entry(agent, query()).await? else {
+async fn get_full_catalog(
+    catalog: Rc<dyn ModelCatalog>,
+    cache: &Rc<ModelCatalogResponseCache>,
+    executor: &str,
+    instance_id: &str,
+    headers: &HeaderMap,
+) -> RouteResult {
+    let snapshot = cache
+        .get_snapshot(catalog, Some(executor), Some(instance_id))
+        .await?;
+    catalog_response(headers, &snapshot)
+}
+
+async fn agent_models(
+    services: &dyn SelectedAgentModels,
+    agent: &str,
+    executor: &str,
+) -> RouteResult {
+    let Some(mut entry) = services.get_entry(agent, executor, false).await? else {
         let available = services
             .get_agent_catalog_entries(executor, None)
             .await?
@@ -183,21 +261,11 @@ async fn agent_models(services: &AgentCatalogRoutes, agent: &str, executor: &str
             }),
         )?);
     };
-    assert_agent_available(services, agent, executor)?;
+    services.assert_available(agent, executor)?;
     let api_providers = services.get_catalog(executor)?;
-    if entry.requires_strict_model_discovery
-        || catalog.requires_strict_model_discovery(agent, Some(executor))
-    {
-        let strict = catalog
-            .get_agent_catalog_entry(
-                agent,
-                AgentModelQuery {
-                    strict: true,
-                    ..query()
-                },
-            )
-            .await;
-        assert_agent_available(services, agent, executor)?;
+    if entry.requires_strict_model_discovery || services.requires_strict(agent, executor) {
+        let strict = services.get_entry(agent, executor, true).await;
+        services.assert_available(agent, executor)?;
         match strict {
             Ok(Some(discovered)) => entry = discovered,
             Ok(None) => {}
@@ -299,6 +367,18 @@ fn catalog_response(headers: &HeaderMap, snapshot: &ModelCatalogSnapshot) -> Rou
 
 #[cfg(test)]
 mod tests {
+    mod aggregate;
+    mod capabilities;
+    mod selected;
+    use std::cell::Cell;
+
+    use garcon_base::{
+        log::create_logger, unhandled_rejection_policy::install_unhandled_rejection_policy,
+    };
+    use garcon_js::ManualClock;
+    use serde_json::{Value, json};
+    use tokio::task::LocalSet;
+
     use super::*;
 
     fn entry() -> AgentCatalogEntry {
@@ -358,5 +438,94 @@ mod tests {
         assert_eq!(response.headers()[CACHE_CONTROL], "private, no-cache");
         assert_eq!(response.headers()[ETAG], snapshot.etag);
         assert!(response.into_body().is_none());
+    }
+
+    #[derive(Default)]
+    struct ModelReads(Cell<u32>);
+
+    #[async_trait(?Send)]
+    impl ModelCatalog for ModelReads {
+        async fn get_agent_catalog_entries(
+            &self,
+            executor: &str,
+            confirming: Option<&[String]>,
+        ) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
+            assert_eq!(executor, LOCAL_EXECUTOR_ID);
+            assert!(confirming.is_none());
+            let next = self.0.get() + 1;
+            self.0.set(next);
+            let mut entry = entry();
+            let model = format!("model-{next}");
+            entry.models.truncate(1);
+            entry.models[0].value = model.clone();
+            entry.default_model = model;
+            Ok(vec![entry])
+        }
+
+        fn get_catalog(&self, _: &str) -> ExecutionOperationResult<Vec<ApiProviderCatalogEntry>> {
+            Ok(vec![])
+        }
+    }
+
+    fn cache() -> Rc<ModelCatalogResponseCache> {
+        Rc::new(ModelCatalogResponseCache::new(
+            Rc::new(ManualClock::new(0)),
+            Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
+                "test",
+            )))),
+        ))
+    }
+
+    async fn full_response(
+        cache: &Rc<ModelCatalogResponseCache>,
+        reads: Rc<ModelReads>,
+    ) -> RouteResponse {
+        get_full_catalog(
+            reads,
+            cache,
+            LOCAL_EXECUTOR_ID,
+            "synthetic-instance",
+            &HeaderMap::new(),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn reuses_a_fresh_aggregate_catalog_snapshot_across_full_catalog_requests() {
+        LocalSet::new()
+            .run_until(async {
+                let cache = cache();
+                let reads = Rc::new(ModelReads::default());
+                let first = full_response(&cache, reads.clone()).await;
+                let second = full_response(&cache, reads.clone()).await;
+                assert_eq!(first.status(), StatusCode::OK);
+                assert_eq!(second.status(), StatusCode::OK);
+                assert_eq!(first.headers()[ETAG], second.headers()[ETAG]);
+                assert_eq!(first.body(), second.body());
+                assert_eq!(reads.0.get(), 1);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn changes_the_etag_when_model_catalog_content_changes() {
+        LocalSet::new()
+            .run_until(async {
+                let cache = cache();
+                let reads = Rc::new(ModelReads::default());
+                let first = full_response(&cache, reads.clone()).await;
+                cache.clear(None);
+                let second = full_response(&cache, reads.clone()).await;
+                assert_ne!(first.headers()[ETAG], second.headers()[ETAG]);
+                let body: Value =
+                    garcon_js::json::from_slice(second.body().as_deref().unwrap()).unwrap();
+                assert_eq!(
+                    body["catalog"]["agents"][0]["models"][0]["value"],
+                    "model-2"
+                );
+                assert_eq!(reads.0.get(), 2);
+            })
+            .await;
     }
 }
