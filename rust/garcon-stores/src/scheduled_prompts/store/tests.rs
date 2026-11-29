@@ -414,7 +414,7 @@ async fn uncertain_write_fences_all_mutations_and_retains_both_provider_referenc
     }
 }
 
-fn domain(error: &(dyn Error + 'static)) -> &ScheduledPromptDomainError {
+fn domain<'a>(error: &'a (dyn Error + 'static)) -> &'a ScheduledPromptDomainError {
     error.downcast_ref::<ScheduledPromptDomainError>().unwrap()
 }
 
