@@ -53,7 +53,24 @@ struct Server {
 #[derive(Deserialize)]
 struct Step {
     name: String,
-    http: RecordedRequest,
+    #[serde(flatten)]
+    kind: StepKind,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StepKind {
+    Http {
+        http: RecordedRequest,
+    },
+    WebSocket {
+        #[serde(rename = "ws")]
+        _ws: serde::de::IgnoredAny,
+    },
+    Restart {
+        #[serde(rename = "restart")]
+        _restart: bool,
+    },
 }
 
 #[derive(Deserialize)]
@@ -73,7 +90,20 @@ struct Golden {
 #[derive(Deserialize)]
 struct Case {
     name: String,
-    expected: Expected,
+    expected: Value,
+}
+
+impl Golden {
+    // Only selected HTTP steps and their generated traps have responses to decode here.
+    fn http_response(&self, name: &str) -> Expected {
+        let case = self
+            .cases
+            .iter()
+            .find(|case| case.name == name)
+            .unwrap_or_else(|| panic!("missing HTTP golden case {name}"));
+        Expected::deserialize(&case.expected)
+            .unwrap_or_else(|error| panic!("invalid HTTP golden case {name}: {error}"))
+    }
 }
 
 #[derive(Deserialize)]
@@ -323,13 +353,7 @@ fn assert_recorded(name: &str, recorded: &Expected, status: u16, mut actual: Val
 // variants of the recorder, against the recorded answers.
 async fn replay(name: &str, scenario: &str, golden: &str, answers: usize) {
     let scenario: Scenario = garcon_js::json::from_str(scenario).unwrap();
-    let mut golden: Value = garcon_js::json::from_str(golden).unwrap();
-    // The replay appends cases that are not HTTP steps, such as the disk snapshot.
-    golden["cases"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|case| case["expected"].get("status").is_some());
-    let golden: Golden = serde_json::from_value(golden).unwrap();
+    let golden: Golden = garcon_js::json::from_str(golden).unwrap();
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config");
     std::fs::create_dir_all(&config).unwrap();
@@ -338,27 +362,31 @@ async fn replay(name: &str, scenario: &str, golden: &str, answers: usize) {
         std::fs::write(config.join("notifications.json"), content).unwrap();
     }
     let fixture = fixture(&config, &root.path().join("workspace"), Delivery::new()).await;
-    let recorded = |name: &str| golden.cases.iter().find(|case| case.name == name);
     let telegram: Vec<_> = scenario
         .steps
         .iter()
-        .filter(|step| step.http.path.starts_with("/api/v1/app/telegram/"))
+        .filter_map(|step| match &step.kind {
+            StepKind::Http { http } if http.path.starts_with("/api/v1/app/telegram/") => {
+                Some((step.name.as_str(), http))
+            }
+            _ => None,
+        })
         .collect();
     let mut replayed = 0;
-    for step in &telegram {
-        let (method, path) = (step.http.method.as_str(), step.http.path.as_str());
-        let recorded = &recorded(&step.name).unwrap().expected;
+    for &(name, http) in &telegram {
+        let (method, path) = (http.method.as_str(), http.path.as_str());
+        let recorded = golden.http_response(name);
         // A method the route does not serve is the router's answer.
         let mounted = fixture.routes.get(path).is_some_and(|methods| {
             methods.contains_key(&Method::from_bytes(method.as_bytes()).unwrap())
         });
         if !mounted {
-            assert_eq!(recorded.status, 404, "{}", step.name);
+            assert_eq!(recorded.status, 404, "{name}");
             continue;
         }
-        let sent = step.http.json.as_ref().map_or(Sent::None, Sent::Json);
+        let sent = http.json.as_ref().map_or(Sent::None, Sent::Json);
         let (status, actual) = call(&fixture.routes, method, path, sent).await;
-        assert_recorded(&step.name, recorded, status, actual);
+        assert_recorded(name, &recorded, status, actual);
         replayed += 1;
     }
     let text = Value::Object(Map::from_iter([(
@@ -369,15 +397,56 @@ async fn replay(name: &str, scenario: &str, golden: &str, answers: usize) {
         ("~malformed-json", Sent::Unterminated),
         ("~non-ascii-json", Sent::Json(&text)),
     ] {
-        for step in telegram.iter().filter(|step| step.http.json.is_some()) {
-            let name = format!("{}{variant}", step.name);
-            let (status, actual) =
-                call(&fixture.routes, &step.http.method, &step.http.path, sent).await;
-            assert_recorded(&name, &recorded(&name).unwrap().expected, status, actual);
+        for &(name, http) in telegram.iter().filter(|(_, http)| http.json.is_some()) {
+            let name = format!("{name}{variant}");
+            let recorded = golden.http_response(&name);
+            let (status, actual) = call(&fixture.routes, &http.method, &http.path, sent).await;
+            assert_recorded(&name, &recorded, status, actual);
             replayed += 1;
         }
     }
     assert_eq!(replayed, answers, "{name}: recorded Telegram answers");
+}
+
+#[tokio::test]
+async fn pairs_telegram_http_cases_and_traps_across_websocket_restart_and_disk_cases() {
+    LocalSet::new()
+        .run_until(async {
+            let scenario = r#"{"traps":true,"steps":[
+                {"name":"before","http":{"method":"POST","path":"/api/v1/app/telegram/test"}},
+                {"name":"socket","ws":{"path":"/api/v1/app/telegram/test"}},
+                {"name":"restart","restart":true},
+                {"name":"after","http":{"method":"POST","path":"/api/v1/app/telegram/token/test","json":{}}}
+            ]}"#;
+            let unconfigured = refused("Telegram bot token is not configured", "VALIDATION_FAILED");
+            let mut token_test = refused("Telegram token test failed", "telegram_token_test_failed");
+            token_test["details"] = serde_json::json!("Telegram bot token is not configured");
+            let response = |value: &Value| {
+                serde_json::json!({"status":400,"body":{"kind":"json","value":value}})
+            };
+            let golden = serde_json::json!({"cases":[
+                {"name":"before","expected":response(&unconfigured)},
+                {"name":"socket","expected":{"opened":false,"frames":[]}},
+                {"name":"restart","expected":{"files":[]}},
+                {"name":"after","expected":response(&token_test)},
+                {"name":"socket~unauthenticated","expected":{"opened":false,"frames":[]}},
+                {"name":"after~malformed-json","expected":response(&refused("Malformed JSON", "VALIDATION_FAILED"))},
+                {"name":"after~non-ascii-json","expected":response(&token_test)},
+                {"name":"disk-snapshot","expected":{"files":[]}}
+            ]});
+            replay("mixed-telegram", scenario, &golden.to_string(), 4).await;
+        })
+        .await;
+}
+
+#[test]
+#[should_panic(expected = "invalid HTTP golden case test: missing field `status`")]
+fn rejects_a_telegram_http_golden_case_without_a_status() {
+    let golden: Golden = garcon_js::json::from_str(
+        r#"{"cases":[{"name":"test","expected":{"body":{"kind":"json","value":{}}}}]}"#,
+    )
+    .unwrap();
+    golden.http_response("test");
 }
 
 #[tokio::test]

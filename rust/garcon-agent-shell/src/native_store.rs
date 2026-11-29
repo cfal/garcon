@@ -53,7 +53,7 @@ impl ShellNativeStore {
                 // Scoped storage may create the whole hierarchy; persist every ancestor entry.
                 let mut current = directory.clone();
                 loop {
-                    sync_directory(&current).await?;
+                    persist_directory(&current).await?;
                     let parent = native::dirname(&current);
                     if parent == current {
                         break;
@@ -145,11 +145,14 @@ impl ShellNativeStore {
                 "INSERT INTO session VALUES (1, ?, ?)",
                 params![session_id, chat_id],
             )?;
-            sync_directory(self.directory().await?).await?;
-            Ok::<_, Box<dyn std::error::Error>>(NativeLog {
+            persist_directory(self.directory().await?).await?;
+            let log = NativeLog {
                 db,
                 clock: self.clock.clone(),
-            })
+            };
+            #[cfg(test)]
+            testing::after_open(&log);
+            Ok::<_, Box<dyn std::error::Error>>(log)
         }
         .await;
         if result.is_err() {
@@ -188,10 +191,13 @@ impl ShellNativeStore {
         {
             return Err(unavailable().into());
         }
-        Ok(NativeLog {
+        let log = NativeLog {
             db,
             clock: self.clock.clone(),
-        })
+        };
+        #[cfg(test)]
+        testing::after_open(&log);
+        Ok(log)
     }
 
     pub async fn remove(&self, session_id: &str) -> ExecutorResult<()> {
@@ -199,10 +205,66 @@ impl ShellNativeStore {
         for suffix in ["", "-journal", "-wal", "-shm"] {
             ignore_missing(fs::remove_file(format!("{path}{suffix}")).await)?;
         }
-        sync_directory(self.directory().await?).await?;
+        persist_directory(self.directory().await?).await?;
         Ok(())
     }
 }
+
+async fn persist_directory(path: &str) -> ExecutorResult<()> {
+    #[cfg(test)]
+    if let Some(sync) = testing::directory_sync() {
+        return sync(path).map_err(Into::into);
+    }
+    sync_directory(path).await.map_err(Into::into)
+}
+
+/// Fault injection for the store, standing in for the original's spies on the
+/// prototype and on `syncDirectory`.
+#[cfg(test)]
+pub mod testing {
+    use std::{cell::RefCell, rc::Rc};
+
+    use super::NativeLog;
+
+    /// Runs each time a native log is created or reopened, before it is returned.
+    pub type AfterOpen = Rc<dyn Fn(&NativeLog)>;
+    /// Replaces the fsync of one directory of the storage hierarchy.
+    pub type DirectorySync = Rc<dyn Fn(&str) -> Result<(), String>>;
+
+    thread_local! {
+        static HOOKS: RefCell<(Option<AfterOpen>, Option<DirectorySync>)> =
+            const { RefCell::new((None, None)) };
+    }
+
+    pub fn set_hooks(
+        after_open: Option<AfterOpen>,
+        directory_sync: Option<DirectorySync>,
+    ) -> impl Drop {
+        HOOKS.with_borrow_mut(|hooks| *hooks = (after_open, directory_sync));
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                HOOKS.with_borrow_mut(|hooks| *hooks = (None, None));
+            }
+        }
+        Reset
+    }
+
+    pub(super) fn after_open(log: &NativeLog) {
+        HOOKS.with_borrow(|(after_open, _)| {
+            if let Some(after_open) = after_open {
+                after_open(log);
+            }
+        });
+    }
+
+    pub(super) fn directory_sync() -> Option<DirectorySync> {
+        HOOKS.with_borrow(|(_, directory_sync)| directory_sync.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests;
 
 fn open_database(path: &str) -> rusqlite::Result<Connection> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
@@ -289,6 +351,20 @@ impl NativeLog {
             self.append(&command_id, &ChatMessage::CommandResult(message), None)?;
         }
         Ok(())
+    }
+
+    /// Runs SQL against the native log's database, as the original's tests do
+    /// through a second connection.
+    #[cfg(test)]
+    pub fn execute_batch(&self, sql: &str) -> rusqlite::Result<()> {
+        self.db.execute_batch(sql)
+    }
+
+    /// Reads the durability the log was opened with.
+    #[cfg(test)]
+    pub fn synchronous(&self) -> rusqlite::Result<i64> {
+        self.db
+            .query_row("PRAGMA synchronous", [], |row| row.get(0))
     }
 
     fn read_batch(&self, seq: i64) -> rusqlite::Result<Vec<(i64, String)>> {

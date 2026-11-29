@@ -49,6 +49,7 @@ pub struct AgentRegistry {
     logger: Rc<dyn Logger>,
     events: AgentEventBus,
     transcript_listeners: garcon_base::listener_set::ListenerSet<RegistryTranscriptListener>,
+    terminal_dispatch: transcript_commits::TerminalDispatch,
 }
 
 impl AgentRegistry {
@@ -67,6 +68,7 @@ impl AgentRegistry {
             logger: options.logger,
             events: AgentEventBus::new(),
             transcript_listeners: Default::default(),
+            terminal_dispatch: Default::default(),
         }
     }
 

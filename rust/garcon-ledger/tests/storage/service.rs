@@ -105,7 +105,8 @@ async fn selection_change_notices_fan_out_in_commit_order_once() {
                 [first.row, second.row].map(|row| TranscriptCommitEvent::Rows {
                     chat_id: chat.into(),
                     view_id: view.clone(),
-                    rows: vec![row]
+                    rows: vec![row],
+                    queued_input: false,
                 })
             );
         })
@@ -118,6 +119,7 @@ fn commit_summary(event: &TranscriptCommitEvent) -> Value {
             chat_id,
             view_id,
             rows,
+            ..
         } => json!({
             "type": "rows", "chatId": chat_id, "viewId": view_id,
             "ordinals": rows.iter().map(|row| row.ordinal).collect::<Vec<_>>(),

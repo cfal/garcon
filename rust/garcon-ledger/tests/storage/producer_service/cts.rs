@@ -329,6 +329,7 @@ async fn tlv5_l06_07_core_unit_01_accepts_only_active_run_nonblank_notices_as_du
                     chat_id,
                     view_id,
                     rows,
+                    ..
                 } = &*event
                 else {
                     panic!("expected a rows commit");

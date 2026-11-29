@@ -1,0 +1,208 @@
+{
+  "name": "chat-turn-stop",
+  "description": "Stop and compact around one held turn of a loopback model: the running list and the queue while the turn runs, and the receipt after a stop.",
+  "server": {
+    "modelFixture": "openai-sse",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    {
+      "name": "running-idle",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/running"
+      }
+    },
+    {
+      "name": "target",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/rows?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "stop-empty-body",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/stop",
+        "json": {}
+      }
+    },
+    {
+      "name": "stop-unknown-chat",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/stop",
+        "json": {
+          "clientRequestId": "stop-unknown",
+          "chatId": "1999999999999999"
+        }
+      }
+    },
+    {
+      "name": "stop-other-agent",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/stop",
+        "json": {
+          "clientRequestId": "stop-agent",
+          "chatId": "1000000000000001",
+          "agentId": "codex"
+        }
+      }
+    },
+    {
+      "name": "interrupt-empty-body",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/interrupt-and-send",
+        "json": {}
+      }
+    },
+    {
+      "name": "interrupt-unknown-chat",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/interrupt-and-send",
+        "json": {
+          "clientRequestId": "interrupt-unknown",
+          "chatId": "1999999999999999"
+        }
+      }
+    },
+    {
+      "name": "compact-empty-body",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/compact",
+        "json": {}
+      }
+    },
+    {
+      "name": "compact-unknown-chat",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/compact",
+        "json": {
+          "clientRequestId": "compact-unknown",
+          "chatId": "1999999999999999"
+        }
+      }
+    },
+    {
+      "name": "compact-blank-instructions",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/compact",
+        "json": {
+          "clientRequestId": "compact-blank",
+          "chatId": "1000000000000001",
+          "instructions": "   "
+        }
+      }
+    },
+    {
+      "name": "run",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/run",
+        "json": {
+          "clientRequestId": "controls-run",
+          "clientMessageId": "controls-input",
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{target.body.transcriptViewId}}",
+          "command": "Synthetic prompt"
+        }
+      }
+    },
+    {
+      "name": "running-during-turn",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/running",
+        "waitForModelRequest": true
+      }
+    },
+    {
+      "name": "queue-during-turn",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/queue?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "clear-during-turn",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/clear",
+        "json": {
+          "chatId": "1000000000000001"
+        }
+      }
+    },
+    {
+      "name": "compact-during-turn",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/compact",
+        "json": {
+          "clientRequestId": "compact-during",
+          "chatId": "1000000000000001",
+          "instructions": "Keep the decisions"
+        }
+      }
+    },
+    {
+      "name": "compact-during-turn-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/compact",
+        "json": {
+          "clientRequestId": "compact-during",
+          "chatId": "1000000000000001",
+          "instructions": "Keep the decisions"
+        }
+      }
+    },
+    {
+      "name": "stop-during-turn",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/stop",
+        "json": {
+          "clientRequestId": "stop-running",
+          "chatId": "1000000000000001"
+        }
+      }
+    },
+    {
+      "name": "stop-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/stop",
+        "json": {
+          "clientRequestId": "stop-again",
+          "chatId": "1000000000000001"
+        }
+      }
+    },
+    {
+      "name": "stopped-receipt",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{run.body.turnId}}",
+        "waitForTurnReceipt": true
+      }
+    },
+    {
+      "name": "running-after-turn",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/running"
+      }
+    }
+  ]
+}

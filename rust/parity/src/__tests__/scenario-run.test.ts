@@ -122,6 +122,39 @@ describe('a scenario run against the stand-in controller', () => {
     }
   });
 
+  test('a restart step records what the stopped server left, and later steps read it back from a new process', async () => {
+    const restarted: Scenario = {
+      name: 'probe-restart',
+      description: 'The restart step stands between a write and its readback.',
+      steps: [
+        { name: 'create', http: { method: 'POST', path: '/api/v1/things', json: { name: 'one' } } },
+        { name: 'restart', restart: true },
+        { name: 'rename', http: { method: 'PATCH', path: '/api/v1/things/{{create.body.id}}', headers: { 'X-Name': 'renamed' } } },
+        { name: 'list', http: { method: 'GET', path: '/api/v1/things' } },
+      ],
+    };
+    const golden = mergeRuns(restarted, await runScenario(repoRoot, probe, restarted), await runScenario(repoRoot, probe, restarted));
+    expect(golden.cases.map((entry) => entry.name)).toEqual(['create', 'restart', 'rename', 'list', DISK_SNAPSHOT]);
+    const disk = (name: string) => (golden.cases.find((entry) => entry.name === name)!.expected as unknown as {
+      files: Record<string, { value?: { things?: Json } }>;
+    }).files;
+    expect(disk('restart')['config/probe-state.json']?.value?.things).toEqual([['{{create.body.id}}', 'one']]);
+    // The new process loaded what the stopped one saved: the thing is still there to rename and to list.
+    expect(recorded(golden, 'rename')).toMatchObject({ status: 200, body: { value: { id: '{{create.body.id}}', name: 'renamed' } } });
+    expect(recorded(golden, 'list').body.value).toEqual({ items: [{ id: '{{create.body.id}}' }], proof: '[..hex:64]' });
+    // A build that loses the save answers alike until the readback after the restart.
+    const lost = { ...probe, command: [...probe.command, '--lose-disk-write'] };
+    const result = compareScenario(golden, await runScenario(repoRoot, lost, restarted), restarted.name);
+    expect(result.cases.flatMap((entry) => (entry.difference ? [[entry.name, entry.difference?.path, entry.difference?.kind] as const] : [])))
+      .toEqual([
+        ['restart', '$.files["config/probe-state.json"]', 'missing'],
+        ['rename', '$.body.kind', 'value'],
+        ['list', '$.body.value.items', 'length'],
+        [DISK_SNAPSHOT, '$.files["config/probe-state.json"]', 'missing'],
+      ]);
+    expect(replayPassed([result])).toBe(false);
+  });
+
   test('a scenario option starts the server with authentication disabled', async () => {
     const disabled: Scenario = {
       name: 'probe-auth-disabled',

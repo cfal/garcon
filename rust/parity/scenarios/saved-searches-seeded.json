@@ -128,6 +128,10 @@
       }
     },
     {
+      "name": "restart",
+      "restart": true
+    },
+    {
       "name": "saved-searches-after-update",
       "http": {
         "method": "GET",

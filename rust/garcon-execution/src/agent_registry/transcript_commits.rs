@@ -1,9 +1,12 @@
 //! Ledger dispatch is asynchronous. Session and terminal events follow the
 //! transcript listeners on that same dispatch, not the synchronous terminal hook.
 
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use futures::FutureExt;
+use futures::{
+    FutureExt,
+    future::{LocalBoxFuture, Shared},
+};
 use garcon_base::subscription::Subscription;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::producer::AgentRunFailureDetail;
@@ -11,6 +14,7 @@ use garcon_ledger::{
     contracts::{LedgerRowData, RunOutcome},
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
 };
+use tokio::sync::oneshot;
 
 use crate::{
     command_ledger::CommandLedger,
@@ -23,6 +27,9 @@ use super::AgentRegistry;
 pub type RegistryTranscriptListener =
     dyn for<'a> Fn(&'a Rc<TranscriptCommitEvent>) -> ListenerWork<'a>;
 
+type TerminalEnqueue = Shared<LocalBoxFuture<'static, ()>>;
+pub(super) type TerminalDispatch = RefCell<HashMap<(String, String), TerminalEnqueue>>;
+
 impl AgentRegistry {
     pub fn events(&self) -> &AgentEventBus {
         &self.events
@@ -33,6 +40,26 @@ impl AgentRegistry {
         listener: Rc<RegistryTranscriptListener>,
     ) -> Subscription {
         self.transcript_listeners.subscribe_unique(listener)
+    }
+
+    /// The Stop outcome is published first; its final phase follows the
+    /// interrupted turn's lifecycle enqueue, not the browser fanout itself.
+    pub async fn wait_for_interrupted_terminal_enqueue(
+        self: &Rc<Self>,
+        ledger: &TranscriptLedgerService,
+        chat_id: &str,
+        run_id: &str,
+    ) {
+        if let Some(enqueued) = ledger
+            .capture_after_commit_dispatch(chat_id, {
+                let registry = self.clone();
+                let run = (chat_id.to_owned(), run_id.to_owned());
+                move || registry.terminal_dispatch.borrow().get(&run).cloned()
+            })
+            .await
+        {
+            enqueued.await;
+        }
     }
 
     pub fn bind_transcript_commits(
@@ -61,12 +88,38 @@ impl AgentRegistry {
             let Some(registry) = owner.upgrade() else {
                 return TranscriptCommitWork::Complete(Ok(()));
             };
-            if let TranscriptCommitEvent::RunEnded {
-                chat_id, run_id, ..
+            let terminal = if let TranscriptCommitEvent::RunEnded {
+                chat_id,
+                run_id,
+                row,
+                ..
             } = event.as_ref()
             {
                 registry.sessions.run_terminal_committed(chat_id, run_id);
-            }
+                if matches!(
+                    row.data,
+                    LedgerRowData::RunEnded {
+                        outcome: RunOutcome::Interrupted,
+                        ..
+                    }
+                ) {
+                    let key = (chat_id.clone(), run_id.clone());
+                    let (enqueued, wait) = oneshot::channel();
+                    registry.terminal_dispatch.borrow_mut().insert(
+                        key.clone(),
+                        async move {
+                            let _ = wait.await;
+                        }
+                        .boxed_local()
+                        .shared(),
+                    );
+                    Some((key, enqueued))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let mut fanout = Box::pin({
                 let (registry, event) = (registry.clone(), event.clone());
                 async move { registry.dispatch_transcript_listeners(&event).await }
@@ -113,10 +166,24 @@ impl AgentRegistry {
                             ),
                             RunOutcome::Failed => CommittedRunOutcome::Failed(error.clone()),
                         };
-                        registry
-                            .events
-                            .publish_run_ended(chat_id, run_id, outcome, working_directory.clone())
-                            .await;
+                        let mut publication = Box::pin(registry.events.publish_run_ended(
+                            chat_id,
+                            run_id,
+                            outcome,
+                            working_directory.clone(),
+                        ));
+                        // Start the lifecycle listeners in registration order. The
+                        // browser listener enqueues synchronously before it waits on its tail.
+                        if let Some((key, enqueued)) = terminal {
+                            let complete = publication.as_mut().now_or_never().is_some();
+                            registry.terminal_dispatch.borrow_mut().remove(&key);
+                            let _ = enqueued.send(());
+                            if !complete {
+                                publication.await;
+                            }
+                        } else {
+                            publication.await;
+                        }
                     }
                     _ => {}
                 }

@@ -60,7 +60,6 @@ use garcon_execution::{
     },
     steer_file_context::{QueuedSteerContentResolver, SteerFileContext},
     title_generator::TitleGenerator,
-    transcript_notice_writer::AppendTranscriptNotice,
     types::{ChatExecutionQueries, ExecutionOperationResult},
     working_directory_settlement::WorkingDirectorySettler,
 };
@@ -354,9 +353,10 @@ impl ExecutionFoundation {
                         chats: chats.clone(),
                         directory: self.directory.clone(),
                         manager: self.manager.clone(),
+                        agents: registry.clone(),
                         ledger: stores.ledger_store,
                         command_ledger: command_ledger.clone(),
-                        notices: stores.ledger.clone(),
+                        transcript: stores.ledger.clone(),
                     }),
                     selection_admission_lock: selection_admission_lock.clone(),
                     unhandled_rejections: unhandled_rejections.clone(),
@@ -447,9 +447,10 @@ struct CoordinatorHost {
     chats: Rc<ChatRegistry>,
     directory: Rc<AgentDirectory>,
     manager: Rc<ExecutorManager>,
+    agents: Rc<AgentRegistry>,
     ledger: Rc<TranscriptLedgerStore>,
     command_ledger: Rc<CommandLedger>,
-    notices: Rc<dyn AppendTranscriptNotice>,
+    transcript: Rc<TranscriptLedgerService>,
     steer: QueuedSteerContentResolver,
 }
 
@@ -457,6 +458,12 @@ struct CoordinatorHost {
 impl ChatExecutionCoordinatorHost for CoordinatorHost {
     fn chat_exists(&self, chat_id: &str) -> bool {
         self.chats.has_chat(chat_id)
+    }
+
+    async fn wait_for_interrupted_terminal_enqueue(&self, chat_id: &str, run_id: &str) {
+        self.agents
+            .wait_for_interrupted_terminal_enqueue(&self.transcript, chat_id, run_id)
+            .await;
     }
 
     fn can_dispatch(&self, chat_id: &str) -> bool {
@@ -494,7 +501,7 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
         chat_id: &str,
         entry: &StoredControlInputEntry,
     ) -> ExecutionOperationResult<()> {
-        append_control_receipt(self.notices.as_ref(), chat_id, entry)
+        append_control_receipt(self.transcript.as_ref(), chat_id, entry)
     }
 
     async fn resolve_steer_content(

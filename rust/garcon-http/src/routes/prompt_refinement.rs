@@ -62,3 +62,6 @@ pub fn create_prompt_refinement_routes<C: Clock + 'static>(
         [(Method::POST, route)].into(),
     )]))
 }
+
+#[cfg(test)]
+mod tests;

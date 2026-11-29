@@ -460,8 +460,9 @@ async fn wait_after_process_stop(child: &mut Child) -> io::Result<ExitStatus> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::{os::unix::fs::PermissionsExt, path::PathBuf};
+    use std::path::PathBuf;
 
+    use garcon_cases::fixtures::write_executable;
     use tokio::{task::LocalSet, time::timeout};
 
     use super::*;
@@ -476,15 +477,80 @@ exec /bin/sleep 60\n";
     fn fake_cli(body: &str) -> (tempfile::TempDir, PathBuf) {
         let directory = tempfile::tempdir().expect("fake CLI directory");
         let path = directory.path().join("opencode");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}")).expect("write fake CLI");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
-            .expect("make fake CLI executable");
+        write_executable(&path, format!("#!/bin/sh\n{body}"), 0o700)
+            .expect("write executable fake CLI");
         (directory, path)
     }
 
     async fn start_fake_cli(path: &std::path::Path) -> ExecutorResult<Rc<OpenCodeInstance>> {
         create_open_code_instance_at(path.as_os_str(), AbortSignal::new(), &TaskTracker::new())
             .await
+    }
+
+    #[tokio::test]
+    async fn settles_termination_once_with_the_first_outcome_when_exit_and_error_both_arrive() {
+        LocalSet::new()
+            .run_until(async {
+                let (_directory, path) = fake_cli(
+                    "printf 'opencode server listening on http://127.0.0.1:12345\\n'\n\
+                     while [ ! -e \"$0.exit\" ]; do /bin/sleep 0.01; done\n\
+                     exit 23\n",
+                );
+                let instance = timeout(Duration::from_secs(5), start_fake_cli(&path))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let server = instance.server.as_ref().unwrap();
+                let exit_observed = server.exit_observed.as_ref().unwrap();
+                let termination = server.termination.as_ref().unwrap();
+                assert!(!exit_observed());
+                std::fs::write(path.with_extension("exit"), "").unwrap();
+                let outcome = timeout(Duration::from_secs(5), termination.clone())
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    outcome,
+                    OpenCodeServerTermination::Exit {
+                        code: Some(23),
+                        signal: None
+                    }
+                ));
+
+                close_open_code_instance(&instance);
+                assert!(exit_observed());
+                assert!(matches!(
+                    termination.clone().await,
+                    OpenCodeServerTermination::Exit {
+                        code: Some(23),
+                        signal: None
+                    }
+                ));
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn settles_termination_with_the_error_outcome_when_error_arrives_first() {
+        LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let missing = directory.path().join("missing-opencode");
+                let processes = TaskTracker::new();
+                let failure = create_open_code_instance_at(
+                    missing.as_os_str(),
+                    AbortSignal::new(),
+                    &processes,
+                )
+                .await
+                .err()
+                .expect("spawn fails before a child can exit");
+                assert_eq!(
+                    failure.to_string(),
+                    format!("spawn {} ENOENT", missing.display())
+                );
+                assert!(processes.is_empty());
+            })
+            .await;
     }
 
     #[tokio::test]

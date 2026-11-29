@@ -97,6 +97,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn supports_an_absent_flag_environment_without_redundant_model_controls_j() {
+        for settings in [
+            json!({"sources": []}),
+            json!({"sources": [{"source": "flagSettings", "settings": {}}]}),
+        ] {
+            let mut commands = Vec::new();
+            update_claude_context_window(
+                |request| {
+                    let response = match request["subtype"].as_str().unwrap() {
+                        "get_settings" => settings.clone(),
+                        "get_context_usage" => json!({"model": "next[1m]", "autocompactSource": "env", "rawMaxTokens": 850000}),
+                        _ => json!({}),
+                    };
+                    commands.push(request.into_value());
+                    ready(Ok(response.into()))
+                },
+                "next[1m]",
+                "next[1m]",
+                850000,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                commands,
+                [
+                    json!({"subtype": "get_settings"}),
+                    json!({"subtype": "apply_flag_settings", "settings": {"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "850000"}}}),
+                    json!({"subtype": "get_context_usage"}),
+                ]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn accepts_the_reported_model_id_s_while_verifying_the_live_window() {
+        for reported in ["claude-opus-5-5[1m]", "claude-opus-5-5"] {
+            let mut commands = Vec::new();
+            update_claude_context_window(
+                |request| {
+                    let response = match request["subtype"].as_str().unwrap() {
+                        "get_settings" => json!({"sources": []}),
+                        "get_context_usage" => json!({"model": reported, "autocompactSource": "env", "rawMaxTokens": 850000}),
+                        _ => json!({}),
+                    };
+                    commands.push(request.into_value());
+                    ready(Ok(response.into()))
+                },
+                "claude-opus-5-5[1m]",
+                "claude-opus-5-5[1m]",
+                850000,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                commands.last(),
+                Some(&json!({"subtype": "get_context_usage"}))
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn rejects_malformed_settings_before_mutating_the_cli() {
         for settings in [
             Value::Null,
@@ -135,7 +196,9 @@ mod tests {
             Value::Null,
             json!({}),
             json!({ "model":"foreign", "autocompactSource":"env", "rawMaxTokens":850000 }),
+            json!({ "model":"synthetic-next[2m]", "autocompactSource":"env", "rawMaxTokens":850000 }),
             json!({ "model":model, "autocompactSource":"settings", "rawMaxTokens":850000 }),
+            json!({ "model":model, "autocompactSource":"env", "rawMaxTokens":922000 }),
             json!({ "model":model, "autocompactSource":"env", "rawMaxTokens":"850000" }),
             json!({ "model":"synthetic-next", "autocompactSource":"env", "rawMaxTokens":922000 }),
         ] {

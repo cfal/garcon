@@ -158,3 +158,6 @@ fn response_for_error(error: &(dyn Error + 'static)) -> RouteResult {
         unknown_error_response(error)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -271,6 +271,76 @@ async fn authenticates_sets_model_and_mode_and_sends_only_the_image_when_text_is
     .await;
 }
 
+#[test]
+fn passes_the_configured_gemini_api_key_to_the_agent_process() {
+    let peer = Peer::new(Some("synthetic-key"));
+    let (send, _) = unbounded_channel();
+    let request = peer.request(&send, "Answer.", "first");
+    let policy = create_antigravity_acp_policy(peer.config.clone());
+    let env = policy.build_env.unwrap()(&request).unwrap();
+    assert_eq!(
+        env.get("GEMINI_API_KEY").and_then(Option::as_deref),
+        Some("synthetic-key")
+    );
+}
+
+#[tokio::test]
+async fn keeps_the_current_model_but_reapplies_the_mode_even_when_it_matches() {
+    bounded(async {
+        let peer = Peer::new(None);
+        let (runtime, send, mut events) = peer.runtime();
+        let request = |run| {
+            let mut request = peer.request(&send, "Answer.", run);
+            request.permission_mode = PermissionMode::Plan;
+            request.model = "gemini-test-low".into();
+            request
+        };
+        runtime
+            .start_session(start(request("first")))
+            .await
+            .unwrap();
+        assert!(matches!(
+            ended(&mut events).await.0,
+            ProviderRunOutcome::Finished { .. }
+        ));
+        runtime.run_turn(resume(request("second"))).await.unwrap();
+        assert!(peer.method_params("session/set_model").is_empty());
+        assert_eq!(
+            peer.method_params("session/set_config_option"),
+            [
+                json!({"sessionId":"session-1","configId":"mode","value":"plan"}),
+                json!({"sessionId":"session-1","configId":"mode","value":"plan"}),
+            ]
+        );
+        runtime.shutdown();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn returns_to_the_agent_default_model_when_the_request_names_none() {
+    bounded(async {
+        let peer = Peer::new(None);
+        let (runtime, send, mut events) = peer.runtime();
+        let mut request = peer.request(&send, "First.", "first");
+        request.model = "gemini-test-high".into();
+        runtime.start_session(start(request)).await.unwrap();
+        ended(&mut events).await;
+        let mut request = peer.request(&send, "Second.", "second");
+        request.model.clear();
+        runtime.run_turn(resume(request)).await.unwrap();
+        assert_eq!(
+            peer.method_params("session/set_model"),
+            [
+                json!({"sessionId":"session-1","modelId":"gemini-test-high"}),
+                json!({"sessionId":"session-1","modelId":"gemini-test-low"}),
+            ]
+        );
+        runtime.shutdown();
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn rejects_unavailable_models_unconfirmed_modes_and_unsupported_input_before_prompt() {
     bounded(async {
@@ -358,6 +428,10 @@ async fn resumes_after_ignored_cancel_without_selecting_an_unavailable_remembere
         runtime.run_turn(resume(request)).await.unwrap();
         assert_eq!(peer.method_params("initialize").len(), 2);
         assert_eq!(peer.method_params("session/resume").len(), 1);
+        assert_eq!(
+            peer.method_params("session/resume")[0]["sessionId"],
+            "session-1"
+        );
         assert_eq!(peer.method_params("session/prompt").len(), 2);
         assert!(peer.method_params("session/set_model").is_empty());
         assert!(matches!(
@@ -393,6 +467,47 @@ async fn accept_edits_keeps_non_edit_permissions_interactive_and_uses_the_native
         assert!(peer.frames().iter().any(|frame| frame["id"] == "permission-1" && frame["result"]["outcome"]["optionId"] == "deny"));
         runtime.shutdown();
     }).await;
+}
+
+#[tokio::test]
+async fn bypass_uses_the_native_allow_once_option_even_when_a_persistent_grant_is_offered() {
+    bounded(async {
+        for setting in ["", "persistent-grant"] {
+            let peer = Peer::new(None);
+            let (runtime, send, mut events) = peer.runtime();
+            let mut request = peer.request(&send, "permission", "first");
+            request.permission_mode = PermissionMode::BypassPermissions;
+            request
+                .env_overrides
+                .insert("GARCON_TEST_AGY_SETTING".into(), setting.into());
+            runtime.start_session(start(request)).await.unwrap();
+            loop {
+                match events.recv().await.unwrap() {
+                    AgentRuntimeEvent::Permission { .. } => panic!("bypass asked for approval"),
+                    AgentRuntimeEvent::RunEnded { outcome, .. } => {
+                        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let reply = peer
+                .frames()
+                .into_iter()
+                .find(|frame| frame["id"] == "permission-1")
+                .unwrap();
+            assert_eq!(
+                reply["result"],
+                json!({"outcome":{"outcome":"selected","optionId":"allow"}})
+            );
+            assert_eq!(
+                peer.method_params("session/set_config_option")[0]["value"],
+                "default"
+            );
+            runtime.shutdown();
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -479,10 +594,19 @@ async fn reapplies_mode_after_resume_and_cancels_without_killing_a_live_process(
         let mut request = peer.request(&send, "Resume.", "third");
         request.permission_mode = PermissionMode::Plan;
         runtime.run_turn(resume(request)).await.unwrap();
-        assert_eq!(peer.method_params("session/resume").len(), 1);
+        assert_eq!(peer.method_params("initialize").len(), 2);
+        assert_eq!(peer.method_params("session/new").len(), 1);
         assert_eq!(
-            peer.method_params("session/set_config_option")[2]["value"],
-            "plan"
+            peer.method_params("session/resume"),
+            [json!({"sessionId":"session-1","cwd":peer.work(),"mcpServers":[]}),]
+        );
+        assert_eq!(
+            peer.method_params("session/set_config_option"),
+            [
+                json!({"sessionId":"session-1","configId":"mode","value":"default"}),
+                json!({"sessionId":"session-1","configId":"mode","value":"default"}),
+                json!({"sessionId":"session-1","configId":"mode","value":"plan"}),
+            ]
         );
         runtime.shutdown();
     })
@@ -530,10 +654,13 @@ async fn steer_reuses_the_turn_and_late_text_does_not_hide_native_failure() {
         );
         let (outcome, rows) = ended(&mut events).await;
         assert!(matches!(outcome, ProviderRunOutcome::Failed { .. }));
-        assert!(rows.iter().any(|row| {
-            row.to_string()
-                .contains("Antigravity agent executor error: Error 429")
-        }));
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row["type"] == "error")
+                .filter_map(|row| row["content"].as_str())
+                .collect::<Vec<_>>(),
+            ["Antigravity agent executor error: Error 429"]
+        );
         assert!(rows.iter().any(|row| row["content"] == "After the reply."));
         runtime.shutdown();
     })

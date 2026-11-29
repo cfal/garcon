@@ -342,6 +342,7 @@ async fn replays_only_unacknowledged_frames_before_new_output() {
             assert!(resumed[0].launch.is_none());
             assert!(resumed[0].received_run_ids.is_empty());
             owner.publish(&reference, rows("newer"));
+            ack(&relay, &second, &reference, 3);
             assert_eq!(first.seqs(), [1, 2, 3]);
             assert_eq!(second.texts(), ["three", "during gap"]);
             second.capacity.set(10);
@@ -480,6 +481,8 @@ async fn expires_only_suspended_bindings_and_never_extends_their_grace() {
                 }
                 assert!(stranger.resume(&relay, &second, &[(&kept, 0)]).is_empty());
                 assert_eq!(owner.resume(&relay, &second, &[(&kept, 0)]).len(), 1);
+                assert!(relay.owns(&second.offer, &owner.integration, &kept));
+                assert!(!relay.owns(&first.offer, &owner.integration, &kept));
                 sleep(Duration::from_millis(30)).await;
                 assert_eq!(
                     &*owner.producers.detached.borrow(),
@@ -592,9 +595,18 @@ async fn lost_launch_replies_preserve_failure_and_pre_start_cancellation() {
             let relay = ProducerRelay::new(Default::default());
             let owner = Owner::new(&relay);
             let first = Session::unlimited();
+            let started = owner.bind(&relay, &first);
             let cancelled = owner.bind(&relay, &first);
             let failed = owner.bind(&relay, &first);
             let control = LaunchControl::default();
+            let handle = owner.handle();
+            let (complete, receive) = oneshot::channel();
+            let mut success =
+                pin!(
+                    owner.launch(&relay, &first, &started, "started", &control, |_| async {
+                        Ok(receive.await.unwrap())
+                    })
+                );
             let (fail, gate) = oneshot::channel();
             let mut cancellation = pin!(owner.launch(
                 &relay,
@@ -620,9 +632,12 @@ async fn lost_launch_replies_preserve_failure_and_pre_start_cancellation() {
                         .into())
                     })
                 );
+            assert!(futures::poll!(&mut success).is_pending());
             assert!(futures::poll!(&mut cancellation).is_pending());
             assert!(futures::poll!(&mut rejection).is_pending());
             relay.suspend(&first.offer);
+            complete.send(handle.clone()).unwrap();
+            assert_eq!(success.await.unwrap(), handle);
             relay.cancel_launch(&owner.integration, &cancelled.id, "wrong-run");
             assert!(futures::poll!(&mut cancellation).is_pending());
             relay.cancel_launch(&owner.integration, &cancelled.id, "cancelled");
@@ -630,22 +645,112 @@ async fn lost_launch_replies_preserve_failure_and_pre_start_cancellation() {
             fail.send(()).unwrap();
             rejection.await.unwrap_err();
             let second = Session::unlimited();
-            owner.resume(&relay, &second, &[(&cancelled, 0), (&failed, 0)]);
+            owner.resume(
+                &relay,
+                &second,
+                &[(&started, 0), (&cancelled, 0), (&failed, 0)],
+            );
             let frames = second.frames();
+            assert_eq!(frames.len(), 3);
+            for (frame, reference) in frames.iter().zip([&started, &cancelled, &failed]) {
+                assert_eq!(frame["notification"]["binding"]["id"], reference.id);
+            }
             assert_eq!(
-                frames[0]["notification"]["event"]["error"]["code"],
+                frames[0]["notification"]["event"],
+                serde_json::json!({"type":"launch-settled","runId":"started","handle":handle})
+            );
+            assert_eq!(
+                frames[1]["notification"]["event"]["error"]["code"],
                 EXECUTOR_DISCONNECTED_BEFORE_START.code
             );
             assert_eq!(
-                frames[0]["notification"]["event"]["error"]["message"],
+                frames[1]["notification"]["event"]["error"]["message"],
                 EXECUTOR_DISCONNECTED_BEFORE_START.message
             );
             assert_eq!(
-                frames[1]["notification"]["event"]["error"],
+                frames[2]["notification"]["event"]["error"],
                 serde_json::json!({
                     "code":"AUTH_REQUIRED","message":"Synthetic sign-in required",
                 })
             );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launch_in_admission_is_cancelled_only_by_its_run_or_a_successor() {
+    LocalSet::new()
+        .run_until(async {
+            let relay = ProducerRelay::new(Default::default());
+            let owner = Owner::new(&relay);
+            let live = Session::unlimited();
+            let reference = owner.bind(&relay, &live);
+            let control = LaunchControl::default();
+            let signals = RefCell::new(Vec::new());
+            let pending = |signal: CancellationToken| {
+                signals.borrow_mut().push(signal.clone());
+                async move {
+                    signal.cancelled().await;
+                    Err(garcon_base::errors::abort_error())
+                }
+            };
+            let mut abandoned =
+                pin!(owner.launch(&relay, &live, &reference, "abandoned", &control, pending));
+            assert!(futures::poll!(&mut abandoned).is_pending());
+            relay.cancel_launch(&owner.integration, &reference.id, "wrong-run");
+            assert!(!signals.borrow()[0].is_cancelled());
+            relay.cancel_launch(&owner.integration, &reference.id, "abandoned");
+            assert!(signals.borrow()[0].is_cancelled());
+            abandoned.await.unwrap_err();
+            let mut replaced =
+                pin!(owner.launch(&relay, &live, &reference, "replaced", &control, pending));
+            assert!(futures::poll!(&mut replaced).is_pending());
+            let handle = owner.handle();
+            let latest = owner
+                .launch(&relay, &live, &reference, "latest", &control, |_| async {
+                    Ok(handle.clone())
+                })
+                .await
+                .unwrap();
+            assert_eq!(latest, handle);
+            assert!(signals.borrow()[1].is_cancelled());
+            replaced.await.unwrap_err();
+            relay.suspend(&live.offer);
+            let replacement = Session::unlimited();
+            let resumed = owner.resume(&relay, &replacement, &[(&reference, 0)]);
+            let outcome = resumed[0].launch.as_ref().unwrap();
+            assert_eq!(outcome.run_id, "latest");
+            assert_eq!(outcome.handle.as_ref(), Some(&handle));
+            relay.dispose();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_nested_unknown_launch_error_is_definite_for_tracked_and_untracked_bindings() {
+    LocalSet::new()
+        .run_until(async {
+            let relay = ProducerRelay::new(Default::default());
+            let owner = Owner::new(&relay);
+            let live = Session::unlimited();
+            let tracked = owner.bind(&relay, &live);
+            let untracked = owner.bind(&relay, &live);
+            relay.close(&untracked);
+            let control = LaunchControl::default();
+            let message = "Synthetic credential read outcome is unknown";
+            for binding in [tracked, untracked] {
+                let error = owner
+                    .launch(&relay, &live, &binding, "run", &control, |_| async {
+                        Err(AgentCallError::new(AgentDeliveryOutcome::Unknown, message).into())
+                    })
+                    .await
+                    .unwrap_err();
+                let error = error.downcast_ref::<AgentCallError>().unwrap();
+                assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
+                assert_eq!(error.code, AgentIntegrationErrorCode::OUTCOME_UNKNOWN);
+                assert_eq!(error.message, message);
+            }
+            relay.dispose();
         })
         .await;
 }

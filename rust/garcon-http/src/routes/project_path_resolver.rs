@@ -83,3 +83,98 @@ impl UnavailableProject {
         Ok(json_error(message, status, code, Some(false), None)?.map(Some))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use garcon_chats::store::{ChatRegistryPatch, NewChatRegistryEntry};
+    use garcon_contract::{chat_id::ChatId, preambles::ChatPreambleSelection};
+    use http::StatusCode;
+    use serde_json::Value;
+    use tokio::task::LocalSet;
+
+    use super::*;
+    use crate::routes::executor_target::capture_executor;
+
+    const PROJECT: &str = "/workspace/project";
+
+    fn unavailable(reason: ProjectUnavailableReason) -> (StatusCode, Value) {
+        let response = UnavailableProject {
+            path: PROJECT.into(),
+            reason,
+        }
+        .response()
+        .unwrap();
+        (
+            response.status(),
+            garcon_js::json::from_slice(response.body().as_deref().unwrap()).unwrap(),
+        )
+    }
+
+    #[test]
+    fn rejects_non_directory_project_roots_with_a_typed_response() {
+        let (status, body) = unavailable(ProjectUnavailableReason::NotADirectory);
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["errorCode"], "PROJECT_PATH_NOT_DIRECTORY");
+        assert_eq!(body["retryable"], false);
+    }
+
+    #[test]
+    fn preserves_the_permission_denied_response_contract() {
+        let (status, body) = unavailable(ProjectUnavailableReason::PermissionDenied);
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            body["error"],
+            format!("Project folder cannot be accessed: {PROJECT}")
+        );
+        assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+        assert_eq!(body["retryable"], false);
+    }
+
+    #[tokio::test]
+    async fn rejects_inspection_crossing_a_same_path_executor_handoff() {
+        LocalSet::new()
+            .run_until(async {
+                const CHAT: &str = "1787471053739199";
+                let workspace = tempfile::tempdir().unwrap();
+                let registry = ChatRegistry::open(workspace.path()).await.unwrap();
+                assert!(
+                    registry
+                        .add_chat(NewChatRegistryEntry::new(
+                            ChatId::parse_str(CHAT).unwrap(),
+                            "claude".into(),
+                            "sonnet".into(),
+                            PROJECT.into(),
+                            ChatPreambleSelection {
+                                revision: 0,
+                                ordered_preamble_ids: Vec::new()
+                            },
+                        ))
+                        .unwrap()
+                );
+                let url =
+                    Url::parse(&format!("http://localhost/api/v1/commands?chatId={CHAT}")).unwrap();
+                let captured = capture_executor(&url, &registry).unwrap();
+                assert_eq!(project_path(&captured, &url).unwrap(), PROJECT);
+                check_binding(&registry, &captured).unwrap();
+                registry
+                    .install_agent_ownership(
+                        CHAT,
+                        Some("11111111-1111-4111-8111-111111111111".into()),
+                        PROJECT.into(),
+                        ChatRegistryPatch::default(),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let failure = check_binding(&registry, &captured).unwrap_err();
+                let response = crate::json_route::unknown_error_response(&failure).unwrap();
+                let body: Value =
+                    garcon_js::json::from_slice(response.body().as_deref().unwrap()).unwrap();
+                assert_eq!(response.status(), StatusCode::CONFLICT);
+                assert_eq!(body["errorCode"], "PROJECT_PATH_CHANGED");
+                assert_eq!(body["retryable"], true);
+                registry.drain().await;
+            })
+            .await;
+    }
+}

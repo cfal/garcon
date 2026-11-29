@@ -251,6 +251,7 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                         chat_id: "first".into(),
                         view_id: initial.view_id.clone(),
                         rows,
+                        queued_input: false,
                     });
                 }
                 let append = f
