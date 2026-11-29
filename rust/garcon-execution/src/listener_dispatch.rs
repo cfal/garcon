@@ -35,7 +35,13 @@ pub async fn dispatch_listeners_sequentially<'a, Listener>(
 
 struct LiveListenerState<T: ?Sized> {
     next_id: u64,
-    callbacks: BTreeMap<u64, Rc<T>>,
+    callbacks: BTreeMap<u64, LiveListener<T>>,
+}
+
+struct LiveListener<T: ?Sized> {
+    callback: Rc<T>,
+    scoped: usize,
+    unscoped: bool,
 }
 
 /// An insertion-ordered set whose dispatch can observe removal and insertion across awaits.
@@ -52,33 +58,54 @@ impl<T: ?Sized> Default for LiveListeners<T> {
 
 impl<T: ?Sized + 'static> LiveListeners<T> {
     pub(crate) fn add_unscoped(&self, listener: Rc<T>) {
-        self.insert(listener);
+        self.insert(listener, false);
     }
 
     pub(crate) fn add(&self, listener: Rc<T>) -> Subscription {
-        let id = self.insert(listener);
+        let id = self.insert(listener, true);
         let state = Rc::downgrade(&self.0);
         Subscription::new(move || {
             if let Some(state) = state.upgrade() {
-                let removed = state.borrow_mut().callbacks.remove(&id);
+                let removed = {
+                    let mut state = state.borrow_mut();
+                    if let Some(entry) = state.callbacks.get_mut(&id) {
+                        entry.scoped -= 1;
+                        if entry.scoped == 0 && !entry.unscoped {
+                            state.callbacks.remove(&id)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                };
                 drop(removed);
             }
         })
     }
 
-    fn insert(&self, listener: Rc<T>) -> u64 {
+    fn insert(&self, listener: Rc<T>, scoped: bool) -> u64 {
         let mut state = self.0.borrow_mut();
-        state
+        if let Some((&id, entry)) = state
             .callbacks
-            .iter()
-            .find(|(_, other)| Rc::ptr_eq(other, &listener))
-            .map(|(&id, _)| id)
-            .unwrap_or_else(|| {
-                state.next_id += 1;
-                let id = state.next_id;
-                state.callbacks.insert(id, listener);
-                id
-            })
+            .iter_mut()
+            .find(|(_, entry)| Rc::ptr_eq(&entry.callback, &listener))
+        {
+            entry.scoped += usize::from(scoped);
+            entry.unscoped |= !scoped;
+            return id;
+        }
+        state.next_id += 1;
+        let id = state.next_id;
+        state.callbacks.insert(
+            id,
+            LiveListener {
+                callback: listener,
+                scoped: usize::from(scoped),
+                unscoped: !scoped,
+            },
+        );
+        id
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = Rc<T>> {
@@ -87,7 +114,7 @@ impl<T: ?Sized + 'static> LiveListeners<T> {
             let state = self.0.borrow();
             let (&id, callback) = state.callbacks.range((Excluded(last), Unbounded)).next()?;
             last = id;
-            Some(callback.clone())
+            Some(callback.callback.clone())
         })
     }
 }
@@ -95,6 +122,44 @@ impl<T: ?Sized + 'static> LiveListeners<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_either_scoped_registration_keeps_the_other_live() {
+        for drop_first in [true, false] {
+            let listeners = LiveListeners::default();
+            let callback = Rc::new(1);
+            let first = listeners.add(callback.clone());
+            let second = listeners.add(callback);
+            let (removed, remaining) = if drop_first {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            assert_eq!(listeners.iter().count(), 1);
+            drop(removed);
+            assert_eq!(listeners.iter().count(), 1);
+            drop(remaining);
+            assert_eq!(listeners.iter().count(), 0);
+        }
+    }
+
+    #[test]
+    fn a_scoped_guard_cannot_remove_an_unscoped_registration_in_either_order() {
+        for scoped_first in [true, false] {
+            let listeners = LiveListeners::default();
+            let callback = Rc::new(1);
+            if !scoped_first {
+                listeners.add_unscoped(callback.clone());
+            }
+            let guard = listeners.add(callback.clone());
+            if scoped_first {
+                listeners.add_unscoped(callback);
+            }
+            assert_eq!(listeners.iter().count(), 1);
+            drop(guard);
+            assert_eq!(listeners.iter().count(), 1);
+        }
+    }
 
     #[test]
     fn live_dispatch_does_not_skip_the_next_listener_after_removing_the_current_one() {
