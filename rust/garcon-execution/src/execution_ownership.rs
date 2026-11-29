@@ -611,3 +611,26 @@ impl ExecutionOwnership {
         self.turn_finalizations.get(chat_id, turn_id)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discards_idle_state_after_the_last_reservation_or_suppression_ends() {
+        let ownership = ExecutionOwnership::new(|| "reservation".into());
+        let chat = "synthetic-chat";
+        let turn = TurnIdentity {
+            turn_id: Some("turn".into()),
+            client_request_id: None,
+        };
+        ownership.enter_deletion_suppression(chat);
+        let reservation = ownership.reserve_direct(chat, &turn).unwrap();
+        let attempt = ownership.attempt(chat).unwrap();
+        ownership.release_direct(&reservation);
+        ownership.retire_attempt(chat, &attempt, None);
+        assert!(ownership.chats.borrow().contains_key(chat));
+        ownership.clear_deletion_suppression(chat);
+        assert!(!ownership.chats.borrow().contains_key(chat));
+    }
+}
