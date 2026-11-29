@@ -584,6 +584,8 @@ mod tests {
 
     use super::*;
 
+    mod projection;
+
     #[test]
     fn recorded_native_entries_and_rendered_positions_match() {
         replay(
