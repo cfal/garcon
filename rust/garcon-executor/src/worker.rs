@@ -613,10 +613,11 @@ impl Worker {
         }));
         self.serving.replace(Some(Serving {
             _subscriptions: [endpoint, failure, availability],
-            connection: Rc::clone(&connection),
+            connection,
             server,
         }));
-        connection.activate()
+        // The controller's bulk prepare ends the primary installation reserve.
+        Ok(())
     }
 }
 
