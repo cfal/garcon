@@ -27,7 +27,8 @@ use tokio_util::task::TaskTracker;
 use super::{Listener, Result, SnapshotWriter, publish, renamed_write, revision};
 
 const WRITE_LOCK: &str = "assignments";
-const ASSIGNMENT_FILE: &str = "api-provider-assignments.json";
+pub const ASSIGNMENT_FILE: &str = "api-provider-assignments.json";
+pub const FRESH_ASSIGNMENT_SEED: &[u8] = br#"{"version":1,"revision":0,"assignments":{}}"#;
 const MAX_ASSIGNMENT_EXECUTORS: usize = 1024;
 const MAX_PROVIDERS_PER_EXECUTOR: usize = 1024;
 
@@ -129,8 +130,7 @@ impl ApiProviderAssignmentStore {
         #[cfg(unix)]
         options.mode(0o600);
         let mut file = options.open(workspace.join(ASSIGNMENT_FILE)).await?;
-        file.write_all(br#"{"version":1,"revision":0,"assignments":{}}"#)
-            .await?;
+        file.write_all(FRESH_ASSIGNMENT_SEED).await?;
         file.sync_all().await?;
         drop(file);
         sync_directory(workspace).await
