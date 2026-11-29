@@ -153,11 +153,23 @@ struct Unsent {
 
 impl ProducerRelay {
     #[cfg(feature = "test-support")]
-    pub(crate) fn with_test_grace(ms: u64) -> Rc<Self> {
+    pub(crate) fn with_test_limits(
+        grace_ms: Option<u64>,
+        superseded_grace_ms: Option<u64>,
+        retained_bytes: Option<usize>,
+    ) -> Rc<Self> {
+        let defaults = ProducerRelayOptions::default();
         Self::new(ProducerRelayOptions {
-            grace: Duration::from_millis(ms),
-            ..Default::default()
+            grace: grace_ms.map_or(defaults.grace, Duration::from_millis),
+            superseded_grace: superseded_grace_ms
+                .map_or(defaults.superseded_grace, Duration::from_millis),
+            retained_bytes: retained_bytes.unwrap_or(defaults.retained_bytes),
         })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn test_binding_count(&self) -> usize {
+        self.state.borrow().bindings.len()
     }
 
     pub(crate) fn new(options: ProducerRelayOptions) -> Rc<Self> {
