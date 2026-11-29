@@ -46,7 +46,7 @@ use garcon_ledger::{
 };
 use tokio::sync::oneshot;
 
-use task_queue::ChatTaskQueue;
+use task_queue::{ChatTaskQueue, Completion};
 
 pub type ChatEventPublisher = dyn Fn(ServerWsMessage) -> ExecutorResult<()>;
 pub type ChatExecutionControlPublisher = dyn Fn(
@@ -236,7 +236,7 @@ impl ServerEventWiring {
         chat_id: &ChatId,
         activity: &'static str,
         task: impl Future<Output = ExecutorResult<()>> + 'static,
-    ) {
+    ) -> Completion {
         let queue = self.queue.clone();
         let chat = chat_id.clone();
         // Capture only the committed prefix at this notification. Enqueue inside
@@ -246,13 +246,17 @@ impl ServerEventWiring {
             .deps
             .ledger
             .capture_after_commit_dispatch(chat_id, move || {
-                drop(queue.schedule(&chat, activity, task));
+                Some(queue.schedule(&chat, activity, task))
             });
-        if enqueued.as_mut().now_or_never().is_none() {
-            drop(self.queue.track("lifecycle enqueue", async move {
-                enqueued.await;
+        match enqueued.as_mut().now_or_never() {
+            Some(Some(completion)) => completion,
+            Some(None) => futures::future::ready(()).boxed_local().shared(),
+            None => self.queue.track("lifecycle enqueue", async move {
+                if let Some(completion) = enqueued.await {
+                    completion.await;
+                }
                 Ok(())
-            }));
+            }),
         }
     }
 

@@ -84,6 +84,38 @@ fn reads_the_exact_original_bundled_definitions() {
     assert_eq!(run_bun("bundles", None), include_bytes!("bundled.json"));
 }
 
+#[tokio::test]
+async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_unchanged_on_restart() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let directory = root.path().to_str().unwrap();
+            let path = root.path().join("preambles.json");
+            let clock = ManualClock::new(0);
+            let store = initialize_preamble_store(directory, &clock, None)
+                .await
+                .unwrap();
+            let first = store.snapshot();
+            let bundles = bundled::definitions().unwrap();
+            assert_eq!(first.revision, 1);
+            assert_eq!(first.preambles.len(), bundles.len());
+            for (entry, bundle) in first.preambles.iter().zip(bundles) {
+                assert_eq!(entry.id, bundle.id);
+                assert_eq!(entry.definition.title, bundle.definition.title);
+                assert!(!entry.definition.enabled);
+                assert_eq!(entry.created_at, entry.updated_at);
+            }
+            let bytes = fs::read(&path).await.unwrap();
+            let later = ManualClock::new(20_000);
+            let reopened = initialize_preamble_store(directory, &later, None)
+                .await
+                .unwrap();
+            assert_eq!(reopened.snapshot(), first);
+            assert_eq!(fs::read(&path).await.unwrap(), bytes);
+        })
+        .await;
+}
+
 const V1_SURROGATE_PATH: &str = r#"{"version":1,"revision":7,"preambles":[{"id":"d36d22a1-49e9-4de3-b7ab-80668e845559","enabled":true,"title":"Fixture","content":"Synthetic body","scope":{"type":"project-paths","rules":[{"projectPath":"/work/\ud800","includeNested":false}]},"createdAt":"2026-11-28T09:10:11.123Z","updatedAt":"2026-11-28T09:10:11.123Z"}]}"#;
 
 #[tokio::test]

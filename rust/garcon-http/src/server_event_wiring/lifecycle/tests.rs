@@ -233,7 +233,7 @@ fn coordinator(
             )),
             options: ChatExecutionCoordinatorOptions {
                 host: idle.clone(),
-                working_directory_settlement: None,
+                working_directory_settlement: ports.working_directory_settlement,
                 project_admission: idle.clone(),
                 attachment_admission: idle,
                 selection_admission_lock: Rc::new(KeyedLock::new()),
@@ -342,6 +342,8 @@ struct Fixture {
 #[derive(Default)]
 struct FixturePorts {
     abort_commits_terminal: bool,
+    working_directory_settlement:
+        Option<Rc<dyn garcon_execution::turn_terminal_settlement::WorkingDirectorySettlementPort>>,
     input_transcript: Option<Rc<dyn AcceptedInputTranscriptPort>>,
     outcome_reader: Option<Rc<dyn garcon_chats::metadata_store::MetadataOutcomeReader>>,
     replace_metadata: Option<Rc<super::super::ReplaceChatMetadata>>,
