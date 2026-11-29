@@ -30,6 +30,7 @@ pub mod scheduled_prompts;
 pub mod shares;
 pub mod snippets;
 pub mod r#static;
+pub mod telegram;
 pub mod terminals;
 pub mod tickets;
 pub mod title_generation;
