@@ -75,15 +75,17 @@ All counterparts are in `src/pull_request_reviews/tests.rs`.
 
 ## queue-policy.test.ts
 
-| Original title | Rust counterpart or missing assertion |
+All counterparts are in `src/pull_request_reviews/runner/tests.rs`.
+
+| Original title | Rust counterpart |
 | --- | --- |
-| rechecks %s before starting a queued automatic review | Recording garcon-controller `tests/cases/review-selection`. |
-| rechecks latest pull-request filters before starting an automatic review | Recording garcon-controller `tests/cases/review-selection`. |
-| manual queued reviews still start after automatic review is disabled | Missing. |
-| saving settings cancels queued automatic reviews before a blocked scan can finish | Missing. |
-| successive scans reserve queued reviews within the daily start budget | Missing. |
-| queued reviews interrupted by restart do not consume attempts or daily starts | Missing. |
-| start limits use start time when a run waited in the queue across the daily cutoff | Missing. |
+| rechecks %s before starting a queued automatic review | `rechecks_settings_before_starting_a_queued_automatic_review` |
+| rechecks latest pull-request filters before starting an automatic review | `rechecks_latest_pull_request_filters_before_starting_an_automatic_review` |
+| manual queued reviews still start after automatic review is disabled | `manual_queued_reviews_still_start_after_automatic_review_is_disabled` |
+| saving settings cancels queued automatic reviews before a blocked scan can finish | `saving_settings_cancels_queued_automatic_reviews_before_a_blocked_scan_can_finish` |
+| successive scans reserve queued reviews within the daily start budget | `successive_scans_reserve_queued_reviews_within_the_daily_start_budget` |
+| queued reviews interrupted by restart do not consume attempts or daily starts | `queued_reviews_interrupted_by_restart_do_not_consume_attempts_or_daily_starts` |
+| start limits use start time when a run waited in the queue across the daily cutoff | `start_limits_use_start_time_when_a_run_waited_in_the_queue_across_the_daily_cutoff` |
 
 ## scanner.test.ts
 
