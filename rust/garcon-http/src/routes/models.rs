@@ -114,11 +114,36 @@ pub fn create_models_routes(
     services: Rc<AgentCatalogRoutes>,
     clock: Rc<dyn Clock>,
 ) -> RouteMap<Route> {
+    let cache = services.response_cache.clone();
+    let executors = services.executors.clone();
+    model_routes(services, cache, clock, move |executor| {
+        executors.instance_id(executor)
+    })
+}
+
+fn model_routes(
+    services: Rc<impl SelectedAgentModels + 'static>,
+    cache: Rc<ModelCatalogResponseCache>,
+    clock: Rc<dyn Clock>,
+    instance: impl Fn(&str) -> Result<String, DomainError> + 'static,
+) -> RouteMap<Route> {
+    let instance = Rc::new(instance);
     let route = Route::new(Default::default(), move |request, url, _| {
         let services = services.clone();
+        let cache = cache.clone();
         let clock = clock.clone();
+        let instance = instance.clone();
         async move {
-            match get_models(&services, clock.as_ref(), request.headers(), &url).await {
+            match get_models(
+                &services,
+                &cache,
+                clock.as_ref(),
+                request.headers(),
+                &url,
+                instance.as_ref(),
+            )
+            .await
+            {
                 Ok(response) => Ok(response),
                 Err(error) => {
                     let error = error
@@ -133,62 +158,54 @@ pub fn create_models_routes(
 }
 
 async fn get_models(
-    services: &Rc<AgentCatalogRoutes>,
+    services: &Rc<impl SelectedAgentModels + 'static>,
+    cache: &Rc<ModelCatalogResponseCache>,
     clock: &dyn Clock,
     headers: &HeaderMap,
     url: &Url,
+    instance: impl Fn(&str) -> Result<String, DomainError>,
 ) -> RouteResult {
     let executor = requested_executor(url)?.unwrap_or_else(|| LOCAL_EXECUTOR_ID.into());
-    let instance_id = services.executors.instance_id(&executor)?;
+    let instance_id = instance(&executor)?;
     let login = query_value(url, LOGIN_INSTANCE_QUERY);
-    let mut response = on_login_instance(
-        || services.executors.instance_id(&executor),
-        login.as_deref(),
-        async {
-            if let Some(agent) = query_value(url, "agent").filter(|agent| !agent.is_empty()) {
-                return agent_models(services.as_ref(), &agent, &executor).await;
-            }
-            if login.is_none() {
-                return get_full_catalog(
-                    services.clone(),
-                    &services.response_cache,
-                    &executor,
-                    &instance_id,
-                    headers,
-                )
+    let mut response = on_login_instance(|| instance(&executor), login.as_deref(), async {
+        if let Some(agent) = query_value(url, "agent").filter(|agent| !agent.is_empty()) {
+            return agent_models(services.as_ref(), &agent, &executor).await;
+        }
+        if login.is_none() {
+            return get_full_catalog(services.clone(), cache, &executor, &instance_id, headers)
                 .await;
-            }
-            let confirming: Vec<_> = url
-                .query_pairs()
-                .filter_map(|(key, value)| (key == LOGIN_AGENT_QUERY).then_some(value.into_owned()))
-                .collect();
-            services.response_cache.clear(Some(&executor));
-            let snapshot =
-                build_catalog_response(services.as_ref(), &executor, Some(&confirming), clock)
-                    .await
-                    .map_err(|error| -> Box<dyn std::error::Error> {
-                        if !confirming.is_empty()
-                            && !is_catalog_executor_failure(error.as_ref())
-                            && as_agent_integration_error(error.as_ref()).is_some_and(|error| {
-                                error.code == AgentIntegrationErrorCode::UNAVAILABLE
-                            })
-                        {
-                            return DomainError::new(
-                                ErrorCode::MODEL_DISCOVERY_UNAVAILABLE,
-                                "Model discovery is temporarily unavailable.",
-                                503,
-                                true,
-                            )
-                            .with_cause(error)
-                            .into();
-                        }
-                        error
-                    })?;
-            catalog_response(headers, &snapshot)
-        },
-    )
+        }
+        let confirming: Vec<_> = url
+            .query_pairs()
+            .filter_map(|(key, value)| (key == LOGIN_AGENT_QUERY).then_some(value.into_owned()))
+            .collect();
+        cache.clear(Some(&executor));
+        let snapshot =
+            build_catalog_response(services.as_ref(), &executor, Some(&confirming), clock)
+                .await
+                .map_err(|error| -> Box<dyn std::error::Error> {
+                    if !confirming.is_empty()
+                        && !is_catalog_executor_failure(error.as_ref())
+                        && as_agent_integration_error(error.as_ref()).is_some_and(|error| {
+                            error.code == AgentIntegrationErrorCode::UNAVAILABLE
+                        })
+                    {
+                        return DomainError::new(
+                            ErrorCode::MODEL_DISCOVERY_UNAVAILABLE,
+                            "Model discovery is temporarily unavailable.",
+                            503,
+                            true,
+                        )
+                        .with_cause(error)
+                        .into();
+                    }
+                    error
+                })?;
+        catalog_response(headers, &snapshot)
+    })
     .await?;
-    if instance_id != services.executors.instance_id(&executor)? {
+    if instance_id != instance(&executor)? {
         return Err(DomainError::new(
             ErrorCode::EXECUTOR_UNAVAILABLE,
             "Executor changed during model discovery.",
@@ -350,6 +367,7 @@ fn catalog_response(headers: &HeaderMap, snapshot: &ModelCatalogSnapshot) -> Rou
 
 #[cfg(test)]
 mod tests {
+    mod aggregate;
     mod selected;
     use std::cell::Cell;
 
