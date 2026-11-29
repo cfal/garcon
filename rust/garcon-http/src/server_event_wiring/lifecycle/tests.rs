@@ -793,6 +793,62 @@ async fn committed_message_fanout_precedes_terminal_processing_and_finished_even
 }
 
 #[tokio::test]
+async fn preamble_invalidation_waits_for_chat_messages_and_skips_deleted_chats() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(root.path()).await;
+            let chat_id = ChatId::parse_str(CHAT).unwrap();
+            let release = fixture.commit_row().await;
+            fixture
+                .wiring
+                .notify_chat_preambles_invalidated(&chat_id, 1);
+            assert!(fixture.events.borrow().is_empty());
+            release.send(()).unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            assert!(matches!(
+                fixture.events.borrow().as_slice(),
+                [
+                    ServerWsMessage::ChatMessages(_),
+                    ServerWsMessage::ChatPreamblesInvalidated(event),
+                ] if event.chat_id == CHAT && event.revision == 1,
+            ));
+            fixture.events.borrow_mut().clear();
+
+            let (release, held) = oneshot::channel();
+            drop(
+                fixture
+                    .wiring
+                    .queue
+                    .schedule(CHAT, "test barrier", async move {
+                        held.await?;
+                        Ok(())
+                    }),
+            );
+            fixture
+                .wiring
+                .notify_chat_preambles_invalidated(&chat_id, 2);
+            fixture
+                .wiring
+                .deps
+                .registry
+                .remove_chat(CHAT, ChatRemovalReason::UserDeletion)
+                .unwrap();
+            fixture
+                .wiring
+                .notify_chat_preambles_invalidated(&chat_id, 3);
+            release.send(()).unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            assert!(matches!(
+                fixture.events.borrow().as_slice(),
+                [ServerWsMessage::ChatSessionDeleted(_)],
+            ));
+            fixture.wiring.deps.registry.flush().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn retires_deleted_turn_receipts_through_the_chat_publication_queue() {
     tokio::task::LocalSet::new()
         .run_until(async {
