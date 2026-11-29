@@ -1,0 +1,194 @@
+Usage:
+  garcon-cli [connection options] schedule <list|show|history|create|update|enable|disable|delete> [schedule-id] [options]
+  garcon-cli [connection options] executor <list|show|create|update|enable|disable|delete|connection|wait|providers|assign-provider|unassign-provider> [executor-id] [options]
+  garcon-cli [connection options] ticket <create|list|read|update|claim|release|close|reopen|comment|comment-edit|comment-delete|link|unlink|history> [ticket-id] [options]
+  garcon-cli [options] start [--parent <chat-id>] [--no-preamble | --preamble <id>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
+  garcon-cli [options] start-async [--parent <chat-id>] [--no-preamble | --preamble <id>...] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
+  garcon-cli [options] resume <chat-id> [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <prompt>
+  garcon-cli [options] resume-async <chat-id> [--allow-steer] [--json] [--message-title <title>] [--message-style <info|notice|error|custom>] [--collapsible] <message>
+  garcon-cli [connection options] fork <source-chat-id> [--allow-handoff-fork] [--json] [<message>|-]
+  garcon-cli [connection options] fork-async <source-chat-id> [--allow-handoff-fork] [--json] <message|->
+  garcon-cli [options] list <resource>
+  garcon-cli [options] stop <chat-id> [--json]
+  garcon-cli [connection options] permission-decision <chat-id> <occurrence-id> <allow|deny> --run <run-id> --server-instance <instance-id> [--json]
+  garcon-cli [connection options] permission-answer <chat-id> <occurrence-id> --answers <json> --run <run-id> --server-instance <instance-id> [--json]
+  garcon-cli [connection options] archive|unarchive|pin|unpin <chat-id> [--json]
+  garcon-cli [connection options] rename <chat-id> <title> [--json]
+  garcon-cli [connection options] set-tags <chat-id> (--tag <tag>... | --clear) [--json]
+  garcon-cli [connection options] set-parent <chat-id> (<parent-chat-id> | --clear) [--json]
+  garcon-cli [connection options] add-row <chat-id> (--type <info|notice|error> | --color <light[,dark]>) [--title <title>] [--markdown] [--collapsible] [--json] <content>
+  garcon-cli [connection options] status <chat-id> [--messages <count>] [--json]
+  garcon-cli [connection options] chats [--filter <expression>] [--limit <count>] [--offset <count>] [--json]
+  garcon-cli [connection options] search <query> [--filter <expression>] [--sort <relevance|activity|created>] [--limit <count>] [--offset <count>] [--snippets <count>] [--json]
+  garcon-cli [connection options] transcript-search <enable|disable|rebuild|status> [--json]
+  garcon-cli [connection options] read <chat-id> <ordinal> [-B <count>] [-A <count>] [--include <category>]... [--transcript-view-id <id>] [--json]
+  garcon-cli [connection options] wait <chat-id> --turn <turn-id> [--json]
+  garcon-cli [connection options] export <chat-id> [--format <markdown|xml>] [--exclude <category>]... [--output <path>] [--force]
+  garcon-cli [connection options] handoff <chat-id> [--context-window-size <tokens>] [--output <path>] [--force]
+  garcon-cli [connection options] lookup-native-session <native-session-id> [--agent <agent-id>]
+
+start and resume wait for the accepted turn. start-async and resume-async return after acceptance.
+fork creates a whole-chat fork. With a message it atomically creates the fork and
+starts its first turn; fork-async returns after that turn is accepted.
+The selected permission mode may allow the agent to edit files and run tools.
+resume-async inherits the chat's saved execution settings, so it may edit files
+or run tools. Use - as the message to read UTF-8 text from stdin. stop uses the same command as the SPA
+Stop button and interrupts the active turn. If queued messages exist, stop
+pauses the queue; resume it in Garcon before sending a new direct turn.
+add-row appends one durable presentation-only CLI row to chat history.
+It never sends, queues, or exposes the row to the agent.
+export writes the complete untruncated transcript as Markdown or XML. Exclusions
+apply to top-level entries; tool calls embedded in permission entries remain.
+handoff creates a read-only XML projection for another model to summarize. It
+creates no chat, changes no agent or owner, starts no run, and appends nothing.
+Lookup the Garcon chat associated with a native agent session ID.
+Message presentation is not sent as prompt text. A message title without a style
+uses notice; a style without a title displays its CLI label. --color selects custom styling.
+--collapsible starts the CLI-authored body collapsed without requiring a style.
+Ordinary restart, replay, shares, and frozen forks preserve it. Native-history
+Reload and provider-native fork segments may drop Garcon-only presentation.
+
+Schedule management:
+  list|show <id> [--json]        Full definitions and collection revision (list takes no ID)
+  history [id] [--limit 1..200] [--json]  Recent dispatches, not agent completion; cleared on restart
+  create --definition <json|-> [--expected-revision N] [--json]
+  update <id> --definition <json|-> --expected-revision N [--json]
+  enable|disable|delete <id> --expected-revision N [--json]
+  Definitions use minute-aligned UTC timestamps and complete existing-chat or new-chat targets.
+  New-chat targets require explicit executorId and an absolute executor-local projectPath.
+  Use --definition - for bounded UTF-8 stdin. Updates replace one definition and preserve its pause.
+  No automatic mutation retries; inspect schedules after an unknown outcome. Pausing does not stop claimed work.
+  History retains the latest 200 workspace dispatches in memory (default limit 50).
+
+Executor management:
+  list|show <id> [--json]        Redacted configuration and readiness (list takes no ID)
+  create --label <text> --direction executor-connects [--advertise-url <public-ws-url>] [--json]
+  create --label <text> --direction controller-connects --connection-url <url|-> [--json]
+  update <id> [--label <text>] [access flags] [connection flags] [--json]
+  enable|disable|delete <id> [--json]
+  connection <id> [--output <new-file> | --json]  Explicit credential reveal
+  wait <id> --ready [--timeout <1..3600 seconds>] [--json]
+  providers [--json]            Existing provider IDs and assigned executors
+  assign-provider|unassign-provider <id> --provider <profile-id> [--json]
+  Access flags: --allow-controller-cli true|false, --allow-executor-management true|false.
+  Connection updates require --direction, --connection-url and --no-tls true|false;
+  --allow-unverified-tls true|false applies only to outbound TLS connections.
+  --advertise-url overrides the controller public URL and may contain {executorId}.
+  Gateway requests without an override require GARCON_PUBLIC_URL / --public-url on the controller.
+  --connection-url - reads the credential from stdin. Ordinary output never reveals credentials.
+  Remote administration requires both CLI grants. Self-disruptive changes require another origin.
+  No automatic mutation retries. After an uncertain result, inspect configuration before retrying.
+
+Ticket management:
+  create --title <text> [--description <text> | --stdin] [--project <text>]
+    [--cwd <directory>] [--priority <0|1|2|3>] [--label <text>...] [--assignee <owner>] [--parent-id <G-n>]
+  list [--project <text>] [--query <text>] [--status <open|in-progress|in-review|closed>]
+    [--ready] [--include-closed] [--priority <0|1|2|3>] [--label <text>] [--assignee <owner>]
+    [--limit <1..100>] [--before-number <n> --expected-collection-revision <n>]
+  read <G-n> [--include-description <true|false>] [--comment-limit <0..100>]
+    [--before-comment-sequence <n> --expected-collection-revision <n>]
+  history <G-n> [--limit <1..100>] [--before-sequence <n>]
+  update <G-n> --expected-revision <n> --patch <JSON object>
+  claim|release|reopen <G-n> --expected-revision <n>
+  close <G-n> --expected-revision <n> [--resolution <done|canceled>] [--comment <text> | --stdin]
+  comment <G-n> (--body <text> | --stdin)
+  comment-edit <G-n> --comment-id <uuid> --expected-revision <n> (--body <text> | --stdin)
+  comment-delete <G-n> --comment-id <uuid> --expected-revision <n>
+  link|unlink <G-n> --expected-revision <n> --target-id <G-n> --target-revision <n> --link-kind <blocks|related>
+  Every verb accepts --json. Mutations accept --from-chat <chat-id> as declared attribution.
+  Owners: chat:<id>, user:<ownerKey>, or unassigned. User keys do not change with login names.
+  Read before editing to obtain revisions.
+  New create defaults to the shared repository or folder path; --project is an arbitrary string.
+  Mutations print a retry connection prefix and identity before POST. Keep the same operation/body and paired
+  --request-id <uuid> --expected-store-id <uuid>; create retries also require the printed --project.
+  No automatic retries. Comment removal preserves prior versions in activity history.
+
+List resources:
+  agents
+  preambles                 Lists IDs, titles, enabled state, and scope
+  providers                 Optionally filter with --agent or --provider
+  endpoints                 Requires --provider; optionally filter with --agent or --endpoint
+  models                    Requires --agent; optionally filter with --provider and --endpoint
+  permissions               Requires --agent
+  reasoning-efforts         Requires --agent
+
+Chat research:
+  chats filters the complete visible metadata snapshot and sorts by activity.
+  search performs paged lexical transcript search; quoted phrases are adjacent,
+  while separate terms may match different entries in the same chat.
+  Punctuation-bearing terms such as #731 and src/file.ts match literally,
+  case-insensitively; ordinary unquoted words retain prefix matching.
+  read shows bounded context around one durable ordinal. It defaults to the
+  conversation spine; use --include tools for tool calls and results.
+  Search coverage warnings are diagnostics. A truncated or partially indexed
+  result cannot establish that no other matching chat exists.
+  Metadata filters include exact id:<chat-id>, delegation parent:<chat-id>, and
+  lineage source:<chat-id>, plus
+  created-before/after and updated-before/after. Date-only values use midnight
+  UTC; timestamps require an RFC3339 timezone. updated means transcript/list
+  activity, not title, tag, pin, or archive modification time.
+
+Options:
+  --config-dir <path>          Garcon config root (default: ~/.garcon)
+  --runtime <role>             auto, controller, or executor (default: auto)
+  --server <url>               Assert the selected runtime's exact URL
+  --executor <local|uuid>      Execution target for start, scoped lists, or native-session lookup
+  --cwd <path>                 Project directory for a new chat (default: current directory)
+  --parent <chat-id>           Record an existing parent for a new delegated chat
+  --no-preamble               Disable all preambles for this new chat
+  --preamble <id>             Select a preamble by UUID in order; repeatable
+  --agent <id>                 Agent ID; required for a new chat and scoped lists, optional for native-session lookup
+  --provider <id|name>          Configured API provider ID or exact unique name
+  --endpoint <id>              Endpoint ID within --provider
+  --model <id>                 Model value or raw model; required for a new chat
+  --permissions <mode>         Permission mode: default, acceptEdits, manualBypass, bypassPermissions, plan
+  --reasoning-effort <mode>    Reasoning effort: none, low, medium, high, xhigh, max, ultra
+  --title <title>              Set a new-chat title or add-row heading
+  --message-title <title>      Add a heading to this conversational CLI user message
+  --message-style <style>      Style this CLI user message: info, notice, error, or custom
+  --color <light[,dark]>       Custom six-digit hex accent; one value applies to both themes
+  --tag <name>                 Add a tag; repeatable. New chats always receive cli
+  --allow-steer                With resume-async, steer the active turn when busy; never queues
+  --allow-handoff-fork         Allow a frozen-ledger fork when native forking is unavailable
+  --run <run-id>               Exact permission request run fence
+  --server-instance <id>       Exact permission request server-instance fence
+  --answers <json>             Structured question answers as typed JSON rows
+  --clear                      Clear all tags (set-tags) or the delegation parent (set-parent)
+  --messages <count>           Status transcript entries, 0-200 (default: 10)
+  --turn <turn-id>             Exact accepted turn to wait for
+  --type <style>               Add-row style: info, notice, error, or custom
+  --markdown                   Render add-row content as Markdown
+  --collapsible                Start this CLI-authored content collapsed
+  --format <markdown|xml>      Transcript export format (default: markdown)
+  --exclude <category>         Export exclusion; repeatable or comma-separated:
+                               tool-calls, tool-results, reasoning, permissions, diagnostics, handoffs; tools excludes calls and results
+  --filter <expression>        Chat metadata filter expression
+  --sort <mode>                Search ordering: relevance, activity, created
+  --limit <count>              chats/search page size, 1-100
+  --offset <count>             chats/search page offset
+  --snippets <count>           Search snippets per chat, 1-3
+  -B, --before-context <count> Read entries before the anchor, 0-100 (default: 5)
+  -A, --after-context <count>  Read entries after the anchor, 0-100 (default: 5)
+  --include <category>         Read category; repeatable or comma-separated:
+                               tool-calls, tool-results, reasoning, permissions, diagnostics, handoffs; tools includes calls and results
+  --transcript-view-id <id>    Require the read anchor to remain in this transcript view
+  --context-window-size <tokens>
+                               Context window of the model that will read the
+                               handoff artifact (default: 500000). Garcon limits
+                               the artifact to 75% of this token capacity using
+                               an estimate; token usage varies by model.
+  --output <path>              Write export or handoff artifact atomically to a file
+  --force                      Replace an existing export or handoff output file
+  --json                       Print supported command results as JSON
+  --help                       Show this help
+  --version                    Show the Garcon version
+
+Use a single - as the prompt to read UTF-8 text from stdin.
+Flags override GARCON_CONFIG_DIR and GARCON_RUNTIME, then defaults apply.
+auto selects the newer startedAt when both runtime files exist, with a stderr warning.
+Workspace options belong only to the controller. Runtime failures never switch roles.
+--executor changes the execution target, not the authenticated origin. Cross-executor
+starts require an explicit absolute --cwd on that target; it is sent unchanged.
+Existing-chat commands retain their owner and reject --executor. Preambles are workspace-scoped.
+Use -- before prompt text that begins with an option-like token.
+The cli tag records creation through garcon-cli; resume, resume-async, and stop never add it.

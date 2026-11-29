@@ -6,7 +6,8 @@ use std::{
 };
 
 use crate::execution::{
-    ExecutionBindings, ExecutionHandles, ExecutionReadBindings, ExecutionStartup, start_execution,
+    CommandSurface, ExecutionBindings, ExecutionHandles, ExecutionReadBindings, ExecutionStartup,
+    start_execution,
 };
 use crate::provider_configuration::ProviderConfiguration;
 use crate::search::{
@@ -35,7 +36,10 @@ use garcon_chats::{
     store::{ChatRegistry, ChatRegistryOptions, ReferenceLease, RetainReferences},
 };
 use garcon_contract::{chat_id::parse_chat_id, executors::LOCAL_EXECUTOR_ID};
-use garcon_execution::directory::AgentDirectory;
+use garcon_execution::{
+    command_support::CommandSupport, directory::AgentDirectory,
+    preamble_selection::StoredPreambleSelection, session_settings_service::SettingsCommitCallback,
+};
 use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::Route,
@@ -54,7 +58,9 @@ use garcon_ledger::{
     view_reader::TranscriptViewReader,
 };
 use garcon_stores::{
-    executors::config_store::ExecutorConfigStore, preambles::store::PreambleStore,
+    chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service},
+    executors::config_store::ExecutorConfigStore,
+    preambles::store::PreambleStore,
     settings::SettingsStore,
 };
 use indexmap::IndexMap;
@@ -101,6 +107,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) settings: Rc<SettingsStore>,
     pub(crate) sockets: Rc<BrowserSockets>,
     pub(crate) terminals: Rc<TerminalController>,
+    pub(crate) boards: Rc<ChatBoardService>,
     pub(crate) execution: ExecutionHandles,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
@@ -144,6 +151,7 @@ pub(crate) async fn start_chat_surface(
         .await?,
     );
     let provider_access = providers.access();
+    let preambles = Rc::new(StoredPreambleSelection(preambles));
     let events = Rc::new(RefCell::new(Weak::<ServerEventWiring>::new()));
     let notify_operational_notice: Rc<OperationalNotice> = Rc::new({
         let clock = clock.clone();
@@ -163,6 +171,25 @@ pub(crate) async fn start_chat_surface(
         }
     });
     let search_index = Rc::new(RefCell::new(Weak::<TranscriptSearchController>::new()));
+    let mark_search_catalog_dirty: Rc<dyn Fn(&str)> = Rc::new({
+        let search_index = search_index.clone();
+        move |chat| {
+            if let Some(index) = search_index.borrow().upgrade() {
+                index.catalog_may_have_changed(chat);
+            }
+        }
+    });
+    let on_settings_committed: Rc<SettingsCommitCallback> = Rc::new({
+        let events = events.clone();
+        let mark_search_catalog_dirty = mark_search_catalog_dirty.clone();
+        move |chat| {
+            if let Some(wiring) = events.borrow().upgrade() {
+                let chat = parse_chat_id(&serde_json::Value::String(chat.into()))?;
+                wiring.notify_chat_settings_updated(&chat, mark_search_catalog_dirty.clone());
+            }
+            Ok(())
+        }
+    });
     let mut opened = None;
     let execution = start_execution(
         ExecutionStartup {
@@ -193,6 +220,7 @@ pub(crate) async fn start_chat_surface(
             let (clock, logger, events) = (clock.clone(), logger.clone(), events.clone());
             let search_index = search_index.clone();
             let notify_operational_notice = notify_operational_notice.clone();
+            let preambles = preambles.clone();
             let ledger_instance_id = instance_id.clone();
             move |foundation| async move {
                 providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
@@ -281,6 +309,7 @@ pub(crate) async fn start_chat_surface(
                         preambles,
                         chat_mutation_lock: chat_mutation_lock.clone(),
                         notify_operational_notice,
+                        on_settings_committed,
                         max_sessions,
                     },
                 );
@@ -350,7 +379,7 @@ pub(crate) async fn start_chat_surface(
         ownership_journal: opened.ownership.clone(),
         metadata: opened.metadata.clone(),
         metadata_source: opened.metadata_source,
-        chat_mutation_lock: opened.chat_mutation_lock,
+        chat_mutation_lock: opened.chat_mutation_lock.clone(),
         server_instance_id: instance_id,
         clock: clock.clone(),
         logger: logger.clone(),
@@ -366,7 +395,8 @@ pub(crate) async fn start_chat_surface(
     .compose();
     let terminals = TerminalController::new(execution.manager.clone());
     let activities = Rc::new(ActivityTracker::new(performance_now_ms));
-    let bound = surface.and_then(|surface| {
+    let bound = async {
+        let surface = surface?;
         let sockets = bind_browser(
             BrowserChatServices {
                 subscriptions: surface.socket.subscriptions.clone(),
@@ -375,6 +405,19 @@ pub(crate) async fn start_chat_surface(
             },
             terminals.clone(),
         )?;
+        let boards = initialize_chat_board_service(
+            &workspace.to_string_lossy(),
+            Some(Rc::new({
+                let sockets = Rc::downgrade(&sockets);
+                move |event| {
+                    if let Some(sockets) = sockets.upgrade() {
+                        sockets.publish("chat", &serde_json::to_vec(&event)?.into());
+                    }
+                    Ok(())
+                }
+            })),
+        )
+        .await?;
         let (wiring, off_permissions) = surface.wire_events(
             chats.clone(),
             &ledger,
@@ -387,21 +430,15 @@ pub(crate) async fn start_chat_surface(
             &execution.registry,
             execution.command_ledger.clone(),
             clock.clone(),
-            Rc::new({
-                let search_index = search_index.clone();
-                move |chat| {
-                    if let Some(index) = search_index.borrow().upgrade() {
-                        index.catalog_may_have_changed(chat);
-                    }
-                }
-            }),
+            mark_search_catalog_dirty,
         ) {
             off_permissions();
             return Err(error);
         }
-        Ok((surface, sockets, wiring, off_permissions))
-    });
-    let (surface, sockets, wiring, off_permissions) = match bound {
+        Ok((surface, sockets, wiring, off_permissions, boards))
+    }
+    .await;
+    let (surface, sockets, wiring, off_permissions, boards) = match bound {
         Ok(bound) => bound,
         Err(error) => {
             execution.unsubscribe();
@@ -416,6 +453,23 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
+    let commands = CommandSurface {
+        support: CommandSupport {
+            chats: chats.clone(),
+            adoption: execution.adoption.clone(),
+            chat_mutation_lock: opened.chat_mutation_lock,
+            now: Rc::new(performance_now_ms),
+        },
+        ledger: ledger.clone(),
+        transcripts: store.clone(),
+        settings: settings.clone(),
+        metadata: surface.metadata.clone(),
+        projector: surface.projector.clone(),
+        preambles,
+        boards: boards.clone(),
+    };
+    let execution = execution.bind_commands(commands);
+    artifacts.bind_share_revocation(&chats, logger.clone());
     events.replace(Rc::downgrade(&wiring));
     let search = SearchSurface::start(SearchSurfaceOptions {
         workspace,
@@ -437,6 +491,7 @@ pub(crate) async fn start_chat_surface(
         settings,
         sockets,
         terminals,
+        boards,
         execution,
         chats,
         ownership: opened.ownership,

@@ -1438,6 +1438,7 @@ dependencies = [
  "garcon-agent-factory",
  "garcon-agent-opencode",
  "garcon-agent-pi",
+ "garcon-agent-shell",
  "garcon-base",
  "garcon-cases",
  "garcon-contract",
