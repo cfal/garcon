@@ -201,18 +201,26 @@ impl AgentHistoryImport for History {
         let batch = self.rows.borrow_mut().take();
         let closed = MarkClosed(self.closed.clone());
         let keep_open = self.keep_open.get();
+        // The held read ends when the request is cancelled, as the original's reader
+        // resolves on the signal's abort event; a read that never ends would leave the
+        // worker's close waiting on it whenever the page request arrives before the cancel.
+        let signal = request.signal.clone();
         if let Some(opened) = self.opened.take() {
             opened.send(request.signal).unwrap();
         }
-        stream::unfold((batch, closed), move |(batch, closed)| async move {
-            if let Some(rows) = batch {
-                Some((Ok(rows), (None, closed)))
-            } else if keep_open {
-                std::future::pending().await
-            } else {
-                None
-            }
-        })
+        stream::unfold(
+            (batch, closed, signal),
+            move |(batch, closed, signal)| async move {
+                if let Some(rows) = batch {
+                    Some((Ok(rows), (None, closed, signal)))
+                } else if keep_open {
+                    signal.cancelled().await;
+                    None
+                } else {
+                    None
+                }
+            },
+        )
         .boxed_local()
     }
 }
