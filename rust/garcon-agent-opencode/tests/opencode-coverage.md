@@ -197,18 +197,18 @@ All counterparts are in `src/agents/opencode/history_loader/tests.rs`.
 | isolates the spawned server environment and disables provider-managed updates | recording `server-instance` (`buildOpenCodeServerEnv`). |
 | starts OpenCode and lists models from configured providers | `integration-tests/tests/server/opencode-scripted-model.test.ts` "lists only the fake model, rejects a non-catalog model, and keeps all provider paths inside the fixture". |
 | carries each model image capability from server capabilities with raw fallbacks | recording `model-catalog` (captured from this file). |
-| downgrades effort against a cold catalog by discovering once per turn | `src/agents/opencode/model_discovery/tests.rs` `discovers_the_declared_ceiling_once_and_does_not_refresh_a_fresh_missing_model` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-scripted-effort.test.ts` "steps an above-ceiling effort down to the highest declared variant". |
+| downgrades effort against a cold catalog by discovering once per turn | `src/agents/opencode/model_discovery/tests.rs`: `downgrades_effort_against_a_cold_catalog_by_discovering_once_per_turn`. |
 | carries declared thinking variants as ladder-ordered thinking modes | recording `model-catalog` (captured from this file). |
-| falls back to provider.list when the SDK has no config.providers method | `src/agents/opencode/model_discovery/tests.rs` `falls_back_to_connected_providers_only_without_the_config_endpoint` carries this title under another name; it still needs the original's name. |
+| falls back to provider.list when the SDK has no config.providers method | `src/agents/opencode/model_discovery/tests.rs`: `falls_back_to_provider_list_when_the_sdk_has_no_config_providers_method`. |
 | deduplicates hanging model discovery and suppresses retries during cooldown | `src/agents/opencode/model_discovery/tests.rs`: `deduplicates_hanging_model_discovery_and_suppresses_retries_during_cooldown`. |
-| retries model discovery after the cooldown expires | Missing. |
+| retries model discovery after the cooldown expires | `src/agents/opencode/opencode/tests/models.rs`: `retries_model_discovery_after_the_cooldown_expires`. |
 | returns cached models when a stale refresh times out | `src/agents/opencode/model_discovery/tests.rs`: `returns_cached_models_when_a_stale_refresh_times_out`. |
-| marks startup failures unavailable and skips immediate retries | Missing. `src/agents/opencode/opencode/tests.rs` `startup_closes_client_without_permission_reply` asserts the unavailable mark only. |
-| closes an instance that resolves after startup timed out | `src/agents/opencode/instance_lifecycle.rs` `closes_a_raw_factory_that_resolves_after_startup_was_aborted` carries this title under another name; it still needs the original's name. |
-| closes the SDK v2 server during shutdown | Missing. `src/agents/opencode/server_instance.rs` `lifecycle_stop_reaps_its_real_wrapper_and_child_before_the_worker_exits` covers the child process, not the SDK server. |
-| closes an incompatible SDK instance before rejecting startup | `src/agents/opencode/opencode/tests.rs` `startup_closes_client_without_permission_reply` carries this title under another name; it still needs the original's name. |
-| waits for and closes an instance that resolves during the shutdown grace window | `src/agents/opencode/instance_lifecycle.rs` `closes_a_factory_that_resolves_after_shutdown_even_if_its_signal_is_open` carries this title under another name; it still needs the original's name. |
-| bounds shutdown when an instance factory ignores abort indefinitely | Missing. |
+| marks startup failures unavailable and skips immediate retries | `src/agents/opencode/opencode/tests/models.rs`: `marks_startup_failures_unavailable_and_skips_immediate_retries`. |
+| closes an instance that resolves after startup timed out | `src/agents/opencode/opencode/tests/models.rs`: `closes_an_instance_that_resolves_after_startup_timed_out`. |
+| closes the SDK v2 server during shutdown | `src/agents/opencode/opencode/tests/models.rs`: `closes_the_sdk_v2_server_during_shutdown`. |
+| closes an incompatible SDK instance before rejecting startup | `src/agents/opencode/opencode/tests.rs`: `closes_an_incompatible_sdk_instance_before_rejecting_startup`. |
+| waits for and closes an instance that resolves during the shutdown grace window | `src/agents/opencode/opencode/tests/models.rs`: `waits_for_and_closes_an_instance_that_resolves_during_the_shutdown_grace_window`. |
+| bounds shutdown when an instance factory ignores abort indefinitely | `src/agents/opencode/opencode/tests/models.rs`: `bounds_shutdown_when_an_instance_factory_ignores_abort_indefinitely`. |
 ## native-activity.test.js
 
 | Original title | Rust counterpart or missing assertion |
