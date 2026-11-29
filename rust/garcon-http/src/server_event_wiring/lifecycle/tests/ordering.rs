@@ -722,6 +722,75 @@ async fn broadcasts_a_view_replacement_before_rows_from_the_replacement_producer
         .await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn reload_captures_its_replacement_without_waiting_for_rows_behind_its_reply() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            let old = fixture.initialize_empty_view();
+            let replacement = fixture
+                .store
+                .stage_view(
+                    CHAT,
+                    StageViewInput {
+                        view_id: transcript_view_id("replacement").unwrap(),
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .await
+                .unwrap();
+            fixture
+                .ledger
+                .replace_current_view(CHAT, &old, &replacement.view_id)
+                .unwrap();
+            let (replied, reply) = oneshot::channel();
+            let fanout =
+                fixture
+                    .wiring
+                    .order_reload_reply(CHAT.into(), replacement.view_id.clone(), reply);
+            fixture
+                .ledger
+                .append_chat_row(
+                    CHAT,
+                    AppendChatRowInput {
+                        view_id: &replacement.view_id,
+                        client_message_id: "replacement-input",
+                        presentation: &CliPresentation::Info,
+                        format: CliRowFormat::Plain,
+                        disclosure: CliBodyDisclosure::Expanded,
+                        title: None,
+                        content: "Synthetic row",
+                    },
+                )
+                .unwrap();
+            let later = fixture.wiring.capture_commit_fanout(CHAT);
+
+            timeout(WAIT, fanout).await.unwrap();
+            assert!(timeout(WAIT, later).await.is_err());
+            assert!(matches!(
+                fixture.events.borrow().as_slice(),
+                [ServerWsMessage::ChatTranscriptReplaced(_)]
+            ));
+
+            drop(replied);
+            timeout(WAIT, fixture.wiring.wait_for_idle())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                fixture.events.borrow().as_slice(),
+                [
+                    ServerWsMessage::ChatTranscriptReplaced(_),
+                    ServerWsMessage::ChatActivityUpdated(_),
+                    ServerWsMessage::ChatMessages(_),
+                ]
+            ));
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn reports_task_failures_through_the_shutdown_drain() {
     LocalSet::new()
