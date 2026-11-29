@@ -15,6 +15,7 @@ const startedAt = '2026-01-01T00:00:00.000Z';
 const descriptorPath = join(root, 'runtime.json');
 const executorId = '11111111-1111-4111-8111-111111111111';
 const chatId = '1785337200123456';
+const turnId = 'turn-1';
 const document = 'Synthetic transcript.\n\n';
 const messages = [
   { ordinal: 1, message: { type: 'user-message', timestamp: startedAt, content: 'Synthetic request' } },
@@ -49,8 +50,9 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
   switch (url.pathname) {
     case '/api/v1/runtime': {
       const challenge = url.searchParams.get('challenge') ?? '';
+      const replaced = mode === 'wait-restarted' && targetRequests.some((entry) => (entry as { path: string }).path === '/api/v1/chats/turn-receipt');
       return Response.json({ schemaVersion: 1, instanceId, proof: createHmac('sha256', capability)
-        .update(runtimeProofPayload(instanceId, mode === 'stale-proof' ? 'stale' : challenge)).digest('base64url') });
+        .update(runtimeProofPayload(instanceId, mode === 'stale-proof' || replaced ? 'stale' : challenge)).digest('base64url') });
     }
     case '/api/v1/cli/context':
       return Response.json({ serverInstanceId: instanceId, defaultExecutorId: 'local', workspaceName: 'synthetic' });
@@ -101,6 +103,18 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       return Response.json({ historyState: { kind: 'complete' }, chatId, messages: page, resendCandidates: [], transcriptViewId: 'synthetic-view',
         lastOrdinal: rows.length, pageOldestOrdinal: oldest, pageNewestOrdinal: page.at(-1)?.ordinal ?? 0,
         nextBeforeOrdinal: oldest > 1 ? oldest : null, hasMore: oldest > 1, limit });
+    }
+    case '/api/v1/chats/turn-receipt': {
+      if (mode === 'wait-missing' || mode === 'wait-restarted') return Response.json({ error: 'Synthetic missing receipt', errorCode: 'TURN_RECEIPT_NOT_FOUND' }, { status: 404 });
+      if (mode === 'wait-expired') return Response.json({ error: 'Synthetic expired receipt', errorCode: 'TURN_RESULT_EXPIRED' }, { status: 410 });
+      const base = { chatId, turnId, clientRequestId: 'request-1', acceptedAt: startedAt, updatedAt: startedAt };
+      const read = targetRequests.filter((entry) => (entry as { path: string }).path === url.pathname).length;
+      if (mode === 'wait-retry' && read === 1) return Response.json({ error: 'Synthetic timeout' }, { status: 425, headers: { 'Retry-After': '0.3' } });
+      if ((mode === 'wait-pending' || mode === 'wait-changed') && read === 1) return Response.json({ ...base, state: 'pending' });
+      if (mode === 'wait-failed') return Response.json({ ...base, state: 'failed', settledAt: startedAt, error: 'Synthetic failure',
+        errorCode: 'INTERNAL_ERROR', output: { availability: 'unavailable', reason: 'no-final-response' } });
+      return Response.json({ ...base, clientRequestId: mode === 'wait-changed' ? 'request-2' : base.clientRequestId,
+        state: 'completed', settledAt: startedAt, output: { availability: 'available', completeness: 'complete', text: 'Synthetic done' } });
     }
     case '/api/v1/chats/export':
       return Response.json({ success: true, chatId: mode === 'export-uncorrelated' ? '1785337200123457' : chatId,
@@ -215,6 +229,17 @@ try {
       const actual = await observe([rustHarness, '--http-policy', root, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Read or document mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+  }
+  for (mode of ['wait-complete', 'wait-pending', 'wait-missing', 'wait-restarted', 'wait-expired', 'wait-failed', 'wait-changed', 'wait-retry']) {
+    const args = ['wait', chatId, '--turn', turnId, ...(mode === 'wait-failed' || mode === 'wait-pending' ? ['--json'] : [])];
+    const original = await run([...base, ...args]);
+    output.push(original);
+    if (rustHarness) {
+      const actual = await run([rustHarness, '--http-policy', root, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Wait command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
   }
