@@ -159,7 +159,9 @@ async fn validates_the_deadline_before_the_operation_and_uses_the_github_detail_
 #[cfg(unix)]
 #[tokio::test]
 async fn serves_github_reads_and_writes_from_the_executor_environment() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
+
+    use garcon_cases::fixtures::write_executable;
 
     LocalSet::new()
         .run_until(async {
@@ -175,15 +177,15 @@ async fn serves_github_reads_and_writes_from_the_executor_environment() {
                 symlink(tool.canonicalize().unwrap(), bin.join(name)).unwrap();
             }
             let gh = bin.join("gh");
-            std::fs::copy(
-                concat!(
+            write_executable(
+                &gh,
+                include_bytes!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../server/remote/__tests__/fixtures/fake-gh.js"
-                ),
-                &gh,
+                )),
+                0o755,
             )
             .unwrap();
-            std::fs::set_permissions(gh, std::fs::Permissions::from_mode(0o755)).unwrap();
             let project = root.path().join("project");
             std::fs::create_dir(&project).unwrap();
             let status = tokio::process::Command::new(bin.join("git"))

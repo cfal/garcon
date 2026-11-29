@@ -480,7 +480,8 @@ async fn dirty_detached_repository_quick_summary_and_fingerprint_match_the_origi
 #[tokio::test]
 async fn shared_trace_records_concurrent_commands_in_completion_order() {
     use std::ffi::OsString;
-    use std::os::unix::fs::PermissionsExt;
+
+    use garcon_cases::fixtures::write_executable;
 
     use super::run::run_git_traced_shared;
     use super::types::GitCommandOptions;
@@ -489,7 +490,7 @@ async fn shared_trace_records_concurrent_commands_in_completion_order() {
         let fixture = tempfile::tempdir().unwrap();
         let cwd = fixture.path().to_str().unwrap();
         let script = fixture.path().join("git");
-        std::fs::write(&script, r#"#!/bin/sh
+        write_executable(&script, r#"#!/bin/sh
 if [ "$1" = first ]; then
     while [ ! -e ready ]; do sleep 0.01; done
     printf 'first stdout'
@@ -497,8 +498,7 @@ else
     printf 'second stderr' >&2
     exit 2
 fi
-"#).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+"#, 0o700).unwrap();
         let command_path = std::env::join_paths(
             std::iter::once(fixture.path().to_owned()).chain(std::env::split_paths(
                 &std::env::var_os("PATH").unwrap_or_default(),
