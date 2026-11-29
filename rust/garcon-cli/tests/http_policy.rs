@@ -1,6 +1,9 @@
 use std::{path::Path, process::ExitCode};
 
 use garcon_cli::{
+    chat_export::{ExportCliCommand, run_chat_export},
+    chat_handoff::{HandoffCliCommand, run_chat_handoff},
+    chat_read::{ReadCliCommand, run_chat_read},
     connection_options::CliConnectionOptions,
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
     errors::CliError,
@@ -13,7 +16,11 @@ use garcon_cli::{
     schedule_commands::run_schedule_command,
     shared_options::SHARED_PARSE_OPTIONS,
 };
-use garcon_contract::cli_runtime_paths::RuntimeSelection;
+use garcon_contract::{
+    chat_export_contracts::{TranscriptExportCategory, TranscriptExportFormat},
+    chat_id::parse_chat_id,
+    cli_runtime_paths::RuntimeSelection,
+};
 use tokio::process::Command;
 
 #[tokio::main(flavor = "current_thread")]
@@ -63,6 +70,98 @@ async fn run_child(config: &str, args: &[String]) -> ExitCode {
                 runtime: RuntimeSelection::Controller,
                 server_url: None,
             };
+            if matches!(argv[0], "export" | "handoff" | "read") {
+                let parsed = parse_options(
+                    &argv,
+                    &[
+                        OptionSpec::new("output", OptionType::String),
+                        OptionSpec::new("exclude", OptionType::Multiple),
+                        OptionSpec::new("include", OptionType::Multiple),
+                        OptionSpec::new("force", OptionType::Boolean),
+                        OptionSpec::new("json", OptionType::Boolean),
+                        OptionSpec::new("transcript-view-id", OptionType::String),
+                        OptionSpec::new("context-window-size", OptionType::String),
+                    ],
+                )
+                .unwrap();
+                let chat_id = parse_chat_id(&serde_json::json!(parsed.positionals[1])).unwrap();
+                let output_path = parsed.text("output").map(str::to_owned);
+                let mut output = CliOutput::for_process();
+                let result = match argv[0] {
+                    "export" => {
+                        run_chat_export(
+                            &ExportCliCommand {
+                                connection,
+                                chat_id,
+                                format: TranscriptExportFormat::Markdown,
+                                exclusions: parsed
+                                    .repeated("exclude")
+                                    .iter()
+                                    .map(|_| TranscriptExportCategory::ToolCalls)
+                                    .collect(),
+                                output_path,
+                                force: parsed.flag("force"),
+                            },
+                            &client,
+                            &mut output,
+                            config,
+                            None,
+                        )
+                        .await
+                    }
+                    "handoff" => {
+                        run_chat_handoff(
+                            &HandoffCliCommand {
+                                connection,
+                                chat_id,
+                                context_window_tokens: parsed
+                                    .text("context-window-size")
+                                    .map_or(131_072, |value| value.parse().unwrap()),
+                                output_path,
+                                force: parsed.flag("force"),
+                            },
+                            &client,
+                            &mut output,
+                            config,
+                            None,
+                        )
+                        .await
+                    }
+                    _ => {
+                        run_chat_read(
+                            &ReadCliCommand {
+                                connection,
+                                chat_id,
+                                anchor_ordinal: parsed.positionals[2].parse().unwrap(),
+                                before_context: 5,
+                                after_context: 5,
+                                included_categories: parsed
+                                    .repeated("include")
+                                    .iter()
+                                    .map(|_| TranscriptExportCategory::Reasoning)
+                                    .collect(),
+                                transcript_view_id: parsed
+                                    .text("transcript-view-id")
+                                    .map(str::to_owned),
+                                json: parsed.flag("json"),
+                            },
+                            &client,
+                            &mut output,
+                            None,
+                        )
+                        .await
+                    }
+                };
+                result.map_err(|error| {
+                    let diagnostic = error.diagnostic();
+                    CliError::new(
+                        diagnostic.phase,
+                        diagnostic.message.clone(),
+                        diagnostic.exit_code,
+                    )
+                })?;
+                return Ok(false);
+            }
             if argv.first() == Some(&"executor") {
                 let specs = SHARED_PARSE_OPTIONS
                     .iter()

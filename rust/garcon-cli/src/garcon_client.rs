@@ -1,7 +1,18 @@
 use std::{future::Future, time::Duration};
 
 use garcon_contract::{
+    chat_export_contracts::{
+        TranscriptExportCategory, TranscriptExportFormat, TranscriptExportResponse,
+        parse_transcript_export_response,
+    },
+    chat_handoff_artifact_contracts::{
+        ChatHandoffArtifactResponse, parse_chat_handoff_artifact_response,
+    },
     chat_list::{ChatListResponse, parse_chat_list_response},
+    chat_view::{
+        ChatHistoryResponse, ChatMessagesRequest, TranscriptReadPurpose,
+        parse_chat_history_response,
+    },
     executors::{
         CreateExecutorRequest, ExecutorConnection, UpdateExecutorRequest, is_remote_executor_id,
         parse_executor_connection,
@@ -21,6 +32,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    chat_export::{export_category_name, format_name},
     discovery::{RuntimeConnection, probe_runtime},
     errors::{CliError, CliErrorPhase, CliExitCode},
     executor_responses::{
@@ -31,6 +43,7 @@ use crate::{
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const DOCUMENT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_RETRY_AFTER_MS: u64 = 5_000;
 
 #[derive(Debug, thiserror::Error)]
@@ -181,6 +194,139 @@ impl GarconClient {
 
     pub fn server_instance_id(&self) -> &str {
         &self.instance_id
+    }
+
+    pub async fn get_chat_messages(
+        &self,
+        request: &ChatMessagesRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<ChatHistoryResponse, GarconClientError> {
+        let phase = CliErrorPhase::ChatRead;
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.append_pair("chatId", &request.chat_id).append_pair(
+            "limit",
+            &garcon_js::number_to_string(request.limit.map_or(50.0, |limit| limit.0)),
+        );
+        if let Some(before) = request.before_ordinal {
+            query.append_pair("beforeOrdinal", &garcon_js::number_to_string(before.0));
+        }
+        if let Some(view) = &request.transcript_view_id {
+            query.append_pair("transcriptViewId", view);
+        }
+        if let Some(TranscriptReadPurpose::Activation) = request.purpose {
+            query.append_pair("purpose", "activation");
+        }
+        let route = format!("/api/v1/chats/messages?{}", query.finish());
+        let value = self
+            .request(
+                phase,
+                Method::GET,
+                &route,
+                None,
+                signal,
+                Some(REQUEST_TIMEOUT),
+            )
+            .await?;
+        Ok(
+            parse_chat_history_response(request, &value).map_err(|error| {
+                CliError::new(
+                    phase,
+                    "server returned an invalid transcript page",
+                    CliExitCode::ConnectionFailure,
+                )
+                .with_cause(error)
+            })?,
+        )
+    }
+
+    pub async fn get_transcript_export(
+        &self,
+        chat_id: &str,
+        format: TranscriptExportFormat,
+        exclusions: &[TranscriptExportCategory],
+        signal: Option<&CancellationToken>,
+    ) -> Result<TranscriptExportResponse, GarconClientError> {
+        let phase = CliErrorPhase::Export;
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query
+            .append_pair("chatId", chat_id)
+            .append_pair("format", format_name(format));
+        for category in exclusions {
+            query.append_pair("exclude", export_category_name(*category));
+        }
+        let route = format!("/api/v1/chats/export?{}", query.finish());
+        let response = self
+            .request(
+                phase,
+                Method::GET,
+                &route,
+                None,
+                signal,
+                Some(DOCUMENT_REQUEST_TIMEOUT),
+            )
+            .await?;
+        let response = parse_transcript_export_response(&response).map_err(|error| {
+            CliError::new(
+                phase,
+                "server returned an invalid transcript export",
+                CliExitCode::ConnectionFailure,
+            )
+            .with_cause(error)
+        })?;
+        if response.chat_id.as_str() != chat_id
+            || response.format != format
+            || response.exclusions != exclusions
+        {
+            return Err(CliError::new(
+                phase,
+                "server returned an uncorrelated transcript export",
+                CliExitCode::ConnectionFailure,
+            )
+            .into());
+        }
+        Ok(response)
+    }
+
+    pub async fn get_chat_handoff_artifact(
+        &self,
+        chat_id: &str,
+        context_window_tokens: u32,
+        signal: Option<&CancellationToken>,
+    ) -> Result<ChatHandoffArtifactResponse, GarconClientError> {
+        let phase = CliErrorPhase::HandoffArtifact;
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("chatId", chat_id)
+            .append_pair("contextWindowTokens", &context_window_tokens.to_string())
+            .finish();
+        let response = self
+            .request(
+                phase,
+                Method::GET,
+                &format!("/api/v1/chats/handoff-artifact?{query}"),
+                None,
+                signal,
+                Some(DOCUMENT_REQUEST_TIMEOUT),
+            )
+            .await?;
+        let response = parse_chat_handoff_artifact_response(&response).map_err(|error| {
+            CliError::new(
+                phase,
+                "server returned an invalid handoff artifact",
+                CliExitCode::ConnectionFailure,
+            )
+            .with_cause(error)
+        })?;
+        if response.chat_id.as_str() != chat_id
+            || response.context_window_tokens != context_window_tokens
+        {
+            return Err(CliError::new(
+                phase,
+                "server returned an uncorrelated handoff artifact",
+                CliExitCode::ConnectionFailure,
+            )
+            .into());
+        }
+        Ok(response)
     }
 
     pub async fn list_chats(
