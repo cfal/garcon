@@ -9,12 +9,13 @@ use garcon_base::{
     event_loop::report_slow_steps,
     event_loop_stalls::{ActivityTracker, EventLoopStall, EventLoopStallOptions},
 };
-use tokio::task::LocalSet;
+use tokio::{sync::watch, task::LocalSet};
 
 use super::*;
 
 const PAIRS: usize = 20_000;
 const MAX_CORE_STEP: Duration = Duration::from_millis(50);
+const MAX_TIMER_GAP_MS: f64 = 50.0;
 const SAMPLE_MS: f64 = 1.0;
 const SOURCE: &str = "synthetic-source";
 const TARGET: &str = "synthetic-target";
@@ -50,15 +51,19 @@ async fn track<F: Future>(label: &str, work: F) -> F::Output {
     let tracker = Rc::new(ActivityTracker::default());
     let max = Rc::new(RefCell::new(None::<EventLoopStall>));
     let record = max.clone();
+    let activity = label.to_owned();
+    let (sampled, mut samples) = watch::channel(());
     let stop = tracker.monitor_event_loop_stalls(
         move |sample| {
-            if record
-                .borrow()
-                .as_ref()
-                .is_none_or(|max| max.stall_ms < sample.stall_ms)
+            if sample.activities.contains(&activity)
+                && record
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|max| max.stall_ms < sample.stall_ms)
             {
                 *record.borrow_mut() = Some(sample);
             }
+            sampled.send_replace(());
         },
         EventLoopStallOptions {
             interval_ms: Some(SAMPLE_MS),
@@ -72,23 +77,24 @@ async fn track<F: Future>(label: &str, work: F) -> F::Output {
             .borrow_mut()
             .push((operation.to_owned(), elapsed));
     }));
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    // The original asserts the timer gap; parallel build load can delay that
-    // timer while the operation is idle. Bound each core poll and log the gap.
+    samples.changed().await.unwrap();
     let mut longest_poll = Duration::ZERO;
     tokio::pin!(work);
     let result = tracker
-        .with_activity(
-            label,
-            poll_fn(|context| {
+        .with_activity(label, async {
+            let result = poll_fn(|context| {
                 let start = Instant::now();
                 let result = work.as_mut().poll(context);
                 longest_poll = longest_poll.max(start.elapsed());
                 result
-            }),
-        )
+            })
+            .await;
+            // Samples the final poll and any local work it woke before retiring the activity.
+            samples.borrow_and_update();
+            samples.changed().await.unwrap();
+            result
+        })
         .await;
-    tokio::time::sleep(Duration::from_millis(5)).await;
     stop();
     stop_steps();
     let max = max.borrow();
@@ -99,6 +105,11 @@ async fn track<F: Future>(label: &str, work: F) -> F::Output {
     assert!(
         longest_poll < MAX_CORE_STEP,
         "{label}: longest core step {longest_poll:?} crossed the 50 ms bound"
+    );
+    let timer_gap_ms = max.as_ref().expect("sampled the fork activity").stall_ms + SAMPLE_MS;
+    assert!(
+        timer_gap_ms < MAX_TIMER_GAP_MS,
+        "{label}: longest event-loop timer gap {timer_gap_ms} ms crossed the 50 ms bound"
     );
     result
 }

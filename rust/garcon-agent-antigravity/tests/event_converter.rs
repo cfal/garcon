@@ -109,3 +109,21 @@ fn recorded_antigravity_event_converter_cases_match() {
         dispatch,
     );
 }
+
+#[test]
+fn matches_only_the_complete_marker_chunk() {
+    assert_eq!(
+        split_executor_error("agent executor error: quoted by the model").failure,
+        None
+    );
+    assert_eq!(
+        split_executor_error("Note: \u{26a0} agent executor error: not at a line start").failure,
+        None
+    );
+    assert_eq!(
+        split_executor_error("\n\u{26a0} agent executor error: Error 429\n")
+            .failure
+            .as_deref(),
+        Some("Antigravity agent executor error: Error 429")
+    );
+}

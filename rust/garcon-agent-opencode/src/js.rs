@@ -3,20 +3,19 @@
 //! chaining, an `AbortController`'s reason, and one error object shared by
 //! several consumers.
 
-use std::cell::{OnceCell, Ref, RefCell, RefMut};
+use std::cell::{Ref, RefCell, RefMut};
 use std::error::Error;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-pub use garcon_base::errors::SharedDiagnosticError as SharedError;
-use garcon_base::errors::{NamedError, abort_error};
+use garcon_base::errors::NamedError;
+pub use garcon_base::{abort_signal::AbortSignal, errors::SharedDiagnosticError as SharedError};
 use garcon_js::json::Opaque;
 use garcon_js::trim;
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
-use tokio_util::sync::CancellationToken;
 
 static NULL: LazyLock<Value> = LazyLock::new(|| Value::Null);
 
@@ -119,64 +118,6 @@ pub fn error_of<'a, T: Error + 'static>(error: &'a (dyn Error + 'static)) -> Opt
     match error.downcast_ref::<SharedError>() {
         Some(shared) => shared.source()?.downcast_ref::<T>(),
         None => error.downcast_ref::<T>(),
-    }
-}
-
-/// An `AbortController` together with the `AbortSignal` its callers hold. The
-/// token ends waits; the reason is what `throwIfAborted()` throws.
-#[derive(Debug, Clone, Default)]
-pub struct AbortSignal {
-    token: CancellationToken,
-    reason: Rc<OnceCell<SharedError>>,
-}
-
-impl AbortSignal {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// A signal that follows `token` and whose abort has no recorded reason.
-    pub fn from_token(token: CancellationToken) -> Self {
-        Self {
-            token,
-            reason: Rc::default(),
-        }
-    }
-
-    /// `controller.abort(reason)`: the first reason is the one kept.
-    pub fn abort(&self, reason: SharedError) {
-        let _ = self.reason.set(reason);
-        self.token.cancel();
-    }
-
-    pub fn aborted(&self) -> bool {
-        self.token.is_cancelled()
-    }
-
-    pub fn token(&self) -> &CancellationToken {
-        &self.token
-    }
-
-    /// `signal.reason`: `None` while the signal is not aborted, and the
-    /// default `AbortError` when it was aborted without a recorded reason.
-    pub fn reason(&self) -> Option<SharedError> {
-        self.aborted().then(|| self.abort_reason())
-    }
-
-    /// The reason of a signal that is known to be aborted.
-    pub fn abort_reason(&self) -> SharedError {
-        self.reason
-            .get()
-            .cloned()
-            .unwrap_or_else(|| abort_error().into())
-    }
-
-    /// `signal.throwIfAborted()`.
-    pub fn throw_if_aborted(&self) -> Result<(), Box<dyn Error>> {
-        match self.reason() {
-            Some(reason) => Err(reason.into()),
-            None => Ok(()),
-        }
     }
 }
 
