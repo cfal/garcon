@@ -33,12 +33,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS: f64 = 120_000.0;
 const MAX_OUTPUT_DURING_SEND: usize = 4 * 1024 * 1024;
 const READ_CHUNK: usize = 64 * 1024;
 
-/// The signals `AcpProcess::kill` takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AcpSignal {
-    Sigterm,
-    Sigkill,
-}
+pub use crate::lifecycle::process_control::TerminationSignal as AcpSignal;
 
 /// What the child's stdin reported for a write or a flush, as Bun's `FileSink`
 /// reports it.

@@ -12,7 +12,7 @@ use garcon_base::{
     KeyedLock,
     errors::abort_error,
     event_loop_stalls::ActivityTracker,
-    log::{Logger, create_logger},
+    log::{Logger, create_agent_logger},
     subscription::Subscription,
     unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
@@ -53,10 +53,8 @@ use garcon_http::{
     terminal_controller::TerminalController,
     ws::{BrowserChatServices, BrowserSockets, CHAT_TOPIC},
 };
-use garcon_interface::{
-    execution_runtime::ExecutionRuntimeApi, host::AgentLogger, resources::ExecutorResult,
-};
-use garcon_js::{Clock, clock::performance_now_ms, json::Opaque};
+use garcon_interface::{execution_runtime::ExecutionRuntimeApi, resources::ExecutorResult};
+use garcon_js::{Clock, clock::performance_now_ms};
 use garcon_ledger::{
     clear::TranscriptClearService,
     service::{GarconCommandSink, TranscriptLedgerService, TranscriptLedgerServiceOptions},
@@ -71,7 +69,6 @@ use garcon_stores::{
     settings::SettingsStore,
     tickets::setup::TicketRuntime,
 };
-use indexmap::IndexMap;
 use tokio_util::task::TaskTracker;
 
 use crate::scheduled_prompts::ScheduledPrompts;
@@ -538,7 +535,7 @@ pub(crate) async fn start_chat_surface(
         adoption: execution.adoption.clone(),
         executors: &execution.manager,
         sockets: &sockets,
-        logger: Rc::new(ControllerAgentLogger(create_logger("transcript-search"))),
+        logger: create_agent_logger("transcript-search"),
         activities: activities.clone(),
     })
     .await;
@@ -693,7 +690,7 @@ async fn open_chat_stores(
         Some(Rc::new(move |chat_id| {
             events.publish(ChatSurfaceEvent::CatalogChanged(chat_id))
         })),
-        Rc::new(ControllerAgentLogger(create_logger("transcript-adoption"))),
+        create_agent_logger("transcript-adoption"),
         clock.clone(),
     );
     let (metadata, metadata_source) = storage.open_metadata(workspace, clock).await?;
@@ -878,35 +875,6 @@ fn record_error(
     if let Err(error) = result {
         logger.warn(&format!("server: shutdown cleanup error: {error}"));
         first.get_or_insert(error);
-    }
-}
-
-struct ControllerAgentLogger(garcon_base::log::ScopedLogger);
-
-type AgentLogFields = IndexMap<String, Opaque>;
-
-impl AgentLogger for ControllerAgentLogger {
-    fn debug(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.debug(&format_agent_log(message, fields));
-    }
-
-    fn info(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.info(&format_agent_log(message, fields));
-    }
-
-    fn warn(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.warn(&format_agent_log(message, fields));
-    }
-
-    fn error(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.error(&format_agent_log(message, fields));
-    }
-}
-
-fn format_agent_log(message: &str, fields: Option<&AgentLogFields>) -> String {
-    match fields.and_then(|fields| serde_json::to_string(fields).ok()) {
-        Some(fields) => format!("{message} {fields}"),
-        None => message.into(),
     }
 }
 

@@ -49,6 +49,11 @@ enum RequestBodySource {
 }
 
 impl RequestBody {
+    #[cfg(feature = "test-support")]
+    pub fn empty_for_test(cancellation: CancellationToken) -> Self {
+        Self::buffered(Bytes::new(), cancellation)
+    }
+
     pub(crate) fn buffered(body: Bytes, cancellation: CancellationToken) -> Self {
         Self {
             source: RequestBodySource::Buffered(Full::new(body)),

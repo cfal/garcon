@@ -7,7 +7,10 @@ use garcon_base::{
     log::{Logger, create_logger},
 };
 use garcon_contract::snippets::{SnippetErrorCode, SnippetsMutationResponse};
-use garcon_js::{is_safe_integer, json::as_number};
+use garcon_js::{
+    is_safe_integer,
+    json::{as_number, is_truthy},
+};
 use garcon_stores::snippets::{
     errors::SnippetDomainError, service::SnippetService, store::SnippetStore,
 };
@@ -95,13 +98,7 @@ async fn mutate(snippets: &Rc<SnippetService>, action: Mutation, body: &Value) -
         .map(|number| number as u64);
     let id = body["id"].as_str();
     let snippet = &body["snippet"];
-    let has_snippet = match snippet {
-        Value::Null | Value::Bool(false) => false,
-        Value::String(text) => !text.is_empty(),
-        Value::Number(_) => as_number(snippet) != Some(0.0),
-        _ => true,
-    };
-    let (status, snapshot) = match (action, revision, id, has_snippet) {
+    let (status, snapshot) = match (action, revision, id, is_truthy(snippet)) {
         (Mutation::Create, Some(revision), _, true) => (
             StatusCode::CREATED,
             snippets.create(revision, snippet).await?,
