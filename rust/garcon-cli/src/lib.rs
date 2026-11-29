@@ -35,5 +35,8 @@ mod stdin;
 pub mod terminal_output;
 pub mod terminal_receipt;
 pub mod text_table;
+pub mod ticket_args;
+pub mod ticket_commands;
+pub mod ticket_output;
 pub mod ticket_stdin;
 pub mod transcript_message_format;

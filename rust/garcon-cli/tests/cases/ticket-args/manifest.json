@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-cli/tests/oracles/ticket-args.ts",
+  "tests": [],
+  "inputs": "rust/garcon-cli/tests/inputs/ticket-args.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 37,
+  "sha256": "ac59d4ab03ac2b4404d3a6d7323d6aee54dc76e8e513cd6a11525bff373ea196"
+}

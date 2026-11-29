@@ -59,6 +59,8 @@ use serde_json::{Value, json};
 
 #[path = "adoption_adapters/registered_input.rs"]
 mod registered_input;
+#[path = "adoption_adapters/runtime_fork.rs"]
+mod runtime_fork;
 #[path = "adoption_adapters/single_query.rs"]
 mod single_query;
 #[path = "adoption_adapters/transcript_commits.rs"]

@@ -2,6 +2,8 @@
 //! the Local runtime; only the shell calls this module. Required runtime
 //! bindings are not substituted by fallbacks while their owners are ported.
 
+mod title;
+
 use std::{
     cell::OnceCell,
     collections::HashSet,
@@ -55,6 +57,7 @@ use garcon_execution::{
         PersistedChatExecutionConfig, RunAgentTurnOptions, require_chat_execution_config,
     },
     steer_file_context::{QueuedSteerContentResolver, SteerFileContext},
+    title_generator::TitleGenerator,
     transcript_notice_writer::AppendTranscriptNotice,
     types::{ChatExecutionQueries, ExecutionOperationResult},
     working_directory_settlement::WorkingDirectorySettler,
@@ -68,6 +71,7 @@ use garcon_ledger::{
 use garcon_stores::{
     api_providers::{access::ApiProviderAccess, endpoint_resolver::ApiProviderEndpointResolver},
     executors::config_store::ExecutorConfigStore,
+    settings::SettingsStore,
 };
 
 pub struct ExecutionStartup {
@@ -130,6 +134,7 @@ pub struct ExecutionRuntimeBindings {
     pub preamble_selection: Rc<dyn InputPreambleSelection>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub launch_context: Rc<dyn LaunchContext>,
+    pub settings: Rc<SettingsStore>,
     pub max_sessions: f64,
 }
 
@@ -145,7 +150,7 @@ pub struct ExecutionReadHandles {
     command_ledger: Rc<CommandLedger>,
     pub adoption: Rc<ExecutionAdoption>,
     pub retain_executor_references: RetainExecutorReferences,
-    subscriptions: Vec<Box<dyn Fn()>>,
+    subscriptions: Vec<Box<dyn FnOnce()>>,
     dispatch: Option<PendingDispatch>,
 }
 
@@ -165,6 +170,7 @@ pub struct ExecutionHandles {
     pub coordinator: Rc<ChatExecutionCoordinator>,
     pub command_ledger: Rc<CommandLedger>,
     pub turn_runner: Rc<RegisteredTurnRunner>,
+    pub title_generator: Rc<TitleGenerator>,
 }
 
 impl Deref for ExecutionHandles {
@@ -207,6 +213,8 @@ impl ExecutionReadHandles {
         };
         // INFALLIBLE: only this consuming method takes the startup state.
         let dispatch = self.dispatch.take().expect("unbound execution startup");
+        let (title_generator, unsubscribe_title) = title::title_generator(&self, runtime.settings);
+        self.subscriptions.push(Box::new(unsubscribe_title));
         let turn_runner = Rc::new(RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
             chats: dispatch.chats.clone(),
             directory: self.directory.clone(),
@@ -299,6 +307,7 @@ impl ExecutionReadHandles {
             reads: self,
             coordinator,
             turn_runner,
+            title_generator,
         })
     }
 }
