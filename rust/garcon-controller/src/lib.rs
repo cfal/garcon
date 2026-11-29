@@ -5,6 +5,7 @@
 //! depends on an executor crate.
 
 pub mod attention_tracker;
+pub mod carryover_launch_context;
 mod chat_surface;
 pub mod config;
 pub mod execution;
