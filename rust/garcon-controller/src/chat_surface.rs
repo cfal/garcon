@@ -4,6 +4,7 @@ mod artifacts;
 mod carryover;
 mod commands;
 mod fork_handoff;
+mod metadata_changes;
 mod preamble_changes;
 mod runtime_binding;
 mod settings_changes;
