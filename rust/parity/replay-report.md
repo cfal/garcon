@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12752/12752 cases
-Matched natively: 122/12752 cases
-Matched via fallback: 12630/12752 cases
-Unported: 0/12752 cases
-Blocked by an unported step: 0/12752 cases
-After an unported write: 0/12752 cases
-Mismatching: 0/12752 cases
+Passed: 12767/12767 cases
+Matched natively: 122/12767 cases
+Matched via fallback: 12645/12767 cases
+Unported: 0/12767 cases
+Blocked by an unported step: 0/12767 cases
+After an unported write: 0/12767 cases
+Mismatching: 0/12767 cases
 
 ## Scenarios
 
@@ -62,7 +62,7 @@ Mismatching: 0/12752 cases
 | exhausted-revisions | 243/243 | 0/243 | 0 | 0 | 0 | 0 |
 | folders-seeded | 81/81 | 0/81 | 0 | 0 | 0 | 0 |
 | folders | 112/112 | 0/112 | 0 | 0 | 0 | 0 |
-| fork-handoff | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
+| fork-handoff | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
 | generation-actions | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
 | gh | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
 | git-generation | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
@@ -100,6 +100,7 @@ Mismatching: 0/12752 cases
 | telegram-token-test | 15/15 | 0/15 | 0 | 0 | 0 | 0 |
 | telegram | 87/87 | 0/87 | 0 | 0 | 0 | 0 |
 | terminals | 243/243 | 0/243 | 0 | 0 | 0 | 0 |
+| ticket-source | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
 | tickets-mutations | 857/857 | 0/857 | 0 | 0 | 0 | 0 |
 | tickets-surrogates | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
 | tickets | 979/979 | 0/979 | 0 | 0 | 0 | 0 |
