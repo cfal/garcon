@@ -164,16 +164,10 @@ pub fn run_guarded(name: &'static str, test: impl FnOnce()) {
 
 #[macro_export]
 macro_rules! remote_fault_test {
-    (#[exclusive] async fn $name:ident() $body:block) => {
-        $crate::remote_fault_test!(@run run_exclusive $name $body);
-    };
     (async fn $name:ident() $body:block) => {
-        $crate::remote_fault_test!(@run run_shared $name $body);
-    };
-    (@run $run:ident $name:ident $body:block) => {
         #[test]
         fn $name() {
-            $crate::support::remote_faults::$run(stringify!($name), || {
+            $crate::support::remote_faults::run_guarded(stringify!($name), || {
                 $crate::support::remote_faults::mark("building the Tokio runtime");
                 let runtime = tokio::runtime::Builder::new_current_thread()
                     .enable_all()

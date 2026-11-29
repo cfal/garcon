@@ -41,6 +41,9 @@ use tokio_util::sync::CancellationToken;
 const CUSTOM_MODEL: &str = "custom:Symbolic-0";
 const HOSTED_MODEL: &str = "claude-opus-4-6";
 
+#[path = "runtime/process_exit.rs"]
+mod process_exit;
+
 struct Environment {
     binary: String,
     home: String,
@@ -788,12 +791,17 @@ struct Admission {
     signal: CancellationToken,
     marked: Cell<bool>,
     hold: Option<(Notify, Notify)>,
+    reason: Option<&'static str>,
 }
 
 #[async_trait(?Send)]
 impl AgentExecutionAdmission for Admission {
     fn signal(&self) -> &CancellationToken {
         &self.signal
+    }
+
+    fn abort_reason(&self) -> Option<String> {
+        self.reason.map(str::to_owned)
     }
 
     async fn mark_started(&self) -> ExecutorResult<()> {

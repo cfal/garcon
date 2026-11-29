@@ -1,6 +1,6 @@
 use garcon_agents_common::usage::{
     model_prices::MODEL_PRICES,
-    usage_aggregator::UsageAggregator,
+    usage_aggregator::{UsageAggregation, UsageAggregator},
     usage_pricing::{lookup_model_price, price_table_key, price_usage_record},
     usage_record::{
         NativeUsageTokenTotals, UsageRecord, UsageSpeed, merge_usage_copies, parse_timestamp_ms,
@@ -162,4 +162,179 @@ fn usage_aggregate_counts_match_the_wire_boundary() {
             )
         },
     );
+}
+
+fn usage_record(timestamp: &str) -> UsageRecord {
+    UsageRecord {
+        timestamp_ms: date_parse(timestamp).unwrap(),
+        model: "claude-sonnet-5-5".into(),
+        session_id: "session-a".into(),
+        totals: NativeUsageTokenTotals {
+            uncached_input_tokens: Number(100.0),
+            cached_input_tokens: Number(1000.0),
+            cache_write_tokens: Number(0.0),
+            output_tokens: Number(50.0),
+            reasoning_tokens: Number(0.0),
+        },
+        cache_write_1h_tokens: Number(0.0),
+        speed: UsageSpeed::Standard,
+        dedupe_key: None,
+    }
+}
+
+fn usage_window(zone: &str) -> UsageAggregator {
+    UsageAggregator::new(UsageReadRequest {
+        since_day: "2026-10-01".into(),
+        until_day: "2026-10-31".into(),
+        time_zone: zone.into(),
+    })
+    .unwrap()
+}
+
+async fn aggregate(records: &[UsageRecord], zone: &str) -> UsageAggregation {
+    let mut aggregator = usage_window(zone);
+    for record in records {
+        aggregator.add(record);
+    }
+    aggregator
+        .finish(&mut EventLoopSteps::new("usage-test"), None)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn buckets_by_calendar_day_in_the_requested_zone() {
+    let late = usage_record("2026-10-15T06:30:00Z");
+    for (zone, expected) in [
+        ("UTC", "2026-10-15"),
+        ("America/Los_Angeles", "2026-10-14"),
+        ("Asia/Kolkata", "2026-10-15"),
+    ] {
+        let result = aggregate(std::slice::from_ref(&late), zone).await;
+        assert_eq!(
+            result
+                .buckets
+                .iter()
+                .map(|bucket| bucket.day.as_str())
+                .collect::<Vec<_>>(),
+            [expected],
+            "{zone}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn drops_records_outside_the_window() {
+    let result = aggregate(
+        &[
+            usage_record("2026-09-30T23:59:59Z"),
+            usage_record("2026-10-01T00:00:00Z"),
+            usage_record("2026-11-01T00:00:00Z"),
+        ],
+        "UTC",
+    )
+    .await;
+    assert_eq!(result.buckets.len(), 1);
+    assert_eq!(result.buckets[0].records, 1);
+}
+
+#[tokio::test]
+async fn counts_one_copy_of_a_request_seen_in_several_transcripts_at_its_earliest_time() {
+    let mut original = usage_record("2026-10-10T10:00:00Z");
+    original.dedupe_key = Some("msg:req".into());
+    let mut forked = original.clone();
+    forked.timestamp_ms = date_parse("2026-10-12T10:00:00Z").unwrap();
+    forked.session_id = "session-b".into();
+    let mut streamed = original.clone();
+    streamed.timestamp_ms = date_parse("2026-10-10T10:00:01Z").unwrap();
+    streamed.totals.output_tokens = Number(80.0);
+    let result = aggregate(&[forked, original, streamed], "UTC").await;
+    assert_eq!(result.buckets.len(), 1);
+    let bucket = &result.buckets[0];
+    assert_eq!(bucket.day, "2026-10-10");
+    assert_eq!(bucket.records, 1);
+    assert_eq!(bucket.sessions, 1);
+    assert_eq!(bucket.totals.output_tokens, 80);
+    assert_eq!(result.distinct_sessions, 1);
+}
+
+#[tokio::test]
+async fn keeps_unpriced_usage_as_tokens_without_inventing_a_cost() {
+    let mut unpriced = usage_record("2026-10-10T10:00:00Z");
+    unpriced.model = "unreleased-model".into();
+    let result = aggregate(&[unpriced, usage_record("2026-10-10T11:00:00Z")], "UTC").await;
+    let unpriced = result
+        .buckets
+        .iter()
+        .find(|bucket| bucket.model == "unreleased-model")
+        .unwrap();
+    assert_eq!(wire(unpriced)["costUsd"], 0);
+    assert_eq!(
+        (
+            unpriced.records,
+            unpriced.unpriced_records,
+            unpriced.unpriced_tokens
+        ),
+        (1, 1, 1150)
+    );
+    let priced = result
+        .buckets
+        .iter()
+        .find(|bucket| bucket.model == "claude-sonnet-5-5")
+        .unwrap();
+    let expected = (100.0 * 2.0 + 1000.0 * 0.1 + 50.0 * 10.0) / 1_000_000.0;
+    assert!((priced.cost_usd.0 - expected).abs() < 0.000_000_5);
+    assert_eq!(priced.unpriced_records, 0);
+}
+
+#[tokio::test]
+async fn counts_malformed_usage_only_inside_the_window_and_of_unknown_time_always() {
+    let mut usage = usage_window("UTC");
+    for time in [
+        date_parse("2026-10-05T00:00:00Z"),
+        date_parse("2026-08-05T00:00:00Z"),
+        None,
+    ] {
+        usage.add_malformed(time).unwrap();
+    }
+    let result = usage
+        .finish(&mut EventLoopSteps::new("usage-test"), None)
+        .await
+        .unwrap();
+    assert_eq!(result.malformed_records, 2);
+}
+
+#[tokio::test]
+async fn bounds_model_names_a_provider_writes() {
+    let mut record = usage_record("2026-10-10T10:00:00Z");
+    record.model = "x".repeat(500);
+    assert_eq!(
+        aggregate(&[record], "UTC").await.buckets[0].model,
+        "x".repeat(200)
+    );
+}
+
+#[tokio::test]
+async fn sorts_buckets_by_day_and_model_and_counts_distinct_sessions_across_them() {
+    let mut first = usage_record("2026-10-11T10:00:00Z");
+    first.model = "gpt-5.4".into();
+    first.session_id = "session-b".into();
+    let mut second = usage_record("2026-10-10T10:00:00Z");
+    second.model = "gpt-5.4".into();
+    let mut third = usage_record("2026-10-10T11:00:00Z");
+    third.model = "claude-opus-5-5".into();
+    let result = aggregate(&[first, second, third], "UTC").await;
+    assert_eq!(
+        result
+            .buckets
+            .iter()
+            .map(|bucket| format!("{} {}", bucket.day, bucket.model))
+            .collect::<Vec<_>>(),
+        [
+            "2026-10-10 claude-opus-5-5",
+            "2026-10-10 gpt-5.4",
+            "2026-10-11 gpt-5.4",
+        ]
+    );
+    assert_eq!(result.distinct_sessions, 2);
 }

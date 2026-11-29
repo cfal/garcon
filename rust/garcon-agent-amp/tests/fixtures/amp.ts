@@ -26,6 +26,12 @@ if (args[0] === 'usage') {
   const thread = args[2];
   if (thread !== id && thread !== sibling) throw Error('Unexpected thread');
   if (await Bun.file('exit-before-reading').exists()) process.exit(3);
+  if (await Bun.file('fence-rejected-write').exists()) {
+    process.once('SIGTERM', () => { void Bun.write('term-seen', ''); });
+    closeSync(0);
+    while (!(await Bun.file('allow-exit').exists())) await Bun.sleep(5);
+    process.exit(0);
+  }
   if (await Bun.file('close-prompt-input').exists()) {
     process.once('SIGTERM', async () => {
       await Bun.write('closed-prompt-terminated', '');
@@ -51,6 +57,24 @@ if (args[0] === 'usage') {
     const frame = JSON.parse(line);
     const content = frame.message.content;
     const text = content[0].text;
+    if (text === 'hold-exit') {
+      await new Promise<void>(resolve => {
+        process.once('SIGTERM', async () => {
+          send({ type: 'result', is_error: false });
+          closeSync(1);
+          await Bun.write('term-seen', '');
+          resolve();
+        });
+        void Bun.write('first-ready', '');
+      });
+      while (!(await Bun.file('allow-exit').exists())) await Bun.sleep(5);
+      process.exit(0);
+    }
+    if (text === 'fence-next') {
+      await Bun.write('next-ready', '');
+      send({ type: 'result', is_error: false });
+      process.exit(0);
+    }
     if (text === 'fail') process.exit(7);
     send({ type: 'user', message: { content } });
     if (text === 'hold') continue;

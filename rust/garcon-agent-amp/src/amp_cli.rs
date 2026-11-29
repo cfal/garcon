@@ -1,5 +1,8 @@
 //! Ports `server-agents/amp/src/agents/amp/amp-cli.ts`.
 
+#[cfg(all(test, unix))]
+mod tests;
+
 use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
@@ -21,7 +24,7 @@ use garcon_agents_common::{
     lifecycle::{
         process_control::TerminationSignal,
         process_exit_fence::{ProcessExitFence, TerminatingProcess, TerminationTimings},
-        process_input_failure::exit_code_after_input_failure,
+        process_input_failure::{PromptInputExitFailure, exit_code_after_input_failure},
     },
     shared::{
         idle_session_purger::{
@@ -631,9 +634,11 @@ impl AmpCliRuntime {
                     && !signal.is_some_and(CancellationToken::is_cancelled)
                     && let Some(code) = code
                 {
-                    return Err(format!(
-                        "Amp process exited while receiving its prompt (code {code})"
-                    )
+                    return Err(PromptInputExitFailure {
+                        provider: "Amp",
+                        code,
+                        cause: error,
+                    }
                     .into());
                 }
             }

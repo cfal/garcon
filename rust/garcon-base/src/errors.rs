@@ -2,7 +2,6 @@
 
 use std::borrow::Cow;
 use std::error::Error;
-use std::fmt;
 use std::io;
 use std::rc::Rc;
 
@@ -10,6 +9,10 @@ use garcon_contract::{
     chat_id::InvalidChatIdError, git_error::GitServiceError,
     server_runtime::ServerRuntimeContractError, terminal_error::TerminalError,
     ticket_validation::TicketValidationError,
+};
+pub use garcon_interface::diagnostics::{
+    DiagnosticError, ErrorMetadata, NamedError, SharedDiagnosticError, abort_error,
+    abort_error_with_message,
 };
 use garcon_interface::{
     errors::AgentIntegrationError, model_discovery_error::ModelDiscoveryUnavailableError,
@@ -35,30 +38,6 @@ use crate::{
 
 mod node_io_codes;
 
-#[derive(Clone, Copy, Debug)]
-pub struct ErrorMetadata<'a> {
-    pub name: &'a str,
-    pub code: Option<&'a str>,
-}
-
-impl<'a> ErrorMetadata<'a> {
-    const fn named(name: &'a str) -> Self {
-        Self { name, code: None }
-    }
-
-    const fn coded(name: &'a str, code: &'a str) -> Self {
-        Self {
-            name,
-            code: Some(code),
-        }
-    }
-}
-
-/// Explicitly preserves a typed error's metadata across the diagnostic boundary.
-pub trait DiagnosticError: Error + 'static {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_>;
-}
-
 #[derive(Clone, Copy)]
 pub enum ErrorInput<'a> {
     Error(&'a (dyn Error + 'static)),
@@ -77,39 +56,6 @@ impl<'a> ErrorInput<'a> {
     }
 }
 
-/// A foreign error with an explicit name and optional structured code.
-#[derive(Debug, thiserror::Error)]
-#[error("{message}")]
-pub struct NamedError {
-    pub name: String,
-    pub message: String,
-    pub code: Option<String>,
-}
-
-impl DiagnosticError for NamedError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: &self.name,
-            code: self.code.as_deref(),
-        }
-    }
-}
-
-/// The `AbortError` an aborted operation reports when nothing gave it a
-/// reason.
-pub fn abort_error() -> Box<dyn Error> {
-    Box::new(abort_error_with_message("The operation was aborted."))
-}
-
-/// An `AbortError` with the operation's own cancellation message.
-pub fn abort_error_with_message(message: impl Into<String>) -> NamedError {
-    NamedError {
-        name: "AbortError".to_owned(),
-        message: message.into(),
-        code: None,
-    }
-}
-
 /// The `TimeoutError` an operation reports when its own deadline passes.
 pub fn timeout_error() -> Box<dyn Error> {
     Box::new(NamedError {
@@ -119,60 +65,14 @@ pub fn timeout_error() -> Box<dyn Error> {
     })
 }
 
-/// Keeps one non-cloneable failure, and its diagnostics, for multiple waiters.
-#[derive(Clone, Debug)]
-pub struct SharedDiagnosticError {
-    source: Rc<dyn Error>,
-    name: String,
-    code: Option<String>,
-}
-
-impl SharedDiagnosticError {
-    pub fn new(source: Rc<dyn Error>, metadata: ErrorMetadata<'_>) -> Self {
-        Self {
-            source,
-            name: metadata.name.to_owned(),
-            code: metadata.code.map(str::to_owned),
-        }
-    }
-
-    pub fn from_diagnostic(error: impl DiagnosticError) -> Self {
-        let error = Rc::new(error);
-        let metadata = error.diagnostic_metadata();
-        Self::new(error.clone(), metadata)
-    }
-}
-
-impl From<Box<dyn Error>> for SharedDiagnosticError {
-    fn from(error: Box<dyn Error>) -> Self {
-        match error.downcast::<Self>() {
-            Ok(shared) => *shared,
-            Err(error) => {
-                let error: Rc<dyn Error> = Rc::from(error);
-                let metadata = error_metadata(error.as_ref());
-                Self::new(Rc::clone(&error), metadata)
-            }
-        }
-    }
-}
-
-impl fmt::Display for SharedDiagnosticError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self.source.as_ref(), formatter)
-    }
-}
-
-impl Error for SharedDiagnosticError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        Some(self.source.as_ref())
-    }
-}
-
-impl DiagnosticError for SharedDiagnosticError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: &self.name,
-            code: self.code.as_deref(),
+/// Captures backend error metadata before sharing the original error.
+pub fn share_error(error: Box<dyn Error>) -> SharedDiagnosticError {
+    match error.downcast::<SharedDiagnosticError>() {
+        Ok(shared) => *shared,
+        Err(error) => {
+            let error: Rc<dyn Error> = Rc::from(error);
+            let metadata = error_metadata(error.as_ref());
+            SharedDiagnosticError::new(Rc::clone(&error), metadata)
         }
     }
 }
@@ -383,8 +283,8 @@ mod tests {
             code: Some("FIXTURE_CODE".into()),
         }
         .into();
-        let shared = SharedDiagnosticError::from(error);
-        let forwarded = SharedDiagnosticError::from(Box::new(shared.clone()) as Box<dyn Error>);
+        let shared = share_error(error);
+        let forwarded = share_error(Box::new(shared.clone()));
         assert_eq!(error_metadata(&forwarded).name, "FixtureError");
         assert_eq!(error_metadata(&forwarded).code, Some("FIXTURE_CODE"));
         assert_eq!(forwarded.to_string(), "fixture failure");

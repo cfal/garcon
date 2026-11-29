@@ -170,43 +170,45 @@ mod tests {
     #[tokio::test]
     async fn a_group_signal_reaches_the_descendants_of_the_session_leader() {
         use std::process::Stdio;
-        use tokio::{fs, time::timeout};
+        use tokio::{
+            fs,
+            io::{AsyncBufReadExt, BufReader},
+        };
 
         let directory = tempfile::tempdir().unwrap();
         let mut command = Command::new("sh");
         command
             .current_dir(directory.path())
-            .stderr(Stdio::null())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .kill_on_drop(true)
             .args([
                 "-c",
-                r#"trap 'wait; exit' TERM
-                (
-                    sleep 3 &
-                    sleeper=$!
-                    trap 'kill -KILL "$sleeper"; wait "$sleeper"; printf received > received; exit 0' TERM
-                    : > ready
-                    wait "$sleeper"
-                ) &
-                wait"#,
+                r#"
+exec 3<&0
+trap 'wait; exit 0' TERM
+(
+    trap 'printf received > received; exit 0' TERM
+    : > ready
+    printf 'ready\n'
+    IFS= read -r unused <&3
+) &
+wait
+"#,
             ]);
         let mut child = spawn_in_own_session(&mut command).unwrap();
         let pid = i32::try_from(child.id().unwrap()).unwrap();
-        timeout(Duration::from_secs(2), async {
-            while !fs::try_exists(directory.path().join("ready"))
+        let mut stdout = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert_eq!(stdout.next_line().await.unwrap().as_deref(), Some("ready"));
+        assert!(
+            fs::try_exists(directory.path().join("ready"))
                 .await
                 .unwrap()
-            {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .unwrap();
+        );
         signal_group(pid, TerminationSignal::Sigterm).unwrap();
-        timeout(Duration::from_secs(2), child.wait())
-            .await
-            .unwrap()
-            .unwrap();
+        // EOF also releases an unsignalled descendant, so the regression fails instead of hanging.
+        drop(child.stdin.take().unwrap());
+        assert!(child.wait().await.unwrap().success());
         assert_eq!(
             fs::read_to_string(directory.path().join("received"))
                 .await

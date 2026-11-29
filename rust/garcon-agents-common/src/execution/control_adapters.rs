@@ -62,17 +62,27 @@ pub fn create_agent_steering(
     runtime: Rc<dyn RuntimeSteering>,
     new_id: Rc<dyn Fn() -> String>,
 ) -> Rc<dyn AgentSteering> {
-    let targets = Rc::new(AgentResourceTable::new(
-        producer.fixed_scope().clone(),
-        AgentSteerTargetKind::SteerTarget,
-        256,
-    ));
-    Rc::new(Steering {
-        producer,
-        runtime,
-        targets,
-        new_id,
-    })
+    Rc::new(Steering::new(producer, runtime, new_id))
+}
+
+impl Steering {
+    fn new(
+        producer: Rc<AgentProducerAdapter>,
+        runtime: Rc<dyn RuntimeSteering>,
+        new_id: Rc<dyn Fn() -> String>,
+    ) -> Self {
+        let targets = Rc::new(AgentResourceTable::new(
+            producer.fixed_scope().clone(),
+            AgentSteerTargetKind::SteerTarget,
+            256,
+        ));
+        Self {
+            producer,
+            runtime,
+            targets,
+            new_id,
+        }
+    }
 }
 
 #[async_trait(?Send)]
@@ -155,3 +165,6 @@ impl AgentSteering for Steering {
             .await
     }
 }
+
+#[cfg(test)]
+mod tests;
