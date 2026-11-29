@@ -1,4 +1,4 @@
-use std::{error::Error, rc::Rc};
+use std::{error::Error, future::Future, rc::Rc};
 
 use garcon_base::{log::Logger, subscription::Subscription};
 use garcon_http::{routes::auth::AuthRoutes, ws::ExecutorSockets};
@@ -59,6 +59,14 @@ impl ControllerResources {
                 }
             };
         }
+        let mut drain_error = None;
+        macro_rules! drain {
+            ($name:literal, $work:expr) => {
+                if let Err(error) = drain_phase(logger, $name, $work).await {
+                    drain_error.get_or_insert(error);
+                }
+            };
+        }
 
         // Stops the timers before the first await. What they left running is drained
         // once the listener has stopped adding work.
@@ -87,7 +95,7 @@ impl ControllerResources {
             listener.stop.cancel();
         }
         if let Some(chats) = &self.chats {
-            chats.sockets.shutdown().await;
+            drain!("browser socket drain", chats.sockets.shutdown());
             closed!("browser sockets");
         }
         let listener_result = match listener {
@@ -95,36 +103,50 @@ impl ControllerResources {
             None => Ok(()),
         };
         // No request can add schedule work once the listener has stopped.
-        let schedule_cleanup = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
-            if let Some(scheduled) = &scheduled {
-                scheduled.drain().await;
-            }
-        })
-        .await;
-        if schedule_cleanup.is_err() {
-            logger.warn("server: scheduled prompt drain timed out");
+        if let Some(scheduled) = &scheduled {
+            drain!("scheduled prompt drain", scheduled.drain());
         }
-        close!(auth_routes, |auth| auth.drain().await);
-        close!(executors, |executors| executors.drain().await);
+        close!(auth_routes, |auth| drain!("auth drain", auth.drain()));
+        close!(executors, |executors| drain!(
+            "executor config drain",
+            executors.drain()
+        ));
         // The original quiesces executors, drains background work, then disposes
         // executors and flushes stores (server/controller/server.ts:903,930-957).
-        let executor_cleanup = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+        drain!("executor change cleanup", async {
             if let Some(chats) = &self.chats {
-                chats.execution.manager.drain_mutations().await;
+                chats.execution.runtime.manager.drain_mutations().await;
             }
             close!(executor_changes, |changes| changes.stop().await);
-        })
-        .await;
-        if executor_cleanup.is_err() {
-            drop(self.executor_changes.take());
-            logger.warn("server: executor change cleanup timed out");
+        });
+        drop(self.executor_changes.take());
+        if let Some(features) = &self.features {
+            let mut feature_drain = std::pin::pin!(features.drain());
+            if let Err(error) =
+                drain_phase(logger, "workspace feature drain", &mut feature_drain).await
+            {
+                features.cancel_pending();
+                // Only task destruction remains after cancellation.
+                feature_drain.await;
+                drain_error.get_or_insert(error);
+            }
+            drain!("Telegram settings drain", features.drain_telegram_routes());
         }
         if let Some(chats) = &self.chats {
-            chats.settings.drain_catalog_mutations().await;
+            drain!(
+                "chat settings drain",
+                chats.settings.drain_catalog_mutations()
+            );
             closed!("chat settings");
         }
-        close!(providers, |providers| providers.drain().await);
-        close!(catalogs, |catalogs| catalogs.drain().await);
+        close!(providers, |providers| drain!(
+            "provider config drain",
+            providers.drain()
+        ));
+        close!(catalogs, |catalogs| drain!(
+            "catalog drain",
+            catalogs.drain()
+        ));
         let (chats_result, boards) = match self.chats.take() {
             Some(chats) => {
                 let boards = chats.boards.clone();
@@ -137,14 +159,32 @@ impl ControllerResources {
         close!(features, |features| features.close());
         close!(executor_sockets, |sockets| sockets.close());
         if let Some(boards) = boards {
-            boards.drain().await;
+            drain!("board drain", boards.drain());
             closed!("boards");
         }
-        close!(canvases, |canvases| canvases.drain().await);
+        close!(canvases, |canvases| drain!(
+            "canvas drain",
+            canvases.drain()
+        ));
         close!(tickets, |tickets| tickets.close());
         listener_result?;
-        executor_cleanup.map_err(|_| "server: executor change cleanup timed out")?;
-        schedule_cleanup.map_err(|_| "server: scheduled prompt drain timed out")?;
+        if let Some(error) = drain_error {
+            return Err(error);
+        }
         chats_result
     }
+}
+
+async fn drain_phase(
+    logger: &dyn Logger,
+    name: &str,
+    work: impl Future<Output = ()>,
+) -> Result<(), Box<dyn Error>> {
+    tokio::time::timeout(SHUTDOWN_TIMEOUT, work)
+        .await
+        .map_err(|_| {
+            let message = format!("server: {name} timed out");
+            logger.warn(&message);
+            message.into()
+        })
 }

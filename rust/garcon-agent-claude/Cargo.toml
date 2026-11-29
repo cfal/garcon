@@ -30,9 +30,6 @@ tokio.workspace = true
 tokio-util.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
 [dev-dependencies]
 garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }

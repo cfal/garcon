@@ -30,8 +30,9 @@ use garcon_execution::{
         AgentRuntimeRouterOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
     },
     session_types::{AgentSteerOptions, RunAgentTurnOptions},
+    turn_identity::TurnIdentity,
     types::{
-        AgentTurnRunnerPort, PrepareSteerDelivery, ProjectAdmissionPort,
+        AgentTurnRunnerPort, ChatExecutionQueries, PrepareSteerDelivery, ProjectAdmissionPort,
         QueuedAttachmentAdmissionPort, UserInputAdmissionOptions,
     },
 };
@@ -54,6 +55,8 @@ use tokio::sync::{Notify, oneshot};
 use super::{super::ServerEventWiringDeps, *};
 
 mod activity_recovery;
+mod ordering;
+mod wiring_contract;
 
 const CHAT: &str = "1000000000000001";
 const TURN: &str = "turn-1";
@@ -249,15 +252,15 @@ impl MetadataTranscriptSource for PreviewSource {
 }
 
 #[derive(Default)]
-struct Processing(Cell<bool>);
+struct Processing(Cell<bool>, RefCell<Vec<String>>);
 
 impl RunningChatSource for Processing {
-    fn is_chat_running(&self, _: &str) -> bool {
-        false
+    fn is_chat_running(&self, chat: &str) -> bool {
+        self.1.borrow().iter().any(|running| running == chat)
     }
 
     fn get_running_chat_ids_snapshot(&self) -> Vec<String> {
-        vec![]
+        self.1.borrow().clone()
     }
 }
 
@@ -279,9 +282,26 @@ impl TurnReservationSource for Processing {
     }
 }
 
+struct CoordinatorReservations(Rc<ChatExecutionCoordinator>);
+
+impl TurnReservationSource for CoordinatorReservations {
+    fn is_chat_turn_reserved(&self, chat: &str) -> bool {
+        self.0.is_chat_turn_reserved(chat)
+    }
+
+    fn get_turn_reserved_chat_ids(&self) -> Vec<String> {
+        self.0.get_turn_reserved_chat_ids()
+    }
+
+    fn is_chat_stop_in_flight(&self, chat: &str) -> bool {
+        self.0.is_chat_stop_in_flight(chat)
+    }
+}
+
 struct Fixture {
     events: Rc<RefCell<Vec<ServerWsMessage>>>,
     control_events: Rc<RefCell<Vec<String>>>,
+    catalog_dirty: Rc<RefCell<Vec<String>>>,
     ledger: Rc<TranscriptLedgerService>,
     store: Rc<TranscriptLedgerStore>,
     wiring: Rc<ServerEventWiring>,
@@ -297,6 +317,10 @@ struct Fixture {
 struct FixturePorts {
     input_transcript: Option<Rc<dyn AcceptedInputTranscriptPort>>,
     outcome_reader: Option<Rc<dyn garcon_chats::metadata_store::MetadataOutcomeReader>>,
+    replace_metadata: Option<Rc<super::super::ReplaceChatMetadata>>,
+    reconnecting_chat: Option<(&'static str, Rc<Cell<bool>>)>,
+    command_clock: Option<Rc<dyn Clock>>,
+    resend_candidates: Option<Rc<super::super::ResendCandidates>>,
 }
 
 impl Fixture {
@@ -307,6 +331,26 @@ impl Fixture {
     async fn open_with(
         workspace: &Path,
         ports: impl FnOnce(&Rc<TranscriptLedgerStore>, &Rc<TranscriptLedgerService>) -> FixturePorts,
+    ) -> Self {
+        Self::build(workspace, ports, |_, processing| processing.clone()).await
+    }
+
+    async fn open_with_coordinator_reservations(workspace: &Path) -> Self {
+        Self::build(
+            workspace,
+            |_, _| FixturePorts::default(),
+            |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
+        )
+        .await
+    }
+
+    async fn build(
+        workspace: &Path,
+        ports: impl FnOnce(&Rc<TranscriptLedgerStore>, &Rc<TranscriptLedgerService>) -> FixturePorts,
+        reservations: impl FnOnce(
+            &Rc<ChatExecutionCoordinator>,
+            &Rc<Processing>,
+        ) -> Rc<dyn TurnReservationSource>,
     ) -> Self {
         std::fs::write(workspace.join("chats.json"), json!({
             "version":6,"sessions":{CHAT:{
@@ -333,14 +377,21 @@ impl Fixture {
         ));
         let agents = agents(ledger.clone());
         let mut ports = ports(&store, &ledger);
+        let outcome_reader = ports.outcome_reader.take();
+        let replace_metadata = ports.replace_metadata.take();
+        let reconnecting_chat = ports.reconnecting_chat.take();
+        let command_clock = ports.command_clock.take();
+        let resend_candidates = ports.resend_candidates.take();
+        let coordinator = coordinator(clock.clone(), ports);
         let processing = Rc::new(Processing::default());
+        let reservations = reservations(&coordinator, &processing);
         let events = Rc::new(RefCell::new(Vec::new()));
         let control_events = Rc::new(RefCell::new(Vec::new()));
         let metadata = MetadataIndex::open(
             registry.clone(),
             Rc::new(PreviewSource(store.clone())),
             garcon_chats::metadata_store::MetadataIndexOptions {
-                outcome_reader: ports.outcome_reader.take(),
+                outcome_reader,
                 ..Default::default()
             },
         )
@@ -350,13 +401,18 @@ impl Fixture {
             metadata,
             processing: Rc::new(ChatProcessingActivity {
                 running: processing.clone(),
-                reservations: processing.clone(),
-                is_chat_executor_reconnecting: Rc::new(|_| false),
+                reservations,
+                is_chat_executor_reconnecting: Rc::new(move |chat| {
+                    reconnecting_chat
+                        .as_ref()
+                        .is_some_and(|(id, reconnecting)| *id == chat && reconnecting.get())
+                }),
             }),
             feeds: Rc::new(ChatTransientFeedStore::new("fixture-instance".into()).unwrap()),
             activities: Rc::default(),
-            replace_metadata: Rc::new(|_, _| async { Ok(()) }.boxed_local()),
-            resend_candidates: Rc::new(|_| Ok(vec![])),
+            replace_metadata: replace_metadata
+                .unwrap_or_else(|| Rc::new(|_, _| async { Ok(()) }.boxed_local())),
+            resend_candidates: resend_candidates.unwrap_or_else(|| Rc::new(|_| Ok(vec![]))),
             publish: {
                 let events = events.clone();
                 Rc::new(move |event| {
@@ -374,15 +430,24 @@ impl Fixture {
                 })
             },
         });
-        let coordinator = coordinator(clock.clone(), ports);
-        let commands = Rc::new(CommandLedger::new(Default::default(), clock.clone()).unwrap());
+        let commands = Rc::new(
+            CommandLedger::new(
+                Default::default(),
+                command_clock.unwrap_or_else(|| clock.clone()),
+            )
+            .unwrap(),
+        );
+        let catalog_dirty = Rc::new(RefCell::new(Vec::new()));
         let execution_events = wiring
             .wire_execution(
                 &coordinator,
                 &agents,
                 commands.clone(),
                 clock.clone(),
-                Rc::new(|_| {}),
+                Rc::new({
+                    let catalog_dirty = catalog_dirty.clone();
+                    move |chat| catalog_dirty.borrow_mut().push(chat.to_owned())
+                }),
             )
             .unwrap();
         let subscriptions = [
@@ -393,6 +458,7 @@ impl Fixture {
         Self {
             events,
             control_events,
+            catalog_dirty,
             ledger,
             store,
             wiring,
@@ -967,6 +1033,83 @@ async fn publishes_the_registry_project_path_after_persistence() {
                 reopened.get_chat(CHAT).unwrap().project_path,
                 "/srv/other-project"
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn publishes_the_reserved_phase_once_a_first_turn_chat_enters_the_registry() {
+    use garcon_chats::store::NewChatRegistryEntry;
+    use garcon_contract::{
+        chat_id::parse_chat_id, chat_types::ChatProcessingPhase, preambles::ChatPreambleSelection,
+    };
+
+    const FIRST_TURN: &str = "1000000000000002";
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open_with_coordinator_reservations(root.path()).await;
+            let registry = fixture.wiring.deps.registry.clone();
+            let reservation = fixture
+                .coordinator
+                .reserve_direct_turn(
+                    FIRST_TURN,
+                    &TurnIdentity {
+                        turn_id: Some(TURN.into()),
+                        client_request_id: Some(REQUEST.into()),
+                    },
+                )
+                .unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            assert!(
+                fixture.events.borrow().is_empty(),
+                "a chat outside the registry is not broadcast"
+            );
+
+            let (release, hold) = oneshot::channel();
+            drop(
+                fixture
+                    .wiring
+                    .queue
+                    .schedule(FIRST_TURN, "test barrier", async move {
+                        hold.await?;
+                        Ok(())
+                    }),
+            );
+            registry
+                .add_chat(NewChatRegistryEntry::new(
+                    parse_chat_id(&json!(FIRST_TURN)).unwrap(),
+                    "shell".into(),
+                    "fixture-model".into(),
+                    "/srv/first-turn-project".into(),
+                    ChatPreambleSelection {
+                        revision: 0,
+                        ordered_preamble_ids: vec![],
+                    },
+                ))
+                .unwrap();
+            assert!(
+                fixture.events.borrow().is_empty(),
+                "the republish waits behind earlier work queued for the chat"
+            );
+            release.send(()).unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            assert!(matches!(fixture.events.borrow().as_slice(), [
+                ServerWsMessage::ChatProcessingUpdated(processing),
+                ServerWsMessage::ChatActivityUpdated(_),
+            ] if processing.chat_id == FIRST_TURN
+                    && processing.phase == Some(ChatProcessingPhase::Running)));
+
+            fixture
+                .coordinator
+                .release_direct_turn(&reservation)
+                .await
+                .unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            assert!(matches!(&fixture.events.borrow().as_slice()[2..], [
+                ServerWsMessage::ChatProcessingUpdated(processing),
+                ServerWsMessage::ChatActivityUpdated(_),
+            ] if processing.chat_id == FIRST_TURN && processing.phase.is_none()));
         })
         .await;
 }

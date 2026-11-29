@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use garcon_base::{
     domain_error::DomainError, errors::NamedError, json_file_store::JsonFileStore,
-    keyed_lock::KeyedLock,
+    keyed_lock::KeyedLock, listener_set::ListenerSet, reference_retention::ReferenceLease,
+    subscription::Subscription,
 };
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::{
     agents::AgentModelOption,
     api_provider_templates::{ManagedHeaders, api_provider_template},
@@ -273,15 +273,9 @@ impl ApiProviderStore {
             }))
     }
 
-    pub fn retain_references(
-        self: &Rc<Self>,
-        next: &[String],
-        current: &[String],
-    ) -> Result<Box<dyn FnOnce()>> {
-        let guard = self
-            .references
-            .retain(next, current, |id| Ok(self.get_api_provider(id)?.is_some()))?;
-        Ok(Box::new(move || drop(guard)))
+    pub fn retain_references(&self, next: &[String], current: &[String]) -> Result<ReferenceLease> {
+        self.references
+            .retain(next, current, |id| Ok(self.get_api_provider(id)?.is_some()))
     }
 
     pub async fn create_api_provider(

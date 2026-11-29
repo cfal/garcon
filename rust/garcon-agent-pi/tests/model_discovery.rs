@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use std::{cell::Cell, os::unix::fs::PermissionsExt, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use futures::FutureExt;
 use garcon_agent_pi::{
@@ -10,6 +10,7 @@ use garcon_agent_pi::{
     },
 };
 use garcon_base::errors::{ErrorInput, diagnostic_error_code, error_metadata};
+use garcon_cases::fixtures::write_executable;
 use garcon_interface::{
     host::AgentEnvironmentReader, model_discovery_error::ModelDiscoveryUnavailableError,
     resources::ExecutorResult,
@@ -60,15 +61,12 @@ async fn strict_discovery_preserves_stale_models_and_the_pi_diagnostic_after_era
 async fn the_output_cap_preserves_the_exit_diagnostic_from_bun() {
     let directory = tempfile::tempdir().unwrap();
     let binary = directory.path().join("pi");
-    fs::write(
+    write_executable(
         &binary,
         b"#!/bin/sh\nexec dd if=/dev/zero bs=65536 count=100\n",
+        0o700,
     )
-    .await
     .unwrap();
-    fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))
-        .await
-        .unwrap();
     let oracle = Command::new("bun")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -96,12 +94,12 @@ async fn the_output_cap_preserves_the_exit_diagnostic_from_bun() {
 async fn reads_the_completed_listing_and_stops_a_descendant_that_inherits_the_pipe() {
     let directory = tempfile::tempdir().unwrap();
     let binary = directory.path().join("pi");
-    fs::write(&binary, include_bytes!("fixtures/model-discovery.sh"))
-        .await
-        .unwrap();
-    fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))
-        .await
-        .unwrap();
+    write_executable(
+        &binary,
+        include_bytes!("fixtures/model-discovery.sh"),
+        0o700,
+    )
+    .unwrap();
 
     let cancel = CancellationToken::new();
     let release = cancel.clone();

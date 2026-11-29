@@ -1,13 +1,11 @@
 //! Initializes the two catalog stores in the original startup order.
 
+use garcon_base::reference_retention::RetainReferences;
 use std::rc::Rc;
 
 use garcon_js::Clock;
 
-use crate::{
-    api_providers::assignments::RetainExecutorReferences,
-    preambles::{setup::initialize_preamble_store, store::PreambleStore},
-};
+use crate::preambles::{setup::initialize_preamble_store, store::PreambleStore};
 
 use super::{Result, short_name_coordinator::assert_catalogs_do_not_overlap, store::SnippetStore};
 
@@ -19,7 +17,7 @@ pub struct SnippetAndPreambleStores {
 pub async fn initialize_snippet_and_preamble_stores(
     workspace_dir: &str,
     clock: &dyn Clock,
-    retain: Option<RetainExecutorReferences>,
+    retain: Option<RetainReferences>,
 ) -> Result<SnippetAndPreambleStores> {
     let snippets = SnippetStore::open(workspace_dir).await?;
     let preambles = initialize_preamble_store(workspace_dir, clock, retain).await?;

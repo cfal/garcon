@@ -281,6 +281,57 @@ async fn fixture_with_local(local: Rc<Runtime>) -> (TempDir, Rc<ExecutorManager>
 }
 
 #[tokio::test]
+async fn failed_remote_install_disposes_the_already_installed_runtime_and_local() {
+    #[derive(Default)]
+    struct FailingFactory(Factory);
+    impl RemoteExecutorFactory for FailingFactory {
+        fn create(
+            &self,
+            options: CreateRemoteExecutor,
+        ) -> ExecutorResult<Rc<dyn ManagedRemoteExecutor>> {
+            if self.0.0.borrow().is_some() {
+                return Err("synthetic remote installation failure".into());
+            }
+            self.0.create(options)
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let config = ExecutorConfigStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            for label in ["First", "Second"] {
+                config
+                    .create(
+                        json!({"direction": "executor-connects", "label": label}),
+                        Some("https://synthetic.test".into()),
+                    )
+                    .await
+                    .unwrap();
+            }
+            let local = Rc::new(Runtime::new("local", ExecutorAvailability::Ready));
+            let factory = Rc::new(FailingFactory::default());
+            let error = ExecutorManager::start(ExecutorManagerOptions {
+                local: local.clone(),
+                config,
+                remote_factory: factory.clone(),
+                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                logger: Rc::new(create_logger("executor-manager-test")),
+            })
+            .await
+            .err()
+            .expect("the second install must fail");
+            assert_eq!(error.to_string(), "synthetic remote installation failure");
+            let remote = factory.0.0.take().unwrap();
+            assert_eq!(remote.availability(), ExecutorAvailability::Disposed);
+            assert_eq!(local.availability(), ExecutorAvailability::Disposed);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn offline_local_starts_and_lists_without_runtime_information() {
     const OFFLINE_LOCAL_WIRE: &str = concat!(
         r#"{"id":"local","label":"Local","kind":"local","enabled":true,"direction":null,"#,
@@ -377,9 +428,9 @@ async fn trace(scenario: &str) -> Value {
     match scenario {
         "offline" => error = domain_result(manager.require_executor(ID).map_err(Into::into)),
         "retain" => {
-            let release = retain(&[Some(ID)], &[]).unwrap();
+            let release = retain(&[ID.into()], &[]).unwrap();
             error = domain_result(manager.remove(ID.into(), None).await);
-            release();
+            drop(release);
             manager.remove(ID.into(), None).await.unwrap();
         }
         "disruptive" | "grants" => {
@@ -412,14 +463,14 @@ async fn trace(scenario: &str) -> Value {
             } else {
                 manager.dispose().await.unwrap();
             }
-            error = domain_result(retain(&[Some(ID)], &[]));
-            retain(&[], &[Some(ID)]).unwrap()();
+            error = domain_result(retain(&[ID.into()], &[]));
+            drop(retain(&[], &[ID.into()]).unwrap());
             let result = domain_result(manager.remove(ID.into(), None).await);
             effects.borrow_mut().push(result["code"].clone());
         }
         "deleted" => {
             manager.remove(ID.into(), None).await.unwrap();
-            error = domain_result(retain(&[Some(ID)], &[]));
+            error = domain_result(retain(&[ID.into()], &[]));
         }
         "changing" => {
             let result = Rc::new(RefCell::new(Value::Null));
@@ -427,7 +478,7 @@ async fn trace(scenario: &str) -> Value {
                 assert_removable: Rc::new({
                     let result = result.clone();
                     move |id| {
-                        result.replace(domain_result(retain(&[Some(id)], &[])));
+                        result.replace(domain_result(retain(&[id.into()], &[])));
                         Ok(())
                     }
                 }),

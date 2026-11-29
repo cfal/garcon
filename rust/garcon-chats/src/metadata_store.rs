@@ -29,7 +29,7 @@ use garcon_js::{Clock, InvalidTimeValue, SystemClock, to_iso_string, utf16};
 use indexmap::IndexMap;
 use serde::Serialize;
 use tokio::sync::{Mutex, oneshot};
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     carryover::segments::carry_over_revision,
@@ -175,6 +175,7 @@ pub struct MetadataIndex {
     closed: Cell<bool>,
     repair_waiters: RefCell<Option<Vec<oneshot::Sender<()>>>>,
     save_timer: RefCell<Option<CancellationToken>>,
+    saves: TaskTracker,
     write_lock: Mutex<()>,
 }
 
@@ -220,6 +221,7 @@ impl MetadataIndex {
                 closed: Cell::new(false),
                 repair_waiters: RefCell::new(None),
                 save_timer: RefCell::new(None),
+                saves: TaskTracker::new(),
                 write_lock: Mutex::new(()),
             }
         });
@@ -348,6 +350,7 @@ impl MetadataIndex {
 
     pub async fn close(&self) {
         self.closed.set(true);
+        self.cancel_save_timer();
         let (sender, receiver) = oneshot::channel();
         if let Some(waiters) = self.repair_waiters.borrow_mut().as_mut() {
             waiters.push(sender);
@@ -631,7 +634,7 @@ impl MetadataIndex {
     }
 
     fn schedule_save(self: &Rc<Self>) {
-        if self.options.path.is_none() {
+        if self.closed.get() || self.options.path.is_none() {
             return;
         }
         let cancel = CancellationToken::new();
@@ -640,7 +643,7 @@ impl MetadataIndex {
         }
         let index = Rc::downgrade(self);
         let delay = self.options.save_delay;
-        tokio::task::spawn_local(async move {
+        self.saves.spawn_local(async move {
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => {},
@@ -655,12 +658,23 @@ impl MetadataIndex {
         });
     }
 
-    pub async fn flush(self: &Rc<Self>) -> Result<(), BoxError> {
+    fn cancel_save_timer(&self) {
         if let Some(timer) = self.save_timer.borrow_mut().take() {
             timer.cancel();
         }
+    }
+
+    pub async fn drain_saves(&self) {
+        self.saves.close();
+        self.saves.wait().await;
+    }
+
+    pub async fn flush(self: &Rc<Self>) -> Result<(), BoxError> {
+        self.cancel_save_timer();
         let index = self.clone();
-        tokio::task::spawn_local(async move { index.save().await }).await?
+        self.saves
+            .spawn_local(async move { index.save().await })
+            .await?
     }
 
     async fn save(&self) -> Result<(), BoxError> {

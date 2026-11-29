@@ -9,6 +9,8 @@ use std::{
 };
 
 use futures::{FutureExt, future::LocalBoxFuture};
+#[cfg(unix)]
+use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_group};
 use garcon_agents_common::{
     shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
     spawn_failure::spawn_failure,
@@ -228,15 +230,12 @@ async fn stop_discovery_process(
 
 #[cfg(unix)]
 async fn stop_discovery_group(_child: &mut Child, pid: Option<u32>) -> io::Result<()> {
-    use nix::{
-        errno::Errno,
-        sys::signal::{Signal, killpg},
-        unistd::Pid,
-    };
-    if let Some(pid) = pid {
-        match killpg(Pid::from_raw(pid as i32), Signal::SIGKILL) {
-            Ok(()) | Err(Errno::ESRCH | Errno::ENOENT) => {}
-            Err(error) => return Err(error.into()),
+    if let Some(pid) = pid.and_then(|pid| i32::try_from(pid).ok())
+        && let Err(error) = signal_group(pid, TerminationSignal::Sigkill)
+    {
+        let input = ErrorInput::Error(&error);
+        if !has_node_error_code(input, "ESRCH") && !has_node_error_code(input, "ENOENT") {
+            return Err(error);
         }
     }
     Ok(())

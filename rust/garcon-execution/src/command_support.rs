@@ -17,6 +17,7 @@ use garcon_js::trim;
 use garcon_ledger::{
     contracts::LedgerRowData, store::TranscriptLedgerStore, view_reader::TranscriptViewAdoption,
 };
+use tokio_util::task::TaskTracker;
 
 use crate::{
     command_ledger::{CommandLedgerRecord, CommandLedgerStatus, LedgerAcceptResult},
@@ -30,9 +31,15 @@ pub struct CommandSupport {
     pub adoption: Rc<dyn TranscriptViewAdoption>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub now: Rc<dyn Fn() -> f64>,
+    pub tasks: TaskTracker,
 }
 
 impl CommandSupport {
+    pub async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
+    }
+
     pub(crate) fn require_chat(&self, chat_id: &str) -> Result<(), CommandValidationError> {
         if !self.chats.has_chat(chat_id) {
             return Err(validation(
@@ -87,11 +94,12 @@ impl CommandSupport {
         let lock = self.chat_mutation_lock.clone();
         let keys: Vec<_> = chat_ids.iter().map(|id| format!("chat:{id}")).collect();
         // The operation keeps the lock through settlement after a request drops.
-        tokio::task::spawn_local(async move {
-            let keys: Vec<_> = keys.iter().map(String::as_str).collect();
-            lock.run_exclusive_many(&keys, || work(deadline)).await
-        })
-        .await?
+        self.tasks
+            .spawn_local(async move {
+                let keys: Vec<_> = keys.iter().map(String::as_str).collect();
+                lock.run_exclusive_many(&keys, || work(deadline)).await
+            })
+            .await?
     }
 
     pub fn throw_recorded_execution_failure(

@@ -50,7 +50,7 @@ use garcon_ledger::{
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionInput;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
 use crate::{
@@ -116,6 +116,7 @@ pub struct AgentHandoffService {
     attempts: RefCell<HashMap<String, Attempt>>,
     preparations: RefCell<HashMap<String, Rc<CancellationToken>>>,
     shutdown: CancellationToken,
+    tasks: TaskTracker,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +159,7 @@ impl AgentHandoffService {
             attempts: RefCell::default(),
             preparations: RefCell::default(),
             shutdown: CancellationToken::new(),
+            tasks: TaskTracker::new(),
         })
     }
 
@@ -173,10 +175,10 @@ impl AgentHandoffService {
         }
     }
 
-    /// After shutdown cancels recovery, waits for steps that had already entered.
-    pub async fn wait_for_recovery(&self) {
-        let running: Vec<_> = self.attempts.borrow().values().cloned().collect();
-        join_all(running).await;
+    /// After shutdown cancels recovery, waits for retry timers and active steps.
+    pub async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
     }
 
     pub async fn seed_continuation_ledger(
@@ -349,7 +351,7 @@ impl AgentHandoffService {
             .borrow_mut()
             .insert(id.clone(), active.clone());
         let service = self.clone();
-        tokio::task::spawn_local(async move {
+        self.tasks.spawn_local(async move {
             service.attempt_recovery(&recovery, retry).await;
             service.attempts.borrow_mut().remove(&id);
             let _ = done.send(());
@@ -401,7 +403,7 @@ impl AgentHandoffService {
             return;
         }
         let service = Rc::downgrade(self);
-        tokio::task::spawn_local(async move {
+        self.tasks.spawn_local(async move {
             tokio::select! {
                 () = recovery.stop.cancelled() => return,
                 () = tokio::time::sleep(retry_delay(retry)) => {},

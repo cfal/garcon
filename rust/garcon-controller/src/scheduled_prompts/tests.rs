@@ -1,3 +1,5 @@
+use garcon_base::reference_retention::ReferenceLease;
+
 use std::{
     cell::{Cell, RefCell},
     path::Path,
@@ -172,11 +174,11 @@ async fn fixture() -> Fixture {
         chat_ids: Rc::new(ChatIdAllocator::new(clock.clone())),
         retain_executor_references: Rc::new(|next, current| {
             assert!(next.is_empty() && current.is_empty());
-            Ok(Box::new(|| {}))
+            Ok(ReferenceLease::new(|| {}))
         }),
         retain_provider_references: Some(Rc::new(|next, current| {
             assert!(next.is_empty() && current.is_empty());
-            Ok(Box::new(|| {}))
+            Ok(ReferenceLease::new(|| {}))
         })),
         clock: clock.clone(),
     }));

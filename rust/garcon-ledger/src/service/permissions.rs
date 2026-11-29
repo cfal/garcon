@@ -448,7 +448,7 @@ impl TranscriptLedgerService {
             let control = claim.control();
             let retired = self.producers.retired.clone();
             let notifications = self.notifications.clone();
-            tokio::task::spawn_local(async move {
+            self.notifications.dispatch_later(async move {
                 for listener in retired.iter_live() {
                     if let Err(error) = listener(&control) {
                         notifications.report_error(error);

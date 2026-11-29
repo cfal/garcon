@@ -274,7 +274,7 @@ impl OpenCodeGlobalEventListener {
         attempt.ready_timer.replace(Some(spawn_local(async move {
             waiting.await;
             if let Some(attempt) = weak_attempt.upgrade() {
-                let failure = SharedError::new(OpenCodeTimeoutError::new(
+                let failure = SharedError::from_diagnostic(OpenCodeTimeoutError::new(
                     "OpenCode event stream readiness",
                     timeout_ms,
                 ));
@@ -404,7 +404,7 @@ impl OpenCodeGlobalEventListener {
                     return;
                 };
                 if listener.is_current(generation) && !(listener.options.is_shutting_down)() {
-                    signal.abort(SharedError::new(OpenCodeTimeoutError::new(
+                    signal.abort(SharedError::from_diagnostic(OpenCodeTimeoutError::new(
                         "OpenCode event stream heartbeat",
                         timeout_ms,
                     )));
@@ -425,7 +425,7 @@ impl OpenCodeGlobalEventListener {
         if !self.is_current(attempt.generation) {
             return;
         }
-        if !attempt.ready_observed.get() || error_of::<OpenCodeTimeoutError>(&*failure).is_some() {
+        if !attempt.ready_observed.get() || error_of::<OpenCodeTimeoutError>(&failure).is_some() {
             let reason = failure.to_string();
             if (self.options.mark_temporarily_unavailable)(reason.clone(), instance_generation) {
                 self.options.logger.warn(

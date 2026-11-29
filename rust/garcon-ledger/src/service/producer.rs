@@ -523,7 +523,7 @@ impl TranscriptLedgerService {
             run_id: run_id.into(),
         });
         // Prior commits reach their fanout before storage-failure lifecycle state.
-        tokio::task::spawn_local(async move {
+        self.notifications.dispatch_later(async move {
             for control in &controls {
                 for listener in retired.iter_live() {
                     if let Err(error) = listener(control) {

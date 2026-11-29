@@ -47,15 +47,15 @@ pub(super) fn create_git_generation_routes(
     settings: Rc<SettingsStore>,
 ) -> RouteMap<Route> {
     git::create_git_generation_routes(Rc::new(git::GitGenerationRoutes {
-        executors: execution.manager.clone(),
+        executors: execution.runtime.manager.clone(),
         settings,
         discovery: Rc::new(AgentGenerationSource {
-            directory: execution.directory.clone(),
-            catalog: execution.catalog.clone(),
+            directory: execution.runtime.directory.clone(),
+            catalog: execution.runtime.catalog.clone(),
         }),
         query: Rc::new(SingleQueryService {
-            directory: execution.directory.clone(),
-            endpoints: execution.endpoints.clone(),
+            directory: execution.runtime.directory.clone(),
+            endpoints: execution.runtime.endpoints.clone(),
         }),
     }))
 }

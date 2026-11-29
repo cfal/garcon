@@ -7,10 +7,10 @@ use std::cell::{OnceCell, Ref, RefCell, RefMut};
 use std::error::Error;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
+pub use garcon_base::errors::SharedDiagnosticError as SharedError;
 use garcon_base::errors::{NamedError, abort_error};
 use garcon_js::json::Opaque;
 use garcon_js::trim;
@@ -102,46 +102,10 @@ pub fn same_value_zero(left: &Value, right: &Value) -> bool {
     strictly_equal(left, right)
 }
 
-/// One failure every consumer sees the same way, as the original passes one
-/// `Error` object to each of them.
-#[derive(Debug, Clone)]
-pub struct SharedError(Rc<dyn Error>);
-
-impl SharedError {
-    pub fn new(error: impl Error + 'static) -> Self {
-        Self(Rc::new(error))
-    }
-}
-
-impl From<Box<dyn Error>> for SharedError {
-    fn from(error: Box<dyn Error>) -> Self {
-        match error.downcast::<Self>() {
-            Ok(shared) => *shared,
-            Err(error) => Self(Rc::from(error)),
-        }
-    }
-}
-
-impl Deref for SharedError {
-    type Target = dyn Error;
-
-    fn deref(&self) -> &Self::Target {
-        &*self.0
-    }
-}
-
-impl fmt::Display for SharedError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&*self.0, formatter)
-    }
-}
-
-impl Error for SharedError {}
-
 /// A `new Error(message)` of the original, or of the class `name` names, kept
 /// for more than one consumer.
 pub fn shared_error(name: &str, message: impl Into<String>) -> SharedError {
-    SharedError::new(NamedError {
+    SharedError::from_diagnostic(NamedError {
         name: name.to_owned(),
         message: message.into(),
         code: None,
@@ -153,7 +117,7 @@ pub fn shared_error(name: &str, message: impl Into<String>) -> SharedError {
 /// through a `SharedError`, which hides the class it holds.
 pub fn error_of<'a, T: Error + 'static>(error: &'a (dyn Error + 'static)) -> Option<&'a T> {
     match error.downcast_ref::<SharedError>() {
-        Some(shared) => shared.downcast_ref::<T>(),
+        Some(shared) => shared.source()?.downcast_ref::<T>(),
         None => error.downcast_ref::<T>(),
     }
 }

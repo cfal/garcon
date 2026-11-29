@@ -27,7 +27,6 @@ use crate::{
     },
     keyed_lock::LockAborted,
     path_boundary::{ProjectBoundaryError, ProjectPathError},
-    promise_timeout::PromiseTimeoutError,
     stored_json::MalformedStoredJsonError,
     workspace_lease::{
         AcquireWorkspaceLeaseError, LockHeldError, WorkspaceInUseError, WorkspaceLeaseCompromised,
@@ -99,11 +98,16 @@ impl DiagnosticError for NamedError {
 /// The `AbortError` an aborted operation reports when nothing gave it a
 /// reason.
 pub fn abort_error() -> Box<dyn Error> {
-    Box::new(NamedError {
+    Box::new(abort_error_with_message("The operation was aborted."))
+}
+
+/// An `AbortError` with the operation's own cancellation message.
+pub fn abort_error_with_message(message: impl Into<String>) -> NamedError {
+    NamedError {
         name: "AbortError".to_owned(),
-        message: "The operation was aborted.".to_owned(),
+        message: message.into(),
         code: None,
-    })
+    }
 }
 
 /// The `TimeoutError` an operation reports when its own deadline passes.
@@ -116,7 +120,7 @@ pub fn timeout_error() -> Box<dyn Error> {
 }
 
 /// Keeps one non-cloneable failure, and its diagnostics, for multiple waiters.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SharedDiagnosticError {
     source: Rc<dyn Error>,
     name: String,
@@ -129,6 +133,25 @@ impl SharedDiagnosticError {
             source,
             name: metadata.name.to_owned(),
             code: metadata.code.map(str::to_owned),
+        }
+    }
+
+    pub fn from_diagnostic(error: impl DiagnosticError) -> Self {
+        let error = Rc::new(error);
+        let metadata = error.diagnostic_metadata();
+        Self::new(error.clone(), metadata)
+    }
+}
+
+impl From<Box<dyn Error>> for SharedDiagnosticError {
+    fn from(error: Box<dyn Error>) -> Self {
+        match error.downcast::<Self>() {
+            Ok(shared) => *shared,
+            Err(error) => {
+                let error: Rc<dyn Error> = Rc::from(error);
+                let metadata = error_metadata(error.as_ref());
+                Self::new(Rc::clone(&error), metadata)
+            }
         }
     }
 }
@@ -285,7 +308,6 @@ pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a>
     named!(
         MalformedJsonError => "MalformedJsonError",
         MalformedStoredJsonError => "MalformedStoredJsonError",
-        PromiseTimeoutError => "PromiseTimeoutError",
         ServerRuntimeContractError => "ServerRuntimeContractError",
         InvalidChatIdError => "InvalidChatIdError",
         TicketValidationError => "TicketValidationError",
@@ -339,6 +361,11 @@ mod tests {
     fn standard_cancellation_errors_keep_their_javascript_names_and_messages() {
         for (error, name, message) in [
             (abort_error(), "AbortError", "The operation was aborted."),
+            (
+                Box::new(abort_error_with_message("Aborted")),
+                "AbortError",
+                "Aborted",
+            ),
             (timeout_error(), "TimeoutError", "The operation timed out."),
         ] {
             let input = ErrorInput::Error(error.as_ref());
@@ -346,6 +373,22 @@ mod tests {
             assert_eq!(error_message(input, None), message);
             assert_eq!(error_metadata(error.as_ref()).code, None);
         }
+    }
+
+    #[test]
+    fn shares_a_boxed_error_without_losing_its_diagnostics_or_source() {
+        let error: Box<dyn Error> = NamedError {
+            name: "FixtureError".into(),
+            message: "fixture failure".into(),
+            code: Some("FIXTURE_CODE".into()),
+        }
+        .into();
+        let shared = SharedDiagnosticError::from(error);
+        let forwarded = SharedDiagnosticError::from(Box::new(shared.clone()) as Box<dyn Error>);
+        assert_eq!(error_metadata(&forwarded).name, "FixtureError");
+        assert_eq!(error_metadata(&forwarded).code, Some("FIXTURE_CODE"));
+        assert_eq!(forwarded.to_string(), "fixture failure");
+        assert!(forwarded.source().unwrap().is::<NamedError>());
     }
 
     #[test]

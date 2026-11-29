@@ -111,6 +111,7 @@ async fn open(workspace: &Path) -> Fixture {
             ledger: ledger.clone(),
         })),
         outcome_reader: Some(Rc::new(ActivityReader(store.clone()))),
+        ..FixturePorts::default()
     })
     .await
 }

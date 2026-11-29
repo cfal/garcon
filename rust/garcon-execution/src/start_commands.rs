@@ -602,7 +602,7 @@ impl StartCommands {
         let generator = self.title_generator.clone();
         let chat = chat_id.clone();
         let prompt = prompt.to_owned();
-        tokio::task::spawn_local(async move {
+        self.support.tasks.spawn_local(async move {
             generator
                 .maybe_generate_chat_title(&chat, &prompt, None)
                 .await;

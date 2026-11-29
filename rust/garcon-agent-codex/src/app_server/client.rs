@@ -11,7 +11,16 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::errors::{SharedDiagnosticError, error_metadata};
+use garcon_agents_common::lifecycle::process_control::{
+    TerminationSignal, spawn_in_own_session, terminate_gracefully,
+};
+#[cfg(unix)]
+use garcon_agents_common::lifecycle::process_control::{signal_group, signal_process};
+use garcon_base::{
+    errors::{SharedDiagnosticError, error_metadata},
+    listener_set::ListenerSet,
+    subscription::Subscription,
+};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     resources::ExecutorResult,
@@ -29,6 +38,7 @@ use tokio::{
     process::Command,
     sync::{mpsc, oneshot, watch},
     task::AbortHandle,
+    time::Instant,
 };
 
 use super::{
@@ -46,7 +56,8 @@ pub const CODEX_STEER_ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(15
 pub type CodexCliResolver = Rc<
     dyn Fn(&IndexMap<String, String>) -> LocalBoxFuture<'static, ExecutorResult<ResolvedCodexCli>>,
 >;
-pub type CodexAppServerListener = Rc<dyn Fn(&CodexAppServerEvent) -> ExecutorResult<()>>;
+pub type CodexAppServerEventListener = dyn Fn(&CodexAppServerEvent) -> ExecutorResult<()>;
+pub type CodexAppServerListener = Rc<CodexAppServerEventListener>;
 
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{message}")]
@@ -170,33 +181,25 @@ struct CodexAppServerProcess {
     stdin: mpsc::UnboundedSender<WriterMessage>,
     exited: watch::Receiver<Option<i32>>,
     #[cfg(windows)]
-    signals: mpsc::UnboundedSender<ProcessSignal>,
-}
-
-#[derive(Clone, Copy)]
-enum ProcessSignal {
-    Terminate,
-    Kill,
+    signals: mpsc::UnboundedSender<TerminationSignal>,
 }
 
 impl CodexAppServerProcess {
-    fn signal(&self, signal: ProcessSignal) -> io::Result<()> {
+    fn signal(&self, signal: TerminationSignal) -> io::Result<()> {
         #[cfg(unix)]
         {
             if self.exited.borrow().is_some() {
                 return Ok(());
             }
-            let pid = libc::pid_t::try_from(self.pid).map_err(io::Error::other)?;
-            let (pid, signal) = match signal {
-                ProcessSignal::Terminate => (pid, libc::SIGTERM),
-                ProcessSignal::Kill => (-pid, libc::SIGKILL),
+            let pid = i32::try_from(self.pid).map_err(io::Error::other)?;
+            let result = match signal {
+                TerminationSignal::Sigterm => signal_process(pid, signal),
+                TerminationSignal::Sigkill => signal_group(pid, signal),
             };
-            // SAFETY: This ID belongs to the spawned child or its dedicated session.
-            if unsafe { libc::kill(pid, signal) } < 0 {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() != Some(libc::ESRCH) {
-                    return Err(error);
-                }
+            if let Err(error) = result
+                && error.raw_os_error() != Some(libc::ESRCH)
+            {
+                return Err(error);
             }
         }
         #[cfg(windows)]
@@ -204,11 +207,12 @@ impl CodexAppServerProcess {
         Ok(())
     }
 
-    async fn wait_for_exit(&self, timeout: Duration) -> bool {
+    async fn exit_by(&self, deadline: Instant) -> Option<()> {
         let mut exited = self.exited.clone();
-        tokio::time::timeout(timeout, exited.wait_for(Option::is_some))
+        tokio::time::timeout_at(deadline, exited.wait_for(Option::is_some))
             .await
             .is_ok()
+            .then_some(())
     }
 }
 
@@ -221,13 +225,14 @@ struct ClientState {
     initialized: bool,
     shutdown: Option<SharedTask<()>>,
     shutdown_requested: bool,
+    // Registrations the client keeps for its lifetime, as the original's listeners live on its emitter.
+    owned: Vec<Subscription>,
 }
 
 struct Client {
     options: CodexAppServerClientOptions,
     next_id: Cell<u64>,
-    next_listener: Cell<u64>,
-    listeners: RefCell<IndexMap<u64, CodexAppServerListener>>,
+    listeners: ListenerSet<CodexAppServerEventListener>,
     state: RefCell<ClientState>,
 }
 
@@ -253,35 +258,28 @@ impl CodexAppServerClient {
         Self(Rc::new(Client {
             options,
             next_id: Cell::new(1),
-            next_listener: Cell::new(1),
-            listeners: RefCell::new(IndexMap::new()),
+            listeners: ListenerSet::default(),
             state: RefCell::new(ClientState::default()),
         }))
     }
 
-    pub fn on_event(&self, listener: CodexAppServerListener) -> impl FnOnce() + use<> {
-        let id = self.0.next_listener.get();
-        self.0.next_listener.set(id + 1);
-        self.0.listeners.borrow_mut().insert(id, listener);
-        let client = Rc::downgrade(&self.0);
-        move || {
-            if let Some(client) = client.upgrade() {
-                client.listeners.borrow_mut().shift_remove(&id);
-            }
-        }
+    pub fn on_event(&self, listener: CodexAppServerListener) -> Subscription {
+        self.0.listeners.subscribe(listener)
     }
 
+    /// Keeps the registration until the client shuts down.
     pub(crate) fn on_event_with_client(
         &self,
         listener: impl Fn(&Self, &CodexAppServerEvent) -> ExecutorResult<()> + 'static,
     ) {
         let client = Rc::downgrade(&self.0);
-        let _unsubscribe = self.on_event(Rc::new(move |event| {
+        let subscription = self.on_event(Rc::new(move |event| {
             if let Some(client) = client.upgrade() {
                 listener(&Self(client), event)?;
             }
             Ok(())
         }));
+        self.0.state.borrow_mut().owned.push(subscription);
     }
 
     pub async fn connect(&self) -> ExecutorResult<Opaque> {
@@ -406,6 +404,8 @@ impl CodexAppServerClient {
             } else {
                 state.ready = None;
                 let Some(proc) = state.process.take() else {
+                    drop(state);
+                    self.release_owned();
                     return Ok(());
                 };
                 let client = self.clone();
@@ -421,7 +421,15 @@ impl CodexAppServerClient {
                 task
             }
         };
-        shutdown.await.map_err(shared_error)
+        let result = shutdown.await.map_err(shared_error);
+        // The process watcher emits Exit before the shutdown task resolves.
+        self.release_owned();
+        result
+    }
+
+    fn release_owned(&self) {
+        let owned = std::mem::take(&mut self.0.state.borrow_mut().owned);
+        drop(owned);
     }
 
     async fn start(&self) -> ExecutorResult<Opaque> {
@@ -608,8 +616,7 @@ impl CodexAppServerClient {
     }
 
     fn emit(&self, event: CodexAppServerEvent) -> ExecutorResult<()> {
-        let listeners: Vec<_> = self.0.listeners.borrow().values().cloned().collect();
-        for listener in listeners {
+        for listener in self.0.listeners.snapshot() {
             listener(&event)?;
         }
         Ok(())
@@ -646,18 +653,7 @@ impl CodexAppServerClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(unix)]
-        // SAFETY: setsid only invokes the OS to create the child's session.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() < 0 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(())
-                }
-            });
-        }
-        let mut child = command.spawn()?;
+        let mut child = spawn_in_own_session(&mut command)?;
         #[cfg(unix)]
         let pid = child
             .id()
@@ -899,18 +895,21 @@ impl CodexAppServerClient {
 
     async fn shutdown_process(&self, process: &CodexAppServerProcess) -> ExecutorResult<()> {
         let _ = process.stdin.send(WriterMessage::Close);
-        if process.wait_for_exit(self.0.options.shutdown_grace).await {
-            return Ok(());
-        }
-        process.signal(ProcessSignal::Terminate)?;
         if process
-            .wait_for_exit(self.0.options.shutdown_terminate)
+            .exit_by(Instant::now() + self.0.options.shutdown_grace)
             .await
+            .is_some()
         {
             return Ok(());
         }
-        process.signal(ProcessSignal::Kill)?;
-        if process.wait_for_exit(self.0.options.shutdown_kill).await {
+        let exit = terminate_gracefully(
+            self.0.options.shutdown_terminate,
+            self.0.options.shutdown_kill,
+            |signal| process.signal(signal),
+            |deadline| process.exit_by(deadline),
+        )
+        .await?;
+        if exit.is_some() {
             return Ok(());
         }
         Err(message("Codex app-server did not exit after SIGKILL"))
@@ -969,7 +968,7 @@ fn exit_code(status: ExitStatus) -> i32 {
 #[cfg(windows)]
 async fn wait_child(
     child: &mut tokio::process::Child,
-    mut signals: mpsc::UnboundedReceiver<ProcessSignal>,
+    mut signals: mpsc::UnboundedReceiver<TerminationSignal>,
 ) -> io::Result<ExitStatus> {
     loop {
         tokio::select! {

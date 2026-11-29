@@ -8,7 +8,6 @@ use garcon_base::{
     },
     http_body::MalformedJsonError,
     keyed_lock::LockAborted,
-    promise_timeout::PromiseTimeoutError,
 };
 use garcon_contract::{
     chat_id::parse_chat_id,
@@ -94,13 +93,11 @@ async fn filesystem_diagnostics_match_bun_for_the_same_failed_operation_and_path
 fn typed_errors_preserve_their_code_or_original_class_name() {
     let git = GitServiceError::new(GitServiceErrorCode::GIT_INVALID_INPUT, "fixture");
     let terminal = TerminalError::new(TerminalErrorCode::TERMINAL_NOT_FOUND, "fixture");
-    let time = PromiseTimeoutError::new("fixture", 10.0);
     let runtime = ServerRuntimeContractError::new("fixture");
     let chat = parse_chat_id(&Value::Null).unwrap_err();
     for (error, expected, is_code) in [
         (&git as &dyn std::error::Error, git.code.as_str(), true),
         (&terminal, "terminal-not-found", true),
-        (&time, "PromiseTimeoutError", false),
         (&runtime, "ServerRuntimeContractError", false),
         (&chat, "InvalidChatIdError", false),
         (&MalformedJsonError, "MalformedJsonError", false),

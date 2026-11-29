@@ -147,6 +147,10 @@ impl TranscriptLedgerService {
         self.notifications.subscribe(listener)
     }
 
+    pub async fn drain_commit_notifications(&self) {
+        self.notifications.drain().await;
+    }
+
     /// Captures a subscriber's state after dispatching the chat's commits accepted so far.
     pub fn capture_after_commit_dispatch<T: Default + 'static>(
         &self,
