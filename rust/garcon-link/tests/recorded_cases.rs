@@ -71,7 +71,7 @@ fn recorded_connection_url_cases_match() {
         ),
         1, // The random createExecutorSecret result.
         |function, args| match function {
-            "createExecutorSecret" => Ok(json!(create_executor_secret())),
+            "createExecutorSecret" => Ok(json!(create_executor_secret().unwrap())),
             "parseConnectionUrl" => {
                 let url = required_text(function, args.first())?;
                 Ok(validation(parse_connection_url(url)))
