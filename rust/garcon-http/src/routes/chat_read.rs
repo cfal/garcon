@@ -9,7 +9,7 @@ use garcon_base::{
 };
 use garcon_chats::store::{ChatRegistry, ChatRegistryPatch};
 use garcon_contract::{
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     chat_list::{MarkChatsReadEntry, MarkChatsReadResponse},
 };
 use garcon_js::{Clock, OptionalNullable, clock::to_iso_string, json::as_number, trim, utf16};
@@ -96,7 +96,7 @@ fn mark_read(registry: &Rc<ChatRegistry>, clock: &dyn Clock, body: &Value) -> Ro
                 )?;
             }
             results.push(MarkChatsReadEntry {
-                chat_id: parse_chat_id(&Value::String(id.to_owned()))?,
+                chat_id: ChatId::parse_str(id)?,
                 last_read_at: merged.to_owned(),
             });
         }

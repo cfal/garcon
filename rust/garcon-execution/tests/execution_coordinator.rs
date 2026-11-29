@@ -9,7 +9,7 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError, errors::error_metadata, keyed_lock::KeyedLock, log::create_logger,
-    unhandled_rejection_policy::install_unhandled_rejection_policy,
+    subscription::Subscription, unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
@@ -74,6 +74,7 @@ const VIEW: &str = "view-1";
 const TIME: &str = "1970-01-01T00:01:00.123Z";
 
 struct Ports {
+    stopped: RefCell<Option<Subscription>>,
     scenario: String,
     ready: Cell<bool>,
     running: Cell<bool>,
@@ -297,6 +298,7 @@ fn fixture_with_ids(
     new_id: impl Fn() -> String + 'static,
 ) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
     let ports = Rc::new(Ports {
+        stopped: RefCell::default(),
         scenario: scenario.into(),
         ready: Cell::new(!matches!(scenario, "receipt" | "receipt-failure" | "stale")),
         running: Cell::new(scenario == "provider"),
@@ -342,16 +344,20 @@ fn fixture_with_ids(
         new_id,
         || 0.0,
     );
-    let log = ports.clone();
-    coordinator.on_session_stopped(move |_, outcome, intent, turn| {
-        log.effect(json!([
-            "stopped",
-            outcome,
-            intent,
-            turn.and_then(|turn| turn.turn_id.as_deref())
-        ]));
-        Ok(())
-    });
+    let log = Rc::downgrade(&ports);
+    ports.stopped.replace(Some(coordinator.on_session_stopped(
+        move |_, outcome, intent, turn| {
+            if let Some(log) = log.upgrade() {
+                log.effect(json!([
+                    "stopped",
+                    outcome,
+                    intent,
+                    turn.and_then(|turn| turn.turn_id.as_deref())
+                ]));
+            }
+            Ok(())
+        },
+    )));
     (coordinator, ports)
 }
 

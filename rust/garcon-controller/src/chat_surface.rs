@@ -16,6 +16,7 @@ pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surf
 use std::{collections::HashSet, path::Path, rc::Rc};
 
 use async_trait::async_trait;
+use garcon_base::subscription::Subscription;
 use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
@@ -60,7 +61,7 @@ use garcon_http::{
         combined_messages::{CombinedMessageRoutes, create_combined_message_routes},
     },
     server_event_wiring::{ServerEventWiring, ServerEventWiringDeps},
-    ws::{BrowserSockets, ChatSessionStateHandler, ChatSubscribeHandler},
+    ws::{BrowserSockets, CHAT_TOPIC, ChatSessionStateHandler, ChatSubscribeHandler},
 };
 use garcon_interface::{
     host::AgentLogger, resources::ExecutorResult, transcript::AgentTranscriptSourceLocation,
@@ -398,7 +399,7 @@ impl ChatReadSurface {
         agents: &Rc<AgentRegistry>,
         sockets: &Rc<BrowserSockets>,
         activities: Rc<ActivityTracker>,
-    ) -> (Rc<ServerEventWiring>, Box<dyn Fn()>) {
+    ) -> (Rc<ServerEventWiring>, Subscription) {
         let wiring = ServerEventWiring::new(ServerEventWiringDeps {
             registry,
             metadata: self.metadata.clone(),
@@ -419,7 +420,7 @@ impl ChatReadSurface {
                 let sockets = Rc::downgrade(sockets);
                 Rc::new(move |event| {
                     if let Some(sockets) = sockets.upgrade() {
-                        sockets.publish("chat", &serde_json::to_vec(&event)?.into());
+                        sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
                     }
                     Ok(())
                 })
@@ -428,7 +429,7 @@ impl ChatReadSurface {
                 let sockets = Rc::downgrade(sockets);
                 Rc::new(move |event| {
                     if let Some(sockets) = sockets.upgrade() {
-                        sockets.publish("chat", &serde_json::to_vec(&event)?.into());
+                        sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
                     }
                     Ok(())
                 })

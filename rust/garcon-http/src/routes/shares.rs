@@ -4,17 +4,15 @@ mod page;
 
 pub use page::{SharedPageOptions, create_shared_page_routes};
 
-use std::{borrow::Cow, error::Error, rc::Rc};
+use std::{borrow::Cow, rc::Rc};
 
 use garcon_base::{
     domain_error::as_domain_error,
     errors::{ErrorInput, js_string},
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error_from_unknown,
 };
 use garcon_chats::{metadata_store::MetadataIndex, store::ChatRegistry};
 use garcon_contract::{
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     share_types::{
         RevokeShareResponse, ShareChatResponse, ShareStatusResponse, SharedChatMessagePage,
         SharedChatOrigin,
@@ -43,9 +41,9 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{malformed_json_response, response, route_error},
+    http_route::{response, route_error},
     http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
     rate_limit::{RateLimiter, RateLimits},
 };
 
@@ -107,15 +105,15 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
         let deps = Rc::clone(&share);
         async move {
             let signal = request.body().cancellation().clone();
-            let body = match parse_json_body(request).await {
-                Ok(body) => body,
-                Err(JsonBodyError::Malformed(_)) => return Ok(malformed_json_response()),
-                Err(JsonBodyError::Read(error)) => return Err(error as Box<dyn Error>),
-            };
+            let body = read_json_body(request).await?;
             // The capture slot and store locks outlive a disconnected caller's wait.
             let writes = deps.writes.clone();
             writes
-                .spawn_local(async move { json_result(post_share(&deps, &body, &signal).await) })
+                .spawn_local(async move {
+                    post_share(&deps, &body, &signal)
+                        .await
+                        .or_else(|error| unknown_error_response(error.as_ref()))
+                })
                 .await?
         }
     });
@@ -125,7 +123,11 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
         async move {
             let writes = deps.writes.clone();
             writes
-                .spawn_local(async move { json_result(delete_share(&deps, &url).await) })
+                .spawn_local(async move {
+                    delete_share(&deps, &url)
+                        .await
+                        .or_else(|error| unknown_error_response(error.as_ref()))
+                })
                 .await?
         }
     });
@@ -182,7 +184,7 @@ async fn post_share(
     let Some(session) = deps.registry.get_chat(chat) else {
         return Ok(route_error("Session not found", 404.0, None, None));
     };
-    let chat_id = parse_chat_id(&Value::String(chat.into()))?;
+    let chat_id = ChatId::parse_str(chat)?;
     let entry = deps
         .transcripts
         .with_stored_snapshot(
@@ -333,22 +335,10 @@ fn snapshot_bytes(
     Ok(bytes)
 }
 
-fn json_result(result: RouteResult) -> RouteResult {
-    match result {
-        Ok(reply) => Ok(reply),
-        Err(error) => {
-            Ok(
-                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?
-                    .map(Some),
-            )
-        }
-    }
-}
-
 fn share_storage_errors(result: RouteResult) -> RouteResult {
     match result {
         Err(error) if as_domain_error(error.as_ref()).is_some() => {
-            json_result(Err(error)).map(no_store)
+            unknown_error_response(error.as_ref()).map(no_store)
         }
         other => other,
     }

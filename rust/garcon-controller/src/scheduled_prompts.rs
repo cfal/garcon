@@ -36,8 +36,10 @@ use garcon_execution::{
     },
 };
 use garcon_http::{
-    compose_routes::RouteMap, http_route_types::Route,
-    routes::scheduled_prompts::create_scheduled_prompt_routes, ws::BrowserSockets,
+    compose_routes::RouteMap,
+    http_route_types::Route,
+    routes::scheduled_prompts::create_scheduled_prompt_routes,
+    ws::{BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
@@ -138,7 +140,7 @@ impl ScheduledPrompts {
         self.scheduler.on_invalidated(Rc::new(move |reason| {
             let payload = serde_json::to_vec(&ScheduledPromptsInvalidatedMessage::new(reason));
             if let (Some(sockets), Ok(payload)) = (sockets.upgrade(), payload) {
-                sockets.publish("chat", &payload.into());
+                sockets.publish(CHAT_TOPIC, &payload.into());
             }
         }));
     }

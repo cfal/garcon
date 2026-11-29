@@ -25,7 +25,7 @@ use garcon_contract::{
         AgentRunCommandRequest, AgentTurnAcknowledgement, AgentTurnCommandResponse, CommandStatus,
         PermissionFallbackPolicy,
     },
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     chat_modes::PermissionMode,
     chat_tag_mutations::{
         ApplyChatTagDeltaRequest, CHAT_TAG_ERROR_CODES, ChatTagSaveFailedCode,
@@ -231,7 +231,7 @@ impl SessionCommands {
             .clone()
             .filter(|turn| !turn.is_empty())
             .ok_or_else(|| format!("Agent turn command {} has no turnId", record.key))?;
-        let chat_id = parse_chat_id(&serde_json::Value::String(record.chat_id.clone()))?;
+        let chat_id = ChatId::parse_str(&record.chat_id)?;
         let chat = chat_id.as_str();
         if !duplicate || record.status == CommandLedgerStatus::Accepted {
             let options = RunAgentTurnOptions {

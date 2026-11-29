@@ -2,13 +2,13 @@
 
 Build: `native`
 
-Passed: 12478/12752 cases
-Matched natively: 12478/12752 cases
-Matched via fallback: 0/12752 cases
-Unported: 70/12752 cases
-Blocked by an unported step: 24/12752 cases
-After an unported write: 180/12752 cases
-Mismatching: 0/12752 cases
+Passed: 12730/12767 cases
+Matched natively: 12730/12767 cases
+Matched via fallback: 0/12767 cases
+Unported: 8/12767 cases
+Blocked by an unported step: 0/12767 cases
+After an unported write: 29/12767 cases
+Mismatching: 0/12767 cases
 
 ## Scenarios
 
@@ -62,7 +62,7 @@ Mismatching: 0/12752 cases
 | exhausted-revisions | 243/243 | 243/243 | 0 | 0 | 0 | 0 |
 | folders-seeded | 81/81 | 81/81 | 0 | 0 | 0 | 0 |
 | folders | 112/112 | 112/112 | 0 | 0 | 0 | 0 |
-| fork-handoff | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
+| fork-handoff | 13/13 | 13/13 | 0 | 0 | 0 | 0 |
 | generation-actions | 10/10 | 10/10 | 0 | 0 | 0 | 0 |
 | gh | 13/13 | 13/13 | 0 | 0 | 0 | 0 |
 | git-generation | 10/10 | 10/10 | 0 | 0 | 0 | 0 |
@@ -100,9 +100,10 @@ Mismatching: 0/12752 cases
 | telegram-token-test | 15/15 | 15/15 | 0 | 0 | 0 | 0 |
 | telegram | 87/87 | 87/87 | 0 | 0 | 0 | 0 |
 | terminals | 243/243 | 243/243 | 0 | 0 | 0 | 0 |
-| tickets-mutations | 674/857 | 674/857 | 8 | 24 | 151 | 0 |
+| ticket-source | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
+| tickets-mutations | 857/857 | 857/857 | 0 | 0 | 0 | 0 |
 | tickets-surrogates | 13/13 | 13/13 | 0 | 0 | 0 | 0 |
-| tickets | 925/979 | 925/979 | 54 | 0 | 0 | 0 |
+| tickets | 979/979 | 979/979 | 0 | 0 | 0 | 0 |
 | usage | 282/282 | 282/282 | 0 | 0 | 0 | 0 |
 | websocket-session | 32/32 | 32/32 | 0 | 0 | 0 | 0 |
 | workspace-seeded | 64/64 | 64/64 | 0 | 0 | 0 | 0 |

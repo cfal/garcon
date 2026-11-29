@@ -6,6 +6,7 @@ use garcon_contract::{
     ws_events::{PreamblesInvalidatedMessage, SnippetsInvalidatedMessage},
 };
 use garcon_execution::executor_manager::ExecutorManager;
+use garcon_http::ws::CHAT_TOPIC;
 use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
@@ -81,7 +82,7 @@ impl CatalogConfiguration {
                 let sockets = chats.sockets.clone();
                 move |reason| match serde_json::to_vec(&SnippetsInvalidatedMessage::new(reason)) {
                     Ok(payload) => {
-                        sockets.publish("chat", &payload.into());
+                        sockets.publish(CHAT_TOPIC, &payload.into());
                     }
                     Err(error) => create_logger("snippets").error(&format!(
                         "Failed to serialize snippets invalidation: {error}"
@@ -101,7 +102,7 @@ impl CatalogConfiguration {
                 let sockets = chats.sockets.clone();
                 move |reason| match serde_json::to_vec(&PreamblesInvalidatedMessage::new(reason)) {
                     Ok(payload) => {
-                        sockets.publish("chat", &payload.into());
+                        sockets.publish(CHAT_TOPIC, &payload.into());
                     }
                     Err(error) => create_logger("preambles").error(&format!(
                         "Failed to serialize preambles invalidation: {error}"

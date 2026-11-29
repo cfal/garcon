@@ -11,8 +11,8 @@ use garcon_contract::{
     self_handoff_contracts::parse_self_handoff_run_command_request,
 };
 use garcon_execution::{
-    command_project_path::StartProjectUnavailableError, fork_commands::ForkCommands,
-    handoff_commands::HandoffCommands, self_handoff_commands::SelfHandoffCommands,
+    fork_commands::ForkCommands, handoff_commands::HandoffCommands,
+    self_handoff_commands::SelfHandoffCommands,
 };
 use http::{Method, Request, StatusCode};
 use serde::Serialize;
@@ -20,12 +20,10 @@ use serde::Serialize;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body},
 };
 
-use super::{
-    command_error, command_error_with_control, read_body, validate_attachments, validation,
-};
+use super::{command_error, command_error_with_control, validate_attachments, validation};
 
 #[derive(Clone)]
 pub struct ForkHandoffRoutes {
@@ -57,7 +55,7 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
             async move {
                 let (parts, mut body) = request.into_parts();
                 let signal = body.cancellation().clone();
-                let value = read_body(Request::from_parts(parts, &mut body)).await?;
+                let value = read_json_body(Request::from_parts(parts, &mut body)).await?;
                 let result = async {
                     match command {
                         Command::Fork => {
@@ -118,9 +116,6 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
 }
 
 fn command_error_response(command: Command, error: &(dyn Error + 'static)) -> RouteResult {
-    let error = error
-        .downcast_ref::<StartProjectUnavailableError>()
-        .map_or(error, |path| &path.validation);
     match command {
         Command::Handoff => command_error_with_control(error),
         _ => command_error(error),

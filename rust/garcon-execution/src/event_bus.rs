@@ -3,12 +3,15 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::{
+    log::{Logger, ScopedLogger, create_logger},
+    subscription::Subscription,
+};
 use garcon_contract::command_output::CommandWorkingDirectory;
 use garcon_interface::producer::AgentRunFailureDetail;
 
 use crate::{
-    listener_dispatch::{ListenerWork, dispatch_listeners_sequentially},
+    listener_dispatch::{ListenerWork, LiveListeners, dispatch_listeners_sequentially},
     turn_identity::matches_turn_identity,
 };
 
@@ -42,43 +45,13 @@ type FinishedListener = dyn for<'a> Fn(
 type FailedListener =
     dyn for<'a> Fn(&'a str, &'a str, &'a str, Option<&'a TurnEventMetadata>) -> ListenerWork<'a>;
 
-struct Listeners<T: ?Sized>(RefCell<Vec<Rc<T>>>);
-
-impl<T: ?Sized> Default for Listeners<T> {
-    fn default() -> Self {
-        Self(RefCell::default())
-    }
-}
-
-impl<T: ?Sized> Listeners<T> {
-    fn add(&self, listener: Rc<T>) {
-        let mut listeners = self.0.borrow_mut();
-        if !listeners
-            .iter()
-            .any(|existing| Rc::ptr_eq(existing, &listener))
-        {
-            listeners.push(listener);
-        }
-    }
-
-    fn iter(&self) -> impl Iterator<Item = Rc<T>> {
-        let mut index = 0;
-        // Set iteration observes listeners added during dispatch, without borrowing across await.
-        std::iter::from_fn(move || {
-            let listener = self.0.borrow().get(index).cloned()?;
-            index += 1;
-            Some(listener)
-        })
-    }
-}
-
 pub struct AgentEventBus {
     active: RefCell<HashMap<String, TurnEventMetadata>>,
     settled: RefCell<HashMap<String, TurnEventMetadata>>,
-    sessions: Listeners<ChatListener>,
-    steerable: Listeners<ChatListener>,
-    finished: Listeners<FinishedListener>,
-    failed: Listeners<FailedListener>,
+    sessions: LiveListeners<ChatListener>,
+    steerable: LiveListeners<ChatListener>,
+    finished: LiveListeners<FinishedListener>,
+    failed: LiveListeners<FailedListener>,
     logger: ScopedLogger,
 }
 
@@ -93,10 +66,10 @@ impl AgentEventBus {
         Self {
             active: RefCell::default(),
             settled: RefCell::default(),
-            sessions: Listeners::default(),
-            steerable: Listeners::default(),
-            finished: Listeners::default(),
-            failed: Listeners::default(),
+            sessions: LiveListeners::default(),
+            steerable: LiveListeners::default(),
+            finished: LiveListeners::default(),
+            failed: LiveListeners::default(),
             logger: create_logger("agents:event-bus"),
         }
     }
@@ -146,20 +119,20 @@ impl AgentEventBus {
         self.active.borrow().get(chat_id).cloned()
     }
 
-    pub fn on_session_created(&self, listener: Rc<ChatListener>) {
-        self.sessions.add(listener);
+    pub fn on_session_created(&self, listener: Rc<ChatListener>) -> Subscription {
+        self.sessions.add(listener)
     }
 
-    pub fn on_run_steerable(&self, listener: Rc<ChatListener>) {
-        self.steerable.add(listener);
+    pub fn on_run_steerable(&self, listener: Rc<ChatListener>) -> Subscription {
+        self.steerable.add(listener)
     }
 
-    pub fn on_finished(&self, listener: Rc<FinishedListener>) {
-        self.finished.add(listener);
+    pub fn on_finished(&self, listener: Rc<FinishedListener>) -> Subscription {
+        self.finished.add(listener)
     }
 
-    pub fn on_failed(&self, listener: Rc<FailedListener>) {
-        self.failed.add(listener);
+    pub fn on_failed(&self, listener: Rc<FailedListener>) -> Subscription {
+        self.failed.add(listener)
     }
 
     pub async fn publish_session(&self, chat_id: &str) {
@@ -250,11 +223,11 @@ impl AgentEventBus {
         Some(metadata)
     }
 
-    async fn dispatch<'a, T: ?Sized>(
+    async fn dispatch<'a, T: ?Sized + 'static>(
         &self,
         event: &str,
         chat_id: &str,
-        listeners: &Listeners<T>,
+        listeners: &LiveListeners<T>,
         invoke: impl FnMut(Rc<T>) -> ListenerWork<'a>,
     ) {
         dispatch_listeners_sequentially(listeners.iter(), invoke, |error| {
