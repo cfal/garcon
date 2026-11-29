@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use garcon_base::{
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_logger},
+    subscription::Subscription,
 };
 use garcon_chats::{
     chat_list_projector::ChatListProjector,
@@ -60,6 +61,7 @@ pub(crate) struct SearchSurface {
     pub index: Rc<TranscriptSearchController>,
     settings: Rc<TranscriptSearchSettingsCoordinator>,
     status_subscription: SearchStatusSubscription,
+    registry_subscription: Subscription,
     off_availability: Box<dyn Fn()>,
 }
 
@@ -127,7 +129,7 @@ impl SearchSurface {
             );
         }
         let weak = Rc::downgrade(&index);
-        registry.subscribe(Rc::new(move |event| {
+        let registry_subscription = registry.subscribe(Rc::new(move |event| {
             let Some(index) = weak.upgrade() else {
                 return Ok(());
             };
@@ -184,6 +186,7 @@ impl SearchSurface {
             index,
             settings,
             status_subscription,
+            registry_subscription,
             off_availability,
         }
     }
@@ -204,6 +207,7 @@ impl SearchSurface {
     pub(crate) async fn close(self) {
         (self.off_availability)();
         drop(self.status_subscription);
+        drop(self.registry_subscription);
         self.index.close().await;
     }
 }

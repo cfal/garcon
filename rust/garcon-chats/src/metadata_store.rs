@@ -22,6 +22,7 @@ use garcon_base::{
     json_file_store::{JsonFileStore, JsonWriteOptions},
     log::{Logger, create_logger},
     stored_json::parse_stored_json,
+    subscription::Subscription,
 };
 use garcon_contract::{chat_activity::ChatRunOutcome, chat_id::ChatId, chat_types::ChatMessage};
 use garcon_js::{Clock, InvalidTimeValue, SystemClock, to_iso_string, utf16};
@@ -164,6 +165,7 @@ pub enum MetadataError {
 }
 
 pub struct MetadataIndex {
+    _registry_subscription: Subscription,
     registry: Rc<ChatRegistry>,
     transcripts: Rc<dyn MetadataTranscriptSource>,
     options: MetadataIndexOptions,
@@ -194,30 +196,33 @@ impl MetadataIndex {
         let entries = load_persisted(options.path.as_deref()).await;
         let mut entries = entries;
         entries.retain(|id, _| registry.has_chat(id));
-        let index = Rc::new(Self {
-            registry,
-            transcripts,
-            options,
-            outcomes,
-            entries: RefCell::new(entries),
-            validated: RefCell::new(HashSet::new()),
-            closed: Cell::new(false),
-            repair_waiters: RefCell::new(None),
-            save_timer: RefCell::new(None),
-            write_lock: Mutex::new(()),
-        });
-        let weak = Rc::downgrade(&index);
-        index.registry.subscribe(Rc::new(move |event| {
-            if let RegistryEvent::ChatRemoved(id, _) = event
-                && let Some(index) = weak.upgrade()
-            {
-                index.entries.borrow_mut().shift_remove(id.as_str());
-                index.validated.borrow_mut().remove(id.as_str());
-                index.outcomes.delete(id);
-                index.schedule_save();
+        let index = Rc::new_cyclic(|owner: &std::rc::Weak<Self>| {
+            let weak = owner.clone();
+            let subscription = registry.subscribe(Rc::new(move |event| {
+                if let RegistryEvent::ChatRemoved(id, _) = event
+                    && let Some(index) = weak.upgrade()
+                {
+                    index.entries.borrow_mut().shift_remove(id.as_str());
+                    index.validated.borrow_mut().remove(id.as_str());
+                    index.outcomes.delete(id);
+                    index.schedule_save();
+                }
+                Ok(())
+            }));
+            Self {
+                _registry_subscription: subscription,
+                registry,
+                transcripts,
+                options,
+                outcomes,
+                entries: RefCell::new(entries),
+                validated: RefCell::new(HashSet::new()),
+                closed: Cell::new(false),
+                repair_waiters: RefCell::new(None),
+                save_timer: RefCell::new(None),
+                write_lock: Mutex::new(()),
             }
-            Ok(())
-        }));
+        });
         index.schedule_save();
         index
     }

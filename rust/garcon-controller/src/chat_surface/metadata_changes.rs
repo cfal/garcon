@@ -12,7 +12,7 @@ pub(super) fn wire_metadata_changes(
     wiring: &Rc<ServerEventWiring>,
 ) -> Subscription {
     let wiring = Rc::downgrade(wiring);
-    registry.subscribe_scoped(Rc::new(move |event| {
+    registry.subscribe(Rc::new(move |event| {
         let (chat, activity, reason) = match event {
             RegistryEvent::ChatTagsUpdated(chat) => (
                 chat,

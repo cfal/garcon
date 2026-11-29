@@ -109,4 +109,9 @@ impl ExecutorChanges {
         self.tasks.close();
         self.tasks.wait().await;
     }
+
+    #[cfg(test)]
+    pub(super) fn tasks(&self) -> &TaskTracker {
+        &self.tasks
+    }
 }

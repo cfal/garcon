@@ -39,37 +39,31 @@ pub async fn load_listener_secret(data_dir: &str) -> ExecutorResult<String> {
     let file = native::join(&[data_dir, SECRET_FILE]);
     assert_private_file(&file).await?;
     let store = JsonFileStore::default();
-    let mut created = false;
-    let secret = store
-        .read_json_state_file(
+    if let Some(secret) = store
+        .read_json_state_file(&file, || None, |value| parse_secret(&value).map(Some))
+        .await?
+    {
+        return Ok(secret);
+    }
+    let secret = create_executor_secret()?;
+    #[derive(Serialize)]
+    struct Credential<'a> {
+        version: u8,
+        secret: &'a str,
+    }
+    store
+        .write_json_file_atomic(
             &file,
-            || {
-                created = true;
-                create_executor_secret()
+            &Credential {
+                version: 1,
+                secret: &secret,
             },
-            |value| parse_secret(&value),
+            JsonWriteOptions {
+                mode: Some(0o600),
+                ..Default::default()
+            },
         )
         .await?;
-    if created {
-        #[derive(Serialize)]
-        struct Credential<'a> {
-            version: u8,
-            secret: &'a str,
-        }
-        store
-            .write_json_file_atomic(
-                &file,
-                &Credential {
-                    version: 1,
-                    secret: &secret,
-                },
-                JsonWriteOptions {
-                    mode: Some(0o600),
-                    ..Default::default()
-                },
-            )
-            .await?;
-    }
     Ok(secret)
 }
 

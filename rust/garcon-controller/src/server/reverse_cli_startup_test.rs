@@ -48,7 +48,7 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
             fs::create_dir_all(workspace).await.unwrap();
             open_workspace(workspace).await.unwrap();
 
-            let secret = create_executor_secret();
+            let secret = create_executor_secret().unwrap();
             let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());
             options.no_tls = true;
             let worker = WebSocketLink::new(options).unwrap();

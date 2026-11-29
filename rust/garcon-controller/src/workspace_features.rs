@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
+    subscription::Subscription,
 };
 use garcon_chats::{
     chat_id_allocator::ChatIdAllocator,
@@ -42,7 +43,7 @@ use crate::{
         commands::WorkspaceReviewCommands,
         host::WorkspaceReviewHost,
         scanner::ArchiveReviewChat,
-        setup::{PullRequestReviewHandle, PullRequestReviewsDeps, PullRequestReviewsRuntime},
+        setup::{PullRequestReviewsDeps, PullRequestReviewsRuntime},
     },
     remote_settings::WorkspaceSettings,
     search::settings_coordinator::TranscriptSearchSettingsCoordinator,
@@ -51,6 +52,11 @@ use crate::{
 
 mod settings_broadcast;
 use settings_broadcast::SettingsBroadcast;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CLOSE_REVIEWS_ON_START: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 pub struct WorkspaceFeaturesOptions<'a> {
     pub workspace: &'a Path,
@@ -65,7 +71,6 @@ pub struct WorkspaceFeaturesOptions<'a> {
     pub telegram: Rc<TelegramSettingsStore>,
     pub providers: Rc<ApiProviderStore>,
     pub clock: Rc<dyn Clock>,
-    pub review_handle: PullRequestReviewHandle,
     pub project_base_path: String,
     pub search_settings: Rc<TranscriptSearchSettingsCoordinator>,
 }
@@ -73,10 +78,14 @@ pub struct WorkspaceFeaturesOptions<'a> {
 pub struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
     notifier: Rc<TelegramNotifier>,
-    // Held for the controller's lifetime: it owns the listeners it attached.
-    _tracker: Rc<AttentionTracker>,
-    _settings_broadcast: Rc<SettingsBroadcast>,
+    observers: Option<Observers>,
     routes: RouteMap<Route>,
+}
+
+struct Observers {
+    _reviews: [Subscription; 2],
+    _tracker: Rc<AttentionTracker>,
+    _settings_broadcast: SettingsBroadcast,
 }
 
 pub fn compose_workspace_features(
@@ -93,7 +102,6 @@ pub fn compose_workspace_features(
         telegram,
         providers,
         clock,
-        review_handle,
         project_base_path,
         search_settings,
     } = options;
@@ -128,9 +136,8 @@ pub fn compose_workspace_features(
             clock,
         },
     ));
-    review_handle.bind(reviews.clone());
     // Reviews are unavailable while their storage is, so a failed read is not a failed commit.
-    execution.registry.on_transcript_committed(Rc::new({
+    let off_transcript = execution.registry.subscribe_transcript_commits(Rc::new({
         let reviews = Rc::downgrade(&reviews);
         move |event| {
             if let Some(reviews) = reviews.upgrade() {
@@ -179,7 +186,7 @@ pub fn compose_workspace_features(
     );
     // The original settles a review's chat removal in a background task, so a
     // failed read is logged and never fails the removal itself.
-    registry.subscribe(Rc::new({
+    let off_chat_removed = registry.subscribe(Rc::new({
         let reviews = Rc::downgrade(&reviews);
         move |event| {
             if let RegistryEvent::ChatRemoved(chat, _) = event
@@ -192,6 +199,11 @@ pub fn compose_workspace_features(
             Ok(())
         }
     }));
+    let observers = Observers {
+        _reviews: [off_transcript, off_chat_removed],
+        _tracker: tracker,
+        _settings_broadcast: settings_broadcast,
+    };
     let routes = compose_routes([
         &create_pull_request_review_routes(reviews.clone()),
         &create_app_settings_routes(settings.clone(), remote_settings.clone()),
@@ -205,8 +217,7 @@ pub fn compose_workspace_features(
     Ok(WorkspaceFeatures {
         reviews,
         notifier,
-        _tracker: tracker,
-        _settings_broadcast: settings_broadcast,
+        observers: Some(observers),
         routes,
     })
 }
@@ -257,10 +268,15 @@ fn invalidated(sockets: &Rc<BrowserSockets>) -> Rc<dyn Fn(u64) -> ExecutorResult
 impl WorkspaceFeatures {
     // Review chats start only after the controller's terminal consumers are installed.
     pub fn start(&self) -> ExecutorResult<()> {
+        #[cfg(test)]
+        if CLOSE_REVIEWS_ON_START.replace(false) {
+            self.reviews.close();
+        }
         self.reviews.start()
     }
 
-    pub fn stop(&self) {
+    pub fn stop(&mut self) {
+        self.observers.take();
         self.reviews.stop();
     }
 

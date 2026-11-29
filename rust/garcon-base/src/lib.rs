@@ -20,6 +20,7 @@ pub mod http_error;
 pub mod interactive_deadline;
 pub mod json_file_store;
 pub mod keyed_lock;
+pub mod listener_set;
 pub mod log;
 pub mod path_boundary;
 pub mod portable_path;
