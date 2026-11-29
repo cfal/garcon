@@ -19,7 +19,7 @@ use garcon_base::{
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     registry_contracts::CarryOverSegmentRef,
-    store::{ChatRegistry, ReferenceLease, RetainReferences},
+    store::{ChatRegistry, ChatRegistryPatch, ReferenceLease, RetainReferences},
 };
 use garcon_contract::{agents::AgentExecutionPolicy, executors::effective_executor_id};
 use garcon_execution::{
@@ -62,8 +62,8 @@ use garcon_execution::{
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_js::clock::{SystemClock, performance_now_ms};
 use garcon_ledger::{
-    adoption::TranscriptAdoptionService, service::TranscriptLedgerService,
-    store::TranscriptLedgerStore,
+    adoption::TranscriptAdoptionService, contracts::LedgerRowData,
+    service::TranscriptLedgerService, store::TranscriptLedgerStore,
 };
 use garcon_stores::{
     api_providers::{access::ApiProviderAccess, endpoint_resolver::ApiProviderEndpointResolver},
@@ -82,9 +82,12 @@ pub struct ExecutionStartup {
 
 /// Allows the other stores to open with the manager's real executor reference
 /// guard, before constructing the registry and coordinator that need those stores.
+#[derive(Clone)]
 pub struct ExecutionFoundation {
     pub manager: Rc<ExecutorManager>,
     pub directory: Rc<AgentDirectory>,
+    pub catalog: Rc<AgentCatalogService>,
+    pub endpoints: Rc<ApiProviderEndpointResolver>,
     pub retain_executor_references: RetainExecutorReferences,
 }
 
@@ -351,21 +354,35 @@ where
     })
     .await?;
     let directory = Rc::new(AgentDirectory::new(manager.clone()));
-    let retain_executor_references = manager.retain_references();
-    let bindings = bind(ExecutionFoundation {
+    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+        options.provider_access,
+        Rc::new({
+            let directory = directory.clone();
+            move |agent_id, executor_id| {
+                directory
+                    .get(agent_id, Some(executor_id))
+                    .map(|agent| agent.descriptor.supported_endpoint_protocols.clone())
+                    .unwrap_or_default()
+            }
+        }),
+    ));
+    let catalog = Rc::new(AgentCatalogService::new(
+        directory.clone(),
+        endpoints.clone(),
+    ));
+    let foundation = ExecutionFoundation {
         manager: manager.clone(),
-        directory: directory.clone(),
-        retain_executor_references: retain_executor_references.clone(),
-    })
-    .await;
+        directory,
+        catalog,
+        endpoints,
+        retain_executor_references: manager.retain_references(),
+    };
+    let bindings = bind(foundation.clone()).await;
     let result = bindings.and_then(|(bindings, runtime)| {
         let handles = finish_reads(
             options.server_instance_id,
             options.unhandled_rejections,
-            manager.clone(),
-            directory,
-            options.provider_access,
-            retain_executor_references,
+            foundation,
             bindings,
         )?;
         Ok((handles, runtime))
@@ -386,28 +403,16 @@ async fn dispose_after_failed_start(manager: &Rc<ExecutorManager>) {
 fn finish_reads(
     server_instance_id: String,
     unhandled_rejections: Rc<UnhandledRejectionPolicy>,
-    manager: Rc<ExecutorManager>,
-    directory: Rc<AgentDirectory>,
-    provider_access: Rc<ApiProviderAccess>,
-    retain_executor_references: RetainExecutorReferences,
+    foundation: ExecutionFoundation,
     bindings: ExecutionReadBindings,
 ) -> ExecutionOperationResult<ExecutionReadHandles> {
-    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
-        provider_access,
-        Rc::new({
-            let directory = directory.clone();
-            move |agent_id, executor_id| {
-                directory
-                    .get(agent_id, Some(executor_id))
-                    .map(|agent| agent.descriptor.supported_endpoint_protocols.clone())
-                    .unwrap_or_default()
-            }
-        }),
-    ));
-    let catalog = Rc::new(AgentCatalogService::new(
-        directory.clone(),
-        endpoints.clone(),
-    ));
+    let ExecutionFoundation {
+        manager,
+        directory,
+        catalog,
+        endpoints,
+        retain_executor_references,
+    } = foundation;
     let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
         runtime: AgentRuntimeRouterOptions {
             registry: Rc::new(RouterChats(bindings.chats.clone())),
@@ -427,6 +432,24 @@ fn finish_reads(
         CommandLedgerOptions::default(),
         Rc::new(SystemClock),
     )?);
+    let unsubscribe_session_cache = bindings.ledger.subscribe_session_committed(Rc::new({
+        let chats = bindings.chats.clone();
+        move |event| {
+            let LedgerRowData::Session { detail } = &event.row.data else {
+                return Err("Session commit notification does not contain a session row".into());
+            };
+            chats.update_chat(
+                event.chat_id,
+                ChatRegistryPatch {
+                    agent_session_id: Some(Some(detail.agent_session_id.clone())),
+                    native_session: Some(detail.native_session.clone()),
+                    native_seed_receipt: Some(detail.native_seed_receipt.clone()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(())
+        }
+    }));
     let unsubscribe_transcript =
         registry.bind_transcript_commits(&bindings.ledger, command_ledger.clone());
     let startup = ChatExecutionStartup::new(
@@ -475,7 +498,11 @@ fn finish_reads(
         command_ledger,
         adoption: bindings.adoption,
         retain_executor_references,
-        subscriptions: vec![unsubscribe_transcript, unsubscribe_availability],
+        subscriptions: vec![
+            unsubscribe_session_cache,
+            unsubscribe_transcript,
+            unsubscribe_availability,
+        ],
         dispatch: Some(PendingDispatch {
             startup,
             chats: bindings.chats,
