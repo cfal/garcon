@@ -148,7 +148,13 @@ fn run_process(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    tokio::task::LocalSet::new().block_on(&runtime, run_until_shutdown(config, start_local))
+    let result =
+        tokio::task::LocalSet::new().block_on(&runtime, run_until_shutdown(config, start_local));
+    // The original calls process.exit once its orderly shutdown returns
+    // (server/controller/server.ts:971), so a blocking read left behind by the
+    // teardown cannot hold the process open. Dropping the runtime waits for it.
+    runtime.shutdown_background();
+    result
 }
 
 async fn run_until_shutdown(

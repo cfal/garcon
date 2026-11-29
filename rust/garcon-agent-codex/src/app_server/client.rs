@@ -11,7 +11,11 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::errors::{SharedDiagnosticError, error_metadata};
+use garcon_base::{
+    errors::{SharedDiagnosticError, error_metadata},
+    listener_set::ListenerSet,
+    subscription::Subscription,
+};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     resources::ExecutorResult,
@@ -46,7 +50,8 @@ pub const CODEX_STEER_ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(15
 pub type CodexCliResolver = Rc<
     dyn Fn(&IndexMap<String, String>) -> LocalBoxFuture<'static, ExecutorResult<ResolvedCodexCli>>,
 >;
-pub type CodexAppServerListener = Rc<dyn Fn(&CodexAppServerEvent) -> ExecutorResult<()>>;
+pub type CodexAppServerEventListener = dyn Fn(&CodexAppServerEvent) -> ExecutorResult<()>;
+pub type CodexAppServerListener = Rc<CodexAppServerEventListener>;
 
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{message}")]
@@ -221,13 +226,14 @@ struct ClientState {
     initialized: bool,
     shutdown: Option<SharedTask<()>>,
     shutdown_requested: bool,
+    // Registrations the client keeps for its lifetime, as the original's listeners live on its emitter.
+    owned: Vec<Subscription>,
 }
 
 struct Client {
     options: CodexAppServerClientOptions,
     next_id: Cell<u64>,
-    next_listener: Cell<u64>,
-    listeners: RefCell<IndexMap<u64, CodexAppServerListener>>,
+    listeners: ListenerSet<CodexAppServerEventListener>,
     state: RefCell<ClientState>,
 }
 
@@ -253,35 +259,28 @@ impl CodexAppServerClient {
         Self(Rc::new(Client {
             options,
             next_id: Cell::new(1),
-            next_listener: Cell::new(1),
-            listeners: RefCell::new(IndexMap::new()),
+            listeners: ListenerSet::default(),
             state: RefCell::new(ClientState::default()),
         }))
     }
 
-    pub fn on_event(&self, listener: CodexAppServerListener) -> impl FnOnce() + use<> {
-        let id = self.0.next_listener.get();
-        self.0.next_listener.set(id + 1);
-        self.0.listeners.borrow_mut().insert(id, listener);
-        let client = Rc::downgrade(&self.0);
-        move || {
-            if let Some(client) = client.upgrade() {
-                client.listeners.borrow_mut().shift_remove(&id);
-            }
-        }
+    pub fn on_event(&self, listener: CodexAppServerListener) -> Subscription {
+        self.0.listeners.subscribe(listener)
     }
 
+    /// Keeps the registration until the client shuts down.
     pub(crate) fn on_event_with_client(
         &self,
         listener: impl Fn(&Self, &CodexAppServerEvent) -> ExecutorResult<()> + 'static,
     ) {
         let client = Rc::downgrade(&self.0);
-        let _unsubscribe = self.on_event(Rc::new(move |event| {
+        let subscription = self.on_event(Rc::new(move |event| {
             if let Some(client) = client.upgrade() {
                 listener(&Self(client), event)?;
             }
             Ok(())
         }));
+        self.0.state.borrow_mut().owned.push(subscription);
     }
 
     pub async fn connect(&self) -> ExecutorResult<Opaque> {
@@ -406,6 +405,8 @@ impl CodexAppServerClient {
             } else {
                 state.ready = None;
                 let Some(proc) = state.process.take() else {
+                    drop(state);
+                    self.release_owned();
                     return Ok(());
                 };
                 let client = self.clone();
@@ -421,7 +422,15 @@ impl CodexAppServerClient {
                 task
             }
         };
-        shutdown.await.map_err(shared_error)
+        let result = shutdown.await.map_err(shared_error);
+        // The process watcher emits Exit before the shutdown task resolves.
+        self.release_owned();
+        result
+    }
+
+    fn release_owned(&self) {
+        let owned = std::mem::take(&mut self.0.state.borrow_mut().owned);
+        drop(owned);
     }
 
     async fn start(&self) -> ExecutorResult<Opaque> {
@@ -608,8 +617,7 @@ impl CodexAppServerClient {
     }
 
     fn emit(&self, event: CodexAppServerEvent) -> ExecutorResult<()> {
-        let listeners: Vec<_> = self.0.listeners.borrow().values().cloned().collect();
-        for listener in listeners {
+        for listener in self.0.listeners.snapshot() {
             listener(&event)?;
         }
         Ok(())
