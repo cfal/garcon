@@ -83,12 +83,22 @@ pub struct TranscriptReloadOptions {
 pub struct TranscriptReloadService<C> {
     options: TranscriptReloadServiceOptions<C>,
     clock: Rc<dyn Clock>,
+    tasks: tokio_util::task::TaskTracker,
 }
 
 impl<C: 'static> TranscriptReloadService<C> {
     pub fn new(mut options: TranscriptReloadServiceOptions<C>) -> Self {
         let clock = options.clock.take().unwrap_or_else(|| Rc::new(SystemClock));
-        Self { options, clock }
+        Self {
+            options,
+            clock,
+            tasks: tokio_util::task::TaskTracker::new(),
+        }
+    }
+
+    pub async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
     }
 
     pub async fn reload(
@@ -118,6 +128,7 @@ impl<C: 'static> TranscriptReloadService<C> {
                     .await?
             }),
             Rc::clone(&self.options.unhandled_rejections),
+            &self.tasks,
         )
         .await
     }

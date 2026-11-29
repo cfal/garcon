@@ -26,15 +26,22 @@ tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net",
 async-trait.workspace = true
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures.workspace = true
+garcon-agents-common = { path = "../garcon-agents-common" }
 garcon-base.workspace = true
 garcon-chats = { path = "../garcon-chats" }
 garcon-contract.workspace = true
-garcon-execution.workspace = true
-garcon-executor.workspace = true
+garcon-execution = { workspace = true, features = ["test-support"] }
+garcon-executor = { workspace = true, features = ["test-support"] }
+garcon-http = { workspace = true, features = ["test-support"] }
 garcon-interface.workspace = true
 garcon-js.workspace = true
 garcon-ledger.workspace = true
+garcon-link = { workspace = true, features = ["test-support"] }
+garcon-runtime = { path = "../garcon-runtime", features = ["test-support"] }
 garcon-stores.workspace = true
+indexmap.workspace = true
+url.workspace = true
+uuid = { version = "1", features = ["v4"] }
 ruzstd = "0.8"
 serde_json.workspace = true
 tempfile = "3"

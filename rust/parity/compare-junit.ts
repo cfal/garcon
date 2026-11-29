@@ -8,7 +8,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export type Outcome = 'pass' | 'fail' | 'skip';
-type JunitReport = Map<string, Outcome[]>;
+export type JunitReport = Map<string, Outcome[]>;
 
 interface PositionalPairing {
   test: string;
@@ -24,8 +24,16 @@ function attribute(tag: string, name: string): string {
   return decodeEntities(new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1] ?? '');
 }
 
+export function junitTestKey(file: string, classname: string, name: string): string {
+  return JSON.stringify([file, classname, name]);
+}
+
+export function junitTestIdentity(key: string): [file: string, classname: string, name: string] {
+  return JSON.parse(key) as [string, string, string];
+}
+
 function testLabel(key: string): string {
-  return (JSON.parse(key) as string[]).filter(Boolean).join(' > ');
+  return junitTestIdentity(key).filter(Boolean).join(' > ');
 }
 
 // Groups by file, describe path, and name, retaining XML order within a group.
@@ -35,7 +43,7 @@ export function parseJunit(xml: string): JunitReport {
   for (const match of xml.matchAll(testcase)) {
     const tag = match[1];
     const body = match[3] ?? '';
-    const key = JSON.stringify(['file', 'classname', 'name'].map((name) => attribute(tag, name)));
+    const key = junitTestKey(attribute(tag, 'file'), attribute(tag, 'classname'), attribute(tag, 'name'));
     const outcome: Outcome = /<(failure|error)\b/.test(body) ? 'fail' : /<skipped\b/.test(body) ? 'skip' : 'pass';
     const group = outcomes.get(key);
     if (group) group.push(outcome);
@@ -61,7 +69,11 @@ export async function readReports(path: string): Promise<JunitReport> {
   return outcomes;
 }
 
-export function compareOutcomes(original: ReadonlyMap<string, readonly Outcome[]>, candidate: ReadonlyMap<string, readonly Outcome[]>) {
+export function compareOutcomes(
+  original: ReadonlyMap<string, readonly Outcome[]>,
+  candidate: ReadonlyMap<string, readonly Outcome[]>,
+  label = testLabel,
+) {
   const keys = [...new Set([...original.keys(), ...candidate.keys()])].sort();
   let failedBoth = 0;
   let total = 0;
@@ -72,12 +84,12 @@ export function compareOutcomes(original: ReadonlyMap<string, readonly Outcome[]
     const right = candidate.get(key) ?? [];
     const count = Math.max(left.length, right.length);
     const repeated = count > 1;
-    const test = testLabel(key);
+    const test = label(key);
     total += count;
     if (repeated) positionalPairings.push({ test, paired: Math.min(left.length, right.length), original: left.length, candidate: right.length });
     for (let index = 0; index < count; index++) {
-      const expected = left[index];
-      const actual = right[index];
+      const expected = left.at(index);
+      const actual = right.at(index);
       if (expected !== actual) differences.push({
         test: repeated ? `${test} (occurrence ${index + 1})` : test,
         expected: expected ?? 'absent', actual: actual ?? 'absent',

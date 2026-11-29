@@ -315,6 +315,21 @@ by the server suites, which already drive them deterministically with the
 scripted providers; the parity replay covers the HTTP and WebSocket edge those
 suites do not enumerate.
 
+Some server suite files inject their faults inside the TypeScript process
+(patched methods, Bun preloads, in-process construction) and so cannot drive a
+Rust binary. They stay untouched as the original's coverage, and each has a
+named Rust counterpart with the same barrier and the same asserted outcome,
+compiled only for tests:
+
+| Original suite file | Rust counterpart |
+| --- | --- |
+| `executor-git-prefetch-cancellation`, `executor-history-cancellation`, `executor-launch-cancellation`, `executor-launch-reconnect`, `executor-permission-reconnect`, `executor-project-cancellation`, `executor-resource-retention`, `executor-scheduler-isolation`, `executor-session-setup` | `garcon-server/tests/remote_client_<name>.rs` |
+| `executor-terminal-pressure` | `garcon-executor/src/terminal_rpc_server/terminal_pressure.rs` |
+| `executor-cli-response-limits` | `garcon-execution/tests/remote_client_cli_dispatcher.rs` and the gateway tests |
+| `chat-activity-recovery` (delayed launch rejection, startup contention, held replacement) | foundation 26204d896 |
+| `chat-canvases-durability` (directory sync fault on POST, PUT, DELETE retries) | foundation fce79e288 |
+| `delegated-start-interleavings`, `garcon-agent-command-reload` | agent-pi ba063a7d1 |
+
 ## End-to-end verification
 
 Last run 2026-11-26 on the front door, following ADR-009: every suite runs
@@ -392,6 +407,19 @@ Before the lift, each as its own commit with no behavior change:
 | `ChatId` parsed from `&str` without a throwaway JSON value; one typed chat topic constant | interface | in progress |
 | One JSON body reader and one unknown-error reply in `garcon-http` in place of the per-route copies | foundation | in progress |
 | Half-wired seams: reviews started before the listener with failures propagated, tickets with the chat predicate, weak socket captures in catalog publishers | agent-opencode, agent-codex, agent-claude | in progress |
+
+A third review (825a9f52e) confirmed the route set, the dependency edges, the
+shared retention type, the embedded handles, the test-only conformance kit and
+the JSON route helpers as complete, and found these still open before the lift:
+
+| Item | Owner |
+| --- | --- |
+| Pull-request reviews, attention delivery and the settings broadcast run undrained detached tasks | agent-opencode |
+| Carryover sweep and provider cleanup not awaited at shutdown; chat stores leak on a failed startup step | research |
+| Share rendering closed before in-flight share writes, outside the bounded phase | foundation |
+| The combined binary rejects `executor` in native mode; the link's TLS connector is built on the core thread | link |
+| Listener registrations not yet on `ListenerSet` in the Codex, ACP and Shell crates, the coordinator and the RPC link | agent-codex, agent-pi, research |
+| Fault-injection hooks reachable in production paths must be test-only | agent-opencode, research, foundation |
 
 Children still inherit the process environment rather than receiving it
 through `ChildEnvironment`, as the reviews proposed: most provider launchers

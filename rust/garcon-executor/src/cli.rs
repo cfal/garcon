@@ -53,6 +53,13 @@ Worker storage is <config-dir>/executor. Use separate roots for independent work
 Workspace selectors apply only to controllers.
 ";
 
+const WORKER_CLEARED_ENVIRONMENT: [&str; 4] = [
+    "GARCON_AGENT_EXECUTOR_CONFIG",
+    "GARCON_WORKSPACE_DIR",
+    "GARCON_WORKSPACE",
+    "GARCON_CLI_RUNTIME",
+];
+
 #[derive(Default)]
 pub(crate) struct Environment(Vec<(OsString, OsString)>);
 
@@ -89,15 +96,11 @@ impl Environment {
     }
 
     pub(crate) fn for_worker(mut self, config_dir: &str) -> Vec<(OsString, OsString)> {
-        for key in [
+        for key in WORKER_CLEARED_ENVIRONMENT.into_iter().chain([
             "GARCON_CONTROLLER_URL",
-            "GARCON_AGENT_EXECUTOR_CONFIG",
-            "GARCON_WORKSPACE_DIR",
-            "GARCON_WORKSPACE",
-            "GARCON_CLI_RUNTIME",
             "GARCON_CONFIG_DIR",
             "GARCON_RUNTIME",
-        ] {
+        ]) {
             self.remove(key);
         }
         self.0.push(("GARCON_CONFIG_DIR".into(), config_dir.into()));
@@ -178,7 +181,7 @@ fn socket_url(url: &str, no_tls: bool) -> ExecutorResult<String> {
     )?)
 }
 
-async fn read_worker_cli_options(
+fn read_worker_cli_options(
     args: &[String],
     environment: &mut Environment,
 ) -> ExecutorResult<ExecutorWorkerOptions> {
@@ -258,7 +261,7 @@ async fn read_worker_cli_options(
             return Err("Choose TLS certificate/private key or --no-tls".into());
         }
         let tls = if let (Some(cert), Some(key)) = (cert, key) {
-            Some(read_listener_tls(cert, key).await?)
+            Some(read_listener_tls(cert, key)?)
         } else {
             None
         };
@@ -285,10 +288,10 @@ async fn read_worker_cli_options(
     })
 }
 
-async fn read_listener_tls(cert: &str, key: &str) -> ExecutorResult<ExecutorListenerTls> {
+fn read_listener_tls(cert: &str, key: &str) -> ExecutorResult<ExecutorListenerTls> {
     const INVALID: &str = "Unable to load a valid TLS certificate/private-key pair";
-    let cert = tokio::fs::read(cert).await.map_err(|_| INVALID)?;
-    let key = tokio::fs::read(key).await.map_err(|_| INVALID)?;
+    let cert = std::fs::read(cert).map_err(|_| INVALID)?;
+    let key = std::fs::read(key).map_err(|_| INVALID)?;
     let tls = ExecutorListenerTls { cert, key };
     tls.validate().map_err(|_| INVALID)?;
     Ok(tls)
@@ -350,31 +353,70 @@ async fn show_connection_url(args: &[String], environment: &Environment) -> Exec
     Ok(())
 }
 
-async fn run_worker_cli(arguments: &[String], mut environment: Environment) -> ExecutorResult<()> {
-    if arguments.iter().any(|arg| arg == "--help" || arg == "-h") {
-        environment.remove("GARCON_CONTROLLER_URL");
-        print!("{HELP}");
-        return Ok(());
-    }
-    if let Some(("connection-url", rest)) = arguments
-        .split_first()
-        .map(|(arg, rest)| (arg.as_str(), rest))
-    {
-        environment.remove("GARCON_CONTROLLER_URL");
-        return show_connection_url(rest, &environment).await;
-    }
-    let options = read_worker_cli_options(arguments, &mut environment).await?;
-    Executor::serve(options, environment.0).await
+enum WorkerCommand {
+    Help,
+    ConnectionUrl(Vec<String>, Environment),
+    Serve(ExecutorWorkerOptions, Environment),
 }
 
-/// Runs the executor with the arguments that follow the program name or the
-/// `executor` subcommand.
-pub fn run(arguments: Vec<String>) -> ExitCode {
+fn prepare(arguments: Vec<String>, mut environment: Environment) -> ExecutorResult<WorkerCommand> {
+    if arguments.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return Ok(WorkerCommand::Help);
+    }
+    if arguments.first().is_some_and(|arg| arg == "connection-url") {
+        environment.remove("GARCON_CONTROLLER_URL");
+        return Ok(WorkerCommand::ConnectionUrl(
+            arguments.into_iter().skip(1).collect(),
+            environment,
+        ));
+    }
+    let options = read_worker_cli_options(&arguments, &mut environment)?;
+    Ok(WorkerCommand::Serve(options, environment))
+}
+
+/// Parsed worker startup, with CLI discovery installed for inherited children.
+pub struct WorkerStartup(ExecutorResult<WorkerCommand>);
+
+/// Prepares the worker command and sets the discovery context inherited directly by providers.
+///
+/// # Safety
+/// Call once from main, before starting a runtime or any other threads.
+pub unsafe fn install_runtime_environment(arguments: Vec<String>) -> WorkerStartup {
     let environment = Environment(std::env::vars_os().collect());
-    let result = (|| -> ExecutorResult<()> {
+    // SAFETY: the caller guarantees no other thread can access the process environment.
+    unsafe { std::env::remove_var("GARCON_CONTROLLER_URL") };
+    let command = prepare(arguments, environment);
+    if let Ok(WorkerCommand::Serve(options, _)) = &command {
+        // SAFETY: the caller guarantees no other thread can access the process environment.
+        unsafe {
+            for key in WORKER_CLEARED_ENVIRONMENT {
+                std::env::remove_var(key);
+            }
+            std::env::set_var("GARCON_CONFIG_DIR", &options.config_dir);
+            std::env::set_var("GARCON_RUNTIME", "executor");
+        }
+    }
+    WorkerStartup(command)
+}
+
+pub fn run(startup: WorkerStartup) -> ExitCode {
+    let result = startup.0.and_then(|command| {
         let driver = Builder::new_current_thread().enable_all().build()?;
-        LocalSet::new().block_on(&driver, run_worker_cli(&arguments, environment))
-    })();
+        LocalSet::new().block_on(&driver, async {
+            match command {
+                WorkerCommand::Help => {
+                    print!("{HELP}");
+                    Ok(())
+                }
+                WorkerCommand::ConnectionUrl(args, environment) => {
+                    show_connection_url(&args, &environment).await
+                }
+                WorkerCommand::Serve(options, environment) => {
+                    Executor::serve(options, environment.0).await
+                }
+            }
+        })
+    });
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -403,8 +445,8 @@ mod tests {
         )
     }
 
-    #[tokio::test]
-    async fn rejects_controller_only_flags_and_consumes_credentials_before_validation() {
+    #[test]
+    fn rejects_controller_only_flags_and_consumes_credentials_before_validation() {
         let url = format!(
             "wss://worker.example/executor#secret={}",
             create_executor_secret().unwrap()
@@ -429,16 +471,14 @@ mod tests {
         ] {
             let mut env = environment(&[("GARCON_CONTROLLER_URL", &url)]);
             let error = read_worker_cli_options(&args(flags), &mut env)
-                .await
                 .err()
                 .unwrap();
             assert_eq!(error.to_string(), failure);
             assert!(env.get("GARCON_CONTROLLER_URL").is_none());
         }
         let mut env = environment(&[("GARCON_CONTROLLER_URL", &url)]);
-        let options = read_worker_cli_options(&args(&["--allow-unverified-tls"]), &mut env)
-            .await
-            .unwrap();
+        let options =
+            read_worker_cli_options(&args(&["--allow-unverified-tls"]), &mut env).unwrap();
         assert!(options.allow_unverified_tls);
         assert!(
             matches!(options.connection, WorkerConnection::Dial { url, .. } if url == "wss://worker.example/executor")
@@ -446,8 +486,8 @@ mod tests {
         assert!(env.get("GARCON_CONTROLLER_URL").is_none());
     }
 
-    #[tokio::test]
-    async fn listener_parsing_does_not_create_storage_and_keeps_the_advertised_address_separate() {
+    #[test]
+    fn listener_parsing_does_not_create_storage_and_keeps_the_advertised_address_separate() {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().to_str().unwrap();
         let mut env = environment(&[
@@ -461,7 +501,6 @@ mod tests {
             &args(&["--listen=0", "--no-tls", "--bind-address", "127.1"]),
             &mut env,
         )
-        .await
         .unwrap();
         assert_eq!(options.config_dir, config);
         assert_eq!(
@@ -491,7 +530,6 @@ mod tests {
             ),
         ] {
             let error = read_worker_cli_options(&args(flags), &mut env)
-                .await
                 .err()
                 .unwrap();
             assert_eq!(error.to_string(), expected);

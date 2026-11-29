@@ -28,7 +28,6 @@ uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-nix = { version = "0.28", features = ["process", "signal"] }
 
 [dev-dependencies]
 garcon-interface = { workspace = true, features = ["test-support"] }

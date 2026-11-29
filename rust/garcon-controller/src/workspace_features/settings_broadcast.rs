@@ -12,18 +12,19 @@ use garcon_stores::{
 };
 use serde::Serialize;
 
-use crate::telegram::TelegramNotifier;
+use crate::{telegram::TelegramNotifier, workspace_tasks::WorkspaceTasks};
 
 type Publish = dyn Fn(Vec<u8>);
 
 pub(super) struct SettingsBroadcast {
-    _subscriptions: [Subscription; 2],
-    _callback: Rc<BroadcastCallback>,
+    subscriptions: Option<[Subscription; 2]>,
+    callback: Rc<BroadcastCallback>,
 }
 
 struct BroadcastCallback {
     source: Rc<dyn RemoteSettingsSource>,
     publish: Rc<Publish>,
+    tasks: WorkspaceTasks,
 }
 
 impl SettingsBroadcast {
@@ -34,7 +35,11 @@ impl SettingsBroadcast {
         source: Rc<dyn RemoteSettingsSource>,
         publish: Rc<Publish>,
     ) -> Self {
-        let callback = Rc::new(BroadcastCallback { source, publish });
+        let callback = Rc::new(BroadcastCallback {
+            source,
+            publish,
+            tasks: WorkspaceTasks::default(),
+        });
         let off_settings = settings.on_change(Rc::new({
             let weak = Rc::downgrade(&callback);
             move |change| {
@@ -61,9 +66,22 @@ impl SettingsBroadcast {
             }
         }));
         Self {
-            _subscriptions: [off_settings, off_telegram],
-            _callback: callback,
+            subscriptions: Some([off_settings, off_telegram]),
+            callback,
         }
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.subscriptions.take();
+        self.callback.tasks.close();
+    }
+
+    pub(super) async fn drain(&self) {
+        self.callback.tasks.wait().await;
+    }
+
+    pub(super) fn cancel_pending(&self) {
+        self.callback.tasks.cancel();
     }
 }
 
@@ -71,7 +89,7 @@ impl BroadcastCallback {
     fn publish(self: &Rc<Self>) {
         let current = Rc::downgrade(self);
         let source = self.source.clone();
-        tokio::task::spawn_local(async move {
+        self.tasks.spawn_local(async move {
             let result = async {
                 let settings = source.remote_settings_snapshot().await?;
                 Ok::<_, Box<dyn std::error::Error>>(serde_json::to_vec(&SettingsChanged {
@@ -80,7 +98,10 @@ impl BroadcastCallback {
                 })?)
             }
             .await;
-            let Some(current) = current.upgrade() else {
+            let Some(current) = current
+                .upgrade()
+                .filter(|current| !current.tasks.is_closed())
+            else {
                 return;
             };
             match result {

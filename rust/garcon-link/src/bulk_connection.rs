@@ -166,7 +166,7 @@ impl BulkConnection {
             state: RefCell::default(),
         });
         let weak = Rc::downgrade(&bulk);
-        bulk.primary.on_bulk_control(Rc::new(move |frame| {
+        bulk.primary.set_bulk_control_handler(Rc::new(move |frame| {
             if let Some(bulk) = weak.upgrade() {
                 bulk.receive(frame)?;
             }
@@ -422,7 +422,7 @@ impl BulkConnection {
         let rpc = (self.options.install)(Rc::clone(&transport))?;
         *attempt.rpc.borrow_mut() = Some(Rc::clone(&rpc));
         let (bulk, active) = (Rc::downgrade(self), Rc::downgrade(&attempt));
-        rpc.on_reconciled(Rc::new(move || {
+        rpc.set_reconciled_handler(Rc::new(move || {
             if let Some((bulk, attempt)) = bulk.upgrade().zip(active.upgrade())
                 && bulk.link.role() == LinkRole::Worker
                 && bulk.is_current(&attempt)

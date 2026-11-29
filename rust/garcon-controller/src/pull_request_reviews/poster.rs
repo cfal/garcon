@@ -27,9 +27,11 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, clock::to_iso_string, is_safe_integer, utf16};
 use garcon_stores::pull_request_reviews::{
-    errors::review_conflict,
+    errors::{review_conflict, review_storage_unavailable},
     store::{PullRequestReviewStore, StoredRepository, StoredRun},
 };
+
+use crate::workspace_tasks::WorkspaceTasks;
 
 use super::GhServiceSource;
 
@@ -46,6 +48,7 @@ pub struct PullRequestReviewPoster {
     executors: Rc<dyn GhServiceSource>,
     changed: Rc<dyn Fn()>,
     clock: Rc<dyn Clock>,
+    tasks: WorkspaceTasks,
     posting_pulls: RefCell<HashMap<String, String>>,
 }
 
@@ -68,17 +71,19 @@ fn posting_pull_key(repository: &GhRepositoryIdentity, number: garcon_js::Number
 }
 
 impl PullRequestReviewPoster {
-    pub fn new(
+    pub(crate) fn new(
         store: Rc<PullRequestReviewStore>,
         executors: Rc<dyn GhServiceSource>,
         changed: Rc<dyn Fn()>,
         clock: Rc<dyn Clock>,
+        tasks: WorkspaceTasks,
     ) -> Self {
         Self {
             store,
             executors,
             changed,
             clock,
+            tasks,
             posting_pulls: RefCell::default(),
         }
     }
@@ -196,20 +201,22 @@ impl PullRequestReviewPoster {
         };
         let sha = sha.to_owned();
         // A dropped HTTP reply cannot free a posting slot while GitHub may still receive the mutation.
-        tokio::task::spawn_local(async move {
-            let poster = posting.poster.clone();
-            let mut creating = false;
-            let result = match poster
-                .deliver(&run, &repository, identity, &sha, body, &mut creating)
-                .await
-            {
-                Ok(()) => Ok(()),
-                Err(error) => poster.record_failure(&run, creating, error.as_ref()),
-            };
-            drop(posting);
-            result
-        })
-        .await?
+        self.tasks
+            .spawn_local(async move {
+                let poster = posting.poster.clone();
+                let mut creating = false;
+                let result = match poster
+                    .deliver(&run, &repository, identity, &sha, body, &mut creating)
+                    .await
+                {
+                    Ok(()) => Ok(()),
+                    Err(error) => poster.record_failure(&run, creating, error.as_ref()),
+                };
+                drop(posting);
+                result
+            })
+            .await?
+            .ok_or_else(review_storage_unavailable)?
     }
 
     async fn deliver(

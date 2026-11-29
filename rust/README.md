@@ -84,7 +84,7 @@ the native replay reports unported cases separately and fails on mismatches.
 
 ## The verification loop
 
-Run the recording, replay, and trace commands on the build machine through
+Run the recording, replay, trace, and suite comparison commands on the build machine through
 `garcon-rs-remote <lane> -- bash -c 'cd .. && ...'`: the wrapper starts in
 `rust/`, and these commands run from the repository root.
 
@@ -474,6 +474,9 @@ door), and `GARCON_TEST_WORKER=rust` to use the standalone native worker on a
 remote lane. Both selections are independent. The binary overrides are
 `GARCON_TEST_RUST_CONTROLLER_BINARY` and `GARCON_TEST_RUST_EXECUTOR_BINARY`;
 without them the fixtures use the release binaries in `rust/target/release/`.
+Set `GARCON_TEST_RUST_COMBINED_BINARY` with `GARCON_TEST_WORKER=rust` to
+test the combined `garcon-server executor` for serving and credential reveal
+instead of the standalone worker.
 
 ```bash
 bun rust/parity/quadrants.ts --original original.xml --rust-worker rust-worker.xml \
@@ -489,6 +492,39 @@ Both JUnit comparers keep file, classname, and test name as the identity. If
 Bun emits the same title for several parameterized cases, the comparers pair
 the occurrences in report order and print how many they paired. Different
 occurrence counts still fail, and the report names each unpaired occurrence.
+
+To produce quadrant evidence directly, run `cli.ts suites` from the repository
+root on the build machine. Each stack is `controller,worker,cli`, independently
+set to `original` or `rust`. The lane sets the fixture's default backend;
+some suites select their own backend explicitly. Build the release binaries
+used by the stacks first. The runner uses `rust/target/release/` or
+`$CARGO_TARGET_DIR/release/`, and honors the fixture binary overrides including
+`GARCON_TEST_RUST_CLI_BINARY`.
+
+```bash
+bun rust/parity/cli.ts suites --lanes local,controller-dials,worker-dials \
+  --left original,original,original --right rust,original,original \
+  --report rust/parity/outcomes.md 'tests/server/persistence-*.test.ts'
+```
+
+Pass files, directories, or quoted globs relative to `integration-tests/`
+(or prefixed with `integration-tests/`), or use `--files-from` with one selector
+per line. Blank lines and lines starting with `#` are ignored. Browser suites
+use the same command: select `--lanes local` with `tests/e2e` or `tests/chromium`
+after building the SPA and installing the pinned browsers and their system
+dependencies as in the integration-test workflow.
+
+Each file runs in a separate Bun process on each stack with concurrency one.
+Server files use the same lane setup as the regular integration runner.
+The report names missing or changed test outcomes and counts shared test
+failures separately; shared failures do not prove parity. The runner exits 1
+on differences or incomplete suite runs and 2 on an invalid invocation or
+setup error. [`suite-original-only.json`](parity/suite-original-only.json)
+lists exact JUnit identities for original-only controller tests, with the
+reason and native test source. These cases still run, but only the listed
+passing original occurrences are reported separately from the parity counts.
+Files with no comparable tests are not counted as equal. The native tests
+named by the list are run by Cargo, not by this command.
 
 ## SACS on a Rust worker
 

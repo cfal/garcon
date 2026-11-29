@@ -8,7 +8,6 @@ mod snapshot_wire;
 
 pub use snapshot_wire::ExecutorSnapshotWire;
 
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -20,7 +19,10 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared, join_all, try_join_all},
 };
-use garcon_base::{domain_error::DomainError, log::Logger};
+use garcon_base::{
+    domain_error::DomainError, listener_set::ListenerSet, log::Logger,
+    reference_retention::RetainReferences, subscription::Subscription,
+};
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::{
@@ -55,7 +57,7 @@ use crate::{
     executor_manager_ports::{
         ManagedRemoteExecutor, RemoteExecutorFactory, RemoteExecutorInventory,
     },
-    reference_writes::{ExecutorReferenceWrites, RetainExecutorReferences},
+    reference_writes::ExecutorReferenceWrites,
     remote_client::cli_dispatcher::ControllerCliDispatcher,
     types::ExecutionOperationResult,
 };
@@ -164,11 +166,18 @@ pub struct ExecutorManager {
 impl ExecutorManager {
     pub async fn start(options: ExecutorManagerOptions) -> ExecutionOperationResult<Rc<Self>> {
         let local = options.local.clone();
-        let result = Self::initialize(options).await;
-        if result.is_err() {
-            local.dispose().await?;
+        let manager = match Self::initialize(options).await {
+            Ok(manager) => manager,
+            Err(error) => {
+                local.dispose().await?;
+                return Err(error);
+            }
+        };
+        if let Err(error) = manager.apply_config().await {
+            manager.dispose().await?;
+            return Err(error);
         }
-        result
+        Ok(manager)
     }
 
     async fn initialize(options: ExecutorManagerOptions) -> ExecutionOperationResult<Rc<Self>> {
@@ -213,7 +222,6 @@ impl ExecutorManager {
                 logger: options.logger,
             }
         });
-        manager.apply_config().await?;
         Ok(manager)
     }
 
@@ -225,7 +233,7 @@ impl ExecutorManager {
         self.cli_dispatcher.replace(Some(dispatcher));
     }
 
-    pub fn retain_references(&self) -> RetainExecutorReferences {
+    pub fn retain_references(&self) -> RetainReferences {
         self.reference_writes.retention_callback()
     }
 
@@ -583,6 +591,15 @@ impl ExecutorManager {
     }
 
     pub async fn dispose(self: &Rc<Self>) -> ExecutorResult<()> {
+        self.dispose_inner(true).await
+    }
+
+    /// Disposes runtimes after the controller's bounded mutation drain has finished.
+    pub async fn dispose_after_mutation_drain(self: &Rc<Self>) -> ExecutorResult<()> {
+        self.dispose_inner(false).await
+    }
+
+    async fn dispose_inner(self: &Rc<Self>, drain_mutations: bool) -> ExecutorResult<()> {
         if self.disposed.replace(true) {
             return Ok(());
         }
@@ -593,7 +610,9 @@ impl ExecutorManager {
         }
         let manager = self.clone();
         tokio::task::spawn_local(async move {
-            manager.drain_mutations().await;
+            if drain_mutations {
+                manager.drain_mutations().await;
+            }
             let remotes: Vec<_> = manager
                 .remotes
                 .borrow()

@@ -107,6 +107,7 @@ pub mod pull_request_reviews;
 pub mod queue_state;
 pub mod run_or_steer;
 pub mod runtime_shell;
+mod safe_id;
 pub mod schedule_duration;
 pub mod scheduled_prompt_render;
 pub mod scheduled_prompts;

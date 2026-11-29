@@ -378,6 +378,14 @@ async fn sweep_keeps_shared_and_journal_roots_and_coalesces_delayed_work() {
             tokio::time::advance(Duration::from_secs(1)).await;
             assert_eq!(sweeps.get(), 5);
             assert!(segments.join(SECOND).exists());
+            collector.schedule();
+            tokio::time::advance(Duration::from_secs(1)).await;
+            while sweeps.get() == 5 {
+                tokio::task::yield_now().await;
+            }
+            collector.shutdown();
+            collector.drain().await;
+            assert!(!segments.join(SECOND).exists());
         })
         .await;
 }

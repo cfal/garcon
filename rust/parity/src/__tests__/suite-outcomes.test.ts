@@ -1,0 +1,129 @@
+import { expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseJunit } from '../../compare-junit.js';
+import { compareSuite, type OriginalOnlyTest } from '../suite-outcomes.js';
+import { parseStack, runSuite, selectSuites, suiteEnvironment } from '../suites-cli.js';
+
+const file = 'tests/server/recovery.test.ts';
+const caseXml = (name: string, content = '', classname = '') =>
+  `<testcase file="${file}" classname="${classname}" name="${name}">${content}</testcase>`;
+const run = (...cases: string[]) => ({ outcomes: parseJunit(cases.join('')) });
+const preload: OriginalOnlyTest = {
+  file, name: 'held outcome', reason: 'Bun preload', nativeCounterpart: 'rust/tests/recovery.rs',
+};
+
+test('compares names, describe paths and occurrences instead of totals', () => {
+  const left = run(caseXml('repeat', '<failure/>', 'group'), caseXml('repeat', '', 'group'), caseXml('gone'), caseXml('shared', '<failure/>'));
+  const right = run(caseXml('added'), caseXml('repeat', '', 'group'), caseXml('repeat', '<failure/>', 'group'), caseXml('shared', '<error/>'));
+  const result = compareSuite(left, right);
+  expect(result.status).toBe('differing');
+  expect(result.failedBoth).toBe(1);
+  expect(result.differences).toEqual([
+    { test: 'added', expected: 'absent', actual: 'pass' },
+    { test: 'gone', expected: 'pass', actual: 'absent' },
+    { test: 'group > repeat (occurrence 1)', expected: 'fail', actual: 'pass' },
+    { test: 'group > repeat (occurrence 2)', expected: 'pass', actual: 'fail' },
+  ]);
+});
+
+test('matches skips, and reports a known Bun-only case separately on either side', () => {
+  const original = run(caseXml(preload.name), caseXml('common', '<skipped/>'));
+  const native = run(caseXml(preload.name, '<failure/>'), caseXml('common', '<skipped/>'));
+  for (const result of [
+    compareSuite(original, native, { side: 'left', tests: [preload] }),
+    compareSuite(native, original, { side: 'right', tests: [preload] }),
+  ]) {
+    expect(result.status).toBe('equal');
+    expect(result.differences).toEqual([]);
+    expect(result.same).toBe(1);
+    expect(result.originalOnly).toEqual([{ name: preload.name, outcome: 'fail', reason: preload.reason, nativeCounterpart: preload.nativeCounterpart }]);
+  }
+  expect(compareSuite(original, native).status).toBe('differing');
+});
+
+test('an original-only file stays outside equal files even if the candidate also passes', () => {
+  const original = run(caseXml(preload.name), caseXml(preload.name));
+  const result = compareSuite(original, run(caseXml(preload.name)), { side: 'left', tests: [{ ...preload, occurrences: 2 }] });
+  expect(result.status).toBe('original-only');
+  expect(result.originalOnly.map(({ name, outcome }) => [name, outcome])).toEqual([
+    ['held outcome (occurrence 1)', 'pass'], ['held outcome (occurrence 2)', 'absent'],
+  ]);
+});
+
+test('stale original-only entries, original failures and incomplete runs cannot be equal', () => {
+  const unrelated = run(caseXml('unrelated'));
+  const failed = run(caseXml(preload.name, '<failure/>'));
+  const duplicate = run(caseXml(preload.name), caseXml(preload.name));
+  const originalController = { side: 'left', tests: [preload] } as const;
+  expect(compareSuite(unrelated, unrelated, originalController).errors[0]).toContain('held outcome');
+  expect(compareSuite(failed, failed, originalController).status).toBe('differing');
+  expect(compareSuite(duplicate, failed, originalController).status).toBe('differing');
+  expect(compareSuite(run(), run()).status).toBe('differing');
+  expect(compareSuite(unrelated, { ...unrelated, error: 'incomplete' }).status).toBe('differing');
+});
+
+test('resolves explicit paths, directories and globs once, and rejects unmatched selectors', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'garcon-suite-select-'));
+  try {
+    await mkdir(join(cwd, 'tests/e2e'), { recursive: true });
+    await writeFile(join(cwd, 'tests/e2e/a.test.ts'), '');
+    await writeFile(join(cwd, 'tests/e2e/b.spec.js'), '');
+    await writeFile(join(cwd, 'tests/e2e/helper.ts'), '');
+    expect(await selectSuites(cwd, ['integration-tests/tests/e2e/a.test.ts', 'tests/e2e/*.js', 'tests/e2e'])).toEqual([
+      'tests/e2e/a.test.ts', 'tests/e2e/b.spec.js',
+    ]);
+    await expect(selectSuites(cwd, ['tests/e2e/**/missing*.ts'])).rejects.toThrow('No suite files match');
+    await expect(selectSuites(cwd, ['../outside.test.ts'])).rejects.toThrow('Path outside');
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test('applies the lane and stack independently of inherited fixture selectors', () => {
+  const inherited = { GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'original', GARCON_TEST_RUST_CLI_BINARY: 'custom/cli' };
+  const original = suiteEnvironment(process.cwd(), 'worker-dials', parseStack('original,rust,original'), inherited);
+  expect(original.GARCON_TEST_EXECUTION_BACKEND).toBe('remote-executor-dials');
+  expect(original.GARCON_TEST_CONTROLLER).toBe('original');
+  expect(original.GARCON_TEST_WORKER).toBe('rust');
+  expect(original.GARCON_TEST_RUST_CLI_BINARY).toBeUndefined();
+
+  const rust = suiteEnvironment(process.cwd(), 'controller-dials', parseStack('rust,original,rust'), inherited);
+  expect(rust.GARCON_TEST_EXECUTION_BACKEND).toBe('remote-controller-dials');
+  expect(rust.GARCON_TEST_CONTROLLER).toBe('rust');
+  expect(rust.GARCON_TEST_WORKER).toBe('original');
+  expect(rust.GARCON_TEST_RUST_CLI_BINARY).toBe(join(process.cwd(), 'custom/cli'));
+  const combined = suiteEnvironment(process.cwd(), 'worker-dials', parseStack('original,rust,original'), {
+    GARCON_TEST_RUST_COMBINED_BINARY: 'custom/combined',
+  });
+  expect(combined.GARCON_TEST_RUST_COMBINED_BINARY).toBe(join(process.cwd(), 'custom/combined'));
+  expect(combined.GARCON_TEST_RUST_EXECUTOR_BINARY).toBeUndefined();
+  expect(() => parseStack('rust,original,original,extra')).toThrow('Invalid stack');
+});
+
+test('spawns a server suite on both stacks with the prepared lane environment', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'garcon-suite-lane-'));
+  const file = 'tests/server/websocket-backpressure.test.ts';
+  try {
+    await mkdir(join(cwd, 'tests/server'), { recursive: true });
+    await writeFile(join(cwd, file), `
+import { expect, test } from 'bun:test';
+test('receives the scoped setup', () => {
+  expect(process.env.SYNTHETIC_LANE_SETUP).toBe(process.env.GARCON_TEST_CONTROLLER);
+  expect(process.env.GARCON_TEST_EXECUTION_BACKEND).toBe('in-process');
+});`);
+    for (const controller of ['original', 'rust'] as const) {
+      const env = suiteEnvironment(cwd, 'local', [controller, 'original', 'original']);
+      const run = await runSuite(cwd, file, join(cwd, 'suite.xml'), env, (files, inherited, launch) => {
+        expect(files).toEqual([file]);
+        expect(inherited.GARCON_TEST_CONTROLLER).toBe(controller);
+        return launch({ ...inherited, SYNTHETIC_LANE_SETUP: controller });
+      });
+      expect(run.error).toBeUndefined();
+      expect([...run.outcomes.values()]).toEqual([['pass']]);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

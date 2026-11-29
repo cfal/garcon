@@ -199,7 +199,7 @@ mod cases {
             .connect(&spec("agent", &[], BTreeMap::new()))
             .unwrap();
         let order = Rc::new(RefCell::new(Vec::new()));
-        let _ = transport.on_rpc_message({
+        let _rpc_message = transport.on_rpc_message({
             let order = Rc::clone(&order);
             move |_| {
                 order.borrow_mut().push("update");
@@ -245,7 +245,7 @@ mod cases {
     pub(super) async fn orders_buffered_output_and_exit(confirmed: bool) {
         let (transport, control, flush) = held_transport();
         let order = Rc::new(RefCell::new(Vec::new()));
-        let _ = transport.on_rpc_message({
+        let _rpc_message = transport.on_rpc_message({
             let order = Rc::clone(&order);
             move |_| {
                 order.borrow_mut().push("update");
@@ -253,7 +253,7 @@ mod cases {
             }
         });
         let exit = Rc::new(Deferred::<i32>::new());
-        let _ = transport.on_exit({
+        let _exit = transport.on_exit({
             let exit = Rc::clone(&exit);
             move |code| exit.resolve(code)
         });
@@ -332,7 +332,7 @@ mod cases {
         assert!(!transport.is_connected());
         if termination.starts_with("exit") {
             let exit = Rc::new(Deferred::<i32>::new());
-            let _ = transport.on_exit({
+            let _exit = transport.on_exit({
                 let exit = Rc::clone(&exit);
                 move |code| exit.resolve(code)
             });
@@ -382,14 +382,14 @@ setInterval(() => {}, 10000);
             2500.0,
         );
         let seen = Rc::new(RefCell::new(Vec::new()));
-        let _ = transport.on_rpc_message({
+        let _rpc_message = transport.on_rpc_message({
             let seen = Rc::clone(&seen);
             move |_| {
                 seen.borrow_mut().push("stdout");
                 Ok(())
             }
         });
-        let _ = transport.on_stderr({
+        let _stderr = transport.on_stderr({
             let seen = Rc::clone(&seen);
             move |_| seen.borrow_mut().push("stderr")
         });
@@ -464,7 +464,7 @@ setInterval(() => {}, 10000);
         let (transport, control, flush) = held_transport();
         let (sent, callback) = counter();
         let received = Rc::new(Cell::new(0usize));
-        let _ = transport.on_rpc_message({
+        let _rpc_message = transport.on_rpc_message({
             let received = Rc::clone(&received);
             move |_| {
                 received.set(received.get() + 1);
@@ -633,14 +633,26 @@ setInterval(() => {}, 10000);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
             .unwrap();
+        let detached = Rc::new(Cell::new(false));
+        drop(transport.on_exit({
+            let detached = Rc::clone(&detached);
+            move |_| detached.set(true)
+        }));
         control.exit(9);
         settle().await;
+        let late = Rc::new(Cell::new(false));
+        drop(transport.on_exit({
+            let late = Rc::clone(&late);
+            move |_| late.set(true)
+        }));
         let exit = Rc::new(Deferred::<i32>::new());
-        let _ = transport.on_exit({
+        let _exit = transport.on_exit({
             let exit = Rc::clone(&exit);
             move |code| exit.resolve(code)
         });
         assert_eq!(within(exit.shared()).await.unwrap(), 9);
+        assert!(!detached.get(), "dropped exit listener fired");
+        assert!(!late.get(), "dropped late exit listener fired");
     }
 
     pub(super) async fn writes_notifications_without_an_id() {
@@ -680,7 +692,7 @@ setInterval(() => {}, 10000);
         let (process, control) = FakeAcpProcess::create();
         let transport = transport_for(process, 1000.0);
         let stderr = Rc::new(RefCell::new(Vec::new()));
-        let _ = transport.on_stderr({
+        let _stderr = transport.on_stderr({
             let stderr = Rc::clone(&stderr);
             move |line| stderr.borrow_mut().push(line.to_owned())
         });
@@ -739,7 +751,7 @@ setInterval(() => {}, 10000);
             ("C".to_owned(), Some("3".to_owned())),
         ]);
         let answer = Rc::new(RefCell::new(None));
-        let _ = transport.on_rpc_message({
+        let _rpc_message = transport.on_rpc_message({
             let answer = Rc::clone(&answer);
             move |message| {
                 *answer.borrow_mut() = Some(text(message));
@@ -747,7 +759,7 @@ setInterval(() => {}, 10000);
             }
         });
         let exit = Rc::new(Deferred::<i32>::new());
-        let _ = transport.on_exit({
+        let _exit = transport.on_exit({
             let exit = Rc::clone(&exit);
             move |code| exit.resolve(code)
         });
@@ -765,7 +777,7 @@ setInterval(() => {}, 10000);
     pub(super) async fn confirms_a_small_write_at_once() {
         let (transport, spec) = shell_transport("exec cat", 1000.0);
         let messages = Rc::new(RefCell::new(Vec::new()));
-        let _ = transport.on_rpc_message({
+        let _rpc_message = transport.on_rpc_message({
             let messages = Rc::clone(&messages);
             move |message| {
                 messages.borrow_mut().push(text(message));
@@ -798,12 +810,12 @@ setInterval(() => {}, 10000);
     pub(super) async fn reports_a_broken_pipe_once_the_child_closed_its_input() {
         let (transport, spec) = shell_transport(CLOSED_INPUT_CHILD, 1000.0);
         let lines = Rc::new(RefCell::new(Vec::<String>::new()));
-        let _ = transport.on_stderr({
+        let _stderr = transport.on_stderr({
             let lines = Rc::clone(&lines);
             move |line| lines.borrow_mut().push(line.to_owned())
         });
         let exit = Rc::new(Deferred::<i32>::new());
-        let _ = transport.on_exit({
+        let _exit = transport.on_exit({
             let exit = Rc::clone(&exit);
             move |code| exit.resolve(code)
         });
@@ -871,12 +883,12 @@ setInterval(() => {}, 10000);
     pub(super) async fn reports_nothing_for_an_unconfirmed_write_the_child_will_not_read() {
         let (transport, spec) = shell_transport(CLOSED_INPUT_CHILD, 1000.0);
         let lines = Rc::new(RefCell::new(Vec::<String>::new()));
-        let _ = transport.on_stderr({
+        let _stderr = transport.on_stderr({
             let lines = Rc::clone(&lines);
             move |line| lines.borrow_mut().push(line.to_owned())
         });
         let exited = Rc::new(Cell::new(false));
-        let _ = transport.on_exit({
+        let _exit = transport.on_exit({
             let exited = Rc::clone(&exited);
             move |_| exited.set(true)
         });
@@ -943,7 +955,7 @@ setInterval(() => {}, 10000);
         let (process, control) = FakeAcpProcess::create();
         let transport = transport_for(process, 1000.0);
         let lines = Rc::new(RefCell::new(Vec::new()));
-        let _ = transport.on_stderr({
+        let _stderr = transport.on_stderr({
             let lines = Rc::clone(&lines);
             move |line| lines.borrow_mut().push(line.to_owned())
         });
@@ -989,7 +1001,7 @@ setInterval(() => {}, 10000);
         control.exit_after_kill(&gate);
         let transport = transport_for(process, 1000.0);
         let exit = Rc::new(Cell::new(0));
-        let _ = transport.on_exit({
+        let _exit = transport.on_exit({
             let exit = Rc::clone(&exit);
             move |code| exit.set(code)
         });

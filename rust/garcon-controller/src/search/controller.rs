@@ -11,7 +11,7 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
-    errors::{NamedError, error_metadata},
+    errors::{NamedError, abort_error_with_message, error_metadata},
     event_loop_stalls::ActivityTracker,
     subscription::Subscription,
 };
@@ -52,7 +52,7 @@ use tokio::{
     sync::{Mutex, watch},
     time::{Instant, sleep},
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::settings_coordinator::TranscriptSearchLifecycle;
 
@@ -153,6 +153,7 @@ pub struct TranscriptSearchController {
     dirty: RefCell<HashSet<String>>,
     commit_jobs: RefCell<HashSet<String>>,
     ingest_pacer: IngestPacer,
+    tasks: TaskTracker,
 }
 
 impl TranscriptSearchController {
@@ -172,6 +173,7 @@ impl TranscriptSearchController {
             dirty: RefCell::default(),
             commit_jobs: RefCell::default(),
             ingest_pacer: IngestPacer::default(),
+            tasks: TaskTracker::new(),
         });
         let weak = controller.weak.clone();
         controller
@@ -301,12 +303,7 @@ impl TranscriptSearchController {
                 .downcast_ref::<SearchServiceError>()
                 .is_some_and(|error| matches!(error, SearchServiceError::Aborted));
             if js_abort && options.signal.is_some_and(CancellationToken::is_cancelled) {
-                return NamedError {
-                    name: "AbortError".into(),
-                    message: "Aborted".into(),
-                    code: None,
-                }
-                .into();
+                return abort_error_with_message("Aborted").into();
             }
             self.translate_search_error(error.as_ref()).into()
         })
@@ -607,7 +604,13 @@ impl TranscriptSearchController {
         });
     }
 
-    pub async fn source_available(&self, chat_id: &str) {
+    pub(super) fn schedule_source_available(self: &Rc<Self>, chat_id: String) {
+        let index = self.clone();
+        self.tasks
+            .spawn_local(async move { index.source_available(&chat_id).await });
+    }
+
+    async fn source_available(&self, chat_id: &str) {
         let resync = self.resync_tail.borrow().clone();
         if let Some(resync) = resync {
             resync.wait().await;
@@ -652,7 +655,7 @@ impl TranscriptSearchController {
         let controller = self.weak.upgrade()?;
         let (tail, done) = Tail::new();
         let previous = self.resync_tail.replace(Some(tail.clone()));
-        tokio::task::spawn_local(async move {
+        self.tasks.spawn_local(async move {
             if let Some(previous) = previous {
                 previous.wait().await;
             }
@@ -690,16 +693,21 @@ impl TranscriptSearchController {
         Ok(())
     }
 
-    pub async fn close(&self) {
+    pub(super) async fn close(&self, timeout: std::time::Duration) -> ExecutorResult<()> {
         if self.closed.replace(true) {
-            return;
+            return Ok(());
         }
         self.enabled.set(false);
         self.cancel_enable();
         self.lifecycle_abort.cancel();
         drop(self.unsubscribe.take());
-        self.drain_jobs().await;
+        self.tasks.close();
+        let drained = tokio::time::timeout(timeout, self.tasks.wait()).await;
+        if drained.is_ok() {
+            self.drain_jobs().await;
+        }
         self.deps.service.close().await;
+        drained.map_err(|_| "server: transcript search drain timed out".into())
     }
 
     fn cancel_enable(&self) {
@@ -1142,7 +1150,7 @@ impl TranscriptSearchController {
             .borrow_mut()
             .insert(id.clone(), tail.clone());
         let key = tail.key.clone();
-        tokio::task::spawn_local(async move {
+        self.tasks.spawn_local(async move {
             if let Some(previous) = previous {
                 previous.wait().await;
             }

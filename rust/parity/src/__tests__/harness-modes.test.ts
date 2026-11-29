@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { executorCommand } from '../../../../integration-tests/support/execution-backend.js';
+import { executorLaunch } from '../../../../integration-tests/support/execution-backend.js';
 import { controllerLaunch } from '../../../../integration-tests/support/garcon-process.js';
 
 const root = '/checkout';
@@ -68,16 +68,18 @@ test('controller selection preserves original and front-door and forces native f
 
 test('worker selection resolves the binary for serving and revealing credentials', () => {
   withEnvironment({ GARCON_TEST_WORKER: undefined, GARCON_TEST_RUST_EXECUTOR_BINARY: '/disabled' }, () => {
-    expect(executorCommand(root)).toEqual([process.execPath, 'server/main.ts', 'executor']);
+    expect(executorLaunch(root)).toEqual({ command: [process.execPath, 'server/main.ts', 'executor'], environment: {} });
     process.env.GARCON_TEST_WORKER = 'original';
-    expect(executorCommand(root)).toEqual([process.execPath, 'server/main.ts', 'executor']);
+    expect(executorLaunch(root)).toEqual({ command: [process.execPath, 'server/main.ts', 'executor'], environment: {} });
   });
-  withEnvironment({ GARCON_TEST_WORKER: 'rust', GARCON_TEST_RUST_EXECUTOR_BINARY: undefined }, () => {
-    expect(executorCommand(root)).toEqual(['/checkout/rust/target/release/garcon-executor']);
+  withEnvironment({ GARCON_TEST_WORKER: 'rust', GARCON_TEST_RUST_EXECUTOR_BINARY: undefined, GARCON_TEST_RUST_COMBINED_BINARY: undefined }, () => {
+    expect(executorLaunch(root).command).toEqual(['/checkout/rust/target/release/garcon-executor']);
     process.env.GARCON_TEST_RUST_EXECUTOR_BINARY = '/rust-executor';
-    expect(executorCommand(root)).toEqual(['/rust-executor']);
+    expect(executorLaunch(root).command).toEqual(['/rust-executor']);
+    process.env.GARCON_TEST_RUST_COMBINED_BINARY = '/rust-combined';
+    expect(executorLaunch(root)).toEqual({ command: ['/rust-combined', 'executor'], environment: { GARCON_RS_CONTROLLER: 'native' } });
   });
   withEnvironment({ GARCON_TEST_WORKER: 'invalid' }, () => {
-    expect(() => executorCommand(root)).toThrow('Unknown worker: invalid');
+    expect(() => executorLaunch(root)).toThrow('Unknown worker: invalid');
   });
 });

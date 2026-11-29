@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::future::Future;
 
+use garcon_base::subscription::Subscription;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::is_truthy;
 use serde_json::{Map, Value, json};
@@ -225,15 +226,15 @@ impl AcpClient {
     pub fn on_rpc_message(
         &self,
         callback: impl Fn(&AcpJsonRpcMessage) -> ExecutorResult<()> + 'static,
-    ) -> Box<dyn Fn()> {
+    ) -> Subscription {
         self.transport.on_rpc_message(callback)
     }
 
-    pub fn on_stderr(&self, callback: impl Fn(&str) + 'static) -> Box<dyn Fn()> {
+    pub fn on_stderr(&self, callback: impl Fn(&str) + 'static) -> Subscription {
         self.transport.on_stderr(callback)
     }
 
-    pub fn on_exit(&self, callback: impl Fn(i32) + 'static) -> Box<dyn Fn()> {
+    pub fn on_exit(&self, callback: impl Fn(i32) + 'static) -> Subscription {
         self.transport.on_exit(callback)
     }
 

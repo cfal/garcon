@@ -1,5 +1,6 @@
 //! Ports the scheduled-prompt composition of `server/controller/server.ts`.
 
+use garcon_base::reference_retention::RetainReferences;
 use std::{cell::RefCell, path::Path, rc::Rc};
 
 use async_trait::async_trait;
@@ -23,7 +24,6 @@ use garcon_contract::{
 };
 use garcon_execution::{
     directory::AgentDirectory,
-    reference_writes::RetainExecutorReferences,
     registered_execution_commands::chat_execution_policy,
     scheduled_prompts::{
         dispatcher::{ScheduledPromptCommands, ScheduledPromptDispatcher},
@@ -49,7 +49,6 @@ use garcon_stores::{
         store::PreambleStore,
     },
     scheduled_prompts::store::{ScheduledPromptStore, ScheduledPromptStoreOptions},
-    settings::RetainSettingsReferences,
 };
 
 #[cfg(test)]
@@ -63,8 +62,8 @@ pub struct ScheduledPromptDeps<'a> {
     pub preambles: Rc<PreambleStore>,
     pub commands: Rc<dyn ScheduledPromptCommands>,
     pub chat_ids: Rc<ChatIdAllocator>,
-    pub retain_executor_references: RetainExecutorReferences,
-    pub retain_provider_references: Option<RetainSettingsReferences>,
+    pub retain_executor_references: RetainReferences,
+    pub retain_provider_references: Option<RetainReferences>,
     pub clock: Rc<dyn Clock>,
 }
 
@@ -80,14 +79,7 @@ impl ScheduledPrompts {
         let store = Rc::new(ScheduledPromptStore::new(
             &deps.workspace.to_string_lossy(),
             ScheduledPromptStoreOptions {
-                retain_executor_references: Some(Rc::new({
-                    let retain = deps.retain_executor_references.clone();
-                    move |next, current| {
-                        let next: Vec<_> = next.iter().map(|id| Some(id.as_str())).collect();
-                        let current: Vec<_> = current.iter().map(|id| Some(id.as_str())).collect();
-                        retain(&next, &current)
-                    }
-                })),
+                retain_executor_references: Some(deps.retain_executor_references),
                 retain_provider_references: deps.retain_provider_references,
             },
             deps.clock.clone(),

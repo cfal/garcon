@@ -1,3 +1,5 @@
+use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
+
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
@@ -15,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
 
 use super::access::ApiProviderAccess;
-use super::assignments::{ApiProviderAssignmentStore, RetainExecutorReferences};
+use super::assignments::ApiProviderAssignmentStore;
 use super::endpoint_resolver::{
     ApiProviderEndpointResolver, ModelSelectionInput, PreviousModelSelectionInput,
 };
@@ -138,11 +140,11 @@ async fn provider_storage_failure_omits_model_options_but_denies_selection_and_r
         .await;
 }
 
-fn retain_local() -> RetainExecutorReferences {
+fn retain_local() -> RetainReferences {
     Rc::new(|ids, current| {
-        assert!(ids.iter().all(|id| *id == Some("local")));
+        assert!(ids.iter().all(|id| id == "local"));
         assert!(current.is_empty());
-        Ok(Box::new(|| {}))
+        Ok(ReferenceLease::new(|| {}))
     })
 }
 
@@ -471,14 +473,16 @@ async fn queued_assignment_changes_recheck_authority_and_hold_references_through
             .await
             .unwrap();
             let protected = Rc::new(Cell::new(false));
-            let retain: RetainExecutorReferences = Rc::new({
+            let retain: RetainReferences = Rc::new({
                 let protected = protected.clone();
                 move |ids, current| {
-                    assert_eq!(ids, [Some("local"), Some(REMOTE)]);
+                    assert_eq!(ids, ["local", REMOTE]);
                     assert!(current.is_empty());
                     assert!(!protected.replace(true));
                     let protected = protected.clone();
-                    Ok(Box::new(move || assert!(protected.replace(false))))
+                    Ok(ReferenceLease::new(move || {
+                        assert!(protected.replace(false))
+                    }))
                 }
             });
             store.bind_executor_retention(retain).unwrap();
@@ -577,7 +581,7 @@ async fn reference_writes_block_deletion_and_uncertain_profiles_are_not_publishe
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::API_PROVIDER_IN_USE
             );
-            release();
+            drop(release);
 
             let count = Rc::new(Cell::new(0));
             let _off = store.on_changed({

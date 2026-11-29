@@ -1,11 +1,11 @@
 use std::{cell::RefCell, collections::HashMap, error::Error, path::Path, rc::Rc, time::Duration};
 
 use garcon_base::domain_error::{DomainError, as_domain_error};
+use garcon_base::reference_retention::ReferenceLease;
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{error_codes::ErrorCode, executors::effective_executor_id};
 use garcon_execution::{
-    reference_writes::{ExecutorReferenceWrites, ReleaseExecutorReferences},
-    types::ExecutionOperationResult,
+    reference_writes::ExecutorReferenceWrites, types::ExecutionOperationResult,
 };
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet};
@@ -20,12 +20,12 @@ fn failure(error: &(dyn Error + 'static)) -> Value {
     })
 }
 
-fn executor_ids(value: &Value) -> Vec<Option<&str>> {
+fn executor_ids(value: &Value) -> Vec<String> {
     value
         .as_array()
         .into_iter()
         .flatten()
-        .map(Value::as_str)
+        .map(|id| effective_executor_id(id.as_str()))
         .collect()
 }
 
@@ -46,7 +46,7 @@ fn trace(steps: &Value) -> ExecutionOperationResult<Value> {
             _ => Ok(()),
         }
     });
-    let mut releases: HashMap<&str, ReleaseExecutorReferences> = HashMap::new();
+    let mut releases: HashMap<&str, ReferenceLease> = HashMap::new();
     let mut outcomes = Vec::new();
     for step in steps
         .as_array()
@@ -64,7 +64,7 @@ fn trace(steps: &Value) -> ExecutionOperationResult<Value> {
             Some("assert") => guard.assert_no_writes(id).map_err(Into::into),
             Some("release") => {
                 if let Some(release) = releases.remove(id) {
-                    release();
+                    drop(release);
                 }
                 Ok(())
             }
@@ -97,7 +97,7 @@ fn failed_new_reference_check_does_not_reserve_either_side() {
         }
     });
     let failure = guard
-        .retain(&[Some("new"), Some("blocked")], &[Some("old")])
+        .retain(&["new".into(), "blocked".into()], &["old".into()])
         .err()
         .unwrap();
     assert_eq!(failure.to_string(), "unwritable");
@@ -114,7 +114,7 @@ async fn both_sides_stay_retained_after_the_waiter_leaves_until_publication_fini
                 Ok(())
             }));
             let retain = guard.retention_callback();
-            let release = retain(&[Some("new")], &[Some("old")]).unwrap();
+            let release = retain(&["new".into()], &["old".into()]).unwrap();
             let (published, publication) = oneshot::channel();
             let (released, done) = oneshot::channel();
             let task = tokio::task::spawn_local(async move {

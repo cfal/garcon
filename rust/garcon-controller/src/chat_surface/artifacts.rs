@@ -139,12 +139,21 @@ impl TranscriptArtifactRoutes {
         self.revocation.replace(Some(subscription));
     }
 
-    pub(super) async fn close(&self) {
+    fn seal_writes(&self) {
         drop(self.revocation.borrow_mut().take());
         self.writes.close();
         self.limiter.dispose();
-        self.rendering.close();
+    }
+
+    pub(super) async fn close(&self) {
+        self.seal_writes();
         self.writes.wait().await;
+        self.rendering.close();
+    }
+
+    pub(super) fn close_without_draining(&self) {
+        self.seal_writes();
+        self.rendering.close();
     }
 
     #[cfg(test)]

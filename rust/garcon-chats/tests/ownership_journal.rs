@@ -10,6 +10,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use garcon_base::reference_retention::ReferenceLease;
 use garcon_base::{domain_error::as_domain_error, json_file_store::JsonFileStore};
 use garcon_chats::{
     agent_ownership_journal::{
@@ -20,7 +21,7 @@ use garcon_chats::{
         AgentOwnershipJournalFileV5, HandoffPhase, HandoffSource, ResolvedAgentHandoffTarget,
         TranscriptWatermark,
     },
-    store::{ChatRegistry, NewChatRegistryEntry, ReferenceLease, RegistryWriteFailure},
+    store::{ChatRegistry, NewChatRegistryEntry, RegistryWriteFailure},
 };
 use garcon_contract::{
     agent_integration::{AgentSettingDescriptor, AgentSettingsEnvelope},
@@ -542,8 +543,10 @@ async fn provider_release_does_not_delay_other_controller_deletes_or_touch_recre
                 agents.native.releases.borrow()[0].reason,
                 AgentNativeSessionReleaseReason::Deleted
             );
+            let mut drained = Box::pin(journal.drain());
+            assert!(futures::poll!(&mut drained).is_pending());
             release.send(()).unwrap();
-            journal.wait_for_provider_cleanup().await;
+            drained.await;
             assert_eq!(agents.native.releases.borrow().len(), 2);
             assert_eq!(
                 registry.get_chat(A).unwrap().agent_ownership_epoch,

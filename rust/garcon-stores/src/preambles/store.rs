@@ -1,5 +1,6 @@
 //! Ports `server/controller/preambles/store.ts`.
 
+use garcon_base::reference_retention::RetainReferences;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -29,8 +30,6 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::fs;
 use tokio_util::task::TaskTracker;
-
-use crate::api_providers::assignments::RetainExecutorReferences;
 
 use super::{
     Result,
@@ -74,14 +73,16 @@ impl PreamblesFile {
         self.preambles.len() + self.retired_preamble_ids.len()
     }
 
-    fn executor_ids(&self) -> Vec<Option<&str>> {
+    fn executor_ids(&self) -> Vec<String> {
         self.preambles
             .iter()
             .flat_map(|preamble| match &preamble.definition.scope {
                 PreambleScope::Global => [].as_slice(),
                 PreambleScope::ProjectPaths { rules } => rules.as_slice(),
             })
-            .map(|rule| rule.executor_id.as_deref())
+            .map(|rule| {
+                garcon_contract::executors::effective_executor_id(rule.executor_id.as_deref())
+            })
             .collect()
     }
 
@@ -356,7 +357,7 @@ impl PreambleStore {
         self: &Rc<Self>,
         definitions: &[BundledPreambleDefinition],
         installed_at_ms: i64,
-        retain: Option<RetainExecutorReferences>,
+        retain: Option<RetainReferences>,
     ) -> Result<BundledPreambleInstallResult> {
         let timestamp = to_iso_string(installed_at_ms)?;
         let mut normalized = Vec::new();
@@ -414,7 +415,7 @@ impl PreambleStore {
         generate: impl FnOnce() -> String + 'static,
         build: impl FnOnce(&str) -> Preamble + 'static,
         validate_short_name: impl FnOnce() -> Result<()> + 'static,
-        retain: RetainExecutorReferences,
+        retain: RetainReferences,
     ) -> Result<()> {
         self.mutate(expected_revision, Some(retain), move |file| {
             file.assert_create_bounds()?;
@@ -448,7 +449,7 @@ impl PreambleStore {
         self: &Rc<Self>,
         preamble: Preamble,
         expected_revision: u64,
-        retain: RetainExecutorReferences,
+        retain: RetainReferences,
     ) -> Result<()> {
         self.mutate(expected_revision, Some(retain), move |file| {
             file.assert_create_bounds()?;
@@ -467,7 +468,7 @@ impl PreambleStore {
         updated_at: String,
         expected_revision: u64,
         validate_short_name: impl FnOnce() -> Result<()> + 'static,
-        retain: RetainExecutorReferences,
+        retain: RetainReferences,
     ) -> Result<()> {
         self.mutate(expected_revision, Some(retain), move |file| {
             let current = file
@@ -489,7 +490,7 @@ impl PreambleStore {
         self: &Rc<Self>,
         id: String,
         expected_revision: u64,
-        retain: RetainExecutorReferences,
+        retain: RetainReferences,
     ) -> Result<()> {
         self.mutate(expected_revision, Some(retain), move |file| {
             let index = file
@@ -508,7 +509,7 @@ impl PreambleStore {
         self: &Rc<Self>,
         ids: Vec<String>,
         expected_revision: u64,
-        retain: RetainExecutorReferences,
+        retain: RetainReferences,
     ) -> Result<()> {
         self.mutate(expected_revision, Some(retain), move |file| {
             file.preambles = reordered_preambles(&file.preambles, &ids).ok_or_else(|| {
@@ -526,7 +527,7 @@ impl PreambleStore {
     async fn mutate(
         self: &Rc<Self>,
         expected_revision: u64,
-        retain: Option<RetainExecutorReferences>,
+        retain: Option<RetainReferences>,
         change: impl FnOnce(&mut PreamblesFile) -> Result<()> + 'static,
     ) -> Result<()> {
         let store = self.clone();
@@ -570,9 +571,7 @@ impl PreambleStore {
                     *store.file.borrow_mut() = draft;
                     store.unknown_durability.set(committed_unknown);
                 }
-                if let Some(release) = release {
-                    release();
-                }
+                drop(release);
                 result
             }, None).await?
         }).await?

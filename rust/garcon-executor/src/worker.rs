@@ -448,6 +448,10 @@ struct Worker {
     activity: Rc<ActivityTracker>,
 }
 
+#[cfg(feature = "test-support")]
+#[path = "worker_fixture.rs"]
+pub mod testing;
+
 impl Worker {
     fn new(
         link: Rc<WebSocketLink>,

@@ -27,6 +27,40 @@ use super::ticket_project_default::resolve_ticket_project_default_with_environme
 
 type AssertAvailable = dyn Fn(Option<&ExecutorCallOptions>) -> ExecutorResult<()>;
 
+#[cfg(feature = "test-support")]
+pub mod testing {
+    use std::cell::RefCell;
+
+    use futures::future::LocalBoxFuture;
+    use garcon_base::subscription::Subscription;
+    use tokio_util::sync::CancellationToken;
+
+    use super::{ExecutorCallOptions, ExecutorResult, Rc};
+
+    type Hook =
+        dyn Fn(&str, Option<CancellationToken>) -> LocalBoxFuture<'static, ExecutorResult<()>>;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Rc<Hook>>> = const { RefCell::new(None) };
+    }
+
+    pub fn observe_inspection(hook: Rc<Hook>) -> Subscription {
+        let previous = HOOK.replace(Some(hook));
+        Subscription::new(move || drop(HOOK.replace(previous)))
+    }
+
+    pub(super) async fn before(
+        path: &str,
+        options: Option<&ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        let hook = HOOK.with_borrow(Clone::clone);
+        if let Some(hook) = hook {
+            hook(path, options.and_then(|options| options.signal.clone())).await?;
+        }
+        Ok(())
+    }
+}
+
 pub struct ProjectService {
     pub project_base_path: String,
     assert_available: Rc<AssertAvailable>,
@@ -134,6 +168,8 @@ impl ExecutionProjectService for ProjectService {
     ) -> ExecutorResult<ExecutionProjectInspectResponse> {
         let options = options.as_ref();
         (self.assert_available)(options)?;
+        #[cfg(feature = "test-support")]
+        testing::before(&request.project_path, options).await?;
         let base = to_native_path(&self.project_base_path, None);
         let input = to_native_path(&request.project_path, None);
         let resolution =

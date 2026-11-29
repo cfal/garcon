@@ -13,7 +13,7 @@ use indexmap::IndexSet;
 
 use crate::{
     carryover_launch_context::CarryoverLaunchContext,
-    execution::{ExecutionFoundation, ExecutionHandles, ExecutionRuntimeBindings},
+    execution::{ExecutionFoundation, ExecutionRuntimeBindings, ExecutionRuntimeHandles},
 };
 
 use super::{ChatReadStorage, carryover::CarryoverLifecycle};
@@ -63,7 +63,7 @@ pub(super) fn runtime_bindings(
 }
 
 pub(super) async fn abort_execution_on_shutdown(
-    execution: &ExecutionHandles,
+    runtime: &ExecutionRuntimeHandles,
     reserved: Vec<String>,
     timeout: Duration,
     logger: &Rc<dyn Logger>,
@@ -71,33 +71,36 @@ pub(super) async fn abort_execution_on_shutdown(
     // The ledger's running snapshot does not require a Local integration roster.
     let chats: IndexSet<_> = reserved
         .into_iter()
-        .chain(execution.registry.get_running_chat_ids_snapshot())
+        .chain(runtime.registry.get_running_chat_ids_snapshot())
         .collect();
     if chats.is_empty() {
         return Ok(());
     }
     let count = chats.len();
-    let tasks: Vec<_> = chats
-        .into_iter()
-        .map(|chat| {
-            let execution = execution.coordinator.clone();
-            let logger = logger.clone();
-            tokio::task::spawn_local(async move {
-                if let Err(error) = execution.abort_for_shutdown(&chat).await {
-                    logger.warn(&format!(
-                        "server: abort during shutdown failed for {chat}: {error}"
-                    ));
-                }
-            })
-        })
-        .collect();
-    tokio::time::timeout(timeout, async {
-        for task in tasks {
-            if let Err(error) = task.await {
+    let mut tasks = tokio::task::JoinSet::new();
+    for chat in chats {
+        let (execution, logger) = (runtime.coordinator.clone(), logger.clone());
+        tasks.spawn_local(async move {
+            if let Err(error) = execution.abort_for_shutdown(&chat).await {
+                logger.warn(&format!(
+                    "server: abort during shutdown failed for {chat}: {error}"
+                ));
+            }
+        });
+    }
+    let waited = tokio::time::timeout(timeout, async {
+        while let Some(result) = tasks.join_next().await {
+            if let Err(error) = result {
                 logger.warn(&format!("server: shutdown abort task failed: {error}"));
             }
         }
     })
-    .await
-    .map_err(|_| format!("server: shutdown abort wait timed out after {count} session(s)").into())
+    .await;
+    if waited.is_err() {
+        tasks.shutdown().await;
+        return Err(
+            format!("server: shutdown abort wait timed out after {count} session(s)").into(),
+        );
+    }
+    Ok(())
 }

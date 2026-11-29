@@ -5,10 +5,14 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::rc::Rc;
 
-use garcon_base::errors::NamedError;
-use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError};
-use garcon_base::keyed_lock::KeyedLock;
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
+use garcon_base::{
+    errors::NamedError,
+    json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
+    keyed_lock::KeyedLock,
+    listener_set::ListenerSet,
+    reference_retention::{ReferenceLease, RetainReferences},
+    subscription::Subscription,
+};
 use garcon_contract::settings::{
     AGENT_COMMAND_SETTING_KEYS, DEFAULT_REMOTE_FEATURE_SETTINGS, GENERATION_UI_SETTING_KEYS,
     default_execution_defaults, normalize_remote_feature_settings,
@@ -30,9 +34,6 @@ use super::startup_recents::{
 use super::types::{ChatFolder, ProjectSettings, SavedChatSearch};
 
 type BoxError = Box<dyn Error>;
-type ReleaseReferences = Box<dyn FnOnce()>;
-pub type RetainSettingsReferences =
-    Rc<dyn Fn(&[String], &[String]) -> Result<ReleaseReferences, BoxError>>;
 type ChangeListener = dyn Fn(&SettingsChange) -> Result<(), BoxError>;
 
 const WRITE_LOCK: &str = "project-settings";
@@ -61,8 +62,8 @@ pub(super) enum Mutation<T> {
 
 #[derive(Default)]
 pub struct SettingsStoreOptions {
-    pub retain_executor_references: Option<RetainSettingsReferences>,
-    pub retain_provider_references: Option<RetainSettingsReferences>,
+    pub retain_executor_references: Option<RetainReferences>,
+    pub retain_provider_references: Option<RetainReferences>,
 }
 
 struct WriteFailure {
@@ -111,24 +112,12 @@ struct PendingDurability {
     providers: HashSet<String>,
 }
 
-struct References(Option<ReleaseReferences>);
-
-impl Drop for References {
-    fn drop(&mut self) {
-        if let Some(release) = self.0.take() {
-            release();
-        }
-    }
-}
-
 fn retain(
-    port: Option<&RetainSettingsReferences>,
+    port: Option<&RetainReferences>,
     next: &[String],
     previous: &[String],
-) -> Result<References, BoxError> {
-    Ok(References(
-        port.map(|callback| callback(next, previous)).transpose()?,
-    ))
+) -> Result<Option<ReferenceLease>, BoxError> {
+    port.map(|callback| callback(next, previous)).transpose()
 }
 
 impl SettingsStore {
@@ -329,7 +318,7 @@ impl SettingsStore {
         &self,
         candidate: &ProjectSettings,
         previous: &ProjectSettings,
-    ) -> Result<References, BoxError> {
+    ) -> Result<Option<ReferenceLease>, BoxError> {
         let mut existing = generation_references(previous, "apiProviderId");
         if let Some(pending) = self.pending.borrow().as_ref() {
             existing.extend(pending.providers.iter().cloned());

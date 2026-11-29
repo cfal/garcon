@@ -27,6 +27,8 @@ use super::{
     AcpProcess, AcpSignal, AcpSpawnSpec, AcpStdin, AcpStdinHandle, ExitedFuture, StdinReport,
 };
 use crate::acp::errors::boxed;
+#[cfg(unix)]
+use crate::lifecycle::process_control::signal_process;
 use crate::spawn_failure::spawn_failure_in;
 
 type Waited = Shared<LocalBoxFuture<'static, Result<i32, Rc<io::Error>>>>;
@@ -127,18 +129,8 @@ impl AcpProcess for SpawnedProcess {
             return;
         };
         #[cfg(unix)]
-        {
-            // SAFETY: `kill` has no memory-safety preconditions, and the pid
-            // belongs to a child this process started.
-            unsafe {
-                libc::kill(
-                    pid as libc::pid_t,
-                    match signal {
-                        AcpSignal::Sigterm => libc::SIGTERM,
-                        AcpSignal::Sigkill => libc::SIGKILL,
-                    },
-                );
-            }
+        if let Ok(pid) = i32::try_from(pid) {
+            let _ = signal_process(pid, signal);
         }
         #[cfg(windows)]
         {
