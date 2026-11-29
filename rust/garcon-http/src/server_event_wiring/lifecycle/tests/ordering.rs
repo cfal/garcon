@@ -66,7 +66,7 @@ async fn publishes_working_directory_notice_and_idle_phase_before_reporting_fail
             let (release, held) = oneshot::channel::<()>();
             let (entered, waiting) = oneshot::channel();
             let barrier = RefCell::new(Some((entered, held)));
-            let queue = Rc::new(std::cell::OnceCell::<Rc<super::super::ChatTaskQueue>>::new());
+            let queue = Rc::new(std::cell::OnceCell::<Rc<crate::server_event_wiring::ChatTaskQueue>>::new());
             let fixture = Fixture::build(
                 workspace.path(),
                 |_, ledger| FixturePorts {
