@@ -48,6 +48,7 @@ pub mod generation_limits;
 pub mod generation_model_test;
 pub mod generation_selection;
 pub mod generation_services;
+pub mod handoff_commands;
 pub mod integration_chat_reference;
 pub mod listener_dispatch;
 pub mod model_catalog_cache;
