@@ -7,7 +7,7 @@ use garcon_contract::{
     executor_path::ExecutorPath,
     executors::ExecutorId,
     garcon_schedule::{garcon_schedule_action_content, parse_garcon_schedule},
-    project_resolution::{ProjectInspectOptions, ProjectInspector, ProjectResolution},
+    project_resolution::ProjectResolution,
     scheduled_prompts::*,
 };
 use garcon_js::OptionalNullable;
@@ -145,24 +145,33 @@ struct Inspector {
     proceed: Notify,
     hold: Cell<bool>,
     executor: RefCell<Option<String>>,
+    disconnect: Cell<bool>,
 }
 
 #[async_trait::async_trait(?Send)]
-impl ProjectInspector for Inspector {
+impl ScheduledProjectInspector for Inspector {
     async fn inspect(
         &self,
         path: ExecutorPath,
         executor: OptionalNullable<ExecutorId>,
-        _: Option<ProjectInspectOptions>,
-    ) -> ProjectResolution {
+    ) -> ExecutorResult<ProjectResolution> {
         self.executor.replace(executor.as_option().cloned());
         if self.hold.get() {
             self.entered.notify_one();
             self.proceed.notified().await;
         }
-        ProjectResolution::Available {
-            effective_project_key: path,
+        if self.disconnect.get() {
+            return Err(DomainError::new(
+                ErrorCode::EXECUTOR_NOT_FOUND,
+                "Executor unavailable",
+                503,
+                true,
+            )
+            .into());
         }
+        Ok(ProjectResolution::Available {
+            effective_project_key: path,
+        })
     }
 }
 
@@ -556,6 +565,23 @@ async fn rejects_unready_executors_before_inventory_and_project_inspection() {
         ErrorCode::EXECUTOR_NOT_FOUND
     );
     assert!(f.inspector.executor.borrow().is_none());
+    assert!(f.store.list().is_empty());
+}
+
+#[tokio::test]
+async fn preserves_executor_inspection_failures_without_publishing_a_schedule() {
+    let f = Fixture::new().await;
+    f.inspector.disconnect.set(true);
+    let error = f
+        .scheduler
+        .create(0, &new_chat_definition(FIRST))
+        .await
+        .unwrap_err();
+    let error = error.downcast_ref::<DomainError>().unwrap();
+    assert_eq!(error.code, ErrorCode::EXECUTOR_NOT_FOUND);
+    assert_eq!(error.status, 503);
+    assert!(error.retryable);
+    assert_eq!(f.inspector.executor.borrow().as_deref(), Some(REMOTE));
     assert!(f.store.list().is_empty());
 }
 

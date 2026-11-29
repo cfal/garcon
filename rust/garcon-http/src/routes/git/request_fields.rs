@@ -87,25 +87,39 @@ pub(super) async fn read_input(
             _ => return Err(invalid_fields(method)),
         }
     };
+    let input = Value::Object(fields);
+    let executor_id = validate_fields(method, &input, &[])?;
+    let Value::Object(fields) = input else {
+        return Err(invalid_fields(method));
+    };
+    Ok(GitInput {
+        executor_id,
+        fields,
+    })
+}
+
+pub(super) fn validate_fields(
+    method: GitMethod,
+    input: &Value,
+    extra: &[&str],
+) -> Result<String, GitInputError> {
+    let fields = input.as_object().ok_or_else(|| invalid_fields(method))?;
     if fields.keys().any(|key| {
         !matches!(key.as_str(), "executorId" | "project")
             && !git_request_fields(method).contains(&key.as_str())
+            && !extra.contains(&key.as_str())
             && !(method == GitMethod::Checkout && key == "branch")
             && !(method == GitMethod::GetRefs && key == "direction")
     }) {
         return Err(invalid_fields(method));
     }
-    let input = Value::Object(fields);
-    if stringify(&input).len() > GIT_MAX_REQUEST_BYTES {
+    if stringify(input).len() > GIT_MAX_REQUEST_BYTES {
         return Err(GitServiceError::new(
             GitServiceErrorCode::GIT_REQUEST_TOO_LARGE,
             "Git request is too large. Select fewer paths.",
         )
         .into());
     }
-    let Value::Object(fields) = input else {
-        return Err(invalid_fields(method));
-    };
     let executor_id = parse_executor_id(fields.get("executorId").unwrap_or(&Value::Null))
         .ok_or_else(|| {
             GitInputError::Failure(DomainError::new_validation("Invalid executor ID").into())
@@ -121,10 +135,7 @@ pub(super) async fn read_input(
     {
         return Err(invalid("Invalid ref kind"));
     }
-    Ok(GitInput {
-        executor_id,
-        fields,
-    })
+    Ok(executor_id)
 }
 
 fn invalid(message: impl Into<String>) -> GitInputError {

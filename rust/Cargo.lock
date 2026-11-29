@@ -1319,6 +1319,7 @@ dependencies = [
 name = "garcon-cli"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "base64 0.23.1",
  "garcon-cases",
  "garcon-contract",
@@ -1405,6 +1406,7 @@ dependencies = [
  "garcon-link",
  "garcon-stores",
  "indexmap",
+ "regress",
  "rusqlite",
  "serde",
  "serde_json",

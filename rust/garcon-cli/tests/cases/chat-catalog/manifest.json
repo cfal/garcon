@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-cli/tests/oracles/chat-catalog.ts",
+  "tests": [],
+  "inputs": "rust/garcon-cli/tests/inputs/chat-catalog.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 8,
+  "sha256": "0935f7c8cb139bdfd197a278af24420428ecb4f0fc3560abb78ff44393dc4862"
+}

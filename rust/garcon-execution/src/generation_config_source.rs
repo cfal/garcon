@@ -9,6 +9,7 @@ use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
     agents::{AgentCatalogEntry, AgentGeneration, AgentModelOption},
 };
+use garcon_interface::integration::AgentIntegration;
 use garcon_js::trim;
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -56,6 +57,22 @@ pub struct AgentGenerationSource {
 }
 
 impl AgentGenerationSource {
+    pub async fn auth_status(
+        &self,
+        agent_id: &str,
+        executor_id: Option<&str>,
+    ) -> ExecutionOperationResult<Option<AgentAuthStatus>> {
+        let integration = self
+            .directory
+            .list(executor_id)?
+            .into_iter()
+            .find(|integration| integration.descriptor.id == agent_id);
+        match integration {
+            Some(integration) => Ok(Some(integration_auth_status(&integration).await?)),
+            None => Ok(None),
+        }
+    }
+
     pub async fn auth_status_map(
         &self,
         executor_id: Option<&str>,
@@ -66,16 +83,7 @@ impl AgentGenerationSource {
             .into_iter()
             .map(|integration| {
                 let task = tokio::task::spawn_local(async move {
-                    let status = match &integration.auth {
-                        Some(auth) => auth.status(CancellationToken::new()).await?,
-                        None => AgentAuthStatus {
-                            authenticated: false,
-                            can_reauth: false,
-                            label: integration.descriptor.label.clone(),
-                            source: AgentAuthSource::None,
-                            detail: None,
-                        },
-                    };
+                    let status = integration_auth_status(&integration).await?;
                     Ok::<_, Box<dyn Error>>((integration.descriptor.id.clone(), status))
                 });
                 async move { task.await? }
@@ -127,6 +135,21 @@ impl AgentGenerationSource {
             async move { task.await? }
         });
         Ok(try_join_all(probes).await?.into_iter().collect())
+    }
+}
+
+async fn integration_auth_status(
+    integration: &AgentIntegration,
+) -> ExecutionOperationResult<AgentAuthStatus> {
+    match &integration.auth {
+        Some(auth) => auth.status(CancellationToken::new()).await,
+        None => Ok(AgentAuthStatus {
+            authenticated: false,
+            can_reauth: false,
+            label: integration.descriptor.label.clone(),
+            source: AgentAuthSource::None,
+            detail: None,
+        }),
     }
 }
 
