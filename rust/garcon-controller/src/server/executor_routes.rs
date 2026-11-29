@@ -1,0 +1,106 @@
+use std::{cell::RefCell, rc::Rc};
+
+use garcon_base::log::{Logger, create_logger};
+use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
+use garcon_contract::ws_events::ExecutorsChangedMessage;
+use garcon_execution::executor_manager::ExecutorManager;
+use garcon_http::ws::BrowserSockets;
+use garcon_stores::{
+    api_providers::assignments::ApiProviderAssignmentStore, settings::SettingsStore,
+};
+use tokio_util::task::TaskTracker;
+
+pub(super) struct ExecutorChanges {
+    unsubscribe: Box<dyn Fn()>,
+    tasks: TaskTracker,
+}
+
+impl ExecutorChanges {
+    pub(super) fn observe(
+        manager: &Rc<ExecutorManager>,
+        sockets: &Rc<BrowserSockets>,
+        settings: Rc<SettingsStore>,
+        assignments: Rc<ApiProviderAssignmentStore>,
+        ownership: Rc<AgentOwnershipJournal>,
+    ) -> Self {
+        let initial = manager
+            .config
+            .list()
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        let configured: RefCell<Vec<String>> = RefCell::new(initial);
+        let current = Rc::downgrade(manager);
+        let sockets = Rc::downgrade(sockets);
+        let logger = create_logger("executors");
+        let tasks = TaskTracker::new();
+        let unsubscribe = manager.on_changed(Rc::new({
+            let tasks = tasks.clone();
+            move || {
+                let Some(manager) = current.upgrade() else {
+                    return;
+                };
+                let ids: Vec<_> = manager
+                    .config
+                    .list()
+                    .into_iter()
+                    .map(|entry| entry.id)
+                    .collect();
+                let previous = configured.replace(ids.clone());
+                for removed in previous.into_iter().filter(|id| !ids.contains(id)) {
+                    let (settings, assignments, ownership, ids, logger) = (
+                        settings.clone(),
+                        assignments.clone(),
+                        ownership.clone(),
+                        ids.clone(),
+                        logger.clone(),
+                    );
+                    tasks.spawn_local(async move {
+                        tokio::join!(
+                            async {
+                                if let Err(error) = settings.forget_executor(&removed).await {
+                                    logger.warn(&format!(
+                                        "Could not prune executor preferences: {error}"
+                                    ));
+                                }
+                            },
+                            async {
+                                if let Err(error) = assignments.prune(ids).await {
+                                    logger.warn(&format!(
+                                        "Could not prune provider assignments: {error}"
+                                    ));
+                                }
+                            },
+                            async {
+                                if let Err(error) =
+                                    ownership.retire_removed_executor(&removed).await
+                                {
+                                    logger.warn(&format!(
+                                        "Could not retire removed-executor cleanup: {error}"
+                                    ));
+                                }
+                            },
+                        );
+                    });
+                }
+                if let Some(sockets) = sockets.upgrade() {
+                    match serde_json::to_vec(&ExecutorsChangedMessage::new(manager.list_wire())) {
+                        Ok(payload) => {
+                            sockets.publish("chat", &payload.into());
+                        }
+                        Err(error) => {
+                            logger.error(&format!("Could not serialize executor changes: {error}"))
+                        }
+                    }
+                }
+            }
+        }));
+        Self { unsubscribe, tasks }
+    }
+
+    pub(super) async fn stop(self) {
+        (self.unsubscribe)();
+        self.tasks.close();
+        self.tasks.wait().await;
+    }
+}
