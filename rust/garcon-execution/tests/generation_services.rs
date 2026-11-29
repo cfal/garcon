@@ -4,7 +4,11 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{errors::NamedError, keyed_lock::LockAborted};
+use garcon_base::{
+    errors::NamedError,
+    keyed_lock::LockAborted,
+    log::{LogLevel, LogMethod, ScopedLogger, Sink},
+};
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     agents::AgentCatalogEntry,
@@ -23,7 +27,7 @@ use garcon_execution::{
     generation_limits::GENERATION_PROVIDER_TIMEOUT_MS,
     generation_model_test::test_generation_model,
     generation_services::{GenerationQuery, GenerationServices, GenerationUiSettings},
-    refine_prompt::{PromptRefinementError, refine_prompt},
+    refine_prompt::{PromptRefinementError, refine_prompt, refine_prompt_with_logger},
     runtime_router::SingleQueryOptions,
     title_generator::{RecentTitleIconSource, TitleGenerationSettings, TitleGenerator},
     types::ExecutionOperationResult,
@@ -550,8 +554,17 @@ async fn classifies_empty_oversized_unsupported_effort_timeout_and_provider_fail
         .await;
 }
 
+#[derive(Default)]
+struct RefinementLogs(RefCell<Vec<(LogMethod, String)>>);
+
+impl Sink for RefinementLogs {
+    fn write(&self, method: LogMethod, line: &str) {
+        self.0.borrow_mut().push((method, line.to_owned()));
+    }
+}
+
 #[tokio::test]
-async fn propagates_caller_cancellation() {
+async fn propagates_caller_cancellation_and_logs_metadata_only() {
     LocalSet::new()
         .run_until(async {
             let fixture = refinement(json!({"customPrompt": "private template {{USER_PROMPT}}"}));
@@ -559,7 +572,9 @@ async fn propagates_caller_cancellation() {
             let services = fixture.services();
             let caller = tokio_util::sync::CancellationToken::new();
             let request = json!({"draft":"private draft sentinel","target":"prompt"});
-            let running = refine_prompt(&request, &services, Some(&caller));
+            let logs = RefinementLogs::default();
+            let logger = ScopedLogger::with_sink("prompt-refinement", LogLevel::Debug, &logs);
+            let running = refine_prompt_with_logger(&request, &services, Some(&caller), &logger);
             tokio::pin!(running);
             assert!(futures::poll!(running.as_mut()).is_pending());
             assert!(fixture.prompt.borrow().is_some());
@@ -571,6 +586,26 @@ async fn propagates_caller_cancellation() {
                 garcon_base::errors::error_metadata(error.as_ref()).name,
                 "AbortError"
             );
+            assert!(logs.0.borrow().is_empty(), "{:?}", logs.0.borrow());
+
+            fixture.holds_until_cancelled.set(false);
+            fixture.error.replace(Some(Box::new(std::io::Error::other(
+                "private provider detail",
+            ))));
+            let error = refine_prompt_with_logger(&request, &services, None, &logger)
+                .await
+                .unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::PROMPT_REFINEMENT_FAILED);
+
+            let recorded = logs.0.borrow();
+            let [(LogMethod::Warn, line)] = recorded.as_slice() else {
+                panic!("expected one refinement warning, got {recorded:?}");
+            };
+            let duration = line
+                .strip_prefix("[prompt-refinement] prompt refinement did not complete agentId=synthetic model=m thinkingMode=none target=prompt durationMs=")
+                .and_then(|rest| rest.strip_suffix(" outcome=failed"))
+                .expect("warning contains only refinement metadata");
+            assert!(duration.parse::<u64>().is_ok(), "{line}");
         })
         .await;
 }

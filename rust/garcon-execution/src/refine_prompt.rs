@@ -195,6 +195,21 @@ pub async fn refine_prompt(
     services: &GenerationServices,
     external: Option<&CancellationToken>,
 ) -> ExecutionOperationResult<RefinePromptResponse> {
+    refine_prompt_with_logger(
+        request,
+        services,
+        external,
+        &create_logger("prompt-refinement"),
+    )
+    .await
+}
+
+pub async fn refine_prompt_with_logger(
+    request: &Value,
+    services: &GenerationServices,
+    external: Option<&CancellationToken>,
+    logger: &dyn Logger,
+) -> ExecutionOperationResult<RefinePromptResponse> {
     if let (Some(draft), Some(target)) = (
         request["draft"].as_str(),
         is_prompt_refinement_target(&request["target"]),
@@ -299,7 +314,6 @@ pub async fn refine_prompt(
     .await;
     let duration_ms = Number(math_round(performance_now_ms() - started));
     let target = request["target"].as_str().unwrap_or_default();
-    let logger = create_logger("prompt-refinement");
     let diagnostic = |selection: Option<&EffectiveGenerationConfig>, outcome: &str| {
         let (agent, model, thinking) =
             selection.map_or(("unresolved", "unresolved", "none"), |selection| {
