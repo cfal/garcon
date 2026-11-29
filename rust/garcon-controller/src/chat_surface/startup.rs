@@ -841,15 +841,22 @@ impl StartedChatSurface {
             // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
             self.parents.drain().await;
             self.execution.chat_tags.drain().await;
-            self.wiring.wait_for_idle().await
+            record_error(
+                &mut error,
+                self.wiring.wait_for_idle().await,
+                self.logger.as_ref(),
+            );
+            self.artifacts.close().await;
         })
         .await;
+        if drained.is_err() {
+            self.artifacts.close_without_draining();
+        }
         record_error(
             &mut error,
-            drained.unwrap_or_else(|_| Err("server: shutdown background phases timed out".into())),
+            drained.map_err(|_| "server: shutdown background phases timed out".into()),
             self.logger.as_ref(),
         );
-        self.artifacts.close().await;
         drop(self.event_subscriptions);
         drop(self.settings_changes);
         drop(self.metadata_changes);

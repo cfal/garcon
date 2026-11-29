@@ -474,6 +474,9 @@ door), and `GARCON_TEST_WORKER=rust` to use the standalone native worker on a
 remote lane. Both selections are independent. The binary overrides are
 `GARCON_TEST_RUST_CONTROLLER_BINARY` and `GARCON_TEST_RUST_EXECUTOR_BINARY`;
 without them the fixtures use the release binaries in `rust/target/release/`.
+Set `GARCON_TEST_RUST_COMBINED_BINARY` with `GARCON_TEST_WORKER=rust` to
+test the combined `garcon-server executor` for serving and credential reveal
+instead of the standalone worker.
 
 ```bash
 bun rust/parity/quadrants.ts --original original.xml --rust-worker rust-worker.xml \
