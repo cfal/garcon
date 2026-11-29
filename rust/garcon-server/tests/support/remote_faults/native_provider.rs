@@ -30,6 +30,7 @@ pub struct NativeProvider {
     pub start_pause: Cell<Option<StartPause>>,
     pub resume_pause: Cell<Option<ResumePause>>,
     pub resumes_started: Cell<usize>,
+    pub running: RefCell<Vec<AgentRunningSession>>,
 }
 
 pub struct StartPause {
@@ -140,7 +141,7 @@ impl AgentRuntimeExecution for NativeProvider {
     }
 
     fn running_sessions(&self) -> Vec<AgentRunningSession> {
-        vec![]
+        self.running.borrow().clone()
     }
 }
 

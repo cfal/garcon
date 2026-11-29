@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
     log::{Logger, create_logger},
+    tracked_tasks::TrackedTasks,
 };
 use garcon_contract::{
     agent_turn_receipt::{AgentTurnInterruptionReason, AgentTurnOutput, AgentTurnReceipt},
@@ -43,8 +44,6 @@ use garcon_stores::pull_request_reviews::{
 };
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
-
-use crate::workspace_tasks::WorkspaceTasks;
 
 use super::{
     poster::PullRequestReviewPoster,
@@ -82,7 +81,7 @@ pub struct PullRequestReviewRunnerDeps {
     pub turns: Rc<CommandLedger>,
     pub changed: Rc<dyn Fn()>,
     pub clock: Rc<dyn Clock>,
-    pub(crate) tasks: WorkspaceTasks,
+    pub(crate) tasks: TrackedTasks,
 }
 
 #[derive(Default)]

@@ -1,18 +1,22 @@
 //! Ports `server/controller/routes/telegram.ts`.
 
-use std::rc::Rc;
+use std::{future::Future, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
     http_error::{JsonErrorResponseError, json_error, json_error_from_unknown},
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
+    tracked_tasks::TrackedTasks,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, trim};
 use garcon_stores::{
     settings::SettingsStore,
-    telegram_settings_store::{TelegramBotIdentity, TelegramLinkResolution, TelegramSettingsStore},
+    telegram_settings_store::{
+        TelegramBotIdentity, TelegramLinkResolution, TelegramPendingRecipientLink,
+        TelegramSettingsStore,
+    },
 };
 use http::{Method, StatusCode};
 use serde::Serialize;
@@ -22,6 +26,7 @@ use tokio_util::task::TaskTracker;
 use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use crate::{
     compose_routes::RouteMap,
+    http_route::shutting_down,
     http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult},
     json_route::{json_response, read_json_body, unknown_error_response},
 };
@@ -50,6 +55,10 @@ pub struct TelegramRouteServices {
     pub telegram: Rc<TelegramSettingsStore>,
     pub settings: Rc<SettingsStore>,
     pub remote_settings: Rc<dyn RemoteSettingsSource>,
+    /// Telegram requests. A client that disconnects cancels nothing, as in the
+    /// original; only shutdown ends a request, before it persists anything.
+    pub requests: TrackedTasks,
+    /// Persistence a request has admitted. Shutdown drains it, never cancels it.
     pub writes: TaskTracker,
 }
 
@@ -80,16 +89,7 @@ pub fn create_telegram_routes(services: TelegramRouteServices) -> RouteMap<Route
                     Body::Ignored => Value::Null,
                     Body::Json => read_json_body(request).await?,
                 };
-                match action {
-                    Action::TokenTest => handle(&services, action, &raw).await,
-                    _ => {
-                        services
-                            .writes
-                            .clone()
-                            .spawn_local(async move { handle(&services, action, &raw).await })
-                            .await?
-                    }
-                }
+                dispatch(services, action, raw).await
             }
         })
     };
@@ -124,6 +124,25 @@ pub fn create_telegram_routes(services: TelegramRouteServices) -> RouteMap<Route
             [(Method::DELETE, route(DeleteRecipient, Body::Ignored))].into(),
         ),
     ])
+}
+
+// A request outlives its client, as in the original. Only shutdown ends it,
+// before it persists anything; what it has already admitted is drained.
+async fn dispatch(services: TelegramRouteServices, action: Action, raw: Value) -> RouteResult {
+    let (requests, writes) = (services.requests.clone(), services.writes.clone());
+    let run = async move { handle(&services, action, &raw).await };
+    if matches!(
+        action,
+        Action::DeleteToken | Action::Link | Action::DeleteRecipient
+    ) {
+        // Nothing to read from Telegram: the whole handler is an admitted write.
+        writes.spawn_local(run).await?
+    } else {
+        requests
+            .spawn_local(run)
+            .await?
+            .unwrap_or_else(|| Ok(shutting_down()))
+    }
 }
 
 async fn handle(services: &TelegramRouteServices, action: Action, raw: &Value) -> RouteResult {
@@ -289,19 +308,17 @@ async fn put_token(
         Ok(identity) => identity,
         Err(error) => return token_test_failed(error.as_ref()),
     };
-    services.telegram.set_bot_token(bot_token, identity).await?;
-    services.delivery.set_bot_token(bot_token);
-    services.telegram.begin_recipient_link().await?;
-    let snapshot = services.remote_settings.remote_settings_snapshot().await?;
-    Ok(json_response(
-        StatusCode::OK,
-        &Changed {
-            success: true,
-            link_url: None,
-            error: None,
-            settings: &snapshot,
-        },
-    )?)
+    let bot_token = bot_token.to_owned();
+    persist(services, |services| async move {
+        services
+            .telegram
+            .set_bot_token(&bot_token, identity)
+            .await?;
+        services.delivery.set_bot_token(&bot_token);
+        services.telegram.begin_recipient_link().await?;
+        saved(&services).await
+    })
+    .await
 }
 
 async fn delete_token(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
@@ -316,16 +333,7 @@ async fn delete_token(services: &TelegramRouteServices) -> ExecutorResult<RouteR
             Value::Object(notifications),
         )]))
         .await?;
-    let snapshot = services.remote_settings.remote_settings_snapshot().await?;
-    Ok(json_response(
-        StatusCode::OK,
-        &Changed {
-            success: true,
-            link_url: None,
-            error: None,
-            settings: &snapshot,
-        },
-    )?)
+    saved(services).await
 }
 
 async fn link(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
@@ -354,10 +362,21 @@ async fn resolve(services: &TelegramRouteServices) -> ExecutorResult<RouteRespon
             Number(TELEGRAM_LINK_POLL_SECONDS),
         )
         .await?;
+    persist(services, |services| async move {
+        link_result(&services, &pending, result).await
+    })
+    .await
+}
+
+async fn link_result(
+    services: &TelegramRouteServices,
+    expected: &TelegramPendingRecipientLink,
+    result: TelegramLinkResolution,
+) -> ExecutorResult<RouteResponse> {
     let unresolved = result.recipient.is_none();
     if !services
         .telegram
-        .apply_recipient_link_result(&pending, result)
+        .apply_recipient_link_result(expected, result)
         .await?
     {
         return Ok(link_changed_response()?);
@@ -381,6 +400,11 @@ async fn resolve(services: &TelegramRouteServices) -> ExecutorResult<RouteRespon
 
 async fn delete_recipient(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
     services.telegram.clear_recipient().await?;
+    saved(services).await
+}
+
+// The reply to a mutation that leaves no pending link.
+async fn saved(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
     let snapshot = services.remote_settings.remote_settings_snapshot().await?;
     Ok(json_response(
         StatusCode::OK,
@@ -391,6 +415,20 @@ async fn delete_recipient(services: &TelegramRouteServices) -> ExecutorResult<Ro
             settings: &snapshot,
         },
     )?)
+}
+
+// Admits persistence once Telegram has answered. The write outlives the request
+// that awaits it: shutdown drains it, and cancelling the request spares it.
+async fn persist<F, Fut>(services: &TelegramRouteServices, write: F) -> RouteResult
+where
+    F: FnOnce(TelegramRouteServices) -> Fut,
+    Fut: Future<Output = RouteResult> + 'static,
+{
+    services
+        .writes
+        .clone()
+        .spawn_local(write(services.clone()))
+        .await?
 }
 
 fn as_json_body(value: &Value) -> Map<String, Value> {

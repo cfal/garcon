@@ -3,7 +3,7 @@
 mod lifecycle;
 mod task_queue;
 
-use std::rc::Rc;
+use std::{future::Future, rc::Rc};
 
 use futures::future::{FutureExt, LocalBoxFuture};
 use garcon_base::{event_loop_stalls::ActivityTracker, subscription::Subscription};
@@ -53,6 +53,7 @@ pub type ReplaceChatMetadata =
 
 pub struct ServerEventWiringDeps {
     pub registry: Rc<ChatRegistry>,
+    pub ledger: Rc<TranscriptLedgerService>,
     pub metadata: Rc<MetadataIndex>,
     pub processing: Rc<ChatProcessingActivity>,
     pub feeds: Rc<ChatTransientFeedStore>,
@@ -79,11 +80,8 @@ impl ServerEventWiring {
         })
     }
 
-    pub fn wire_transcript(
-        self: &Rc<Self>,
-        agents: &AgentRegistry,
-        ledger: &TranscriptLedgerService,
-    ) -> Subscription {
+    pub fn wire_transcript(self: &Rc<Self>, agents: &AgentRegistry) -> Subscription {
+        let ledger = &self.deps.ledger;
         let events = Rc::downgrade(self);
         let transcript = agents.subscribe_transcript_commits(Rc::new(move |event| {
             ListenerWork::Synchronous(
@@ -191,25 +189,48 @@ impl ServerEventWiring {
         self.queue.wait_for_idle().await
     }
 
-    pub fn capture_commit_fanout(
-        &self,
-        ledger: &TranscriptLedgerService,
-        chat_id: &str,
-    ) -> LocalBoxFuture<'static, ()> {
+    pub fn capture_commit_fanout(&self, chat_id: &str) -> LocalBoxFuture<'static, ()> {
         // In Bun, ledger/service.ts queues the commit microtask before
         // accepted-input-handler.ts #prepareDirect awaits admitInput and
         // markScheduled. The fanout scheduled by server-event-wiring.ts then
         // updates metadata before the command projects the accepted chat.
         let queue = self.queue.clone();
         let chat = chat_id.to_owned();
-        let captured =
-            ledger.capture_after_commit_dispatch(chat_id, move || queue.capture_fanout(&chat));
+        let captured = self
+            .deps
+            .ledger
+            .capture_after_commit_dispatch(chat_id, move || queue.capture_fanout(&chat));
         async move {
             if let Some(fanout) = captured.await {
                 fanout.await;
             }
         }
         .boxed_local()
+    }
+
+    fn schedule_after_prior_commits(
+        &self,
+        chat_id: &ChatId,
+        activity: &'static str,
+        task: impl Future<Output = ExecutorResult<()>> + 'static,
+    ) {
+        let queue = self.queue.clone();
+        let chat = chat_id.clone();
+        // Capture only the committed prefix at this notification. Enqueue inside
+        // its dispatch so a later commit cannot jump ahead, without waiting for
+        // either the browser fanout or the ledger's async subscribers.
+        let mut enqueued = self
+            .deps
+            .ledger
+            .capture_after_commit_dispatch(chat_id, move || {
+                drop(queue.schedule(&chat, activity, task));
+            });
+        if enqueued.as_mut().now_or_never().is_none() {
+            drop(self.queue.track("lifecycle enqueue", async move {
+                enqueued.await;
+                Ok(())
+            }));
+        }
     }
 
     pub async fn repair_chat_metadata(&self) -> ExecutorResult<()> {

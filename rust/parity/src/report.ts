@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Golden } from './golden.js';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import type { CaseRun, UnavailableCase } from './runner.js';
+import { DISK_SNAPSHOT } from './scenario.js';
 import type { Difference } from './wildcard.js';
 
 type CaseUnavailable = UnavailableCase | { kind: 'after-unported-write'; write: string; difference: Difference };
@@ -60,6 +61,11 @@ export function compareScenario(golden: Golden | null, runs: CaseRun[], scenario
 export function replayPassed(results: ScenarioResult[], allowUnported = false): boolean {
   return results.every((result) => !result.missingGolden
     && result.cases.every((entry) => entry.difference === null && (allowUnported || !entry.unavailable)));
+}
+
+function snapshotMatched(result: ScenarioResult): boolean {
+  const snapshot = result.cases.find((entry) => entry.name === DISK_SNAPSHOT);
+  return snapshot !== undefined && snapshot.difference === null && !snapshot.unavailable;
 }
 
 function counts(cases: CaseResult[]) {
@@ -131,6 +137,7 @@ export function renderReport(label: string, results: ScenarioResult[], measuresF
       `Mismatching: ${total.mismatching}/${cases.length} cases`,
     );
   }
+  lines.push(`Disk snapshots matched: ${results.filter(snapshotMatched).length}/${results.length} scenarios`);
   const missing = results.filter((result) => result.missingGolden).map((result) => result.scenario);
   if (missing.length > 0) lines.push('', `Never recorded: ${missing.join(', ')}`);
 

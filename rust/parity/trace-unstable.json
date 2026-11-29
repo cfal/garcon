@@ -1,5 +1,11 @@
 [
   {
+    "suite": "integration-tests/tests/server/reconnect-transcript.test.ts",
+    "test": "reconnect and transcript stability > [TLV5-REPLAY.03-SERVER-01] replays fifty thousand mixed rows in bounded fixed-watermark pages",
+    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
+    "reason": "In original runs, startup metadata repair raced browser attachment. The only observed frame was the metadata-repaired list refresh; chat-scoped row and lifecycle order is still compared."
+  },
+  {
     "suite": "integration-tests/tests/server/chat-boards.test.ts",
     "chat": null,
     "type": "chat-list-refresh-requested",

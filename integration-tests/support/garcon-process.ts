@@ -4,6 +4,7 @@ import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { fixtureAuthToken, prepareFixtureAuth } from './fixture-auth.js';
 import { SERVER_RUNTIME_FILENAME } from '../../common/server-runtime.js';
+import { recordSuiteLaunch } from './suite-launch-evidence.js';
 
 const SERVER_READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
 const LOG_CAPACITY = 2_000;
@@ -214,6 +215,7 @@ export class GarconProcess {
     );
 
     try {
+      await recordSuiteLaunch('controller', launch.controller);
       instance.#baseUrl = await withTimeout(
         ready.promise,
         options.startupTimeoutMs ?? 20_000,

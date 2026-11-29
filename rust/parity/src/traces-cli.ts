@@ -1,13 +1,17 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
 import { pinnedBunVersion } from './bun-version.js';
 import { readKnownDifferences } from './known-differences.js';
-import { readTraceExclusions, traceGroup } from './trace-unstable.js';
+import { loadSuiteTraces, traceContext } from './suite-trace-check.js';
+import { runSuite as runNamedSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
+import { broadcastExclusions, readTraceExclusions, traceGroup } from './trace-unstable.js';
 import { compareTraces, formatTraceDifferences, mergeTraces, readTraces, writeTraces, type Traces } from './traces.js';
 
-export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>]
-  bun rust/parity/cli.ts traces compare <golden dir> <run dir>`;
+export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only]
+  bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only]
+  bun rust/parity/cli.ts traces replay --suite <test file> --test <full test name>`;
 
 function recordArgs(args: string[]): { suites: string[]; output: string; runs: number } {
   const suites: string[] = [];
@@ -57,10 +61,12 @@ async function runSuite(repoRoot: string, file: string, directory: string): Prom
 }
 
 async function record(repoRoot: string, args: string[]): Promise<number> {
-  const { suites, output, runs } = recordArgs(args);
+  const broadcastsOnly = args.includes('--broadcasts-only');
+  const { suites, output, runs } = recordArgs(args.filter(arg => arg !== '--broadcasts-only'));
   const pinned = await pinnedBunVersion(repoRoot);
   if (Bun.version !== pinned) throw new Error(`Recording suite traces requires Bun ${pinned}; this is ${Bun.version}`);
-  const exclusions = await readTraceExclusions(repoRoot);
+  const allExclusions = await readTraceExclusions(repoRoot);
+  const exclusions = broadcastsOnly ? broadcastExclusions(allExclusions) : allExclusions;
   let failed = false;
   for (const suite of suites) {
     const file = resolve(suite);
@@ -72,7 +78,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
       for (let index = 0; index < runs; index++) {
         const sample = join(directory, String(index));
         await runSuite(repoRoot, file, sample);
-        const trace = await readTraces(sample, 'jsonl');
+        const trace = await readTraces(sample, 'jsonl', broadcastsOnly);
         if (!trace.has(name)) throw new Error(`The client captured no traces in run ${index + 1}`);
         samples.push(trace);
       }
@@ -106,15 +112,53 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
   return failed ? 1 : 0;
 }
 
+async function replay(repoRoot: string, args: string[]): Promise<number> {
+  const { values } = parseArgs({ args, options: { suite: { type: 'string' }, test: { type: 'string' } } });
+  if (!values.suite || !values.test) throw new Error('Replay requires --suite and --test.');
+  const cwd = join(repoRoot, 'integration-tests');
+  const files = await selectSuites(cwd, [values.suite]);
+  if (files.length !== 1) throw new Error('Replay requires exactly one suite file.');
+  const file = files[0]!;
+  const suite = `integration-tests/${file}`;
+  const name = values.test;
+  const fixtures = await loadSuiteTraces(repoRoot, 'local');
+  const expected = fixtures?.goldens.get(suite)?.[name];
+  if (!fixtures || !expected) throw new Error(`No golden trace for ${suite} > ${name}.`);
+  const directory = await mkdtemp(join(tmpdir(), 'garcon-replay-trace-'));
+  try {
+    const env = { ...suiteEnvironment(repoRoot, 'local', ['rust', 'original', 'original']), GARCON_TEST_TRACE_DIR: directory };
+    const tail = name.split(' > ').at(-1)!;
+    const escaped = tail.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&');
+    const run = await runNamedSuite(cwd, file, join(directory, 'suite.xml'), env, undefined, `${escaped}$`);
+    if (run.error) throw new Error(run.error);
+    const actual = (await readTraces(directory, 'jsonl', true)).get(suite)?.[name];
+    if (!actual) throw new Error(`No native trace recorded for ${name}.`);
+    const problem = compareTraces(new Map([[suite, { [name]: expected }]]), new Map([[suite, { [name]: actual }]]), [], fixtures.exclusions).problems[0];
+    if (!problem) { console.log(`Matched ${suite} > ${name}.`); return 0; }
+    console.log(formatTraceDifferences([problem]));
+    console.log(`Original:\n${traceContext(expected, problem.difference.path)}\nNative:\n${traceContext(actual, problem.difference.path)}`);
+    return 1;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 export async function tracesCli(args: string[], repoRoot: string): Promise<number> {
   const [command, ...operands] = args;
   try {
     if (command === 'record') return await record(repoRoot, operands);
-    if (command === 'compare' && operands.length === 2) {
-      const expected = await readTraces(operands[0]!, 'json');
-      const actual = await readTraces(operands[1]!, 'jsonl');
+    if (command === 'replay') return await replay(repoRoot, operands);
+    const broadcastsOnly = operands.includes('--broadcasts-only');
+    const paths = operands.filter(arg => arg !== '--broadcasts-only');
+    if (command === 'compare' && paths.length === 2) {
+      const expected = await readTraces(paths[0]!, 'json');
+      const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly);
       if (expected.size === 0) throw new Error('No golden traces found');
-      const { total, problems, excludedBroadcasts, excludedTests, excludedPaths } = compareTraces(expected, actual, await readKnownDifferences(repoRoot), await readTraceExclusions(repoRoot));
+      const known = await readKnownDifferences(repoRoot);
+      const exclusions = await readTraceExclusions(repoRoot);
+      const { total, problems, excludedBroadcasts, excludedTests, excludedPaths } = compareTraces(expected, actual,
+        broadcastsOnly ? known.filter(entry => entry.path.startsWith('$.broadcast')) : known,
+        broadcastsOnly ? broadcastExclusions(exclusions) : exclusions);
       console.log(`Matched ${total - problems.length}/${total} traced tests`);
       if (excludedBroadcasts || excludedTests || excludedPaths) {
         console.log(`Excluded as unstable: ${excludedTests} tests, ${excludedPaths} paths, ${excludedBroadcasts} broadcast groups`);

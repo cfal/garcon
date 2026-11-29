@@ -764,8 +764,12 @@ fn append_notice(
 }
 
 #[cfg(test)]
+mod transaction_tests;
+
+#[cfg(test)]
 mod close_tests {
     use std::{
+        path::{Path, PathBuf},
         ptr,
         sync::{
             Arc,
@@ -775,7 +779,7 @@ mod close_tests {
 
     use garcon_base::errors::DiagnosticError;
     use rusqlite::{
-        ffi,
+        Connection, ffi,
         hooks::{AuthAction, AuthContext, Authorization},
     };
 
@@ -815,28 +819,38 @@ mod close_tests {
     }
 
     fn deny_passive_checkpoint(store: &TranscriptLedgerStore, chat: &str) -> Arc<AtomicUsize> {
+        let (attempts, _) = observe_checkpoints(store, chat, "PASSIVE", Authorization::Deny);
+        attempts
+    }
+
+    fn observe_checkpoints(
+        store: &TranscriptLedgerStore,
+        chat: &str,
+        mode: &'static str,
+        authorization: Authorization,
+    ) -> (Arc<AtomicUsize>, PathBuf) {
         let attempts = Arc::new(AtomicUsize::new(0));
         let count = attempts.clone();
-        store
+        let path = store
             .read(chat, |entry| {
                 entry.db.authorizer(Some(move |context: AuthContext<'_>| {
                     if matches!(
                         context.action,
                         AuthAction::Pragma {
                             pragma_name: "wal_checkpoint",
-                            pragma_value: Some("PASSIVE"),
-                        }
+                            pragma_value: Some(value),
+                        } if value == mode
                     ) {
                         count.fetch_add(1, Ordering::Relaxed);
-                        Authorization::Deny
+                        authorization
                     } else {
                         Authorization::Allow
                     }
                 }))?;
-                Ok(())
+                Ok(Path::new(&entry.directory).join("ledger.sqlite"))
             })
             .unwrap();
-        attempts
+        (attempts, path)
     }
 
     fn cache_of_one(root: &tempfile::TempDir) -> TranscriptLedgerStore {
@@ -861,6 +875,17 @@ mod close_tests {
                 },
             )
             .unwrap()
+    }
+
+    fn notice_draft(message: &str) -> LedgerRowDraft {
+        LedgerRowDraft {
+            at: "2026-01-01T00:00:00.000Z".into(),
+            provider_meta: None,
+            data: LedgerRowData::Notice {
+                message: message.into(),
+                detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
+            },
+        }
     }
 
     #[test]
@@ -934,21 +959,139 @@ mod close_tests {
     }
 
     #[test]
+    fn retries_an_evicted_handle_when_that_chat_is_explicitly_closed() {
+        let root = tempfile::tempdir().unwrap();
+        let store = cache_of_one(&root);
+        initialize(&store, "evicted");
+        let held = hold_statement(&store, "evicted");
+        let (attempts, _) = observe_checkpoints(&store, "evicted", "PASSIVE", Authorization::Allow);
+        let healthy = initialize(&store, "healthy");
+
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        assert!(store.current_view("evicted").is_err());
+        drop(held);
+        store.close_chat("evicted").unwrap();
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+        store.close_chat("evicted").unwrap();
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+        assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
+    }
+
+    #[tokio::test]
+    async fn does_not_delete_a_chat_directory_until_its_evicted_handle_closes() {
+        let root = tempfile::tempdir().unwrap();
+        let store = cache_of_one(&root);
+        initialize(&store, "evicted");
+        let held = hold_statement(&store, "evicted");
+        let (attempts, path) =
+            observe_checkpoints(&store, "evicted", "PASSIVE", Authorization::Allow);
+        let healthy = initialize(&store, "healthy");
+
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        let error = store.delete_chat("evicted").unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<SqliteError>()
+                .unwrap()
+                .diagnostic_metadata()
+                .code,
+            Some("SQLITE_BUSY")
+        );
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+        assert!(path.is_file());
+        assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
+
+        drop(held);
+        store.delete_chat("evicted").unwrap();
+        assert_eq!(attempts.load(Ordering::Relaxed), 3);
+        assert!(!root.path().join("evicted").exists());
+    }
+
+    #[test]
+    fn read_fences_a_handoff_checkpoint_query_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let store = cache_of_one(&root);
+        let view = initialize(&store, "failed");
+        store
+            .append("failed", &view.view_id, &[notice_draft("first")])
+            .unwrap();
+        let (attempts, _) = observe_checkpoints(&store, "failed", "FULL", Authorization::Deny);
+
+        let error = store.checkpoint_for_handoff("failed").unwrap_err();
+        assert_eq!(
+            safe_fence_diagnostic(error.as_ref()).cause_code,
+            "SQLITE_AUTH"
+        );
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        let healthy = initialize(&store, "healthy");
+        assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
+        assert!(store.current_rows("failed").is_err());
+        assert!(store.checkpoint_for_handoff("failed").is_err());
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn rejects_an_incomplete_handoff_checkpoint_without_fencing_the_ledger() {
+        let root = tempfile::tempdir().unwrap();
+        let store = cache_of_one(&root);
+        let view = initialize(&store, "chat");
+        store
+            .append("chat", &view.view_id, &[notice_draft("first")])
+            .unwrap();
+        let (attempts, path) = observe_checkpoints(&store, "chat", "FULL", Authorization::Allow);
+        store
+            .read("chat", |entry| {
+                entry.db.busy_timeout(std::time::Duration::ZERO)?;
+                Ok(())
+            })
+            .unwrap();
+        let first = store.checkpoint_for_handoff("chat").unwrap();
+        assert_eq!(first.ordinal, 1);
+
+        let reader = Connection::open(path).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        let count = || {
+            reader
+                .query_row("SELECT count(*) FROM transcript_rows", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(count(), 1);
+        store
+            .append("chat", &view.view_id, &[notice_draft("second")])
+            .unwrap();
+        assert_eq!(count(), 1);
+        let error = store.checkpoint_for_handoff("chat").unwrap_err();
+        assert!(
+            matches!(error.downcast_ref::<LedgerError>(), Some(LedgerError::IncompleteCheckpoint { busy_frames: 1, log_frames, checkpointed_frames }) if log_frames > checkpointed_frames)
+        );
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+        assert_eq!(store.current_rows("chat").unwrap().len(), 2);
+        store
+            .append("chat", &view.view_id, &[notice_draft("third")])
+            .unwrap();
+
+        reader.execute_batch("ROLLBACK").unwrap();
+        let checkpoint = store.checkpoint_for_handoff("chat").unwrap();
+        assert_eq!(checkpoint.view_id, view.view_id);
+        assert_eq!(checkpoint.ordinal, 3);
+        assert_eq!(checkpoint.log_frames, checkpoint.checkpointed_frames);
+        assert_eq!(attempts.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
     fn tlv5_l11_06_store_unit_01_does_not_fence_an_evicted_chat_after_a_passive_checkpoint_failure()
     {
         let root = tempfile::tempdir().unwrap();
         let store = cache_of_one(&root);
         let victim = initialize(&store, "evicted");
-        let draft = |message: &str| LedgerRowDraft {
-            at: "2026-01-01T00:00:00.000Z".into(),
-            provider_meta: None,
-            data: LedgerRowData::Notice {
-                message: message.into(),
-                detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
-            },
-        };
         store
-            .append("evicted", &victim.view_id, &[draft("before eviction")])
+            .append(
+                "evicted",
+                &victim.view_id,
+                &[notice_draft("before eviction")],
+            )
             .unwrap();
         let attempts = deny_passive_checkpoint(&store, "evicted");
         let healthy = initialize(&store, "healthy");
@@ -956,7 +1099,11 @@ mod close_tests {
         assert_eq!(attempts.load(Ordering::Relaxed), 1);
         assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
         store
-            .append("evicted", &victim.view_id, &[draft("after eviction")])
+            .append(
+                "evicted",
+                &victim.view_id,
+                &[notice_draft("after eviction")],
+            )
             .unwrap();
         let rows = store.current_rows("evicted").unwrap();
         assert_eq!(rows.len(), 2);

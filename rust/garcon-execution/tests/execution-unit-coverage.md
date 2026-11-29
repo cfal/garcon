@@ -86,7 +86,7 @@ Rust: [accepted input trace](support/accepted_input_handler_trace.rs) and
 | settles a detached startup failure before release without compensating accepted creation | `acceptedInputHandlerTrace#10`. |
 | rolls back preparation before releasing admission on pre-schedule failure | `acceptedInputHandlerTrace#9`. |
 | retains a prepared target when preambles block its opening slash command | `acceptedInputHandlerTrace#7`. |
-| finishes initial-input settlement before release after %s | `acceptedInputHandlerTrace#11-12, #31-32` exercise compensation and settlement for uncertain launch, setup failure, ordinary failure, and expired reconnect deadline. Missing: observing the reservation release during these four failures. |
+| finishes initial-input settlement before release after %s | `acceptedInputHandlerTrace#11-12, #31-32` record compensation, settlement, and release of the fake reservation in all four failure cases. |
 | settles strict steering without creating a queue fallback | `acceptedInputHandlerTrace#14`. |
 | reserves and consumes the queue head around accepted native steering | `acceptedInputHandlerTrace#15`. |
 | releases the queue source after definite non-delivery | `acceptedInputHandlerTrace#17`. |
@@ -149,14 +149,14 @@ where control dispatch or queue ownership is tested at its own boundary.
 | rejects a hidden control run when the project is unavailable and releases ownership | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, project case. |
 | releases hidden control ownership when run options cannot be resolved | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, run options case. |
 | blocks hidden control delivery when pause state exists without entries | `coordinatorTrace#6` (`hidden-paused`). |
-| blocks hidden control delivery while chat deletion is suppressing execution | Missing: deletion suppression held during a hidden delivery. |
+| blocks hidden control delivery while chat deletion is suppressing execution | `blocks_hidden_control_delivery_while_chat_deletion_is_suppressing_execution`. |
 | blocks hidden control delivery after the chat leaves the registry | `coordinatorTrace#7` (`hidden-missing`). |
 | reports pending queue work after unsupported steering and releases ownership | Missing at coordinator entry. |
 | runs a queued steer as the next turn when no turn is running | Missing: queue scheduling/receipt must distinguish steer from normal queued turn. |
 | steers a queued steer into the active turn once its run reports that it can take it | `queuedDeliveryTrace#3-4` cover delivery eligibility, not the coordinator wake wiring. |
 | treats an accepted queued steer without preparation as an unknown outcome | Missing: the inline checkpoint test does not pin queue consumption or pause. |
-| retires an interrupted run immediately and starts its queued successor | `coordinatorTrace#16` drains input queued during plain Stop; missing the interrupt-and-send successor case. |
-| ignores a late provider rejection after interruption | Missing: the startup trace returns late success instead of rejection. |
+| retires an interrupted run immediately and starts its queued successor | `retires_an_interrupted_run_and_starts_its_successor_before_the_old_reply`. |
+| ignores a late provider rejection after interruption | `retires_an_interrupted_run_and_starts_its_successor_before_the_old_reply`, late rejection variant. |
 | pauses queued work for a plain Stop instead of draining it | `coordinatorTrace#13` (`plain-stop`). |
 | drains input requested while Stop suppression is active | `coordinatorTrace#16` (`suppressed-drain`). |
 | stops a reserved turn before the provider run starts | `stops_reserved_and_dequeued_turns_before_the_provider_run_starts`, direct case. |
@@ -177,7 +177,7 @@ are source declarations, not expanded parameter sets.
 | `chat-execution/__tests__/queue-dispatch-receipts.test.ts` | 3 | `control_operations::discarding_a_dequeue_preserves_earlier_dispatch_receipts_without_adding_one_for_the_discard` covers the discard. Partial: `queueDrainerTrace#3, #17` cover blocked preamble and duplicate input separately. Missing: their shared receipt projection and the manually steered entry. |
 | `chat-execution/__tests__/control-input-delivery.test.js` | 9 | [execution_delivery.rs](execution_delivery.rs) ports each named case, including exact-attempt fallback, ambiguity, abort, and failed reservation. The five typed non-delivery errors are exercised by `uses_one_direct_fallback_after_definite_non_delivery`. |
 | `chat-execution/__tests__/control-input-offer.test.js` | 6 | [execution_delivery.rs](execution_delivery.rs), the six tests against `offer_to_captured_target` (all 13 expanded cases). |
-| `chat-execution/__tests__/steering-errors.test.js` | 1 | `steerDeliveryTrace` records not-sent, after-send rejection and unknown outcomes. Missing: the original strict-error sanitization matrix as an explicit assertion. |
+| `chat-execution/__tests__/steering-errors.test.js` | 1 | [Native steer route](../../garcon-http/src/routes/chat_commands/steer.rs): `sanitizes_strict_steering_delivery_failures_without_making_them_retryable`, both delivery outcomes. |
 | `commands/__tests__/steer-error-codes.test.js` | 3 | `steer_commands::error_code_tests` checks all 27 input/status pairs for both paths. |
 | `commands/__tests__/steer-commands.test.js` | 4 | Missing: the four structured logging assertions (accepted correlation, rejection, unknown delivery, and queued-steer identity), including omission of prompt content. |
 | `commands/__tests__/project-path-steering.test.ts` | 3 | Partial: [project-path and queue oracles](cases/command-project-path/cases.jsonl) cover the command and [control operation recordings](cases/control-operations/cases.jsonl) cover steering-entry state. Missing: the two Stop/settlement barriers, discarding unreserved guidance in the same command flow, and a captured steer losing to a snapshot. |
@@ -189,3 +189,68 @@ The rest of the execution-control suite has focused Rust fixtures:
 [ownership](ownership.rs), [ownership recordings](ownership_cases.rs),
 and [API facet guard](execution_api_contract.rs). The existence of a
 fixture is not a disposition for unreviewed titles in those files.
+
+## Queue and steering commands
+
+The queue and steering block from [chat-command-service.test.js](../../../server/controller/commands/__tests__/chat-command-service.test.js)
+is audited below. The other command-service sections (start, delegation,
+handoff, settings, etc.) are not covered by this inventory. `queueCommandsTrace`
+refers to [the registry-backed command oracle](cases/queue-commands/cases.jsonl),
+not to the lower-level control operation traces.
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| projects a created queue entry without server-private fields | `queueCommandsTrace#0` checks the queue response and public control. |
+| deduplicates identical queue create retries | `queueCommandsTrace#0`. |
+| pins literal queue admission to captured ownership and mode, without changing accepted retries | `queueCommandsTrace#1` checks stale owner and accepted retry. Missing: literal mode precondition in this command trace. |
+| passes queued attachments through and keys create retries by their content | `queueCommandsTrace#5` checks attachment identity conflict and the resulting metadata. |
+| allows empty replacement text only for a queued entry with attachments | `queueCommandsTrace#5, #13` cover allowed replacement and rejection without attachments. |
+| recovers an accepted queue create from its in-process queue receipt | `queueCommandsTrace#2`. |
+| replaces, deletes, and moves queue entries through explicit ID commands | `queueCommandsTrace#3`. |
+| replays a settled move without reapplying it and rejects changed move payloads | `queueCommandsTrace#12` repeats the identical move and attempts to reuse its identity with a changed placement. |
+| replays semantic queue mutation failures without applying them after state changes | `queueCommandsTrace#4`. |
+| delivers strict steering once under the captured active turn identity | `acceptedInputHandlerTrace#14` exercises the accepted handler. Missing: command replay of the captured delivery. |
+| steers the authoritative queue head once and replays its terminal result | `acceptedInputHandlerTrace#15` exercises reservation and consumption. Missing: command retry of a delivered steer. |
+| identifies a queued-steer replay after chat deletion without returning control | Missing. |
+| serializes Stop behind queued steering acknowledgement without deadlocking | Missing. |
+| rejects a changed queued-steer identity without another native delivery | `queueCommandsTrace#9` checks changed revision on replay; missing prior native delivery. |
+| rejects a missing queued-steer source before provider delivery with current control | `queueCommandsTrace#10`. |
+| rejects steering a queued entry with attachments before provider delivery | `queueCommandsTrace#11`. |
+| does not mask a queued-steer observation rejection when ledger settlement fails | `acceptedInputHandlerTrace#20`. |
+| returns a typed unknown outcome when stale queued-steer recovery fails | `acceptedInputHandlerTrace#19` covers release and compensation failure; missing the command response with current control. |
+| rejects oversized steering identities before target capture or ledger admission | Missing. |
+| rejects oversized queued-steer source identities before target capture or ledger admission | Missing. |
+| captures the strict steering target before waiting for the chat mutation lock | Missing: the file preparation order test does not hold the mutation lock before capture. |
+| queues a steer the active turn cannot take yet and replays it as queued | `queueCommandsTrace#7` checks queue-mode retry without a target. Missing: the active-but-not-steerable target. |
+| treats a steer identity reused with another unavailable-turn policy as a conflict | `queueCommandsTrace#14`, queue policy followed by strict mode. |
+| queues a steer behind earlier queued steers even when the turn could take it | Missing at the command boundary. |
+| delivers a queue-mode steer at once when the turn can take it and no steer waits | Missing at the command boundary. |
+| queues a queue-mode steer whose target could not be captured | `queueCommandsTrace#7` covers no target. Missing: a throwing capture. |
+| queues a queue-mode steer as typed when its executor cannot prepare file context | Missing. |
+| keeps a queued message as a steer when its executor cannot prepare file context | Missing. |
+| rejects a queue-mode steer for an agent that cannot be steered | Missing. |
+| rejects a queue-mode steer for an idle agent that cannot be steered | Missing. |
+| keeps a queued message as a turn for an idle agent that cannot be steered | Missing. |
+| lets steers wait for an agent its executor has not reported yet | Missing. |
+| keeps a queued message as a steer when the turn cannot take it and replays that | `acceptedInputHandlerTrace#2` covers the keep operation; missing the command retry. |
+| queues selected guidance behind earlier pending steers even when the turn is ready | Missing. |
+| replays a queued-message steer after delivery consumed its entry and compaction dropped its payload | Missing. |
+| keeps a queued message as a steer behind a steer in flight | Missing at the command boundary. |
+| captures the steering target again when its turn could not be steered before the lock | Missing: hold the lock before the first failed capture and release it with a new target. |
+| does not carry a steer to a turn that replaced the one it saw before the lock | Missing at the command boundary. |
+| reports a failed steering target capture as a steer that was not delivered | `steerDeliveryTrace` exercises preparation/delivery failures; missing command-level capture rejection. |
+| keeps the code of a domain error from steering target capture | Missing. |
+| captures a queued steering target again when its turn could not be steered before the lock | Missing. |
+| resolves steering file context without holding the chat mutation lock | `queue_commands::resolves_file_context_without_holding_the_chat_mutation_lock_and_keeps_admission_order`. |
+| keeps the first same-identity steering admission while file preparation is delayed | Missing. |
+| delivers distinct steers in admission order when the first file preparation is delayed | `queue_commands::resolves_file_context_without_holding_the_chat_mutation_lock_and_keeps_admission_order`. |
+| bounds stalled steering file preparation and skips additional uncancellable reads | `steer_file_context::tests::a_timed_out_lookup_holds_capacity_until_the_original_read_settles`. |
+| cancels timed-out steering file reads and admits a later resolution | `steer_file_context::tests::a_timed_out_lookup_holds_capacity_until_the_original_read_settles` covers capacity release; missing cancellation and resumed command. |
+| records session deletion while steering waits for the chat mutation lock | Missing. |
+| replays a completed steer identity after its chat is deleted | Missing. |
+| replays an unknown steer outcome after its chat is deleted | Missing. |
+| replays a compact steering tombstone after its chat is deleted | Missing at the command boundary. |
+| settles a missing steer target terminally without queue fallback | `queueCommandsTrace#7` checks the strict no-target path and repeats the request. |
+| rejects new steer identities after the process-lifetime capacity is exhausted | Missing at the command boundary. |
+| never redelivers a steer whose provider outcome is unknown | Missing: delivery helpers classify ambiguity, not duplicate command admission. |
+| never redelivers the same steer identity after a definite pre-send failure | `queueCommandsTrace#7` checks no-target retry. Missing: provider-side definite pre-send failure followed by command retry. |

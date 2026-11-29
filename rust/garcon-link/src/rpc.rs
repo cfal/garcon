@@ -618,6 +618,9 @@ impl RpcJournalOwner for JournalOwner {
     }
 }
 
+#[cfg(feature = "test-support")]
+type TestBeforeCall = Rc<dyn Fn(&str, &RpcCallOptions)>;
+
 pub struct ExecutorRpc {
     pub transport: Rc<SessionTransport>,
     parked: Option<Rc<ParkedRpcCalls>>,
@@ -631,6 +634,8 @@ pub struct ExecutorRpc {
     message_subscription: RefCell<Option<Subscription>>,
     owned_subscriptions: RefCell<Vec<Subscription>>,
     state: RefCell<State>,
+    #[cfg(feature = "test-support")]
+    test_before_call: RefCell<Option<TestBeforeCall>>,
 }
 
 impl ExecutorRpc {
@@ -676,6 +681,8 @@ impl ExecutorRpc {
             message_subscription: RefCell::default(),
             owned_subscriptions: RefCell::default(),
             state: RefCell::new(State::new(continuity.recovering)),
+            #[cfg(feature = "test-support")]
+            test_before_call: RefCell::default(),
         });
         let weak = Rc::downgrade(&rpc);
         let unsubscribe = rpc
@@ -856,6 +863,11 @@ impl ExecutorRpc {
         await_reply(self.start_call(integration_id, method, request, None, options))
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn set_test_before_call(&self, hook: TestBeforeCall) {
+        self.test_before_call.replace(Some(hook));
+    }
+
     /// Sends a reverse CLI request without normalizing away its body escapes.
     pub fn call_controller_cli_raw(
         self: &Rc<Self>,
@@ -884,6 +896,13 @@ impl ExecutorRpc {
         options: RpcCallOptions,
     ) -> Result<oneshot::Receiver<RpcResult>, SessionError> {
         use AgentDeliveryOutcome::NotDispatched;
+        #[cfg(feature = "test-support")]
+        {
+            let hook = self.test_before_call.borrow().clone();
+            if let Some(hook) = hook {
+                hook(method, &options);
+            }
+        }
         let timeout = match options.timeout {
             RpcTimeout::Default => Some(DEFAULT_RPC_TIMEOUT_MS),
             RpcTimeout::None => None,

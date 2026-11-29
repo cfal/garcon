@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command};
+use std::{cell::RefCell, path::Path, process::Command, rc::Rc};
 
 use garcon_chats::chat_transient_feed::{
     ChatTransientFeedStore, PermissionActionability, PermissionControl, TransientControlActionError,
@@ -7,10 +7,25 @@ use garcon_contract::{
     chat_transient_feed::{ChatTransientControlAction, ChatTransientFeedMutation},
     chat_types::{PermissionRequestMessage, ToolUseChatMessage},
 };
+use garcon_interface::producer::{AgentProducerEvent, AgentRunOutcome};
+use garcon_ledger::{
+    contracts::{
+        LedgerPermissionLifecycle, LedgerPermissionTool, LedgerRow, LedgerRowData, RunOutcome,
+        transcript_view_id,
+    },
+    errors::LedgerError,
+    service::{
+        TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
+        TranscriptLedgerServiceOptions,
+    },
+    store::{InitializeViewInput, TranscriptLedgerStore},
+};
+use serde_json::json;
 
 const CHAT: &str = "1000000000000001";
 const VIEW: &str = "view-1";
 const AT: &str = "2026-08-11T00:00:00.000Z";
+const OCCURRENCE: &str = "11111111-1111-4111-8111-111111111111";
 
 fn feed() -> ChatTransientFeedStore {
     ChatTransientFeedStore::new("server-1".into()).unwrap()
@@ -57,6 +72,110 @@ fn control(id: &str) -> PermissionControl<'_> {
         run_id: "run-1",
         occurrence_id: id,
     }
+}
+
+#[tokio::test]
+async fn tlv5_perm_11_core_transient_01_keeps_a_late_permission_fact_durable_but_inert_after_its_run_ends()
+ {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let store = Rc::new(TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap());
+        store.initialize_current_view(CHAT, InitializeViewInput {
+            view_id: Some(transcript_view_id(VIEW).unwrap()),
+            rows: &[], content_start_ordinal: 1,
+        }).unwrap();
+        let ledger = Rc::new(TranscriptLedgerService::new(store.clone(), TranscriptLedgerServiceOptions {
+            server_instance_id: Some("server-1".into()), ..Default::default()
+        }));
+        let feed = Rc::new(feed());
+        let received = Rc::new(RefCell::new(Vec::new()));
+        let observer = feed.clone();
+        let events = received.clone();
+        let _listener = ledger.subscribe(Rc::new(move |event| {
+            let result = observer.apply_commit(&event);
+            events.borrow_mut().push((event, result));
+            TranscriptCommitWork::Complete(Ok(()))
+        }));
+        let sink = ledger.open_producer(CHAT, "test").unwrap().sink();
+        ledger.begin_run(CHAT, Some("run-1")).unwrap();
+        sink.publish(AgentProducerEvent::RunEnded {
+            run_id: "run-1".into(), outcome: AgentRunOutcome::Finished { final_response: None }, working_directory: None,
+        }).unwrap();
+        let requested = message(OCCURRENCE, None);
+        sink.publish(serde_json::from_value(json!({
+            "type": "permission", "runId": "run-1",
+            "lifecycle": { "kind": "requested", "permissionOccurrenceId": OCCURRENCE,
+                "requestedTool": requested.requested_tool, "options": [] },
+            "decision": { "permissionOccurrenceId": OCCURRENCE, "response": {
+                "kind": "permission-response", "executorId": "local", "instanceId": "instance",
+                "integrationId": "test", "id": OCCURRENCE,
+            } },
+        })).unwrap()).unwrap();
+        ledger.drain_commit_notifications().await;
+
+        let durable = store.current_rows(CHAT).unwrap();
+        assert_eq!(durable.iter().map(|row| (row.ordinal, row.data.kind())).collect::<Vec<_>>(), [(1, "run-ended"), (2, "permission-requested")]);
+        assert!(matches!(&durable[0].data, LedgerRowData::RunEnded { outcome: RunOutcome::Finished, .. }));
+        assert!(matches!(&durable[1].data, LedgerRowData::PermissionRequested { lifecycle: LedgerPermissionLifecycle::Requested { permission_occurrence_id, .. } } if permission_occurrence_id == OCCURRENCE));
+        let received = received.borrow();
+        let [(ended, Ok(None)), (request, Ok(None))] = received.as_slice() else {
+            panic!("expected two inert feed commits, got {received:?}");
+        };
+        assert!(matches!(ended.as_ref(), TranscriptCommitEvent::RunEnded { run_id, .. } if run_id == "run-1"));
+        assert!(matches!(request.as_ref(), TranscriptCommitEvent::Permission { run_id: None, row, .. } if row.as_ref() == &durable[1]));
+
+        assert!(matches!(ledger.claim_permission_resolution(&action(OCCURRENCE)).unwrap_err().downcast_ref(), Some(LedgerError::PermissionNotActionable)));
+        assert!(feed.current_snapshot(CHAT).unwrap().rows.is_empty());
+        assert_eq!(feed.validate_action(&action(OCCURRENCE)).unwrap_err(), TransientControlActionError::Stale);
+        ledger.close().unwrap();
+    }).await;
+}
+
+#[test]
+fn tlv5_perm_11_transient_collision_unit_01_preserves_a_live_control_when_an_inert_commit_repeats_its_occurrence()
+ {
+    let feed = feed();
+    let requested = message(OCCURRENCE, None);
+    let view_id = transcript_view_id(VIEW).unwrap();
+    let commit = |run_id: Option<&str>, ordinal| TranscriptCommitEvent::Permission {
+        chat_id: CHAT.into(),
+        view_id: view_id.clone(),
+        run_id: run_id.map(str::to_owned),
+        row: Box::new(LedgerRow {
+            view_id: view_id.clone(),
+            ordinal,
+            at: AT.into(),
+            provider_meta: None,
+            data: LedgerRowData::PermissionRequested {
+                lifecycle: LedgerPermissionLifecycle::Requested {
+                    permission_occurrence_id: OCCURRENCE.into(),
+                    requested_tool: LedgerPermissionTool::ToolUse(Box::new(
+                        requested.requested_tool.clone(),
+                    )),
+                    options: Vec::new(),
+                    reason: None,
+                },
+            },
+        }),
+    };
+    assert!(
+        feed.apply_commit(&commit(Some("run-1"), 1))
+            .unwrap()
+            .is_some()
+    );
+    assert!(feed.apply_commit(&commit(None, 2)).unwrap().is_none());
+    let snapshot = feed.current_snapshot(CHAT).unwrap();
+    assert_eq!(snapshot.rows.len(), 1);
+    let row = &snapshot.rows[0];
+    assert_eq!(
+        (
+            row.permission_occurrence_id.as_str(),
+            row.run_id.as_str(),
+            row.transcript.after_ordinal
+        ),
+        (OCCURRENCE, "run-1", 1)
+    );
+    assert_eq!(&feed.validate_action(&action(OCCURRENCE)).unwrap(), row);
 }
 
 #[test]
