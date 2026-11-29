@@ -3,8 +3,10 @@
 use std::rc::Rc;
 
 use tokio::net::TcpStream;
-use tokio::task::spawn_local;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
+use tokio::task::{spawn_blocking, spawn_local};
+use tokio_tungstenite::{
+    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
+};
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
@@ -12,7 +14,7 @@ use super::TypeError;
 use super::connection::{CloseHandler, ErrorHandler, MessageHandler, NoiseConnection, OpenHandler};
 use super::errors::NoiseErrorCode;
 use super::options::{NoiseLimits, NoiseOptions};
-use super::tls::ClientTls;
+use super::tls::{ClientTls, TlsSetup};
 use super::websocket::{Side, WebSocketTransport, frame_limit};
 
 /// `Pick<Bun.TLSOptions, 'ca'>`: an authority bundle in place of the bundled roots.
@@ -100,7 +102,7 @@ pub fn connect_noise_web_socket(
             let stream = tokio::select! {
                 // `socket.terminate()` on a socket that is still connecting.
                 _ = connection.closed() => return,
-                stream = dial(&url, tls) => match stream {
+                stream = dial(&url, move || tls.connector()) => match stream {
                     Err(()) => {
                         connection.fail(NoiseErrorCode::TransportError);
                         return;
@@ -118,9 +120,18 @@ pub fn connect_noise_web_socket(
 type DialStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// The `error` event: every failure to open the socket, whatever its reason.
-async fn dial(address: &Url, tls: ClientTls) -> Result<DialStream, ()> {
+async fn dial(
+    address: &Url,
+    make_connector: impl FnOnce() -> Result<Connector, TlsSetup> + Send + 'static,
+) -> Result<DialStream, ()> {
+    // A cold TLS config walks the system trust directories.
     let connector = if address.scheme() == "wss" {
-        Some(tls.connector().map_err(|_| ())?)
+        Some(
+            spawn_blocking(make_connector)
+                .await
+                .map_err(|_| ())?
+                .map_err(|_| ())?,
+        )
     } else {
         None
     };
@@ -130,4 +141,34 @@ async fn dial(address: &Url, tls: ClientTls) -> Result<DialStream, ()> {
         .await
         .map(|(stream, _response)| stream)
         .map_err(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use tokio::sync::oneshot;
+
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn wss_connector_setup_does_not_stall_the_dialing_runtime() {
+        let (started, loading) = oneshot::channel();
+        let (resume, resume_setup) = mpsc::channel();
+        let address = Url::parse("wss://127.0.0.1:1").unwrap();
+        let connecting = dial(&address, move || {
+            started.send(()).unwrap();
+            resume_setup
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the runtime can progress while TLS setup is blocked");
+            Err(TlsSetup)
+        });
+        let release = async {
+            loading.await.unwrap();
+            resume.send(()).unwrap();
+        };
+        let (result, ()) = tokio::join!(connecting, release);
+        assert!(result.is_err());
+    }
 }
