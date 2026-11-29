@@ -5,7 +5,7 @@ mod task_queue;
 
 use std::rc::Rc;
 
-use futures::future::LocalBoxFuture;
+use futures::future::{FutureExt, LocalBoxFuture};
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_chats::{
     chat_activity_status::project_chat_activity_status,
@@ -177,6 +177,27 @@ impl ServerEventWiring {
         self.queue.wait_for_idle().await
     }
 
+    pub fn capture_commit_fanout(
+        &self,
+        ledger: &TranscriptLedgerService,
+        chat_id: &str,
+    ) -> LocalBoxFuture<'static, ()> {
+        // In Bun, ledger/service.ts queues the commit microtask before
+        // accepted-input-handler.ts #prepareDirect awaits admitInput and
+        // markScheduled. The fanout scheduled by server-event-wiring.ts then
+        // updates metadata before the command projects the accepted chat.
+        let queue = self.queue.clone();
+        let chat = chat_id.to_owned();
+        let captured =
+            ledger.capture_after_commit_dispatch(chat_id, move || queue.capture_fanout(&chat));
+        async move {
+            if let Some(fanout) = captured.await {
+                fanout.await;
+            }
+        }
+        .boxed_local()
+    }
+
     pub async fn repair_chat_metadata(&self) -> ExecutorResult<()> {
         self.deps.metadata.repair().await;
         (self.deps.publish)(ServerWsMessage::ChatListRefreshRequested(
@@ -226,12 +247,8 @@ impl ServerEventWiring {
             let wiring = Rc::clone(self);
             let commit = Rc::clone(event);
             let chat = chat_id.clone();
-            drop(
-                self.queue
-                    .schedule(&chat_id, "transcript commit fanout", async move {
-                        wiring.fanout(&chat, &commit).await
-                    }),
-            );
+            self.queue
+                .schedule_fanout(&chat_id, async move { wiring.fanout(&chat, &commit).await });
         }
         match event.as_ref() {
             TranscriptCommitEvent::RunEnded { row, .. } => {

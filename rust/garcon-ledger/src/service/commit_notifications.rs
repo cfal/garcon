@@ -1,6 +1,7 @@
-use std::{error::Error, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, error::Error, future::ready, rc::Rc};
 
-use futures::future::LocalBoxFuture;
+use futures::future::{FutureExt, LocalBoxFuture, Shared};
+use tokio::sync::oneshot;
 
 use crate::sqlite_operations::LedgerResult;
 
@@ -17,6 +18,12 @@ pub enum TranscriptCommitWork {
 pub(super) struct CommitNotifications {
     listeners: Rc<OrderedListeners<TranscriptCommitListener>>,
     on_error: Rc<LedgerListenerErrorHandler>,
+    pending: RefCell<HashMap<String, Rc<PendingDispatch>>>,
+}
+
+struct PendingDispatch {
+    delivered: Shared<LocalBoxFuture<'static, ()>>,
+    captures: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 
 impl CommitNotifications {
@@ -24,6 +31,7 @@ impl CommitNotifications {
         Self {
             listeners: Rc::default(),
             on_error,
+            pending: RefCell::default(),
         }
     }
 
@@ -35,10 +43,63 @@ impl CommitNotifications {
     }
 
     pub(super) fn notify(self: &Rc<Self>, event: TranscriptCommitEvent) {
+        let chat = match &event {
+            TranscriptCommitEvent::Rows { chat_id, .. }
+            | TranscriptCommitEvent::Session { chat_id, .. }
+            | TranscriptCommitEvent::Permission { chat_id, .. }
+            | TranscriptCommitEvent::RunEnded { chat_id, .. }
+            | TranscriptCommitEvent::ViewReplaced { chat_id, .. } => chat_id.clone(),
+        };
+        let (done, delivered) = oneshot::channel();
+        let dispatch = Rc::new(PendingDispatch {
+            delivered: async move {
+                let _ = delivered.await;
+            }
+            .boxed_local()
+            .shared(),
+            captures: RefCell::default(),
+        });
+        let previous = self
+            .pending
+            .borrow_mut()
+            .insert(chat.clone(), dispatch.clone());
         let notifications = Rc::clone(self);
         tokio::task::spawn_local(async move {
+            if let Some(previous) = previous {
+                previous.delivered.clone().await;
+            }
             notifications.dispatch(Rc::new(event));
+            let mut pending = notifications.pending.borrow_mut();
+            if pending
+                .get(&chat)
+                .is_some_and(|tail| Rc::ptr_eq(tail, &dispatch))
+            {
+                pending.remove(&chat);
+            }
+            drop(pending);
+            for capture in dispatch.captures.take() {
+                capture();
+            }
+            let _ = done.send(());
         });
+    }
+
+    pub(super) fn capture_after_dispatch<T: Default + 'static>(
+        &self,
+        chat: &str,
+        capture: impl FnOnce() -> T + 'static,
+    ) -> LocalBoxFuture<'static, T> {
+        let tail = self.pending.borrow().get(chat).cloned();
+        let Some(tail) = tail else {
+            return ready(capture()).boxed_local();
+        };
+        let (send, receive) = oneshot::channel();
+        tail.captures.borrow_mut().push(Box::new(move || {
+            if !send.is_closed() {
+                let _ = send.send(capture());
+            }
+        }));
+        async move { receive.await.unwrap_or_default() }.boxed_local()
     }
 
     pub(super) fn report_error(&self, error: Box<dyn Error>) {

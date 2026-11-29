@@ -74,12 +74,12 @@ pub fn create_api_provider_routes(service: Rc<ApiProviderService>) -> RouteMap<R
             let service = service.clone();
             async move {
                 let result = async {
-                    let id = query_value(&url, "apiProviderId")
-                        .map_or(Value::Null, |id| Value::String(id.into_owned()));
-                    if !is_api_provider_id(&id) {
+                    let Some(Value::String(id)) = query_value(&url, "apiProviderId")
+                        .map(|id| Value::String(id.into_owned()))
+                        .filter(is_api_provider_id)
+                    else {
                         return Err(DomainError::new_validation("Invalid provider ID").into());
-                    }
-                    let id = id.as_str().expect("validated provider ID").to_owned();
+                    };
                     let executor = target(&url)?;
                     let assert_current: garcon_stores::api_providers::assignments::AssertAssignmentCurrent =
                         Box::new(move || Ok(context.assert_current()?));

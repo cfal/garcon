@@ -10,7 +10,6 @@ use garcon_interface::integration::{
     AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_interface::testing::{AgentIntegrationConformanceOptions, validate_agent_integration};
 use indexmap::IndexMap;
 
 use super::integration_host::{IntegrationHostFactory, valid_agent_id};
@@ -263,11 +262,7 @@ fn check_duplicate(
 }
 
 fn validate(id: &str, version: u64, integration: &AgentIntegration) -> ExecutorResult<()> {
-    validate_agent_integration(AgentIntegrationConformanceOptions {
-        integration_id: id,
-        api_version: version,
-        integration,
-    })?;
+    integration.validate_contract(id, version)?;
     let descriptor = &integration.descriptor;
     if garcon_js::trim(&descriptor.label).is_empty() {
         return Err(format!("Agent integration {id} has an empty label").into());

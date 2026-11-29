@@ -13,6 +13,7 @@ pub(super) type Completion = Shared<LocalBoxFuture<'static, ()>>;
 struct Pending {
     next_id: u64,
     chat_tails: HashMap<String, u64>,
+    fanout_tails: HashMap<String, u64>,
     active: HashMap<u64, Completion>,
     first_error: Option<Box<dyn Error>>,
 }
@@ -40,7 +41,29 @@ impl ChatTaskQueue {
         activity: &'static str,
         task: impl Future<Output = Result<(), Box<dyn Error>>> + 'static,
     ) -> Completion {
-        self.spawn(Some(chat_id.to_owned()), activity, task)
+        self.spawn(Some(chat_id.to_owned()), activity, false, task)
+    }
+
+    pub(super) fn schedule_fanout(
+        self: &Rc<Self>,
+        chat_id: &str,
+        task: impl Future<Output = Result<(), Box<dyn Error>>> + 'static,
+    ) {
+        drop(self.spawn(
+            Some(chat_id.to_owned()),
+            "transcript commit fanout",
+            true,
+            task,
+        ));
+    }
+
+    pub(super) fn capture_fanout(&self, chat_id: &str) -> Option<Completion> {
+        let pending = self.pending.borrow();
+        pending
+            .fanout_tails
+            .get(chat_id)
+            .and_then(|id| pending.active.get(id))
+            .cloned()
     }
 
     pub(super) fn track(
@@ -48,13 +71,14 @@ impl ChatTaskQueue {
         activity: &'static str,
         task: impl Future<Output = Result<(), Box<dyn Error>>> + 'static,
     ) -> Completion {
-        self.spawn(None, activity, task)
+        self.spawn(None, activity, false, task)
     }
 
     fn spawn(
         self: &Rc<Self>,
         chat_id: Option<String>,
         activity: &'static str,
+        fanout: bool,
         task: impl Future<Output = Result<(), Box<dyn Error>>> + 'static,
     ) -> Completion {
         let (send, receive) = oneshot::channel();
@@ -70,6 +94,9 @@ impl ChatTaskQueue {
             .as_ref()
             .and_then(|chat_id| pending.chat_tails.insert(chat_id.clone(), id))
             .and_then(|previous| pending.active.get(&previous).cloned());
+        if fanout && let Some(chat_id) = &chat_id {
+            pending.fanout_tails.insert(chat_id.clone(), id);
+        }
         pending.active.insert(id, completion.clone());
         drop(pending);
 
@@ -94,10 +121,13 @@ impl ChatTaskQueue {
             }
             let mut pending = queue.pending.borrow_mut();
             pending.active.remove(&id);
-            if let Some(chat_id) = chat_id
-                && pending.chat_tails.get(&chat_id) == Some(&id)
-            {
-                pending.chat_tails.remove(&chat_id);
+            if let Some(chat_id) = chat_id {
+                if pending.chat_tails.get(&chat_id) == Some(&id) {
+                    pending.chat_tails.remove(&chat_id);
+                }
+                if fanout && pending.fanout_tails.get(&chat_id) == Some(&id) {
+                    pending.fanout_tails.remove(&chat_id);
+                }
             }
             drop(pending);
             let _ = send.send(());

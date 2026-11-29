@@ -5,7 +5,6 @@ use garcon_base::{log::create_logger, subscription::Subscription};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     carryover::{compaction::CarryOverCompaction, prepared_store::PreparedCarryoverStore},
-    chat_list_projector::ChatListProjector,
     chat_tag_mutation_service::{
         ChatTagMutationService, TagArchiveState, TagBoardCatalog, TagCatalogLease,
     },
@@ -18,6 +17,7 @@ use garcon_execution::{
     agent_registry::AgentRegistry,
     catalog_service::AgentCatalogService,
     chat_execution_coordinator::ChatExecutionCoordinator,
+    command_chat_projection::CommandChatProjection,
     command_ledger::CommandLedger,
     command_support::CommandSupport,
     directory::AgentDirectory,
@@ -64,6 +64,7 @@ pub struct ExecutionHandles {
     pub start_commands: Rc<StartCommands>,
     pub chat_tags: Rc<ChatTagMutationService>,
     pub handoffs: Rc<AgentHandoffService>,
+    pub command_chat_projection: Rc<CommandChatProjection>,
 }
 
 impl ExecutionHandles {
@@ -78,7 +79,7 @@ pub(crate) struct CommandSurface {
     pub transcripts: Rc<TranscriptLedgerStore>,
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
-    pub projector: Rc<ChatListProjector>,
+    pub projector: Rc<CommandChatProjection>,
     pub preambles: Rc<StoredPreambleSelection>,
     pub boards: Rc<ChatBoardService>,
     pub handoffs: HandoffSurface,
@@ -166,7 +167,7 @@ impl ExecutionRuntimeHandles {
             transcript_service: surface.ledger,
             settings: surface.settings,
             metadata: surface.metadata,
-            projector: surface.projector,
+            projector: surface.projector.clone(),
             manager: self.manager.clone(),
             directory: self.directory.clone(),
             catalog: self.catalog.clone(),
@@ -214,6 +215,7 @@ impl ExecutionRuntimeHandles {
             start_commands,
             chat_tags,
             handoffs,
+            command_chat_projection: surface.projector,
         }
     }
 }

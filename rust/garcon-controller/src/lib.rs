@@ -14,5 +14,6 @@ pub mod pull_request_reviews;
 pub mod search;
 pub mod server;
 pub mod telegram;
+pub mod workspace_features;
 pub mod workspace_lease;
 pub mod workspace_version;

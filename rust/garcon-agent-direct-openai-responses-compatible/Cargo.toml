@@ -16,6 +16,7 @@ garcon-interface.workspace = true
 garcon-js.workspace = true
 
 [dev-dependencies]
+garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tokio.workspace = true

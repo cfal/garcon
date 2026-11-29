@@ -6,6 +6,7 @@
 //! for extensions in the table below; it proxies other extensions.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bytes::Bytes;
 use garcon_js::path::native;
@@ -15,7 +16,7 @@ use hyper::header::{
 use hyper::{Method, Response, StatusCode};
 
 use crate::app_title::{PublicAppTitle, apply_manifest_title, inject_app_title_into_shell};
-use crate::asset_cache::{AssetCache, FileVersion};
+use crate::asset_cache::{AssetCache, CachedAsset, FileVersion};
 use crate::compression::NativeResponse;
 use crate::file_response::FileResponseBody;
 use crate::http_route_types::RouteBody;
@@ -272,19 +273,49 @@ pub async fn serve_manifest(
 
 /// Serves a path selected by the controller's static route table. Unlike the
 /// front door, the controller has to answer files with unlisted extensions.
-pub(crate) async fn serve_path(build_dir: &Path, pathname: &str) -> Response<RouteBody> {
-    let file = async {
-        let (path, _) = resolve(build_dir, pathname).await?;
-        let file = FileResponseBody::open(&path).await.ok()?;
-        Some((path, file))
-    }
-    .await;
-    let Some((path, file)) = file else {
+pub(crate) async fn serve_path(
+    build_dir: &Path,
+    pathname: &str,
+    cache: Option<&Arc<AssetCache>>,
+) -> Response<RouteBody> {
+    let missing = || {
         let missing = not_found();
         let mut response = Response::new(RouteBody::Buffered(Some(missing.body)));
         *response.status_mut() = missing.status;
         *response.headers_mut() = missing.headers;
-        return response;
+        response
+    };
+    let Some((path, metadata)) = resolve(build_dir, pathname).await else {
+        return missing();
+    };
+    let mut cached = None;
+    if let Some(cache) = cache {
+        let version = FileVersion::of(path.clone(), &metadata);
+        match cache.read_contents(&version).await {
+            Ok(Some(bytes)) => {
+                cached = Some((
+                    bytes,
+                    CachedAsset {
+                        cache: cache.clone(),
+                        version,
+                    },
+                ))
+            }
+            Ok(None) => {}
+            Err(_) => return missing(),
+        }
+    }
+    let (mut response, length) = if let Some((bytes, asset)) = cached {
+        let length = bytes.len() as u64;
+        let mut response = Response::new(RouteBody::Buffered(Some(bytes)));
+        response.extensions_mut().insert(asset);
+        (response, length)
+    } else {
+        let Ok(file) = FileResponseBody::open(&path).await else {
+            return missing();
+        };
+        let length = file.len();
+        (Response::new(RouteBody::File(file)), length)
     };
     let filename = path
         .file_name()
@@ -306,8 +337,6 @@ pub(crate) async fn serve_path(build_dir: &Path, pathname: &str) -> Response<Rou
             _ => "application/octet-stream",
         }
     });
-    let length = file.len();
-    let mut response = Response::new(RouteBody::File(file));
     *response.headers_mut() = file_headers(pathname, content_type, length);
     if known_type.is_none()
         && !filename.contains('"')
@@ -397,7 +426,7 @@ mod tests {
         std::fs::write(assets.join("no-extension"), "payload").unwrap();
         std::fs::write(assets.join("app.js"), "app()").unwrap();
         std::fs::write(assets.join("unicode-\u{fc}.txt"), "payload").unwrap();
-        let response = serve_path(root.path(), "/_app/immutable/no-extension").await;
+        let response = serve_path(root.path(), "/_app/immutable/no-extension", None).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             response.headers()[CONTENT_DISPOSITION],
@@ -419,7 +448,7 @@ mod tests {
                 .to_bytes(),
             "payload"
         );
-        let response = serve_path(root.path(), "/_app//immutable/app.js/").await;
+        let response = serve_path(root.path(), "/_app//immutable/app.js/", None).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             response.headers()[CONTENT_TYPE],
@@ -432,10 +461,55 @@ mod tests {
             "//_app/immutable/app.js",
         ] {
             assert_eq!(
-                serve_path(root.path(), path).await.status(),
+                serve_path(root.path(), path, None).await.status(),
                 StatusCode::NOT_FOUND
             );
         }
+    }
+
+    #[tokio::test]
+    async fn native_assets_reuse_encoded_bytes_until_the_file_changes() {
+        use http::header::ACCEPT_ENCODING;
+        let root = tempfile::tempdir().unwrap();
+        let name = "/service-worker.js";
+        let path = root.path().join("service-worker.js");
+        let input = vec![b'x'; 2048];
+        tokio::fs::write(&path, &input).await.unwrap();
+        let cache = Arc::new(AssetCache::new(1 << 20));
+        let mut request = HeaderMap::new();
+        request.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+        let get = || async {
+            let reply = serve_path(root.path(), name, Some(&cache)).await;
+            let (parts, RouteBody::Buffered(contents)) = reply.into_parts() else {
+                panic!("cacheable asset must be buffered");
+            };
+            crate::compression::finish_native(
+                &Method::GET,
+                &request,
+                Response::from_parts(parts, contents),
+                true,
+            )
+            .await
+            .unwrap()
+            .into_body()
+            .unwrap()
+        };
+        let first = get().await;
+        assert_eq!(first.as_ptr(), get().await.as_ptr());
+        let replacement = vec![b'y'; 2049];
+        tokio::fs::write(&path, &replacement).await.unwrap();
+        let latest = get().await;
+        assert_eq!(
+            crate::compression::Encoding::Gzip.decode(&latest).unwrap(),
+            replacement
+        );
+        let small = Arc::new(AssetCache::new(input.len()));
+        assert!(matches!(
+            serve_path(root.path(), name, Some(&small))
+                .await
+                .into_body(),
+            RouteBody::File(_)
+        ));
     }
 
     #[tokio::test]
@@ -510,7 +584,7 @@ mod tests {
     async fn omits_content_disposition_when_the_filename_contains_a_quote() {
         let build = tempfile::tempdir().unwrap();
         std::fs::write(build.path().join("quoted\"filename.bin"), "fixture").unwrap();
-        let response = serve_path(build.path(), "/quoted\"filename.bin").await;
+        let response = serve_path(build.path(), "/quoted\"filename.bin", None).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[CONTENT_TYPE], "application/octet-stream");
         assert!(!response.headers().contains_key(CONTENT_DISPOSITION));
