@@ -83,7 +83,7 @@ impl HttpControllerCliRoutes {
         } else if let Some(raw_body) = raw_body {
             Bytes::copy_from_slice(raw_body.as_bytes())
         } else {
-            Bytes::from(serde_json::to_vec(&request.body)?)
+            Bytes::from(garcon_js::json::to_vec(&request.body)?)
         };
         let http = Request::builder()
             .method(method.clone())

@@ -40,7 +40,7 @@ pub(super) fn require_ticket_principal(
 }
 
 pub(super) fn ticket_json(value: &impl Serialize, status: StatusCode) -> RouteResult {
-    let body = serde_json::to_vec(value)?;
+    let body = garcon_js::json::to_vec(value)?;
     if body.len() > TICKET_LIMITS.http_bytes {
         return Err(ticket_error(
             ErrorCode::TICKET_RESULT_TOO_LARGE,

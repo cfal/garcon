@@ -7,13 +7,11 @@
 //! that came from outside and is written out again is an [`Opaque`]: it reads
 //! every number as a JavaScript double and prints it as JavaScript prints it.
 //!
-//! Three differences from the original remain. Each is a known difference and
-//! is not worked around here.
+//! Differences from the original are documented in the known-differences list.
 //!
 //! - A number beyond the `f64` range. `[1e400]`: the original reads an infinity
 //!   and prints `[null]`; here it is a parse error.
-//! - Nesting deeper than 128 levels. 129 nested `[`: the original parses it;
-//!   here it is a parse error.
+//! - Container nesting beyond [`MAX_JSON_DEPTH`] is a parse error.
 //! - A lone surrogate escape. `{"a":"\\ud800"}`: the original prints
 //!   `{"a":"\\ud800"}`; here the string holds U+FFFD instead.
 //!
@@ -22,44 +20,171 @@
 //! [`Opaque`] put them in the JavaScript order.
 
 use std::borrow::Cow;
+use std::io::{self, Write};
 use std::ops::Deref;
 
 use serde::de::DeserializeOwned;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Serialize, Serializer};
+use serde_json::ser::{CompactFormatter, Formatter};
 use serde_json::{Map, Number, Value};
 
 use crate::js::{Number as JsNumber, array_index, sort_object_keys};
+
+/// Counts open containers, including the root. The limit leaves room for
+/// recursive `Value` destruction on the smallest production thread stacks.
+pub const MAX_JSON_DEPTH: usize = 3_072;
+
+const SERDE_DEFAULT_DEPTH: usize = 128;
+const DEEP_JSON_STACK_BYTES: usize = 16 * 1024 * 1024;
+const JSON_STACK_RED_ZONE_BYTES: usize = 64 * 1024;
+const JSON_STACK_SEGMENT_BYTES: usize = 2 * 1024 * 1024;
 
 /// Reads JSON text that came from outside into `T`.
 pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
     from_str_with_surrogate_replacement(text, SurrogateReplacement::Escape(b"\\uFFFD"))
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the shared entry point normalizes surrogate escapes before deserializing"
-)]
 fn from_str_with_surrogate_replacement<T: DeserializeOwned>(
     text: &str,
     replacement: SurrogateReplacement,
 ) -> Result<T, serde_json::Error> {
-    match replace_lone_surrogates(text.as_bytes(), replacement) {
-        Cow::Borrowed(_) => serde_json::from_str(text),
-        Cow::Owned(text) => serde_json::from_slice(&text),
-    }
+    deserialize(&replace_lone_surrogates(text.as_bytes(), replacement))
 }
 
 /// Reads JSON bytes that came from outside into `T`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "this is the entry point the lint points to"
-)]
 pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
-    serde_json::from_slice(&replace_lone_surrogates(
+    deserialize(&replace_lone_surrogates(
         bytes,
         SurrogateReplacement::Escape(b"\\uFFFD"),
     ))
+}
+
+/// Reads borrowed raw tokens without replacing escapes in their source text.
+pub fn from_raw_str<'de, T: Deserialize<'de>>(text: &'de str) -> Result<T, serde_json::Error> {
+    deserialize(text.as_bytes())
+}
+
+fn deserialize<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, serde_json::Error> {
+    let depth = nesting_depth(bytes)?;
+    let read = || {
+        let mut decoder = serde_json::Deserializer::from_slice(bytes);
+        if depth >= SERDE_DEFAULT_DEPTH {
+            decoder.disable_recursion_limit();
+        }
+        let value = T::deserialize(&mut decoder)?;
+        decoder.end()?;
+        Ok(value)
+    };
+    if depth >= SERDE_DEFAULT_DEPTH {
+        // Partial values (on malformed input or duplicate keys) can drop inside the parser.
+        stacker::grow(DEEP_JSON_STACK_BYTES, read)
+    } else {
+        read()
+    }
+}
+
+fn nesting_depth(bytes: &[u8]) -> Result<usize, serde_json::Error> {
+    let mut depth = 0_usize;
+    let mut max_depth = 0;
+    let mut in_string = false;
+    let mut bytes = bytes.iter().copied();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'"' => in_string = !in_string,
+            b'\\' if in_string => {
+                bytes.next();
+            }
+            b'[' | b'{' if !in_string => {
+                depth += 1;
+                if depth > MAX_JSON_DEPTH {
+                    return Err(serde::de::Error::custom("recursion limit exceeded"));
+                }
+                max_depth = max_depth.max(depth);
+            }
+            b']' | b'}' if !in_string => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    Ok(max_depth)
+}
+
+/// Appends a typed JSON payload with stack space for deeply nested values.
+pub fn to_writer<T: Serialize + ?Sized>(
+    bytes: &mut Vec<u8>,
+    value: &T,
+) -> Result<(), serde_json::Error> {
+    let start = bytes.len();
+    let mut formatter = ShallowFormatter::default();
+    let result = value.serialize(&mut serde_json::Serializer::with_formatter(
+        &mut *bytes,
+        &mut formatter,
+    ));
+    if formatter.depth < SERDE_DEFAULT_DEPTH {
+        return result;
+    }
+    // serde can recurse through raw Value maps inside typed envelopes. Retry
+    // only the in-memory encoding, on a larger stack, before publishing bytes.
+    bytes.truncate(start);
+    stacker::grow(DEEP_JSON_STACK_BYTES, || {
+        serde_json::to_writer(bytes, value)
+    })
+}
+
+#[derive(Default)]
+struct ShallowFormatter {
+    depth: usize,
+}
+
+impl ShallowFormatter {
+    fn enter(&mut self) -> io::Result<()> {
+        self.depth += 1;
+        if self.depth < SERDE_DEFAULT_DEPTH {
+            Ok(())
+        } else {
+            Err(io::Error::other("JSON serialization needs stack space"))
+        }
+    }
+}
+
+impl Formatter for &mut ShallowFormatter {
+    fn begin_array<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.enter()?;
+        CompactFormatter.begin_array(writer)
+    }
+
+    fn end_array<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.depth -= 1;
+        CompactFormatter.end_array(writer)
+    }
+
+    fn begin_object<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.enter()?;
+        CompactFormatter.begin_object(writer)
+    }
+
+    fn end_object<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.depth -= 1;
+        CompactFormatter.end_object(writer)
+    }
+}
+
+/// Encodes a typed JSON payload with stack space for deeply nested values.
+pub fn to_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
+    let mut bytes = Vec::new();
+    to_writer(&mut bytes, value)?;
+    Ok(bytes)
+}
+
+/// Encodes a typed JSON payload with stack space for deeply nested values.
+pub fn to_string<T: Serialize + ?Sized>(value: &T) -> Result<String, serde_json::Error> {
+    // INFALLIBLE: the serializer writes UTF-8.
+    to_vec(value).map(|bytes| String::from_utf8(bytes).expect("serde_json writes UTF-8"))
+}
+
+/// Projects a typed payload to a value tree with stack space for deeply nested values.
+pub fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, serde_json::Error> {
+    from_slice(&to_vec(value)?)
 }
 
 #[derive(Clone, Copy)]
@@ -220,8 +345,14 @@ fn hex_escape(input: &[u8], start: usize) -> Option<u16> {
 /// as a field of a derived `Serialize` and `Deserialize` struct. Serialize it
 /// to text, a byte buffer, or a writer: `serde_json::to_value` reparses the
 /// numbers and loses their form.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Opaque(Value);
+
+impl Clone for Opaque {
+    fn clone(&self) -> Self {
+        Self(clone_value(&self.0))
+    }
+}
 
 impl Opaque {
     /// The JSON value that came from `text`.
@@ -234,6 +365,11 @@ impl Opaque {
         let mut value = value;
         normalize(&mut value);
         Opaque(value)
+    }
+
+    /// Copies and normalizes a value borrowed from an external JSON tree.
+    pub fn from_ref(value: &Value) -> Opaque {
+        Self::from_value(clone_value(value))
     }
 
     /// The value tree.
@@ -269,7 +405,7 @@ impl Deref for Opaque {
 
 impl Serialize for Opaque {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        AsJavaScript(&self.0).serialize(serializer)
+        AsJavaScript(&self.0, false).serialize(serializer)
     }
 }
 
@@ -280,10 +416,18 @@ impl<'de> Deserialize<'de> for Opaque {
 }
 
 /// A value tree written as JavaScript writes it.
-struct AsJavaScript<'a>(&'a Value);
+struct AsJavaScript<'a>(&'a Value, bool);
 
 impl Serialize for AsJavaScript<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        stacker::maybe_grow(JSON_STACK_RED_ZONE_BYTES, JSON_STACK_SEGMENT_BYTES, || {
+            self.serialize_value(serializer)
+        })
+    }
+}
+
+impl AsJavaScript<'_> {
+    fn serialize_value<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.0 {
             Value::Null => serializer.serialize_unit(),
             Value::Bool(value) => serializer.serialize_bool(*value),
@@ -292,23 +436,31 @@ impl Serialize for AsJavaScript<'_> {
             Value::Array(items) => {
                 let mut sequence = serializer.serialize_seq(Some(items.len()))?;
                 for item in items {
-                    sequence.serialize_element(&AsJavaScript(item))?;
+                    sequence.serialize_element(&AsJavaScript(item, self.1))?;
                 }
                 sequence.end()
             }
             Value::Object(map) => {
                 let mut object = serializer.serialize_map(Some(map.len()))?;
-                match javascript_key_order(map) {
+                let keys = if self.1 {
+                    let mut keys: Vec<String> = map.keys().cloned().collect();
+                    keys.sort_by(|left, right| crate::utf16::cmp(left, right));
+                    sort_object_keys(&mut keys);
+                    Some(keys)
+                } else {
+                    javascript_key_order(map)
+                };
+                match keys {
                     None => {
                         for (key, item) in map {
-                            object.serialize_entry(key, &AsJavaScript(item))?;
+                            object.serialize_entry(key, &AsJavaScript(item, self.1))?;
                         }
                     }
                     Some(keys) => {
                         for key in keys {
                             // INFALLIBLE: every key comes from this map.
                             let item = map.get(&key).expect("the key comes from this map");
-                            object.serialize_entry(&key, &AsJavaScript(item))?;
+                            object.serialize_entry(&key, &AsJavaScript(item, self.1))?;
                         }
                     }
                 }
@@ -377,40 +529,59 @@ pub fn parse_with_unpaired_surrogate_fields<const N: usize>(
 
 /// `JSON.stringify(value)`.
 pub fn stringify(value: &Value) -> String {
-    let mut text = Vec::new();
     // INFALLIBLE: writing to a `Vec` cannot fail.
-    AsJavaScript(value)
-        .serialize(&mut serde_json::Serializer::new(&mut text))
-        .expect("serializing JSON into memory cannot fail");
-    // INFALLIBLE: the serializer writes UTF-8.
-    String::from_utf8(text).expect("serde_json writes UTF-8")
+    to_string(&AsJavaScript(value, false)).expect("serializing JSON into memory cannot fail")
+}
+
+/// Writes JSON with object keys sorted in UTF-16 order, after the numeric indexes.
+pub fn stable_stringify(value: &Value) -> String {
+    // INFALLIBLE: writing to a `Vec` cannot fail.
+    to_string(&AsJavaScript(value, true)).expect("serializing JSON into memory cannot fail")
+}
+
+/// Copies a value tree without exhausting a worker stack on deep input.
+pub fn clone_value(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => {
+            stacker::maybe_grow(JSON_STACK_RED_ZONE_BYTES, JSON_STACK_SEGMENT_BYTES, || {
+                Value::Array(items.iter().map(clone_value).collect())
+            })
+        }
+        Value::Object(map) => {
+            stacker::maybe_grow(JSON_STACK_RED_ZONE_BYTES, JSON_STACK_SEGMENT_BYTES, || {
+                Value::Object(
+                    map.iter()
+                        .map(|(key, item)| (key.clone(), clone_value(item)))
+                        .collect(),
+                )
+            })
+        }
+        leaf => leaf.clone(),
+    }
 }
 
 /// Rewrites every number of `value` as a JavaScript double and puts the keys
 /// of every object in the order JavaScript enumerates them.
 pub fn normalize(value: &mut Value) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                normalize(item);
-            }
-        }
-        Value::Object(map) => {
-            for item in map.values_mut() {
-                normalize(item);
-            }
-            if let Some(keys) = javascript_key_order(map) {
-                let mut source = std::mem::take(map);
-                for key in keys {
-                    // INFALLIBLE: every key comes from this map.
-                    if let Some(item) = source.swap_remove(&key) {
-                        map.insert(key, item);
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(items) => pending.extend(items),
+            Value::Object(map) => {
+                if let Some(keys) = javascript_key_order(map) {
+                    let mut source = std::mem::take(map);
+                    for key in keys {
+                        // INFALLIBLE: every key comes from this map.
+                        if let Some(item) = source.swap_remove(&key) {
+                            map.insert(key, item);
+                        }
                     }
                 }
+                pending.extend(map.values_mut());
             }
+            Value::Number(number) => *value = Value::from(as_number_of(number)),
+            _ => {}
         }
-        Value::Number(number) => *value = Value::from(as_number_of(number)),
-        _ => {}
     }
 }
 
@@ -460,6 +631,60 @@ pub fn is_truthy(value: &Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn deep_document(depth: usize, opening: &str, closing: &str) -> String {
+        format!("{}null{}", opening.repeat(depth), closing.repeat(depth))
+    }
+
+    #[test]
+    fn deep_json_round_trips_and_drops_with_worker_stack_margin() {
+        std::thread::Builder::new()
+            // Leaves half of the default 2 MiB worker stack for its caller.
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                for (opening, closing) in [("[", "]"), (r#"{"x":"#, "}")] {
+                    for depth in [1_100, MAX_JSON_DEPTH] {
+                        let input = deep_document(depth, opening, closing);
+                        let value: Value = from_str(&input).unwrap();
+                        let copy = clone_value(&value);
+                        let mut bytes = b"prefix:".to_vec();
+                        to_writer(&mut bytes, &value).unwrap();
+                        assert_eq!(bytes, format!("prefix:{input}").into_bytes());
+                        assert_eq!(stringify(&copy), input);
+                        assert_eq!(stable_stringify(&copy), input);
+                        let opaque: Opaque = from_slice(input.as_bytes()).unwrap();
+                        assert_eq!(serde_json::to_string(&opaque).unwrap(), input);
+                        assert_eq!(to_string(&opaque.clone()).unwrap(), input);
+                        assert_eq!(stringify(&to_value(&opaque).unwrap()), input);
+                        assert!(from_str::<Value>(&format!("{input}!")).is_err());
+                        let child = deep_document(depth - 1, opening, closing);
+                        let duplicate = format!(r#"{{"nested":{child},"nested":true}}"#);
+                        assert_eq!(from_str::<Value>(&duplicate).unwrap()["nested"], true);
+                        assert_eq!(
+                            from_raw_str::<&serde_json::value::RawValue>(&input)
+                                .unwrap()
+                                .get(),
+                            input
+                        );
+                        drop((value, copy, opaque));
+                    }
+                    let outside = deep_document(MAX_JSON_DEPTH + 1, opening, closing);
+                    let error = from_str::<Value>(&outside).unwrap_err();
+                    assert!(error.to_string().contains("recursion limit exceeded"));
+                    assert!(from_raw_str::<&serde_json::value::RawValue>(&outside).is_err());
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn delimiters_and_escaped_quotes_in_string_tokens_do_not_count_toward_depth() {
+        let leaf = r#""escaped\"[{\\"#.to_owned() + &"[".repeat(MAX_JSON_DEPTH) + "\"";
+        let input = "[".repeat(MAX_JSON_DEPTH) + &leaf + &"]".repeat(MAX_JSON_DEPTH);
+        assert_eq!(stringify(&parse(&input).unwrap()), input);
+    }
 
     #[test]
     fn a_condition_reads_the_json_values_as_javascript_does() {

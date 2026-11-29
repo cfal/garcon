@@ -11,7 +11,7 @@ pub struct OrderedTranscriptDigest {
 
 impl OrderedTranscriptDigest {
     pub fn add(&mut self, message: &ChatMessage) -> ExecutorResult<()> {
-        let serialized = serde_json::to_vec(message)?;
+        let serialized = garcon_js::json::to_vec(message)?;
         self.add_serialized(&serialized)
     }
 
