@@ -18,7 +18,7 @@ use crate::{
 use super::*;
 
 const PATH: &str = "/api/v1/chats/messages";
-const CHAT: &str = "1000000000000001";
+pub(super) const CHAT: &str = "1000000000000001";
 const VIEW: &str = "fixture-view";
 
 struct Processing(bool);
@@ -80,7 +80,7 @@ where
     }
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     _root: tempfile::TempDir,
     routes: RouteMap<Route>,
 }
@@ -89,6 +89,14 @@ impl Fixture {
     async fn new(
         running: bool,
         read: impl AsyncFn(RawMessagesQuery, &CancellationToken) -> PageResult + 'static,
+    ) -> Self {
+        Self::with_logger(running, read, Rc::new(create_logger("routes:chats"))).await
+    }
+
+    pub(super) async fn with_logger(
+        running: bool,
+        read: impl AsyncFn(RawMessagesQuery, &CancellationToken) -> PageResult + 'static,
+        logger: Rc<dyn Logger>,
     ) -> Self {
         let root = tempfile::tempdir().unwrap();
         tokio::fs::write(
@@ -103,34 +111,37 @@ impl Fixture {
         .await
         .unwrap();
         let processing = Rc::new(Processing(running));
-        let routes = create_chat_messages_routes(&Rc::new(ChatMessagesRoutes {
-            registry: ChatRegistry::open(root.path()).await.unwrap(),
-            pages: Rc::new(Reader(read)),
-            processing: Rc::new(ChatProcessingActivity {
-                running: processing.clone(),
-                reservations: processing,
-                is_chat_executor_reconnecting: Rc::new(|_| false),
+        let routes = chat_messages_routes(
+            &Rc::new(ChatMessagesRoutes {
+                registry: ChatRegistry::open(root.path()).await.unwrap(),
+                pages: Rc::new(Reader(read)),
+                processing: Rc::new(ChatProcessingActivity {
+                    running: processing.clone(),
+                    reservations: processing,
+                    is_chat_executor_reconnecting: Rc::new(|_| false),
+                }),
+                resend_candidates: Rc::new(move |chat| {
+                    assert_eq!(chat, CHAT);
+                    assert!(
+                        !running,
+                        "a processing chat must not read resend candidates"
+                    );
+                    Ok(vec![ResendCandidate {
+                        ordinal: Number(11.0),
+                        content: "Try again".into(),
+                        attachment_names: vec![],
+                    }])
+                }),
             }),
-            resend_candidates: Rc::new(move |chat| {
-                assert_eq!(chat, CHAT);
-                assert!(
-                    !running,
-                    "a processing chat must not read resend candidates"
-                );
-                Ok(vec![ResendCandidate {
-                    ordinal: Number(11.0),
-                    content: "Try again".into(),
-                    attachment_names: vec![],
-                }])
-            }),
-        }));
+            logger,
+        );
         Self {
             _root: root,
             routes,
         }
     }
 
-    async fn get(&self, suffix: &str) -> (StatusCode, Value) {
+    pub(super) async fn get(&self, suffix: &str) -> (StatusCode, Value) {
         self.get_with_signal(suffix, CancellationToken::new()).await
     }
 

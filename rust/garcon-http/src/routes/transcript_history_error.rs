@@ -40,10 +40,19 @@ pub(super) fn transcript_history_error(
     chat_id: &str,
     signal: &CancellationToken,
 ) -> RouteResult {
+    transcript_history_error_with_logger(error, chat_id, signal, &create_logger("routes:chats"))
+}
+
+pub(super) fn transcript_history_error_with_logger(
+    error: &(dyn Error + 'static),
+    chat_id: &str,
+    signal: &CancellationToken,
+    logger: &dyn Logger,
+) -> RouteResult {
     if signal.is_cancelled() {
         return Ok(response(StatusCode::from_u16(499)?, None));
     }
-    describe_history_error(error, chat_id, &create_logger("routes:chats"))
+    describe_history_error(error, chat_id, logger)
 }
 
 fn describe_history_error(
