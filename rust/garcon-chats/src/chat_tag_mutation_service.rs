@@ -19,6 +19,7 @@ use garcon_contract::{
     tags::normalize_tags,
 };
 use serde_json::Value;
+use tokio_util::task::TaskTracker;
 
 use crate::{
     registry_contracts::ChatRegistryEntry,
@@ -56,6 +57,7 @@ pub struct ChatTagMutationService {
     mutation_lock: Rc<KeyedLock>,
     boards: Rc<dyn TagBoardCatalog>,
     archive_state: Rc<dyn TagArchiveState>,
+    writes: TaskTracker,
 }
 
 impl ChatTagMutationService {
@@ -70,7 +72,13 @@ impl ChatTagMutationService {
             mutation_lock,
             boards,
             archive_state,
+            writes: TaskTracker::new(),
         })
+    }
+
+    pub async fn drain(&self) {
+        self.writes.close();
+        self.writes.wait().await;
     }
 
     pub async fn set(
@@ -188,7 +196,9 @@ impl ChatTagMutationService {
         work: impl Future<Output = Result<T, BoxError>> + 'static,
     ) -> Result<T, BoxError> {
         let lock = self.mutation_lock.clone();
-        tokio::task::spawn_local(async move { lock.run_exclusive_many(&[&key], || work).await })
+        // Dropping a reply must not release the chat and catalog locks during an admitted write.
+        self.writes
+            .spawn_local(async move { lock.run_exclusive_many(&[&key], || work).await })
             .await?
     }
 
