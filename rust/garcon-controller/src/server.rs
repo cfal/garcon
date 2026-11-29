@@ -200,7 +200,13 @@ impl Controller {
             LocalExecutorContext<'_>,
         ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_resources(config, start_local, ControllerResources::default()).await
+        Self::start_with_resources(
+            config,
+            start_local,
+            ControllerResources::default(),
+            bind_listener,
+        )
+        .await
     }
 
     async fn start_with_resources(
@@ -209,6 +215,7 @@ impl Controller {
             LocalExecutorContext<'_>,
         ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
         mut resources: ControllerResources,
+        bind: impl AsyncFnOnce(&ServerConfig, &ServerRuntimeState, &ScopedLogger) -> ListenerBinding,
     ) -> Result<Self, Box<dyn Error>> {
         if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
             return Err("GARCON_AGENT_EXECUTOR_CONFIG is no longer supported. Add executors in the app and use a fresh workspace for experimental remote-only chats.".into());
@@ -237,6 +244,7 @@ impl Controller {
             &logger,
             start_local,
             &mut resources,
+            bind,
         )
         .await;
         let BoundController {
@@ -348,6 +356,8 @@ struct BoundController {
     instance_id: String,
 }
 
+type ListenerBinding = Result<(Listener, SocketAddr, String), Box<dyn Error>>;
+
 async fn bind_controller(
     config: &ServerConfig,
     lease: &ControllerLease,
@@ -357,6 +367,7 @@ async fn bind_controller(
         LocalExecutorContext<'_>,
     ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
     resources: &mut ControllerResources,
+    bind: impl AsyncFnOnce(&ServerConfig, &ServerRuntimeState, &ScopedLogger) -> ListenerBinding,
 ) -> Result<BoundController, Box<dyn Error>> {
     let path = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
     match fs::remove_file(path).await {
@@ -687,7 +698,7 @@ async fn bind_controller(
             chats.activities.clone(),
         )));
     features.start()?;
-    let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
+    let (listener, address, runtime_file) = bind(config, &runtime, logger).await?;
     resources.executor_changes = Some(executor_routes::ExecutorChanges::observe(
         &chats.execution.runtime.manager,
         &browser_sockets,
@@ -709,7 +720,7 @@ async fn bind_listener(
     config: &ServerConfig,
     runtime: &ServerRuntimeState,
     logger: &ScopedLogger,
-) -> Result<(Listener, SocketAddr, String), Box<dyn Error>> {
+) -> ListenerBinding {
     let listener = Listener::bind(
         &config.bind_address,
         config.port,
@@ -717,8 +728,6 @@ async fn bind_listener(
         config.http_idle_timeout_seconds.0 as u8,
     )
     .await?;
-    #[cfg(test)]
-    reverse_cli_startup_test::pause_listener_bind().await;
     let address = listener.local_addr()?;
     let origin = config
         .runtime_origin
@@ -877,6 +886,7 @@ mod tests {
                     config,
                     async |_| Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>),
                     resources,
+                    bind_listener,
                 )
                 .await
                 .err()
@@ -926,6 +936,7 @@ mod tests {
                     config,
                     async |_| Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>),
                     resources,
+                    bind_listener,
                 )
                 .await
                 .unwrap();
