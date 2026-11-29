@@ -2,9 +2,7 @@
 
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError, errors::ErrorInput, http_error::json_error_from_unknown,
-};
+use garcon_base::domain_error::DomainError;
 use garcon_chats::transcript_export::{TranscriptExportRequest, TranscriptExportService};
 use garcon_contract::{
     chat_export_contracts::{
@@ -20,7 +18,10 @@ use http::{
 use serde_json::Value;
 use url::Url;
 
-use crate::{compose_routes::RouteMap, http_route::response, http_route_types::Route};
+use crate::{
+    compose_routes::RouteMap, http_route::response, http_route_types::Route,
+    json_route::unknown_error_response,
+};
 
 pub const CHAT_EXPORT_PATH: &str = "/api/v1/chats/export";
 
@@ -43,10 +44,7 @@ pub fn create_chat_export_routes(service: &Rc<TranscriptExportService>) -> Route
                     );
                     reply
                 }
-                Err(error) => {
-                    json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?
-                        .map(Some)
-                }
+                Err(error) => unknown_error_response(error.as_ref())?,
             };
             reply
                 .headers_mut()
