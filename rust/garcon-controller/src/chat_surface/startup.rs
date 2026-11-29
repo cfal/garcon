@@ -422,7 +422,7 @@ pub(crate) async fn start_chat_surface(
         ownership: opened.ownership.clone(),
         chat_mutation_lock: opened.chat_mutation_lock.clone(),
         selection_admission_lock,
-        on_selection_committed: super::preamble_changes::publish_partial(&sockets),
+        on_selection_committed: super::preamble_changes::publish_partial(&wiring),
         clock: clock.clone(),
     });
     let commands = CommandSurface {

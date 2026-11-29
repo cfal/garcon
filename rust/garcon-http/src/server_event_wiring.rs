@@ -137,6 +137,20 @@ impl ServerEventWiring {
         }));
     }
 
+    pub fn notify_chat_preambles_invalidated(self: &Rc<Self>, chat_id: &ChatId, revision: u64) {
+        if !self.deps.registry.has_chat(chat_id) {
+            return;
+        }
+        self.schedule_chat_event(
+            chat_id,
+            "chat preambles invalidation",
+            ServerWsMessage::ChatPreamblesInvalidated(ChatPreamblesInvalidatedMessage::new(
+                chat_id.to_string(),
+                revision,
+            )),
+        );
+    }
+
     pub fn retire_permission(
         self: &Rc<Self>,
         control: &PermissionControl<'_>,
@@ -322,16 +336,7 @@ impl ServerEventWiring {
                         ..
                     } = &row.data
                     {
-                        self.schedule_chat_event(
-                            &chat_id,
-                            "chat preambles invalidation",
-                            ServerWsMessage::ChatPreamblesInvalidated(
-                                ChatPreamblesInvalidatedMessage::new(
-                                    chat_id.to_string(),
-                                    detail.selection_revision,
-                                ),
-                            ),
-                        );
+                        self.notify_chat_preambles_invalidated(&chat_id, detail.selection_revision);
                     }
                 }
             }
