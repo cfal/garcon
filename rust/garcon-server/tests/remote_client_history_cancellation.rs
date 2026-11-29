@@ -10,7 +10,7 @@ use garcon_interface::{
 use remote_faults::{assert_unknown, chat, in_both_directions};
 use tokio_util::sync::CancellationToken;
 
-#[tokio::test]
+remote_fault_test! {
 async fn cancelled_history_opens_release_late_readers_on_their_original_session() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -47,4 +47,5 @@ async fn cancelled_history_opens_release_late_readers_on_their_original_session(
         assert_eq!(fixture.provider.imports.get(), 0);
     })
     .await;
+}
 }

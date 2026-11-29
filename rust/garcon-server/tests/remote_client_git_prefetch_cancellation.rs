@@ -46,7 +46,7 @@ async fn git(project: &str, args: &[&str]) {
     );
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn cancelled_remote_prefetches_release_read_admission_while_the_first_load_remains_active() {
     in_both_directions(async |fixture| {
         git(&fixture.project, &["init", "-b", "main"]).await;
@@ -167,4 +167,5 @@ async fn cancelled_remote_prefetches_release_read_admission_while_the_first_load
         assert_eq!(phases.recv().await.unwrap(), PrefetchPhase::Settled);
     })
     .await;
+}
 }

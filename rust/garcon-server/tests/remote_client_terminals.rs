@@ -72,7 +72,7 @@ fn terminal_error(error: &(dyn std::error::Error + 'static), code: TerminalError
     assert_eq!(error.downcast_ref::<TerminalError>().unwrap().code, code);
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn terminal_lifetime_and_replay_survive_replacement_in_both_dial_directions() {
     in_both_directions(async |fixture| {
         let authority = TerminalAuthority {
@@ -273,4 +273,5 @@ async fn terminal_lifetime_and_replay_survive_replacement_in_both_dial_direction
         );
     })
     .await;
+}
 }

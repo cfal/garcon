@@ -12,7 +12,7 @@ use garcon_interface::{
 use garcon_link::session_socket::SESSION_MESSAGE_BYTES;
 use remote_faults::{context, in_both_directions, start};
 
-#[tokio::test]
+remote_fault_test! {
 async fn oversized_attachments_reject_before_dispatch_without_retiring_the_executor() {
     oversized_start(|request| {
         let data = format!(
@@ -31,14 +31,16 @@ async fn oversized_attachments_reject_before_dispatch_without_retiring_the_execu
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn rpc_frame_admission_counts_the_bytes_added_by_json_escaping() {
     oversized_start(|request| {
         request.prompt = "\u{001f}".repeat(3 * 1024 * 1024);
         assert!(request.prompt.len() < SESSION_MESSAGE_BYTES);
     })
     .await;
+}
 }
 
 async fn oversized_start(change: impl Fn(&mut AgentStartRequestV5)) {

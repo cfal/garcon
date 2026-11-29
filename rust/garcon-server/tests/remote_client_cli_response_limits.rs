@@ -113,7 +113,7 @@ async fn request(endpoint: &RuntimeEndpoint, mutation: bool) -> (u16, Value) {
     (status, garcon_js::json::from_slice(&bytes).unwrap())
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn cli_http_gateway_rejects_and_cancels_oversized_replies_over_noise() {
     let state = Rc::new(ResponseState::default());
     remote_faults::in_both_directions_with_reverse_requests(
@@ -141,4 +141,5 @@ async fn cli_http_gateway_rejects_and_cancels_oversized_replies_over_noise() {
         },
     )
     .await;
+}
 }

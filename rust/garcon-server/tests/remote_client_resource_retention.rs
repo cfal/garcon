@@ -19,14 +19,16 @@ use remote_faults::{
 };
 use tokio::sync::{mpsc, oneshot};
 
-#[tokio::test]
+remote_fault_test! {
 async fn closed_pending_startup_keeps_its_typed_error_without_a_published_session() {
     closed_pending_startup(false).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn closed_pending_startup_keeps_its_typed_error_with_a_published_session() {
     closed_pending_startup(true).await;
+}
 }
 
 async fn closed_pending_startup(published: bool) {
@@ -74,7 +76,7 @@ async fn closed_pending_startup(published: bool) {
     .await;
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn completed_chats_release_execution_capacity_without_evicting_late_row_bindings() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -132,4 +134,5 @@ async fn completed_chats_release_execution_capacity_without_evicting_late_row_bi
         assert!(received.try_recv().is_err());
     })
     .await;
+}
 }

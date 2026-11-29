@@ -207,7 +207,7 @@ async fn verify(
     assert_eq!(events.borrow().len(), before);
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn handles_fence_runs_even_when_the_provider_reuses_its_session_id() {
     LocalSet::new()
         .run_until(async {
@@ -247,4 +247,5 @@ async fn handles_fence_runs_even_when_the_provider_reuses_its_session_id() {
         },
     )
     .await;
+}
 }

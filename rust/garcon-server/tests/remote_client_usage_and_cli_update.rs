@@ -77,7 +77,7 @@ impl AgentUsageHistory for Usage {
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn usage_report_and_request_cross_the_bulk_link_intact() {
     in_both_directions_with_provider(Usage::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -111,8 +111,9 @@ async fn usage_report_and_request_cross_the_bulk_link_intact() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn cancelling_usage_read_cancels_the_workers_scan() {
     in_both_directions_with_provider(Usage::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -135,8 +136,9 @@ async fn cancelling_usage_read_cancels_the_workers_scan() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn controller_rejects_a_malformed_usage_report() {
     in_both_directions_with_provider(Usage::install, async |fixture, _| {
         let integration = fixture.integration().await;
@@ -160,6 +162,7 @@ async fn controller_rejects_a_malformed_usage_report() {
         );
     })
     .await;
+}
 }
 
 fn status(running: bool) -> AgentCliUpdateStatus {
@@ -217,7 +220,7 @@ impl AgentCliUpdates for Updates {
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn cli_update_status_and_start_cross_the_primary_link() {
     in_both_directions_with_provider(Updates::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -255,8 +258,9 @@ async fn cli_update_status_and_start_cross_the_primary_link() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn controller_rejects_a_malformed_cli_update_status() {
     in_both_directions_with_provider(Updates::install, async |fixture, _| {
         let integration = fixture.integration().await;
@@ -281,8 +285,9 @@ async fn controller_rejects_a_malformed_cli_update_status() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn unsupported_cli_update_preserves_the_provider_error() {
     in_both_directions_with_provider(Updates::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -309,4 +314,5 @@ async fn unsupported_cli_update_preserves_the_provider_error() {
         assert_eq!(native.starts.get(), 1);
     })
     .await;
+}
 }

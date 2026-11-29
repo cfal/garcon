@@ -19,7 +19,7 @@ use remote_faults::{
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_malformed_frame_retires_its_named_session_without_echoing_the_payload() {
     in_both_directions(async |fixture| {
         let old = fixture.controller.current().unwrap();
@@ -55,8 +55,9 @@ async fn a_malformed_frame_retires_its_named_session_without_echoing_the_payload
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_lost_start_reply_fails_once_without_redispatch() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -87,8 +88,9 @@ async fn a_lost_start_reply_fails_once_without_redispatch() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_malformed_error_retires_the_rpc_and_settles_its_pending_start() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -124,9 +126,10 @@ async fn a_malformed_error_retires_the_rpc_and_settles_its_pending_start() {
     })
     .await;
 }
+}
 
 // Mirrors server/remote/server/__tests__/executor-rpc-server.test.ts.
-#[tokio::test]
+remote_fault_test! {
 async fn producer_resume_requires_a_nonnegative_integer_acknowledgement() {
     let rpc = Rc::new(RefCell::new(None));
     let latest = rpc.clone();
@@ -175,4 +178,5 @@ async fn producer_resume_requires_a_nonnegative_integer_acknowledgement() {
         },
     )
     .await;
+}
 }

@@ -122,7 +122,7 @@ fn stale(error: &(dyn std::error::Error + 'static)) {
     assert_eq!(error.code, AgentIntegrationErrorCode::STALE_RESOURCE);
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn fork_cleanup_after_a_lost_seed_import_stays_on_the_original_instance() {
     for restart in [false, true] {
         in_both_directions_with_provider(ForkWorker::install, async |fixture, native| {
@@ -200,8 +200,9 @@ async fn fork_cleanup_after_a_lost_seed_import_stays_on_the_original_instance() 
         .await;
     }
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn fork_admission_rejects_foreign_executor_integration_or_instance() {
     in_both_directions_with_provider(ForkWorker::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -250,4 +251,5 @@ async fn fork_admission_rejects_foreign_executor_integration_or_instance() {
         replacement.dispose().await;
     })
     .await;
+}
 }

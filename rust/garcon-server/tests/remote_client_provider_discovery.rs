@@ -14,7 +14,7 @@ use tokio::{
     net::TcpListener,
 };
 
-#[tokio::test]
+remote_fault_test! {
 async fn endpoint_discovery_runs_on_the_worker_and_does_not_run_again_after_disposal() {
     in_both_directions(async |fixture| {
         let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
@@ -60,4 +60,5 @@ async fn endpoint_discovery_runs_on_the_worker_and_does_not_run_again_after_disp
         assert!(requests.try_recv().is_err());
         assert!(tokio::time::timeout(std::time::Duration::from_millis(50), listener.accept()).await.is_err());
     }).await;
+}
 }

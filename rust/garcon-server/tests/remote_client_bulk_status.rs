@@ -9,7 +9,7 @@ use garcon_contract::executors::{ExecutorBulkAvailability, ExecutorBulkStatus, E
 use garcon_interface::execution_runtime::ExecutorAvailability;
 use remote_faults::in_both_directions_from_dial;
 
-#[tokio::test]
+remote_fault_test! {
 async fn bulk_status_distinguishes_initial_setup_recovery_and_parent_loss() {
     in_both_directions_from_dial(async |fixture| {
         let mut attempts = fixture
@@ -80,4 +80,5 @@ async fn bulk_status_distinguishes_initial_setup_recovery_and_parent_loss() {
         );
     })
     .await;
+}
 }

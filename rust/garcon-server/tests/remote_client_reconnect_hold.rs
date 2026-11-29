@@ -117,7 +117,7 @@ impl AgentSingleQuery for Query {
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn calls_made_while_the_executor_reconnects_complete_on_the_replacement_session() {
     in_both_directions_with_provider(
         |_, integration| {
@@ -172,10 +172,10 @@ async fn calls_made_while_the_executor_reconnects_complete_on_the_replacement_se
     )
     .await;
 }
+}
 
-#[tokio::test]
-async fn a_binding_closed_while_the_executor_reconnects_closes_on_the_replacement_session_and_stops_its_turn()
- {
+remote_fault_test! {
+async fn a_binding_closed_while_the_executor_reconnects_closes_on_the_replacement_session_and_stops_its_turn() {
     let (bind, timeouts) = observe_timeouts("producers.close");
     in_both_directions_with_ports(bind, NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -206,15 +206,18 @@ async fn a_binding_closed_while_the_executor_reconnects_closes_on_the_replacemen
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_close_lost_as_it_is_sent_is_sent_again_after_the_reconnect_and_stops_its_turn_once() {
     lost_close(false).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_close_whose_reply_is_lost_resolves_after_the_reconnect_without_closing_again() {
     lost_close(true).await;
+}
 }
 
 async fn lost_close(lose_reply: bool) {
@@ -275,7 +278,7 @@ fn not_dispatched(error: &(dyn std::error::Error + 'static), message: &str) {
     assert_eq!(error.message, message);
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn held_calls_stop_at_their_signal_their_deadline_and_the_reconnect_grace() {
     in_both_directions_with_grace(
         Some(1_000),
@@ -329,8 +332,9 @@ async fn held_calls_stop_at_their_signal_their_deadline_and_the_reconnect_grace(
     )
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_launch_still_waiting_at_its_dispatch_deadline_is_never_sent() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -359,8 +363,9 @@ async fn a_launch_still_waiting_at_its_dispatch_deadline_is_never_sent() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_launch_sent_before_its_dispatch_deadline_is_not_cut_off_at_it() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -395,8 +400,9 @@ async fn a_launch_sent_before_its_dispatch_deadline_is_not_cut_off_at_it() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_dispatch_deadline_bounds_only_the_wait_for_a_reconnecting_executor() {
     in_both_directions(async |fixture| {
         let projects = fixture.client.get_project_service(None).await.unwrap();
@@ -432,10 +438,10 @@ async fn a_dispatch_deadline_bounds_only_the_wait_for_a_reconnecting_executor() 
     })
     .await;
 }
+}
 
-#[tokio::test]
-async fn a_read_sent_after_waiting_most_of_its_deadline_for_a_reconnect_still_gets_its_grace_to_answer()
- {
+remote_fault_test! {
+async fn a_read_sent_after_waiting_most_of_its_deadline_for_a_reconnect_still_gets_its_grace_to_answer() {
     in_both_directions(async |fixture| {
         let projects = fixture.client.get_project_service(None).await.unwrap();
         let (_, description) = hold_replacement(fixture).await;
@@ -461,10 +467,10 @@ async fn a_read_sent_after_waiting_most_of_its_deadline_for_a_reconnect_still_ge
     })
     .await;
 }
+}
 
-#[tokio::test]
-async fn a_sent_call_whose_session_is_lost_stops_waiting_for_a_replacement_at_its_dispatch_deadline()
- {
+remote_fault_test! {
+async fn a_sent_call_whose_session_is_lost_stops_waiting_for_a_replacement_at_its_dispatch_deadline() {
     in_both_directions(async |fixture| {
         let local = fixture.controller.current().unwrap();
         let projects = fixture.client.get_project_service(None).await.unwrap();
@@ -505,6 +511,7 @@ async fn a_sent_call_whose_session_is_lost_stops_waiting_for_a_replacement_at_it
     })
     .await;
 }
+}
 
 #[derive(Default)]
 struct ConfigurationWrites(Cell<usize>);
@@ -523,9 +530,8 @@ impl AgentSessionConfigurationUpdates for ConfigurationWrites {
     }
 }
 
-#[tokio::test]
-async fn a_lost_call_stops_at_its_dispatch_deadline_while_the_replacement_session_reconciles_it_and_is_never_sent()
- {
+remote_fault_test! {
+async fn a_lost_call_stops_at_its_dispatch_deadline_while_the_replacement_session_reconciles_it_and_is_never_sent() {
     in_both_directions_with_provider(
         |_, integration| {
             let writes = Rc::new(ConfigurationWrites::default());
@@ -583,10 +589,10 @@ async fn a_lost_call_stops_at_its_dispatch_deadline_while_the_replacement_sessio
     )
     .await;
 }
+}
 
-#[tokio::test]
-async fn a_stop_whose_cancel_is_lost_with_the_session_cancels_the_launchs_admission_after_the_reconnect()
- {
+remote_fault_test! {
+async fn a_stop_whose_cancel_is_lost_with_the_session_cancels_the_launchs_admission_after_the_reconnect() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
         let run = "lost-cancel";
@@ -634,10 +640,10 @@ async fn a_stop_whose_cancel_is_lost_with_the_session_cancels_the_launchs_admiss
     })
     .await;
 }
+}
 
-#[tokio::test]
-async fn a_stop_for_a_launch_whose_call_was_lost_waits_for_the_reconnect_and_cancels_its_admission()
-{
+remote_fault_test! {
+async fn a_stop_for_a_launch_whose_call_was_lost_waits_for_the_reconnect_and_cancels_its_admission() {
     let (bind, timeouts) = observe_timeouts("producers.cancelLaunch");
     in_both_directions_with_reverse_requests(bind, async |fixture| {
         let integration = fixture.integration().await;
@@ -664,10 +670,10 @@ async fn a_stop_for_a_launch_whose_call_was_lost_waits_for_the_reconnect_and_can
     })
     .await;
 }
+}
 
-#[tokio::test]
-async fn a_call_whose_session_retires_before_it_is_sent_is_not_sent_again_past_its_dispatch_deadline()
- {
+remote_fault_test! {
+async fn a_call_whose_session_retires_before_it_is_sent_is_not_sent_again_past_its_dispatch_deadline() {
     in_both_directions_with_reverse_requests(
         disconnect_before_call("projects.inspect"),
         async |fixture| {
@@ -695,8 +701,9 @@ async fn a_call_whose_session_retires_before_it_is_sent_is_not_sent_again_past_i
     )
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_call_whose_session_retires_before_it_is_sent_is_sent_once_on_the_replacement_session() {
     in_both_directions_with_reverse_requests(
         disconnect_before_call("projects.inspect"),
@@ -718,8 +725,9 @@ async fn a_call_whose_session_retires_before_it_is_sent_is_sent_once_on_the_repl
     )
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_launch_whose_session_retires_before_it_is_sent_starts_once_on_the_replacement_session() {
     in_both_directions_with_ports(disconnect_before_call("execution.start"), NativeProvider::install, async |fixture, native| {
         let old = fixture.controller.current().unwrap().id.clone();
@@ -747,4 +755,5 @@ async fn a_launch_whose_session_retires_before_it_is_sent_starts_once_on_the_rep
         assert!(calls.try_recv().is_err());
         assert_eq!(native.publishers.borrow().len(), 1);
     }).await;
+}
 }

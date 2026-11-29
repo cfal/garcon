@@ -17,7 +17,7 @@ use garcon_link::rpc::{ExecutorRpc, RpcTimeout};
 use remote_faults::in_both_directions_with_reverse_requests;
 use tokio::sync::mpsc;
 
-#[tokio::test]
+remote_fault_test! {
 async fn permission_replies_cap_caller_timeouts_and_reject_invalid_values_before_rpc() {
     let calls = Rc::new(RefCell::new(Vec::new()));
     let observed = calls.clone();
@@ -83,4 +83,5 @@ async fn permission_replies_cap_caller_timeouts_and_reject_invalid_values_before
         assert_eq!(*calls.borrow(), [20_000, 20_000, 25]);
     })
     .await;
+}
 }

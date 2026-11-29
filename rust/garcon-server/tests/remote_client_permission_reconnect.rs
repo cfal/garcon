@@ -143,7 +143,7 @@ impl RuntimePermissionResponse for Decision {
 }
 
 // Mirrors server/remote/__tests__/resource-lifecycle.test.ts.
-#[tokio::test]
+remote_fault_test! {
 async fn a_lost_permission_reply_cannot_make_the_native_response_callable_twice() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -213,6 +213,7 @@ async fn a_lost_permission_reply_cannot_make_the_native_response_callable_twice(
         assert_eq!(*decision.calls.borrow(), [true]);
     })
     .await;
+}
 }
 
 struct Permission {
@@ -410,7 +411,7 @@ impl Permission {
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn an_uncertain_response_retires_permission_actionability_without_recording_success() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let permission = Permission::pending(fixture, &native, true).await;
@@ -451,8 +452,9 @@ async fn an_uncertain_response_retires_permission_actionability_without_recordin
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_short_disconnect_keeps_permission_pending_and_delivers_the_later_answer_once() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let permission = Permission::pending(fixture, &native, false).await;
@@ -478,6 +480,7 @@ async fn a_short_disconnect_keeps_permission_pending_and_delivers_the_later_answ
         assert_eq!(permission.decision.calls.borrow().as_slice(), [true]);
     })
     .await;
+}
 }
 
 async fn replay_output(corrupt_rows: usize) {
@@ -533,19 +536,20 @@ async fn replay_output(corrupt_rows: usize) {
     .await;
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn output_produced_during_a_short_disconnect_reaches_the_transcript_once() {
     replay_output(0).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn unreadable_output_during_a_short_disconnect_reports_one_gap_without_another_reconnect() {
     replay_output(2).await;
 }
+}
 
-#[tokio::test]
-async fn output_the_controller_cannot_decode_during_a_short_disconnect_becomes_one_notice_without_another_reconnect()
- {
+remote_fault_test! {
+async fn output_the_controller_cannot_decode_during_a_short_disconnect_becomes_one_notice_without_another_reconnect() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let turns = turns::Turns::new(fixture).await;
         turns.start(turns::start_options()).await.unwrap();
@@ -602,8 +606,9 @@ async fn output_the_controller_cannot_decode_during_a_short_disconnect_becomes_o
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn expired_reconnect_grace_denies_the_permission_and_fails_the_run_as_disconnected() {
     in_both_directions_with_grace(Some(100), NativeProvider::install, async |fixture, native| {
         let permission = Permission::pending(fixture, &native, false).await;
@@ -630,4 +635,5 @@ async fn expired_reconnect_grace_denies_the_permission_and_fails_the_run_as_disc
             LedgerRowData::RunEnded { outcome: RunOutcome::Failed, error: Some(error), .. }
                 if error.code == "OUTCOME_UNKNOWN" && error.message.as_deref().is_some_and(|text| text.contains("Reload from native history")))));
     }).await;
+}
 }

@@ -218,7 +218,7 @@ async fn http_cancellation(project: &str, fixture: Option<&Fixture>) {
     manager.dispose().await.unwrap();
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn http_cancellation_reaches_the_project_inspector() {
     LocalSet::new()
         .run_until(timeout(Duration::from_secs(10), async {
@@ -232,8 +232,9 @@ async fn http_cancellation_reaches_the_project_inspector() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn abandoned_mention_lookups_cancel_on_their_original_executor() {
     in_both_directions(async |fixture| {
         let (manager, _local) = manager(&fixture.project, Some(fixture)).await;
@@ -295,4 +296,5 @@ async fn abandoned_mention_lookups_cancel_on_their_original_executor() {
         manager.dispose().await.unwrap();
     })
     .await;
+}
 }
