@@ -396,13 +396,14 @@ impl ChatReadSurface {
     pub(crate) fn wire_events(
         &self,
         registry: Rc<ChatRegistry>,
-        ledger: &TranscriptLedgerService,
+        ledger: &Rc<TranscriptLedgerService>,
         agents: &Rc<AgentRegistry>,
         sockets: &Rc<BrowserSockets>,
         activities: Rc<ActivityTracker>,
     ) -> (Rc<ServerEventWiring>, Subscription) {
         let wiring = ServerEventWiring::new(ServerEventWiringDeps {
             registry,
+            ledger: ledger.clone(),
             metadata: self.metadata.clone(),
             processing: self.processing.clone(),
             feeds: self.feeds.clone(),
@@ -436,7 +437,7 @@ impl ChatReadSurface {
                 })
             },
         });
-        let unsubscribe = wiring.wire_transcript(agents, ledger);
+        let unsubscribe = wiring.wire_transcript(agents);
         (wiring, unsubscribe)
     }
 }

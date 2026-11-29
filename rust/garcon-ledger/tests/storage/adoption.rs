@@ -1,9 +1,10 @@
 use std::{
     cell::{Cell, RefCell},
-    future::ready,
+    future::{poll_fn, ready},
     path::Path,
     process::Command,
     rc::Rc,
+    task::Poll,
 };
 
 use futures::{future::LocalBoxFuture, stream};
@@ -62,10 +63,14 @@ struct Registry {
     repairs: Cell<u32>,
     removed: Cell<bool>,
     fail_repair: Cell<bool>,
+    lookups: Cell<usize>,
 }
 
 impl TranscriptAdoptionRegistry<()> for Registry {
     fn get_chat(&self, chat_id: &str) -> Option<RegisteredTranscriptChat<()>> {
+        if chat_id == CHAT {
+            self.lookups.set(self.lookups.get() + 1);
+        }
         (matches!(chat_id, CHAT | "unrelated") && !(chat_id == CHAT && self.removed.get()))
             .then(|| self.entry.borrow().clone())
     }
@@ -193,6 +198,7 @@ struct Frozen {
     unavailable: Cell<bool>,
     replacement: RefCell<Option<Rc<Registry>>>,
     hold_next: RefCell<Option<oneshot::Receiver<()>>>,
+    extra_rows: Cell<usize>,
 }
 
 impl TranscriptFrozenHistory<()> for Frozen {
@@ -219,14 +225,19 @@ impl TranscriptFrozenHistory<()> for Frozen {
             if self.unavailable.get() {
                 return Err(Box::<dyn std::error::Error>::from("PRIVATE frozen text"));
             }
-            Ok(vec![
+            let mut prefix = vec![
                 message(
                     json!({"type":"user-message","timestamp":AT,"content":"Frozen question","metadata":{"upstreamRequestId":"frozen-input"}}),
                 ),
                 message(
                     json!({"type":"agent-switch","timestamp":AT,"fromAgentId":"previous","toAgentId":"synthetic","fromModel":"modelA","toModel":"modelB"}),
                 ),
-            ])
+            ];
+            prefix.extend(std::iter::repeat_n(
+                message(json!({"type":"assistant-message","timestamp":AT,"content":"Additional frozen answer"})),
+                self.extra_rows.get(),
+            ));
+            Ok(prefix)
         })
     }
 }
@@ -278,6 +289,7 @@ fn fixture_with(
         repairs: Cell::default(),
         removed: Cell::default(),
         fail_repair: Cell::default(),
+        lookups: Cell::default(),
     });
     let integrations = Rc::new(Integrations {
         history: Rc::new(History::default()),
@@ -546,6 +558,36 @@ async fn does_not_recreate_a_deleted_ledger_when_a_queued_adoption_acquires_the_
     assert_eq!(f.frozen.calls.get(), 1);
     assert_eq!(f.adopted.get(), 0);
     assert!(!root.path().join(CHAT).exists());
+}
+
+#[tokio::test]
+async fn does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check() {
+    let root = tempfile::tempdir().unwrap();
+    let f = fixture(root.path(), false);
+    f.frozen.extra_rows.set(501);
+    let mut adoption = std::pin::pin!(f.adoption.ensure(CHAT, None));
+    poll_fn(|context| {
+        assert!(adoption.as_mut().poll(context).is_pending());
+        if f.registry.lookups.get() < 3 {
+            return Poll::Pending;
+        }
+        // The final ownership check has returned and the first bounded seed batch is durable.
+        assert_eq!(f.registry.lookups.get(), 3);
+        let db = rusqlite::Connection::open(root.path().join(CHAT).join("ledger.sqlite")).unwrap();
+        let staged: i64 = db.query_row("SELECT count(*) FROM transcript_rows r INNER JOIN transcript_views v USING(view_id) WHERE v.status = 'staging'", [], |row| row.get(0)).unwrap();
+        assert_eq!(staged, 500);
+        assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+        Poll::Ready(())
+    }).await;
+
+    f.registry.removed.set(true);
+    f.store.delete_chat(CHAT).unwrap();
+    let error = adoption.await.unwrap_err();
+    assert!(!root.path().join(CHAT).exists());
+    assert!(
+        matches!(error.downcast_ref::<LedgerError>(), Some(LedgerError::BulkOperationAbandoned { chat_id }) if chat_id == CHAT)
+    );
+    assert_eq!(f.adopted.get(), 0);
 }
 
 #[tokio::test]

@@ -12,6 +12,82 @@ const WAIT: Duration = Duration::from_secs(5);
 const AT: &str = "2026-08-12T00:00:00.000Z";
 
 #[tokio::test]
+async fn queues_processing_and_stop_after_the_committed_prefix_but_before_later_rows() {
+    LocalSet::new()
+        .run_until(async {
+            for stop in [false, true] {
+                let workspace = tempfile::tempdir().unwrap();
+                let fixture = Fixture::open(workspace.path()).await;
+                let chat = chat_id(CHAT).unwrap();
+                let view = fixture.initialize_empty_view();
+                let append = |client_message_id| {
+                    fixture
+                        .ledger
+                        .append_chat_row(
+                            CHAT,
+                            AppendChatRowInput {
+                                view_id: &view,
+                                client_message_id,
+                                presentation: &CliPresentation::Info,
+                                format: CliRowFormat::Plain,
+                                disclosure: CliBodyDisclosure::Expanded,
+                                title: None,
+                                content: "Synthetic row",
+                            },
+                        )
+                        .unwrap();
+                };
+                append("prior-row");
+                if stop {
+                    fixture.wiring.session_stopped(
+                        chat.clone(),
+                        ChatStopOutcome::AlreadyIdle,
+                        ChatStopIntent::Stop,
+                        None,
+                    );
+                } else {
+                    fixture.processing.1.replace(vec![CHAT.into()]);
+                    fixture.wiring.schedule_processing(&chat);
+                    fixture.processing.1.borrow_mut().clear();
+                }
+                append("later-row");
+                assert!(fixture.events.borrow().is_empty());
+
+                timeout(WAIT, fixture.wiring.wait_for_idle())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let mut order = Vec::new();
+                for event in fixture.events.borrow().iter() {
+                    match event {
+                        ServerWsMessage::ChatMessages(row) => order.push(match row.first_ordinal {
+                            1 => "prior-row",
+                            2 => "later-row",
+                            ordinal => panic!("Unexpected row ordinal {ordinal}"),
+                        }),
+                        ServerWsMessage::ChatProcessingUpdated(event) => {
+                            assert_eq!(
+                                event.phase,
+                                (!stop).then_some(ChatProcessingPhase::Running)
+                            );
+                            order.push("processing");
+                        }
+                        ServerWsMessage::ChatSessionStopped(_) => order.push("stop"),
+                        _ => {}
+                    }
+                }
+                let expected = if stop {
+                    &["prior-row", "processing", "stop", "later-row"][..]
+                } else {
+                    &["prior-row", "processing", "later-row"][..]
+                };
+                assert_eq!(order, expected);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn republishes_the_processing_phase_of_running_chats_whose_executor_starts_reconnecting() {
     const REMOTE_CHAT: &str = "1000000000000002";
     const REMOTE: &str = "22222222-2222-4222-8222-222222222222";

@@ -434,15 +434,12 @@ impl ServerEventWiring {
         let phase = self.deps.processing.phase(chat_id);
         let id = chat_id.clone();
         let wiring = self.clone();
-        drop(
-            self.queue
-                .schedule(chat_id, "processing broadcast", async move {
-                    if wiring.deps.registry.has_chat(&id) {
-                        wiring.publish_processing(&id, phase)?;
-                    }
-                    Ok(())
-                }),
-        );
+        self.schedule_after_prior_commits(chat_id, "processing broadcast", async move {
+            if wiring.deps.registry.has_chat(&id) {
+                wiring.publish_processing(&id, phase)?;
+            }
+            Ok(())
+        });
     }
 
     fn publish_processing(
@@ -476,30 +473,27 @@ impl ServerEventWiring {
             .filter(|id| !id.is_empty());
         let id = chat_id.clone();
         let wiring = self.clone();
-        drop(
-            self.queue
-                .schedule(&chat_id, "session-stopped broadcast", async move {
-                    if outcome == ChatStopOutcome::InterruptRequested
-                        && let Some(turn_id) = turn_id
-                    {
-                        let reason = if intent == ChatStopIntent::ChatDeletion {
-                            InterruptionReason::ChatDeleted
-                        } else {
-                            InterruptionReason::UserStop
-                        };
-                        wiring
-                            .command_ledger()?
-                            .mark_interrupted_without_run_terminal(&id, &turn_id, reason)
-                            .await?;
-                    }
-                    if wiring.deps.registry.has_chat(&id) {
-                        (wiring.deps.publish)(ServerWsMessage::ChatSessionStopped(
-                            ChatSessionStoppedMessage::new(id.to_string(), outcome, intent),
-                        ))?;
-                    }
-                    Ok(())
-                }),
-        );
+        self.schedule_after_prior_commits(&chat_id, "session-stopped broadcast", async move {
+            if outcome == ChatStopOutcome::InterruptRequested
+                && let Some(turn_id) = turn_id
+            {
+                let reason = if intent == ChatStopIntent::ChatDeletion {
+                    InterruptionReason::ChatDeleted
+                } else {
+                    InterruptionReason::UserStop
+                };
+                wiring
+                    .command_ledger()?
+                    .mark_interrupted_without_run_terminal(&id, &turn_id, reason)
+                    .await?;
+            }
+            if wiring.deps.registry.has_chat(&id) {
+                (wiring.deps.publish)(ServerWsMessage::ChatSessionStopped(
+                    ChatSessionStoppedMessage::new(id.to_string(), outcome, intent),
+                ))?;
+            }
+            Ok(())
+        });
         if !already_idle {
             self.schedule_processing(&chat_id);
         }
