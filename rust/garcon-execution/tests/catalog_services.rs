@@ -1,13 +1,16 @@
 use std::{cell::RefCell, future::pending, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::domain_error::as_domain_error;
+use garcon_base::{
+    domain_error::{DomainError, as_domain_error},
+    keyed_lock::LockAborted,
+};
 use garcon_contract::{
     agent_cli_update::AgentCliUpdateStatus,
     error_codes::ErrorCode,
     usage::{
         AgentUsageReport, AgentUsageReportStatus, UsageReadRequest, UsageSourceCounts,
-        UsageSourceStatus,
+        UsageSourceStatus, UsageSummary, parse_agent_usage_report,
     },
 };
 use garcon_execution::{
@@ -19,7 +22,8 @@ use garcon_interface::{
     cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
     usage_history::{AgentUsageHistory, AgentUsageReadRequest},
 };
-use garcon_js::{ManualClock, json};
+use garcon_js::{ManualClock, utf16};
+use serde_json::json;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
 
@@ -166,7 +170,7 @@ impl AgentCliUpdates for Update {
     }
 
     async fn start_update(&self) -> ExecutionOperationResult<AgentCliUpdateStatus> {
-        Ok(json::from_str(include_str!(
+        Ok(garcon_js::json::from_str(include_str!(
             "fixtures/cli-update-status.json"
         ))?)
     }
@@ -267,6 +271,240 @@ async fn cli_updates_filter_agents_and_keep_the_error_of_an_individual_read() {
             assert_eq!(
                 as_domain_error(error.as_ref()).unwrap().code,
                 ErrorCode::UNSUPPORTED_AGENT
+            );
+        })
+        .await;
+}
+
+struct Report(AgentUsageReport);
+
+#[async_trait(?Send)]
+impl AgentUsageHistory for Report {
+    async fn read(&self, _: AgentUsageReadRequest) -> ExecutionOperationResult<AgentUsageReport> {
+        Ok(self.0.clone())
+    }
+}
+
+struct Failed(String);
+
+#[async_trait(?Send)]
+impl AgentUsageHistory for Failed {
+    async fn read(&self, _: AgentUsageReadRequest) -> ExecutionOperationResult<AgentUsageReport> {
+        Err(self.0.clone().into())
+    }
+}
+
+/// Ends when its own signal fires, as a read that observes cancellation does.
+struct Aborts;
+
+#[async_trait(?Send)]
+impl AgentUsageHistory for Aborts {
+    async fn read(
+        &self,
+        request: AgentUsageReadRequest,
+    ) -> ExecutionOperationResult<AgentUsageReport> {
+        request.signal.unwrap().cancelled().await;
+        Err(LockAborted.into())
+    }
+}
+
+/// Never settles, whatever its signal does.
+struct IgnoresSignal;
+
+#[async_trait(?Send)]
+impl AgentUsageHistory for IgnoresSignal {
+    async fn read(&self, _: AgentUsageReadRequest) -> ExecutionOperationResult<AgentUsageReport> {
+        pending().await
+    }
+}
+
+struct Sources(Vec<UsageSource>);
+
+impl UsageExecutors for Sources {
+    fn sources_for(&self, _: &str) -> ExecutionOperationResult<Vec<UsageSource>> {
+        Ok(self
+            .0
+            .iter()
+            .map(|source| UsageSource {
+                agent_id: source.agent_id.clone(),
+                history: source.history.clone(),
+            })
+            .collect())
+    }
+}
+
+struct Offline;
+
+impl UsageExecutors for Offline {
+    fn sources_for(&self, _: &str) -> ExecutionOperationResult<Vec<UsageSource>> {
+        Err(DomainError::new(
+            ErrorCode::EXECUTOR_UNAVAILABLE,
+            "Executor is unavailable",
+            503,
+            true,
+        )
+        .into())
+    }
+}
+
+fn source(agent: &str, history: impl AgentUsageHistory + 'static) -> UsageSource {
+    UsageSource {
+        agent_id: agent.into(),
+        history: Rc::new(history),
+    }
+}
+
+fn usage(executors: Rc<dyn UsageExecutors>) -> UsageService {
+    UsageService {
+        executors,
+        clock: Rc::new(ManualClock::new(0)),
+    }
+}
+
+fn statuses(summary: &UsageSummary) -> Vec<(&str, UsageSourceStatus)> {
+    summary
+        .agents
+        .iter()
+        .map(|agent| (agent.agent_id.as_str(), agent.status))
+        .collect()
+}
+
+fn usage_report(model: &str) -> AgentUsageReport {
+    parse_agent_usage_report(&json!({
+        "status": "ok",
+        "buckets": [{
+            "day": "2026-10-26", "model": model,
+            "totals": {
+                "uncachedInputTokens": 1, "cachedInputTokens": 2, "cacheWriteTokens": 3,
+                "outputTokens": 4, "reasoningTokens": 0,
+            },
+            "costUsd": 1.5,
+            "categoryCostUsd": {
+                "input": 0.1, "cacheRead": 0.2, "cacheWrite": 0.3, "output": 0.9,
+            },
+            "cacheSavingsUsd": 0.4,
+            "records": 2, "unpricedRecords": 0, "unpricedTokens": 0, "sessions": 1,
+        }],
+        "scannedFiles": 1, "unreadableFiles": 0, "malformedRecords": 0, "distinctSessions": 1,
+        "pricingAsOf": "2026-10-27",
+    }))
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn validates_every_report_including_local_ones_and_bounds_failure_text() {
+    LocalSet::new()
+        .run_until(async {
+            let mut invalid = usage_report("synthetic-model");
+            invalid.buckets[0].model = "m".repeat(201);
+            let service = usage(Rc::new(Sources(vec![
+                source("claude", Report(invalid)),
+                source("codex", Failed("x".repeat(2_000))),
+            ])));
+
+            let summary = service
+                .read_summary("local", window(), None, 5_000)
+                .await
+                .unwrap();
+
+            assert_eq!(
+                statuses(&summary),
+                [
+                    ("claude", UsageSourceStatus::Failed),
+                    ("codex", UsageSourceStatus::Failed),
+                ]
+            );
+            assert_eq!(
+                summary.agents[0].message.as_deref(),
+                Some("The agent returned an invalid usage report")
+            );
+            let bounded = summary.agents[1].message.as_deref().unwrap();
+            assert_eq!(utf16::len(bounded), 500);
+            assert!(bounded.starts_with(&"x".repeat(499)));
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn bounds_slow_reads_and_reports_them_as_timed_out() {
+    LocalSet::new()
+        .run_until(async {
+            let service = usage(Rc::new(Sources(vec![source("claude", Aborts)])));
+
+            let summary = service
+                .read_summary("local", window(), None, 20)
+                .await
+                .unwrap();
+
+            assert_eq!(statuses(&summary), [("claude", UsageSourceStatus::Failed)]);
+            assert_eq!(
+                summary.agents[0].message.as_deref(),
+                Some("Reading usage took too long")
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn answers_on_time_even_when_a_read_ignores_its_signal() {
+    LocalSet::new()
+        .run_until(async {
+            let service = usage(Rc::new(Sources(vec![
+                source("claude", IgnoresSignal),
+                source("codex", Report(usage_report("synthetic-model"))),
+            ])));
+
+            let summary = tokio::time::timeout(
+                std::time::Duration::from_millis(1_000),
+                service.read_summary("local", window(), None, 20),
+            )
+            .await
+            .expect("a read that ignores its signal must not hold the summary")
+            .unwrap();
+
+            assert_eq!(
+                statuses(&summary),
+                [
+                    ("claude", UsageSourceStatus::Failed),
+                    ("codex", UsageSourceStatus::Ok),
+                ]
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn propagates_caller_cancellation_and_executor_unavailability() {
+    LocalSet::new()
+        .run_until(async {
+            let caller = CancellationToken::new();
+            let pending = tokio::task::spawn_local({
+                let service = usage(Rc::new(Sources(vec![source("claude", Aborts)])));
+                let caller = caller.clone();
+                async move {
+                    service
+                        .read_summary("local", window(), Some(&caller), 5_000)
+                        .await
+                }
+            });
+            // The read waits on a signal that only the caller fires first.
+            tokio::task::yield_now().await;
+            assert!(!pending.is_finished());
+            caller.cancel();
+            let error = pending.await.unwrap().unwrap_err();
+            assert_eq!(
+                garcon_base::errors::error_metadata(error.as_ref()).name,
+                "AbortError"
+            );
+
+            let error = usage(Rc::new(Offline))
+                .read_summary("offline", window(), None, 5_000)
+                .await
+                .unwrap_err();
+            let error = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(
+                (error.code, error.status, error.retryable),
+                (ErrorCode::EXECUTOR_UNAVAILABLE, 503, true)
             );
         })
         .await;
