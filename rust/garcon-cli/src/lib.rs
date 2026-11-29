@@ -1,4 +1,5 @@
 pub mod abortable_delay;
+pub mod args;
 pub mod atomic_document_output;
 pub mod automation_output;
 pub mod catalog_output;
@@ -35,6 +36,7 @@ pub mod schedule_responses;
 pub mod shared_options;
 pub mod shell_quote;
 mod stdin;
+pub use stdin::read_prompt_stdin;
 pub mod terminal_output;
 pub mod terminal_receipt;
 pub mod text_table;

@@ -7,7 +7,8 @@ import { scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from
 import catalog from '../fixtures/catalog-query.json';
 import chatCatalog from '../fixtures/chat-catalog.json';
 
-const rustHarness = process.argv[2];
+const rustBinary = process.argv[2];
+const rustHarness = process.argv[3];
 const work = join(homedir(), 'tmp', 'agent-codex');
 await mkdir(work, { recursive: true });
 const root = await mkdtemp(join(work, 'cli-http-policy-'));
@@ -336,13 +337,34 @@ try {
   };
   await writeFile(descriptorPath, JSON.stringify(descriptor), { mode: 0o600 });
   const output = [];
+  const rust = rustBinary ? [rustBinary, '--config-dir', root, '--runtime', 'controller'] : undefined;
+  for (mode of ['argv-help', 'argv-version', 'argv-empty', 'argv-invalid-runtime', 'argv-duplicate', 'argv-unknown-option',
+    'argv-rejected-option', 'argv-remote-cwd', 'argv-invalid-answer', 'argv-bad-categories']) {
+    const invocation: Record<string, string[]> = {
+      'argv-help': ['--help'], 'argv-version': ['--version'], 'argv-empty': [],
+      'argv-invalid-runtime': ['--runtime', 'garcon', 'list', 'agents'], 'argv-duplicate': ['list', 'agents', '--agent', 'one', '--agent', 'two'],
+      'argv-unknown-option': ['list', 'agents', '--not-an-option'], 'argv-rejected-option': ['wait', chatId, '--model', 'synthetic'],
+      'argv-remote-cwd': ['--config-dir', root, '--runtime', 'controller', 'start', '--executor', executorId,
+        '--cwd', 'relative', '--agent', 'codex', '--model', 'synthetic-model', 'Synthetic prompt'],
+      'argv-invalid-answer': ['permission-answer', chatId, 'occurrence', '--answers', '[]'],
+      'argv-bad-categories': ['read', chatId, '1', '--include', 'reasoning,'],
+    };
+    if (rustBinary) {
+      const args = invocation[mode]!;
+      const expected = await run([process.execPath, 'cli/main.ts', ...args]);
+      const actual = await run([rustBinary, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw new Error(`CLI arguments mismatch: ${JSON.stringify({ expected, actual })}`);
+      }
+    }
+  }
   for (mode of ['proxy', 'no-proxy', 'stale-proof', 'redirect', 'redirect-without-location', 'controller-changed', 'outcome-unknown', 'unsupported-schema']) {
     if (mode === 'unsupported-schema') await writeFile(descriptorPath, JSON.stringify({ ...descriptor, schemaVersion: 2 }));
     const original = [process.execPath, 'cli/main.ts', '--config-dir', root, '--runtime', 'controller', 'list', 'agents', '--json'];
     const expected = await run(original);
     output.push(expected);
-    if (rustHarness) {
-      const actual = await run([rustHarness, '--http-policy', root]);
+    if (rust) {
+      const actual = await run([...rust, 'list', 'agents', '--json']);
       if (JSON.stringify(actual) !== JSON.stringify(expected)) {
         throw new Error(`HTTP policy mismatch: ${JSON.stringify({ expected, actual })}`);
       }
@@ -368,8 +390,8 @@ try {
     mode = which!;
     const original = await run([...base, 'schedule', ...args]);
     output.push(original);
-    if (rustHarness) {
-      const actual = await run([rustHarness, '--http-policy', root, 'schedule', ...args]);
+    if (rust) {
+      const actual = await run([...rust, 'schedule', ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Schedule command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
@@ -390,8 +412,8 @@ try {
     mode = which!;
     const original = await run([...base, 'executor', ...args]);
     output.push(original);
-    if (rustHarness) {
-      const actual = await run([rustHarness, '--http-policy', root, 'executor', ...args]);
+    if (rust) {
+      const actual = await run([...rust, 'executor', ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Executor command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
@@ -401,7 +423,7 @@ try {
   const expected = await run([process.execPath, join(import.meta.dir, 'executor-reserved-id.ts'), root, reservedExecutorId]);
   output.push(expected);
   if (rustHarness) {
-    const actual = await run([rustHarness, '--http-policy', root, 'reserved-executor-id', reservedExecutorId]);
+    const actual = await run([rustHarness, root, reservedExecutorId]);
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
       throw new Error(`Executor path mismatch: ${JSON.stringify({ expected, actual })}`);
     }
@@ -433,8 +455,8 @@ try {
     };
     const original = await observe([...base, ...args]);
     output.push(original);
-    if (rustHarness) {
-      const actual = await observe([rustHarness, '--http-policy', root, ...args]);
+    if (rust) {
+      const actual = await observe([...rust, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Read or document mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
@@ -444,8 +466,8 @@ try {
     const args = ['wait', chatId, '--turn', turnId, ...(mode === 'wait-failed' || mode === 'wait-pending' ? ['--json'] : [])];
     const original = await run([...base, ...args]);
     output.push(original);
-    if (rustHarness) {
-      const actual = await run([rustHarness, '--http-policy', root, ...args]);
+    if (rust) {
+      const actual = await run([...rust, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Wait command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
@@ -464,8 +486,8 @@ try {
       : [verb, '--cwd', root, '--agent', 'codex', '--model', 'synthetic-model', '--tag', 'review', '--title', 'Synthetic title', 'Synthetic prompt'];
     const original = await run([...base, ...args]);
     output.push(original);
-    if (rustHarness) {
-      const actual = await run([rustHarness, '--http-policy', root, ...args]);
+    if (rust) {
+      const actual = await run([...rust, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Consultation mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
@@ -477,8 +499,8 @@ try {
       ...(mode === 'fork-plain' ? ['--allow-handoff-fork'] : [])];
     const original = await run([...base, ...args]);
     output.push(original);
-    if (rustHarness) {
-      const actual = await run([rustHarness, '--http-policy', root, ...args]);
+    if (rust) {
+      const actual = await run([...rust, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Fork command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
@@ -495,8 +517,8 @@ try {
         ...(mode !== 'control-busy' ? ['--allow-steer', '--json'] : [])];
     const original = await run([...base, ...args]);
     output.push(original);
-    if (rustHarness) {
-      const actual = await run([rustHarness, '--http-policy', root, ...args]);
+    if (rust) {
+      const actual = await run([...rust, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Control command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
@@ -507,8 +529,8 @@ try {
       ...(mode === 'status-permission' || mode === 'status-question' ? ['--messages', '0'] : [])];
     const original = await run([...base, ...args]);
     output.push(original);
-    if (rustHarness) {
-      const actual = await run([rustHarness, '--http-policy', root, ...args]);
+    if (rust) {
+      const actual = await run([...rust, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Status command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
@@ -525,8 +547,8 @@ try {
       : ['claim', 'G-1', '--expected-revision', '1', ...ticketRetry];
     const original = await run([...base, 'ticket', ...args]);
     output.push(original);
-    if (rustHarness) {
-      const actual = await run([rustHarness, '--http-policy', root, 'ticket', ...args]);
+    if (rust) {
+      const actual = await run([...rust, 'ticket', ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Ticket command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
@@ -554,8 +576,8 @@ try {
     mode = which;
     const original = await run([...base, ...args]);
     output.push(original);
-    if (rustHarness) {
-      const actual = await run([rustHarness, '--http-policy', root, ...args]);
+    if (rust) {
+      const actual = await run([...rust, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Chat operation mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
