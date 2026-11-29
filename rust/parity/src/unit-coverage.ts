@@ -1,9 +1,14 @@
 // Dispositions for every original unit test file: the Rust tests, recording or
 // suite that covers it, or why none applies. See rust/README.md,
 // "Unit coverage dispositions".
+//
+// Per-title exemptions use "Not applicable: KIND `TITLE` [reason: EVIDENCE]".
+// KIND is exactly "injection-only", "no production caller", or "unit stays
+// JavaScript". The JavaScript reason names "`shipped/asset.mjs`; `original/test.test.js`".
+// A whole-file "not applicable" row instead describes the reason in prose.
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, normalize } from 'node:path';
+import { dirname, isAbsolute, join, normalize } from 'node:path';
 
 export const ORIGINAL_AREAS = ['server', 'server-agents', 'common', 'cli'] as const;
 export const ORIGINAL_TEST_GLOB = '**/__tests__/*.{test,spec}.{js,jsx,mjs,cjs,ts,tsx}';
@@ -13,10 +18,27 @@ export const COVERAGE_STATUSES = ['tests', 'recording', 'suite', 'partial', 'not
 export type CoverageStatus = (typeof COVERAGE_STATUSES)[number];
 const COMPLETE_STATUSES = new Set<CoverageStatus>(['tests', 'recording', 'suite']);
 const GAP_LANGUAGE = /(?:^|[.;:]\s+)(?:missing|partial)\b|\b(?:nearest|missing (?:coverage|titles?|interleavings)|partial coverage|not (?:yet )?(?:traced|covered|ported)|as missing or partial)\b|\bare missing\./i;
+const EXEMPTION_MARKER = /\bnot applicable\s*:/i;
+const TITLE_EXEMPTION = /\bnot applicable: (injection-only|no production caller|unit stays JavaScript) `([^`]+)` \[reason: ([^\]]*)\]/gi;
+const JAVASCRIPT_EVIDENCE = /^`([\w./-]+\.[cm]?js)`; `([\w./-]+)`$/;
+
+function coverageProse(coverage: string): { prose: string; javascript: { asset: string; test: string }[] } {
+  const javascript: { asset: string; test: string }[] = [];
+  const withoutExemptions = coverage.replace(TITLE_EXEMPTION, (clause, kind: string, title: string, reason: string) => {
+    if (!title.trim() || !/[\p{L}\p{N}]/u.test(reason)) return clause;
+    if (kind.toLowerCase() === 'unit stays javascript') {
+      const paths = JAVASCRIPT_EVIDENCE.exec(reason);
+      if (!paths || !isOriginalTestFile(paths[2])) return clause;
+      javascript.push({ asset: paths[1], test: paths[2] });
+    }
+    return 'exempt title';
+  });
+  // Missing files and partial replies in test names are inputs, not coverage gaps.
+  return { prose: withoutExemptions.replace(/`[^`]*`/g, 'reference'), javascript };
+}
 
 export function admitsCoverageGap(coverage: string): boolean {
-  // Missing files and partial replies in test names are inputs, not coverage gaps.
-  return GAP_LANGUAGE.test(coverage.replace(/`[^`]*`/g, 'reference'));
+  return GAP_LANGUAGE.test(coverageProse(coverage).prose);
 }
 
 export interface CoverageRow {
@@ -235,7 +257,11 @@ export function parseCoverageTable(text: string): { rows: (CoverageRow & { line:
       problems.push(`line ${number}: "${file}" is "${status}" without naming what covers it or why it does not apply`);
       return;
     }
-    if (COMPLETE_STATUSES.has(status as CoverageStatus) && admitsCoverageGap(coverage)) {
+    const { prose } = coverageProse(coverage);
+    if (status !== 'not applicable' && EXEMPTION_MARKER.test(prose)) {
+      problems.push(`line ${number}: "${file}" has an invalid per-title exemption; use "Not applicable: KIND \`TITLE\` [reason: EVIDENCE]"`);
+    }
+    if (COMPLETE_STATUSES.has(status as CoverageStatus) && GAP_LANGUAGE.test(prose)) {
       problems.push(`line ${number}: "${file}" admits a coverage gap; use "partial" instead of "${status}"`);
     }
     rows.push({ file, tests: Number(count), status: status as CoverageStatus, coverage, line: number });
@@ -347,6 +373,11 @@ class CoverageCitations {
 
   check(table: string, row: CoverageRow): string[] {
     const problems = new Set<string>();
+    const { javascript } = coverageProse(row.coverage);
+    for (const { asset, test } of javascript) {
+      if (!this.isFile(asset)) problems.add(`cites a nonexistent shipped JavaScript asset: ${asset}`);
+      if (!this.isFile(test)) problems.add(`cites a nonexistent original JavaScript test file: ${test}`);
+    }
     for (const [citation, path, name] of row.coverage.matchAll(RUST_CITATION)) {
       const files = this.rustPaths(table, path);
       if (files.length === 0) problems.add(`cites a nonexistent Rust file: ${path}`);
@@ -355,7 +386,9 @@ class CoverageCitations {
       }
     }
     for (const [, path] of row.coverage.matchAll(SUITE_CITATION)) {
-      if (!this.hasSuite(path, row.file)) problems.add(`cites a nonexistent suite file: ${path}`);
+      if (!javascript.some(({ test }) => path === test) && !this.hasSuite(path, row.file)) {
+        problems.add(`cites a nonexistent suite file: ${path}`);
+      }
     }
     for (const [, id] of row.coverage.matchAll(/\bdrivers?\s+`([\w-]+)`/gi)) {
       if (!this.drivers.has(id)) problems.add(`cites an unregistered SACS driver: ${id}`);
@@ -364,7 +397,9 @@ class CoverageCitations {
   }
 
   private isFile(path: string): boolean {
-    return !path.startsWith('../') && statSync(join(this.root, path), { throwIfNoEntry: false })?.isFile() === true;
+    const relative = normalize(path);
+    return relative !== '..' && !relative.startsWith('../') && !isAbsolute(relative)
+      && statSync(join(this.root, relative), { throwIfNoEntry: false })?.isFile() === true;
   }
 
   private rustPaths(table: string, path: string): string[] {

@@ -287,6 +287,53 @@ test('resolves every Rust and suite citation, rejecting missing files, non-tests
   }
 });
 
+test('accepts only named, reasoned per-title exemptions and still reports other gaps', () => {
+  const file = 'cli/__tests__/args.test.ts';
+  const injection = 'Not applicable: injection-only `reads corrupt settings after startup` [reason: Missing files are rejected before startup].';
+  const dead = 'Not applicable: no production caller `runs the legacy helper` [reason: All production callers were removed].';
+  const javascript = 'Not applicable: unit stays JavaScript `loads the shipped plugin` [reason: `cli/plugin.mjs`; `cli/__tests__/args.test.ts`].';
+  expect(parseCoverageTable(header + row(file, 3, 'tests', `${injection} ${dead} ${javascript}`)).problems).toEqual([]);
+  expect(parseCoverageTable(header + row(file, 3, 'tests', `${injection} Missing: a different reachable title.`)).problems).toEqual([
+    `line 3: "${file}" admits a coverage gap; use "partial" instead of "tests"`,
+  ]);
+  for (const malformed of [
+    'Not applicable: injection-only `title`',
+    'Not applicable: no production caller `title` [reason: ]',
+    'Not applicable: injection-only ` ` [reason: verified]',
+    'Not applicable: unit stays JavaScript `title` [reason: a file still tests it]',
+    'Not applicable: unit stays JavaScript `title` [reason: `cli/plugin.mjs`; `docs/plugin.md`]',
+    'Not applicable: unsupported kind `title` [reason: has no replacement]',
+    'Not applicable: `title`; informal reason',
+  ]) {
+    expect(parseCoverageTable(header + row(file, 1, 'tests', malformed)).problems).toEqual([
+      `line 3: "${file}" has an invalid per-title exemption; use "Not applicable: KIND \`TITLE\` [reason: EVIDENCE]"`,
+    ]);
+  }
+  expect(parseCoverageTable(header + row(file, 1, 'not applicable', 'The whole file exercises the Bun worker packager.')).problems).toEqual([]);
+});
+
+test('checks the shipped JavaScript asset and the original test in a title exemption', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
+  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const file = 'cli/__tests__/args.test.ts';
+  const asset = 'cli/plugin.mjs';
+  const exemption = (test: string) => row(file, 1, 'tests',
+    `Not applicable: unit stays JavaScript \`runs the hook\` [reason: \`${asset}\`; \`${test}\`].`);
+  try {
+    writeFixture(fixture, file, "test('runs the hook', () => {});");
+    writeFixture(fixture, table, header + exemption('cli/__tests__/dead.test.ts'));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([
+      `${table}:3: "${file}" cites a nonexistent shipped JavaScript asset: ${asset}`,
+      `${table}:3: "${file}" cites a nonexistent original JavaScript test file: cli/__tests__/dead.test.ts`,
+    ]);
+    writeFixture(fixture, asset, 'export {};');
+    writeFixture(fixture, table, header + exemption(file));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
 test('every original unit test file has exactly one disposition row', () => {
   const review = reviewUnitCoverage(root);
   for (const domain of review.domains) {

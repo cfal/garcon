@@ -514,6 +514,15 @@ ports:
   driver citations use `driver` followed by the backticked registered ID.
   A cell cannot contain `|`.
 
+For a specific title that does not apply, write
+``Not applicable: KIND `TITLE` [reason: EVIDENCE]``. Use exactly one of
+`injection-only`, `no production caller`, or `unit stays JavaScript`.
+Name the original title and give the production evidence. For
+`unit stays JavaScript`, the reason is the backticked shipped asset path,
+then `; `, then the backticked original test file that still covers it.
+An exempt title is not a coverage gap; any remaining applicable gap still
+requires `partial`. A whole-file `not applicable` row needs a prose reason.
+
 The checker prints the file, test and unreviewed counts of every table,
 including a separate count of partial files and original tests in those files:
 
