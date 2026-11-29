@@ -10,7 +10,10 @@ use garcon_http::{
     rate_limit::RateLimiter,
     routes::{
         chat_export::create_chat_export_routes,
-        shares::{ShareApiRoutes, ShareClock, create_share_api_routes, shared_chat_limiter},
+        shares::{
+            ShareApiRoutes, ShareClock, SharedPageOptions, create_share_api_routes,
+            create_shared_page_routes, shared_chat_limiter,
+        },
     },
 };
 use garcon_interface::resources::ExecutorResult;
@@ -28,6 +31,7 @@ pub(super) struct TranscriptArtifactRoutes {
     limiter: Rc<RateLimiter<ShareClock>>,
     writes: TaskTracker,
     base_path: String,
+    page: SharedPageOptions,
     clock: Rc<dyn Clock>,
 }
 
@@ -36,6 +40,7 @@ impl TranscriptArtifactRoutes {
         workspace: &Path,
         base_path: String,
         trust_proxy: bool,
+        page: SharedPageOptions,
         clock: Rc<dyn Clock>,
     ) -> ExecutorResult<Self> {
         let rendering = Rc::new(TranscriptRenderingWorker::new());
@@ -54,6 +59,7 @@ impl TranscriptArtifactRoutes {
             limiter,
             writes: TaskTracker::new(),
             base_path,
+            page,
             clock,
         })
     }
@@ -86,6 +92,7 @@ impl TranscriptArtifactRoutes {
         compose_routes([
             &create_chat_export_routes(&export),
             &create_share_api_routes(&shares),
+            &create_shared_page_routes(&shares, self.page.clone()),
         ])
     }
 

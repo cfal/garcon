@@ -1,0 +1,16 @@
+{"fn":"isAbsoluteExecutorPath","args":["/project"]}
+{"fn":"isAbsoluteExecutorPath","args":["//project"]}
+{"fn":"isAbsoluteExecutorPath","args":["C:\\project"]}
+{"fn":"isAbsoluteExecutorPath","args":["c:/project"]}
+{"fn":"isAbsoluteExecutorPath","args":["C:project"]}
+{"fn":"isAbsoluteExecutorPath","args":["\\\\server\\share\\project"]}
+{"fn":"isAbsoluteExecutorPath","args":["\\\\server\\share"]}
+{"fn":"isAbsoluteExecutorPath","args":["\\\\server"]}
+{"fn":"isAbsoluteExecutorPath","args":["\\project"]}
+{"fn":"isAbsoluteExecutorPath","args":["R:/abc\u0000def"]}
+{"fn":"isAbsoluteExecutorPath","args":["\u212a:/project"]}
+{"fn":"isAbsoluteExecutorPath","args":["\u017f:/project"]}
+{"fn":"isAbsoluteExecutorPath","args":["\u0131:/project"]}
+{"fn":"isAbsoluteExecutorPath","args":["relative"]}
+{"fn":"isAbsoluteExecutorPath","args":[false]}
+{"fn":"isAbsoluteExecutorPath","args":[null]}
