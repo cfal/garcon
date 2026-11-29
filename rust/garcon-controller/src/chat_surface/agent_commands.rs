@@ -138,7 +138,7 @@ impl AgentCommandRuntime {
             }),
         })?;
         let runtime = Rc::downgrade(self);
-        let removed = chats.subscribe_scoped(Rc::new(move |event| {
+        let removed = chats.subscribe(Rc::new(move |event| {
             if let RegistryEvent::ChatRemoved(chat, _) = event
                 && let Some(runtime) = runtime.upgrade()
             {
