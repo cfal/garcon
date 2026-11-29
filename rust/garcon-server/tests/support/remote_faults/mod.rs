@@ -49,7 +49,11 @@ pub use provider::{
 };
 
 const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-pub const LIMIT: Duration = Duration::from_secs(30);
+// A watchdog for one dial direction (start, test body, disposal), not a deadline
+// the product must meet: the tests assert through barriers and explicit signals.
+// The original allows its Bun process 30 seconds per test; a debug build with a
+// real worker and Noise link on a shared build machine needs more headroom.
+pub const LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy)]
 pub struct FixtureLimits {
