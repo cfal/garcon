@@ -16,6 +16,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use garcon_base::log::Logger;
 use garcon_chats::registry_contracts::ChatRegistryEntry;
+use garcon_contract::slash_commands::SlashCommand;
 use indexmap::IndexMap;
 
 use crate::{
@@ -95,6 +96,17 @@ impl AgentRegistry {
 
     pub fn get_running_session_count(&self) -> usize {
         self.runtime.get_running_session_count()
+    }
+
+    pub async fn get_slash_commands(
+        &self,
+        agent_id: &str,
+        project_path: &str,
+        executor_id: Option<&str>,
+    ) -> ExecutionOperationResult<Vec<SlashCommand>> {
+        self.runtime
+            .discover_slash_commands(agent_id, project_path, executor_id)
+            .await
     }
 
     pub fn execution_session_lost(&self, executor_id: &str) {

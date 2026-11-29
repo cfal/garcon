@@ -1,0 +1,244 @@
+{
+  "scenario": "commands",
+  "cases": [
+    {
+      "name": "missing-project",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId or projectPath is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/commands"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-executor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid executor ID",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/commands?executorId=invalid"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "duplicate-executor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid executor ID",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/commands?executorId=local&executorId=local"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/commands?chatId=1000000000000001&projectPath={{projectDir}}&agent=unknown"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "unavailable-executor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Executor is unavailable",
+            "errorCode": "EXECUTOR_UNAVAILABLE",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/commands?projectPath={{projectDir}}&executorId={{uuid}}&agent=unknown"
+        },
+        "status": 503
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-directory",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Project path not found: {{projectDir}}/absent",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/commands?projectPath={{projectDir}}/absent"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "blank-agent",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "agent is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/commands?projectPath={{projectDir}}&agent=%20"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "empty-catalog",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "commands": []
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/commands?projectPath={{projectDir}}&agent=unknown"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "shell-catalog",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "commands": [
+              {
+                "description": "Render command stdout as Markdown",
+                "name": "markdown",
+                "source": "command"
+              },
+              {
+                "description": "Render command stdout as Markdown",
+                "name": "md",
+                "source": "command"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/commands?projectPath={{projectDir}}&agent=%20shell%20"
+        },
+        "status": 200
+      },
+      "noise": []
+    }
+  ]
+}
