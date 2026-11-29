@@ -453,6 +453,48 @@ mod tests {
     }
 
     #[test]
+    fn formats_calendar_days_in_a_zone_from_date_parts() {
+        use garcon_js::date_parse::date_parse;
+
+        for (zone, instant, day) in [
+            ("UTC", "2026-10-15T06:30:00Z", "2026-10-15"),
+            ("America/Los_Angeles", "2026-10-15T06:30:00Z", "2026-10-14"),
+            ("Pacific/Kiritimati", "2026-12-31T11:00:00Z", "2027-01-01"),
+        ] {
+            let formatter = usage_day_formatter(zone).unwrap();
+            assert_eq!(
+                formatter
+                    .format(date_parse(instant).unwrap() as f64)
+                    .unwrap(),
+                day
+            );
+        }
+        assert!(usage_day_formatter("Nowhere/Zone").is_err());
+    }
+
+    #[test]
+    fn rejects_a_report_over_the_bucket_limit() {
+        let bucket = json!({
+            "day": "2026-10-26", "model": "synthetic-model",
+            "totals": {"uncachedInputTokens": 1, "cachedInputTokens": 2, "cacheWriteTokens": 3,
+                "outputTokens": 4, "reasoningTokens": 1},
+            "costUsd": 0.5,
+            "categoryCostUsd": {"input": 0.1, "cacheRead": 0.1, "cacheWrite": 0.1, "output": 0.2},
+            "cacheSavingsUsd": 0.05, "records": 2, "unpricedRecords": 0, "unpricedTokens": 0, "sessions": 1,
+        });
+        let mut report = json!({
+            "status": "ok", "buckets": [bucket], "scannedFiles": 1, "unreadableFiles": 0,
+            "malformedRecords": 0, "distinctSessions": 1, "pricingAsOf": "2026-10-27",
+        });
+        assert!(parse_agent_usage_report(&report).is_some());
+        report["buckets"]
+            .as_array_mut()
+            .unwrap()
+            .resize(MAX_USAGE_BUCKETS + 1, bucket);
+        assert!(parse_agent_usage_report(&report).is_none());
+    }
+
+    #[test]
     fn parses_only_inclusive_windows_that_fit_the_cap() {
         let mut raw = json!({"sinceDay":"2026-07-30", "untilDay":"2026-10-27", "timeZone":"Pacific/Kiritimati"});
         assert!(parse_usage_read_request(&raw).is_some());
