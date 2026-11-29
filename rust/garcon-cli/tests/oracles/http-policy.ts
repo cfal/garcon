@@ -191,6 +191,10 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       }] : [] });
     case '/api/v1/app/settings':
       if (request.method === 'PUT') {
+        if (mode === 'search-maintenance-unbounded') {
+          endpoint.timeout(request, 40);
+          await Bun.sleep(31_000);
+        }
         const { features } = JSON.parse(body);
         return Response.json({ success: true, settings: { ...settings, features: mode === 'search-bad-enable' ? undefined : features } });
       }
@@ -574,6 +578,29 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
   }
 } });
 const brokenBody = createServer((request, response) => {
+  if (mode === 'executor-transport-reset') {
+    const url = new URL(request.url ?? '', 'http://127.0.0.1');
+    if (url.pathname === '/api/v1/runtime') {
+      const proof = createHmac('sha256', capability).update(runtimeProofPayload(instanceId, url.searchParams.get('challenge') ?? '')).digest('base64url');
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ schemaVersion: 1, instanceId, proof }));
+      return;
+    }
+    if (url.pathname === '/api/v1/cli/context') {
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ serverInstanceId: instanceId, defaultExecutorId: 'local', workspaceName: 'synthetic' }));
+      return;
+    }
+    if (url.pathname === '/api/v1/executors') {
+      brokenMutations.push(request.method ?? '');
+      if (brokenMutations.length === 1) response.socket?.destroy();
+      else {
+        response.setHeader('Content-Type', 'application/json');
+        response.end(JSON.stringify({ executors: [executor] }));
+      }
+      return;
+    }
+  }
   if (request.url?.startsWith('/api/v1/runtime')) {
     response.socket?.destroy();
     return;
@@ -904,6 +931,25 @@ try {
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Executor command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
+    }
+  }
+  if (rust) {
+    mode = 'executor-transport-reset';
+    const args = ['executor', 'wait', executorId, '--ready', '--json'];
+    const observe = async (argv: string[]) => {
+      brokenMutations = [];
+      const result = await run([...argv, ...args]);
+      return { ...result, reads: brokenMutations.slice() };
+    };
+    await writeFile(descriptorPath, JSON.stringify({ ...descriptor, baseUrl: brokenUrl }));
+    try {
+      const original = await observe(base);
+      const actual = await observe(rust);
+      if (original.status !== 0 || original.reads.join(',') !== 'GET,GET' || JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Executor wait did not recover after a transport reset: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    } finally {
+      await writeFile(descriptorPath, JSON.stringify(descriptor));
     }
   }
   mode = 'executor-reserved-id';
@@ -1476,6 +1522,15 @@ try {
           throw new Error(`Search anchor mismatch: ${JSON.stringify({ expected: original, actual })}`);
         }
       }
+    }
+  }
+  if (rust) {
+    mode = 'search-maintenance-unbounded';
+    const args = ['transcript-search', 'enable', '--json'];
+    const original = await run([...base, ...args]);
+    const actual = await run([...rust, ...args]);
+    if (original.status !== 0 || JSON.stringify(original) !== JSON.stringify(actual)) {
+      throw new Error(`Search maintenance acquired an ordinary request deadline: ${JSON.stringify({ expected: original, actual })}`);
     }
   }
   const mutations = [
