@@ -3,16 +3,7 @@ use std::{
     rc::Rc,
 };
 
-use async_trait::async_trait;
-use futures::{channel::oneshot, executor::block_on, poll};
-use garcon_contract::{
-    agent_integration::{
-        AgentDescriptor, AgentSettingDescriptor, AgentSettingKind, AgentSettingsEnvelope,
-    },
-    attachments::FileAttachmentMimeTypes,
-    chat_modes::PermissionMode,
-};
-use garcon_interface::{
+use crate::{
     execution::AgentRunningSession,
     execution_v5::{
         AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5, AgentResumeRequestV5,
@@ -33,6 +24,15 @@ use garcon_interface::{
         validate_agent_integration,
     },
     transcript::AgentNativeSessionRef,
+};
+use async_trait::async_trait;
+use futures::{channel::oneshot, executor::block_on, poll};
+use garcon_contract::{
+    agent_integration::{
+        AgentDescriptor, AgentSettingDescriptor, AgentSettingKind, AgentSettingsEnvelope,
+    },
+    attachments::FileAttachmentMimeTypes,
+    chat_modes::PermissionMode,
 };
 use garcon_js::{Number, json::Opaque};
 use indexmap::IndexMap;
