@@ -56,7 +56,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/routes/__tests__/providers.test.js | 30 | unreviewed |  |
 | server/controller/routes/__tests__/runtime.test.js | 3 | unreviewed |  |
 | server/controller/routes/__tests__/saved-searches.test.js | 12 | unreviewed |  |
-| server/controller/routes/__tests__/scheduled-prompts.test.js | 9 | unreviewed |  |
+| server/controller/routes/__tests__/scheduled-prompts.test.js | 9 | tests | `src/routes/scheduled_prompts.rs`, one test per title against a real scheduler where the original used a mock. Not pinned: the Los Angeles local date of the render test, because a Rust test cannot change the process zone safely; the parity scenario `scheduled-prompts` runs under TZ=UTC. |
 | server/controller/routes/__tests__/shares.test.js | 28 | unreviewed |  |
 | server/controller/routes/__tests__/snippets.test.js | 4 | unreviewed |  |
 | server/controller/routes/__tests__/static.test.js | 16 | unreviewed |  |

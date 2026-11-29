@@ -272,7 +272,7 @@ fn mutation_response(snapshot: ScheduledPromptsSnapshot) -> RouteResult {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{cell::Cell, future::Future, time::Duration};
 
     use super::*;
     use bytes::Bytes;
@@ -308,9 +308,22 @@ mod tests {
         listener::RequestBody,
     };
 
+    struct CountingClock(ManualClock, Cell<usize>);
+
+    impl Clock for CountingClock {
+        fn now_ms(&self) -> i64 {
+            self.1.set(self.1.get() + 1);
+            self.0.now_ms()
+        }
+    }
+
     #[test]
-    fn renders_with_the_controller_clock_without_reconciling_schedules() {
-        let clock = ManualClock::new(date_parse("2030-01-02T01:00:00.000Z").unwrap());
+    fn renders_with_the_controller_clock_without_reconciling_or_executing_schedules() {
+        let clock = CountingClock(
+            ManualClock::new(date_parse("2030-01-02T01:00:00.000Z").unwrap()),
+            Cell::new(0),
+        );
+        // The render routes take a clock and no scheduler, so no schedule can run here.
         let response = render_prompt(
             &json!({
                 "chatId":"1000000000000001",
@@ -324,10 +337,11 @@ mod tests {
             response.body().as_deref().unwrap(),
             br#"{"success":true,"chatId":"1000000000000001","expandedText":"  1000000000000001 2030-01-02 {{chat_id}} {{unknown}}\n"}"#
         );
+        assert_eq!(clock.1.get(), 1);
     }
 
     #[test]
-    fn rejects_invalid_templates_and_rendered_expansion_over_the_limit() {
+    fn rejects_malformed_or_oversized_template_expansion_before_any_schedule_operation() {
         let clock = ManualClock::default();
         for (input, message) in [
             (Value::Null, "A valid chatId and prompt are required"),
@@ -419,90 +433,320 @@ mod tests {
         }
     }
 
-    fn reply_json(reply: &crate::http_route_types::RouteResponse) -> Value {
-        garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap()
+    const BASE: &str = "/api/v1/scheduled-prompts";
+    const FIRST: &str = "2030-01-01T09:00:00.000Z";
+
+    struct Fixture {
+        routes: RouteMap<Route>,
+        store: Rc<ScheduledPromptStore>,
+        _root: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let clock = Rc::new(ManualClock::new(
+                date_parse("2030-01-01T08:00:00.000Z").unwrap(),
+            ));
+            let store = Rc::new(ScheduledPromptStore::new(
+                root.path().to_str().unwrap(),
+                Default::default(),
+                clock.clone(),
+            ));
+            let scheduler = ScheduledPromptScheduler::new(ScheduledPromptSchedulerDependencies {
+                store: store.clone(),
+                run_log: ScheduledPromptRunLog::default(),
+                dispatcher: Rc::new(ExistingChat),
+                validation: Rc::new(ExistingChat),
+                inspect_project: Rc::new(ExistingChat),
+                cron: Rc::new(TokioCronRuntime(clock.clone())),
+                clock: clock.clone(),
+            });
+            scheduler.start(clock.now_ms()).await.unwrap();
+            let routes = create_scheduled_prompt_routes(&scheduler);
+            Self {
+                routes,
+                store,
+                _root: root,
+            }
+        }
+
+        fn stored_ids(&self) -> Vec<String> {
+            self.store
+                .list()
+                .into_iter()
+                .map(|prompt| prompt.id)
+                .collect()
+        }
+    }
+
+    fn definition() -> Value {
+        json!({
+            "schedule": {"type":"once","runAtUtc":FIRST},
+            "target": {"type":"existing-chat","chatId":"123","busyBehavior":"queue"},
+            "prompt": "Continue the work",
+        })
+    }
+
+    // Sends a request the way the listener hands one to a route.
+    async fn call(
+        routes: &RouteMap<Route>,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder()
+            .method(method.clone())
+            .uri(path)
+            .header("host", "localhost");
+        let bytes = match body {
+            Some(body) => {
+                builder = builder.header("content-type", "application/json");
+                Bytes::from(garcon_js::json::stringify(body).into_bytes())
+            }
+            None => Bytes::new(),
+        };
+        let request = builder
+            .body(RequestBody::buffered(bytes, CancellationToken::new()))
+            .unwrap();
+        let url = request_url(&request).unwrap();
+        let Route::Ported { handler, .. } = &routes[path][&method] else {
+            panic!("{method} {path} is mounted");
+        };
+        json_body(
+            handler(
+                request,
+                url,
+                HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),
+            )
+            .await
+            .unwrap(),
+        )
+    }
+
+    async fn create(f: &Fixture, expected_revision: u64) -> Value {
+        let (status, created) = call(
+            &f.routes,
+            Method::POST,
+            BASE,
+            Some(&json!({"expectedRevision": expected_revision, "scheduledPrompt": definition()})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        created["scheduledPrompt"].clone()
+    }
+
+    async fn run<F, Fut>(test: F)
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        LocalSet::new()
+            .run_until(async {
+                tokio::time::timeout(Duration::from_secs(10), test())
+                    .await
+                    .unwrap();
+            })
+            .await;
     }
 
     #[tokio::test]
-    async fn preserves_mutation_shells_and_revision_conflicts() {
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                    let root = tempfile::tempdir().unwrap();
-                    let clock = Rc::new(ManualClock::new(
-                        date_parse("2030-01-01T08:00:00.000Z").unwrap(),
-                    ));
-                    let store = Rc::new(ScheduledPromptStore::new(
-                        root.path().to_str().unwrap(),
-                        Default::default(),
-                        clock.clone(),
-                    ));
-                    let scheduler =
-                        ScheduledPromptScheduler::new(ScheduledPromptSchedulerDependencies {
-                            store: store.clone(),
-                            run_log: ScheduledPromptRunLog::default(),
-                            dispatcher: Rc::new(ExistingChat),
-                            validation: Rc::new(ExistingChat),
-                            inspect_project: Rc::new(ExistingChat),
-                            cron: Rc::new(TokioCronRuntime(clock.clone())),
-                            clock: clock.clone(),
-                        });
-                    scheduler.start(clock.now_ms()).await.unwrap();
-                    let created = mutate(
-                        &scheduler,
-                        ScheduledPromptRoute::ScheduleIn,
-                        &json!({
-                            "chatId":"123", "duration":"1h", "prompt":"Synthetic prompt"
-                        }),
-                    )
-                    .await
-                    .unwrap();
-                    assert_eq!(created.status(), StatusCode::CREATED);
-                    let created = reply_json(&created);
-                    assert_eq!(created["snapshot"]["revision"], 1);
-                    assert_eq!(created["scheduledPrompt"]["target"]["busyBehavior"], "skip");
-                    assert_eq!(
-                        created["scheduledPrompt"],
-                        created["snapshot"]["prompts"][0]
-                    );
-                    let id = &created["scheduledPrompt"]["id"];
-                    let invalid = mutate(
-                        &scheduler,
-                        ScheduledPromptRoute::Enable,
-                        &json!({
-                            "expectedRevision":1, "id":id, "enabled":"false"
-                        }),
-                    )
-                    .await
-                    .unwrap();
-                    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
-                    assert_eq!(
-                        reply_json(&invalid)["error"],
-                        "expectedRevision, id, and enabled are required"
-                    );
-                    let conflict = mutate(
-                        &scheduler,
-                        ScheduledPromptRoute::Enable,
-                        &json!({
-                            "expectedRevision":0, "id":id, "enabled":false
-                        }),
-                    )
-                    .await
-                    .or_else(|error| scheduled_prompt_error(error.as_ref()))
-                    .unwrap();
-                    assert_eq!(conflict.status(), StatusCode::CONFLICT);
-                    assert_eq!(
-                        reply_json(&conflict)["errorCode"],
-                        "SCHEDULED_PROMPT_REVISION_CONFLICT"
-                    );
-                    assert_eq!(reply_json(&conflict)["retryable"], true);
-                    assert_eq!(store.revision(), 1);
-                    scheduler.stop();
-                })
-                .await
-                .unwrap();
-            })
+    async fn returns_the_reconciled_snapshot_and_typed_mutation_envelopes() {
+        run(|| async {
+            let f = Fixture::new().await;
+            let (status, snapshot) = call(&f.routes, Method::GET, BASE, None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(
+                snapshot,
+                json!({"revision": 0, "prompts": [], "runLog": []})
+            );
+
+            let (status, created) = call(
+                &f.routes,
+                Method::POST,
+                BASE,
+                Some(&json!({"expectedRevision": 0, "scheduledPrompt": definition()})),
+            )
             .await;
+            assert_eq!(status, StatusCode::CREATED);
+            assert_eq!(
+                created,
+                json!({
+                    "success": true,
+                    "scheduledPrompt": created["scheduledPrompt"],
+                    "snapshot": {
+                        "revision": 1,
+                        "prompts": [created["scheduledPrompt"]],
+                        "runLog": [],
+                    },
+                })
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn validates_request_shells_before_calling_the_scheduler() {
+        run(|| async {
+            let f = Fixture::new().await;
+            let (status, invalid) =
+                call(&f.routes, Method::DELETE, BASE, Some(&json!({"id": ""}))).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(invalid["errorCode"], VALIDATION_FAILED);
+            assert_eq!(f.store.revision(), 0);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn creates_a_relative_one_off_scheduled_prompt_without_a_client_revision() {
+        run(|| async {
+            let f = Fixture::new().await;
+            let (status, created) = call(
+                &f.routes,
+                Method::POST,
+                "/api/v1/scheduled-prompts/in",
+                Some(&json!({"chatId": "123", "duration": "2h30m", "prompt": "Continue the work"})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CREATED);
+            assert_eq!(created["success"], true);
+            assert_eq!(created["scheduledPrompt"]["target"]["chatId"], "123");
+            assert_eq!(created["scheduledPrompt"]["target"]["busyBehavior"], "skip");
+            assert_eq!(
+                created["scheduledPrompt"]["schedule"]["nextRunAt"],
+                "2030-01-01T10:30:00.000Z"
+            );
+            assert_eq!(created["snapshot"]["revision"], 1);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn preserves_schedule_in_domain_errors() {
+        run(|| async {
+            let f = Fixture::new().await;
+            let (status, failed) = call(
+                &f.routes,
+                Method::POST,
+                "/api/v1/scheduled-prompts/in",
+                Some(&json!({"chatId": "123", "duration": "10s", "prompt": "Continue"})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(failed["errorCode"], "SCHEDULE_IN_SUB_MINUTE_UNSUPPORTED");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn preserves_domain_status_error_code_and_retryability() {
+        run(|| async {
+            let f = Fixture::new().await;
+            let prompt = create(&f, 0).await;
+            let (status, conflict) = call(
+                &f.routes,
+                Method::PUT,
+                BASE,
+                Some(&json!({"expectedRevision": 0, "id": prompt["id"], "scheduledPrompt": definition()})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(conflict["errorCode"], "SCHEDULED_PROMPT_REVISION_CONFLICT");
+            assert_eq!(conflict["retryable"], true);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn forwards_exact_full_order_mutations() {
+        run(|| async {
+            let f = Fixture::new().await;
+            let first = create(&f, 0).await;
+            let second = create(&f, 1).await;
+            let (status, reordered) = call(
+                &f.routes,
+                Method::PUT,
+                "/api/v1/scheduled-prompts/reorder",
+                Some(&json!({
+                    "expectedRevision": 2,
+                    "orderedPromptIds": [second["id"], first["id"]],
+                })),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(reordered["success"], true);
+            assert_eq!(reordered["snapshot"]["revision"], 3);
+            let snapshot_ids: Vec<&str> = reordered["snapshot"]["prompts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|prompt| prompt["id"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                snapshot_ids,
+                [
+                    second["id"].as_str().unwrap(),
+                    first["id"].as_str().unwrap()
+                ]
+            );
+            assert_eq!(
+                f.stored_ids(),
+                [
+                    second["id"].as_str().unwrap().to_owned(),
+                    first["id"].as_str().unwrap().to_owned()
+                ]
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn validates_and_forwards_explicit_enablement_with_revision_conflicts() {
+        run(|| async {
+            let f = Fixture::new().await;
+            let prompt = create(&f, 0).await;
+            let path = "/api/v1/scheduled-prompts/enabled";
+            for enabled in [Value::Null, json!("false"), json!(0)] {
+                let (status, _) = call(
+                    &f.routes,
+                    Method::PUT,
+                    path,
+                    Some(&json!({"expectedRevision": 1, "id": prompt["id"], "enabled": enabled})),
+                )
+                .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST);
+            }
+            let (status, _) = call(
+                &f.routes,
+                Method::PUT,
+                path,
+                Some(&json!({"expectedRevision": 1, "id": prompt["id"]})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert!(f.store.get(prompt["id"].as_str().unwrap()).unwrap().enabled);
+            let (status, disabled) = call(
+                &f.routes,
+                Method::PUT,
+                path,
+                Some(&json!({"expectedRevision": 1, "id": prompt["id"], "enabled": false})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(disabled["snapshot"]["revision"], 2);
+            assert!(!f.store.get(prompt["id"].as_str().unwrap()).unwrap().enabled);
+            let (status, conflict) = call(
+                &f.routes,
+                Method::PUT,
+                path,
+                Some(&json!({"expectedRevision": 1, "id": prompt["id"], "enabled": false})),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(conflict["errorCode"], "SCHEDULED_PROMPT_REVISION_CONFLICT");
+        })
+        .await;
     }
 
     #[derive(Default)]

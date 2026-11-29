@@ -34,9 +34,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/pull-request-reviews/__tests__/queue-policy.test.ts | 7 | unreviewed |  |
 | server/controller/pull-request-reviews/__tests__/scanner.test.ts | 18 | unreviewed |  |
 | server/controller/pull-request-reviews/__tests__/selection.test.ts | 2 | unreviewed |  |
-| server/controller/scheduled-prompts/__tests__/dispatcher.test.js | 12 | unreviewed |  |
-| server/controller/scheduled-prompts/__tests__/scheduler.test.js | 37 | unreviewed |  |
-| server/controller/scheduled-prompts/__tests__/store.test.js | 23 | unreviewed |  |
+| server/controller/scheduled-prompts/__tests__/store.test.js | 23 | recording | `tests/cases/scheduled-prompt-store` (30 cases), replayed by `src/scheduled_prompts/store/tests.rs`: `matches_the_original_store_scripts`. The scripts cover the v1, v2 and v3 migrations with their backups, the ordered mutations and revision conflicts, the claims across midnight, the missed-run reconciliation with and without the current minute and the future-version refusal. The same file pins the 0600 file (`both_implementations_read_each_others_writes`), the failed migration write, the backup collision and the fence after an uncertain write. Suites `scheduled-prompt-migration.test.ts` and `scheduled-prompt-toggles.test.ts` against the Rust controller. |
 | server/controller/settings/__tests__/chat-order-store.test.js | 18 | unreviewed |  |
 | server/controller/settings/__tests__/derived-chat-name.test.js | 6 | unreviewed |  |
 | server/controller/settings/__tests__/executor-preferences.test.ts | 5 | unreviewed |  |
