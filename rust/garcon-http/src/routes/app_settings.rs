@@ -21,6 +21,9 @@ use crate::{
 
 mod patch;
 
+#[cfg(test)]
+mod tests;
+
 // The browser's normalized DTO drops unknown UI fields and generation provenance.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

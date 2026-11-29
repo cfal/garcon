@@ -1057,6 +1057,39 @@ mod tests {
             .await;
     }
 
+    #[tokio::test]
+    async fn a_browser_verified_before_rotation_cannot_open_afterward_but_its_replacement_can() {
+        use garcon_stores::auth::service::CredentialOperation;
+        use std::future::ready;
+        use tokio::io::AsyncWriteExt;
+
+        LocalSet::new().run_until(async {
+            let fixture = Fixture::start(false, "", 1).await;
+            let (_, old) = fixture.register().await;
+            let reservation = fixture.sockets.admission.try_reserve(Uuid::new_v4()).unwrap();
+            let next = fixture.auth.change_credentials(
+                CredentialOperation::Username, &old,
+                ready(Ok(serde_json::json!({"currentPassword":"fixture-password","username":"fixture-next"}))),
+                &CancellationToken::new(),
+            ).await.unwrap();
+
+            let (server, mut client) = tokio::io::duplex(1024);
+            let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+            tokio::time::timeout(Duration::from_secs(3), fixture.sockets.open_transport(
+                transport, reservation, BrowserPrincipal::Authenticated(old),
+            )).await.unwrap();
+            assert_eq!(server_frame(&mut client).await, (0x88, b"\x0f\xa1AUTH_REVOKED".to_vec()));
+
+            let headers = format!("{HANDSHAKE}Authorization: Bearer {}\r\n", next.token);
+            let (mut replacement, head) = upgrade_wire(fixture.address, "/ws", &headers).await;
+            assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+            replacement.write_all(&client_frame(1, b"replacement")).await.unwrap();
+            assert_eq!(tokio::time::timeout(Duration::from_secs(3), server_frame(&mut replacement)).await.unwrap(), (0x81, b"replacement".to_vec()));
+            drop(replacement);
+            fixture.stop().await;
+        }).await;
+    }
+
     #[derive(Default)]
     struct UncertainSessionWriter {
         armed: Cell<bool>,
@@ -1098,6 +1131,71 @@ mod tests {
                 let (_, head) = upgrade_wire(fixture.address, "/ws", &headers).await;
                 assert!(head.starts_with("HTTP/1.1 503 "), "{head}");
                 fixture.stop().await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn storage_fencing_has_a_distinct_close_reason_at_browser_admission() {
+        use tokio::io::AsyncWriteExt;
+
+        LocalSet::new()
+            .run_until(async {
+                for at_open in [true, false] {
+                    let writer = Rc::new(UncertainSessionWriter::default());
+                    let fixture = Fixture::with_writer(false, "", 1, writer.clone()).await;
+                    let (token, claims) = fixture.register().await;
+                    let expected = (0x88, b"\x0f\xa2AUTH_STORAGE_UNAVAILABLE".to_vec());
+                    if at_open {
+                        let reservation = fixture
+                            .sockets
+                            .admission
+                            .try_reserve(Uuid::new_v4())
+                            .unwrap();
+                        writer.armed.set(true);
+                        assert!(fixture.revoke(&claims).await.is_err());
+                        let (server, mut client) = tokio::io::duplex(1024);
+                        let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+                        tokio::time::timeout(
+                            Duration::from_secs(3),
+                            fixture.sockets.open_transport(
+                                transport,
+                                reservation,
+                                BrowserPrincipal::Authenticated(claims),
+                            ),
+                        )
+                        .await
+                        .unwrap();
+                        assert_eq!(server_frame(&mut client).await, expected);
+                    } else {
+                        // Isolates message admission from the proactive retirement callback.
+                        drop(fixture.sockets.unsubscribe.borrow_mut().take());
+                        let headers = format!("{HANDSHAKE}Authorization: Bearer {token}\r\n");
+                        let (mut stream, head) =
+                            upgrade_wire(fixture.address, "/ws", &headers).await;
+                        assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+                        writer.armed.set(true);
+                        assert!(fixture.revoke(&claims).await.is_err());
+                        stream
+                            .write_all(&client_frame(1, b"must not echo"))
+                            .await
+                            .unwrap();
+                        assert_eq!(
+                            tokio::time::timeout(Duration::from_secs(3), server_frame(&mut stream))
+                                .await
+                                .unwrap(),
+                            expected
+                        );
+                    }
+                    assert!(
+                        fixture
+                            .sockets
+                            .admission
+                            .try_reserve(Uuid::new_v4())
+                            .is_ok()
+                    );
+                    fixture.stop().await;
+                }
             })
             .await;
     }
