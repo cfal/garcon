@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 
-const protocolFile = 'server/remote/transport/rpc-protocol.ts';
+const typescriptProtocol = 'server/remote/transport/rpc-protocol.ts';
+const rustProtocol = 'rust/garcon-link/src/rpc_protocol.rs';
+const gateFile = 'scripts/protocol-review-gate.ts';
 export const sharedWireFiles = new Set([
   'common/agent-execution.ts', 'common/agent-integration.ts', 'common/agents.ts',
   'common/chat-types.ts', 'common/chat-message-coercion.ts', 'common/chat-plan.ts', 'common/tool-schedule.ts', 'common/tool-result-message.ts', 'common/executors.ts',
@@ -15,24 +17,44 @@ export const sharedWireFiles = new Set([
   'common/user-message-presentation.ts', 'common/transcript-notice-details.ts', 'common/chat-stop.ts',
 ]);
 
-export function requiresProtocolReview(file: string): boolean {
+export const rustWireFiles = new Set([
+  rustProtocol,
+  ...[
+    'bulk_connection', 'cli_protocol', 'file_protocol', 'git_protocol', 'history_pages',
+    'link_handshake', 'message_session', 'rpc', 'rpc_connection', 'rpc_lane', 'rpc_routing',
+    'session_socket', 'session_transport', 'terminal_protocol', 'websocket_link',
+  ].map(module => `rust/garcon-link/src/${module}.rs`),
+  ...[
+    'agent_auth', 'agent_execution', 'agent_integration', 'agent_settings', 'agents', 'api_providers',
+    'async_user_questions', 'attachments', 'chat_command_contracts', 'chat_message_coercion',
+    'chat_modes', 'chat_plan', 'chat_stop', 'chat_types', 'command_output', 'executor_path',
+    'executors', 'file_contracts', 'gh', 'git', 'git_execution', 'git_request_validation',
+    'http_error', 'input_format', 'json', 'project_resolution', 'server_runtime', 'slash_commands',
+    'terminal', 'terminal_error', 'tickets', 'tool_result_message', 'tool_schedule',
+    'transcript_notice_details', 'transcript_seed', 'usage', 'user_message_presentation',
+  ].map(module => `rust/garcon-contract/src/${module}.rs`),
+]);
+
+export function requiresProtocolReview(file: string, rust = true): boolean {
   return sharedWireFiles.has(file)
     || file === 'server-agents/interface/src/errors.ts'
     || /^server-agents\/interface\/src\/contracts\/.*\.ts$/.test(file)
-    || /^server\/remote\/transport\/(?:.*-protocol|rpc|rpc-routing|rpc-lane|link-handshake|websocket-link|message-session|session-socket)\.ts$/.test(file);
+    || /^server\/remote\/transport\/(?:.*-protocol|rpc|rpc-routing|rpc-lane|link-handshake|websocket-link|message-session|session-socket)\.ts$/.test(file)
+    || (rust && (rustWireFiles.has(file)
+      || /^rust\/garcon-contract\/src\/(?:chat_command_contracts|chat_types|transcript_seed)\/.*\.rs$/.test(file)));
 }
 
 export function protocolRevision(source: string): number {
-  const match = source.match(/^export const EXECUTOR_PROTOCOL_REVISION = (\d+);/m);
+  const match = source.match(/^(?:export const EXECUTOR_PROTOCOL_REVISION|pub const EXECUTOR_PROTOCOL_REVISION: u32) = (\d+);/m);
   if (!match) throw new Error('Cannot read EXECUTOR_PROTOCOL_REVISION');
   return Number(match[1]);
 }
 
 export function protocolReviewProblem(input: {
-  files: readonly string[]; before: number; after: number; message: string;
+  files: readonly string[]; before: number; after: number; message: string; rust?: boolean;
 }): string | null {
   if (input.after < input.before) return 'Executor protocol revision must not decrease';
-  const files = input.files.filter(requiresProtocolReview);
+  const files = input.files.filter(file => requiresProtocolReview(file, input.rust));
   if (!files.length || input.after > input.before) return null;
   if (/^Protocol-Unchanged: \S.{9,}$/m.test(input.message)) return null;
   return `Wire-defining files changed without a protocol bump or a Protocol-Unchanged: <reason> commit trailer:\n${files.join('\n')}`;
@@ -46,12 +68,28 @@ if (import.meta.main) {
   const commonBase = git('merge-base', base, head);
   // Each wire-changing commit must explain itself; a trailer on unrelated work is insufficient.
   const commits = git('rev-list', '--reverse', '--no-merges', `${commonBase}..${head}`).split('\n').filter(Boolean);
+  const revision = (commit: string, rust: boolean) => {
+    if (!rust) return protocolRevision(git('show', `${commit}:${typescriptProtocol}`));
+    const value = protocolRevision(git('show', `${commit}:${rustProtocol}`));
+    if (git('ls-tree', '--name-only', commit, '--', typescriptProtocol)) {
+      const original = protocolRevision(git('show', `${commit}:${typescriptProtocol}`));
+      if (original !== value) throw new Error(`${commit}: Rust protocol revision ${value} differs from TypeScript revision ${original}`);
+    }
+    return value;
+  };
+  // The port's existing history predates Rust wire review; new commits opt in
+  // through the gate in their own history, not the checked-out PR head.
+  const rustReview = 'export const rustWireFiles =';
+  const activation = git('log', '--reverse', '--format=%H', '--no-merges', '-S', rustReview, head, '--', gateFile).split('\n')[0];
+  const rustReviewCommits = new Set(activation ? git('rev-list', `${activation}^..${head}`).split('\n') : []);
   for (const commit of commits) {
+    const rust = rustReviewCommits.has(commit);
     const problem = protocolReviewProblem({
       files: git('diff-tree', '--no-commit-id', '--name-only', '-r', commit).split('\n'),
-      before: protocolRevision(git('show', `${commit}^:${protocolFile}`)),
-      after: protocolRevision(git('show', `${commit}:${protocolFile}`)),
+      before: revision(`${commit}^`, rust),
+      after: revision(commit, rust),
       message: git('show', '-s', '--format=%B', commit),
+      rust,
     });
     if (problem) throw new Error(`${commit}: ${problem}`);
   }
