@@ -10,6 +10,7 @@ use garcon_base::log::Logger;
 use garcon_chats::{agent_ownership_journal::AgentOwnershipJournal, store::ChatRegistry};
 use garcon_contract::executors::{ExecutorSnapshotAvailability, effective_executor_id};
 use garcon_interface::execution_runtime::ExecutorAvailability;
+use tokio_util::task::TaskTracker;
 
 use crate::{
     chat_execution_coordinator::ChatExecutionCoordinator,
@@ -108,6 +109,7 @@ pub fn wire_executor_availability(options: ExecutorAvailabilityWiring) -> Subscr
         publish_processing,
         logger,
     } = options;
+    let tasks = TaskTracker::new();
     wire_executor_availability_observers(ExecutorAvailabilityObservers {
         executors,
         sessions,
@@ -115,9 +117,11 @@ pub fn wire_executor_availability(options: ExecutorAvailabilityWiring) -> Subscr
         publish_processing,
         on_ready: Rc::new({
             let logger = logger.clone();
-            move |executor_id| recover_executor_queue(executor_id, &chats, &queue, &logger)
+            let tasks = tasks.clone();
+            move |executor_id| recover_executor_queue(executor_id, &chats, &queue, &logger, &tasks)
         }),
         logger,
+        tasks,
     })
 }
 
@@ -128,6 +132,7 @@ pub struct ExecutorAvailabilityObservers {
     pub publish_processing: Rc<dyn Fn(&str)>,
     pub on_ready: Rc<dyn Fn(&str)>,
     pub logger: Rc<dyn Logger>,
+    pub tasks: TaskTracker,
 }
 
 pub fn wire_executor_availability_observers(
@@ -140,14 +145,18 @@ pub fn wire_executor_availability_observers(
         publish_processing,
         on_ready,
         logger,
+        tasks,
     } = options;
     let retry_provider_cleanup = Rc::new({
         let logger = logger.clone();
         move |executor_id: &str| {
+            if tasks.is_closed() {
+                return;
+            }
             let id = executor_id.to_owned();
             let ownership = ownership.clone();
             let logger = logger.clone();
-            tokio::task::spawn_local(async move {
+            tasks.spawn_local(async move {
                 if let Err(error) = ownership.retry_provider_cleanup(&id).await {
                     logger.warn(&format!("Executor native cleanup failed: {id} {error}"));
                 }
@@ -187,7 +196,11 @@ pub fn recover_executor_queue(
     chats: &Rc<dyn ExecutorAvailabilityChats>,
     queue: &Rc<dyn ExecutorAvailabilityQueue>,
     logger: &Rc<dyn Logger>,
+    tasks: &TaskTracker,
 ) {
+    if tasks.is_closed() {
+        return;
+    }
     for chat_id in chats.list_chat_ids() {
         if effective_executor_id(chats.chat_executor_id(&chat_id).as_deref()) != executor_id {
             continue;
@@ -198,7 +211,7 @@ pub fn recover_executor_queue(
             queue.clone(),
             logger.clone(),
         );
-        tokio::task::spawn_local(async move {
+        tasks.spawn_local(async move {
             let result: ExecutionOperationResult<()> = async {
                 let control = queue.read_chat_execution_control(&chat_id).await?;
                 if chats.chat_executor_id(&chat_id).as_deref() == Some(executor_id.as_str())

@@ -3,6 +3,7 @@ use std::{rc::Rc, task::Poll};
 use futures::future::LocalBoxFuture;
 use garcon_base::{errors::ErrorInput, unhandled_rejection_policy::UnhandledRejectionPolicy};
 use tokio::sync::oneshot;
+use tokio_util::task::TaskTracker;
 
 use crate::sqlite_operations::LedgerResult;
 
@@ -22,13 +23,14 @@ pub trait TranscriptMutationExecution {
 pub(crate) async fn settle_owned_mutation<T: 'static>(
     mut work: LocalBoxFuture<'static, LedgerResult<T>>,
     errors: Rc<UnhandledRejectionPolicy>,
+    tasks: &TaskTracker,
 ) -> LedgerResult<T> {
     // Claim the mutation lock in caller order; a dropped waiter cannot cancel owned work.
     if let Poll::Ready(result) = futures::poll!(&mut work) {
         return result;
     }
     let (done, result) = oneshot::channel();
-    tokio::task::spawn_local(async move {
+    tasks.spawn_local(async move {
         if let Err(Err(error)) = done.send(work.await) {
             errors.report(ErrorInput::Error(error.as_ref()));
         }

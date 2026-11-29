@@ -77,6 +77,10 @@ impl CarryoverLifecycle {
         self.quiesce();
         self.fitting.close();
     }
+
+    pub(super) async fn drain(&self) {
+        self.collector.drain().await;
+    }
 }
 
 impl Drop for CarryoverLifecycle {

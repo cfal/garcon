@@ -39,7 +39,7 @@ use tokio::{
     sync::{Mutex, oneshot},
     task::JoinHandle,
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
 use crate::{
@@ -148,7 +148,11 @@ type QueueTail = Shared<LocalBoxFuture<'static, ()>>;
 struct OperationQueue(RefCell<Option<QueueTail>>);
 
 impl OperationQueue {
-    fn push<T: 'static>(&self, work: impl Future<Output = T> + 'static) -> JoinHandle<T> {
+    fn push<T: 'static>(
+        &self,
+        tasks: &TaskTracker,
+        work: impl Future<Output = T> + 'static,
+    ) -> JoinHandle<T> {
         let (finished, receiver) = oneshot::channel::<()>();
         let tail = async move {
             let _ = receiver.await;
@@ -156,7 +160,7 @@ impl OperationQueue {
         .boxed_local()
         .shared();
         let previous = self.0.replace(Some(tail));
-        tokio::task::spawn_local(async move {
+        tasks.spawn_local(async move {
             if let Some(previous) = previous {
                 previous.await;
             }
@@ -187,6 +191,7 @@ pub struct AgentOwnershipJournal {
     mutation_lock: Mutex<()>,
     deletes: OperationQueue,
     provider_cleanup: OperationQueue,
+    tasks: TaskTracker,
 }
 
 impl AgentOwnershipJournal {
@@ -217,6 +222,7 @@ impl AgentOwnershipJournal {
             mutation_lock: Mutex::new(()),
             deletes: OperationQueue::default(),
             provider_cleanup: OperationQueue::default(),
+            tasks: TaskTracker::new(),
         });
         for stored in intents {
             if let OwnershipIntent::Delete(intent) = &stored.value
@@ -333,40 +339,41 @@ impl AgentOwnershipJournal {
             created_at: self.now()?,
         })?);
         let journal = self.clone();
-        tokio::task::spawn_local(async move {
-            let id = stored.value.operation_id();
-            journal
-                .mutate(inherited.as_deref(), |current| {
-                    if let Some(existing) = current
-                        .intents
-                        .iter()
-                        .find(|intent| intent.value.operation_id() == id)
-                    {
-                        if same_handoff_decision(existing, &stored) {
-                            return Ok((None, ()));
+        self.tasks
+            .spawn_local(async move {
+                let id = stored.value.operation_id();
+                journal
+                    .mutate(inherited.as_deref(), |current| {
+                        if let Some(existing) = current
+                            .intents
+                            .iter()
+                            .find(|intent| intent.value.operation_id() == id)
+                        {
+                            if same_handoff_decision(existing, &stored) {
+                                return Ok((None, ()));
+                            }
+                            return Err(DomainError::new(
+                                ErrorCode::IDEMPOTENCY_CONFLICT,
+                                "The handoff operation was decided with different inputs.",
+                                409,
+                                false,
+                            )
+                            .into());
                         }
-                        return Err(DomainError::new(
-                            ErrorCode::IDEMPOTENCY_CONFLICT,
-                            "The handoff operation was decided with different inputs.",
-                            409,
-                            false,
-                        )
-                        .into());
-                    }
-                    assert_available(
-                        current,
-                        stored.value.chat_id(),
-                        ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE,
-                    )?;
-                    let mut candidate = current.clone();
-                    candidate.intents.push(stored.clone());
-                    Ok((Some(candidate), ()))
-                })
-                .await?;
-            let (_, intent) = journal.require_handoff(id)?;
-            Ok(intent)
-        })
-        .await?
+                        assert_available(
+                            current,
+                            stored.value.chat_id(),
+                            ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE,
+                        )?;
+                        let mut candidate = current.clone();
+                        candidate.intents.push(stored.clone());
+                        Ok((Some(candidate), ()))
+                    })
+                    .await?;
+                let (_, intent) = journal.require_handoff(id)?;
+                Ok(intent)
+            })
+            .await?
     }
 
     pub async fn apply_handoff_decision(
@@ -375,7 +382,9 @@ impl AgentOwnershipJournal {
     ) -> Result<ResolvedChat, BoxError> {
         let journal = self.clone();
         let operation_id = operation_id.to_owned();
-        tokio::task::spawn_local(async move { journal.apply_handoff(&operation_id).await }).await?
+        self.tasks
+            .spawn_local(async move { journal.apply_handoff(&operation_id).await })
+            .await?
     }
 
     async fn apply_handoff(&self, operation_id: &str) -> Result<ResolvedChat, BoxError> {
@@ -447,25 +456,31 @@ impl AgentOwnershipJournal {
     pub async fn complete_handoff(self: &Rc<Self>, operation_id: &str) -> Result<(), BoxError> {
         let journal = self.clone();
         let operation_id = operation_id.to_owned();
-        tokio::task::spawn_local(async move {
-            let (_, intent) = journal.require_handoff(&operation_id)?;
-            if !matches_handoff_target(journal.registry.get_chat(&intent.chat_id).as_ref(), &intent)
-            {
-                return Err(format!(
+        self.tasks
+            .spawn_local(async move {
+                let (_, intent) = journal.require_handoff(&operation_id)?;
+                if !matches_handoff_target(
+                    journal.registry.get_chat(&intent.chat_id).as_ref(),
+                    &intent,
+                ) {
+                    return Err(format!(
                     "Cannot complete handoff before target ownership is installed: {operation_id}"
                 )
                 .into());
-            }
-            journal.remove_intent(&operation_id).await
-        })
-        .await?
+                }
+                journal.remove_intent(&operation_id).await
+            })
+            .await?
     }
 
     pub async fn delete(self: &Rc<Self>, chat_id: &str) -> Result<(), BoxError> {
         let journal = self.clone();
         let chat_id = chat_id.to_owned();
         self.deletes
-            .push(async move { journal.delete_now(&chat_id).await })
+            .push(
+                &self.tasks,
+                async move { journal.delete_now(&chat_id).await },
+            )
             .await?
     }
 
@@ -476,7 +491,7 @@ impl AgentOwnershipJournal {
         let journal = self.clone();
         let executor_id = executor_id.to_owned();
         self.provider_cleanup
-            .push(async move {
+            .push(&self.tasks, async move {
                 if (journal.configured)(&executor_id) {
                     return Ok(());
                 }
@@ -492,12 +507,19 @@ impl AgentOwnershipJournal {
         let journal = self.clone();
         let executor_id = executor_id.to_owned();
         self.provider_cleanup
-            .push(async move { journal.finish_executor_deletes(&executor_id).await })
+            .push(&self.tasks, async move {
+                journal.finish_executor_deletes(&executor_id).await
+            })
             .await?
     }
 
     pub async fn wait_for_provider_cleanup(&self) {
         self.provider_cleanup.wait().await;
+    }
+
+    pub async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
     }
 
     async fn delete_now(self: &Rc<Self>, chat_id: &str) -> Result<(), BoxError> {
@@ -578,7 +600,7 @@ impl AgentOwnershipJournal {
         let operation_id = intent.operation_id.clone();
         let chat_id = intent.chat_id.clone();
         let journal = self.clone();
-        drop(self.provider_cleanup.push(async move {
+        drop(self.provider_cleanup.push(&self.tasks, async move {
             if let Err(error) = journal.finish_delete(&operation_id).await {
                 warn(&format!(
                     "{cleanup_failure}: chatId={chat_id}, reason={error}"
@@ -669,7 +691,9 @@ impl AgentOwnershipJournal {
             },
             reason: AgentNativeSessionReleaseReason::Deleted,
         };
-        let mut release = tokio::task::spawn_local(async move { native.release(request).await });
+        let mut release = self
+            .tasks
+            .spawn_local(async move { native.release(request).await });
         tokio::select! {
             biased;
             result = &mut release => result?,

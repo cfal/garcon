@@ -45,6 +45,10 @@ pub struct ChatReloadHandler {
 }
 
 impl ChatReloadHandler {
+    pub async fn drain(&self) {
+        self.reload.drain().await;
+    }
+
     pub fn new(
         registry: Rc<ChatRegistry>,
         reload: Rc<TranscriptReloadService<Vec<CarryOverSegmentRef>>>,

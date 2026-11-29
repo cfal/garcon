@@ -11,6 +11,7 @@ use tokio::{sync::Notify, task::LocalSet};
 use super::*;
 
 const AT: &str = "2030-01-01T12:00:00.000Z";
+const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 struct NullLogger;
 impl AgentLogger for NullLogger {
@@ -219,7 +220,7 @@ async fn startup_backfills_sequentially_without_query_side_adoption_and_only_ind
                         .validate_result_view("first", first.view_id.as_str())
                         .unwrap()
                 );
-                f.controller.close().await;
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             })
             .await
             .unwrap();
@@ -264,7 +265,7 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                 assert_eq!(result.results[0].matched_message_count, 3);
                 assert_eq!(f.controller.admissions.borrow().indexed["first"].ordinal, 3);
                 let indexed = f.controller.deps.service.chat_states().await.unwrap();
-                f.controller.close().await;
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
                 let disabled = f.search(&["first"], None).await.unwrap_err();
                 assert_eq!(
                     disabled.downcast_ref::<DomainError>().unwrap().code,
@@ -291,7 +292,7 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                 let resync = reopened.resync_tail.borrow().clone().unwrap();
                 resync.wait().await;
                 assert_eq!(reopened.deps.service.chat_states().await.unwrap(), indexed);
-                reopened.close().await;
+                reopened.close(CLOSE_TIMEOUT).await.unwrap();
             })
             .await
             .unwrap();
@@ -315,7 +316,7 @@ async fn disabling_cancels_an_adoption_and_cleans_up_the_derived_index() {
                     error.downcast_ref::<DomainError>().unwrap().code,
                     ErrorCode::TRANSCRIPT_SEARCH_DISABLED
                 );
-                f.controller.close().await;
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             })
             .await
             .unwrap();
@@ -332,10 +333,9 @@ async fn readiness_retries_failed_adoption_after_the_outstanding_attempt_settles
                 f.adoption.unavailable.set(true);
                 f.controller.initialize(true).await.unwrap();
                 f.adoption.started.notified().await;
-                let ready = tokio::task::spawn_local({
-                    let controller = f.controller.clone();
-                    async move { controller.source_available("legacy").await }
-                });
+                let pending = f.controller.tasks.len();
+                f.controller.schedule_source_available("legacy".into());
+                assert_eq!(f.controller.tasks.len(), pending + 1);
                 tokio::task::yield_now().await;
                 f.adoption.gate.notify_one();
                 f.adoption.started.notified().await;
@@ -351,14 +351,13 @@ async fn readiness_retries_failed_adoption_after_the_outstanding_attempt_settles
                     .cloned()
                     .unwrap();
                 f.adoption.gate.notify_one();
-                ready.await.unwrap();
                 tail.wait().await;
                 let result = f.search(&["legacy"], None).await.unwrap();
                 assert_eq!(result.index.failed_chat_count, 0);
                 assert_eq!(result.results[0].chat_id, "legacy");
                 f.controller.source_available("legacy").await;
                 assert_eq!(f.adoption.calls.borrow().len(), 2);
-                f.controller.close().await;
+                f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             })
             .await
             .unwrap();
@@ -393,7 +392,7 @@ async fn search_catalog(case: SearchCase, state: &str) -> Value {
     seed(&f.store, "second", &[message("syntheticmarker charlie")]);
     let signal = CancellationToken::new();
     match state {
-        "closed" => f.controller.close().await,
+        "closed" => f.controller.close(CLOSE_TIMEOUT).await.unwrap(),
         "disabled" => (),
         "ready" | "aborted" => {
             f.controller.start().await.unwrap();
@@ -419,7 +418,7 @@ async fn search_catalog(case: SearchCase, state: &str) -> Value {
             signal: (state == "aborted").then_some(&signal),
         })
         .await;
-    f.controller.close().await;
+    f.controller.close(CLOSE_TIMEOUT).await.unwrap();
     match result {
         Ok(result) => garcon_js::json::from_str(&serde_json::to_string(&result).unwrap()).unwrap(),
         Err(error) => {

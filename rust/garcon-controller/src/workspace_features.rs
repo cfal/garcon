@@ -78,6 +78,7 @@ pub struct WorkspaceFeaturesOptions<'a> {
 pub struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
     notifier: Rc<TelegramNotifier>,
+    telegram_writes: tokio_util::task::TaskTracker,
     observers: Observers,
     routes: RouteMap<Route>,
 }
@@ -207,6 +208,7 @@ pub fn compose_workspace_features(
         tracker,
         settings_broadcast,
     };
+    let telegram_writes = tokio_util::task::TaskTracker::new();
     let routes = compose_routes([
         &create_pull_request_review_routes(reviews.clone()),
         &create_app_settings_routes(settings.clone(), remote_settings.clone()),
@@ -215,11 +217,13 @@ pub fn compose_workspace_features(
             telegram,
             settings,
             remote_settings,
+            writes: telegram_writes.clone(),
         }),
     ])?;
     Ok(WorkspaceFeatures {
         reviews,
         notifier,
+        telegram_writes,
         observers,
         routes,
     })
@@ -297,6 +301,11 @@ impl WorkspaceFeatures {
         self.reviews.cancel_pending();
         self.observers.tracker.cancel_pending();
         self.observers.settings_broadcast.cancel_pending();
+    }
+
+    pub(crate) async fn drain_telegram_routes(&self) {
+        self.telegram_writes.close();
+        self.telegram_writes.wait().await;
     }
 
     pub fn close(&self) {

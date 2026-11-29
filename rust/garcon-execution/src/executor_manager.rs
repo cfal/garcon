@@ -166,11 +166,18 @@ pub struct ExecutorManager {
 impl ExecutorManager {
     pub async fn start(options: ExecutorManagerOptions) -> ExecutionOperationResult<Rc<Self>> {
         let local = options.local.clone();
-        let result = Self::initialize(options).await;
-        if result.is_err() {
-            local.dispose().await?;
+        let manager = match Self::initialize(options).await {
+            Ok(manager) => manager,
+            Err(error) => {
+                local.dispose().await?;
+                return Err(error);
+            }
+        };
+        if let Err(error) = manager.apply_config().await {
+            manager.dispose().await?;
+            return Err(error);
         }
-        result
+        Ok(manager)
     }
 
     async fn initialize(options: ExecutorManagerOptions) -> ExecutionOperationResult<Rc<Self>> {
@@ -215,7 +222,6 @@ impl ExecutorManager {
                 logger: options.logger,
             }
         });
-        manager.apply_config().await?;
         Ok(manager)
     }
 
@@ -585,6 +591,15 @@ impl ExecutorManager {
     }
 
     pub async fn dispose(self: &Rc<Self>) -> ExecutorResult<()> {
+        self.dispose_inner(true).await
+    }
+
+    /// Disposes runtimes after the controller's bounded mutation drain has finished.
+    pub async fn dispose_after_mutation_drain(self: &Rc<Self>) -> ExecutorResult<()> {
+        self.dispose_inner(false).await
+    }
+
+    async fn dispose_inner(self: &Rc<Self>, drain_mutations: bool) -> ExecutorResult<()> {
         if self.disposed.replace(true) {
             return Ok(());
         }
@@ -595,7 +610,9 @@ impl ExecutorManager {
         }
         let manager = self.clone();
         tokio::task::spawn_local(async move {
-            manager.drain_mutations().await;
+            if drain_mutations {
+                manager.drain_mutations().await;
+            }
             let remotes: Vec<_> = manager
                 .remotes
                 .borrow()

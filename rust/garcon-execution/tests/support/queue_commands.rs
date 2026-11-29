@@ -202,6 +202,7 @@ async fn command_fixture(
             adoption: Rc::new(Transcript),
             chat_mutation_lock: Rc::new(KeyedLock::new()),
             now: Rc::new(|| 0.0),
+            tasks: Default::default(),
         },
         queue: queue.clone(),
         ledger: Rc::new(CommandLedger::new(

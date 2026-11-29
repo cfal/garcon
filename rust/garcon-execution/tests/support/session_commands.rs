@@ -87,6 +87,7 @@ pub(super) async fn commands(
             adoption: Rc::new(Transcript),
             chat_mutation_lock: lock.clone(),
             now: Rc::new(|| 0.0),
+            tasks: Default::default(),
         },
         queue,
         ledger: Rc::new(
