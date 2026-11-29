@@ -1,11 +1,12 @@
 #![cfg(unix)]
 
-use std::{os::unix::fs::PermissionsExt, path::Path};
+use std::path::Path;
 
 use garcon_agent_codex::{
     app_server::run_single_query::{CodexSingleQueryOptions, run_single_query},
     runtime_types::CodexProviderConfig,
 };
+use garcon_cases::fixtures::write_executable;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -20,12 +21,12 @@ async fn isolated_codex_exec_matches_bun_on_arguments_stdin_and_result() {
             let root = tempfile::tempdir().unwrap();
             let binary = root.path().join("fake-codex");
             let fixture = format!("{ORACLES}/single-query-fixture.ts").replace('\'', "'\\''");
-            fs::write(&binary, format!("#!/bin/sh\nexec bun '{fixture}' \"$@\"\n"))
-                .await
-                .unwrap();
-            fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
-                .await
-                .unwrap();
+            write_executable(
+                &binary,
+                format!("#!/bin/sh\nexec bun '{fixture}' \"$@\"\n"),
+                0o755,
+            )
+            .unwrap();
             for mode in ["file", "stdout", "failure"] {
                 let original_trace = root.path().join(format!("{mode}.original.json"));
                 let native_trace = root.path().join(format!("{mode}.rust.json"));
