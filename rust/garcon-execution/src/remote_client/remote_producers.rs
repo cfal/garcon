@@ -1,5 +1,7 @@
 //! Client-side publication, resumption, and launch settlement for the worker relay.
 
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
+
 use std::{
     cell::{Cell, RefCell},
     error::Error,
@@ -48,7 +50,6 @@ use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    listeners::Listeners,
     sessions::{HeldCallOptions, HeldSession, RemoteSessionBacking, RemoteSessions},
     wire::{decode, decode_rows, encode, own_rpc_error, unknown_outcome},
 };
@@ -101,7 +102,7 @@ pub(super) struct RemoteProducers {
     logger: Rc<dyn Logger>,
     bindings: RefCell<IndexMap<String, Rc<Binding>>>,
     failed: RefCell<IndexMap<String, Rc<RemoteSessionBacking>>>,
-    listeners: Rc<Listeners<ProducerListener>>,
+    listeners: ListenerSet<ProducerListener>,
     ack: RefCell<Option<CancellationToken>>,
 }
 
@@ -118,13 +119,13 @@ impl RemoteProducers {
             logger,
             bindings: RefCell::default(),
             failed: RefCell::default(),
-            listeners: Rc::default(),
+            listeners: ListenerSet::default(),
             ack: RefCell::default(),
         })
     }
 
-    pub fn subscribe(&self, listener: Rc<ProducerListener>) -> Box<dyn Fn()> {
-        self.listeners.subscribe(listener)
+    pub fn subscribe(&self, listener: Rc<ProducerListener>) -> Subscription {
+        self.listeners.subscribe_unique(listener)
     }
 
     pub fn retire(&self) {
@@ -636,7 +637,7 @@ impl RemoteProducers {
             binding: state.reference.clone(),
             event,
         };
-        self.listeners.for_each(|listener| {
+        self.listeners.iter_live().for_each(|listener| {
             if let Err(error) = listener(notification.clone()) {
                 let reason = failure_reason(Failure::Error(error.as_ref()));
                 self.logger.error(&format!(
@@ -719,7 +720,7 @@ impl AgentProducers for RemoteProducers {
     }
 
     fn subscribe(&self, listener: Rc<ProducerListener>) -> Box<dyn Fn()> {
-        Self::subscribe(self, listener)
+        Self::subscribe(self, listener).into_unsubscribe()
     }
 }
 

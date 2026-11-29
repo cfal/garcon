@@ -1,6 +1,7 @@
 use std::{cell::RefCell, collections::HashMap, error::Error, rc::Rc};
 
 use futures::future::LocalBoxFuture;
+use garcon_base::subscription::Subscription;
 use garcon_contract::{
     chat_activity::ChatRunOutcome,
     cli_presentation::{CliBodyDisclosure, CliPresentation, CliRowFormat},
@@ -22,7 +23,6 @@ use crate::{
 mod carryover;
 mod commit_notifications;
 mod input;
-mod listeners;
 mod notices;
 mod permissions;
 mod producer;
@@ -142,8 +142,8 @@ impl TranscriptLedgerService {
             .await
     }
 
-    /// Subscribes to committed rows and view replacements; the returned function unsubscribes.
-    pub fn subscribe(&self, listener: Rc<TranscriptCommitListener>) -> Box<dyn Fn()> {
+    /// Subscribes to committed rows and view replacements.
+    pub fn subscribe(&self, listener: Rc<TranscriptCommitListener>) -> Subscription {
         self.notifications.subscribe(listener)
     }
 

@@ -10,6 +10,7 @@ use garcon_base::{
     domain_error::as_domain_error,
     errors::error_metadata,
     log::{Logger, create_logger},
+    subscription::Subscription,
 };
 use garcon_contract::{
     agent_start_progress::{
@@ -27,8 +28,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent_command_replies::{AgentCommandNotice, AgentCommandNotices};
 
-type Unsubscribe = Box<dyn Fn()>;
-
 pub struct AgentStartProgress {
     notices: Rc<dyn AgentCommandNotices>,
     chat_id: String,
@@ -37,7 +36,7 @@ pub struct AgentStartProgress {
     last_phase: Cell<Option<AgentStartProgressPhase>>,
     signal: CancellationToken,
     done: CancellationToken,
-    unsubscribe: RefCell<Option<Unsubscribe>>,
+    unsubscribe: RefCell<Option<Subscription>>,
 }
 
 impl AgentStartProgress {
@@ -197,9 +196,7 @@ impl AgentStartProgress {
 
     pub fn dispose(&self) {
         self.done.cancel();
-        if let Some(unsubscribe) = self.unsubscribe.take() {
-            unsubscribe();
-        }
+        drop(self.unsubscribe.take());
     }
 }
 

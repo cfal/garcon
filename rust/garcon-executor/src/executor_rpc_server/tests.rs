@@ -17,6 +17,7 @@ async fn distinguishes_unknown_integration_from_cancellation_and_disposal() {
                 child_environment: None,
                 integrations: None,
             })
+            .await
             .unwrap();
             let api = executor.api();
             let signal = CancellationToken::new();

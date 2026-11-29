@@ -547,6 +547,7 @@ wait \"$child\"\n";
     #[derive(Clone, Copy)]
     enum StopPhase {
         Ready,
+        LazyReady,
         Starting,
         Retired,
     }
@@ -591,11 +592,13 @@ wait \"$child\"\n";
                     processes.clone(),
                 );
                 let lifecycle = crate::integration::create_lifecycle(runtime.clone());
-                lifecycle.start().await.unwrap();
+                if !matches!(phase, StopPhase::LazyReady) {
+                    lifecycle.start().await.unwrap();
+                }
                 let mut startup = None;
                 let mut prior = None;
                 match phase {
-                    StopPhase::Ready => {
+                    StopPhase::Ready | StopPhase::LazyReady => {
                         runtime.get_client().await.unwrap();
                     }
                     StopPhase::Starting => {
@@ -670,6 +673,7 @@ wait \"$child\"\n";
     #[tokio::test]
     async fn lifecycle_stop_reaps_its_real_wrapper_and_child_before_the_worker_exits() {
         stop_with_wrapper_and_child(StopPhase::Ready).await;
+        stop_with_wrapper_and_child(StopPhase::LazyReady).await;
     }
 
     #[cfg(target_os = "linux")]

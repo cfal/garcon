@@ -197,8 +197,10 @@ impl BulkConnection {
                 bulk.quiesce();
             }
         }));
-        bulk.state.borrow_mut().off =
-            vec![Subscription::new(capacity), primary, bulk_session, quiesce];
+        bulk.state.borrow_mut().off = capacity
+            .into_iter()
+            .chain([primary, bulk_session, quiesce])
+            .collect();
         Ok(bulk)
     }
 

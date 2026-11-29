@@ -32,15 +32,15 @@ pub(super) fn create_model_catalog_cache(
         clock,
         Rc::new(install_unhandled_rejection_policy(logger)),
     ));
-    let availability = Subscription::new(manager.on_availability_changed(Rc::new({
+    let availability = manager.on_availability_changed(Rc::new({
         let cache = Rc::downgrade(&response_cache);
         move |executor, _| {
             if let Some(cache) = cache.upgrade() {
                 cache.clear(Some(executor));
             }
         }
-    })));
-    let executor_changes = Subscription::new(manager.on_changed(Rc::new({
+    }));
+    let executor_changes = manager.on_changed(Rc::new({
         let cache = Rc::downgrade(&response_cache);
         let manager = Rc::downgrade(manager);
         move || {
@@ -50,7 +50,7 @@ pub(super) fn create_model_catalog_cache(
                 }
             }
         }
-    })));
+    }));
     (response_cache, [availability, executor_changes])
 }
 

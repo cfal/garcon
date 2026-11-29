@@ -10,10 +10,12 @@ use garcon_interface::{
 
 pub(crate) fn run(startup: NativeStartup) -> ExitCode {
     let mut local = None;
-    run_native_with_local(startup, |context| start_local(&mut local, context))
+    run_native_with_local(startup, async |context| {
+        start_local(&mut local, context).await
+    })
 }
 
-fn start_local(
+async fn start_local(
     owner: &mut Option<Executor>,
     context: LocalExecutorContext<'_>,
 ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>> {
@@ -37,7 +39,8 @@ fn start_local(
                 })
             }),
         }),
-    })?;
+    })
+    .await?;
     let api = executor.api();
     // The controller awaits dispose before the executor's synchronous drop.
     *owner = Some(executor);
@@ -81,11 +84,12 @@ mod tests {
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
                 let mut owner = None;
-                let controller = Controller::start_with_local(config(root.path()), |context| {
-                    start_local(&mut owner, context)
-                })
-                .await
-                .unwrap();
+                let controller =
+                    Controller::start_with_local(config(root.path()), async |context| {
+                        start_local(&mut owner, context).await
+                    })
+                    .await
+                    .unwrap();
                 let local = controller.local();
                 assert_eq!(local.id(), LOCAL_EXECUTOR_ID);
                 assert_eq!(local.availability(), ExecutorAvailability::Ready);
@@ -128,8 +132,8 @@ mod tests {
                 let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
                 config.port = listener.local_addr().unwrap().port();
                 let mut owner = None;
-                let result = Controller::start_with_local(config, |context| {
-                    start_local(&mut owner, context)
+                let result = Controller::start_with_local(config, async |context| {
+                    start_local(&mut owner, context).await
                 })
                 .await;
                 assert!(result.is_err());

@@ -140,9 +140,15 @@ impl TranscriptArtifactRoutes {
     }
 
     pub(super) async fn close(&self) {
+        drop(self.revocation.borrow_mut().take());
         self.writes.close();
         self.limiter.dispose();
         self.rendering.close();
         self.writes.wait().await;
+    }
+
+    #[cfg(test)]
+    pub(super) fn share_test_handles(&self) -> (Rc<ShareStore>, TaskTracker) {
+        (self.shares.clone(), self.writes.clone())
     }
 }

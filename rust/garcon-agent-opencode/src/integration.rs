@@ -1,6 +1,6 @@
 //! Ports `server-agents/opencode/src/index.ts`.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
 use futures::FutureExt;
@@ -12,7 +12,6 @@ use garcon_agents_common::{
         project_path_adapter::create_agent_project_path_updates,
         runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget},
     },
-    lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     logging::scoped_agent_logger::create_scoped_agent_logger,
     migration::version_1_record_migration::Version1RecordMigration,
     native_session::{
@@ -48,7 +47,8 @@ use garcon_interface::{
     resources::{ExecutorCallOptions, ExecutorResult},
     services::{
         AgentAttachments, AgentAuth, AgentAuthLoginCapabilities, AgentCompaction,
-        AgentGenerationModel, AgentSingleQuery, AgentSingleQueryRequest, AgentSteerResult,
+        AgentGenerationModel, AgentLifecycle, AgentSingleQuery, AgentSingleQueryRequest,
+        AgentSteerResult,
     },
     transcript::{AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
@@ -261,32 +261,38 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
     }
 }
 
-pub(crate) fn create_lifecycle(runtime: Rc<OpenCodeRuntime>) -> IntegrationLifecycle {
-    IntegrationLifecycle::new(IntegrationLifecycleOptions {
-        start: Some(Box::new({
-            let runtime = runtime.clone();
-            move || {
-                let runtime = runtime.clone();
-                async move {
-                    runtime.start_purge_timer();
-                    Ok(())
-                }
-                .boxed_local()
-            }
-        })),
-        stop: Some(Box::new({
-            let runtime = runtime.clone();
-            move || {
-                let runtime = runtime.clone();
-                async move {
-                    runtime.shutdown().await;
-                    Ok(())
-                }
-                .boxed_local()
-            }
-        })),
-        migrate_owned_storage: None,
-    })
+pub(crate) struct OpenCodeLifecycle {
+    runtime: Rc<OpenCodeRuntime>,
+    active: Cell<bool>,
+}
+
+pub(crate) fn create_lifecycle(runtime: Rc<OpenCodeRuntime>) -> OpenCodeLifecycle {
+    OpenCodeLifecycle {
+        runtime,
+        active: Cell::new(false),
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentLifecycle for OpenCodeLifecycle {
+    async fn start(&self) -> ExecutorResult<()> {
+        if !self.active.replace(true) {
+            self.runtime.start_purge_timer();
+        }
+        Ok(())
+    }
+
+    async fn stop(&self) -> ExecutorResult<()> {
+        // Lazy executor use can own a child without starting the purge timer.
+        if self.active.replace(false) || self.runtime.has_server_work() {
+            self.runtime.shutdown().await;
+        }
+        Ok(())
+    }
+
+    async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
+        Ok(())
+    }
 }
 
 struct Auth(Rc<OpenCodeRuntime>);

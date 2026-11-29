@@ -367,6 +367,10 @@ impl OpenCodeRuntime {
         self.idle.start();
     }
 
+    pub(crate) fn has_server_work(&self) -> bool {
+        self.startup.borrow().is_some() || !self.processes.is_empty()
+    }
+
     pub fn shutdown(self: &Rc<Self>) -> LocalBoxFuture<'static, ()> {
         if let Some(shutdown) = self.shutdown.borrow().clone() {
             return shutdown.boxed_local();

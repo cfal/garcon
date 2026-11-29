@@ -168,7 +168,7 @@ async fn fences_provider_references_and_holds_events_until_an_uncertain_write_is
     assert!(!store.references_api_provider("old"));
     assert!(store.references_api_provider("candidate"));
     store.confirm_durability().await.unwrap();
-    stop();
+    drop(stop);
     store
         .set_feature_settings(SettingsFeaturePatch::default())
         .await
@@ -496,7 +496,7 @@ mod desired_archive_state {
         store
     }
 
-    fn list_events(store: &Rc<SettingsStore>) -> (Rc<RefCell<Vec<String>>>, impl FnOnce() + use<>) {
+    fn list_events(store: &Rc<SettingsStore>) -> (Rc<RefCell<Vec<String>>>, Subscription) {
         let events = Rc::new(RefCell::new(Vec::new()));
         let stop = store.on_change({
             let events = events.clone();

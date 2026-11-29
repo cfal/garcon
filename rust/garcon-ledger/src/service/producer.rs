@@ -1,6 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
-use garcon_base::errors::NamedError;
+use garcon_base::{errors::NamedError, listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
     command_output::CommandWorkingDirectory,
@@ -29,7 +29,6 @@ use crate::{
 use super::{
     TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
     TranscriptLedgerServiceOptions,
-    listeners::OrderedListeners,
     permissions::{
         PermissionActionabilityChange, PermissionState, RetiredPermissionControl,
         provider_permission,
@@ -58,12 +57,11 @@ pub(super) struct ProducerState {
     pub(super) leases: RefCell<IndexMap<String, Rc<ProducerLease>>>,
     pub(super) active_runs: RefCell<IndexMap<String, String>>,
     pub(super) permissions: RefCell<PermissionState>,
-    pub(super) retired: Rc<OrderedListeners<LedgerSyncListener<RetiredPermissionControl>>>,
-    pub(super) actionability:
-        Rc<OrderedListeners<LedgerSyncListener<PermissionActionabilityChange>>>,
-    pub(super) session_listeners: Rc<OrderedListeners<SessionCommitListener>>,
-    pub(super) run_ended: Rc<OrderedListeners<LedgerSyncListener<TranscriptRunRef>>>,
-    pub(super) run_abandoned: Rc<OrderedListeners<RunAbandonedListener>>,
+    pub(super) retired: Rc<ListenerSet<LedgerSyncListener<RetiredPermissionControl>>>,
+    pub(super) actionability: Rc<ListenerSet<LedgerSyncListener<PermissionActionabilityChange>>>,
+    pub(super) session_listeners: Rc<ListenerSet<SessionCommitListener>>,
+    pub(super) run_ended: Rc<ListenerSet<LedgerSyncListener<TranscriptRunRef>>>,
+    pub(super) run_abandoned: Rc<ListenerSet<RunAbandonedListener>>,
     pub(super) server_instance_id: String,
     pub(super) create_claim_id: Rc<dyn Fn() -> String>,
     create_run_id: Rc<dyn Fn() -> String>,
@@ -120,22 +118,19 @@ impl TerminalFact {
 }
 
 impl TranscriptLedgerService {
-    pub fn subscribe_session_committed(
-        &self,
-        listener: Rc<SessionCommitListener>,
-    ) -> Box<dyn Fn()> {
-        self.producers.session_listeners.subscribe(listener)
+    pub fn subscribe_session_committed(&self, listener: Rc<SessionCommitListener>) -> Subscription {
+        self.producers.session_listeners.subscribe_unique(listener)
     }
 
     pub fn subscribe_run_ended_committed(
         &self,
         listener: Rc<LedgerSyncListener<TranscriptRunRef>>,
-    ) -> Box<dyn Fn()> {
-        self.producers.run_ended.subscribe(listener)
+    ) -> Subscription {
+        self.producers.run_ended.subscribe_unique(listener)
     }
 
-    pub fn subscribe_run_abandoned(&self, listener: Rc<RunAbandonedListener>) -> Box<dyn Fn()> {
-        self.producers.run_abandoned.subscribe(listener)
+    pub fn subscribe_run_abandoned(&self, listener: Rc<RunAbandonedListener>) -> Subscription {
+        self.producers.run_abandoned.subscribe_unique(listener)
     }
 
     pub fn open_producer(
@@ -364,7 +359,7 @@ impl TranscriptLedgerService {
                 }
                 let row =
                     self.append_one(chat_id, view_id, LedgerRowData::Session { detail: session })?;
-                for listener in self.producers.session_listeners.iter() {
+                for listener in self.producers.session_listeners.iter_live() {
                     if let Err(error) = listener(TranscriptSessionCommitEvent {
                         chat_id,
                         view_id,
@@ -495,7 +490,7 @@ impl TranscriptLedgerService {
             chat_id: chat_id.into(),
             run_id: run_id.into(),
         };
-        for listener in self.producers.run_ended.iter() {
+        for listener in self.producers.run_ended.iter_live() {
             listener(&run)?;
         }
         self.notifications.notify(TranscriptCommitEvent::RunEnded {
@@ -530,13 +525,13 @@ impl TranscriptLedgerService {
         // Prior commits reach their fanout before storage-failure lifecycle state.
         tokio::task::spawn_local(async move {
             for control in &controls {
-                for listener in retired.iter() {
+                for listener in retired.iter_live() {
                     if let Err(error) = listener(control) {
                         notifications.report_error(error);
                     }
                 }
             }
-            for listener in listeners.iter() {
+            for listener in listeners.iter_live() {
                 notifications.finish_work(listener(run.clone()));
             }
         });
