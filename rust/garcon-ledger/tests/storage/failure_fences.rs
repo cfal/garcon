@@ -1,12 +1,18 @@
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    fs::OpenOptions,
+    io::{Seek, SeekFrom, Write},
+};
 
 use garcon_ledger::{
+    connection_entry::ConnectionEntry,
     connection_setup::{LedgerSynchronous, open_connection, rehydrate_connection},
     directories::ensure_ledger_root_directory,
     errors::{LedgerError, safe_fence_diagnostic},
     failure_fences::LedgerFailureFences,
     sqlite_operations::{
-        LedgerResult, get_transaction_rollback_failure, run_query, run_transaction,
+        LedgerResult, TransactionFailure, as_error, get_transaction_rollback_failure, run_query,
+        run_transaction,
     },
 };
 use rusqlite::{
@@ -130,6 +136,107 @@ fn a_failed_query_fences_only_the_originating_chat() {
             .is_err()
     );
     assert!(fences.read("two", || Ok(&mut b), |_| Ok(())).is_ok());
+}
+
+#[test]
+fn sqlite_corruption_during_a_write_fences_reads_even_in_autocommit() {
+    assert_read_fence_for_autocommit_write("SQLITE_CORRUPT", |_| Err(corrupt_write().into()));
+}
+
+#[test]
+fn corruption_in_a_transaction_cause_fences_reads_even_in_autocommit() {
+    assert_read_fence_for_autocommit_write("SQLITE_CORRUPT", |entry| {
+        Err(TransactionFailure {
+            cause: as_error(corrupt_write()),
+            rollback_failure: as_error(entry.db.execute_batch("ROLLBACK").unwrap_err()),
+        }
+        .into())
+    });
+}
+
+fn corrupt_write() -> rusqlite::Error {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("fault.sqlite");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE probe (value TEXT)").unwrap();
+    let root_page: i64 = db
+        .query_row(
+            "SELECT rootpage FROM sqlite_schema WHERE name = 'probe'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let page_size: i64 = db
+        .query_row("PRAGMA page_size", [], |row| row.get(0))
+        .unwrap();
+    drop(db);
+    // Zero is not a valid B-tree page type.
+    let mut bytes = OpenOptions::new().write(true).open(&path).unwrap();
+    let offset = u64::try_from((root_page - 1) * page_size).unwrap();
+    bytes.seek(SeekFrom::Start(offset)).unwrap();
+    bytes.write_all(&[0]).unwrap();
+    drop(bytes);
+    let db = Connection::open(path).unwrap();
+
+    let error = db
+        .execute("INSERT INTO probe VALUES ('synthetic')", [])
+        .unwrap_err();
+    assert!(db.is_autocommit());
+    error
+}
+
+#[test]
+fn query_failure_during_a_write_fences_reads_even_in_autocommit() {
+    assert_read_fence_for_autocommit_write("SQLITE_ERROR", |entry| {
+        run_query(|| {
+            entry
+                .db
+                .query_row("SELECT nonexistent FROM transcript_views", [], |_| Ok(()))
+        })
+    });
+}
+
+fn assert_read_fence_for_autocommit_write(
+    expected_code: &str,
+    work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<()>,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let mut entry = open_connection(
+        root.path().to_str().unwrap(),
+        "test",
+        LedgerSynchronous::Normal,
+        &HashSet::new(),
+    )
+    .unwrap();
+    let mut fences = LedgerFailureFences::default();
+    let failure = fences
+        .write(
+            "test",
+            || Ok(&mut entry),
+            work,
+            |_| panic!("a read-unsafe write must not attempt recovery"),
+        )
+        .unwrap_err();
+    assert_eq!(
+        safe_fence_diagnostic(failure.as_ref()).cause_code,
+        expected_code
+    );
+    assert!(entry.db.is_autocommit());
+    let read = fences
+        .read::<()>(
+            "test",
+            || panic!("a fenced read must not acquire the connection"),
+            |_| Ok(()),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        read.downcast_ref::<LedgerError>(),
+        Some(LedgerError::Fenced { .. })
+    ));
+    assert_eq!(
+        safe_fence_diagnostic(read.as_ref()).cause_code,
+        expected_code
+    );
 }
 
 #[test]

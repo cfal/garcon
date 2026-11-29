@@ -66,6 +66,28 @@ fn reader(store: &Rc<TranscriptLedgerStore>) -> TranscriptViewReader {
     TranscriptViewReader::new(store.clone(), Rc::new(ExistingView(store.clone())))
 }
 
+#[tokio::test]
+async fn caught_up_replay_returns_an_empty_append_at_the_same_cursor() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]);
+    let reader = reader(&store);
+    let view = transcript_view_id(VIEW).unwrap();
+    for (cursor, watermark) in [(1.0, Some(Number(1.0))), (2.0, None)] {
+        let result = reader
+            .replay(CHAT_ID, &view, Number(cursor), watermark, None)
+            .await
+            .unwrap();
+        assert_eq!(result.append.transcript_view_id, VIEW);
+        assert_eq!(result.append.first_ordinal, Number(cursor + 1.0));
+        assert_eq!(result.append.last_ordinal, Number(cursor));
+        assert!(result.append.messages.is_empty());
+        assert_eq!(result.next_after_ordinal, Number(cursor));
+        assert_eq!(result.through_ordinal, Number(cursor));
+        assert!(!result.has_more);
+    }
+}
+
 fn terminal() -> LedgerRowDraft {
     LedgerRowDraft {
         at: AT.into(),

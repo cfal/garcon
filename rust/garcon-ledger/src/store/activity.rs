@@ -442,19 +442,23 @@ mod tests {
             pending.push(read);
         }
 
-        let mut excess = std::pin::pin!(store.last_run_outcome("chat", &view));
-        let Poll::Ready(result) = futures::poll!(excess.as_mut()) else {
-            panic!("the tenth read must reject before joining the queue");
-        };
-        let rejected = result.unwrap_err();
-        let error = rejected.downcast::<DomainError>().unwrap();
-        assert_eq!(error.code, ErrorCode::TRANSCRIPT_WORK_BUSY);
-        assert_eq!(error.status, 503);
-        assert!(error.retryable);
-
-        drop(pending.pop().unwrap());
         let mut replacement = std::pin::pin!(store.last_run_outcome("chat", &view));
-        assert!(futures::poll!(replacement.as_mut()).is_pending());
+        for replace_dropped_read in [false, true] {
+            if replace_dropped_read {
+                drop(pending.pop().unwrap());
+                assert!(futures::poll!(replacement.as_mut()).is_pending());
+            }
+            let mut excess = std::pin::pin!(store.last_run_outcome("chat", &view));
+            let Poll::Ready(result) = futures::poll!(excess.as_mut()) else {
+                panic!(
+                    "the tenth read must reject before joining the queue (replaced: {replace_dropped_read})"
+                );
+            };
+            let error = result.unwrap_err().downcast::<DomainError>().unwrap();
+            assert_eq!(error.code, ErrorCode::TRANSCRIPT_WORK_BUSY);
+            assert_eq!(error.status, 503);
+            assert!(error.retryable);
+        }
         drop(pending);
         drop(worker);
         assert_eq!(replacement.await.unwrap(), None);
