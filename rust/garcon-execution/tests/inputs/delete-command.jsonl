@@ -1,0 +1,5 @@
+{"fn":"deleteCommandTrace","args":["success"]}
+{"fn":"deleteCommandTrace","args":["abort-error"]}
+{"fn":"deleteCommandTrace","args":["journal-error"]}
+{"fn":"deleteCommandTrace","args":["cleanup-error"]}
+{"fn":"deleteCommandTrace","args":["missing"]}

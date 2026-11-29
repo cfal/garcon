@@ -1,9 +1,14 @@
 use std::{path::Path, rc::Rc};
 
+use garcon_base::log::Logger;
 use garcon_chats::{
-    chat_list_projector::ChatListProjector, handoff_artifact::HandoffArtifactService,
-    metadata_store::MetadataIndex, store::ChatRegistry, token_fitting::client::TokenFittingWorker,
-    transcript_export::TranscriptExportService, transcript_rendering::TranscriptRenderingWorker,
+    chat_list_projector::ChatListProjector,
+    handoff_artifact::HandoffArtifactService,
+    metadata_store::MetadataIndex,
+    store::{ChatRegistry, RegistryEvent},
+    token_fitting::client::TokenFittingWorker,
+    transcript_export::TranscriptExportService,
+    transcript_rendering::TranscriptRenderingWorker,
 };
 use garcon_http::{
     compose_routes::{DuplicateRoute, RouteMap, compose_routes},
@@ -104,6 +109,31 @@ impl TranscriptArtifactRoutes {
             &create_share_api_routes(&shares),
             &create_shared_page_routes(&shares, self.page.clone()),
         ])
+    }
+
+    pub(super) fn bind_share_revocation(
+        self: &Rc<Self>,
+        registry: &ChatRegistry,
+        logger: Rc<dyn Logger>,
+    ) {
+        let artifacts = Rc::downgrade(self);
+        registry.subscribe(Rc::new(move |event| {
+            if let RegistryEvent::ChatRemoved(chat, _) = event
+                && let Some(artifacts) = artifacts.upgrade()
+            {
+                let shares = artifacts.shares.clone();
+                let chat = chat.clone();
+                let logger = logger.clone();
+                artifacts.writes.spawn_local(async move {
+                    if let Err(error) = shares.revoke_share_by_chat_id(&chat).await {
+                        logger.warn(&format!(
+                            "share-store: failed to revoke share on chat removal: {error}"
+                        ));
+                    }
+                });
+            }
+            Ok(())
+        }));
     }
 
     pub(super) async fn close(&self) {
