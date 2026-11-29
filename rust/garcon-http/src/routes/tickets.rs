@@ -193,3 +193,6 @@ async fn handle(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
