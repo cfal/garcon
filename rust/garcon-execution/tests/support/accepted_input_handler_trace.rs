@@ -337,7 +337,11 @@ impl AcceptedInputCoordinator for HandlerFake {
             match (delivered, before) {
                 (Err(error), Some(before)) => {
                     let error = Rc::new(error);
-                    before(Rc::clone(&error)).await?;
+                    let settlement = before(Rc::clone(&error)).await;
+                    if self.spec["mode"] == "runInitial" {
+                        self.record("release-after-run", Vec::new())?;
+                    }
+                    settlement?;
                     Err(Rc::try_unwrap(error).expect("fake settlement does not retain the error"))
                 }
                 (result, _) => result,
