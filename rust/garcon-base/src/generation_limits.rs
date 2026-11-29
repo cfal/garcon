@@ -90,7 +90,7 @@ pub fn create_generation_request_signal(
     }
 }
 
-fn abort_error() -> Box<dyn Error> {
+pub fn abort_error() -> Box<dyn Error> {
     Box::new(NamedError {
         name: "AbortError".into(),
         message: "The operation was aborted.".into(),
