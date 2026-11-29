@@ -142,31 +142,34 @@ another name is named, and still needs the original's name.
 | convert every stored message without holding the event loop for the whole session | Missing. |
 ## history-loader.test.js
 
-| Original title | Rust counterpart or missing assertion |
+All counterparts are in `src/agents/opencode/history_loader/tests.rs`.
+
+| Original title | Rust counterpart |
 | --- | --- |
-| loads user, assistant, thinking, tool use, and tool result messages | recording `history-loader` (`convertHistory`). |
-| carries stable part and message identities identically for stored and live rows | Missing. |
-| hides provider-owned compaction messages and an overflow replay | recording `history-loader` (`convertHistory`). |
-| keeps a different prompt when overflow compaction finishes without replaying the original | recording `history-loader` (`convertHistory`). |
-| hides synthetic continuation prompts but keeps real text from mixed user messages | Missing. |
-| restores terminal tools from aborted assistants without turning an abort into an error row | recording `history-loader` (`convertHistory`). |
-| omits pending and running tools from native history | Missing. |
-| restores a failed compaction error without exposing its internal summary | recording `history-loader` (`convertHistory`). |
-| restores a manual compaction boundary anchored to the successful summary | recording `history-loader` (`convertHistory`). |
-| reloads an aborted manual compaction as no boundary at all | recording `history-loader` (`convertHistory`). |
-| reloads an aborted automatic compaction summary as nothing | Missing. |
-| reloads a finish-error summary without an error object as a provider failure | Missing. |
-| reloads an incomplete summary as no boundary | Missing. |
-| returns an empty transcript when the session id is missing | Missing. |
-| returns an empty transcript on SDK failures | Missing. |
-| [TLV5-ADOPT.07-OPENCODE-UNIT-01] rejects invalid stored parts and recognized content payloads before retry | `src/agents/opencode/history_loader/tests.rs` `rejects_bad_stored_parts_and_can_reload_the_same_source_after_repair` carries this title under another name; it still needs the original's name. |
-| restores submitted images from stored user file parts | recording `history-loader` (`convertHistory`). |
-| [TLV5-ADOPT.07-OPENCODE-UNIT-02] fails legacy import for a recorded session the provider cannot return | Missing. `src/agents/opencode/integration.rs` `resolves_a_path_only_legacy_session_without_starting_opencode` covers the path-only legacy session, not the failed one. |
-| [TLV5-ADOPT.08-OPENCODE-NATIVE-UNIT-01] rejects invalid selected parts and recognized content payloads before retry | Missing. selected-part validation is covered only through `rejects_bad_stored_parts_and_can_reload_the_same_source_after_repair`. |
-| preserves cancellation when the scoped session request rejects | `src/agents/opencode/history_loader/tests.rs` `cancellation_wins_over_errors_on_the_scoped_get` carries this title under another name; it still needs the original's name. |
-| preserves cancellation when the scoped session request resolves with an error | `src/agents/opencode/history_loader/tests.rs` `cancellation_wins_over_errors_on_the_scoped_get` carries this title under another name; it still needs the original's name. |
-| passes directory when loading transcript messages | `src/agents/opencode/history_loader/tests.rs` `validates_the_directory_before_reading_native_messages` carries this title under another name; it still needs the original's name. |
-| normalizes stored glob and grep results to structured counts | recording `tool-result-converter` (captured from this file). |
+| loads user, assistant, thinking, tool use, and tool result messages | `loads_user_assistant_thinking_tool_use_and_tool_result_messages` |
+| carries stable part and message identities identically for stored and live rows | `carries_stable_part_and_message_identities_identically_for_stored_and_live_rows` |
+| hides provider-owned compaction messages and an overflow replay | `hides_provider_owned_compaction_messages_and_an_overflow_replay` |
+| keeps a different prompt when overflow compaction finishes without replaying the original | `keeps_a_different_prompt_when_overflow_compaction_finishes_without_replaying_the_original` |
+| hides synthetic continuation prompts but keeps real text from mixed user messages | `hides_synthetic_continuation_prompts_but_keeps_real_text_from_mixed_user_messages` |
+| restores terminal tools from aborted assistants without turning an abort into an error row | `restores_terminal_tools_from_aborted_assistants_without_turning_an_abort_into_an_error_row` |
+| omits pending and running tools from native history | `omits_pending_and_running_tools_from_native_history` |
+| restores a failed compaction error without exposing its internal summary | `restores_a_failed_compaction_error_without_exposing_its_internal_summary` |
+| restores a manual compaction boundary anchored to the successful summary | `restores_a_manual_compaction_boundary_anchored_to_the_successful_summary` |
+| reloads an aborted manual compaction as no boundary at all | `reloads_an_aborted_manual_compaction_as_no_boundary_at_all` |
+| reloads an aborted automatic compaction summary as nothing | `reloads_an_aborted_automatic_compaction_summary_as_nothing` |
+| reloads a finish-error summary without an error object as a provider failure | `reloads_a_finish_error_summary_without_an_error_object_as_a_provider_failure` |
+| reloads an incomplete summary as no boundary | `reloads_an_incomplete_summary_as_no_boundary` |
+| returns an empty transcript when the session id is missing | `returns_an_empty_transcript_when_the_session_id_is_missing` |
+| returns an empty transcript on SDK failures | `returns_an_empty_transcript_on_sdk_failures` |
+| [TLV5-ADOPT.07-OPENCODE-UNIT-01] rejects invalid stored parts and recognized content payloads before retry | `rejects_invalid_stored_parts_and_recognized_content_payloads_before_retry` |
+| restores submitted images from stored user file parts | `restores_submitted_images_from_stored_user_file_parts` |
+| [TLV5-ADOPT.07-OPENCODE-UNIT-02] fails legacy import for a recorded session the provider cannot return | `fails_legacy_import_for_a_recorded_session_the_provider_cannot_return` |
+| [TLV5-ADOPT.08-OPENCODE-NATIVE-UNIT-01] rejects invalid selected parts and recognized content payloads before retry | `rejects_invalid_selected_parts_and_recognized_content_payloads_before_retry` |
+| preserves cancellation when the scoped session request rejects | `preserves_cancellation_when_the_scoped_session_request_rejects` |
+| preserves cancellation when the scoped session request resolves with an error | `preserves_cancellation_when_the_scoped_session_request_resolves_with_an_error` |
+| passes directory when loading transcript messages | `passes_directory_when_loading_transcript_messages` |
+| normalizes stored glob and grep results to structured counts | `normalizes_stored_glob_and_grep_results_to_structured_counts` |
+
 ## idle-retirement.test.js
 
 | Original title | Rust counterpart or missing assertion |
