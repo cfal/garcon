@@ -1,0 +1,183 @@
+use garcon_contract::{
+    chat_command_contracts::{
+        AgentTurnAcknowledgement, AgentTurnCommandResponse, CommandStatus, ForkChatResponse,
+        ForkRunCommandResponse, PartialChatRelationships, StartChatCommandResponse,
+    },
+    chat_id::{ChatId, parse_chat_id},
+    chat_list::{ChatListEntry, parse_chat_list_response},
+    chat_parentage::parse_chat_lineage,
+    chat_tag_mutations::normalize_command_tag_mutation_outcome,
+};
+use garcon_js::OptionalNullable;
+use serde_json::{Value, json};
+
+use crate::errors::{CliError, CliErrorPhase, CliExitCode};
+
+pub(super) fn submission_error(message: &str) -> CliError {
+    CliError::new(
+        CliErrorPhase::Submission,
+        message,
+        CliExitCode::ConnectionFailure,
+    )
+}
+
+fn acceptance_error() -> CliError {
+    submission_error("server returned an invalid command acceptance response")
+}
+
+fn parse_accepted_response(value: &Value) -> Result<AgentTurnAcknowledgement, CliError> {
+    let required_string = |key: &str| {
+        value[key]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(acceptance_error)
+    };
+    let tag_mutation = value
+        .get("tagMutation")
+        .map(|raw| normalize_command_tag_mutation_outcome(raw).ok_or_else(acceptance_error))
+        .transpose()?;
+    if value["success"] != true {
+        return Err(acceptance_error());
+    }
+    let status = match value["status"].as_str() {
+        Some("accepted") => CommandStatus::Accepted,
+        Some("duplicate") => CommandStatus::Duplicate,
+        _ => return Err(acceptance_error()),
+    };
+    let chat_id = parse_chat_id(&value["chatId"]).map_err(|_| {
+        if value["chatId"].is_string() {
+            submission_error("server returned an uncorrelated command acceptance")
+        } else {
+            acceptance_error()
+        }
+    })?;
+    Ok(AgentTurnAcknowledgement {
+        success: true,
+        command_type: required_string("commandType")?,
+        client_request_id: required_string("clientRequestId")?,
+        chat_id,
+        turn_id: required_string("turnId")?,
+        status,
+        accepted_at: required_string("acceptedAt")?,
+        tag_mutation,
+    })
+}
+
+fn parse_relationships(value: &Value, chat_id: &str) -> Result<PartialChatRelationships, CliError> {
+    let invalid = || submission_error("server returned invalid chat relationships");
+    if value.get("parentChat").is_some() {
+        return Err(invalid());
+    }
+    let parent_chat_id = match value.get("parentChatId") {
+        Some(Value::Null) => None,
+        Some(raw) => Some(parse_chat_id(raw).map_err(|error| invalid().with_cause(error))?),
+        None => return Err(invalid()),
+    };
+    let lineage = match value.get("lineage") {
+        Some(Value::Null) => None,
+        Some(raw) => Some(parse_chat_lineage(raw).ok_or_else(invalid)?),
+        None => return Err(invalid()),
+    };
+    if parent_chat_id
+        .as_ref()
+        .is_some_and(|parent| parent.as_str() == chat_id)
+        || lineage
+            .as_ref()
+            .is_some_and(|lineage| lineage.source_chat_id.as_str() == chat_id)
+    {
+        return Err(invalid());
+    }
+    Ok(PartialChatRelationships {
+        parent_chat_id: parent_chat_id.into(),
+        lineage: lineage.into(),
+    })
+}
+
+fn parse_command_chat(value: &Value, message: &str) -> Result<ChatListEntry, CliError> {
+    parse_chat_list_response(&json!({
+        "sessions": [value],
+        "total": 1,
+        "lastSelectedChatId": null,
+    }))
+    .map_err(|error| submission_error(message).with_cause(error))?
+    .sessions
+    .into_iter()
+    .next()
+    .ok_or_else(|| submission_error(message))
+}
+
+pub(super) fn parse_start_response(value: &Value) -> Result<StartChatCommandResponse, CliError> {
+    let accepted = parse_accepted_response(value)?;
+    let relationships = parse_relationships(value, accepted.chat_id.as_str())?;
+    let message = "server returned an invalid started chat";
+    let chat = match value.get("chat") {
+        Some(Value::Null) => None,
+        Some(raw) => Some(parse_command_chat(raw, message)?),
+        None => return Err(submission_error(message)),
+    };
+    Ok(StartChatCommandResponse {
+        accepted,
+        relationships,
+        chat,
+    })
+}
+
+pub(super) fn parse_run_response(value: &Value) -> Result<AgentTurnCommandResponse, CliError> {
+    let accepted = parse_accepted_response(value)?;
+    let relationships = parse_relationships(value, accepted.chat_id.as_str())?;
+    Ok(AgentTurnCommandResponse {
+        accepted,
+        relationships,
+        chat: OptionalNullable::ABSENT,
+    })
+}
+
+pub(super) fn parse_fork_response(value: &Value) -> Result<ForkChatResponse, CliError> {
+    let message = "server returned an invalid forked chat";
+    if value["success"] != true {
+        return Err(submission_error(message));
+    }
+    let chat = parse_command_chat(&value["chat"], message)?;
+    Ok(ForkChatResponse {
+        success: true,
+        chat,
+    })
+}
+
+pub(super) fn parse_fork_run_response(value: &Value) -> Result<ForkRunCommandResponse, CliError> {
+    let accepted = parse_accepted_response(value)?;
+    let chat = parse_command_chat(&value["chat"], "server returned an invalid forked chat")?;
+    let relationships = if ["lineage", "parentChatId", "parentChat"]
+        .iter()
+        .any(|key| value.get(key).is_some())
+    {
+        parse_relationships(value, accepted.chat_id.as_str())?
+    } else {
+        PartialChatRelationships {
+            parent_chat_id: chat.parent_chat_id.clone().into(),
+            lineage: chat.lineage.clone().into(),
+        }
+    };
+    Ok(ForkRunCommandResponse {
+        accepted,
+        relationships,
+        chat,
+    })
+}
+
+pub(super) fn require_correlation(
+    response: &AgentTurnAcknowledgement,
+    command_type: &str,
+    request_id: &str,
+    chat_id: &ChatId,
+) -> Result<(), CliError> {
+    if response.command_type != command_type
+        || response.client_request_id != request_id
+        || &response.chat_id != chat_id
+    {
+        return Err(submission_error(
+            "server returned an uncorrelated command acceptance",
+        ));
+    }
+    Ok(())
+}

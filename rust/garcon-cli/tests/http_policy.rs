@@ -1,11 +1,17 @@
 use std::{path::Path, process::ExitCode};
 
 use garcon_cli::{
+    catalog_selection::{RequestedModelSelection, RequestedStartSelection},
     chat_export::{ExportCliCommand, run_chat_export},
+    chat_fork::{ChatForkDependencies, create_fork, settle_fork_run, submit_fork_run},
     chat_handoff::{HandoffCliCommand, run_chat_handoff},
     chat_read::{ReadCliCommand, run_chat_read},
     chat_wait::{WaitCliCommand, run_chat_wait},
     connection_options::CliConnectionOptions,
+    consultation::{
+        ConsultationDependencies, ConsultationInvocation, ConsultationOptions, ResumeInvocation,
+        StartInvocation, run_consultation, start_consultation_async, title_update_result,
+    },
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
     errors::CliError,
     executor_args::{EXECUTOR_STRING_OPTIONS, parse_executor_cli_command},
@@ -17,12 +23,14 @@ use garcon_cli::{
     schedule_args::parse_schedule_cli_command,
     schedule_commands::run_schedule_command,
     shared_options::SHARED_PARSE_OPTIONS,
+    terminal_receipt::write_terminal_result,
 };
 use garcon_contract::{
     chat_export_contracts::{TranscriptExportCategory, TranscriptExportFormat},
     chat_id::parse_chat_id,
     cli_runtime_paths::RuntimeSelection,
 };
+use garcon_js::OptionalNullable;
 use tokio::process::Command;
 
 #[tokio::main(flavor = "current_thread")]
@@ -72,6 +80,23 @@ async fn run_child(config: &str, args: &[String]) -> ExitCode {
                 runtime: RuntimeSelection::Controller,
                 server_url: None,
             };
+            if matches!(argv[0], "fork" | "fork-async") {
+                run_fork_command(&argv, &client).await?;
+                return Ok(false);
+            }
+            if matches!(argv[0], "start" | "start-async" | "resume") {
+                run_consultation_command(&argv, &client)
+                    .await
+                    .map_err(|error| {
+                        let diagnostic = error.diagnostic();
+                        CliError::new(
+                            diagnostic.phase,
+                            diagnostic.message.clone(),
+                            diagnostic.exit_code,
+                        )
+                    })?;
+                return Ok(false);
+            }
             if argv[0] == "wait" {
                 let parsed = parse_options(
                     &argv,
@@ -282,4 +307,128 @@ async fn run_child(config: &str, args: &[String]) -> ExitCode {
             ExitCode::from(error.exit_code as u8)
         }
     }
+}
+
+async fn run_fork_command(argv: &[&str], client: &GarconClient) -> Result<(), CliError> {
+    let parsed = parse_options(
+        argv,
+        &[OptionSpec::new("allow-handoff-fork", OptionType::Boolean)],
+    )
+    .unwrap();
+    let source = parse_chat_id(&serde_json::json!(parsed.positionals[1])).unwrap();
+    let deps = ChatForkDependencies::default();
+    let diagnostic = |error: garcon_cli::garcon_client::GarconClientError| {
+        let error = error.diagnostic();
+        CliError::new(error.phase, error.message.clone(), error.exit_code)
+    };
+    let allow = parsed.flag("allow-handoff-fork");
+    let mut output = CliOutput::for_process();
+    if let Some(prompt) = parsed.positionals.get(2) {
+        let response = submit_fork_run(&source, allow, prompt, client, None, &deps, |_| {})
+            .await
+            .map_err(diagnostic)?;
+        output
+            .accepted(
+                response.accepted.chat_id.as_str(),
+                &response.accepted.turn_id,
+            )
+            .unwrap();
+        if argv[0] == "fork" {
+            let settled = settle_fork_run(source, response, client, None, deps.poller)
+                .await
+                .map_err(diagnostic)?;
+            write_terminal_result(&settled.turn_receipt, &mut output).unwrap();
+        }
+    } else {
+        let response = create_fork(&source, allow, client, None, &deps, |_| {})
+            .await
+            .map_err(diagnostic)?;
+        output
+            .result(&format!("chat id: {}", response.chat.id))
+            .unwrap();
+    }
+    Ok(())
+}
+
+async fn run_consultation_command(
+    argv: &[&str],
+    client: &GarconClient,
+) -> Result<(), garcon_cli::garcon_client::GarconClientError> {
+    let parsed = parse_options(
+        argv,
+        &[
+            OptionSpec::new("cwd", OptionType::String),
+            OptionSpec::new("agent", OptionType::String),
+            OptionSpec::new("model", OptionType::String),
+            OptionSpec::new("title", OptionType::String),
+            OptionSpec::new("tag", OptionType::Multiple),
+        ],
+    )
+    .unwrap();
+    let selection = RequestedModelSelection {
+        model: parsed.text("model").unwrap().into(),
+        provider_id: OptionalNullable::ABSENT,
+        endpoint_id: None,
+    };
+    let options = ConsultationOptions {
+        title: parsed.text("title").map(str::to_owned),
+        additional_tags: parsed
+            .repeated("tag")
+            .iter()
+            .map(|tag| (*tag).to_owned())
+            .collect(),
+        user_message_presentation: None,
+    };
+    let deps = ConsultationDependencies::default();
+    let mut output = CliOutput::for_process();
+    let prompt = parsed.positionals.last().unwrap();
+    if argv[0] == "resume" {
+        let invocation = ResumeInvocation {
+            chat_id: parse_chat_id(&serde_json::json!(parsed.positionals[1])).unwrap(),
+            agent_id: parsed.text("agent").map(str::to_owned),
+            model_selection: Some(selection),
+            modes: Default::default(),
+            options,
+        };
+        return run_consultation(
+            ConsultationInvocation::Resume(&invocation),
+            prompt,
+            client,
+            &mut output,
+            None,
+            &deps,
+        )
+        .await;
+    }
+    let invocation = StartInvocation {
+        selection: RequestedStartSelection {
+            agent_id: parsed.text("agent").unwrap().into(),
+            model_selection: selection,
+            modes: Default::default(),
+        },
+        cwd: parsed.text("cwd").unwrap().into(),
+        executor_id: None,
+        parent_chat_id: None,
+        ordered_preamble_ids: None,
+        options,
+    };
+    if argv[0] == "start-async" {
+        let result = start_consultation_async(&invocation, prompt, client, None, &deps).await?;
+        output
+            .accepted(
+                result.accepted.accepted.chat_id.as_str(),
+                &result.accepted.accepted.turn_id,
+            )
+            .unwrap();
+        return title_update_result(result.title_update);
+    }
+    run_consultation(
+        ConsultationInvocation::Start(&invocation),
+        prompt,
+        client,
+        &mut output,
+        None,
+        &deps,
+    )
+    .await
 }
