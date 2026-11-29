@@ -49,6 +49,8 @@ pub struct ScheduledChatStartInput {
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledExistingChatInput {
     pub chat_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcript_view_id: Option<String>,
     pub command: String,
     pub busy_behavior: ScheduledPromptBusyBehavior,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -57,9 +59,15 @@ pub struct ScheduledExistingChatInput {
     pub client_message_id: String,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
 pub enum ScheduledExistingChatOutcome {
     Sent { chat_id: String },
-    Queued { chat_id: String },
+    Queued { chat_id: String, entry_id: String },
     SkippedBusy { chat_id: String },
 }
 
@@ -145,6 +153,7 @@ impl ScheduledPromptDispatcher {
                     .commands
                     .submit_scheduled_existing_chat(ScheduledExistingChatInput {
                         chat_id: target.chat_id.clone(),
+                        transcript_view_id: None,
                         command: render_scheduled_prompt(
                             &prompt.prompt,
                             &(self.template_values)(&target.chat_id, at)?,
@@ -160,7 +169,7 @@ impl ScheduledPromptDispatcher {
                         let message = format!("Prompt sent to chat {chat_id}.");
                         (ScheduledPromptRunOutcome::Sent, chat_id, message)
                     }
-                    ScheduledExistingChatOutcome::Queued { chat_id } => {
+                    ScheduledExistingChatOutcome::Queued { chat_id, .. } => {
                         let message = format!("Prompt queued for busy chat {chat_id}.");
                         (ScheduledPromptRunOutcome::Queued, chat_id, message)
                     }

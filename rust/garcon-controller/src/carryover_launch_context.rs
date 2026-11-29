@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use garcon_chats::{
     carryover::{
         compaction::{
-            CARRYOVER_COMPACTION_STARTED_NOTICE, CarryOverCompactionAgents,
+            CARRYOVER_COMPACTION_STARTED_NOTICE, CarryOverCompaction, CarryOverCompactionAgents,
             CarryOverCompactionDeps, CarryOverCompactionService,
         },
         context::{CreateCarriedContextInput, create_carried_context},
@@ -31,7 +31,7 @@ use garcon_stores::settings::SettingsStore;
 pub struct CarryoverLaunchContext {
     ledger: Rc<TranscriptLedgerService>,
     prepared: Rc<PreparedCarryoverStore>,
-    compaction: CarryOverCompactionService,
+    compaction: Rc<CarryOverCompactionService>,
 }
 
 impl CarryoverLaunchContext {
@@ -63,8 +63,12 @@ impl CarryoverLaunchContext {
         Self {
             ledger,
             prepared,
-            compaction,
+            compaction: Rc::new(compaction),
         }
+    }
+
+    pub(crate) fn compaction(&self) -> Rc<dyn CarryOverCompaction> {
+        self.compaction.clone()
     }
 }
 
@@ -86,7 +90,7 @@ impl LaunchContext for CarryoverLaunchContext {
                     .await
             },
             &self.prepared,
-            Some(&self.compaction),
+            Some(self.compaction.as_ref()),
         )
         .await
     }

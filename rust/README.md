@@ -50,6 +50,38 @@ rust/target/release/garcon-server --port 8080
 
 Unit names for the kill switch are listed in [`MAP.md`](MAP.md).
 
+## Opt-in packaging
+
+The TypeScript launcher, executable builds, and Docker image remain the
+defaults. To build a native bundle for the Cargo host (Rust and a C toolchain
+required), run `bun run build-exe:rust`, or `bun run build-exe:compile --rust`
+if the production web build already exists. The bundle is in `dist/rust/`;
+keep `bin/` and `web/build/` together. The existing Bun artifacts in `dist/`
+are not replaced. Run the combined server with
+`GARCON_RS_CONTROLLER=native dist/rust/bin/garcon-server`, or use the
+standalone `garcon-executor` and `garcon-controller` binaries directly.
+`garcon-cli` is included once its executable target exists, not merely when
+its library is in the workspace.
+
+From the checkout, `GARCON_IMPLEMENTATION=rust bun run start --port 8080`
+builds and starts the combined server with its Local executor. Use
+`bun run start executor`, `bun run start controller`, or `bun run start cli`
+with the same opt-in to build and run a standalone role. An unavailable
+binary is an error, not a fallback. The server and controller reuse the
+web-build cache unless `GARCON_WEB_BUILD_DIR` is supplied.
+
+To opt the Docker build in, run
+`docker build --target rust-runtime -t garcon:rust .`. The image starts the
+combined server; pass `garcon-executor` or `garcon-controller` as the
+container command to run that role instead. The Rust image does not supply
+the TypeScript CLI in place of a missing Rust CLI. The Docker Compose files
+and publication workflow continue to select the TypeScript image.
+
+The Linux **Rust Parity** workflow has a manual `native` input. Enable it to
+add a release workspace build and native replay to the existing Cargo test,
+original replay, and front-door replay lane. While the port is incomplete,
+the native replay reports unported cases separately and fails on mismatches.
+
 ## The verification loop
 
 Run the recording, replay, and trace commands on the build machine through
@@ -609,5 +641,5 @@ generator shares the CPU with the servers.
    with its replay result.
 
 Rust code is formatted with `cargo fmt` and must pass
-`cargo clippy --all-targets -- -D warnings`. A C linker is required for the
-GNU target; no crate in the workspace needs a C compiler.
+`cargo clippy --all-targets -- -D warnings`. A C compiler and linker are
+required for bundled dependencies.

@@ -580,6 +580,7 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/chats",
             "GET /api/v1/chats/details",
             "GET /api/v1/chats/export",
+            "GET /api/v1/chats/handoff-artifact",
             "GET /api/v1/chats/messages",
             "GET /api/v1/chats/rows",
             "GET /api/v1/chats/search/status",
