@@ -1,0 +1,11 @@
+{"fn":"listCatalog","args":[{"resource":"agents","json":true}]}
+{"fn":"listCatalog","args":[{"resource":"agents","json":false}]}
+{"fn":"listCatalog","args":[{"resource":"models","agentId":"codex","json":true}]}
+{"fn":"listCatalog","args":[{"resource":"models","agentId":"codex","json":false}]}
+{"fn":"listCatalog","args":[{"resource":"providers","agentId":"codex","json":true}]}
+{"fn":"listCatalog","args":[{"resource":"providers","json":false}]}
+{"fn":"listCatalog","args":[{"resource":"endpoints","providerId":"Synthetic","json":true}]}
+{"fn":"listCatalog","args":[{"resource":"endpoints","agentId":"codex","providerId":"synthetic","json":false}]}
+{"fn":"listCatalog","args":[{"resource":"endpoints","agentId":"codex","providerId":"synthetic","endpointId":"west","json":true}]}
+{"fn":"listCatalog","args":[{"resource":"endpoints","providerId":"synthetic","endpointId":"missing","json":true}]}
+{"fn":"listCatalog","args":[{"resource":"providers","agentId":"unknown","json":true}]}
