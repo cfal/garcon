@@ -28,4 +28,6 @@ for (const [path, methods] of Object.entries(routes)) {
 }
 if (ported.size > 0) throw new Error(`Unknown ported routes: ${[...ported].join(', ')}`);
 
-process.stdout.write(`[\n${rows.map(row => `  ${JSON.stringify(row)}`).join(',\n')}\n]\n`);
+process.stdout.write(rows.length === 0
+  ? '[]\n'
+  : `[\n${rows.map(row => `  ${JSON.stringify(row)}`).join(',\n')}\n]\n`);

@@ -527,6 +527,24 @@ async fn bind_controller(
             Rc::new(logger.clone()),
         );
     resources.model_catalog_subscriptions = Some(model_catalog_subscriptions);
+    let provider_routes = providers.routes(
+        &browser_sockets,
+        &model_catalog_cache,
+        Rc::new({
+            let registry = chats.registry();
+            let ownership = chats.ownership.clone();
+            let scheduled = scheduled.clone();
+            let reviews = features.reviews();
+            let settings = settings.clone();
+            move |id| {
+                registry.references_api_provider(id)
+                    || ownership.references_api_provider(id)
+                    || scheduled.references_api_provider(id)
+                    || reviews.references_api_provider(id)
+                    || settings.references_api_provider(id)
+            }
+        }),
+    );
     let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
         &chats.execution,
         providers.access(),
@@ -605,7 +623,7 @@ async fn bind_controller(
         &create_terminal_routes(chats.terminals.clone()),
         &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
         &provider_catalog_routes,
-        &providers.routes(&browser_sockets, &model_catalog_cache),
+        &provider_routes,
         &generation_routes,
         &folder_routes,
         &saved_search_routes,
