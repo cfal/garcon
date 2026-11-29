@@ -1,7 +1,7 @@
 //! Browser-owned request identities for the ledger's manual Reload.
 
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::{HashMap, hash_map::Entry},
     future::Future,
     rc::Rc,
@@ -33,6 +33,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tokio_util::sync::CancellationToken;
 
 use super::primary_delivery::PrimaryPeer;
+use crate::server_event_wiring::ServerEventWiring;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
 type Requests = RefCell<HashMap<(*const PrimaryPeer, String), ActiveReload>>;
@@ -41,6 +42,7 @@ pub struct ChatReloadHandler {
     registry: Rc<ChatRegistry>,
     reload: Rc<TranscriptReloadService<Vec<CarryOverSegmentRef>>>,
     reader: Rc<TranscriptViewReader>,
+    events: OnceCell<Rc<ServerEventWiring>>,
     requests: Requests,
 }
 
@@ -58,8 +60,17 @@ impl ChatReloadHandler {
             registry,
             reload,
             reader,
+            events: OnceCell::new(),
             requests: Default::default(),
         }
+    }
+
+    pub fn bind_event_wiring(&self, events: Rc<ServerEventWiring>) {
+        // INFALLIBLE: the composition root binds the socket's wiring once before serving.
+        assert!(
+            self.events.set(events).is_ok(),
+            "reload event wiring already bound"
+        );
     }
 
     pub(super) async fn reload(&self, peer: &Rc<PrimaryPeer>, request_id: String, chat_id: String) {
@@ -151,6 +162,8 @@ impl ChatReloadHandler {
         signal: CancellationToken,
         progress: Rc<Progress>,
     ) -> LedgerResult<TranscriptPage> {
+        // INFALLIBLE: the controller binds this handler before serving requests.
+        let events = self.events.get().expect("reload event wiring is bound");
         self.reload
             .reload(
                 chat_id,
@@ -163,9 +176,14 @@ impl ChatReloadHandler {
                 },
             )
             .await?;
-        self.reader
+        // The original sends the replacement through per-chat fanout before the reload reply.
+        let fanout = events.capture_commit_fanout(chat_id);
+        let page = self
+            .reader
             .page(chat_id, Number(100.0), None, None, None)
-            .await
+            .await?;
+        fanout.await;
+        Ok(page)
     }
 
     pub(super) fn cancel(&self, peer: &Rc<PrimaryPeer>, chat_id: &str, request_id: &str) {
