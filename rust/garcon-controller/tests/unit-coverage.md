@@ -27,9 +27,7 @@ every title by name.
 | server/controller/git/__tests__/commit-prefix.test.js | 22 | unreviewed |  |
 | server/controller/git/__tests__/http-error-mapping.test.js | 9 | unreviewed |  |
 | server/controller/git/__tests__/http-error.test.ts | 3 | unreviewed |  |
-| server/controller/lib/__tests__/command-http-error.test.js | 1 | tests | `commandHttpError` is `command_error_response` in `garcon-http/src/routes/chat_commands/` (`fork_handoff.rs` and the other command modules); no Rust test asserts its envelope. Missing: `keeps command validation and domain errors in the same HTTP envelope`. |
 | server/controller/lib/__tests__/command-project-path.test.js | 3 | tests | `garcon-execution/src/command_project_path/tests.rs` (1 test) stand for the file. Missing: `preserves nonblank paths before inspection`, `returns the canonical path from a successful inspection`, `preserves caller-specific errors for every unavailable reason`. |
-| server/controller/lib/__tests__/command-provider-errors.test.ts | 1 | tests | `commandHttpError` is `command_error_response` in `garcon-http/src/routes/chat_commands/` (`fork_handoff.rs` and the other command modules); no Rust test asserts its envelope. Missing: `preserves command failure and retry policy: %s`. |
 | server/controller/lib/__tests__/compose-routes.test.js | 2 | unreviewed |  |
 | server/controller/lib/__tests__/http-compression.test.js | 45 | unreviewed |  |
 | server/controller/lib/__tests__/http-request.test.js | 5 | unreviewed |  |
