@@ -1,0 +1,156 @@
+use std::io;
+
+use garcon_js::path::native;
+use tokio::{fs, io::AsyncWriteExt};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+use crate::errors::{CliError, CliErrorPhase, CliExitCode, argument_error};
+
+#[derive(Clone, Copy)]
+pub struct DocumentOutput<'a> {
+    pub output_path: &'a str,
+    pub phase: CliErrorPhase,
+    pub noun: &'a str,
+    pub no_overwrite_hint: Option<&'a str>,
+}
+
+pub async fn refuse_existing_document_output(input: DocumentOutput<'_>) -> Result<(), CliError> {
+    match file_access(input.output_path).await {
+        Ok(()) => Err(already_exists(input)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(CliError::new(
+            input.phase,
+            format!(
+                "cannot inspect {} output path: {}",
+                input.noun, input.output_path
+            ),
+            CliExitCode::ConnectionFailure,
+        )
+        .with_cause(error)),
+    }
+}
+
+fn already_exists(input: DocumentOutput<'_>) -> CliError {
+    argument_error(format!(
+        "output already exists; {}: {}",
+        input
+            .no_overwrite_hint
+            .unwrap_or("use --force to replace it"),
+        input.output_path
+    ))
+}
+
+async fn file_access(path: &str) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let path = path.to_owned();
+        tokio::task::spawn_blocking(move || {
+            rustix::fs::access(path.as_str(), rustix::fs::Access::EXISTS).map_err(io::Error::from)
+        })
+        .await?
+    }
+    #[cfg(not(unix))]
+    {
+        fs::metadata(path).await.map(|_| ())
+    }
+}
+
+pub async fn publish_atomic_document(
+    input: DocumentOutput<'_>,
+    document: &str,
+    force: bool,
+    temporary_suffix: &str,
+    signal: Option<&CancellationToken>,
+    random_uuid: impl FnOnce() -> Uuid,
+) -> Result<(), CliError> {
+    let temporary_path = native::join(&[
+        &native::dirname(input.output_path),
+        &format!(
+            ".{}.{temporary_suffix}-{}.tmp",
+            native::basename(input.output_path),
+            random_uuid()
+        ),
+    ]);
+    let result = publish(input, document, force, &temporary_path, signal).await;
+    let _ = fs::remove_file(&temporary_path).await;
+    result
+}
+
+async fn publish(
+    input: DocumentOutput<'_>,
+    document: &str,
+    force: bool,
+    temporary_path: &str,
+    signal: Option<&CancellationToken>,
+) -> Result<(), CliError> {
+    let failed = |error| {
+        CliError::new(
+            input.phase,
+            format!("failed to write {}: {}", input.noun, input.output_path),
+            CliExitCode::ConnectionFailure,
+        )
+        .with_cause(error)
+    };
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(temporary_path).await.map_err(failed)?;
+    file.write_all(document.as_bytes()).await.map_err(failed)?;
+    file.flush().await.map_err(failed)?;
+    drop(file);
+    if signal.is_some_and(CancellationToken::is_cancelled) {
+        return Err(CliError::new(
+            input.phase,
+            "terminal interrupted",
+            CliExitCode::Interrupted,
+        ));
+    }
+    if force {
+        fs::rename(temporary_path, input.output_path)
+            .await
+            .map_err(failed)
+    } else {
+        match fs::hard_link(temporary_path, input.output_path).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                Err(already_exists(input))
+            }
+            Err(error) if unsupported_link(&error) => Err(CliError::new(
+                input.phase,
+                format!(
+                    "output filesystem does not support atomic no-overwrite publication; {}: {}",
+                    input
+                        .no_overwrite_hint
+                        .unwrap_or("use --force or choose a different destination"),
+                    input.output_path
+                ),
+                CliExitCode::ConnectionFailure,
+            )
+            .with_cause(error)),
+            Err(error) => Err(failed(error)),
+        }
+    }
+}
+
+fn unsupported_link(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    if let Some(code) = error.raw_os_error() {
+        use rustix::io::Errno;
+        let errno = Errno::from_raw_os_error(code);
+        return [
+            Errno::PERM,
+            Errno::NOTSUP,
+            Errno::OPNOTSUPP,
+            Errno::NOSYS,
+            Errno::MLINK,
+        ]
+        .contains(&errno);
+    }
+    #[cfg(windows)]
+    if error.raw_os_error() == Some(1142) {
+        return true;
+    }
+    error.kind() == io::ErrorKind::Unsupported
+}

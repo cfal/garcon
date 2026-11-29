@@ -1326,6 +1326,7 @@ dependencies = [
  "garcon-outbound",
  "getrandom 0.4.3",
  "hmac 0.12.1",
+ "indexmap",
  "regex",
  "rustix",
  "serde",
@@ -1336,6 +1337,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
+ "uuid",
 ]
 
 [[package]]
