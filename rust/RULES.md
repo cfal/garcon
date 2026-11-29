@@ -382,6 +382,15 @@ the user corrects how a port behaves, the correction is added under
 - Before porting a module another lane owns, or asking for it, look for it in
   `origin/rust-server`; it may already be there.
 
+- A planted bug is restored with a fresh modification time: `touch` the
+  restored file, or restore it with `git checkout`. Cargo decides what to
+  rebuild from modification times, and a file put back by renaming a backup
+  keeps its old one, so the next build silently reuses the planted artifact.
+  A run after a restore counts only if the build recompiled the crate.
+- A gate for a commit that touches a `Cargo.toml` includes
+  `cargo test -p garcon-server --test workspace_structure`, and a gate for
+  shared code runs the tests of every crate that uses it.
+
 ## Reports
 
 - A report to the manager is at most six short lines: the commit hash and

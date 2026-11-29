@@ -85,11 +85,12 @@ fn parse_options() -> Result<Options, String> {
 
 async fn http_worker(options: &Options, measure_from: Instant, end: Instant) -> WorkerResult {
     let mut result = WorkerResult::default();
-    let uri: hyper::Uri = options.url.parse().expect("the URL was validated");
-    let authority = uri
-        .authority()
-        .expect("http URLs have an authority")
-        .clone();
+    let Ok(uri) = options.url.parse::<hyper::Uri>() else {
+        return result;
+    };
+    let Some(authority) = uri.authority() else {
+        return result;
+    };
     let Ok(stream) = TcpStream::connect(authority.as_str()).await else {
         result.errors += 1;
         return result;
@@ -108,6 +109,7 @@ async fn http_worker(options: &Options, measure_from: Instant, end: Instant) -> 
         .unwrap_or("/")
         .to_string();
     while Instant::now() < end {
+        // INFALLIBLE: path and authority come from the parsed HTTP URI.
         let mut request = Request::get(path.as_str())
             .header(hyper::header::HOST, authority.as_str())
             .body(Empty::<Bytes>::new())
@@ -148,17 +150,16 @@ async fn ws_worker(
     end: Instant,
 ) -> WorkerResult {
     let mut result = WorkerResult::default();
-    let mut request = options
-        .url
-        .as_str()
-        .into_client_request()
-        .expect("the URL was validated");
+    let Ok(mut request) = options.url.as_str().into_client_request() else {
+        return result;
+    };
     if !options.protocols.is_empty() {
-        request.headers_mut().insert(
-            "Sec-WebSocket-Protocol",
-            HeaderValue::from_str(&options.protocols.join(", "))
-                .expect("protocols are header-safe"),
-        );
+        let Ok(protocols) = HeaderValue::from_str(&options.protocols.join(", ")) else {
+            return result;
+        };
+        request
+            .headers_mut()
+            .insert("Sec-WebSocket-Protocol", protocols);
     }
     let Ok((mut socket, _)) = tokio_tungstenite::connect_async(request).await else {
         result.errors += 1;
@@ -221,6 +222,7 @@ async fn main() {
             })
         })
         .collect();
+    // INFALLIBLE: three significant digits are within the supported range of zero to five.
     let mut histogram = Histogram::<u64>::new(3).expect("three significant figures are supported");
     let (mut errors, mut bytes) = (0, 0);
     for worker in workers {
@@ -245,4 +247,39 @@ async fn main() {
             "maxMicros": histogram.max(),
         })
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn malformed_worker_inputs_return_an_empty_result_without_panicking() {
+        let mut options = Options {
+            mode: Mode::Http,
+            url: "invalid url".into(),
+            headers: vec![],
+            protocols: vec![],
+            concurrency: 1,
+            seconds: 0.0,
+            warmup: 0.0,
+        };
+        let now = Instant::now();
+        for url in ["invalid url", "/"] {
+            options.url = url.into();
+            let result = http_worker(&options, now, now).await;
+            assert!(result.latencies.is_empty());
+            assert_eq!(result.errors, 0);
+        }
+        options.url = "invalid url".into();
+        let result = ws_worker(&options, 0, now, now).await;
+        assert!(result.latencies.is_empty());
+        assert_eq!(result.errors, 0);
+
+        options.url = "ws://localhost".into();
+        options.protocols.push("invalid\nheader".into());
+        let result = ws_worker(&options, 0, now, now).await;
+        assert!(result.latencies.is_empty());
+        assert_eq!(result.errors, 0);
+    }
 }

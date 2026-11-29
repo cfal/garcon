@@ -765,13 +765,103 @@ fn append_notice(
 
 #[cfg(test)]
 mod close_tests {
-    use std::ptr;
+    use std::{
+        ptr,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
 
     use garcon_base::errors::DiagnosticError;
-    use rusqlite::ffi;
+    use rusqlite::{
+        ffi,
+        hooks::{AuthAction, AuthContext, Authorization},
+    };
 
     use super::*;
     use crate::{errors::safe_fence_diagnostic, sqlite_operations::SqliteError};
+
+    struct OpenStatement(*mut ffi::sqlite3_stmt);
+
+    impl Drop for OpenStatement {
+        fn drop(&mut self) {
+            // SAFETY: A live statement prevents SQLite from closing its connection.
+            // It was prepared successfully and has not been finalized elsewhere.
+            unsafe { ffi::sqlite3_finalize(self.0) };
+        }
+    }
+
+    fn hold_statement(store: &TranscriptLedgerStore, chat: &str) -> OpenStatement {
+        store
+            .read(chat, |entry| {
+                let mut statement = ptr::null_mut();
+                // SAFETY: The handle is live during preparation. The raw, uncached
+                // statement is finalized by OpenStatement after the tested close.
+                let code = unsafe {
+                    ffi::sqlite3_prepare_v2(
+                        entry.db.handle(),
+                        c"SELECT 1".as_ptr(),
+                        -1,
+                        &mut statement,
+                        ptr::null_mut(),
+                    )
+                };
+                assert_eq!(code, ffi::SQLITE_OK);
+                assert!(!statement.is_null());
+                Ok(OpenStatement(statement))
+            })
+            .unwrap()
+    }
+
+    fn deny_passive_checkpoint(store: &TranscriptLedgerStore, chat: &str) -> Arc<AtomicUsize> {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let count = attempts.clone();
+        store
+            .read(chat, |entry| {
+                entry.db.authorizer(Some(move |context: AuthContext<'_>| {
+                    if matches!(
+                        context.action,
+                        AuthAction::Pragma {
+                            pragma_name: "wal_checkpoint",
+                            pragma_value: Some("PASSIVE"),
+                        }
+                    ) {
+                        count.fetch_add(1, Ordering::Relaxed);
+                        Authorization::Deny
+                    } else {
+                        Authorization::Allow
+                    }
+                }))?;
+                Ok(())
+            })
+            .unwrap();
+        attempts
+    }
+
+    fn cache_of_one(root: &tempfile::TempDir) -> TranscriptLedgerStore {
+        TranscriptLedgerStore::new(
+            root.path().to_str().unwrap(),
+            TranscriptLedgerStoreOptions {
+                connection_cache_size: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    fn initialize(store: &TranscriptLedgerStore, chat: &str) -> TranscriptView {
+        store
+            .initialize_current_view(
+                chat,
+                InitializeViewInput {
+                    view_id: Some(transcript_view_id(&format!("{chat}-view")).unwrap()),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap()
+    }
 
     #[test]
     fn close_errors_remain_concrete_and_the_chat_keeps_its_fence() {
@@ -782,35 +872,13 @@ mod close_tests {
                 TranscriptLedgerStoreOptions::default(),
             )
             .unwrap();
-            let mut statement = ptr::null_mut();
-            store
-                .read("test", |entry| {
-                    // SAFETY: The handle is live during preparation. The raw, uncached
-                    // statement is finalized below, after SQLite refuses to close the
-                    // connection while it owns that statement.
-                    let code = unsafe {
-                        ffi::sqlite3_prepare_v2(
-                            entry.db.handle(),
-                            c"SELECT 1".as_ptr(),
-                            -1,
-                            &mut statement,
-                            ptr::null_mut(),
-                        )
-                    };
-                    assert_eq!(code, ffi::SQLITE_OK);
-                    assert!(!statement.is_null());
-                    Ok(())
-                })
-                .unwrap();
+            let statement = hold_statement(&store, "test");
             let result = if close_all {
                 store.close()
             } else {
                 store.close_chat("test")
             };
-            // SAFETY: A live statement prevents SQLite from closing its connection.
-            // The prepare above succeeded; this is the only finalization.
-            let finalized = unsafe { ffi::sqlite3_finalize(statement) };
-            assert_eq!(finalized, ffi::SQLITE_OK);
+            drop(statement);
             let error = result.unwrap_err();
             let sqlite = error
                 .downcast_ref::<SqliteError>()
@@ -823,5 +891,97 @@ mod close_tests {
             );
             store.close().unwrap();
         }
+    }
+
+    #[test]
+    fn tlv5_l11_04_store_unit_01_attributes_an_eviction_close_failure_and_retries_that_handle_on_shutdown()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let store = cache_of_one(&root);
+        let victim = initialize(&store, "evicted");
+        let statement = hold_statement(&store, "evicted");
+        let healthy = initialize(&store, "healthy");
+
+        assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
+        let error = store.current_view("evicted").unwrap_err();
+        assert_eq!(
+            safe_fence_diagnostic(error.as_ref()).cause_code,
+            "SQLITE_BUSY"
+        );
+        assert!(
+            store
+                .state
+                .borrow()
+                .connections
+                .failed_close
+                .contains_key("evicted")
+        );
+
+        // The pending statement proves that shutdown actually retries the old connection.
+        let retry = store.close().unwrap_err();
+        assert_eq!(
+            retry
+                .downcast_ref::<SqliteError>()
+                .unwrap()
+                .diagnostic_metadata()
+                .code,
+            Some("SQLITE_BUSY")
+        );
+        drop(statement);
+        store.close().unwrap();
+        assert!(store.state.borrow().connections.failed_close.is_empty());
+        assert_eq!(store.current_view("evicted").unwrap(), Some(victim));
+    }
+
+    #[test]
+    fn tlv5_l11_06_store_unit_01_does_not_fence_an_evicted_chat_after_a_passive_checkpoint_failure()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let store = cache_of_one(&root);
+        let victim = initialize(&store, "evicted");
+        let draft = |message: &str| LedgerRowDraft {
+            at: "2026-01-01T00:00:00.000Z".into(),
+            provider_meta: None,
+            data: LedgerRowData::Notice {
+                message: message.into(),
+                detail: LedgerNoticeDetail::Other(serde_json::json!({}).into()),
+            },
+        };
+        store
+            .append("evicted", &victim.view_id, &[draft("before eviction")])
+            .unwrap();
+        let attempts = deny_passive_checkpoint(&store, "evicted");
+        let healthy = initialize(&store, "healthy");
+
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        assert_eq!(store.current_view("healthy").unwrap(), Some(healthy));
+        store
+            .append("evicted", &victim.view_id, &[draft("after eviction")])
+            .unwrap();
+        let rows = store.current_rows("evicted").unwrap();
+        assert_eq!(rows.len(), 2);
+        for (i, message) in ["before eviction", "after eviction"]
+            .into_iter()
+            .enumerate()
+        {
+            let row = &rows[i];
+            assert_eq!((&row.view_id, row.ordinal), (&victim.view_id, i as u64 + 1));
+            assert!(
+                matches!(&row.data, LedgerRowData::Notice { message: actual, .. } if actual == message)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn tlv5_l11_06_store_unit_02_completes_chat_deletion_after_a_passive_checkpoint_failure()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let store = cache_of_one(&root);
+        initialize(&store, "deleted");
+        let attempts = deny_passive_checkpoint(&store, "deleted");
+
+        store.delete_chat("deleted").unwrap();
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        assert!(!root.path().join("deleted").exists());
     }
 }
