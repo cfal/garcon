@@ -327,6 +327,106 @@ fn qualifies_submission_retries_by_canonical_attachment_identity() {
 }
 
 #[test]
+fn tlv5_chat_row_02_appends_and_deduplicates_chat_rows_without_fencing() {
+    let temp = tempfile::tempdir().unwrap();
+    let ledger = store(temp.path());
+    let view = initialize(&ledger, "ledger", &[]);
+    let original = LedgerCliRowNoticeDetail {
+        client_message_id: "chat-row-1".into(),
+        presentation: json!({"style": "notice"}).into(),
+        format: CliRowFormat::Plain,
+        disclosure: CliBodyDisclosure::Expanded,
+        title: Some("Deployment".into()),
+    };
+    let message = "  notice content\n";
+    let submit = |at: &str, message: &str, detail: &LedgerCliRowNoticeDetail| {
+        ledger.append_chat_row(
+            "ledger",
+            AppendChatRowRequest {
+                view_id: &view.view_id,
+                at,
+                message,
+                detail,
+            },
+        )
+    };
+    let first = submit(
+        AT,
+        message,
+        &LedgerCliRowNoticeDetail {
+            title: Some("  Deployment  ".into()),
+            ..original.clone()
+        },
+    )
+    .unwrap();
+    assert!(first.inserted);
+    assert_eq!((first.row.ordinal, first.row.at.as_str()), (1, AT));
+    assert!(matches!(&first.row.data, LedgerRowData::Notice {
+        message: stored, detail: LedgerNoticeDetail::CliRow(detail),
+    } if stored == message && detail == &original));
+    let retry = submit("2026-11-28T09:00:01.000Z", message, &original).unwrap();
+    assert!(!retry.inserted);
+    assert_eq!(retry.row, first.row);
+
+    let differences = [
+        LedgerCliRowNoticeDetail {
+            title: Some("Different title".into()),
+            ..original.clone()
+        },
+        LedgerCliRowNoticeDetail {
+            format: CliRowFormat::Markdown,
+            ..original.clone()
+        },
+        LedgerCliRowNoticeDetail {
+            disclosure: CliBodyDisclosure::Collapsed,
+            ..original.clone()
+        },
+        LedgerCliRowNoticeDetail {
+            presentation: json!({"style": "custom", "customStyle": {
+                "lightAccent": "#7c3aed", "darkAccent": "#c4b5fd",
+            }})
+            .into(),
+            ..original.clone()
+        },
+    ];
+    for error in differences
+        .iter()
+        .map(|detail| submit(AT, message, detail).unwrap_err())
+        .chain([
+            submit(AT, "changed", &original).unwrap_err(),
+            ledger
+                .append_input_and_compose(
+                    "ledger",
+                    request(&view, &input("chat-row-1", "user collision")),
+                )
+                .unwrap_err(),
+        ])
+    {
+        assert!(matches!(error.downcast_ref::<LedgerError>(), Some(
+            LedgerError::SubmissionConflict { client_message_id }
+        ) if client_message_id == "chat-row-1"));
+    }
+    let second = submit(
+        AT,
+        message,
+        &LedgerCliRowNoticeDetail {
+            client_message_id: "chat-row-2".into(),
+            presentation: json!({"style": "info"}).into(),
+            title: None,
+            ..original
+        },
+    )
+    .unwrap();
+    assert!(second.inserted);
+    assert_eq!(second.row.ordinal, 2);
+    ledger.close().unwrap();
+    assert_eq!(
+        store(temp.path()).current_rows("ledger").unwrap(),
+        [first.row, second.row]
+    );
+}
+
+#[test]
 fn rejects_a_chat_row_collision_with_an_existing_user_input_without_fencing() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(temp.path());
