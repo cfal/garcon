@@ -31,7 +31,7 @@ use garcon_chats::{
     native_activity::OperationalNotice,
     store::{ChatRegistry, ChatRegistryOptions, ReferenceLease, RetainReferences},
 };
-use garcon_contract::{chat_id::parse_chat_id, executors::LOCAL_EXECUTOR_ID};
+use garcon_contract::{chat_id::ChatId, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
     chat_selection_service::{ChatPreambleSelectionService, ChatPreambleSelectionServiceDeps},
     command_chat_projection::CommandChatProjection,
@@ -49,7 +49,7 @@ use garcon_http::{
     },
     server_event_wiring::ServerEventWiring,
     terminal_controller::TerminalController,
-    ws::{BrowserChatServices, BrowserSockets},
+    ws::{BrowserChatServices, BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::{
     execution_runtime::ExecutionRuntimeApi, host::AgentLogger, resources::ExecutorResult,
@@ -368,7 +368,7 @@ pub(crate) async fn start_chat_surface(
                 let sockets = Rc::downgrade(&sockets);
                 move |event| {
                     if let Some(sockets) = sockets.upgrade() {
-                        sockets.publish("chat", &serde_json::to_vec(&event)?.into());
+                        sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
                     }
                     Ok(())
                 }
@@ -466,7 +466,7 @@ pub(crate) async fn start_chat_surface(
                 let mark_search_catalog_dirty = mark_search_catalog_dirty.clone();
                 move |chat| {
                     if let Some(wiring) = wiring.upgrade() {
-                        let chat = parse_chat_id(&serde_json::Value::String(chat.into()))?;
+                        let chat = ChatId::parse_str(chat)?;
                         wiring.notify_agent_handoff(&chat, mark_search_catalog_dirty.clone());
                     }
                     Ok(())
@@ -496,7 +496,7 @@ pub(crate) async fn start_chat_surface(
             };
             match event {
                 ChatSurfaceEvent::Notice(chat, kind, message, detail) => {
-                    let chat = parse_chat_id(&serde_json::Value::String((*chat).into()))?;
+                    let chat = ChatId::parse_str(chat)?;
                     wiring.notify_operational_notice(
                         &chat,
                         *kind,
@@ -506,7 +506,7 @@ pub(crate) async fn start_chat_surface(
                     )?;
                 }
                 ChatSurfaceEvent::SettingsCommitted(chat) => {
-                    let chat = parse_chat_id(&serde_json::Value::String((*chat).into()))?;
+                    let chat = ChatId::parse_str(chat)?;
                     wiring.notify_chat_settings_updated(&chat, mark_search_catalog_dirty.clone());
                 }
                 ChatSurfaceEvent::ExecutorProcessingChanged(executor) => {
@@ -730,6 +730,10 @@ impl StartedChatSurface {
 
     pub(crate) fn registry(&self) -> Rc<ChatRegistry> {
         self.chats.clone()
+    }
+
+    pub(crate) fn transcript_reader(&self) -> Rc<TranscriptViewReader> {
+        self.reader.clone()
     }
 
     pub(crate) fn repair_metadata(&self) {

@@ -370,6 +370,32 @@
       "noise": []
     },
     {
+      "name": "run-handoff-missing-project",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Project path not found: {{projectDir}}/missing",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/run"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
       "name": "fork-run",
       "expected": {
         "body": {

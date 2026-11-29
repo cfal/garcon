@@ -1,9 +1,8 @@
 //! Ports `common/chat-id-discovery.ts`.
 
 use garcon_js::trim;
-use serde_json::Value;
 
-use crate::chat_id::{ChatId, parse_chat_id};
+use crate::chat_id::ChatId;
 use crate::transcript_notice_details::ChatIdDiscoveryFailureReason;
 
 pub const CHAT_ID_DISCLOSURE_OPEN: &str = "<garcon-chat-id>";
@@ -18,7 +17,7 @@ pub fn parse_chat_id_disclosure(content: &str) -> Option<ChatId> {
     let value = trim(content)
         .strip_prefix(CHAT_ID_DISCLOSURE_OPEN)?
         .strip_suffix(CHAT_ID_DISCLOSURE_CLOSE)?;
-    parse_chat_id(&Value::String(value.to_owned())).ok()
+    ChatId::parse_str(value).ok()
 }
 
 pub fn chat_id_disclosure_notice_content(chat_id: &ChatId) -> String {

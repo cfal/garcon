@@ -8,7 +8,7 @@ use garcon_contract::ws_events::{
     ChatListRefreshRequestedMessage, ChatTitleUpdatedMessage, ServerWsMessage,
     is_chat_list_invalidation_reason,
 };
-use garcon_http::ws::BrowserSockets;
+use garcon_http::ws::{BrowserSockets, CHAT_TOPIC};
 use garcon_stores::settings::{SettingsChange, SettingsStore};
 
 pub(super) fn wire_settings_changes(
@@ -39,7 +39,7 @@ pub(super) fn wire_settings_changes(
             _ => return Ok(()),
         };
         if let Some(sockets) = sockets.upgrade() {
-            sockets.publish("chat", &serde_json::to_vec(&event)?.into());
+            sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
         }
         Ok(())
     })))

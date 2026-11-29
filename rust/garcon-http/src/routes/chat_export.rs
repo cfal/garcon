@@ -2,16 +2,14 @@
 
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError, errors::ErrorInput, http_error::json_error_from_unknown,
-};
+use garcon_base::domain_error::DomainError;
 use garcon_chats::transcript_export::{TranscriptExportRequest, TranscriptExportService};
 use garcon_contract::{
     chat_export_contracts::{
         TranscriptExportFormat, canonical_transcript_export_categories,
         is_transcript_export_category, is_transcript_export_format,
     },
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
 };
 use http::{
     HeaderValue, Method, StatusCode,
@@ -20,7 +18,10 @@ use http::{
 use serde_json::Value;
 use url::Url;
 
-use crate::{compose_routes::RouteMap, http_route::response, http_route_types::Route};
+use crate::{
+    compose_routes::RouteMap, http_route::response, http_route_types::Route,
+    json_route::unknown_error_response,
+};
 
 pub const CHAT_EXPORT_PATH: &str = "/api/v1/chats/export";
 
@@ -43,10 +44,7 @@ pub fn create_chat_export_routes(service: &Rc<TranscriptExportService>) -> Route
                     );
                     reply
                 }
-                Err(error) => {
-                    json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?
-                        .map(Some)
-                }
+                Err(error) => unknown_error_response(error.as_ref())?,
             };
             reply
                 .headers_mut()
@@ -87,8 +85,8 @@ fn export_query(url: &Url) -> Result<TranscriptExportRequest, DomainError> {
     let exclusions = url.query_pairs().filter_map(|(key, value)| (key == "exclude").then_some(value)).map(|value| {
         is_transcript_export_category(&Value::String(value.into_owned())).ok_or_else(|| DomainError::new_validation("exclude must be one of: tool-calls, tool-results, reasoning, permissions, diagnostics, handoffs"))
     }).collect::<Result<Vec<_>, _>>()?;
-    let chat_id = parse_chat_id(&Value::String(raw_id.into_owned()))
-        .map_err(|e| DomainError::new_validation(e.to_string()))?;
+    let chat_id =
+        ChatId::parse_str(&raw_id).map_err(|e| DomainError::new_validation(e.to_string()))?;
     Ok(TranscriptExportRequest {
         chat_id,
         format,

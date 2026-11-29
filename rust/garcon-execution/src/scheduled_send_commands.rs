@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use garcon_contract::{
     agents::AgentExecutionPolicy,
     chat_command_contracts::QueueEntryCreateCommandRequest,
-    chat_id::{ChatId, parse_chat_id},
+    chat_id::ChatId,
     error_codes::ErrorCode,
     scheduled_prompts::{
         ScheduledPromptBusyBehavior, ScheduledPromptExecutionSelection, has_leading_slash_command,
@@ -19,7 +19,6 @@ use garcon_contract::{
     },
 };
 use garcon_js::trim;
-use serde_json::Value;
 
 use crate::{
     command_support::{CommandSupport, assert_content, validation},
@@ -62,7 +61,7 @@ async fn submit(
     input: ScheduledExistingChatInput,
 ) -> ExecutionOperationResult<ScheduledExistingChatOutcome> {
     assert_content(&input.command, None)?;
-    let chat_id = parse_chat_id(&Value::String(trim(&input.chat_id).into()))
+    let chat_id = ChatId::parse_str(trim(&input.chat_id))
         .map_err(|_| validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404))?;
     support
         .with_chat_mutation_lock(chat_id.clone(), move |deadline| async move {

@@ -2,13 +2,13 @@
 
 Build: `native`
 
-Passed: 12133/12744 cases
-Matched natively: 12133/12744 cases
-Matched via fallback: 0/12744 cases
-Unported: 407/12744 cases
-Blocked by an unported step: 24/12744 cases
-After an unported write: 180/12744 cases
-Mismatching: 0/12744 cases
+Passed: 12478/12752 cases
+Matched natively: 12478/12752 cases
+Matched via fallback: 0/12752 cases
+Unported: 70/12752 cases
+Blocked by an unported step: 24/12752 cases
+After an unported write: 180/12752 cases
+Mismatching: 0/12752 cases
 
 ## Scenarios
 
@@ -45,11 +45,12 @@ Mismatching: 0/12744 cases
 | chat-clear-seeded | 8/8 | 8/8 | 0 | 0 | 0 | 0 |
 | chat-controls-seeded | 25/25 | 25/25 | 0 | 0 | 0 | 0 |
 | chat-order | 31/31 | 31/31 | 0 | 0 | 0 | 0 |
+| chat-parent | 8/8 | 8/8 | 0 | 0 | 0 | 0 |
 | chat-queue-seeded | 27/27 | 27/27 | 0 | 0 | 0 | 0 |
 | chat-read-seeded | 21/21 | 21/21 | 0 | 0 | 0 | 0 |
 | chat-run-reload-seeded | 17/17 | 17/17 | 0 | 0 | 0 | 0 |
 | chat-start-seeded | 4/4 | 4/4 | 0 | 0 | 0 | 0 |
-| chat-tags | 210/547 | 210/547 | 337 | 0 | 0 | 0 |
+| chat-tags | 547/547 | 547/547 | 0 | 0 | 0 | 0 |
 | chat-transcript-seeded | 31/31 | 31/31 | 0 | 0 | 0 | 0 |
 | commands | 9/9 | 9/9 | 0 | 0 | 0 | 0 |
 | duplicate-http-headers | 5/5 | 5/5 | 0 | 0 | 0 | 0 |

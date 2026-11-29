@@ -61,7 +61,7 @@ use garcon_http::{
         combined_messages::{CombinedMessageRoutes, create_combined_message_routes},
     },
     server_event_wiring::{ServerEventWiring, ServerEventWiringDeps},
-    ws::{BrowserSockets, ChatSessionStateHandler, ChatSubscribeHandler},
+    ws::{BrowserSockets, CHAT_TOPIC, ChatSessionStateHandler, ChatSubscribeHandler},
 };
 use garcon_interface::{
     host::AgentLogger, resources::ExecutorResult, transcript::AgentTranscriptSourceLocation,
@@ -420,7 +420,7 @@ impl ChatReadSurface {
                 let sockets = Rc::downgrade(sockets);
                 Rc::new(move |event| {
                     if let Some(sockets) = sockets.upgrade() {
-                        sockets.publish("chat", &serde_json::to_vec(&event)?.into());
+                        sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
                     }
                     Ok(())
                 })
@@ -429,7 +429,7 @@ impl ChatReadSurface {
                 let sockets = Rc::downgrade(sockets);
                 Rc::new(move |event| {
                     if let Some(sockets) = sockets.upgrade() {
-                        sockets.publish("chat", &serde_json::to_vec(&event)?.into());
+                        sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
                     }
                     Ok(())
                 })
