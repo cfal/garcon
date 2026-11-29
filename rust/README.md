@@ -77,10 +77,10 @@ container command to run that role instead. The Rust image does not supply
 the TypeScript CLI in place of a missing Rust CLI. The Docker Compose files
 and publication workflow continue to select the TypeScript image.
 
-The Linux **Rust Parity** workflow has a manual `native` input. Enable it to
-add a release workspace build and native replay to the existing Cargo test,
-original replay, and front-door replay lane. While the port is incomplete,
-the native replay reports unported cases separately and fails on mismatches.
+The Linux **Rust Parity** job always tests and builds the release workspace,
+including the native-worker interop in both dial directions. It replays the
+original, front door, and native controller. Native replay permits no unported
+cases and checks the complete generated `parity/replay-report-native.md`.
 
 ## The verification loop
 
@@ -461,6 +461,67 @@ The demonstration is `common/base-path.ts`: its recording is in
 `rust/garcon-cases/tests/cases/common/base-path`, and
 `rust/garcon-cases/tests/common_base_path.rs` ports the two functions beside
 the ported unit tests and replays all 155 cases.
+
+## Unit coverage dispositions
+
+Every original unit test file has one row in a disposition table, so a port can
+be audited file by file instead of by a search for ported test names. A table
+lives at `rust/<crate>/tests/unit-coverage.md` and holds the files that crate
+ports:
+
+| Original file | Tests | Status | Coverage |
+| --- | ---: | --- | --- |
+| server-agents/codex/src/agents/codex/__tests__/usage-format.test.ts | 26 | tests | `tests/usage_format.rs`: `recorded_codex_usage_lines_match`. |
+| server-agents/codex/src/agents/codex/app-server/__tests__/build-user-input.test.js | 7 | recording | `tests/cases/app-server-request-builders` (184 cases). |
+| server-agents/codex/src/agents/codex/app-server/__tests__/paginated-history-source-long.test.js | 1 | suite | `codex-scripted-paginated-history.test.ts`. |
+| <path> | <count> | not applicable | <the reason none of the port applies> |
+| <path> | <count> | unreviewed | |
+
+- `Original file` is the repository path of a `*.test.*` or `*.spec.*` file
+  under `server/**/__tests__`, `server-agents/**/__tests__`,
+  `common/__tests__` or `cli/__tests__`. It appears in exactly one table.
+- `Tests` is the number of declarations in the file; an `it.each` table counts
+  once. The checker recounts the file, so the row changes with it.
+- `Status` is `tests` (Rust tests), `recording` (a directory under
+  `tests/cases`), `suite` (an integration or scripted suite), `not applicable`
+  (with the reason), or `unreviewed`, the state a row starts in.
+- `Coverage` names the Rust tests, the recording or the suite, and says where a
+  named behavior has no Rust test. A cell cannot contain `|`.
+
+The checker runs in about a second and prints the file, test and unreviewed
+counts of every table:
+
+```bash
+bun test ./rust/parity/src/__tests__/unit-coverage.test.ts
+```
+
+It fails when a file has no row or has two, when a row names a file that does
+not exist, when the `Tests` count is stale, and on a malformed row. A new
+original test file fails it until it has a row; a moved test takes its row
+along. The checker reads the path and the count of a row; what the `Coverage`
+cell claims is the owner's statement.
+
+Rows start in the table of the crate that owns the original's directory. An
+owner may move a row to the table of the crate that actually covers the file.
+
+| Original path | Table |
+| --- | --- |
+| `cli/` | `garcon-cli` |
+| `common/` | `garcon-contract` |
+| `server/common/` | `garcon-base` |
+| `server/runtime/` | `garcon-runtime` |
+| `server/remote/transport/` | `garcon-link` |
+| the rest of `server/remote/` | `garcon-executor` |
+| `server/controller/ledger/` | `garcon-ledger` |
+| `server/controller/chats/` | `garcon-chats` |
+| `server/controller/chat-execution/`, `commands/`, `agents/`, `executors/` | `garcon-execution` |
+| `server/controller/routes/`, `ws/` | `garcon-http` |
+| `server/controller/auth/`, `api-providers/`, `settings/`, `snippets/`, `preambles/`, `chat-boards/`, `chat-canvas/`, `tickets/`, `scheduled-prompts/`, `pull-request-reviews/` | `garcon-stores` |
+| the rest of `server/controller/` | `garcon-controller` |
+| `server-agents/interface/` | `garcon-interface` |
+| `server-agents/common/src/search/` | `garcon-search` |
+| the rest of `server-agents/common/` | `garcon-agents-common` |
+| `server-agents/<id>/` | `garcon-agent-<id>` |
 
 ## Shadowing the end-to-end suites
 

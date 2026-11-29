@@ -124,6 +124,7 @@ pub fn no_delay_connector() -> HttpConnector {
 
 /// The value for `X-Forwarded-For` that names a client connection.
 pub fn forwarded_for(peer: std::net::SocketAddr) -> HeaderValue {
+    // INFALLIBLE: IP address display uses only ASCII digits, hex digits, dots and colons.
     HeaderValue::from_str(&peer.ip().to_string()).expect("an IP address is a valid header value")
 }
 
@@ -202,6 +203,7 @@ impl Proxy {
             .uri()
             .path_and_query()
             .map_or("/", |value| value.as_str());
+        // INFALLIBLE: the request line uses the parsed method, path and HTTP version.
         let mut upstream_request = Request::builder()
             .method(request.method())
             .uri(path)
