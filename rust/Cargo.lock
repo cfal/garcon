@@ -1379,6 +1379,7 @@ dependencies = [
  "garcon-link",
  "garcon-stores",
  "indexmap",
+ "regress",
  "rusqlite",
  "serde",
  "serde_json",
