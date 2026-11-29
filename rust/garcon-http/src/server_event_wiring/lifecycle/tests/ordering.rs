@@ -33,7 +33,11 @@ fn append_failure_notice(ledger: &TranscriptLedgerService, view: &TranscriptView
         .unwrap();
 }
 
-struct FailedDirectorySettlement(Rc<TranscriptLedgerService>, TranscriptViewId);
+struct FailedDirectorySettlement {
+    ledger: Rc<TranscriptLedgerService>,
+    view: TranscriptViewId,
+    before_notice: Box<dyn Fn()>,
+}
 
 #[async_trait(?Send)]
 impl WorkingDirectorySettlementPort for FailedDirectorySettlement {
@@ -45,7 +49,8 @@ impl WorkingDirectorySettlementPort for FailedDirectorySettlement {
     ) -> ExecutorResult<WorkingDirectorySettlement> {
         assert_eq!(chat_id, CHAT);
         assert!(is_current());
-        append_failure_notice(&self.0, &self.1);
+        (self.before_notice)();
+        append_failure_notice(&self.ledger, &self.view);
         Ok(WorkingDirectorySettlement::Failed {
             message: CWD_FAILURE.into(),
         })
@@ -58,18 +63,34 @@ async fn publishes_working_directory_notice_and_idle_phase_before_reporting_fail
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let view = transcript_view_id("cwd-settlement").unwrap();
+            let (release, held) = oneshot::channel::<()>();
+            let (entered, waiting) = oneshot::channel();
+            let barrier = RefCell::new(Some((entered, held)));
+            let queue = Rc::new(std::cell::OnceCell::<Rc<super::super::ChatTaskQueue>>::new());
             let fixture = Fixture::build(
                 workspace.path(),
                 |_, ledger| FixturePorts {
-                    working_directory_settlement: Some(Rc::new(FailedDirectorySettlement(
-                        ledger.clone(),
-                        view.clone(),
-                    ))),
+                    working_directory_settlement: Some(Rc::new(FailedDirectorySettlement {
+                        ledger: ledger.clone(),
+                        view: view.clone(),
+                        before_notice: Box::new({
+                            let queue = queue.clone();
+                            move || {
+                                let (entered, held) = barrier.take().unwrap();
+                                drop(queue.get().unwrap().schedule(CHAT, "hold notice fanout", async move {
+                                    entered.send(()).unwrap();
+                                    held.await?;
+                                    Ok(())
+                                }));
+                            }
+                        }),
+                    })),
                     ..Default::default()
                 },
                 |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
             )
             .await;
+            assert!(queue.set(fixture.wiring.queue.clone()).is_ok());
             fixture.store.initialize_current_view(CHAT, InitializeViewInput {
                 view_id: Some(view),
                 content_start_ordinal: 1,
@@ -83,21 +104,6 @@ async fn publishes_working_directory_notice_and_idle_phase_before_reporting_fail
             fixture.wiring.wait_for_idle().await.unwrap();
             fixture.events.borrow_mut().clear();
 
-            let (release, held) = oneshot::channel::<()>();
-            let (entered, waiting) = oneshot::channel();
-            let barrier = RefCell::new(Some((entered, held)));
-            let _subscription = fixture.coordinator.on_turn_settled({
-                let queue = fixture.wiring.queue.clone();
-                move |chat, _| {
-                    let (entered, held) = barrier.take().unwrap();
-                    drop(queue.schedule(chat, "hold notice fanout", async move {
-                        entered.send(()).unwrap();
-                        held.await?;
-                        Ok(())
-                    }));
-                    Ok(())
-                }
-            });
             let turn = TurnEventMetadata {
                 turn_id: Some(TURN.into()),
                 client_request_id: Some(REQUEST.into()),
