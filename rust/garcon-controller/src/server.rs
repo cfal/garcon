@@ -690,6 +690,7 @@ async fn bind_listener(
 
 #[cfg(test)]
 mod tests {
+    mod share_shutdown;
     mod stalled_handoff;
 
     use std::collections::BTreeMap;
