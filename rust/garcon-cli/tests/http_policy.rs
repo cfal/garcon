@@ -1,7 +1,7 @@
 use std::{path::Path, process::ExitCode};
 
 use garcon_cli::{
-    discovery::{RuntimeDiscoveryOptions, discover_runtime},
+    discovery::{RuntimeConnection, RuntimeDiscoveryOptions, discover_runtime},
     garcon_client::{GarconClient, GarconClientError},
 };
 use garcon_contract::{cli_runtime_paths::RuntimeSelection, executors::UpdateExecutorRequest};
@@ -23,6 +23,12 @@ async fn main() -> ExitCode {
             }
         };
     }
+    if let [mode, config, broken_url] = args.as_slice()
+        && mode == "probe-receipt-errors"
+    {
+        probe_receipt_errors(config, broken_url).await;
+        return ExitCode::SUCCESS;
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -42,6 +48,49 @@ async fn main() -> ExitCode {
         String::from_utf8_lossy(&output.stderr)
     );
     ExitCode::SUCCESS
+}
+
+async fn probe_receipt_errors(config_dir: &str, broken_url: &str) {
+    let runtime = discover_runtime(
+        RuntimeDiscoveryOptions {
+            config_dir,
+            runtime: RuntimeSelection::Controller,
+            server_url: None,
+            signal: None,
+        },
+        |message| eprintln!("{message}"),
+    )
+    .await
+    .unwrap();
+    let broken_connection = RuntimeConnection {
+        base_url: broken_url.into(),
+        instance_id: runtime.connection.instance_id.clone(),
+        endpoint_instance_id: runtime.connection.endpoint_instance_id.clone(),
+        default_executor_id: runtime.connection.default_executor_id.clone(),
+        workspace_name: None,
+        local_capability: runtime.connection.local_capability.clone(),
+        workspace_dir: None,
+    };
+    let client = GarconClient::new(runtime.connection);
+    for (turn, expected_delay) in [("retry-seconds", 3_000), ("retry-cap", 5_000)] {
+        let error = client
+            .get_turn_receipt("1785337200123456", turn, None)
+            .await
+            .unwrap_err();
+        let GarconClientError::Http(error) = error else {
+            panic!("expected HTTP receipt error: {error}");
+        };
+        assert_eq!(error.status, 503);
+        assert_eq!(error.retry_after_ms, Some(expected_delay));
+    }
+    let error = GarconClient::new(broken_connection)
+        .get_turn_receipt("1785337200123456", "interrupted-body", None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, GarconClientError::Transport(_)),
+        "expected receipt body transport error: {error}"
+    );
 }
 
 async fn probe_reserved_executor_id(config_dir: &str, id: &str) -> Result<(), GarconClientError> {

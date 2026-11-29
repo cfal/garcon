@@ -4,6 +4,7 @@ use garcon_cli::{
     errors::CliError,
     parse_options::{OptionSpec, OptionType, parse_options},
     ticket_args::{parse_ticket_cli_command, ticket_parse_options},
+    ticket_commands::apply_ticket_stdin,
 };
 use garcon_contract::{
     cli_runtime_paths::RuntimeSelection, ticket_validation::TicketValidationError,
@@ -54,4 +55,64 @@ fn ticket_verbs_match_the_original_parser() {
             Ok(json::from_slice(&serde_json::to_vec(&command).unwrap()).unwrap())
         },
     );
+}
+
+#[test]
+fn resolves_strict_stdin_into_description_comment_and_closing_comment() {
+    let specs = ticket_parse_options().collect::<Vec<_>>();
+    let parse = |args: &[&str]| {
+        parse_ticket_cli_command(
+            &parse_options(args, &specs).unwrap(),
+            CliConnectionOptions {
+                config_dir: "/synthetic/config".into(),
+                runtime: RuntimeSelection::Auto,
+                server_url: None,
+            },
+            "/synthetic/work",
+        )
+        .unwrap()
+    };
+    let content = "Synthetic\n\ttext\0";
+    for (args, pointer) in [
+        (
+            vec!["ticket", "create", "--title", "Task", "--stdin"],
+            "/input/description",
+        ),
+        (vec!["ticket", "comment", "G-1", "--stdin"], "/body"),
+        (
+            vec![
+                "ticket",
+                "comment-edit",
+                "G-1",
+                "--comment-id",
+                "33333333-3333-4333-8333-333333333333",
+                "--expected-revision",
+                "1",
+                "--stdin",
+            ],
+            "/body",
+        ),
+        (
+            vec![
+                "ticket",
+                "close",
+                "G-1",
+                "--expected-revision",
+                "1",
+                "--stdin",
+            ],
+            "/comment",
+        ),
+    ] {
+        let command = apply_ticket_stdin(parse(&args), content).unwrap();
+        assert!(!command.reads_body_from_stdin);
+        let result = serde_json::to_value(command.operation).unwrap();
+        assert_eq!(
+            result.pointer(pointer).and_then(|value| value.as_str()),
+            Some(content)
+        );
+    }
+    for text in [" \n ", &"x".repeat(49153)] {
+        assert!(apply_ticket_stdin(parse(&["ticket", "comment", "G-1", "--stdin"]), text).is_err());
+    }
 }

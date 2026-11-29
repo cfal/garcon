@@ -1,9 +1,11 @@
 import { createHmac } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { cliRuntimeFile } from '../../../../common/cli-runtime-paths.ts';
 import { runtimeProofPayload } from '../../../../common/server-runtime.ts';
+import { GarconClient, GarconHttpError, GarconTransportError } from '../../../../cli/garcon-client.ts';
 import { newChatDefinition, scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from '../../../../cli/__tests__/schedule-fixtures.ts';
 import catalog from '../fixtures/catalog-query.json';
 import chatCatalog from '../fixtures/chat-catalog.json';
@@ -19,6 +21,7 @@ const instanceId = 'synthetic-controller';
 const capability = `garcon_local_${'a'.repeat(43)}`;
 const startedAt = '2026-01-01T00:00:00.000Z';
 const descriptorPath = cliRuntimeFile(root, 'controller');
+const replacementInstance = 'synthetic-replacement';
 const gatewayRoot = join(root, 'gateway');
 const gatewayInstanceId = 'synthetic-executor-gateway';
 const executorId = '11111111-1111-4111-8111-111111111111';
@@ -86,6 +89,7 @@ let proxyRequests = 0;
 let submission: { chatId: string; clientRequestId: string } | undefined;
 let submittedBody: string | undefined;
 let submissionCount = 0;
+let controlRouteTimes: number[] = [];
 let hold: { path: string; method: string; entered: () => void; wait: Promise<void> } | undefined;
 const proxy = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() {
   proxyRequests++;
@@ -97,6 +101,9 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
   targetRequests.push({ path: url.pathname, query: url.pathname.endsWith('/runtime') ? '' : url.search,
     bearer: request.headers.get('authorization'), instance: request.headers.get('x-garcon-server-instance'),
     method: request.method, body });
+  if (mode === 'control-exhausted' && ['/api/v1/chats/run', '/api/v1/chats/steer'].includes(url.pathname)) {
+    controlRouteTimes.push(performance.now());
+  }
   if (hold && url.pathname === hold.path && request.method === hold.method) {
     hold.entered();
     await hold.wait;
@@ -118,9 +125,21 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
     case '/api/v1/runtime': {
       const challenge = url.searchParams.get('challenge') ?? '';
       const replaced = (mode === 'wait-restarted' && targetRequests.some((entry) => (entry as { path: string }).path === '/api/v1/chats/turn-receipt'))
-        || (mode === 'consult-restarted' && submissionCount > 0);
+        || (['consult-restarted', 'control-stop-replaced'].includes(mode) && submissionCount > 0);
       const executorGateway = mode.startsWith('gateway-') || mode.startsWith('selection-executor') || mode === 'search-role-tool';
       const endpointId = executorGateway ? gatewayInstanceId : instanceId;
+      if (mode === 'selection-executor-timeout') {
+        endpoint.timeout(request, 7);
+        await Bun.sleep(6_000);
+        return new Response(null, { status: 503 });
+      }
+      if (mode === 'selection-replaced-during-proof') {
+        const original = JSON.parse(await readFile(descriptorPath, 'utf8'));
+        const rotated = `garcon_local_${'b'.repeat(43)}`;
+        await writeFile(descriptorPath, JSON.stringify({ ...original, instanceId: replacementInstance, localCapability: rotated }));
+        return Response.json({ schemaVersion: 1, instanceId: replacementInstance, proof: createHmac('sha256', rotated)
+          .update(runtimeProofPayload(replacementInstance, challenge)).digest('base64url') });
+      }
       if (mode === 'selection-executor-busy') return new Response('', { status: 503 });
       return Response.json({ schemaVersion: 1, instanceId: endpointId, proof: createHmac('sha256', capability)
         .update(runtimeProofPayload(endpointId, mode === 'stale-proof' || mode === 'selection-executor-proof' || replaced ? 'stale' : challenge)).digest('base64url') });
@@ -133,15 +152,36 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
         defaultExecutorId: mode.startsWith('gateway-') || mode.startsWith('selection-executor') || mode === 'search-role-tool'
           ? executorId : 'local', workspaceName: 'synthetic' });
     case '/api/v1/models':
+      if (mode === 'consult-held-catalog' && (url.searchParams.get('executorId') !== executorId || url.searchParams.get('agent') !== 'codex')) {
+        return Response.json({ error: 'Expected the captured executor and agent' }, { status: 400 });
+      }
       if (mode === 'consult-handoff') return Response.json({ catalog: { ...catalog.catalog,
         agents: [...catalog.catalog.agents, { ...catalog.catalog.agents[0], id: 'synthetic-agent',
           defaultSettings: { ownerId: 'synthetic-agent', schemaVersion: 1, values: {} } }] } });
-      if (mode.startsWith('consult-') || mode === 'gateway-start') return Response.json(catalog);
+      if (mode.startsWith('consult-')) return Response.json(catalog);
       if (mode === 'redirect') return new Response(null, { status: 302, headers: { Location: '/unexpected' } });
       if (mode === 'redirect-without-location') return new Response(null, { status: 302 });
       if (mode === 'controller-changed') return Response.json({ error: 'Synthetic controller changed', errorCode: 'CLI_CONTROLLER_CHANGED' }, { status: 409 });
       if (mode === 'outcome-unknown') return Response.json({ error: 'Synthetic outcome is unknown', errorCode: 'CLI_OUTCOME_UNKNOWN' }, { status: 503 });
-      if (mode.startsWith('list-')) return Response.json(catalog);
+      if (mode.startsWith('list-')) {
+        const result = structuredClone(catalog);
+        const [agent] = result.catalog.agents;
+        const [provider] = result.catalog.apiProviders;
+        if (mode.startsWith('list-no-execution-policy')) Reflect.deleteProperty(agent!, 'executionPolicy');
+        if (mode.startsWith('list-selection-label')) Object.assign(agent!, {
+          selectionLabel: 'Runtime', executionPolicy: 'literal', acceptsApiProviderEndpoints: false,
+          supportedProtocols: [], defaultModel: 'variant', models: [{ value: 'variant', label: 'Variant', isLocal: true }],
+        });
+        if (mode.startsWith('list-duplicate-provider') || mode.startsWith('list-provider-order')) {
+          result.catalog.apiProviders.push({ ...provider!, id: 'duplicate-provider', endpoints: [] });
+        }
+        if (mode.startsWith('list-provider-order')) agent!.acceptsApiProviderEndpoints = false;
+        if (mode.startsWith('list-provider-incompatible')) {
+          result.catalog.apiProviders.push({ ...provider!, id: 'incompatible', label: 'Incompatible',
+            endpoints: provider!.endpoints.filter((endpoint) => endpoint.id === 'west') });
+        }
+        return Response.json(result);
+      }
       return Response.json({ catalog: { agents: [], apiProviders: [] } });
     case '/api/v1/preambles':
       return Response.json({ revision: mode === 'list-preambles-malformed' ? -1 : 1, preambles: mode === 'list-preambles' ? [{
@@ -203,6 +243,7 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       if (request.method === 'GET') return Response.json({ success: true, chatId, transcriptViewId: 'view-1' });
       const submitted = JSON.parse(body);
       submissionCount++;
+      if (mode === 'metadata-row-stale') return Response.json({ error: 'Synthetic stale view', errorCode: 'STALE_TRANSCRIPT_VIEW' }, { status: 409 });
       if (mode === 'metadata-row-recover' && submissionCount === 1) submittedBody = body;
       if (submittedBody !== undefined && submittedBody !== body) throw new Error('Row retry changed its wire body');
       return Response.json({ success: true, commandType: 'chat-row-add', chatId, clientRequestId: submitted.clientRequestId,
@@ -214,6 +255,8 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       if (mode.endsWith('status-missing')) return Response.json({ error: 'Synthetic missing chat', errorCode: 'SESSION_NOT_FOUND' }, { status: 404 });
       if (mode === 'status-invalid') return Response.json({});
       const limit = Number(url.searchParams.get('limit'));
+      // Catalog lookup changes the owner visible to any subsequent snapshot read.
+      const ownerChanged = mode === 'consult-held-catalog' && targetRequests.some(({ path }) => path === '/api/v1/models');
       const tool = mode === 'status-question' ? {
         type: 'ask-user-question-tool-use', timestamp: startedAt, toolId: 'tool-1', questions: [
           { id: 'q1', prompt: 'Synthetic question', options: [{ id: 'a', label: 'A' }], allowFreeText: true, allowNotes: true },
@@ -227,7 +270,9 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
         : [];
       return Response.json(statusFixture(mode, {
         observedAt: startedAt, messageLimit: limit,
-        chat: { id: chatId, executorId, title: mode === 'status-permission' ? '\u001b[31mSynthetic' : 'Synthetic', agentId: 'codex', agentOwnershipEpoch: 'epoch-1',
+        chat: { id: chatId, executorId: ownerChanged ? 'local' : executorId,
+          title: mode === 'status-permission' ? '\u001b[31mSynthetic' : 'Synthetic', agentId: 'codex',
+          agentOwnershipEpoch: ownerChanged ? 'epoch-2' : 'epoch-1',
           carryOverRevision: 'carry-v1:0', model: 'synthetic-model', apiProviderId: null, modelEndpointId: null, modelProtocol: null,
           permissionMode: 'default', thinkingMode: 'none', projectPath: '/synthetic', tags: [], activityStatus: null,
           canReloadFromNativeHistory: false, activity: { createdAt: null, lastActivityAt: null } },
@@ -256,7 +301,8 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       if (submittedBody !== undefined && submittedBody !== body) throw new Error('Fork retry changed its wire body');
       const lineage = { sourceChatId: mode === 'fork-wrong-source' ? '1785337200123457' : parsed.sourceChatId,
         kind: 'fork', transcriptViewId: 'view-1', ordinal: 3 };
-      const chat = { ...chatCatalog.sessions[0], id: parsed.chatId, lineage };
+      const chat = { ...chatCatalog.sessions[0], id: parsed.chatId, lineage: mode === 'fork-run-wrong-lineage'
+        ? { ...lineage, transcriptViewId: 'other-view', ordinal: 4 } : lineage };
       return Response.json(url.pathname.endsWith('/fork') ? { success: true, chat } : {
         success: true, chat, chatId: parsed.chatId, turnId, clientRequestId: parsed.clientRequestId, commandType: 'fork-run',
         status: 'accepted', acceptedAt: startedAt, parentChatId: null, lineage,
@@ -268,6 +314,10 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       const parsed = JSON.parse(body);
       submission = parsed;
       submissionCount++;
+      if (mode === 'consult-held-catalog' && (parsed.expectedAgentOwnershipEpoch !== 'epoch-1'
+        || !targetRequests.some(({ path, query }) => path === '/api/v1/models' && new URLSearchParams(query).get('executorId') === executorId))) {
+        return Response.json({ error: 'Expected the captured ownership epoch' }, { status: 409 });
+      }
       if (mode.startsWith('gateway-admission-')) {
         const errorCode = mode.slice('gateway-admission-'.length);
         const status = errorCode === 'CLI_CONTROLLER_CHANGED' ? 409 : errorCode === 'CLI_ACCESS_DENIED' ? 403 : 503;
@@ -281,6 +331,10 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
         return Response.json({ error: 'Synthetic busy', errorCode: 'SESSION_BUSY' }, { status: 409 });
       }
       if (mode === 'consult-collision' && submissionCount === 1) return Response.json({ error: 'Synthetic collision', errorCode: 'CHAT_ID_COLLISION' }, { status: 409 });
+      if (mode === 'consult-invalid-body' && submissionCount === 1) {
+        submittedBody = body;
+        return new Response('{"success":true', { status: 202 });
+      }
       if (['consult-retry', 'consult-fenced', 'consult-restarted', 'consult-uncertain'].includes(mode) && submissionCount === 1) {
         submittedBody = body;
         if (mode !== 'consult-fenced') return Response.json({ error: 'Synthetic loss' }, { status: 503 });
@@ -321,20 +375,39 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
     }
     case '/api/v1/chats/stop': {
       const parsed = JSON.parse(body);
+      if (mode === 'control-stop-replaced') {
+        submissionCount++;
+        return new Response('Synthetic intermediary failure', { status: 502 });
+      }
+      if (mode === 'control-stop-recover' && submissionCount++ === 0) {
+        submittedBody = body;
+        return new Response('Synthetic intermediary failure', { status: 502 });
+      }
+      if (mode === 'control-stop-recover' && submittedBody !== body) throw new Error('Stop recovery changed its wire body');
       return Response.json({ success: true, commandType: 'agent-stop', chatId, clientRequestId: parsed.clientRequestId,
-        status: 'accepted', acceptedAt: startedAt, outcome: mode === 'control-stop-failed' ? 'failed'
+        status: 'accepted', acceptedAt: startedAt, outcome: mode === 'control-stop-malformed-outcome' ? 'stopped-somehow'
+          : mode === 'control-stop-failed' ? 'failed'
           : mode === 'control-stop-idle' ? 'already-idle' : 'interrupt-requested',
         parentChatId: null, lineage: null,
-        control: { serverInstanceId: instanceId, queue: { entries: [], steeringEntryId: null, recentlyDispatched: [], pause: null, reorderRevision: 0 }, version: 0, updatedAt: null } });
+        control: mode === 'control-stop-malformed-control' ? { serverInstanceId: instanceId }
+          : { serverInstanceId: instanceId, queue: { entries: [], steeringEntryId: null, recentlyDispatched: [], pause: null, reorderRevision: 0 }, version: 0, updatedAt: null } });
     }
     case '/api/v1/chats/permissions/decision': {
       const parsed = JSON.parse(body);
+      if (mode === 'control-permission-recover' && submissionCount++ === 0) {
+        submittedBody = body;
+        return new Response('Synthetic intermediary failure', { status: 502 });
+      }
+      if (mode === 'control-permission-recover' && submittedBody !== body) throw new Error('Permission recovery changed its wire body');
+      if (mode === 'control-permission-stale') return Response.json({ error: 'Synthetic stale request', errorCode: 'PERMISSION_NOT_ACTIONABLE' }, { status: 409 });
       if (mode === 'control-permission-unknown') return Response.json({ error: 'Synthetic delivery unknown', errorCode: 'PERMISSION_DECISION_OUTCOME_UNKNOWN' }, { status: 503 });
+      if (mode === 'control-permission-not-delivered') return Response.json({ error: 'Synthetic failure',
+        errorCode: 'PERMISSION_DECISION_NOT_DELIVERED', retryable: true }, { status: 503 });
       if (mode === 'control-permission-invalid' || mode === 'control-permission-answer-invalid') {
         return Response.json({ error: 'Synthetic invalid decision', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
       }
       return Response.json({ success: true, commandType: 'permission-decision', chatId, clientRequestId: parsed.clientRequestId,
-        status: mode === 'control-permission-answer-text' ? 'duplicate' : 'accepted', acceptedAt: startedAt });
+        status: ['control-permission-answer-text', 'control-permission-recover'].includes(mode) ? 'duplicate' : 'accepted', acceptedAt: startedAt });
     }
     case '/api/v1/app/session-name': {
       if (mode.endsWith('-title-rejected')) return Response.json({ error: 'Synthetic title rejection', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
@@ -457,6 +530,11 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
         nextBeforeOrdinal: lower > 1 ? lower : null, hasMore: lower > 1, limit });
     }
     case '/api/v1/chats/turn-receipt': {
+      if (mode === 'receipt-errors') {
+        const turn = url.searchParams.get('turnId');
+        return Response.json({ error: 'Synthetic busy' }, { status: 503,
+          headers: { 'Retry-After': turn === 'retry-cap' ? '31536000' : '3' } });
+      }
       if (mode === 'wait-missing' || mode === 'wait-restarted' || mode === 'gateway-restarted') return Response.json({ error: 'Synthetic missing receipt', errorCode: 'TURN_RECEIPT_NOT_FOUND' }, { status: 404 });
       if (mode === 'wait-expired') return Response.json({ error: 'Synthetic expired receipt', errorCode: 'TURN_RESULT_EXPIRED' }, { status: 410 });
       const base = { chatId: submission?.chatId ?? chatId, turnId, clientRequestId: submission?.clientRequestId ?? 'request-1',
@@ -494,6 +572,22 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       return new Response(null, { status: 404 });
   }
 } });
+const brokenBody = createServer((request, response) => {
+  if (request.url?.startsWith('/api/v1/runtime')) {
+    response.socket?.destroy();
+    return;
+  }
+  if (request.url?.startsWith('/api/v1/chats/turn-receipt')) {
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '100', Connection: 'close' });
+    response.write('{"success":true', () => response.socket?.destroy());
+    return;
+  }
+  response.writeHead(404).end();
+});
+await new Promise<void>((resolve) => brokenBody.listen(0, '127.0.0.1', resolve));
+const brokenAddress = brokenBody.address();
+if (!brokenAddress || typeof brokenAddress === 'string') throw new Error('Truncated response fixture did not listen');
+const brokenUrl = `http://127.0.0.1:${brokenAddress.port}`;
 
 try {
   const descriptor = {
@@ -509,13 +603,19 @@ try {
   const output = [];
   const rust = rustBinary ? [rustBinary, '--config-dir', root, '--runtime', 'controller'] : undefined;
   for (mode of ['argv-help', 'argv-version', 'argv-empty', 'argv-invalid-runtime', 'argv-duplicate', 'argv-unknown-option',
-    'argv-rejected-option', 'argv-remote-cwd', 'argv-invalid-answer', 'argv-malformed-answer', 'argv-bad-categories']) {
+    'argv-rejected-option', 'argv-remote-cwd', 'argv-local-file-cwd', 'argv-invalid-answer', 'argv-malformed-answer',
+    'argv-bad-categories', 'argv-row-invalid-utf8', 'argv-resume-empty-stdin', 'argv-ticket-retired-issue']) {
     const invocation: Record<string, string[]> = {
       'argv-help': ['--help'], 'argv-version': ['--version'], 'argv-empty': [],
       'argv-invalid-runtime': ['--runtime', 'garcon', 'list', 'agents'], 'argv-duplicate': ['list', 'agents', '--agent', 'one', '--agent', 'two'],
       'argv-unknown-option': ['list', 'agents', '--not-an-option'], 'argv-rejected-option': ['wait', chatId, '--model', 'synthetic'],
       'argv-remote-cwd': ['--config-dir', root, '--runtime', 'controller', 'start', '--executor', executorId,
         '--cwd', 'relative', '--agent', 'codex', '--model', 'synthetic-model', 'Synthetic prompt'],
+      'argv-local-file-cwd': ['--config-dir', root, '--runtime', 'controller', 'start',
+        '--cwd', descriptorPath, '--agent', 'codex', '--model', 'synthetic-model', 'Synthetic prompt'],
+      'argv-row-invalid-utf8': ['add-row', chatId, '--type', 'notice', '-'],
+      'argv-resume-empty-stdin': ['resume-async', chatId, '-'],
+      'argv-ticket-retired-issue': ['issue', 'list'],
       'argv-invalid-answer': ['permission-answer', chatId, 'occurrence', '--answers', '[]'],
       'argv-malformed-answer': ['permission-answer', chatId, 'occurrence', '--answers', 'not-json'],
       'argv-bad-categories': ['read', chatId, '1', '--include', 'reasoning,'],
@@ -524,6 +624,10 @@ try {
       const args = invocation[mode]!;
       const expected = await run([process.execPath, 'cli/main.ts', ...args]);
       const actual = await run([rustBinary, ...args]);
+      if (['argv-local-file-cwd', 'argv-row-invalid-utf8', 'argv-resume-empty-stdin'].includes(mode)
+        && (expected.status !== 2 || expected.targetRequests.length !== 0 || expected.stdout)) {
+        throw new Error(`Invalid local input did not fail before discovery: ${JSON.stringify(expected)}`);
+      }
       if (JSON.stringify(actual) !== JSON.stringify(expected)) {
         throw new Error(`CLI arguments mismatch: ${JSON.stringify({ expected, actual })}`);
       }
@@ -597,11 +701,46 @@ try {
   const autoExecutor = cliRuntimeFile(autoRoot, 'executor');
   const autoDescriptor = { ...gatewayDescriptor, kind: 'executor-cli', instanceId: gatewayInstanceId };
   await mkdir(join(autoRoot, 'executor'), { recursive: true });
+  mode = 'selection-replaced-during-proof';
+  const observeReplacement = async (argv: string[]) => {
+    await writeFile(descriptorPath, JSON.stringify(descriptor));
+    const result = await run([...argv, 'list', 'agents', '--json']);
+    if (!result.stderr.includes('does not match') || result.targetRequests.length !== 1 || result.targetRequests[0]?.bearer !== null) {
+      throw new Error(`Discovery followed a replaced descriptor or sent credentials: ${JSON.stringify(result)}`);
+    }
+    return result;
+  };
+  const expectedReplacement = await observeReplacement(base);
+  if (rust) {
+    const actual = await observeReplacement(rust);
+    if (JSON.stringify(actual) !== JSON.stringify(expectedReplacement)) {
+      throw new Error(`Descriptor replacement mismatch: ${JSON.stringify({ expected: expectedReplacement, actual })}`);
+    }
+  }
+  await writeFile(descriptorPath, JSON.stringify(descriptor));
+  if (process.platform !== 'win32') {
+    mode = 'selection-config-alias';
+    const alias = join(root, 'controller-alias');
+    await symlink(root, alias, 'dir');
+    const args = ['--config-dir', alias, 'list', 'agents', '--json'];
+    const original = await run([process.execPath, 'cli/main.ts', ...args]);
+    if (original.status !== 0) throw new Error(`Config alias did not discover the controller: ${JSON.stringify(original)}`);
+    if (rustBinary) {
+      const actual = await run([rustBinary, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Descriptor alias mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+  }
+  const refused = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+  const refusedUrl = refused.url.origin;
+  refused.stop(true);
   const selectionCases = [
     'selection-none', 'selection-controller-sole', 'selection-executor-sole', 'selection-controller-tie',
     'selection-controller-newer', 'selection-executor-newer', 'selection-controller-explicit',
     'selection-executor-explicit', 'selection-executor-explicit-missing', 'selection-executor-busy',
     'selection-executor-proof', 'selection-executor-context', 'selection-assertion',
+    'selection-executor-refused', 'selection-executor-reset', 'selection-executor-timeout',
     'selection-invalid-schema', 'selection-invalid-mode', 'selection-invalid-json', 'selection-invalid-started',
     'selection-invalid-kind', 'selection-invalid-symlink',
   ];
@@ -618,6 +757,8 @@ try {
     if (!['selection-none', 'selection-controller-sole', 'selection-executor-explicit-missing'].includes(mode)) {
       const executorStarted = mode === 'selection-controller-tie' ? startedAt : '2026-02-01T00:00:00.000Z';
       const selected = { ...autoDescriptor, startedAt: executorStarted,
+        ...(mode === 'selection-executor-refused' ? { baseUrl: refusedUrl }
+          : mode === 'selection-executor-reset' ? { baseUrl: brokenUrl } : {}),
         ...(mode === 'selection-invalid-schema' ? { schemaVersion: 2 } : {}),
         ...(mode === 'selection-invalid-started' ? { startedAt: 'invalid' } : {}),
         ...(mode === 'selection-invalid-kind' ? { kind: undefined, workspaceDir: '/synthetic' } : {}) };
@@ -633,6 +774,11 @@ try {
     const assertion = mode === 'selection-assertion' ? ['--server', proxy.url.origin] : [];
     const args = ['--config-dir', autoRoot, '--runtime', selection, ...assertion, 'list', 'agents', '--json'];
     const expected = await run([process.execPath, 'cli/main.ts', ...args]);
+    if (['selection-executor-refused', 'selection-executor-reset', 'selection-executor-timeout'].includes(mode)
+      && (expected.status !== 3 || !expected.stderr.includes('No fallback was attempted')
+        || expected.targetRequests.some(({ path }) => path === '/api/v1/cli/context'))) {
+      throw new Error(`Failed executor discovery fell back or leaked credentials: ${JSON.stringify(expected)}`);
+    }
     if (expected.stderr.includes(capability) || expected.targetRequests.some((request) =>
       (request as { path: string; bearer: string | null }).path === '/api/v1/runtime'
       && (request as { bearer: string | null }).bearer !== null)) {
@@ -868,12 +1014,30 @@ try {
       }
     }
   }
+  if (rustHarness) {
+    mode = 'receipt-errors';
+    const client = new GarconClient({ baseUrl: endpoint.url.origin, instanceId, endpointInstanceId: instanceId,
+      defaultExecutorId: 'local', localCapability: capability, workspaceName: null, workspaceDir: null });
+    for (const [turn, expected] of [['retry-seconds', 3000], ['retry-cap', 5000]] as const) {
+      const error = await client.getTurnReceipt(chatId, turn).catch((error: unknown) => error);
+      if (!(error instanceof GarconHttpError) || error.status !== 503 || error.retryAfterMs !== expected) {
+        throw new Error(`Unexpected original receipt error: ${error}`);
+      }
+    }
+    const brokenClient = new GarconClient({ baseUrl: brokenUrl, instanceId, endpointInstanceId: instanceId,
+      defaultExecutorId: 'local', localCapability: capability, workspaceName: null, workspaceDir: null });
+    const error = await brokenClient.getTurnReceipt(chatId, 'interrupted-body').catch((error: unknown) => error);
+    if (!(error instanceof GarconTransportError)) throw new Error(`Original did not classify a broken body as transport: ${error}`);
+    const result = await run([rustHarness, 'probe-receipt-errors', root, brokenUrl]);
+    if (result.status !== 0) throw new Error(`Rust receipt error classification failed: ${JSON.stringify(result)}`);
+  }
   const consultCases = [
     ['consult-start', 'start'], ['consult-async', 'start-async'], ['consult-collision', 'start'],
     ['consult-start-json', 'start'], ['consult-async-json', 'start-async'], ['consult-resume-json', 'resume'],
     ['consult-resume', 'resume'], ['consult-handoff', 'resume'], ['consult-degraded', 'resume'], ['consult-retry', 'resume'], ['consult-fenced', 'resume'],
     ['consult-restarted', 'resume'], ['consult-uncertain', 'resume'], ['consult-title-rejected', 'resume'],
     ['consult-async-title-rejected', 'start-async'], ['consult-minimal', 'resume'], ['consult-same-agent', 'resume'],
+    ['consult-held-catalog', 'resume'], ['consult-invalid-body', 'resume'],
     ['consult-failed', 'resume'], ['consult-retention-pressure', 'resume'],
     ['consult-tags-applied', 'resume'], ['consult-tags-not-applied', 'resume'], ['consult-tags-unknown', 'resume'],
   ] as const;
@@ -889,6 +1053,13 @@ try {
       : [verb, '--cwd', root, '--agent', 'codex', '--model', 'synthetic-model', '--tag', 'review', '--title', 'Synthetic title', 'Synthetic prompt'];
     if (mode.endsWith('-json')) args.push('--json');
     const original = await run([...base, ...args]);
+    if (mode === 'consult-held-catalog' && original.status !== 0) {
+      throw new Error(`Consultation lost the owning executor or epoch: ${JSON.stringify(original)}`);
+    }
+    if (mode === 'consult-invalid-body' && (original.status !== 0
+      || original.targetRequests.filter(({ path }) => path === '/api/v1/chats/run').length !== 2)) {
+      throw new Error(`Consultation did not recover a truncated response body: ${JSON.stringify(original)}`);
+    }
     const runRequest = original.targetRequests.find(({ path }) => path === '/api/v1/chats/run');
     if (mode === 'consult-minimal' || mode === 'consult-same-agent' || mode.startsWith('consult-tags-')) {
       const submitted = JSON.parse(runRequest?.body ?? '{}');
@@ -915,8 +1086,23 @@ try {
       }
     }
   }
+  for (const cwd of ['/synthetic-only/../project', 'C:\\Remote\\project', '\\\\server\\share\\project']) {
+    mode = 'consult-cross-executor-path';
+    const args = ['start-async', '--agent', 'codex', '--model', 'synthetic-model', '--executor', executorId, '--cwd', cwd, 'Synthetic prompt'];
+    const original = await run([...base, ...args]);
+    const submitted = JSON.parse(original.targetRequests.find(({ path }) => path === '/api/v1/chats/start')?.body ?? '{}');
+    if (original.status !== 0 || submitted.projectPath !== cwd || submitted.executorId !== executorId) {
+      throw new Error(`Cross-executor launch rewrote the remote path: ${JSON.stringify(original)}`);
+    }
+    if (rust) {
+      const actual = await run([...rust, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Remote path mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+  }
   for (mode of ['fork-plain', 'fork-collision', 'fork-conflict', 'fork-unknown', 'fork-wrong-source',
-    'fork-run', 'fork-async', 'fork-run-recover', 'fork-run-collision', 'fork-empty']) {
+    'fork-run', 'fork-async', 'fork-run-recover', 'fork-run-collision', 'fork-run-wrong-lineage', 'fork-empty']) {
     const args = [mode === 'fork-async' ? 'fork-async' : 'fork', chatId,
       ...(mode.startsWith('fork-run') || mode === 'fork-async' ? ['Synthetic fork prompt'] : []),
       ...(['fork-plain', 'fork-collision', 'fork-run-collision'].includes(mode) ? ['--allow-handoff-fork'] : []),
@@ -936,6 +1122,10 @@ try {
       || (mode === 'fork-empty' && (original.targetRequests.length || original.status !== 2))) {
       throw new Error(`Fork fixture did not reach the intended rejection: ${JSON.stringify(original)}`);
     }
+    if (mode === 'fork-run-wrong-lineage' && (requests.length !== 3 || original.status !== 3 || original.stdout
+      || requests.some(({ body }) => body !== requests[0]?.body))) {
+      throw new Error(`Fork run accepted conflicting lineage or changed identity: ${JSON.stringify(original)}`);
+    }
     output.push(original);
     if (rust) {
       const actual = await run([...rust, ...args]);
@@ -950,8 +1140,10 @@ try {
   for (mode of ['control-run', 'control-run-no-steer', 'control-busy', 'control-busy-500', 'control-agent-mismatch',
     'control-steer', 'control-steer-definite', 'control-steer-ambiguous', 'control-flip', 'control-exhausted',
     ...steerRejections.map((code) => `control-steer-rejected-${code}`),
-    'control-stop', 'control-stop-idle', 'control-stop-failed',
-    'control-steer-uncertain', 'control-permission', 'control-permission-unknown', 'control-permission-invalid', 'control-permission-answer',
+    'control-stop', 'control-stop-idle', 'control-stop-failed', 'control-stop-recover',
+    'control-stop-malformed-outcome', 'control-stop-malformed-control', 'control-stop-replaced',
+    'control-steer-uncertain', 'control-permission', 'control-permission-unknown', 'control-permission-recover', 'control-permission-stale',
+    'control-permission-invalid', 'control-permission-not-delivered', 'control-permission-answer',
     'control-permission-answer-text', 'control-permission-answer-invalid']) {
     const args = mode.startsWith('control-permission')
       ? [...(mode.startsWith('control-permission-answer')
@@ -962,6 +1154,33 @@ try {
         ...(!['control-busy', 'control-run-no-steer'].includes(mode) ? ['--allow-steer', '--json'] : []),
         ...(mode === 'control-flip' ? ['--message-style', 'info', '--message-title', 'Synthetic context'] : [])];
     const original = await run([...base, ...args]);
+    const checkTransitionDelay = () => {
+      if (mode === 'control-exhausted' && (controlRouteTimes.length !== 3
+        || controlRouteTimes.some((time, index) => index > 0 && time - controlRouteTimes[index - 1]! < 49))) {
+        throw new Error(`Expected a 50 ms wait before each safe route switch: ${JSON.stringify(controlRouteTimes)}`);
+      }
+    };
+    checkTransitionDelay();
+    if (mode === 'control-permission-recover' || mode === 'control-permission-stale') {
+      const requests = original.targetRequests.filter(({ path }) => path === '/api/v1/chats/permissions/decision');
+      const retry = mode === 'control-permission-recover';
+      if (original.status !== (retry ? 0 : 3) || requests.length !== (retry ? 2 : 1)
+        || (retry && (requests[0]?.body !== requests[1]?.body || JSON.parse(original.stdout).status !== 'duplicate'))) {
+        throw new Error(`Permission recovery did not retain its exact identity: ${JSON.stringify(original)}`);
+      }
+    }
+    if (mode.startsWith('control-stop-malformed-') || mode === 'control-stop-recover') {
+      const malformed = mode.startsWith('control-stop-malformed-');
+      const sent = original.targetRequests.filter(({ path }) => path === '/api/v1/chats/stop');
+      if (sent.length !== (malformed ? 3 : 2) || original.status !== (malformed ? 3 : 0)
+        || sent.some(({ body }) => body !== sent[0]?.body)) {
+        throw new Error(`Stop did not recover with the original identity: ${JSON.stringify(original)}`);
+      }
+    }
+    if (mode === 'control-stop-replaced' && (original.status !== 3 || !original.stderr.includes('may have been accepted')
+      || original.targetRequests.filter(({ path }) => path === '/api/v1/chats/stop').length !== 1)) {
+      throw new Error(`Stop replayed against a replacement runtime: ${JSON.stringify(original)}`);
+    }
     const routes = original.targetRequests.filter((entry) => ['/api/v1/chats/run', '/api/v1/chats/steer'].includes(entry.path));
     const delivered = routes.map(({ path }) => path.split('/').at(-1)).join(',');
     const expected = mode === 'control-flip' || mode === 'control-exhausted' ? 'run,steer,run'
@@ -983,6 +1202,7 @@ try {
     output.push(original);
     if (rust) {
       const actual = await run([...rust, ...args]);
+      checkTransitionDelay();
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Control command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
@@ -1020,6 +1240,8 @@ try {
   const ticketLink = ['--target-id', 'G-2', '--target-revision', '1', '--link-kind', 'related'];
   const ticketCases = [
     ['ticket-list', 'list', '--assignee', 'user:name:team', '--query', '%_&', '--before-number', '9', '--expected-collection-revision', '1', '--json'],
+    ...['unassigned', 'user:\u00e9:team', `chat:${chatId}`].map((assignee) =>
+      ['ticket-assignee', 'list', '--assignee', assignee, '--json']),
     ['ticket-read', 'read', 'G-1', '--include-description', 'false', '--comment-limit', '1', '--before-comment-sequence', '2', '--expected-collection-revision', '1'],
     ['ticket-history', 'history', 'G-1', '--before-sequence', '2'],
     ['ticket-create', 'create', '--title', 'Synthetic task', '--cwd', root, '--description', 'Synthetic body', '--json'],
@@ -1043,6 +1265,10 @@ try {
   for (const [which, ...args] of ticketCases) {
     mode = which;
     const original = await run([...base, 'ticket', ...args]);
+    if (mode === 'ticket-assignee' && (original.status !== 0 || new URLSearchParams(original.targetRequests
+      .find(({ path }) => path === '/api/v1/tickets')?.query).get('assignee') !== args[2])) {
+      throw new Error(`Ticket assignee did not round trip: ${JSON.stringify(original)}`);
+    }
     if (mode.startsWith('ticket-ambiguous-') || mode === 'ticket-wrong-target' || mode === 'ticket-wrong-store') {
       if (original.status !== 3 || original.stdout || !original.stderr.includes('Save not confirmed')
         || original.targetRequests.filter(({ method }) => method === 'POST').length !== 1) {
@@ -1075,7 +1301,19 @@ try {
     ['list-permissions', 'list', 'permissions', '--agent', 'codex'],
     ['list-reasoning', 'list', 'reasoning-efforts', '--agent', 'codex', '--json'],
     ['list-preambles', 'list', 'preambles', '--json'],
+    ['list-preambles', 'list', 'preambles'],
     ['list-preambles-malformed', 'list', 'preambles', '--json'],
+    ...['agents', 'models'].map((resource) => [`list-no-execution-policy-${resource}`, 'list', resource, '--agent', 'codex']),
+    ['list-selection-label', 'list', 'models', '--agent', 'codex'],
+    ['list-selection-label-json', 'list', 'models', '--agent', 'codex', '--json'],
+    ...['providers', 'endpoints', 'models'].flatMap((resource) => ['synthetic', 'Synthetic'].map((provider) =>
+      [`list-provider-${provider}-${resource}`, 'list', resource, '--provider', provider, '--agent', 'codex', '--json'])),
+    ...['providers', 'endpoints', 'models'].map((resource) =>
+      [`list-duplicate-provider-${resource}`, 'list', resource, '--provider', 'Synthetic', '--agent', 'codex']),
+    ...['Synthetic', 'missing', 'synthetic'].map((provider) =>
+      [`list-provider-order-${provider}`, 'list', 'models', '--provider', provider, '--agent', 'codex']),
+    ...['providers', 'endpoints'].map((resource) =>
+      [`list-provider-incompatible-${resource}`, 'list', resource, '--provider', 'incompatible', '--agent', 'codex']),
     ['chats-human', 'chats'], ['chats-json', 'chats', '--filter', `id:${chatId}`, '--json'],
     ['chats-malformed', 'chats', '--json'],
     ['search-human', 'search', 'synthetic', '--snippets', '1'], ['search-json', 'search', 'synthetic', '--json'],
@@ -1110,12 +1348,31 @@ try {
     ['metadata-tags', 'set-tags', chatId, '--tag', 'cli', '--tag', 'review'], ['metadata-wrong-tags', 'set-tags', chatId, '--clear'],
     ['metadata-row', 'add-row', chatId, '--type', 'info', '--markdown', '--collapsible', '--title', 'Synthetic title', 'Synthetic row'],
     ['metadata-row-empty', 'add-row', chatId, '--type', 'info', '-'],
+    ['metadata-row-custom', 'add-row', chatId, '--color', '7c3aed,c4b5fd', '--markdown', '--json', '**Synthetic row**'],
+    ['metadata-row-stale', 'add-row', chatId, '--type', 'notice', 'Synthetic row'],
     ['metadata-row-recover', 'add-row', chatId, '--type', 'notice', '--json', 'Synthetic row'],
   ] as const;
   for (const [which, ...args] of chatCases) {
     mode = which;
     const original = await run([...base, ...args]);
     const searchRequest = original.targetRequests.find(({ path }) => path === '/api/v1/chats/search');
+    if (mode === 'list-preambles' && (original.status !== 0 || original.targetRequests.some(({ path }) => path === '/api/v1/models')
+      || !original.stdout.includes('3502b645-222b-49d2-ac39-1c91f9fb1174'))) {
+      throw new Error(`Preamble listing used the model catalog or lost the ID: ${JSON.stringify(original)}`);
+    }
+    if (['list-models', 'list-permissions', 'list-reasoning'].includes(mode)) {
+      const catalogQuery = original.targetRequests.find(({ path }) => path === '/api/v1/models')?.query;
+      if (original.status !== 0 || new URLSearchParams(catalogQuery).get('agent') !== (mode === 'list-models' ? 'codex' : null)) {
+        throw new Error(`Wrong catalog scope: ${JSON.stringify(original)}`);
+      }
+    }
+    if (mode.startsWith('list-provider-order-')) {
+      const diagnostic = mode.endsWith('-Synthetic') ? 'ambiguous'
+        : mode.endsWith('-missing') ? 'unknown API provider' : 'does not accept API provider endpoints';
+      if (original.status !== 2 || !original.stderr.includes(diagnostic)) {
+        throw new Error(`Catalog resolved a provider in the wrong order: ${JSON.stringify(original)}`);
+      }
+    }
     if (['list-preambles-malformed', 'chats-malformed', 'search-wrong-offset', 'search-wrong-query', 'search-bad-status',
       'search-bad-rebuild', 'search-bad-enable', 'lookup-auth', 'lookup-invalid-missing', 'lookup-invalid-short', 'lookup-invalid-type'].includes(mode)
       && (original.status !== 3 || original.stdout)) {
@@ -1127,6 +1384,12 @@ try {
     }
     if (mode === 'metadata-row-empty' && (original.status !== 2 || original.targetRequests.length !== 0)) {
       throw new Error(`Empty row reached discovery: ${JSON.stringify(original)}`);
+    }
+    if (mode === 'metadata-row-stale') {
+      const calls = original.targetRequests.filter(({ path }) => path === '/api/v1/chats/rows').map(({ method }) => method);
+      if (original.status === 0 || calls.join(',') !== 'GET,POST') {
+        throw new Error(`Rejected row refreshed its target or retried: ${JSON.stringify(original)}`);
+      }
     }
     if (mode === 'search-candidate-limit' && (searchRequest || original.status !== 2 || !original.stderr.includes('10000 or fewer'))) {
       throw new Error(`Search exceeded its candidate bound: ${JSON.stringify(original)}`);
@@ -1225,16 +1488,37 @@ try {
         path: '/api/v1/tickets/mutate', method: 'POST', diagnosis: 'the ticket save is not confirmed' },
       { name: 'executor-before', args: ['executor', 'wait', executorId, '--ready'], path: '/api/v1/executors', method: 'GET',
         diagnosis: 'no executor mutation was submitted' },
+      { name: 'discovery', args: ['list', 'agents'], path: '/api/v1/runtime', method: 'GET',
+        diagnosis: 'terminal interrupted' },
+      { name: 'stop', args: ['stop', chatId], path: '/api/v1/chats/stop', method: 'POST',
+        diagnosis: 'command may have reached Garcon' },
+      { name: 'set-parent', args: ['set-parent', chatId, '--clear'], path: '/api/v1/chats/parent', method: 'PUT',
+        diagnosis: 'command may have reached Garcon' },
+      { name: 'search-rebuild', args: ['transcript-search', 'rebuild'], path: '/api/v1/chats/search/rebuild', method: 'POST',
+        diagnosis: 'inspect transcript-search status' },
+      { name: 'start-after-acceptance', args: ['start', '--cwd', root, '--agent', 'codex', '--model', 'synthetic-model', 'Synthetic prompt'],
+        path: '/api/v1/chats/turn-receipt', method: 'GET', diagnosis: 'no Stop was sent' },
+      { name: 'resume-after-acceptance', args: ['resume', chatId, 'Synthetic prompt'],
+        path: '/api/v1/chats/turn-receipt', method: 'GET', diagnosis: 'no Stop was sent' },
     ];
     for (const test of interruptCases) {
-      mode = `interrupt-${test.name}`;
+      mode = test.name === 'start-after-acceptance' ? 'consult-interrupt-start' : `interrupt-${test.name}`;
       const observe = async (argv: string[]) => {
         if (test.name === 'handoff') await rm(documentTarget, { force: true });
         const result = await interruptAtRequest(argv, test.path, test.method);
         const request = targetRequests.find(({ path, method }) => path === test.path && method === test.method);
         let stderr = result.stderr.replaceAll(root, '<root>');
+        let stdout = result.stdout.replaceAll(root, '<root>');
         let body = request?.body.replaceAll(root, '<root>');
-        if (test.name === 'fork' || test.name === 'row') {
+        if (test.name === 'start-after-acceptance') {
+          const acceptedChat = JSON.parse(targetRequests.find(({ path }) => path === '/api/v1/chats/start')?.body ?? '{}').chatId;
+          if (typeof acceptedChat !== 'string' || acceptedChat === chatId || !stdout.includes(acceptedChat)) {
+            throw new Error('Interrupted start did not publish its accepted chat');
+          }
+          stdout = stdout.replaceAll(acceptedChat, '<target>');
+          stderr = stderr.replaceAll(acceptedChat, '<target>');
+        }
+        if (['fork', 'row', 'stop'].includes(test.name)) {
           const parsed = JSON.parse(body ?? '{}');
           for (const field of ['chatId', 'clientRequestId', 'clientMessageId']) {
             const id = parsed[field];
@@ -1249,10 +1533,18 @@ try {
         if (test.name === 'handoff' && (await readdir(root)).some((entry) => entry === 'artifact.txt' || entry.startsWith('.artifact.txt.'))) {
           throw new Error('Interrupted handoff published an artifact or left temporary files');
         }
-        return { ...result, stderr, body, requests: targetRequests.map(({ method, path }) => `${method} ${path}`) };
+        let requests = targetRequests.map(({ method, path }) => `${method} ${path}`);
+        if (test.name === 'start-after-acceptance') {
+          const parallelReads = requests.filter((request) => request === 'GET /api/v1/models' || request === 'GET /api/v1/app/settings');
+          requests = [...requests.filter((request) => !parallelReads.includes(request)), ...parallelReads.sort()];
+        }
+        return { ...result, stdout, stderr, body, requests };
       };
       const original = await observe([...base, ...test.args]);
-      if (original.status !== 130 || original.stdout || !original.stderr.includes(test.diagnosis)) {
+      const accepted = test.name.endsWith('-after-acceptance');
+      if (original.status !== 130 || (accepted ? !original.stdout.startsWith('chat id: ') : !!original.stdout)
+        || !original.stderr.includes(test.diagnosis)
+        || (accepted && original.requests.some((request) => request.endsWith('/stop')))) {
         throw new Error(`Expected an interrupted ${test.name}: ${JSON.stringify(original)}`);
       }
       const actual = await observe([...rust, ...test.args]);
@@ -1265,6 +1557,7 @@ try {
 } finally {
   endpoint.stop(true);
   proxy.stop(true);
+  brokenBody.close();
   await rm(root, { recursive: true, force: true });
 }
 
@@ -1275,6 +1568,7 @@ async function run(args: string[]) {
   submission = undefined;
   submittedBody = undefined;
   submissionCount = 0;
+  controlRouteTimes = [];
   const proxyUrl = mode === 'proxy' || mode === 'no-proxy' ? proxy.url.origin : '';
   const noProxy = mode === 'no-proxy' ? '127.0.0.1' : '';
   const env = { ...process.env, HTTP_PROXY: proxyUrl, http_proxy: proxyUrl,
@@ -1286,7 +1580,8 @@ async function run(args: string[]) {
       : mode === 'schedule-create-stdin-invalid' ? new Blob(['{}'])
       : mode === 'schedule-create-stdin-oversize' ? new Blob([' '.repeat(256 * 1024 + 1)])
       : mode === 'executor-create-stdin' ? new Blob([`${connection.connectionUrl}\n`])
-      : mode === 'ticket-bad-stdin' ? new Blob([new Uint8Array([0xff])])
+      : mode === 'ticket-bad-stdin' || mode === 'argv-row-invalid-utf8' ? new Blob([new Uint8Array([0xff])])
+      : mode === 'argv-resume-empty-stdin' ? new Blob([' \n '])
       : mode === 'ticket-encoded-limit' ? new Blob(['\0'.repeat(12000)]) : 'ignore',
   });
   const [stdout, stderr, status] = await Promise.all([
@@ -1337,6 +1632,9 @@ async function run(args: string[]) {
 
 async function interruptAtRequest(argv: string[], path: string, method: string) {
   targetRequests = [];
+  submission = undefined;
+  submittedBody = undefined;
+  submissionCount = 0;
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   hold = { path, method, entered: entered.resolve, wait: release.promise };
