@@ -4,20 +4,27 @@
 
 use std::{path::Path, rc::Rc};
 
-use garcon_base::log::{Logger, create_logger};
+use async_trait::async_trait;
+use garcon_base::{
+    keyed_lock::KeyedLock,
+    log::{Logger, create_logger},
+};
 use garcon_chats::{
     chat_id_allocator::ChatIdAllocator,
     metadata_store::MetadataIndex,
     store::{ChatRegistry, RegistryEvent},
 };
 use garcon_contract::ws_revision_invalidations::PullRequestReviewsInvalidatedMessage;
-use garcon_execution::listener_dispatch::ListenerWork;
+use garcon_execution::{
+    generation_config_source::AgentGenerationSource, listener_dispatch::ListenerWork,
+};
 use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
+        app_settings::create_app_settings_routes,
         pull_request_reviews::create_pull_request_review_routes,
-        telegram::{RemoteSettingsSource, TelegramRouteServices, create_telegram_routes},
+        telegram::{TelegramRouteServices, create_telegram_routes},
     },
     ws::BrowserSockets,
 };
@@ -37,8 +44,13 @@ use crate::{
         scanner::ArchiveReviewChat,
         setup::{PullRequestReviewHandle, PullRequestReviewsDeps, PullRequestReviewsRuntime},
     },
+    remote_settings::WorkspaceSettings,
+    search::settings_coordinator::TranscriptSearchSettingsCoordinator,
     telegram::TelegramNotifier,
 };
+
+mod settings_broadcast;
+use settings_broadcast::SettingsBroadcast;
 
 pub struct WorkspaceFeaturesOptions<'a> {
     pub workspace: &'a Path,
@@ -47,22 +59,22 @@ pub struct WorkspaceFeaturesOptions<'a> {
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub sockets: Rc<BrowserSockets>,
+    /// The Telegram settings file. The shell opens it once, before readiness,
+    /// and the features own it for the controller's lifetime.
     pub telegram: Rc<TelegramSettingsStore>,
     pub providers: Rc<ApiProviderStore>,
     pub clock: Rc<dyn Clock>,
     pub review_handle: PullRequestReviewHandle,
-    pub archive_chat: Rc<dyn ArchiveReviewChat>,
-    pub cancel_handoff: Rc<dyn Fn(&str)>,
-    /// Present once the remote settings snapshot is native: the Telegram
-    /// routes answer every successful change with it.
-    pub remote_settings: Option<Rc<dyn RemoteSettingsSource>>,
+    pub project_base_path: String,
+    pub search_settings: Rc<TranscriptSearchSettingsCoordinator>,
 }
 
 pub struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
     notifier: Rc<TelegramNotifier>,
-    // The tracker lives as long as the controller: it holds the listeners it attached.
+    // Held for the controller's lifetime: it owns the listeners it attached.
     _tracker: Rc<AttentionTracker>,
+    _settings_broadcast: Rc<SettingsBroadcast>,
     routes: RouteMap<Route>,
 }
 
@@ -80,9 +92,8 @@ pub fn compose_workspace_features(
         providers,
         clock,
         review_handle,
-        archive_chat,
-        cancel_handoff,
-        remote_settings,
+        project_base_path,
+        search_settings,
     } = options;
     let reviews = Rc::new(PullRequestReviewsRuntime::initialize(
         workspace,
@@ -99,10 +110,17 @@ pub fn compose_workspace_features(
                 chat_ids: Rc::new(ChatIdAllocator::new(clock.clone())),
                 chats: registry.clone(),
                 settings: settings.clone(),
-                cancel_handoff,
+                cancel_handoff: Rc::new({
+                    let handoffs = execution.handoffs.clone();
+                    move |chat_id| handoffs.cancel_preparation(chat_id)
+                }),
             }),
             turns: execution.command_ledger.clone(),
-            archive: archive_chat,
+            archive: Rc::new(WorkspaceReviewArchive {
+                settings: settings.clone(),
+                registry: registry.clone(),
+                chat_mutation_lock: execution.start_commands.support.chat_mutation_lock.clone(),
+            }),
             retain_executor_references: Some(execution.manager.retain_references()),
             on_invalidated: invalidated(&sockets),
             clock,
@@ -132,13 +150,31 @@ pub fn compose_workspace_features(
         &execution.registry,
         &execution.coordinator,
     );
-    telegram.on_changed(Rc::new({
-        let (notifier, telegram) = (notifier.clone(), telegram.clone());
-        move || {
-            notifier.set_bot_token(telegram.bot_token());
-            Ok(())
-        }
-    }));
+    let remote_settings = Rc::new(WorkspaceSettings {
+        settings: settings.clone(),
+        telegram: telegram.clone(),
+        project_base_path,
+        discovery: Rc::new(AgentGenerationSource {
+            directory: execution.directory.clone(),
+            catalog: execution.catalog.clone(),
+        }),
+        directory: execution.directory.clone(),
+        search: search_settings,
+    });
+    let settings_broadcast = SettingsBroadcast::attach(
+        &settings,
+        &telegram,
+        &notifier,
+        remote_settings.clone(),
+        Rc::new({
+            let sockets = Rc::downgrade(&sockets);
+            move |payload| {
+                if let Some(sockets) = sockets.upgrade() {
+                    sockets.publish("chat", &payload.into());
+                }
+            }
+        }),
+    );
     // The original settles a review's chat removal in a background task, so a
     // failed read is logged and never fails the removal itself.
     registry.subscribe(Rc::new({
@@ -154,28 +190,57 @@ pub fn compose_workspace_features(
             Ok(())
         }
     }));
-    let review_routes = create_pull_request_review_routes(reviews.clone());
-    let routes = match remote_settings {
-        None => review_routes,
-        Some(remote_settings) => compose_routes([
-            &review_routes,
-            &create_telegram_routes(TelegramRouteServices {
-                delivery: notifier.clone(),
-                telegram: telegram.clone(),
-                settings: settings.clone(),
-                remote_settings,
-            }),
-        ])?,
-    };
+    let routes = compose_routes([
+        &create_pull_request_review_routes(reviews.clone()),
+        &create_app_settings_routes(settings.clone(), remote_settings.clone()),
+        &create_telegram_routes(TelegramRouteServices {
+            delivery: notifier.clone(),
+            telegram,
+            settings,
+            remote_settings,
+        }),
+    ])?;
     Ok(WorkspaceFeatures {
         reviews,
         notifier,
         _tracker: tracker,
+        _settings_broadcast: settings_broadcast,
         routes,
     })
 }
 
-// Coalesced by the review service into one message per turn of the event loop.
+// `archiveChat`: under the chat's own mutation lock, and only for a chat that
+// is not archived yet. The store refuses a chat the registry no longer holds
+// without failing, so the archival still counts as done.
+struct WorkspaceReviewArchive {
+    settings: Rc<SettingsStore>,
+    registry: Rc<ChatRegistry>,
+    chat_mutation_lock: Rc<KeyedLock>,
+}
+
+#[async_trait(?Send)]
+impl ArchiveReviewChat for WorkspaceReviewArchive {
+    async fn archive_chat(&self, chat_id: &str) -> ExecutorResult<()> {
+        let (settings, registry) = (&self.settings, &self.registry);
+        self.chat_mutation_lock
+            .run_exclusive(
+                &format!("chat:{chat_id}"),
+                || async move {
+                    if !settings.is_archived(chat_id) {
+                        let registry = registry.clone();
+                        settings
+                            .set_archived(chat_id.to_owned(), true, move |id| registry.has_chat(id))
+                            .await?;
+                    }
+                    Ok(())
+                },
+                None,
+            )
+            .await?
+    }
+}
+
+// The review service coalesces these into one message per turn of the event loop.
 fn invalidated(sockets: &Rc<BrowserSockets>) -> Rc<dyn Fn(u64) -> ExecutorResult<()>> {
     let sockets = Rc::downgrade(sockets);
     Rc::new(move |revision| {

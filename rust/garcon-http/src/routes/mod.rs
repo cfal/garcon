@@ -2,6 +2,7 @@ pub mod agent_turn_receipt;
 pub mod agents;
 pub mod api_provider_discovery;
 pub mod api_providers;
+pub mod app_settings;
 pub mod auth;
 pub mod chat_archive;
 pub mod chat_boards;
