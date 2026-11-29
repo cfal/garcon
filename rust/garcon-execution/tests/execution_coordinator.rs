@@ -58,10 +58,16 @@ use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
+#[path = "support/delete_command.rs"]
+mod delete_command;
+#[path = "support/permission_commands.rs"]
+mod permission_commands;
 #[path = "support/queue_commands.rs"]
 mod queue_commands;
 #[path = "support/session_commands.rs"]
 mod session_commands;
+#[path = "support/stop_commands.rs"]
+mod stop_commands;
 
 const CHAT: &str = "chat-1";
 const VIEW: &str = "view-1";
@@ -153,6 +159,9 @@ impl AgentTurnRunnerPort for Ports {
     async fn abort_session(&self, _: &str) -> ExecutionOperationResult<bool> {
         self.effect(json!(["abort"]));
         self.aborting.notify_one();
+        if self.scenario == "delete-abort-error" {
+            return Err("synthetic abort failure".into());
+        }
         if matches!(self.scenario.as_str(), "coalesced" | "suppressed-drain") {
             self.abort.notified().await;
         }

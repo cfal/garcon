@@ -2,6 +2,12 @@
 //! the Local runtime; only the shell calls this module. Required runtime
 //! bindings are not substituted by fallbacks while their owners are ported.
 
+mod commands;
+mod title;
+
+pub(crate) use commands::CommandSurface;
+pub use commands::ExecutionHandles;
+
 use std::{
     cell::OnceCell,
     collections::HashSet,
@@ -51,10 +57,14 @@ use garcon_execution::{
         AgentRuntimeRouterOptions, LaunchContext, RegisteredTurnRunner,
         RegisteredTurnRunnerOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
     },
+    session_settings_service::{
+        AgentSessionSettingsService, AgentSessionSettingsServiceOptions, SettingsCommitCallback,
+    },
     session_types::{
         PersistedChatExecutionConfig, RunAgentTurnOptions, require_chat_execution_config,
     },
     steer_file_context::{QueuedSteerContentResolver, SteerFileContext},
+    title_generator::TitleGenerator,
     transcript_notice_writer::AppendTranscriptNotice,
     types::{ChatExecutionQueries, ExecutionOperationResult},
     working_directory_settlement::WorkingDirectorySettler,
@@ -68,6 +78,7 @@ use garcon_ledger::{
 use garcon_stores::{
     api_providers::{access::ApiProviderAccess, endpoint_resolver::ApiProviderEndpointResolver},
     executors::config_store::ExecutorConfigStore,
+    settings::SettingsStore,
 };
 
 pub struct ExecutionStartup {
@@ -130,6 +141,8 @@ pub struct ExecutionRuntimeBindings {
     pub preamble_selection: Rc<dyn InputPreambleSelection>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub launch_context: Rc<dyn LaunchContext>,
+    pub settings: Rc<SettingsStore>,
+    pub on_settings_committed: Option<Rc<SettingsCommitCallback>>,
     pub max_sessions: f64,
 }
 
@@ -145,7 +158,7 @@ pub struct ExecutionReadHandles {
     command_ledger: Rc<CommandLedger>,
     pub adoption: Rc<ExecutionAdoption>,
     pub retain_executor_references: RetainExecutorReferences,
-    subscriptions: Vec<Box<dyn Fn()>>,
+    subscriptions: Vec<Box<dyn FnOnce()>>,
     dispatch: Option<PendingDispatch>,
 }
 
@@ -160,14 +173,16 @@ struct PendingDispatch {
     queue: Rc<OnceCell<Weak<ChatExecutionCoordinator>>>,
 }
 
-pub struct ExecutionHandles {
+pub struct ExecutionRuntimeHandles {
     pub reads: ExecutionReadHandles,
     pub coordinator: Rc<ChatExecutionCoordinator>,
     pub command_ledger: Rc<CommandLedger>,
     pub turn_runner: Rc<RegisteredTurnRunner>,
+    pub title_generator: Rc<TitleGenerator>,
+    pub session_settings: Rc<AgentSessionSettingsService>,
 }
 
-impl Deref for ExecutionHandles {
+impl Deref for ExecutionRuntimeHandles {
     type Target = ExecutionReadHandles;
 
     fn deref(&self) -> &Self::Target {
@@ -175,7 +190,7 @@ impl Deref for ExecutionHandles {
     }
 }
 
-impl ExecutionHandles {
+impl ExecutionRuntimeHandles {
     pub fn unsubscribe(&mut self) {
         self.reads.unsubscribe();
     }
@@ -192,7 +207,7 @@ impl ExecutionReadHandles {
     pub async fn bind_runtime(
         mut self,
         bind: Box<BindExecutionRuntime>,
-    ) -> ExecutionOperationResult<ExecutionHandles> {
+    ) -> ExecutionOperationResult<ExecutionRuntimeHandles> {
         let runtime = match bind(
             self.registry.clone(),
             self.command_ledger.clone(),
@@ -207,6 +222,8 @@ impl ExecutionReadHandles {
         };
         // INFALLIBLE: only this consuming method takes the startup state.
         let dispatch = self.dispatch.take().expect("unbound execution startup");
+        let (title_generator, unsubscribe_title) = title::title_generator(&self, runtime.settings);
+        self.subscriptions.push(Box::new(unsubscribe_title));
         let turn_runner = Rc::new(RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
             chats: dispatch.chats.clone(),
             directory: self.directory.clone(),
@@ -221,11 +238,15 @@ impl ExecutionReadHandles {
             logger: Rc::new(create_logger("agents:runtime-router")),
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
         }));
+        let chat_mutation_lock = runtime.chat_mutation_lock;
+        let selection_admission_lock = dispatch.selection_admission_lock;
+        let unhandled_rejections = dispatch.unhandled_rejections;
+        let chats = dispatch.chats;
         let coordinator = dispatch.startup.bind(
             ChatExecutionDispatchDeps {
                 turn_runner: turn_runner.clone(),
                 input_transcript: Rc::new(RegisteredInputTranscript {
-                    chats: dispatch.chats.clone(),
+                    chats: chats.clone(),
                     directory: self.directory.clone(),
                     registry: self.registry.clone(),
                     ownership_pending: Rc::new(move |chat_id| {
@@ -235,48 +256,48 @@ impl ExecutionReadHandles {
                     store: dispatch.ledger_store.clone(),
                     adoption: self.adoption.clone(),
                     preambles: runtime.preamble_selection,
-                    selection_admission_lock: dispatch.selection_admission_lock.clone(),
+                    selection_admission_lock: selection_admission_lock.clone(),
                 }),
                 get_drain_options: Rc::new({
-                    let chats = dispatch.chats.clone();
+                    let chats = chats.clone();
                     move |chat_id| queue_drain_options(&chats, chat_id)
                 }),
                 options: ChatExecutionCoordinatorOptions {
                     project_admission: Rc::new(ProjectAdmission::new(
-                        dispatch.chats.clone(),
+                        chats.clone(),
                         self.manager.clone(),
                     )),
                     attachment_admission: Rc::new(QueuedAttachmentAdmission::new(
-                        dispatch.chats.clone(),
+                        chats.clone(),
                         self.directory.clone(),
                         self.catalog.clone(),
                     )),
                     working_directory_settlement: Some(Rc::new(WorkingDirectorySettler::new(
                         Rc::new(RegisteredWorkingDirectory {
-                            chats: dispatch.chats.clone(),
+                            chats: chats.clone(),
                             executors: self.manager.clone(),
                             ledger: dispatch.ledger_store.clone(),
                             notices: dispatch.ledger.clone(),
                         }),
-                        runtime.chat_mutation_lock,
+                        chat_mutation_lock.clone(),
                     ))),
                     host: Rc::new(CoordinatorHost {
                         steer: QueuedSteerContentResolver {
-                            chats: dispatch.chats.clone(),
+                            chats: chats.clone(),
                             context: SteerFileContext::new(
                                 self.manager.clone(),
                                 Rc::new(create_logger("commands:steer")),
                             ),
                         },
-                        chats: dispatch.chats,
+                        chats: chats.clone(),
                         directory: self.directory.clone(),
                         manager: self.manager.clone(),
                         ledger: dispatch.ledger_store,
                         command_ledger: self.command_ledger.clone(),
                         notices: dispatch.ledger.clone(),
                     }),
-                    selection_admission_lock: dispatch.selection_admission_lock,
-                    unhandled_rejections: dispatch.unhandled_rejections,
+                    selection_admission_lock: selection_admission_lock.clone(),
+                    unhandled_rejections: unhandled_rejections.clone(),
                 },
             },
             Rc::new(SystemClock),
@@ -294,11 +315,32 @@ impl ExecutionReadHandles {
             })));
         // INFALLIBLE: the queue slot is new and only this consuming bind writes it.
         assert!(dispatch.queue.set(Rc::downgrade(&coordinator)).is_ok());
-        Ok(ExecutionHandles {
+        let session_settings = Rc::new(AgentSessionSettingsService::new(
+            AgentSessionSettingsServiceOptions {
+                registry: chats,
+                directory: self.directory.clone(),
+                endpoint_resolver: self.endpoints.clone(),
+                get_execution: Rc::new({
+                    let coordinator = coordinator.clone();
+                    move || coordinator.clone()
+                }),
+                has_admitted_provider_turn: Rc::new({
+                    let runner = turn_runner.clone();
+                    move |chat| runner.has_admitted_provider_turn(chat)
+                }),
+                chat_mutation_lock,
+                selection_admission_lock,
+                on_committed: runtime.on_settings_committed,
+                unhandled_rejections,
+            },
+        ));
+        Ok(ExecutionRuntimeHandles {
             command_ledger: self.command_ledger.clone(),
             reads: self,
             coordinator,
             turn_runner,
+            title_generator,
+            session_settings,
         })
     }
 }
@@ -312,7 +354,7 @@ impl Drop for ExecutionReadHandles {
 pub async fn start_execution<Fut>(
     options: ExecutionStartup,
     bind: impl FnOnce(ExecutionFoundation) -> Fut,
-) -> ExecutionOperationResult<ExecutionHandles>
+) -> ExecutionOperationResult<ExecutionRuntimeHandles>
 where
     Fut: Future<Output = ExecutionOperationResult<ExecutionBindings>>,
 {

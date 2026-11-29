@@ -1,4 +1,5 @@
 pub mod agent_turn_receipt;
+pub mod api_provider_discovery;
 pub mod api_providers;
 pub mod auth;
 pub mod chat_boards;
@@ -11,15 +12,18 @@ pub mod chat_rows;
 pub mod chat_search_routes;
 pub mod chat_snapshot;
 pub mod chats;
+pub mod cli_updates;
 pub mod combined_messages;
 mod executor_target;
 pub mod executors;
 pub mod files;
+pub mod generation_model_test;
 pub mod gh;
 pub mod git;
 mod git_http_error;
 pub mod preambles;
 pub mod project_resolution;
+pub mod prompt_refinement;
 pub mod pull_request_reviews;
 pub mod runtime;
 pub mod scheduled_prompts;
@@ -28,7 +32,9 @@ pub mod snippets;
 pub mod r#static;
 pub mod terminals;
 pub mod tickets;
+pub mod title_generation;
 mod transcript_history_error;
+pub mod usage;
 
 use std::rc::Rc;
 

@@ -52,7 +52,7 @@ use crate::{
 };
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub struct ForkSessionRequest<'a> {
     pub source: &'a ChatRegistryEntry,
@@ -130,6 +130,23 @@ pub struct ForkCleanupErrors {
     #[source]
     primary: Box<dyn Error>,
     pub other: Vec<Box<dyn Error>>,
+}
+
+impl ForkCleanupErrors {
+    pub(crate) fn with_errors(
+        message: String,
+        errors: impl IntoIterator<Item = Box<dyn Error>>,
+    ) -> ExecutionOperationResult<()> {
+        let mut errors = errors.into_iter();
+        match errors.next() {
+            Some(primary) => Err(Box::new(Self {
+                message,
+                primary,
+                other: errors.collect(),
+            })),
+            None => Ok(()),
+        }
+    }
 }
 
 impl ForkChatService {
@@ -371,29 +388,14 @@ impl ForkChatService {
             signal.check()?;
             self.settings.ensure_in_normal(target_chat_id).await?;
             signal.check()?;
-            if let Some(meta) = self
-                .metadata
-                .get_chat_metadata(source_chat_id)
-                .filter(|meta| !meta.first_message.is_empty())
-            {
-                self.metadata
-                    .add_new_chat_metadata(target_chat_id, &meta.first_message)?;
-            }
-            self.settings
-                .set_derived_session_name(
-                    target_chat_id,
-                    source_chat_id,
-                    || self.registry.list_chat_ids(),
-                    |id, name| {
-                        let meta = self.metadata.get_chat_metadata(id);
-                        resolve_chat_title(
-                            name,
-                            meta.as_ref().map(|meta| meta.first_message.as_str()),
-                        )
-                        .to_owned()
-                    },
-                )
-                .await?;
+            inherit_chat_presentation(
+                &self.registry,
+                &self.settings,
+                &self.metadata,
+                target_chat_id,
+                source_chat_id,
+            )
+            .await?;
             signal.check()
         }
         .await;
@@ -486,17 +488,41 @@ impl ForkRollback {
         } else {
             None
         };
-        let mut errors = local_error.into_iter().chain(native_error);
-        if let Some(primary) = errors.next() {
-            return Err(Box::new(ForkCleanupErrors {
-                message: format!("Failed to roll back fork {}", self.chat),
-                primary,
-                other: errors.collect(),
-            }));
-        }
+        ForkCleanupErrors::with_errors(
+            format!("Failed to roll back fork {}", self.chat),
+            local_error.into_iter().chain(native_error),
+        )?;
         self.complete.set(true);
         Ok(())
     }
+}
+
+pub(crate) async fn inherit_chat_presentation(
+    registry: &ChatRegistry,
+    settings: &SettingsStore,
+    metadata: &Rc<MetadataIndex>,
+    chat: &ChatId,
+    source: &ChatId,
+) -> ExecutionOperationResult<()> {
+    if let Some(meta) = metadata
+        .get_chat_metadata(source)
+        .filter(|meta| !meta.first_message.is_empty())
+    {
+        metadata.add_new_chat_metadata(chat, &meta.first_message)?;
+    }
+    settings
+        .set_derived_session_name(
+            chat,
+            source,
+            || registry.list_chat_ids(),
+            |id, name| {
+                let meta = metadata.get_chat_metadata(id);
+                resolve_chat_title(name, meta.as_ref().map(|meta| meta.first_message.as_str()))
+                    .to_owned()
+            },
+        )
+        .await?;
+    Ok(())
 }
 
 async fn rollback_target(
