@@ -65,6 +65,7 @@ use garcon_stores::{
     settings::SettingsStore,
 };
 use indexmap::IndexMap;
+use tokio_util::task::TaskTracker;
 
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
@@ -122,6 +123,7 @@ pub(crate) struct StartedChatSurface {
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
     off_permissions: Box<dyn Fn()>,
+    startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
 }
 
@@ -506,8 +508,9 @@ pub(crate) async fn start_chat_surface(
     let execution = execution.bind_commands(commands);
     artifacts.bind_share_revocation(&chats, logger.clone());
     events.replace(Rc::downgrade(&wiring));
+    let startup_tasks = TaskTracker::new();
     let handoffs = execution.handoffs.clone();
-    tokio::task::spawn_local(async move { handoffs.recover_pending_handoffs().await });
+    startup_tasks.spawn_local(async move { handoffs.recover_pending_handoffs().await });
     let search = SearchSurface::start(SearchSurfaceOptions {
         workspace,
         registry: &chats,
@@ -541,12 +544,14 @@ pub(crate) async fn start_chat_surface(
         wiring,
         search,
         off_permissions,
+        startup_tasks,
         logger,
     })
 }
 
 impl StartedChatSurface {
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
+        self.startup_tasks.close();
         self.carryover.quiesce();
         let reserved = self.execution.coordinator.begin_shutdown();
         self.execution.manager.quiesce();
@@ -561,11 +566,16 @@ impl StartedChatSurface {
     pub(crate) fn repair_metadata(&self) {
         let wiring = self.wiring.clone();
         let logger = self.logger.clone();
-        tokio::task::spawn_local(async move {
+        self.startup_tasks.spawn_local(async move {
             if let Err(error) = wiring.repair_chat_metadata().await {
                 logger.warn(&format!("Metadata repair failed: {error}"));
             }
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn startup_tasks(&self) -> &TaskTracker {
+        &self.startup_tasks
     }
 
     pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
@@ -580,6 +590,8 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         );
         self.artifacts.close().await;
+        self.startup_tasks.wait().await;
+        self.execution.handoffs.wait_for_recovery().await;
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
             record_error(
                 &mut error,
