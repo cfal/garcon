@@ -566,6 +566,10 @@ async fn bind_controller(
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
             &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),
             &create_git_routes(chats.execution.manager.clone(), git_budget_ms),
+            &generation_routes::create_git_generation_routes(
+                &chats.execution,
+                chats.settings.clone(),
+            ),
             &create_terminal_routes(chats.terminals.clone()),
             &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
             &provider_catalog_routes,

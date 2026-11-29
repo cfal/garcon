@@ -617,6 +617,8 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/git/status",
             "POST /api/v1/git/initial-commit",
             "POST /api/v1/git/commit",
+            "POST /api/v1/git/generate-commit-message",
+            "POST /api/v1/git/generate-name",
             "GET /api/v1/git/branches",
             "GET /api/v1/git/refs",
             "POST /api/v1/git/checkout",

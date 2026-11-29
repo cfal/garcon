@@ -38,8 +38,6 @@
   {"method":"PUT","path":"/api/v1/chats/parent"},
   {"method":"POST","path":"/api/v1/tickets/project-default","noStore":true},
   {"method":"GET","path":"/api/v1/chats/ticket-source","noStore":true},
-  {"method":"POST","path":"/api/v1/git/generate-name"},
-  {"method":"POST","path":"/api/v1/git/generate-commit-message"},
   {"method":"GET","path":"/api/v1/commands"},
   {"method":"GET","path":"/api/v1/app/settings"},
   {"method":"PUT","path":"/api/v1/app/settings"},
