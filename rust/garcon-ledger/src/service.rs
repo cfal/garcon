@@ -10,9 +10,9 @@ use garcon_js::clock::{Clock, SystemClock, to_iso_string};
 
 use crate::{
     contracts::{
-        AppendChatRowRequest, AppendChatRowResult, InputComposition, LedgerCliRowNoticeDetail,
-        LedgerRow, TranscriptNativeActivityState, TranscriptView, TranscriptViewId,
-        transcript_view_id,
+        AppendChatRowRequest, AppendChatRowResult, InputComposition, LedgerAgentSwitchDetail,
+        LedgerCliRowNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft,
+        TranscriptNativeActivityState, TranscriptView, TranscriptViewId, transcript_view_id,
     },
     sqlite_operations::LedgerResult,
     store::TranscriptLedgerStore,
@@ -205,6 +205,31 @@ impl TranscriptLedgerService {
                 view: view.clone(),
             });
         Ok(view)
+    }
+
+    pub fn append_agent_switch(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        detail: LedgerAgentSwitchDetail,
+    ) -> LedgerResult<LedgerRow> {
+        let mut rows = self.store.append(
+            chat_id,
+            view_id,
+            &[LedgerRowDraft {
+                at: to_iso_string(self.clock.now_ms())?,
+                provider_meta: None,
+                data: LedgerRowData::AgentSwitch { detail },
+            }],
+        )?;
+        // INFALLIBLE: the append received exactly one draft.
+        let row = rows.pop().expect("materialized agent-switch row");
+        self.notifications.notify(TranscriptCommitEvent::Rows {
+            chat_id: chat_id.into(),
+            view_id: view_id.clone(),
+            rows: vec![row.clone()],
+        });
+        Ok(row)
     }
 
     pub fn close_chat(&self, chat_id: &str) -> LedgerResult<()> {

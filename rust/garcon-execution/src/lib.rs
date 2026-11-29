@@ -2,6 +2,9 @@
 
 pub mod accepted_input_handler;
 pub mod accepted_input_transcript;
+pub mod agent_handoff_command;
+pub mod agent_handoff_service;
+pub mod agent_handoff_target;
 pub mod agent_registry;
 pub mod agent_run_command_input;
 pub mod agent_start_selection_service;

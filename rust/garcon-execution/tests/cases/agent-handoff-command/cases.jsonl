@@ -1,0 +1,12 @@
+{"id":"replayDisposition#0","fn":"replayDisposition","args":[true,"claude","source-epoch","accepted",false],"result":"retry","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:1"}
+{"id":"replayDisposition#1","fn":"replayDisposition","args":[true,"codex","target-epoch","accepted",false],"result":"return-duplicate","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:2"}
+{"id":"replayDisposition#2","fn":"replayDisposition","args":[true,null,null,"accepted",false],"result":"return-duplicate","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:3"}
+{"id":"replayDisposition#3","fn":"replayDisposition","args":[true,"codex","target-epoch","failed",true],"result":"continue","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:4"}
+{"id":"replayDisposition#4","fn":"replayDisposition","args":[true,"claude","target-epoch","failed",true],"result":"retry","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:5"}
+{"id":"replayDisposition#5","fn":"replayDisposition","args":[true,"codex","source-epoch","failed",true],"result":"retry","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:6"}
+{"id":"replayDisposition#6","fn":"replayDisposition","args":[true,"codex",null,"failed",true],"result":"retry","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:7"}
+{"id":"replayDisposition#7","fn":"replayDisposition","args":[false,"codex","target-epoch","failed",true],"result":"retry","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:8"}
+{"id":"replayDisposition#8","fn":"replayDisposition","args":[false,"codex","source-epoch","accepted",false],"result":"continue","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:9"}
+{"id":"replayDisposition#9","fn":"replayDisposition","args":[true,"codex","source-epoch","finished",false],"result":"continue","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:10"}
+{"id":"replayDisposition#10","fn":"replayDisposition","args":[true,"codex","source-epoch","running",false],"result":"continue","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:11"}
+{"id":"replayDisposition#11","fn":"replayDisposition","args":[true,"codex","source-epoch","failed",false],"result":"continue","origin":"rust/garcon-execution/tests/inputs/agent-handoff-command.jsonl:12"}
