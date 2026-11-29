@@ -8,6 +8,7 @@ use tokio::{
 };
 
 use super::installer_environment::Environment;
+use crate::spawn_failure::spawn_failure;
 
 const KILL_GRACE: Duration = Duration::from_secs(1);
 const MAX_PARTIAL_LINE_CHARS: usize = 4_096;
@@ -62,7 +63,9 @@ pub async fn run_bounded_command(
             }
         });
     }
-    let mut child = command.spawn()?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| spawn_failure(executable, error))?;
     let pid = child
         .id()
         .ok_or_else(|| io::Error::other("Child did not report a process ID"))?;

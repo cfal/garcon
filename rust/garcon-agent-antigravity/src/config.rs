@@ -103,7 +103,11 @@ pub(crate) fn classify_launch_error(error: Box<dyn Error>, binary: Option<&str>)
     let Some(binary) = binary else {
         return error;
     };
-    let Some(detail) = unlaunchable_binary_detail(error_io) else {
+    let original_io = error_io
+        .source()
+        .and_then(|source| source.downcast_ref::<io::Error>())
+        .unwrap_or(error_io);
+    let Some(detail) = unlaunchable_binary_detail(original_io) else {
         return error;
     };
     integration_error(
