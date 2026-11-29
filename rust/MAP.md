@@ -16,7 +16,7 @@ then `DECISIONS.md`, `RULES.md`, and `GLOSSARY.md`.
 | --- | --- | --- |
 | front-door | done | ADR-001, ADR-007. Replays 683/683 with every unit sent to the original. |
 | static-assets | done | ADR-004, ADR-005, ADR-011. 120 cases native; 683/683 pass. Kill switch `GARCON_RS_UNIT_STATIC_ASSETS`. |
-| everything else | open | About 172,000 lines of TypeScript outside tests: `server/` 86,000, `server-agents/` 54,000, `common/` 23,000, `cli/` 9,000. |
+| native controller | routes complete | ADR-012. Every route answers natively; native replay 12,774/12,774 with no fallback (`rust/parity/replay-report-native.md`). The lift waits for the suites under the Rust controller and the user's review of the known differences. |
 
 ## Strategy
 
@@ -190,9 +190,9 @@ Parallel after the core milestone.
 
 | Unit | Scope | State |
 | --- | --- | --- |
-| quadrants | Four quadrants at 100%; E2E and Chromium identical under the Rust controller; parity replay native with no fallback; restart and crash suites | open |
+| quadrants | Four quadrants at 100%; E2E and Chromium identical under the Rust controller; parity replay native with no fallback; restart and crash suites | in progress: the native controller replays 12,774 of 12,774 recorded cases with nothing unported (76cae63e7). Server suites under the Rust controller are split by area across the sessions; areas reported so far are equal to the original except where they wait for the agent command composition (agent-pi), for native counterparts of faults that exist only as Bun preloads (interface, foundation), or restart from an older workspace version (refused by ADR-014). Lightpanda 71 of 76 files equal; Chromium, restart and crash suites pending |
 | known-differences | Every remaining difference listed with its reason and accepted or fixed | open |
-| remove-fallback | Delete the proxy, the shadow mode, and the kill switches; native becomes the only mode | open |
+| remove-fallback | Delete the proxy, the shadow mode, and the kill switches; native becomes the only mode | planned (link): native-only garcon-server, the seven front-door modules deleted, single-threaded AssetCache, fixtures and replay without fallback. Kept on a private branch until the quadrants are at 100% and the user approves the lift |
 | packaging | `build-exe`, Docker, `scripts/start.js`, CI lanes, benchmarks rerun | in progress (link): opt-in Rust bundle, launcher, Docker target and native CI replay lane e803cf2b3; native static assets through the asset cache with compression off the core thread fe3f3f63e. Docker build not run (no daemon on the build host); benchmark rerun waits for a quiet window |
 
 ### Wave 5: CLI
