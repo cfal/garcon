@@ -17,7 +17,6 @@ use garcon_contract::{
         parse_update_chat_preamble_selection_request,
     },
     preambles::ChatPreambleSelection,
-    project_resolution::ProjectInspector,
 };
 use garcon_execution::chat_selection_service::{
     ChatPreambleSelectionPartialError, ChatPreambleSelectionService,
@@ -26,7 +25,7 @@ use garcon_js::{OptionalNullable, json, string_to_number};
 use garcon_ledger::store::TranscriptReadSignal;
 use garcon_stores::preambles::{
     matching::NewChatPreambleContext,
-    project_path_service::resolve_project_path,
+    project_path_service::{ProjectInspector, resolve_project_path},
     selection::{default_ordered_preamble_ids, project_preamble_selection},
     store::PreambleStore,
 };

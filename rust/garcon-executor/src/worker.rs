@@ -914,10 +914,10 @@ mod tests {
 
     use garcon_base::domain_error::DomainError;
     use garcon_base::errors::NamedError;
+    use garcon_base::executor_connection_url::create_executor_secret;
     use garcon_contract::error_codes::ErrorCode;
     use garcon_interface::errors::AgentIntegrationErrorCode;
     use garcon_js::json::Opaque;
-    use garcon_link::connection_url::create_executor_secret;
     use garcon_link::rpc::{RpcCallOptions, RpcTimeout};
     use serde_json::json;
     use tokio::{sync::mpsc, task::LocalSet, time::timeout};

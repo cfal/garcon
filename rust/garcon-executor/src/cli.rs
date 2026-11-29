@@ -5,16 +5,16 @@ use std::ffi::{OsStr, OsString};
 use std::net::Ipv6Addr;
 use std::process::ExitCode;
 
+use garcon_base::executor_connection_url::{
+    ExecutorSocketUrlOptions, executor_connection_url, parse_connection_url,
+    validate_executor_socket_url,
+};
 use garcon_contract::cli_runtime_paths::executor_data_directory;
 use garcon_contract::config_dir::{
     ConfigDirectoryEnvironment, resolve_config_directory, resolve_home_directory,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{path::native, trim};
-use garcon_link::connection_url::{
-    ExecutorSocketUrlOptions, executor_connection_url, parse_connection_url,
-    validate_executor_socket_url,
-};
 use garcon_link::websocket_link::ExecutorListenerTls;
 use tokio::runtime::Builder;
 use tokio::task::LocalSet;
@@ -386,7 +386,7 @@ pub fn run(arguments: Vec<String>) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use garcon_link::connection_url::create_executor_secret;
+    use garcon_base::executor_connection_url::create_executor_secret;
 
     use super::*;
 

@@ -3,10 +3,6 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use garcon_agents_common::shared::{
-    json_response::read_json_response,
-    provider_http::{Method, header, send, sensitive_header},
-};
 use garcon_base::{errors::NamedError, provider_discovery::MODEL_DISCOVERY_TIMEOUT_MS};
 use garcon_contract::{
     agents::AgentModelOption,
@@ -17,6 +13,7 @@ use garcon_interface::{
     resources::{ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::{number_to_string, trim};
+use garcon_outbound::provider_http::{Method, header, read_json_response, send, sensitive_header};
 use serde_json::Value;
 use url::Url;
 
