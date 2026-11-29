@@ -3,7 +3,7 @@
 mod lifecycle;
 mod task_queue;
 
-use std::{future::Future, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, future::Future, rc::Rc};
 
 use futures::future::{FutureExt, LocalBoxFuture};
 use garcon_base::{event_loop_stalls::ActivityTracker, subscription::Subscription};
@@ -34,7 +34,8 @@ use garcon_execution::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
     contracts::{
-        LedgerNoticeDetail, LedgerRow, LedgerRowData, RunOutcome, is_conversational_ledger_row,
+        LedgerNoticeDetail, LedgerRow, LedgerRowData, RunOutcome, TranscriptViewId,
+        is_conversational_ledger_row,
     },
     presentation::{ledger_row_to_message, ledger_rows_to_transcript_messages},
     service::{
@@ -43,6 +44,7 @@ use garcon_ledger::{
     },
     store::TranscriptWatermark,
 };
+use tokio::sync::oneshot;
 
 use task_queue::ChatTaskQueue;
 
@@ -73,6 +75,7 @@ pub struct ServerEventWiring {
     deps: ServerEventWiringDeps,
     queue: Rc<ChatTaskQueue>,
     lifecycle: lifecycle::LifecycleState,
+    reload_replies: RefCell<HashMap<(String, TranscriptViewId), oneshot::Receiver<()>>>,
 }
 
 impl ServerEventWiring {
@@ -82,6 +85,7 @@ impl ServerEventWiring {
             deps,
             queue,
             lifecycle: lifecycle::LifecycleState::default(),
+            reload_replies: RefCell::default(),
         })
     }
 
@@ -213,6 +217,20 @@ impl ServerEventWiring {
         .boxed_local()
     }
 
+    pub(crate) fn order_reload_reply(
+        &self,
+        chat_id: String,
+        view_id: TranscriptViewId,
+        reply: oneshot::Receiver<()>,
+    ) -> LocalBoxFuture<'static, ()> {
+        // Capture at cutover: later fanout may be queued behind the reply itself.
+        let fanout = self.capture_commit_fanout(&chat_id);
+        self.reload_replies
+            .borrow_mut()
+            .insert((chat_id, view_id), reply);
+        fanout
+    }
+
     fn schedule_after_prior_commits(
         &self,
         chat_id: &ChatId,
@@ -324,12 +342,19 @@ impl ServerEventWiring {
                         }),
                 );
             }
-            TranscriptCommitEvent::ViewReplaced { .. } => {
+            TranscriptCommitEvent::ViewReplaced { view, .. } => {
                 let wiring = Rc::clone(self);
                 let chat = chat_id.clone();
+                let reply = self
+                    .reload_replies
+                    .borrow_mut()
+                    .remove(&(chat_id.to_string(), view.view_id.clone()));
                 drop(
                     self.queue
                         .schedule(&chat_id, "chat activity publication", async move {
+                            if let Some(reply) = reply {
+                                let _ = reply.await;
+                            }
                             wiring.publish_activity(&chat)
                         }),
                 );
