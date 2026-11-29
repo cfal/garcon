@@ -7,9 +7,8 @@ use std::{error::Error, rc::Rc};
 use bytes::Bytes;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
-    errors::ErrorInput,
-    http_body::{JsonBodyError, MalformedJsonError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
+    http_body::MalformedJsonError,
+    http_error::json_error,
     path_boundary::PROJECT_BOUNDARY_ERROR_CODE,
 };
 use garcon_chats::store::ChatRegistry;
@@ -40,7 +39,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route::malformed_json_response,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
     listener::HttpRequest,
 };
 
@@ -118,13 +117,7 @@ pub fn create_files_routes(
                         Err(_) if signal.is_cancelled() => {
                             Ok(Response::builder().status(499).body(None)?)
                         }
-                        Err(error) => Ok(json_error_from_unknown(
-                            ErrorInput::Error(error.as_ref()),
-                            None,
-                            None,
-                            None,
-                        )?
-                        .map(Some)),
+                        Err(error) => unknown_error_response(error.as_ref()),
                     }
                 }
             }),
@@ -236,7 +229,7 @@ impl FilesRoutes {
             }
             CreateDirectory => {
                 let parent_path = file_path(url)?;
-                let body = json_body(request).await?;
+                let body = read_json_body(request).await?;
                 reject_body_target(&body, &["executorId", "path", "parentPath"], "Directory")?;
                 let creation = parse_create_directory_request(&body)
                     .ok_or_else(|| DomainError::new_validation("A directory name is required"))?;
@@ -253,7 +246,7 @@ impl FilesRoutes {
                 Ok(json_response(StatusCode::CREATED, &result)?)
             }
             SaveText => {
-                let body = json_body(request).await?;
+                let body = read_json_body(request).await?;
                 reject_body_target(
                     &body,
                     &["executorId", "chatId", "projectPath", "filePath"],
@@ -389,14 +382,6 @@ fn file_path(url: &Url) -> Result<String, DomainError> {
         })
         .map(|path| path.into_owned())
         .ok_or_else(|| DomainError::new_validation("Invalid file path"))
-}
-
-async fn json_body(request: HttpRequest) -> ExecutorResult<Value> {
-    match parse_json_body(request).await {
-        Ok(body) => Ok(body),
-        Err(JsonBodyError::Malformed(error)) => Err(error.into()),
-        Err(JsonBodyError::Read(error)) => Err(error as Box<dyn Error>),
-    }
 }
 
 fn reject_body_target(body: &Value, fields: &[&str], label: &str) -> Result<(), DomainError> {

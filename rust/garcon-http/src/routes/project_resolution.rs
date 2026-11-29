@@ -2,9 +2,7 @@
 
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError, errors::ErrorInput, http_error::json_error_from_unknown,
-};
+use garcon_base::domain_error::DomainError;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     chat_id::ChatId,
@@ -21,7 +19,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, unknown_error_response},
 };
 
 use super::executor_target::requested_executor;
@@ -69,10 +67,7 @@ pub fn create_project_resolution_routes(
             let mut response = match result {
                 Ok(response) => response,
                 Err(_) if signal.is_cancelled() => Response::builder().status(499).body(None)?,
-                Err(error) => {
-                    json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?
-                        .map(Some)
-                }
+                Err(error) => unknown_error_response(error.as_ref())?,
             };
             response
                 .headers_mut()

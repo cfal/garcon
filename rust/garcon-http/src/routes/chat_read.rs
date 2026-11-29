@@ -1,12 +1,8 @@
 //! Ports POST /api/v1/chats/read from the chat routes.
 
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_base::{
-    errors::{ErrorInput, NamedError, js_string},
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error_from_unknown,
-};
+use garcon_base::errors::{ErrorInput, NamedError, js_string};
 use garcon_chats::store::{ChatRegistry, ChatRegistryPatch};
 use garcon_contract::{
     chat_id::ChatId,
@@ -18,9 +14,8 @@ use serde_json::Value;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::malformed_json_response,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 pub fn create_chat_read_routes(
@@ -31,20 +26,10 @@ pub fn create_chat_read_routes(
     let read = Route::new(Default::default(), move |request, _, _| {
         let (registry, clock) = (registry.clone(), clock.clone());
         async move {
-            let body = match parse_json_body(request).await {
-                Ok(body) => body,
-                Err(JsonBodyError::Malformed(_)) => return Ok(malformed_json_response()),
-                Err(JsonBodyError::Read(error)) => return Err::<_, Box<dyn Error>>(error),
-            };
+            let body = read_json_body(request).await?;
             match mark_read(&registry, clock.as_ref(), &body) {
                 Ok(response) => Ok(response),
-                Err(error) => Ok(json_error_from_unknown(
-                    ErrorInput::Error(error.as_ref()),
-                    None,
-                    None,
-                    None,
-                )?
-                .map(Some)),
+                Err(error) => unknown_error_response(error.as_ref()),
             }
         }
     });

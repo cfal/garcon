@@ -1,12 +1,8 @@
 //! Serves the non-persisting test and model-discovery operations.
 
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_base::{
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
-};
+use garcon_base::{errors::ErrorInput, http_error::json_error_from_unknown};
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_execution::api_provider_discovery::ApiProviderDiscoveryService;
 use http::{Method, StatusCode};
@@ -14,7 +10,7 @@ use http::{Method, StatusCode};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body},
 };
 
 use super::executor_target::requested_executor;
@@ -38,13 +34,7 @@ pub fn create_api_provider_discovery_routes(
         let route = Route::new(Default::default(), move |request, url, _| {
             let discovery = discovery.clone();
             async move {
-                let body = match parse_json_body(request).await {
-                    Ok(body) => body,
-                    Err(JsonBodyError::Malformed(_)) => {
-                        return Ok(json_error("Malformed JSON", 400.0, None, None, None)?.map(Some));
-                    }
-                    Err(JsonBodyError::Read(error)) => return Err(error as Box<dyn Error>),
-                };
+                let body = read_json_body(request).await?;
                 let result: RouteResult = async {
                     let requested = requested_executor(&url)?;
                     let executor = requested.as_deref().unwrap_or(LOCAL_EXECUTOR_ID);

@@ -1,12 +1,8 @@
 //! Ports `server/controller/routes/folders.ts`.
 
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_base::{
-    errors::{ErrorInput, js_string},
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error_from_unknown,
-};
+use garcon_base::errors::{ErrorInput, js_string};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_js::{Clock, clock::to_iso_string, json::as_number, trim};
 use garcon_stores::settings::{ChatFolder, FolderPatch, SettingsStore, sanitize_folder_filter};
@@ -18,9 +14,9 @@ use uuid::Uuid;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{malformed_json_response, route_error},
+    http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 use super::executor_target::query_value;
@@ -64,21 +60,11 @@ pub fn create_folder_routes(settings: &Rc<SettingsStore>, clock: Rc<dyn Clock>) 
                 let body = if matches!(operation, Mutation::Remove) {
                     Value::Null
                 } else {
-                    match parse_json_body(request).await {
-                        Ok(body) => body,
-                        Err(JsonBodyError::Malformed(_)) => return Ok(malformed_json_response()),
-                        Err(JsonBodyError::Read(error)) => return Err::<_, Box<dyn Error>>(error),
-                    }
+                    read_json_body(request).await?
                 };
                 match mutate(&settings, clock.as_ref(), operation, &body, &url).await {
                     Ok(reply) => Ok(reply),
-                    Err(error) => Ok(json_error_from_unknown(
-                        ErrorInput::Error(error.as_ref()),
-                        None,
-                        None,
-                        None,
-                    )?
-                    .map(Some)),
+                    Err(error) => unknown_error_response(error.as_ref()),
                 }
             }
         })

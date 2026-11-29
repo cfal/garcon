@@ -1,13 +1,8 @@
 //! Ports `server/controller/routes/agent-cli-updates.ts`.
 
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError,
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
-};
+use garcon_base::domain_error::DomainError;
 use garcon_contract::executors::{LOCAL_EXECUTOR_ID, parse_executor_id};
 use garcon_execution::cli_update_service::AgentCliUpdateService;
 use garcon_js::trim;
@@ -16,7 +11,7 @@ use http::{Method, Response, StatusCode};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 use super::{
@@ -64,13 +59,7 @@ pub fn create_cli_update_routes(updates: Rc<AgentCliUpdateService>) -> RouteMap<
     let post = Route::new(Default::default(), move |request, _, _| {
         let updates = updates.clone();
         async move {
-            let body = match parse_json_body(request).await {
-                Ok(body) => body,
-                Err(JsonBodyError::Malformed(_)) => {
-                    return Ok(json_error("Malformed JSON", 400.0, None, None, None)?.map(Some));
-                }
-                Err(JsonBodyError::Read(error)) => return Err(error as Box<dyn Error>),
-            };
+            let body = read_json_body(request).await?;
             uncached(
                 async {
                     let executor = parse_executor_id(&body["executorId"])
@@ -98,9 +87,7 @@ pub fn create_cli_update_routes(updates: Rc<AgentCliUpdateService>) -> RouteMap<
 fn uncached(result: RouteResult) -> RouteResult {
     let mut response = match result {
         Ok(response) => response,
-        Err(error) => {
-            json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?.map(Some)
-        }
+        Err(error) => unknown_error_response(error.as_ref())?,
     };
     no_store(&mut response);
     Ok(response)

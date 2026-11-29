@@ -27,10 +27,10 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body},
 };
 
-use super::{command_error, read_body, validation};
+use super::{command_error, validation};
 
 #[derive(Clone, Copy)]
 enum Patch {
@@ -53,7 +53,7 @@ pub fn create_chat_settings_routes(
             let settings = settings.clone();
             async move {
                 let signal = request.body().cancellation().clone();
-                let body = read_body(request).await?;
+                let body = read_json_body(request).await?;
                 match update(&registry, &settings, context, patch, &body, signal).await {
                     Ok(reply) => Ok(reply),
                     Err(error) => settings_error(error.as_ref()),
@@ -66,7 +66,7 @@ pub fn create_chat_settings_routes(
         let agents = agents.clone();
         let executors = executors.clone();
         async move {
-            let body = read_body(request).await?;
+            let body = read_json_body(request).await?;
             let result = async {
                 let input = parse_project_path_patch_request(&body).map_err(validation)?;
                 context.assert_current()?;
