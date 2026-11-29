@@ -159,6 +159,7 @@ fn chat_error(error: &(dyn Error + 'static)) -> RouteResult {
 mod tests {
     mod archive;
     mod read;
+    mod reorder;
 
     use super::*;
     use garcon_chats::{
