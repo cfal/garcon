@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12670/12670 cases
-Matched natively: 122/12670 cases
-Matched via fallback: 12548/12670 cases
-Unported: 0/12670 cases
-Blocked by an unported step: 0/12670 cases
-After an unported write: 0/12670 cases
-Mismatching: 0/12670 cases
+Passed: 12688/12688 cases
+Matched natively: 122/12688 cases
+Matched via fallback: 12566/12688 cases
+Unported: 0/12688 cases
+Blocked by an unported step: 0/12688 cases
+After an unported write: 0/12688 cases
+Mismatching: 0/12688 cases
 
 ## Scenarios
 
@@ -46,6 +46,7 @@ Mismatching: 0/12670 cases
 | chat-queue-seeded | 27/27 | 0/27 | 0 | 0 | 0 | 0 |
 | chat-read-seeded | 21/21 | 0/21 | 0 | 0 | 0 | 0 |
 | chat-run-reload-seeded | 17/17 | 0/17 | 0 | 0 | 0 | 0 |
+| chat-start-seeded | 4/4 | 0/4 | 0 | 0 | 0 | 0 |
 | chat-tags | 547/547 | 0/547 | 0 | 0 | 0 | 0 |
 | chat-transcript-seeded | 31/31 | 0/31 | 0 | 0 | 0 | 0 |
 | commands | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
@@ -67,6 +68,7 @@ Mismatching: 0/12670 cases
 | handoff-artifact | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
 | handoff-continuation | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
 | models | 299/299 | 0/299 | 0 | 0 | 0 | 0 |
+| preamble-selection | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
 | preambles-count-limit | 25/25 | 0/25 | 0 | 0 | 0 | 0 |
 | preambles-seeded | 102/102 | 0/102 | 0 | 0 | 0 | 0 |
 | preambles-size-limits | 100/100 | 0/100 | 0 | 0 | 0 | 0 |

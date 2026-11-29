@@ -19,12 +19,5 @@
   {"method":"DELETE","path":"/api/v1/scheduled-prompts"},
   {"method":"PUT","path":"/api/v1/scheduled-prompts/enabled"},
   {"method":"PUT","path":"/api/v1/scheduled-prompts/reorder"},
-  {"method":"POST","path":"/api/v1/scheduled-prompts/in"},
-  {"method":"POST","path":"/api/v1/preambles"},
-  {"method":"PUT","path":"/api/v1/preambles"},
-  {"method":"DELETE","path":"/api/v1/preambles"},
-  {"method":"PUT","path":"/api/v1/preambles/reorder"},
-  {"method":"GET","path":"/api/v1/chats/preambles"},
-  {"method":"PUT","path":"/api/v1/chats/preambles"},
-  {"method":"POST","path":"/api/v1/preambles/selection-preview"}
+  {"method":"POST","path":"/api/v1/scheduled-prompts/in"}
 ]

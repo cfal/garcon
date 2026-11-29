@@ -32,8 +32,11 @@ use garcon_chats::{
 };
 use garcon_contract::{chat_id::parse_chat_id, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
-    command_chat_projection::CommandChatProjection, command_support::CommandSupport,
-    directory::AgentDirectory, preamble_selection::StoredPreambleSelection,
+    chat_selection_service::{ChatPreambleSelectionService, ChatPreambleSelectionServiceDeps},
+    command_chat_projection::CommandChatProjection,
+    command_support::CommandSupport,
+    directory::AgentDirectory,
+    preamble_selection::StoredPreambleSelection,
     session_settings_service::SettingsCommitCallback,
 };
 use garcon_http::{
@@ -120,6 +123,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) boards: Rc<ChatBoardService>,
     pub(crate) execution: ExecutionHandles,
     pub(crate) activities: Rc<ActivityTracker>,
+    pub(crate) preamble_selection: Rc<ChatPreambleSelectionService>,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
@@ -254,6 +258,7 @@ pub(crate) async fn start_chat_surface(
             max_sessions,
         },
     );
+    let selection_admission_lock = Rc::new(KeyedLock::new());
     let mut execution = match foundation.build_execution(
         instance_id.clone(),
         unhandled_rejections.clone(),
@@ -269,7 +274,7 @@ pub(crate) async fn start_chat_surface(
                     entry.carry_over_migration_quarantine.as_ref(),
                 )
             }),
-            selection_admission_lock: Rc::new(KeyedLock::new()),
+            selection_admission_lock: selection_admission_lock.clone(),
             publish_executor_processing: Rc::new({
                 let events = events.clone();
                 move |executor| {
@@ -407,6 +412,18 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
+    let preamble_selection = ChatPreambleSelectionService::new(ChatPreambleSelectionServiceDeps {
+        registry: chats.clone(),
+        adoption: execution.adoption.clone(),
+        ledger: ledger.clone(),
+        transcripts: store.clone(),
+        preambles: preambles.0.clone(),
+        ownership: opened.ownership.clone(),
+        chat_mutation_lock: opened.chat_mutation_lock.clone(),
+        selection_admission_lock,
+        on_selection_committed: super::preamble_changes::publish_partial(&sockets),
+        clock: clock.clone(),
+    });
     let commands = CommandSurface {
         support: CommandSupport {
             chats: chats.clone(),
@@ -529,6 +546,7 @@ pub(crate) async fn start_chat_surface(
         boards,
         execution,
         activities,
+        preamble_selection,
         chats,
         ownership: opened.ownership,
         ledger,
@@ -660,6 +678,12 @@ async fn open_chat_stores(
 }
 
 impl StartedChatSurface {
+    pub(crate) fn search_settings(
+        &self,
+    ) -> Rc<crate::search::settings_coordinator::TranscriptSearchSettingsCoordinator> {
+        self.search.settings()
+    }
+
     pub(crate) fn command_routes(&self) -> Result<RouteMap<Route>, DuplicateRoute> {
         chat_command_routes(
             &self.chats,
@@ -673,12 +697,6 @@ impl StartedChatSurface {
                 clear: &self.clear,
             },
         )
-    }
-
-    pub(crate) fn search_settings(
-        &self,
-    ) -> Rc<crate::search::settings_coordinator::TranscriptSearchSettingsCoordinator> {
-        self.search.settings()
     }
 
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
@@ -733,6 +751,7 @@ impl StartedChatSurface {
                 self.logger.as_ref(),
             );
             self.execution.coordinator.wait_for_execution_owners().await;
+            self.preamble_selection.drain().await;
             self.wiring.wait_for_idle().await
         })
         .await;

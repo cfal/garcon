@@ -2,13 +2,13 @@
 
 Build: `native`
 
-Passed: 10893/12670 cases
-Matched natively: 10893/12670 cases
-Matched via fallback: 0/12670 cases
-Unported: 1418/12670 cases
-Blocked by an unported step: 112/12670 cases
-After an unported write: 247/12670 cases
-Mismatching: 0/12670 cases
+Passed: 11498/12688 cases
+Matched natively: 11498/12688 cases
+Matched via fallback: 0/12688 cases
+Unported: 906/12688 cases
+Blocked by an unported step: 103/12688 cases
+After an unported write: 181/12688 cases
+Mismatching: 0/12688 cases
 
 ## Scenarios
 
@@ -43,9 +43,10 @@ Mismatching: 0/12670 cases
 | chat-canvases-size-limits | 18/18 | 18/18 | 0 | 0 | 0 | 0 |
 | chat-canvases | 525/525 | 525/525 | 0 | 0 | 0 | 0 |
 | chat-clear-seeded | 2/8 | 2/8 | 4 | 1 | 1 | 0 |
-| chat-queue-seeded | 1/27 | 1/27 | 19 | 7 | 0 | 0 |
+| chat-queue-seeded | 27/27 | 27/27 | 0 | 0 | 0 | 0 |
 | chat-read-seeded | 21/21 | 21/21 | 0 | 0 | 0 | 0 |
-| chat-run-reload-seeded | 1/17 | 1/17 | 13 | 2 | 1 | 0 |
+| chat-run-reload-seeded | 17/17 | 17/17 | 0 | 0 | 0 | 0 |
+| chat-start-seeded | 4/4 | 4/4 | 0 | 0 | 0 | 0 |
 | chat-tags | 210/547 | 210/547 | 337 | 0 | 0 | 0 |
 | chat-transcript-seeded | 31/31 | 31/31 | 0 | 0 | 0 | 0 |
 | commands | 9/9 | 9/9 | 0 | 0 | 0 | 0 |
@@ -55,7 +56,7 @@ Mismatching: 0/12670 cases
 | executors-connection | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | executors-seeded | 271/271 | 271/271 | 0 | 0 | 0 | 0 |
 | executors | 600/600 | 600/600 | 0 | 0 | 0 | 0 |
-| exhausted-revisions | 192/243 | 192/243 | 51 | 0 | 0 | 0 |
+| exhausted-revisions | 207/243 | 207/243 | 36 | 0 | 0 | 0 |
 | folders-seeded | 81/81 | 81/81 | 0 | 0 | 0 | 0 |
 | folders | 112/112 | 112/112 | 0 | 0 | 0 | 0 |
 | fork-handoff | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
@@ -67,10 +68,11 @@ Mismatching: 0/12670 cases
 | handoff-artifact | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
 | handoff-continuation | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | models | 299/299 | 299/299 | 0 | 0 | 0 | 0 |
-| preambles-count-limit | 10/25 | 10/25 | 15 | 0 | 0 | 0 |
-| preambles-seeded | 46/102 | 46/102 | 45 | 0 | 11 | 0 |
-| preambles-size-limits | 40/100 | 40/100 | 60 | 0 | 0 | 0 |
-| preambles | 262/620 | 262/620 | 339 | 0 | 19 | 0 |
+| preamble-selection | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
+| preambles-count-limit | 25/25 | 25/25 | 0 | 0 | 0 | 0 |
+| preambles-seeded | 102/102 | 102/102 | 0 | 0 | 0 | 0 |
+| preambles-size-limits | 100/100 | 100/100 | 0 | 0 | 0 | 0 |
+| preambles | 620/620 | 620/620 | 0 | 0 | 0 | 0 |
 | projects-seeded | 108/108 | 108/108 | 0 | 0 | 0 | 0 |
 | projects | 212/212 | 212/212 | 0 | 0 | 0 | 0 |
 | pull-request-reviews | 17/17 | 17/17 | 0 | 0 | 0 | 0 |
@@ -85,9 +87,9 @@ Mismatching: 0/12670 cases
 | shared-representations | 11/11 | 11/11 | 0 | 0 | 0 | 0 |
 | shares-export | 32/32 | 32/32 | 0 | 0 | 0 | 0 |
 | snippets-count-limit | 49/49 | 49/49 | 0 | 0 | 0 | 0 |
-| snippets-seeded | 206/215 | 206/215 | 3 | 0 | 6 | 0 |
+| snippets-seeded | 215/215 | 215/215 | 0 | 0 | 0 | 0 |
 | snippets-size-limits | 30/30 | 30/30 | 0 | 0 | 0 | 0 |
-| snippets | 631/663 | 631/663 | 3 | 0 | 29 | 0 |
+| snippets | 663/663 | 663/663 | 0 | 0 | 0 | 0 |
 | static-assets-base-path | 77/77 | 77/77 | 0 | 0 | 0 | 0 |
 | static-assets-duplicate-encoding | 2/2 | 2/2 | 0 | 0 | 0 | 0 |
 | static-assets | 367/367 | 367/367 | 0 | 0 | 0 | 0 |
