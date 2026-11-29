@@ -7,7 +7,9 @@ use async_trait::async_trait;
 use futures::{StreamExt, stream};
 use garcon_base::listener_set::ListenerSet;
 use garcon_contract::{
-    agent_integration::{AgentDescriptor, AgentSettingsEnvelope},
+    agent_integration::{
+        AgentDescriptor, AgentSettingDescriptor, AgentSettingKind, AgentSettingsEnvelope,
+    },
     agents::AgentModelOption,
     api_providers::ApiProviderModelDiscoveryResponse,
     chat_modes::{PermissionMode, ThinkingMode},
@@ -67,9 +69,15 @@ pub(super) struct Local {
 
 impl Local {
     pub(super) fn new(base: String, provider: &Rc<Provider>) -> Self {
+        Self::for_agent(base, provider, AGENT)
+    }
+
+    pub(super) fn for_agent(base: String, provider: &Rc<Provider>, agent: &str) -> Self {
+        let mut defaults = settings();
+        defaults.owner_id = agent.into();
         let integration = AgentIntegration {
             descriptor: AgentDescriptor {
-                id: AGENT.into(),
+                id: agent.into(),
                 label: "Synthetic agent".into(),
                 icon: None,
                 supported_permission_modes: vec![PermissionMode::Default],
@@ -86,7 +94,16 @@ impl Local {
             producers: provider.clone(),
             permissions: provider.clone(),
             catalog: provider.clone(),
-            settings: Rc::new(VersionedSettings::new(settings(), vec![], None)),
+            settings: Rc::new(VersionedSettings::new(
+                defaults,
+                vec![AgentSettingDescriptor {
+                    key: "vendorOption".into(),
+                    label: "Synthetic vendor option".into(),
+                    label_key: None,
+                    kind: AgentSettingKind::String,
+                }],
+                None,
+            )),
             lifecycle: provider.clone(),
             migration: provider.clone(),
             readiness: None,
@@ -129,7 +146,7 @@ impl ExecutionRuntimeApi for Local {
             executor_id: self.id().into(),
             instance_id: INSTANCE.into(),
             project_base_path: self.base.clone(),
-            integration_ids: vec![AGENT.into()],
+            integration_ids: vec![self.integration.descriptor.id.clone()],
             services: ExecutorServices {
                 files: false,
                 git: false,
@@ -145,7 +162,7 @@ impl ExecutionRuntimeApi for Local {
         agent: &str,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<AgentIntegration>> {
-        assert_eq!(agent, AGENT);
+        assert_eq!(agent, self.integration.descriptor.id);
         Ok(self.integration.clone())
     }
 
@@ -232,6 +249,7 @@ impl ExecutionProjectService for Project {
 
 #[derive(Default)]
 pub(super) struct Provider {
+    pub(super) catalog_model: Cell<Option<(&'static str, bool)>>,
     listeners: Rc<ListenerSet<Listener>>,
     pub(super) start: Cell<Option<oneshot::Sender<Launch>>>,
     pub(super) start_release: Cell<Option<oneshot::Receiver<()>>>,
@@ -240,6 +258,7 @@ pub(super) struct Provider {
     pub(super) history: RefCell<Vec<AgentImportedTranscriptRow>>,
     pub(super) import_barrier: Cell<Option<Barrier>>,
     pub(super) before_resume: Cell<Option<ResumeObserver>>,
+    pub(super) before_start: Cell<Option<StartObserver>>,
     pub(super) resume_barrier: Cell<Option<Barrier>>,
     pub(super) native_at: Cell<Option<&'static str>>,
     pub(super) probed: Notify,
@@ -247,6 +266,7 @@ pub(super) struct Provider {
 
 type Barrier = (oneshot::Sender<()>, oneshot::Receiver<()>);
 type ResumeObserver = Box<dyn FnOnce(&AgentResumeRequestV5)>;
+type StartObserver = Box<dyn FnOnce(&AgentStartRequestV5) -> ExecutorResult<()>>;
 type Listener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 
 pub(super) struct Launch {
@@ -323,11 +343,14 @@ impl AgentExecutionV5 for Provider {
         request: AgentStartRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
+        self.start_count.set(self.start_count.get() + 1);
+        if let Some(check) = self.before_start.take() {
+            check(&request)?;
+        }
         let context = request.context;
         let signal = options
             .and_then(|options| options.signal)
             .map_or_else(CancellationToken::new, |signal| signal.child_token());
-        self.start_count.set(self.start_count.get() + 1);
         if let Some(entered) = self.start.take() {
             entered
                 .send(Launch {
@@ -451,11 +474,15 @@ impl AgentPermissions for Provider {
 #[async_trait(?Send)]
 impl AgentCatalog for Provider {
     async fn snapshot(&self, _: AgentCatalogRequest) -> ExecutorResult<AgentCatalogSnapshot> {
+        let (model, supports_images) = self
+            .catalog_model
+            .get()
+            .map_or((MODEL, None), |(model, enabled)| (model, Some(enabled)));
         Ok(AgentCatalogSnapshot {
             models: vec![AgentModelOption {
-                value: MODEL.into(),
+                value: model.into(),
                 label: "Synthetic model".into(),
-                supports_images: None,
+                supports_images,
                 thinking_modes: None,
                 is_local: None,
                 api_provider_id: None,
@@ -463,7 +490,7 @@ impl AgentCatalog for Provider {
                 raw_model: None,
                 protocol: None,
             }],
-            default_model: MODEL.into(),
+            default_model: model.into(),
             requires_strict_model_discovery: false,
             generation: None,
         })
