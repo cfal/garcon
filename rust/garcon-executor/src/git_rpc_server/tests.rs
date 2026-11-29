@@ -14,6 +14,7 @@ fn call(method: &str, request: Value) -> ExecutorRpcRequest {
         method: method.into(),
         request: Opaque::from_value(request),
         prompt_had_unpaired_surrogate: false,
+        controller_cli_raw_body: None,
     }
 }
 

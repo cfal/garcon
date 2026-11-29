@@ -357,6 +357,50 @@ async fn authentication_allowlist_generation_and_json_fences_precede_dispatch() 
 }
 
 #[tokio::test]
+async fn forwards_lone_surrogates_as_json_escapes_for_durable_validation() {
+    test(async {
+        let fixture = Fixture::new(Rc::new(|call, _, _, _| {
+            Box::pin(async move {
+                Ok(Some(reply(json!({
+                    "status": 200,
+                    "body": { "raw": call.controller_cli_raw_body, "parsed": call.request["http"]["body"] }
+                }))))
+            })
+        }))
+        .await;
+        for (route, body, raw) in [
+            (
+                "POST /api/v1/tickets/mutate",
+                r#"{ "payload":{"title":"fixture\uD800"} }"#,
+                true,
+            ),
+            (
+                "POST /api/v1/chats/rows",
+                r#"{"rows":[{"text":"fixture\udfff"}]}"#,
+                true,
+            ),
+            (
+                "POST /api/v1/chats/rows",
+                r#"{"rows":[{"text":"fixture\ufffd"}]}"#,
+                false,
+            ),
+        ] {
+            let headers = format!(
+                "{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+                fixture.auth(),
+                body.len()
+            );
+            let response = fixture.request(route, &headers, body.as_bytes()).await;
+            assert_eq!(response.status, 200, "{}", response.body);
+            assert_eq!(response.body["raw"], json!(raw.then_some(body)));
+            assert_eq!(response.body["parsed"], json::parse(body).unwrap());
+        }
+        fixture.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn forwards_http_status_retry_metadata_and_bounded_envelopes() {
     test(async {
         let calls = Rc::new(Cell::new(0));

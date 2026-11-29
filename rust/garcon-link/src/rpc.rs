@@ -1,7 +1,7 @@
 //! Ports `server/remote/transport/rpc.ts`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::future::Future;
 use std::rc::{Rc, Weak};
@@ -32,7 +32,7 @@ use garcon_js::{
 };
 use indexmap::IndexMap;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Value, json, value::RawValue};
 use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
@@ -325,6 +325,7 @@ struct OutgoingCall {
     integration_id: String,
     method: String,
     request: Opaque,
+    raw_request: Option<Box<RawValue>>,
     journaled: bool,
     options: RpcCallOptions,
     parked: Weak<ParkedRpcCalls>,
@@ -334,6 +335,35 @@ struct OutgoingCall {
     admission: RefCell<Option<RpcAdmissionLease>>,
     timer: RefCell<Option<JoinHandle<()>>>,
     expiry: RefCell<Option<JoinHandle<()>>>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum OutgoingRequestBody<'a> {
+    Parsed(&'a Opaque),
+    Raw(&'a RawValue),
+}
+
+#[derive(Serialize)]
+#[serde(rename = "request", rename_all = "camelCase", tag = "type")]
+struct OutgoingRequestFrame<'a> {
+    id: &'a str,
+    seq: u64,
+    integration_id: &'a str,
+    method: &'a str,
+    request: OutgoingRequestBody<'a>,
+}
+
+async fn await_reply(started: Result<oneshot::Receiver<RpcResult>, SessionError>) -> RpcResult {
+    match started {
+        Ok(receiver) => receiver.await.unwrap_or_else(|_| {
+            Err(lost(
+                AgentDeliveryOutcome::Unknown,
+                "The connection to the executor dropped before it replied.",
+            ))
+        }),
+        Err(error) => Err(error),
+    }
 }
 
 impl OutgoingCall {
@@ -817,18 +847,26 @@ impl ExecutorRpc {
         request: Opaque,
         options: RpcCallOptions,
     ) -> impl Future<Output = RpcResult> + use<> {
-        let started = self.start_call(integration_id, method, request, options);
-        async move {
-            match started {
-                Ok(receiver) => receiver.await.unwrap_or_else(|_| {
-                    Err(lost(
-                        AgentDeliveryOutcome::Unknown,
-                        "The connection to the executor dropped before it replied.",
-                    ))
-                }),
-                Err(error) => Err(error),
-            }
-        }
+        await_reply(self.start_call(integration_id, method, request, None, options))
+    }
+
+    /// Sends a reverse CLI request without normalizing away its body escapes.
+    pub fn call_controller_cli_raw(
+        self: &Rc<Self>,
+        raw_request: Box<RawValue>,
+        options: RpcCallOptions,
+    ) -> impl Future<Output = RpcResult> + use<> {
+        let request = garcon_js::json::from_str(raw_request.get())
+            .map_err(|_| Rc::new(crate::cli_protocol::invalid()) as SessionError);
+        await_reply(request.and_then(|request| {
+            self.start_call(
+                "",
+                "controllerCli.request",
+                request,
+                Some(raw_request),
+                options,
+            )
+        }))
     }
 
     fn start_call(
@@ -836,6 +874,7 @@ impl ExecutorRpc {
         integration_id: &str,
         method: &str,
         request: Opaque,
+        raw_request: Option<Box<RawValue>>,
         options: RpcCallOptions,
     ) -> Result<oneshot::Receiver<RpcResult>, SessionError> {
         use AgentDeliveryOutcome::NotDispatched;
@@ -885,6 +924,7 @@ impl ExecutorRpc {
             integration_id: integration_id.to_owned(),
             method: method.to_owned(),
             request,
+            raw_request,
             journaled: self.parked.is_some() && rpc_continuity(method) == RpcContinuity::Journaled,
             options,
             parked: self.parked.as_ref().map_or_else(Weak::new, Rc::downgrade),
@@ -1000,13 +1040,15 @@ impl ExecutorRpc {
 
     fn dispatch(self: &Rc<Self>, call: &Rc<OutgoingCall>) -> Result<(), SessionError> {
         let seq = self.state.borrow().sent + 1;
-        let payload = serialize(ExecutorRpcRequest {
-            id: call.id.clone(),
+        let payload = serialize(OutgoingRequestFrame {
+            id: &call.id,
             seq,
-            integration_id: call.integration_id.clone(),
-            method: call.method.clone(),
-            request: call.request.clone(),
-            prompt_had_unpaired_surrogate: false,
+            integration_id: &call.integration_id,
+            method: &call.method,
+            request: call.raw_request.as_deref().map_or(
+                OutgoingRequestBody::Parsed(&call.request),
+                OutgoingRequestBody::Raw,
+            ),
         })?;
         assert_rpc_request_size(&call.method, self.transport.lane, payload.len())
             .map_err(SessionError::from)?;
@@ -1199,8 +1241,9 @@ impl ExecutorRpc {
                         prompt_had_unpaired_surrogate: prompt_had_unpaired_surrogate(
                             method, payload, &frame,
                         ),
+                        controller_cli_raw_body: None,
                     },
-                    payload.len(),
+                    payload,
                 )
             }
             _ => Err(protocol_error("Invalid executor RPC request")),
@@ -1262,8 +1305,8 @@ impl ExecutorRpc {
 
     fn receive_request(
         self: &Rc<Self>,
-        frame: ExecutorRpcRequest,
-        bytes: usize,
+        mut frame: ExecutorRpcRequest,
+        raw: &str,
     ) -> Result<(), SessionError> {
         let received = {
             let mut state = self.state.borrow_mut();
@@ -1284,7 +1327,7 @@ impl ExecutorRpc {
             return Err(protocol_error("Duplicate RPC request ID"));
         }
         if let Err(error) = assert_rpc_lane(&frame.method, &frame.request, self.transport.lane)
-            .and_then(|()| assert_rpc_request_size(&frame.method, self.transport.lane, bytes))
+            .and_then(|()| assert_rpc_request_size(&frame.method, self.transport.lane, raw.len()))
         {
             return self.reject_request(&frame.id, error.as_ref());
         }
@@ -1312,6 +1355,17 @@ impl ExecutorRpc {
                 Ok(admission) => admission,
                 Err(error) => return self.reject_request(&frame.id, error.as_ref()),
             };
+        if frame.method == "controllerCli.request"
+            && frame.request["http"]["body"].is_object()
+            && contains_unpaired_surrogate_escape(raw.as_bytes())
+        {
+            let Some(body) = controller_cli_body_token(raw) else {
+                return self.reject_request(&frame.id, &crate::cli_protocol::invalid());
+            };
+            if contains_unpaired_surrogate_escape(body.as_bytes()) {
+                frame.controller_cli_raw_body = Some(body.into());
+            }
+        }
         let frame = Rc::new(frame);
         if continuity == RpcContinuity::Journaled
             && let Some(journal) = &self.journal
@@ -1667,6 +1721,18 @@ fn frame_reply(id: &str, result: RpcResult) -> ReplyFrame<'_> {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "borrows the original JSON body token before Unicode normalization"
+)]
+fn controller_cli_body_token(mut raw: &str) -> Option<&str> {
+    for key in ["request", "http", "body"] {
+        let fields: HashMap<String, &RawValue> = serde_json::from_str(raw).ok()?;
+        raw = fields.get(key)?.get();
+    }
+    Some(raw)
+}
+
 fn prompt_had_unpaired_surrogate(method: &str, raw: &str, frame: &Value) -> bool {
     matches!(method, "execution.start" | "execution.resume")
         && frame["request"]["prompt"]
@@ -1846,6 +1912,63 @@ mod tests {
                     assert_eq!(request.request["prompt"], "\u{fffd}");
                     assert_eq!(request.prompt_had_unpaired_surrogate, expected);
                     assert!(!serialize(request.as_ref()).unwrap().contains("promptHadUnpairedSurrogate"));
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn reverse_cli_retains_only_the_body_token_with_an_unpaired_surrogate() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (_worker, controller) = pair(
+                    "cli-body-scope",
+                    RpcLane::Bulk,
+                    ExecutorRpcContinuity::default(),
+                    ExecutorRpcContinuity::default(),
+                );
+                let (send, mut requests) = tokio::sync::mpsc::unbounded_channel();
+                controller.handle(Rc::new(move |request, _, _, _| {
+                    send.send(request).unwrap();
+                    Box::pin(async { Ok(None) })
+                }));
+                for (index, (route, body, prior, retained)) in [
+                    (
+                        "tickets/mutate",
+                        r#"{ "payload": {"title":"ticket\uD800"} }"#,
+                        "",
+                        true,
+                    ),
+                    (
+                        "chats/rows",
+                        r#"{"rows":[{"text":"row\udfff"}]}"#,
+                        "",
+                        true,
+                    ),
+                    ("chats/rows", r#"{"rows":[{"text":"\ufffd"}]}"#, "", false),
+                    (
+                        "tickets/mutate",
+                        r#"{"payload":{"title":"clean"}}"#,
+                        r#""body":{"payload":{"title":"discarded\ud800"}},"#,
+                        false,
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let seq = index + 1;
+                    let raw = format!(
+                        r#"{{"type":"request","id":"cli-{seq}","seq":{seq},"integrationId":"","method":"controllerCli.request","request":{{"expectedServerInstanceId":"controller","http":{{"operation":"POST /api/v1/{route}","query":[],{prior}"body":{body}}}}}}}"#
+                    );
+                    controller.receive(&raw).unwrap();
+                    let request = tokio::time::timeout(Duration::from_secs(2), requests.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(request.controller_cli_raw_body.as_deref(), retained.then_some(body));
+                    let wire = serialize(request.as_ref()).unwrap();
+                    assert!(!contains_unpaired_surrogate_escape(wire.as_bytes()));
+                    assert!(!wire.contains("controllerCliRawBody"));
                 }
             })
             .await;

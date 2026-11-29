@@ -12,11 +12,11 @@ use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::shared::shared_probe::{
     InFlightProbes, shared_probe, wait_unless_aborted,
 };
-use garcon_base::errors::{
-    DiagnosticError, ErrorInput, ErrorMetadata, NamedError, has_node_error_code,
-};
+use garcon_base::errors::{ErrorInput, NamedError, has_node_error_code};
 use garcon_contract::agents::AgentModelOption;
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{
+    model_discovery_error::ModelDiscoveryUnavailableError, resources::ExecutorResult,
+};
 use garcon_js::{Clock, SystemClock, trim, trim_end, utf16};
 use indexmap::IndexMap;
 use tokio::{
@@ -46,22 +46,6 @@ pub enum PiModelListingError {
     Malformed,
     #[error("Pi reported discovery errors. Check pi --list-models on this executor.")]
     Diagnostics,
-}
-
-#[derive(Debug, Clone, thiserror::Error)]
-#[error("{message}")]
-pub struct PiModelDiscoveryUnavailableError {
-    message: String,
-    pub stale_models: Vec<AgentModelOption>,
-}
-
-impl DiagnosticError for PiModelDiscoveryUnavailableError {
-    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
-        ErrorMetadata {
-            name: "PiModelDiscoveryUnavailableError",
-            code: Some("PI_MODEL_DISCOVERY_UNAVAILABLE"),
-        }
-    }
 }
 
 fn is_table_header(line: &str) -> bool {
@@ -286,7 +270,7 @@ type DiscoverModels =
 #[derive(Clone)]
 enum DiscoveryOutcome {
     Models(Vec<AgentModelOption>),
-    Unavailable(PiModelDiscoveryUnavailableError),
+    Unavailable(ModelDiscoveryUnavailableError),
     Aborted,
 }
 
@@ -295,7 +279,7 @@ struct State {
     clock: Rc<dyn Clock>,
     discover: Rc<DiscoverModels>,
     cache: RefCell<Option<(i64, Vec<AgentModelOption>)>>,
-    failure: RefCell<Option<(i64, PiModelDiscoveryUnavailableError)>>,
+    failure: RefCell<Option<(i64, ModelDiscoveryUnavailableError)>>,
     inflight: InFlightProbes<DiscoveryOutcome>,
     lifetime: RefCell<CancellationToken>,
 }
@@ -374,7 +358,7 @@ impl PiModelCatalogService {
                 }
                 check_abort(&self.0.lifetime.borrow())?;
                 Ok(error
-                    .downcast_ref::<PiModelDiscoveryUnavailableError>()
+                    .downcast_ref::<ModelDiscoveryUnavailableError>()
                     .map_or_else(|| self.0.stale_models(), |error| error.stale_models.clone()))
             }
         }
@@ -479,10 +463,11 @@ impl State {
     }
 
     fn unavailable(&self, message: String, cache: bool) -> DiscoveryOutcome {
-        let error = PiModelDiscoveryUnavailableError {
-            message,
-            stale_models: self.stale_models(),
-        };
+        let error = ModelDiscoveryUnavailableError::new(message, self.stale_models())
+            .with_diagnostic(
+                "PiModelDiscoveryUnavailableError",
+                "PI_MODEL_DISCOVERY_UNAVAILABLE",
+            );
         if cache {
             self.failure.replace(Some((
                 self.clock.now_ms().saturating_add(FAILURE_COOLDOWN_MS),

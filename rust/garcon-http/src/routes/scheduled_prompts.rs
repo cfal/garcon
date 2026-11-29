@@ -291,9 +291,7 @@ mod tests {
     use super::*;
     use garcon_contract::{
         agents::AgentExecutionPolicy,
-        project_resolution::{
-            ProjectInspectOptions, ProjectInspector, ProjectResolution, ProjectUnavailableReason,
-        },
+        project_resolution::{ProjectResolution, ProjectUnavailableReason},
         scheduled_prompts::{
             NewChatScheduledPromptTarget, ScheduledPrompt, ScheduledPromptExecutionSelection,
         },
@@ -302,8 +300,8 @@ mod tests {
         dispatcher::ScheduledPromptDispatchOutcome,
         run_log::ScheduledPromptRunLog,
         scheduler::{
-            ScheduledPromptChat, ScheduledPromptDispatch, ScheduledPromptSchedulerDependencies,
-            ScheduledPromptValidation, TokioCronRuntime,
+            ScheduledProjectInspector, ScheduledPromptChat, ScheduledPromptDispatch,
+            ScheduledPromptSchedulerDependencies, ScheduledPromptValidation, TokioCronRuntime,
         },
     };
     use garcon_interface::resources::ExecutorResult;
@@ -400,16 +398,15 @@ mod tests {
     }
 
     #[async_trait::async_trait(?Send)]
-    impl ProjectInspector for ExistingChat {
+    impl ScheduledProjectInspector for ExistingChat {
         async fn inspect(
             &self,
             _: String,
             _: OptionalNullable<String>,
-            _: Option<ProjectInspectOptions>,
-        ) -> ProjectResolution {
-            ProjectResolution::Unavailable {
+        ) -> ExecutorResult<ProjectResolution> {
+            Ok(ProjectResolution::Unavailable {
                 reason: ProjectUnavailableReason::NotFound,
-            }
+            })
         }
     }
 
