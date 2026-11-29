@@ -3,9 +3,7 @@
 use std::rc::Rc;
 
 use garcon_base::{
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
+    http_error::json_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::snippets::{SnippetErrorCode, SnippetsMutationResponse};
@@ -18,9 +16,9 @@ use serde_json::Value;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{malformed_json_response, route_error},
+    http_route::route_error,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 pub fn create_snippet_routes(store: &Rc<SnippetStore>) -> RouteMap<Route> {
@@ -38,13 +36,7 @@ pub fn create_snippet_mutation_routes(snippets: &Rc<SnippetService>) -> RouteMap
         Route::new(Default::default(), move |request, _, _| {
             let snippets = snippets.clone();
             async move {
-                let body = match parse_json_body(request).await {
-                    Ok(body) => body,
-                    Err(JsonBodyError::Malformed(_)) => return Ok(malformed_json_response()),
-                    Err(JsonBodyError::Read(error)) => {
-                        return Err(error as Box<dyn std::error::Error>);
-                    }
-                };
+                let body = read_json_body(request).await?;
                 match mutate(&snippets, action, &body).await {
                     Ok(response) => Ok(response),
                     Err(error) => {
@@ -60,13 +52,7 @@ pub fn create_snippet_mutation_routes(snippets: &Rc<SnippetService>) -> RouteMap
                         }
                         create_logger("routes:snippets")
                             .error(&format!("Unexpected snippets request failure: {error}"));
-                        Ok(json_error_from_unknown(
-                            ErrorInput::Error(error.as_ref()),
-                            None,
-                            None,
-                            None,
-                        )?
-                        .map(Some))
+                        unknown_error_response(error.as_ref())
                     }
                 }
             }

@@ -2,12 +2,7 @@
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::DomainError,
-    errors::ErrorInput,
-    http_body::{JsonBodyError, fetch_header_value, parse_json_body},
-    http_error::json_error_from_unknown,
-};
+use garcon_base::{domain_error::DomainError, http_body::fetch_header_value};
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::{
@@ -30,9 +25,8 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::malformed_json_response,
     http_route_types::{HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
     listener::HttpRequest,
 };
 
@@ -118,11 +112,7 @@ impl ExecutorManagementRoutes {
         let host = fetch_header_value(request.headers(), &HOST);
         let body = match operation {
             ExecutorManagementOperation::Create | ExecutorManagementOperation::Update => {
-                match parse_json_body(request).await {
-                    Ok(body) => body,
-                    Err(JsonBodyError::Malformed(_)) => return Ok(malformed_json_response()),
-                    Err(JsonBodyError::Read(error)) => return Err(error),
-                }
+                read_json_body(request).await?
             }
             _ => Value::Null,
         };
@@ -247,9 +237,7 @@ fn executor_id(url: &Url) -> &str {
 fn no_store(result: RouteResult) -> RouteResult {
     let mut reply = match result {
         Ok(reply) => reply,
-        Err(error) => {
-            json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?.map(Some)
-        }
+        Err(error) => unknown_error_response(error.as_ref())?,
     };
     reply
         .headers_mut()

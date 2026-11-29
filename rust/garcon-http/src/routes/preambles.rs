@@ -2,11 +2,7 @@
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
-};
+use garcon_base::http_error::json_error;
 use garcon_contract::preambles::{PreambleErrorCode, PreamblesMutationResponse, is_preamble_id};
 use garcon_js::{is_safe_integer, json::as_number};
 use garcon_stores::preambles::{
@@ -17,9 +13,9 @@ use serde_json::Value;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{malformed_json_response, route_error},
+    http_route::route_error,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 pub fn create_preamble_routes(store: &Rc<PreambleStore>) -> RouteMap<Route> {
@@ -37,11 +33,7 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
         Route::new(Default::default(), move |request, _, _| {
             let preambles = preambles.clone();
             async move {
-                let body = match parse_json_body(request).await {
-                    Ok(body) => body,
-                    Err(JsonBodyError::Malformed(_)) => return Ok(malformed_json_response()),
-                    Err(JsonBodyError::Read(error)) => return Err(error as Box<dyn Error>),
-                };
+                let body = read_json_body(request).await?;
                 match mutate(&preambles, mutation, &body).await {
                     Ok(response) => Ok(response),
                     Err(error) => response_for_error(error.as_ref()),
@@ -153,16 +145,16 @@ async fn mutate(preambles: &Rc<PreambleService>, action: Mutation, body: &Value)
 }
 
 fn response_for_error(error: &(dyn Error + 'static)) -> RouteResult {
-    let response = if let Some(domain) = error.downcast_ref::<PreambleDomainError>() {
-        json_error(
+    if let Some(domain) = error.downcast_ref::<PreambleDomainError>() {
+        Ok(json_error(
             &domain.message,
             f64::from(domain.status),
             Some(domain.code.as_str()),
             Some(domain.retryable),
             None,
         )?
+        .map(Some))
     } else {
-        json_error_from_unknown(ErrorInput::Error(error), None, None, None)?
-    };
-    Ok(response.map(Some))
+        unknown_error_response(error)
+    }
 }

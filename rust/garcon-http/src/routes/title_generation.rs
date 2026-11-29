@@ -1,13 +1,8 @@
 //! Serves title generation from an explicit chat message.
 
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError,
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
-};
+use garcon_base::domain_error::DomainError;
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_execution::title_generator::TitleGenerator;
@@ -18,7 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 pub fn create_title_generation_routes(
@@ -30,13 +25,7 @@ pub fn create_title_generation_routes(
         let generator = generator.clone();
         async move {
             let signal = request.body().cancellation().clone();
-            let body = match parse_json_body(request).await {
-                Ok(body) => body,
-                Err(JsonBodyError::Malformed(_)) => {
-                    return Ok(json_error("Malformed JSON", 400.0, None, None, None)?.map(Some));
-                }
-                Err(JsonBodyError::Read(error)) => return Err(error as Box<dyn Error>),
-            };
+            let body = read_json_body(request).await?;
             let result: RouteResult = async {
                 if body.is_null() {
                     return Err("null is not an object (evaluating 'body[field]')".into());
@@ -73,13 +62,7 @@ pub fn create_title_generation_routes(
             .await;
             match result {
                 Ok(response) => Ok(response),
-                Err(error) => Ok(json_error_from_unknown(
-                    ErrorInput::Error(error.as_ref()),
-                    None,
-                    None,
-                    None,
-                )?
-                .map(Some)),
+                Err(error) => unknown_error_response(error.as_ref()),
             }
         }
     });

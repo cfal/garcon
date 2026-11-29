@@ -2,12 +2,7 @@
 
 use std::{collections::HashMap, error::Error, rc::Rc};
 
-use garcon_base::{
-    domain_error::DomainError,
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error_from_unknown,
-};
+use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     chat_list_projector::{ChatListProjector, ChatListSettings, ProjectedChatListEntry},
     last_selected_chat_state::InMemoryLastSelectedChatState,
@@ -22,7 +17,7 @@ use serde_json::Value;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 pub struct ChatListRoutes {
@@ -42,11 +37,7 @@ pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
     let select = Route::new(Default::default(), move |request, _, _| {
         let deps = selected_deps.clone();
         async move {
-            let body = match parse_json_body(request).await {
-                Ok(body) => body,
-                Err(JsonBodyError::Malformed(error)) => return Err(error.into()),
-                Err(JsonBodyError::Read(error)) => return Err(error as Box<dyn Error>),
-            };
+            let body = read_json_body(request).await?;
             deps.set_last_selected(&body)
                 .or_else(|error| chat_error(error.as_ref()))
         }
@@ -161,7 +152,7 @@ impl ChatListRoutes {
 }
 
 fn chat_error(error: &(dyn Error + 'static)) -> RouteResult {
-    Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None)?.map(Some))
+    unknown_error_response(error)
 }
 
 #[cfg(test)]

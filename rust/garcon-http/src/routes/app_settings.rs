@@ -3,11 +3,6 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::{
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
-};
 use garcon_contract::settings::{
     RecentAgentSetting, RemoteExecutionDefaults, RemoteFeatureSettings, RemotePathSettings,
     RemoteTelegramStatus,
@@ -20,8 +15,8 @@ use serde_json::{Map, Value};
 
 use crate::{
     compose_routes::RouteMap,
-    http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult},
-    json_route::json_response,
+    http_route_types::{Route, RouteMetadata},
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 mod patch;
@@ -87,15 +82,14 @@ pub fn create_app_settings_routes(
         move |_, _, _| {
             let host = host.clone();
             async move {
-                reply(
-                    async {
-                        Ok(json_response(
-                            StatusCode::OK,
-                            &host.remote_settings_snapshot().await?,
-                        )?)
-                    }
-                    .await,
-                )
+                async {
+                    Ok(json_response(
+                        StatusCode::OK,
+                        &host.remote_settings_snapshot().await?,
+                    )?)
+                }
+                .await
+                .or_else(|error: Box<dyn std::error::Error>| unknown_error_response(error.as_ref()))
             }
         }
     });
@@ -103,36 +97,17 @@ pub fn create_app_settings_routes(
         let (settings, host) = (settings.clone(), host.clone());
         async move {
             let disable_idle_timeout = request.body().idle_timeout_disabler();
-            let raw = match parse_json_body(request).await {
-                Ok(raw) => raw,
-                Err(JsonBodyError::Malformed(_)) => {
-                    return Ok(json_error("Malformed JSON", 400.0, None, None, None)?.map(Some));
-                }
-                Err(JsonBodyError::Read(error)) => return Err(error as Box<dyn std::error::Error>),
-            };
-            reply(
-                async {
-                    context.assert_current()?;
-                    patch::apply(&settings, host.as_ref(), &raw, disable_idle_timeout).await
-                }
-                .await,
-            )
+            let raw = read_json_body(request).await?;
+            async {
+                context.assert_current()?;
+                patch::apply(&settings, host.as_ref(), &raw, disable_idle_timeout).await
+            }
+            .await
+            .or_else(|error: Box<dyn std::error::Error>| unknown_error_response(error.as_ref()))
         }
     });
     RouteMap::from([(
         "/api/v1/app/settings".into(),
         [(Method::GET, get), (Method::PUT, put)].into(),
     )])
-}
-
-fn reply(result: ExecutorResult<RouteResponse>) -> RouteResult {
-    match result {
-        Ok(response) => Ok(response),
-        Err(error) => {
-            Ok(
-                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?
-                    .map(Some),
-            )
-        }
-    }
 }

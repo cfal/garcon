@@ -16,9 +16,13 @@ use garcon_execution::{
 use http::{Method, StatusCode};
 use serde::Serialize;
 
-use crate::{compose_routes::RouteMap, http_route_types::Route, json_route::json_response};
+use crate::{
+    compose_routes::RouteMap,
+    http_route_types::Route,
+    json_route::{json_response, read_json_body},
+};
 
-use super::{command_error, read_body, relationships, validation};
+use super::{command_error, relationships, validation};
 
 #[derive(Serialize)]
 struct QueuedSteer {
@@ -51,7 +55,7 @@ pub fn create_chat_steer_routes(
         let registry = registry.clone();
         let commands = inline.clone();
         async move {
-            let body = read_body(request).await?;
+            let body = read_json_body(request).await?;
             let input = match parse_steer_command_request(&body) {
                 Ok(input) => input,
                 Err(error) => return command_error(&validation(error)),
@@ -86,7 +90,7 @@ pub fn create_chat_steer_routes(
         let commands = commands.clone();
         let queries = queries.clone();
         async move {
-            let body = read_body(request).await?;
+            let body = read_json_body(request).await?;
             let input = match parse_queue_entry_steer_command_request(&body) {
                 Ok(input) => input,
                 Err(error) => return command_error(&validation(error)),

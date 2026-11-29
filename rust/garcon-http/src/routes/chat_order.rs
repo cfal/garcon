@@ -1,13 +1,8 @@
 //! Orders chats through the durable settings owner.
 
-use std::{error::Error, future::Future, rc::Rc};
+use std::{future::Future, rc::Rc};
 
-use garcon_base::{
-    KeyedLock,
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error_from_unknown,
-};
+use garcon_base::KeyedLock;
 use garcon_chats::{
     chat_order_ranking::build_chat_order_comparator, metadata_store::MetadataIndex,
     store::ChatRegistry,
@@ -30,9 +25,9 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{malformed_json_response, route_error},
+    http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 use super::executor_target::query_value;
@@ -289,20 +284,10 @@ where
     Route::new(Default::default(), move |request, url, _| {
         let routes = routes.clone();
         async move {
-            let body = match parse_json_body(request).await {
-                Ok(body) => body,
-                Err(JsonBodyError::Malformed(_)) => return Ok(malformed_json_response()),
-                Err(JsonBodyError::Read(error)) => return Err::<_, Box<dyn Error>>(error),
-            };
+            let body = read_json_body(request).await?;
             match handler(routes, body, url).await {
                 Ok(reply) => Ok(reply),
-                Err(error) => Ok(json_error_from_unknown(
-                    ErrorInput::Error(error.as_ref()),
-                    None,
-                    None,
-                    None,
-                )?
-                .map(Some)),
+                Err(error) => unknown_error_response(error.as_ref()),
             }
         }
     })

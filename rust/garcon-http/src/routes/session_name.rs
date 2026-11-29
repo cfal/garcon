@@ -1,12 +1,7 @@
 //! Ports the chat session-name route of `server/controller/routes/workspace.ts`.
 
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_base::{
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error_from_unknown,
-};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     chat_title_contracts::{UpdateChatTitleResponse, parse_update_chat_title_request},
@@ -18,9 +13,9 @@ use serde_json::Value;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{malformed_json_response, route_error},
+    http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 pub fn create_session_name_routes(
@@ -31,20 +26,10 @@ pub fn create_session_name_routes(
     let route = Route::new(Default::default(), move |request, _, _| {
         let (settings, registry) = (settings.clone(), registry.clone());
         async move {
-            let body = match parse_json_body(request).await {
-                Ok(body) => body,
-                Err(JsonBodyError::Malformed(_)) => return Ok(malformed_json_response()),
-                Err(JsonBodyError::Read(error)) => return Err(error as Box<dyn Error>),
-            };
+            let body = read_json_body(request).await?;
             match rename(&settings, &registry, &body).await {
                 Ok(response) => Ok(response),
-                Err(error) => Ok(json_error_from_unknown(
-                    ErrorInput::Error(error.as_ref()),
-                    None,
-                    None,
-                    None,
-                )?
-                .map(Some)),
+                Err(error) => unknown_error_response(error.as_ref()),
             }
         }
     });
