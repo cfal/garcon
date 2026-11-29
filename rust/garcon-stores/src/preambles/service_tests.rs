@@ -20,7 +20,7 @@ impl ProjectInspector for Inspector {
         path: String,
         executor: OptionalNullable<String>,
         options: Option<ProjectInspectOptions>,
-    ) -> ProjectResolution {
+    ) -> Result<ProjectResolution> {
         assert!(options.is_none());
         self.0
             .borrow_mut()
@@ -31,12 +31,12 @@ impl ProjectInspector for Inspector {
             "/file" => ProjectUnavailableReason::NotADirectory,
             "/private" => ProjectUnavailableReason::PermissionDenied,
             _ => {
-                return ProjectResolution::Available {
+                return Ok(ProjectResolution::Available {
                     effective_project_key: "/canonical".into(),
-                };
+                });
             }
         };
-        ProjectResolution::Unavailable { reason }
+        Ok(ProjectResolution::Unavailable { reason })
     }
 }
 

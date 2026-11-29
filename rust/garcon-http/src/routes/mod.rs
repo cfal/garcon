@@ -12,6 +12,7 @@ pub mod chat_details;
 pub mod chat_export;
 pub mod chat_handoff_artifact;
 pub mod chat_messages;
+pub mod chat_preambles;
 pub mod chat_rows;
 pub mod chat_search_routes;
 pub mod chat_snapshot;
