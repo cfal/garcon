@@ -9,7 +9,6 @@ use garcon_base::{
     http_error::{JsonErrorResponseError, json_error, json_error_from_unknown},
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
 };
-use garcon_contract::settings::RemoteSettingsSnapshot;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, trim};
 use garcon_stores::{
@@ -20,6 +19,7 @@ use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult},
@@ -42,12 +42,6 @@ pub trait TelegramDelivery {
         offset: Option<Number>,
         timeout_seconds: Number,
     ) -> ExecutorResult<TelegramLinkResolution>;
-}
-
-/// The remote settings snapshot that each successful change answers with.
-#[async_trait(?Send)]
-pub trait RemoteSettingsSource {
-    async fn remote_settings_snapshot(&self) -> ExecutorResult<RemoteSettingsSnapshot>;
 }
 
 #[derive(Clone)]
@@ -265,7 +259,7 @@ struct Changed<'a> {
     link_url: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a str>,
-    settings: &'a RemoteSettingsSnapshot,
+    settings: &'a AppSettingsSnapshot,
 }
 
 async fn put_token(
@@ -305,26 +299,14 @@ async fn put_token(
 async fn delete_token(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
     services.telegram.clear_bot_token().await?;
     services.delivery.set_bot_token("");
-    #[derive(Serialize)]
-    struct Notifications {
-        notifications: Telegram,
-    }
-    #[derive(Serialize)]
-    struct Telegram {
-        telegram: Enabled,
-    }
-    #[derive(Serialize)]
-    struct Enabled {
-        enabled: bool,
-    }
-    let patch = serde_json::to_value(Notifications {
-        notifications: Telegram {
-            telegram: Enabled { enabled: false },
-        },
-    })?;
+    let telegram = Map::from_iter([("enabled".to_owned(), Value::Bool(false))]);
+    let notifications = Map::from_iter([("telegram".to_owned(), Value::Object(telegram))]);
     services
         .settings
-        .set_ui_settings(patch.as_object().expect("a settings patch is an object"))
+        .set_ui_settings(&Map::from_iter([(
+            "notifications".to_owned(),
+            Value::Object(notifications),
+        )]))
         .await?;
     let snapshot = services.remote_settings.remote_settings_snapshot().await?;
     Ok(json_response(

@@ -645,6 +645,12 @@ async fn open_chat_stores(
 }
 
 impl StartedChatSurface {
+    pub(crate) fn search_settings(
+        &self,
+    ) -> Rc<crate::search::settings_coordinator::TranscriptSearchSettingsCoordinator> {
+        self.search.settings()
+    }
+
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
         self.startup_tasks.close();
         self.carryover.quiesce();
