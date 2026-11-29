@@ -41,12 +41,21 @@ pub(super) async fn request(
     suffix: &str,
     body: Value,
 ) -> (u16, String, Value) {
-    let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
     let body = if body.is_null() {
         String::new()
     } else {
         body.to_string()
     };
+    request_raw(controller, method, suffix, &body).await
+}
+
+pub(super) async fn request_raw(
+    controller: &Controller,
+    method: &str,
+    suffix: &str,
+    body: &str,
+) -> (u16, String, Value) {
+    let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
     let wire = format!(
         "{method} {ROUTES}/{suffix} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len(),
