@@ -14,6 +14,7 @@ use garcon_base::{
     event_loop::EventLoopSteps,
     executor_disconnect::as_agent_call_error,
     log::{Logger, create_logger},
+    tracked_tasks::TrackedTasks,
 };
 use garcon_contract::{
     error_codes::ErrorCode,
@@ -33,8 +34,6 @@ use garcon_stores::pull_request_reviews::store::{
 use indexmap::IndexMap;
 use tokio::time::{self, Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
-
-use crate::workspace_tasks::WorkspaceTasks;
 
 use super::{
     GhServiceSource,
@@ -68,7 +67,7 @@ pub struct PullRequestReviewScannerDeps {
     pub archive: Rc<dyn ArchiveReviewChat>,
     pub changed: Rc<dyn Fn()>,
     pub clock: Rc<dyn Clock>,
-    pub(crate) tasks: WorkspaceTasks,
+    pub(crate) tasks: TrackedTasks,
 }
 
 #[derive(Default)]

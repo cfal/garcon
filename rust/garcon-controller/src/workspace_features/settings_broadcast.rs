@@ -3,6 +3,7 @@ use std::rc::Rc;
 use garcon_base::{
     log::{Logger, create_logger},
     subscription::Subscription,
+    tracked_tasks::TrackedTasks,
 };
 use garcon_contract::ws_events::SettingsChangedMessage;
 use garcon_http::routes::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
@@ -12,7 +13,7 @@ use garcon_stores::{
 };
 use serde::Serialize;
 
-use crate::{telegram::TelegramNotifier, workspace_tasks::WorkspaceTasks};
+use crate::telegram::TelegramNotifier;
 
 type Publish = dyn Fn(Vec<u8>);
 
@@ -24,7 +25,7 @@ pub(super) struct SettingsBroadcast {
 struct BroadcastCallback {
     source: Rc<dyn RemoteSettingsSource>,
     publish: Rc<Publish>,
-    tasks: WorkspaceTasks,
+    tasks: TrackedTasks,
 }
 
 impl SettingsBroadcast {
@@ -38,7 +39,7 @@ impl SettingsBroadcast {
         let callback = Rc::new(BroadcastCallback {
             source,
             publish,
-            tasks: WorkspaceTasks::default(),
+            tasks: TrackedTasks::default(),
         });
         let off_settings = settings.on_change(Rc::new({
             let weak = Rc::downgrade(&callback);

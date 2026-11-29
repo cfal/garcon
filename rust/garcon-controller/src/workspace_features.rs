@@ -9,6 +9,7 @@ use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
     subscription::Subscription,
+    tracked_tasks::TrackedTasks,
 };
 use garcon_chats::{
     chat_id_allocator::ChatIdAllocator,
@@ -78,6 +79,7 @@ pub struct WorkspaceFeaturesOptions<'a> {
 pub struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
     notifier: Rc<TelegramNotifier>,
+    telegram_requests: TrackedTasks,
     telegram_writes: tokio_util::task::TaskTracker,
     observers: Observers,
     routes: RouteMap<Route>,
@@ -208,6 +210,7 @@ pub fn compose_workspace_features(
         tracker,
         settings_broadcast,
     };
+    let telegram_requests = TrackedTasks::default();
     let telegram_writes = tokio_util::task::TaskTracker::new();
     let routes = compose_routes([
         &create_pull_request_review_routes(reviews.clone()),
@@ -217,12 +220,14 @@ pub fn compose_workspace_features(
             telegram,
             settings,
             remote_settings,
+            requests: telegram_requests.clone(),
             writes: telegram_writes.clone(),
         }),
     ])?;
     Ok(WorkspaceFeatures {
         reviews,
         notifier,
+        telegram_requests,
         telegram_writes,
         observers,
         routes,
@@ -303,7 +308,12 @@ impl WorkspaceFeatures {
         self.observers.settings_broadcast.cancel_pending();
     }
 
+    // Ends the requests still reading Telegram, then drains the writes they
+    // admitted. A cancelled request is never polled again, so it admits none.
     pub(crate) async fn drain_telegram_routes(&self) {
+        self.telegram_requests.close();
+        self.telegram_requests.cancel();
+        self.telegram_requests.wait().await;
         self.telegram_writes.close();
         self.telegram_writes.wait().await;
     }

@@ -6,6 +6,7 @@ use garcon_base::{
     errors::{ErrorInput, error_message},
     executor_disconnect::as_agent_call_error,
     log::{Logger, create_logger},
+    tracked_tasks::TrackedTasks,
 };
 use garcon_contract::{
     gh::{
@@ -31,8 +32,6 @@ use garcon_stores::pull_request_reviews::{
     store::{PullRequestReviewStore, StoredRepository, StoredRun},
 };
 
-use crate::workspace_tasks::WorkspaceTasks;
-
 use super::GhServiceSource;
 
 const POST_REJECTION_CODES: &[GitServiceErrorCode] = &[
@@ -48,7 +47,7 @@ pub struct PullRequestReviewPoster {
     executors: Rc<dyn GhServiceSource>,
     changed: Rc<dyn Fn()>,
     clock: Rc<dyn Clock>,
-    tasks: WorkspaceTasks,
+    tasks: TrackedTasks,
     posting_pulls: RefCell<HashMap<String, String>>,
 }
 
@@ -76,7 +75,7 @@ impl PullRequestReviewPoster {
         executors: Rc<dyn GhServiceSource>,
         changed: Rc<dyn Fn()>,
         clock: Rc<dyn Clock>,
-        tasks: WorkspaceTasks,
+        tasks: TrackedTasks,
     ) -> Self {
         Self {
             store,

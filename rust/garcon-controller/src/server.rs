@@ -747,6 +747,7 @@ mod tests {
     mod agent_command_faults;
     mod share_shutdown;
     mod stalled_handoff;
+    mod telegram_shutdown;
 
     use std::collections::BTreeMap;
     use std::time::Duration;
