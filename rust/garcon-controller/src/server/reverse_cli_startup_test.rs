@@ -1,9 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    path::Path,
-    rc::Rc,
-    time::Duration,
-};
+use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
 
 use garcon_base::executor_connection_url::{create_executor_secret, executor_connection_url};
 use garcon_js::json::Opaque;
@@ -19,24 +14,9 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::{
-    Controller, ExecutorConfigStore, UnavailableLocalExecutor, open_workspace, tests::config,
+    Controller, ControllerResources, ExecutionRuntimeApi, ExecutorConfigStore,
+    UnavailableLocalExecutor, bind_listener, open_workspace, tests::config,
 };
-
-struct BindBarrier {
-    entered: oneshot::Sender<()>,
-    release: oneshot::Receiver<()>,
-}
-
-thread_local! {
-    static BIND_BARRIER: RefCell<Option<BindBarrier>> = const { RefCell::new(None) };
-}
-
-pub(super) async fn pause_listener_bind() {
-    if let Some(barrier) = BIND_BARRIER.take() {
-        barrier.entered.send(()).unwrap();
-        barrier.release.await.unwrap();
-    }
-}
 
 #[tokio::test]
 async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
@@ -120,10 +100,15 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
 
             let (entered, binding) = oneshot::channel();
             let (resume, release) = oneshot::channel();
-            BIND_BARRIER.set(Some(BindBarrier { entered, release }));
-            let start = tokio::task::spawn_local(Controller::start(
+            let start = tokio::task::spawn_local(Controller::start_with_resources(
                 config,
-                Rc::new(UnavailableLocalExecutor),
+                async |_| Ok(Rc::new(UnavailableLocalExecutor) as Rc<dyn ExecutionRuntimeApi>),
+                ControllerResources::default(),
+                async move |config, runtime, logger| {
+                    entered.send(()).unwrap();
+                    release.await.unwrap();
+                    bind_listener(config, runtime, logger).await
+                },
             ));
             binding.await.unwrap();
             allow_description.cancel();

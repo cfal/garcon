@@ -103,6 +103,9 @@ impl ExecutorManager {
             if let Some(executor) = executor {
                 executor.dispose().await?;
             }
+            if self.disposed.get() {
+                return Ok(());
+            }
             self.publish_availability(id, ExecutorAvailability::Offline);
         }
         for (id, config) in configs {

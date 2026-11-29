@@ -160,6 +160,7 @@ fn mime_type_alias(mime_type: &str) -> Option<&'static str> {
 
 // Without the `u` flag the pattern runs on code units, and its classes are ASCII.
 static MIME_TYPE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    // INFALLIBLE: this fixed MIME type pattern is valid.
     Regex::new(r"^[a-z0-9][a-z0-9!#$&^_.+-]*[/][a-z0-9][a-z0-9!#$&^_.+-]*$")
         .expect("MIME_TYPE_RE compiles")
 });

@@ -12,7 +12,7 @@ use garcon_agents_common::{
     execution::runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget},
     shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe},
 };
-use garcon_base::errors::NamedError;
+use garcon_base::errors::{NamedError, abort_error_with_message};
 use garcon_interface::{
     execution::AgentRunningSession, resources::ExecutorResult, services::AgentSteerResult,
 };
@@ -264,9 +264,5 @@ impl Drop for PendingGuard<'_> {
 }
 
 fn cancelled_error() -> NamedError {
-    NamedError {
-        name: "AbortError".to_owned(),
-        message: "Pi runtime operation cancelled before initialization".to_owned(),
-        code: None,
-    }
+    abort_error_with_message("Pi runtime operation cancelled before initialization")
 }

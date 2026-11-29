@@ -78,14 +78,15 @@ pub struct WorkspaceFeaturesOptions<'a> {
 pub struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
     notifier: Rc<TelegramNotifier>,
-    observers: Option<Observers>,
+    telegram_writes: tokio_util::task::TaskTracker,
+    observers: Observers,
     routes: RouteMap<Route>,
 }
 
 struct Observers {
-    _reviews: [Subscription; 2],
-    _tracker: Rc<AttentionTracker>,
-    _settings_broadcast: SettingsBroadcast,
+    reviews: Option<[Subscription; 2]>,
+    tracker: Rc<AttentionTracker>,
+    settings_broadcast: SettingsBroadcast,
 }
 
 pub fn compose_workspace_features(
@@ -108,9 +109,9 @@ pub fn compose_workspace_features(
     let reviews = Rc::new(PullRequestReviewsRuntime::initialize(
         workspace,
         PullRequestReviewsDeps {
-            executors: execution.manager.clone(),
+            executors: execution.runtime.manager.clone(),
             host: Rc::new(WorkspaceReviewHost {
-                directory: execution.directory.clone(),
+                directory: execution.runtime.directory.clone(),
                 chats: registry.clone(),
                 providers: Some(providers),
             }),
@@ -125,27 +126,30 @@ pub fn compose_workspace_features(
                     move |chat_id| handoffs.cancel_preparation(chat_id)
                 }),
             }),
-            turns: execution.command_ledger.clone(),
+            turns: execution.runtime.command_ledger.clone(),
             archive: Rc::new(WorkspaceReviewArchive {
                 settings: settings.clone(),
                 registry: registry.clone(),
                 chat_mutation_lock: execution.start_commands.support.chat_mutation_lock.clone(),
             }),
-            retain_executor_references: Some(execution.manager.retain_references()),
+            retain_executor_references: Some(execution.runtime.manager.retain_references()),
             on_invalidated: invalidated(&sockets),
             clock,
         },
     ));
     // Reviews are unavailable while their storage is, so a failed read is not a failed commit.
-    let off_transcript = execution.registry.subscribe_transcript_commits(Rc::new({
-        let reviews = Rc::downgrade(&reviews);
-        move |event| {
-            if let Some(reviews) = reviews.upgrade() {
-                let _ = reviews.handle_transcript_commit(event);
+    let off_transcript = execution
+        .runtime
+        .registry
+        .subscribe_transcript_commits(Rc::new({
+            let reviews = Rc::downgrade(&reviews);
+            move |event| {
+                if let Some(reviews) = reviews.upgrade() {
+                    let _ = reviews.handle_transcript_commit(event);
+                }
+                ListenerWork::Synchronous(Ok(()))
             }
-            ListenerWork::Synchronous(Ok(()))
-        }
-    }));
+        }));
     let notifier = Rc::new(TelegramNotifier::new(telegram.bot_token()));
     let tracker = AttentionTracker::attach(
         WorkspaceAttentionHost {
@@ -153,21 +157,21 @@ pub fn compose_workspace_features(
             telegram_settings: telegram.clone(),
             chats: registry.clone(),
             metadata,
-            agents: execution.directory.clone(),
+            agents: execution.runtime.directory.clone(),
         },
         notifier.clone(),
-        &execution.registry,
-        &execution.coordinator,
+        &execution.runtime.registry,
+        &execution.runtime.coordinator,
     );
     let remote_settings = Rc::new(WorkspaceSettings {
         settings: settings.clone(),
         telegram: telegram.clone(),
         project_base_path,
         discovery: Rc::new(AgentGenerationSource {
-            directory: execution.directory.clone(),
-            catalog: execution.catalog.clone(),
+            directory: execution.runtime.directory.clone(),
+            catalog: execution.runtime.catalog.clone(),
         }),
-        directory: execution.directory.clone(),
+        directory: execution.runtime.directory.clone(),
         search: search_settings,
     });
     let settings_broadcast = SettingsBroadcast::attach(
@@ -200,10 +204,11 @@ pub fn compose_workspace_features(
         }
     }));
     let observers = Observers {
-        _reviews: [off_transcript, off_chat_removed],
-        _tracker: tracker,
-        _settings_broadcast: settings_broadcast,
+        reviews: Some([off_transcript, off_chat_removed]),
+        tracker,
+        settings_broadcast,
     };
+    let telegram_writes = tokio_util::task::TaskTracker::new();
     let routes = compose_routes([
         &create_pull_request_review_routes(reviews.clone()),
         &create_app_settings_routes(settings.clone(), remote_settings.clone()),
@@ -212,12 +217,14 @@ pub fn compose_workspace_features(
             telegram,
             settings,
             remote_settings,
+            writes: telegram_writes.clone(),
         }),
     ])?;
     Ok(WorkspaceFeatures {
         reviews,
         notifier,
-        observers: Some(observers),
+        telegram_writes,
+        observers,
         routes,
     })
 }
@@ -276,8 +283,29 @@ impl WorkspaceFeatures {
     }
 
     pub fn stop(&mut self) {
-        self.observers.take();
+        self.observers.reviews.take();
+        self.observers.tracker.stop();
+        self.observers.settings_broadcast.stop();
         self.reviews.stop();
+    }
+
+    pub async fn drain(&self) {
+        tokio::join!(
+            self.reviews.drain(),
+            self.observers.tracker.drain(),
+            self.observers.settings_broadcast.drain(),
+        );
+    }
+
+    pub(crate) fn cancel_pending(&self) {
+        self.reviews.cancel_pending();
+        self.observers.tracker.cancel_pending();
+        self.observers.settings_broadcast.cancel_pending();
+    }
+
+    pub(crate) async fn drain_telegram_routes(&self) {
+        self.telegram_writes.close();
+        self.telegram_writes.wait().await;
     }
 
     pub fn close(&self) {

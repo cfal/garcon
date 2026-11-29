@@ -34,11 +34,13 @@ pub fn effective_executor_id(value: Option<&str>) -> ExecutorId {
 }
 
 static REMOTE_EXECUTOR_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    // INFALLIBLE: this fixed UUID pattern is valid.
     Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         .expect("the remote executor ID pattern compiles")
 });
 // A canonical 32-byte base64url value ends with two zero padding bits.
 static EXECUTOR_SECRET_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    // INFALLIBLE: this fixed base64url pattern is valid.
     Regex::new(r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
         .expect("the executor secret pattern compiles")
 });
@@ -68,12 +70,10 @@ pub fn parse_executor_id(value: &Value) -> Option<ExecutorId> {
     if value.is_null() {
         return Some(LOCAL_EXECUTOR_ID.to_owned());
     }
-    is_executor_id(value).then(|| {
-        value
-            .as_str()
-            .expect("an executor ID is a string")
-            .to_owned()
-    })
+    value
+        .as_str()
+        .filter(|_| is_executor_id(value))
+        .map(str::to_owned)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -335,3 +335,6 @@ async fn ticket_source_resolution_does_not_adopt_a_missing_or_replaced_view() {
         }
     );
 }
+
+#[path = "view_reader/model.rs"]
+mod model;

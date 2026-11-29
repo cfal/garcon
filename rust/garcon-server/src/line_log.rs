@@ -4,7 +4,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 pub struct LineLog(Mutex<File>);
 
@@ -24,7 +24,7 @@ impl LineLog {
         let _ = self
             .0
             .lock()
-            .expect("line log lock")
+            .unwrap_or_else(PoisonError::into_inner)
             .write_all(entry.as_bytes());
     }
 }

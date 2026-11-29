@@ -6,7 +6,7 @@ use futures::{
     StreamExt, TryStreamExt,
     stream::{self, LocalBoxStream},
 };
-use garcon_base::errors::NamedError;
+use garcon_base::errors::abort_error_with_message;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::trim;
 use tokio::io::AsyncReadExt;
@@ -97,12 +97,7 @@ async fn next_entry(mut scan: Scan) -> ExecutorResult<Option<(JsonlLineEntry, Sc
             .as_ref()
             .is_some_and(CancellationToken::is_cancelled)
         {
-            return Err(NamedError {
-                name: "AbortError".to_owned(),
-                message: "Transcript search load cancelled".to_owned(),
-                code: None,
-            }
-            .into());
+            return Err(abort_error_with_message("Transcript search load cancelled").into());
         }
         let remaining = scan
             .options
@@ -201,6 +196,7 @@ impl Scan {
 #[cfg(test)]
 mod tests {
     use futures::TryStreamExt;
+    use garcon_base::errors::NamedError;
 
     use super::*;
 

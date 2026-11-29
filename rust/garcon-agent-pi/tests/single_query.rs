@@ -1,12 +1,10 @@
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
 use std::rc::Rc;
 
 use garcon_agent_pi::{config::create_pi_config, pi_cli::run_single_query};
 use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 use serde_json::json;
-use tokio::fs;
 use tokio::process::Command;
 
 struct Environment(String);
@@ -21,12 +19,12 @@ impl AgentEnvironmentReader for Environment {
 async fn echoes_stdin_and_preserves_the_real_exit_diagnostic_over_a_failed_write() {
     let directory = tempfile::tempdir().unwrap();
     let binary = directory.path().join("fake-pi");
-    fs::write(&binary, include_str!("fixtures/one-shot-pi.sh"))
-        .await
-        .unwrap();
-    fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))
-        .await
-        .unwrap();
+    garcon_cases::fixtures::write_executable(
+        &binary,
+        include_bytes!("fixtures/one-shot-pi.sh"),
+        0o700,
+    )
+    .unwrap();
     let original = Command::new("bun")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),

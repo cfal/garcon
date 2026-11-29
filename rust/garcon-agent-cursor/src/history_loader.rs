@@ -15,7 +15,9 @@ use garcon_agents_common::{
         transcript_timestamp::deterministic_transcript_timestamp,
     },
 };
-use garcon_base::errors::{DiagnosticError, ErrorMetadata, SharedDiagnosticError};
+use garcon_base::errors::{
+    DiagnosticError, ErrorMetadata, SharedDiagnosticError, abort_error_with_message,
+};
 use garcon_contract::{
     chat_message_coercion::ChatMessageMetadata,
     chat_types::{AssistantMessage, ChatMessage, ThinkingMessage, ToolResultMessage, UserMessage},
@@ -208,12 +210,7 @@ fn source_exists(path: &str) -> std::io::Result<bool> {
 
 fn check_cancelled(signal: &CancellationToken) -> HistoryResult<()> {
     if signal.is_cancelled() {
-        return Err(garcon_base::errors::NamedError {
-            name: "AbortError".into(),
-            message: "Transcript search load cancelled".into(),
-            code: None,
-        }
-        .into());
+        return Err(abort_error_with_message("Transcript search load cancelled").into());
     }
     Ok(())
 }

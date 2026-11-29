@@ -1,14 +1,199 @@
-use std::future::ready;
+use std::{future::ready, time::Duration};
 
 use garcon_chats::store::ChatRemovalReason;
-use garcon_stores::shares::SharePublication;
-use tokio::{sync::oneshot, task::LocalSet};
+use garcon_contract::share_types::SharedChatOrigin;
+use garcon_interface::resources::ExecutorResult;
+use garcon_ledger::store::InitializeViewInput;
+use garcon_stores::shares::{ShareIndexEntry, SharePublication};
+use tokio::{
+    sync::oneshot,
+    task::{JoinHandle, LocalSet},
+};
 
 use super::start_with_chats;
+use crate::server::{Controller, SHUTDOWN_TIMEOUT};
+
+const CHAT: &str = "1787000000000001";
+
+fn share_publication() -> SharePublication {
+    SharePublication {
+        chat_id: CHAT.into(),
+        title: "Synthetic share".into(),
+        agent_id: "codex".into(),
+        model: "fixture-model".into(),
+        project_path: "/fixture".into(),
+        shared_at: "2026-01-01T00:00:00.000Z".into(),
+        origin: None,
+        content_start_ordinal: 1,
+    }
+}
+
+async fn park_share_creation(
+    controller: &Controller,
+) -> (
+    oneshot::Sender<()>,
+    JoinHandle<ExecutorResult<ShareIndexEntry>>,
+) {
+    let surface = controller.chats();
+    surface
+        .execution
+        .start_commands
+        .transcript_store
+        .initialize_current_view(
+            CHAT,
+            InitializeViewInput {
+                view_id: None,
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .unwrap();
+    let (shares, writes) = surface.share_test_handles()();
+    let reader = surface.transcript_reader();
+    let (park, parked) = oneshot::channel();
+    let (release, held) = oneshot::channel();
+    let creation = writes.spawn_local(async move {
+        reader
+            .with_stored_snapshot(
+                CHAT,
+                |capture| async move {
+                    // The share POST runs on this tracker and enters publication after capture.
+                    park.send(()).unwrap();
+                    held.await.unwrap();
+                    let publication = SharePublication {
+                        origin: Some(SharedChatOrigin {
+                            transcript_view_id: capture.transcript_view_id.as_str().into(),
+                            last_ordinal: capture.last_ordinal,
+                        }),
+                        content_start_ordinal: capture.content_start_ordinal,
+                        ..share_publication()
+                    };
+                    shares.publish(CHAT, publication, capture.rows, None).await
+                },
+                None,
+            )
+            .await
+    });
+    parked.await.unwrap();
+    (release, creation)
+}
+
+#[tokio::test]
+async fn shutdown_drains_share_creation_before_closing_rendering() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, _, controller) = start_with_chats(&[CHAT]).await;
+            let (shares, writes) = controller.chats().share_test_handles()();
+            let (release, creation) = park_share_creation(&controller).await;
+
+            let mut shutdown = Box::pin(controller.shutdown());
+            tokio::select! {
+                biased;
+                _ = &mut shutdown => panic!("shutdown did not wait for the parked share creation"),
+                () = async {
+                    while !writes.is_closed() {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+            }
+            release.send(()).unwrap();
+            shutdown.await.unwrap();
+
+            let entry = creation.await.unwrap().unwrap();
+            assert!(writes.is_empty());
+            assert_eq!(
+                shares
+                    .get_entry_by_chat_id(CHAT)
+                    .unwrap()
+                    .unwrap()
+                    .share_token,
+                entry.share_token,
+            );
+            assert!(
+                shares
+                    .get_text_path(&entry.share_token)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .exists()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_bounds_a_parked_share_creation() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, _, controller) = start_with_chats(&[CHAT]).await;
+            let (shares, writes) = controller.chats().share_test_handles()();
+            let (release, creation) = park_share_creation(&controller).await;
+
+            let shutdown = tokio::time::timeout(SHUTDOWN_TIMEOUT * 2, controller.shutdown()).await;
+            release.send(()).unwrap();
+            let error = shutdown
+                .expect("share creation blocked shutdown")
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "server: shutdown background phases timed out"
+            );
+            assert!(writes.is_closed());
+            assert_eq!(
+                creation.await.unwrap().unwrap_err().to_string(),
+                "Transcript rendering is closed",
+            );
+            assert!(shares.get_entry_by_chat_id(CHAT).unwrap().is_none());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_keeps_the_renderer_open_for_an_accepted_share() {
+    const CHAT: &str = "1787000000000001";
+
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, _, controller) = start_with_chats(&[CHAT]).await;
+            let (shares, writes) = controller.chats().share_test_handles()();
+            let (release, held) = oneshot::channel();
+            let pending = writes.spawn_local(async move {
+                held.await.unwrap();
+                shares
+                    .publish(
+                        CHAT,
+                        SharePublication {
+                            chat_id: CHAT.into(),
+                            title: "Synthetic share".into(),
+                            agent_id: "codex".into(),
+                            model: "fixture-model".into(),
+                            project_path: "/fixture".into(),
+                            shared_at: "2026-01-01T00:00:00.000Z".into(),
+                            origin: None,
+                            content_start_ordinal: 1,
+                        },
+                        vec![],
+                        None,
+                    )
+                    .await
+            });
+            let shutdown = tokio::task::spawn_local(controller.shutdown());
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while !writes.is_closed() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            release.send(()).unwrap();
+            pending.await.unwrap().unwrap();
+            shutdown.await.unwrap().unwrap();
+        })
+        .await;
+}
 
 #[tokio::test]
 async fn shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain() {
-    const CHAT: &str = "1787000000000001";
     const LATE_CHAT: &str = "1787000000000002";
 
     LocalSet::new()
@@ -20,21 +205,7 @@ async fn shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain() {
             let inspect_artifacts = surface.share_test_handles();
             let (shares, writes) = inspect_artifacts();
             let published = shares
-                .publish(
-                    CHAT,
-                    SharePublication {
-                        chat_id: CHAT.into(),
-                        title: "Synthetic share".into(),
-                        agent_id: "codex".into(),
-                        model: "fixture-model".into(),
-                        project_path: "/fixture".into(),
-                        shared_at: "2026-01-01T00:00:00.000Z".into(),
-                        origin: None,
-                        content_start_ordinal: 1,
-                    },
-                    vec![],
-                    None,
-                )
+                .publish(CHAT, share_publication(), vec![], None)
                 .await
                 .unwrap();
             let path = shares

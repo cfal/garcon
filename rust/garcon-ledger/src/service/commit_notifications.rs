@@ -1,8 +1,15 @@
-use std::{cell::RefCell, collections::HashMap, error::Error, future::ready, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    error::Error,
+    future::{Future, ready},
+    rc::Rc,
+};
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use tokio::sync::oneshot;
+use tokio_util::task::TaskTracker;
 
 use crate::sqlite_operations::LedgerResult;
 
@@ -20,6 +27,7 @@ pub(super) struct CommitNotifications {
     listeners: Rc<ListenerSet<TranscriptCommitListener>>,
     on_error: Rc<LedgerListenerErrorHandler>,
     pending: RefCell<HashMap<String, Rc<PendingDispatch>>>,
+    tasks: TaskTracker,
 }
 
 struct PendingDispatch {
@@ -33,6 +41,7 @@ impl CommitNotifications {
             listeners: Rc::default(),
             on_error,
             pending: RefCell::default(),
+            tasks: TaskTracker::new(),
         }
     }
 
@@ -65,7 +74,7 @@ impl CommitNotifications {
             .borrow_mut()
             .insert(chat.clone(), dispatch.clone());
         let notifications = Rc::clone(self);
-        tokio::task::spawn_local(async move {
+        self.dispatch_later(async move {
             if let Some(previous) = previous {
                 previous.delivered.clone().await;
             }
@@ -107,13 +116,22 @@ impl CommitNotifications {
         (self.on_error)(error);
     }
 
+    pub(super) fn dispatch_later(&self, work: impl Future<Output = ()> + 'static) {
+        self.tasks.spawn_local(work);
+    }
+
+    pub(super) async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
+    }
+
     pub(super) fn finish_work(&self, work: TranscriptCommitWork) {
         match work {
             TranscriptCommitWork::Complete(Ok(())) => {}
             TranscriptCommitWork::Complete(Err(error)) => self.report_error(error),
             TranscriptCommitWork::Pending(work) => {
                 let on_error = Rc::clone(&self.on_error);
-                tokio::task::spawn_local(async move {
+                self.dispatch_later(async move {
                     if let Err(error) = work.await {
                         on_error(error);
                     }

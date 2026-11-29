@@ -1,5 +1,6 @@
 //! Ports `server/controller/notifications/attention-tracker.ts`.
 
+use crate::{telegram::TelegramNotifier, workspace_tasks::WorkspaceTasks};
 use garcon_base::{
     log::{Logger, create_logger},
     subscription::Subscription,
@@ -28,9 +29,6 @@ use garcon_ledger::{
 use garcon_stores::{settings::SettingsStore, telegram_settings_store::TelegramSettingsStore};
 use indexmap::{IndexMap, IndexSet};
 use std::{borrow::Cow, cell::RefCell, error::Error, future::Future, pin::Pin, rc::Rc};
-use tokio::task::spawn_local;
-
-use crate::telegram::TelegramNotifier;
 
 const TITLE_LENGTH: usize = 120;
 const INPUT_EXCERPT_LENGTH: usize = 200;
@@ -162,7 +160,8 @@ pub struct AttentionTracker {
     telegram: Rc<dyn AttentionTelegram>,
     logger: Rc<dyn Logger>,
     state: RefCell<State>,
-    _subscriptions: Vec<Subscription>,
+    subscriptions: RefCell<Vec<Subscription>>,
+    deliveries: WorkspaceTasks,
 }
 
 impl AttentionTracker {
@@ -172,7 +171,8 @@ impl AttentionTracker {
             telegram,
             logger: Rc::new(create_logger("notifications:attention-tracker")),
             state: RefCell::default(),
-            _subscriptions: Vec::new(),
+            subscriptions: RefCell::default(),
+            deliveries: WorkspaceTasks::default(),
         }
     }
 
@@ -186,9 +186,22 @@ impl AttentionTracker {
         let chats = host.chats.clone();
         Rc::new_cyclic(|owner| {
             let mut tracker = Self::new(Rc::new(host), telegram);
-            tracker._subscriptions = Self::subscribe(owner, agents, queue, &chats).into();
+            *tracker.subscriptions.get_mut() = Self::subscribe(owner, agents, queue, &chats).into();
             tracker
         })
+    }
+
+    pub(crate) fn stop(&self) {
+        self.subscriptions.borrow_mut().clear();
+        self.deliveries.close();
+    }
+
+    pub(crate) async fn drain(&self) {
+        self.deliveries.wait().await;
+    }
+
+    pub(crate) fn cancel_pending(&self) {
+        self.deliveries.cancel();
     }
 
     fn subscribe(
@@ -528,14 +541,14 @@ impl AttentionTracker {
         assistant: Option<&str>,
         status: Option<&str>,
     ) {
-        if !self.telegram.is_configured() {
+        if self.deliveries.is_closed() || !self.telegram.is_configured() {
             return;
         }
         match self.notification(chat, user, assistant, status) {
             Ok(Some((recipient, html))) => {
                 let delivery = self.telegram.send_html(&recipient, &html);
                 let (logger, chat) = (self.logger.clone(), chat.to_owned());
-                spawn_local(async move {
+                self.deliveries.spawn_local(async move {
                     if !delivery.await {
                         logger.warn(&format!(
                             "attention: telegram delivery failed for chat {chat}"

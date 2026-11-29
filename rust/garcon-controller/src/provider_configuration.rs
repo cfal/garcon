@@ -2,11 +2,9 @@
 
 use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
 
-use garcon_base::subscription::Subscription;
+use garcon_base::{reference_retention::RetainReferences, subscription::Subscription};
 use garcon_contract::{executors::LOCAL_EXECUTOR_ID, ws_events::ApiProvidersInvalidatedMessage};
-use garcon_execution::{
-    model_catalog_cache::ModelCatalogResponseCache, reference_writes::RetainExecutorReferences,
-};
+use garcon_execution::model_catalog_cache::ModelCatalogResponseCache;
 use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::Route,
@@ -38,10 +36,7 @@ impl ProviderConfiguration {
         self.access.clone()
     }
 
-    pub(crate) fn bind_executor_retention(
-        &self,
-        retain: RetainExecutorReferences,
-    ) -> ExecutorResult<()> {
+    pub(crate) fn bind_executor_retention(&self, retain: RetainReferences) -> ExecutorResult<()> {
         self.access.assignments.bind_executor_retention(retain)
     }
 

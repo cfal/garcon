@@ -29,7 +29,8 @@ use garcon_execution::{
     },
     chat_execution_coordinator::{
         ChatExecutionCoordinator, ChatExecutionCoordinatorDeps, ChatExecutionCoordinatorHost,
-        ChatExecutionCoordinatorOptions, RunEndedCommittedListener, RunEndedCommittedSource,
+        ChatExecutionCoordinatorOptions, RunEndedCommittedCallback, RunEndedCommittedListener,
+        RunEndedCommittedSource,
     },
     control_input_delivery::ControlInputSignal,
     control_state::{StoredControlInputEntry, StoredControlReceipt},
@@ -266,21 +267,15 @@ impl AcceptedInputTranscriptPort for Ports {
     }
 }
 
-type ListenerSlot = Rc<RefCell<Option<RunEndedCommittedListener>>>;
-
 #[derive(Default)]
-struct CommittedTerminals(ListenerSlot);
+struct CommittedTerminals(garcon_base::listener_set::ListenerSet<RunEndedCommittedCallback>);
 
 impl RunEndedCommittedSource for CommittedTerminals {
     fn subscribe_run_ended_committed(
         &self,
         listener: RunEndedCommittedListener,
-    ) -> Box<dyn FnOnce()> {
-        *self.0.borrow_mut() = Some(listener);
-        let slot = self.0.clone();
-        Box::new(move || {
-            slot.borrow_mut().take();
-        })
+    ) -> garcon_base::subscription::Subscription {
+        self.0.subscribe(listener)
     }
 }
 
@@ -513,7 +508,7 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             run(&execution, execution.reserve_direct_turn(CHAT, &first)?).await?;
             let terminals = CommittedTerminals::default();
             let unsubscribe = execution.subscribe_run_ended_committed(&terminals);
-            terminals.0.borrow().as_ref().expect("subscription")(CHAT, "first");
+            terminals.0.snapshot().pop().expect("subscription")(CHAT, "first");
             let metadata = turn("first");
             let ended = execution.on_agent_turn_terminal(
                 CHAT,
@@ -532,8 +527,8 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
                 Ok::<_, Box<dyn Error>>(())
             };
             tokio::try_join!(ended, stop)?;
-            unsubscribe();
-            assert!(terminals.0.borrow().is_none());
+            drop(unsubscribe);
+            assert!(terminals.0.snapshot().is_empty());
         }
         "snapshot" => {
             let snapshot = execution.reserve_transcript_snapshot(CHAT)?;

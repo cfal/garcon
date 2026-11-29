@@ -1,0 +1,216 @@
+import { constants } from 'node:fs';
+import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { parseArgs } from 'node:util';
+import { SERVER_SUITE_TIMEOUT_MS, withServerSuiteLane } from '../../../integration-tests/support/server-suite-lane.js';
+import { parseJunit } from '../compare-junit.js';
+import originalOnlyTests from '../suite-original-only.json';
+import { bunCheck, pinnedBunVersion } from './bun-version.js';
+import { compareSuite, originalOnlyKey, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
+
+const lanes = {
+  local: 'in-process',
+  'controller-dials': 'remote-controller-dials',
+  'worker-dials': 'remote-executor-dials',
+} as const;
+type Lane = keyof typeof lanes;
+type Implementation = 'original' | 'rust';
+type Stack = [controller: Implementation, worker: Implementation, cli: Implementation];
+const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+
+export const SUITES_USAGE = `  bun rust/parity/cli.ts suites --left <controller,worker,cli> --right <controller,worker,cli>
+      --lanes <local,controller-dials,worker-dials> [--files-from <path>] [--report <path>] <files, directories or globs>...
+      Each stack component is original or rust. Paths are relative to integration-tests/ or the repository root.`;
+
+export function parseStack(value: string): Stack {
+  const [controller, worker, cli, ...extra] = value.split(',');
+  const valid = (component: string | undefined): component is Implementation => component === 'original' || component === 'rust';
+  if (extra.length || !valid(controller) || !valid(worker) || !valid(cli)) {
+    throw new Error(`Invalid stack ${JSON.stringify(value)}; expected three original/rust values in controller,worker,cli order.`);
+  }
+  return [controller, worker, cli];
+}
+
+function parseLanes(value: string): Lane[] {
+  return [...new Set(value.split(','))].map((lane) => {
+    if (!Object.hasOwn(lanes, lane)) throw new Error(`Unknown lane ${JSON.stringify(lane)}.`);
+    return lane as Lane;
+  });
+}
+
+export function suiteEnvironment(repoRoot: string, lane: Lane, [controller, worker, cli]: Stack, inherited = process.env) {
+  const env = { ...inherited };
+  const target = inherited.CARGO_TARGET_DIR ? resolve(repoRoot, 'rust', inherited.CARGO_TARGET_DIR) : join(repoRoot, 'rust/target');
+  const binary = (override: string | undefined, name: string) => override
+    ? resolve(repoRoot, override)
+    : join(target, 'release', process.platform === 'win32' ? `${name}.exe` : name);
+  env.GARCON_TEST_EXECUTION_BACKEND = lanes[lane];
+  env.GARCON_TEST_CONTROLLER = controller;
+  env.GARCON_TEST_WORKER = worker;
+  if (controller === 'rust') env.GARCON_TEST_RUST_CONTROLLER_BINARY = binary(inherited.GARCON_TEST_RUST_CONTROLLER_BINARY, 'garcon-server');
+  if (worker === 'rust') {
+    if (inherited.GARCON_TEST_RUST_COMBINED_BINARY) {
+      env.GARCON_TEST_RUST_COMBINED_BINARY = resolve(repoRoot, inherited.GARCON_TEST_RUST_COMBINED_BINARY);
+    } else {
+      env.GARCON_TEST_RUST_EXECUTOR_BINARY = binary(inherited.GARCON_TEST_RUST_EXECUTOR_BINARY, 'garcon-executor');
+    }
+  }
+  if (cli === 'rust') env.GARCON_TEST_RUST_CLI_BINARY = binary(inherited.GARCON_TEST_RUST_CLI_BINARY, 'garcon-cli');
+  else delete env.GARCON_TEST_RUST_CLI_BINARY;
+  return env;
+}
+
+async function checkBinaries(stack: Stack, environment: ReturnType<typeof suiteEnvironment>) {
+  const workerVariable = environment.GARCON_TEST_RUST_COMBINED_BINARY ? 'GARCON_TEST_RUST_COMBINED_BINARY' : 'GARCON_TEST_RUST_EXECUTOR_BINARY';
+  const variables = ['GARCON_TEST_RUST_CONTROLLER_BINARY', workerVariable, 'GARCON_TEST_RUST_CLI_BINARY'] as const;
+  for (const [index, variable] of variables.entries()) {
+    const binary = environment[variable];
+    if (stack[index] === 'rust' && binary) {
+      await access(binary, constants.X_OK).catch(() => {
+        throw new Error(`No executable for ${variable} at ${binary}; build the release binary or set the override.`);
+      });
+    }
+  }
+}
+
+function inside(root: string, path: string): string {
+  const name = relative(root, resolve(root, path));
+  if (isAbsolute(name) || name === '..' || name.startsWith(`..${sep}`)) throw new Error(`Path outside ${root}: ${path}`);
+  return name.split(sep).join('/');
+}
+
+export async function selectSuites(cwd: string, selectors: readonly string[]): Promise<string[]> {
+  const files = new Set<string>();
+  if (selectors.length === 0) throw new Error('Supply at least one suite file, directory or glob.');
+  for (const selector of selectors) {
+    const pattern = inside(cwd, selector.replace(/^(?:\.\/)?integration-tests\//, ''));
+    const info = await stat(resolve(cwd, pattern)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    });
+    const matches = info?.isFile() ? [pattern] : new Bun.Glob(info?.isDirectory() ? join(pattern, '**', '*') : pattern)
+      .scanSync({ cwd, onlyFiles: true });
+    let found = false;
+    for (const file of matches) {
+      const name = inside(cwd, file);
+      if (!testFile.test(name)) continue;
+      found = true;
+      files.add(name);
+    }
+    if (!found) throw new Error(`No suite files match ${JSON.stringify(selector)}.`);
+  }
+  return [...files].sort();
+}
+
+export async function runSuite(
+  cwd: string, file: string, xml: string, env: NodeJS.ProcessEnv, withLane = withServerSuiteLane,
+): Promise<SuiteRun> {
+  await rm(xml, { force: true });
+  const isServer = file.startsWith('tests/server/');
+  const timeout = isServer ? SERVER_SUITE_TIMEOUT_MS : file.startsWith('tests/e2e/') ? 60_000 : 120_000;
+  const run = async (prepared: NodeJS.ProcessEnv) => {
+    const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', `--timeout=${timeout}`,
+      '--reporter=junit', `--reporter-outfile=${xml}`, resolve(cwd, file)],
+    { cwd, env: prepared, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
+    return Promise.all([child.exited, new Response(child.stderr).text()]);
+  };
+  const [exit, stderr] = isServer ? await withLane([file], env, run) : await run(env);
+  const raw = await readFile(xml, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  });
+  const outcomes = parseJunit(raw);
+  const failed = [...outcomes.values()].some((group) => group.includes('fail'));
+  if (outcomes.size === 0 || !/<\/testsuites>\s*$/.test(raw) || exit !== (failed ? 1 : 0)) {
+    const diagnostic = stderr.trim().split('\n').slice(-8).join(' ').slice(-1500);
+    return { outcomes, error: `Incomplete test run (exit ${exit}): ${diagnostic}` };
+  }
+  return { outcomes };
+}
+
+async function originalOnlyByFile(repoRoot: string, files: readonly string[]) {
+  const entries: readonly OriginalOnlyTest[] = originalOnlyTests;
+  const byFile = new Map<string, OriginalOnlyTest[]>();
+  const keys = new Set<string>();
+  for (const entry of entries) {
+    const key = originalOnlyKey(entry);
+    if (keys.has(key) || !entry.name.trim() || !entry.reason.trim() || !entry.nativeCounterpart.trim()
+      || !Number.isSafeInteger(entry.occurrences ?? 1) || (entry.occurrences ?? 1) < 1) {
+      throw new Error(`Invalid or duplicate original-only entry: ${key}.`);
+    }
+    keys.add(key);
+    if (!files.includes(entry.file)) continue;
+    const counterpart = resolve(repoRoot, inside(repoRoot, entry.nativeCounterpart));
+    if (!(await stat(counterpart)).isFile()) throw new Error(`Not a native test file: ${entry.nativeCounterpart}.`);
+    const group = byFile.get(entry.file) ?? [];
+    group.push(entry);
+    byFile.set(entry.file, group);
+  }
+  return byFile;
+}
+
+export async function suitesCli(args: string[], repoRoot: string): Promise<number> {
+  try {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
+      left: { type: 'string' }, right: { type: 'string' }, lanes: { type: 'string' },
+      'files-from': { type: 'string', multiple: true }, report: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+    } });
+    if (values.help) { console.log(SUITES_USAGE); return 0; }
+    if (!values.left || !values.right || !values.lanes) throw new Error('--left, --right and --lanes are required.');
+    const left = parseStack(values.left);
+    const right = parseStack(values.right);
+    const selectedLanes = parseLanes(values.lanes);
+    const cwd = join(repoRoot, 'integration-tests');
+    const selectors = [...positionals];
+    for (const list of values['files-from'] ?? []) {
+      selectors.push(...(await readFile(resolve(repoRoot, list), 'utf8')).split(/\r?\n/)
+        .map((line) => line.trim()).filter((line) => line && !line.startsWith('#')));
+    }
+    const files = await selectSuites(cwd, selectors);
+    const originalSide = left[0] === right[0] ? undefined : left[0] === 'original' ? 'left' : 'right';
+    const originalOnly = originalSide ? await originalOnlyByFile(repoRoot, files) : new Map<string, OriginalOnlyTest[]>();
+    await checkBinaries(left, suiteEnvironment(repoRoot, selectedLanes[0], left));
+    await checkBinaries(right, suiteEnvironment(repoRoot, selectedLanes[0], right));
+    const bun = bunCheck('replay', Bun.version, await pinnedBunVersion(repoRoot), false);
+    if (bun.warning) console.error(`warning: ${bun.warning}`);
+    const directory = await mkdtemp(join(tmpdir(), 'garcon-suite-parity-'));
+    const rows = [];
+    const details = [];
+    let different = false;
+    try {
+      for (const lane of selectedLanes) {
+        const counters = { equal: 0, differing: 0, 'original-only': 0, originalOnlyTests: 0, failedBoth: 0 };
+        const leftEnv = suiteEnvironment(repoRoot, lane, left);
+        const rightEnv = suiteEnvironment(repoRoot, lane, right);
+        for (const file of files) {
+          const xml = join(directory, 'suite.xml');
+          const before = await runSuite(cwd, file, xml, leftEnv);
+          const after = await runSuite(cwd, file, xml, rightEnv);
+          const tests = originalOnly.get(file);
+          const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined);
+          const location = `${lane} integration-tests/${file}`;
+          counters[result.status]++;
+          counters.originalOnlyTests += result.originalOnly.length;
+          counters.failedBoth += result.failedBoth;
+          for (const { test, expected, actual } of result.differences) details.push(`DIFFERS ${location} :: ${test}: left=${expected}, right=${actual}`);
+          for (const error of result.errors) details.push(`ERROR ${location}: ${error}`);
+          for (const entry of result.originalOnly) details.push(`ORIGINAL ONLY ${location} :: ${entry.name}: original=pass, native=${entry.outcome}. ${entry.reason} Native: ${entry.nativeCounterpart}`);
+          if (result.failedBoth) details.push(`FAILED BOTH ${location}: ${result.failedBoth} test(s)`);
+        }
+        different ||= counters.differing > 0;
+        rows.push(`| ${lane} | ${counters.equal} | ${counters.differing} | ${counters['original-only']} | ${counters.originalOnlyTests} | ${counters.failedBoth} |`);
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+    const report = [`Stacks (controller, worker, CLI): left=${left.join(',')}; right=${right.join(',')}. Bun ${Bun.version}.`, '',
+      '| Lane | Equal files | Differing files | Original-only files | Original-only tests | Tests failed in both |',
+      '| --- | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
+    if (values.report) await writeFile(resolve(repoRoot, values.report), report);
+    console.log(report.trimEnd());
+    return different ? 1 : 0;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 2;
+  }
+}

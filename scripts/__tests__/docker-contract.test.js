@@ -199,8 +199,14 @@ describe('Docker contract', () => {
     expect(dockerfile).toContain('ARG GARCON_GID=1000');
     expect(dockerfile).toContain('GARCON_UID must identify a non-root user');
     expect(dockerfile).toContain('GARCON_GID must identify a non-root group');
-    expect([...dockerfile.matchAll(/^USER (.+)$/gm)].at(-1)?.[1]).toBe('garcon');
-    expect(dockerfile.trimEnd()).toEndWith('CMD ["bun", "server/main.ts"]');
+    const stages = dockerfile.split(/^FROM /m);
+    const runtime = stages.find(stage => stage.startsWith('base AS runtime\n')) ?? '';
+    const rustRuntime = stages.find(stage => stage.startsWith('runtime AS rust-runtime\n')) ?? '';
+    expect([...runtime.matchAll(/^USER (.+)$/gm)].at(-1)?.[1]).toBe('garcon');
+    expect([...rustRuntime.matchAll(/^USER (.+)$/gm)].at(-1)?.[1]).toBe('garcon');
+    expect(runtime.trimEnd()).toEndWith('CMD ["bun", "server/main.ts"]');
+    expect(rustRuntime.trimEnd()).toEndWith('CMD ["garcon-server"]');
+    expect(stages.at(-1)?.trim()).toBe('runtime AS default');
   });
 
   test('persists state without overlaying agent binaries or OpenCode cache', () => {

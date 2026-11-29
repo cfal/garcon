@@ -1,0 +1,100 @@
+[
+  {
+    "file": "tests/server/agent-settings-migration.test.ts",
+    "classname": "agent settings migration",
+    "name": "boots a v6 workspace after refreshing stale Amp settings and model values",
+    "reason": "ADR-014: Rust refuses old workspaces instead of running the migration ladder.",
+    "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
+  },
+  {
+    "file": "tests/server/agent-settings-migration.test.ts",
+    "classname": "agent settings migration",
+    "name": "refreshes a pending Amp handoff and recent selection before recovery",
+    "reason": "ADR-014: Rust refuses old workspaces instead of running the migration ladder.",
+    "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
+  },
+  {
+    "file": "tests/server/carryover-bootstrap-migration.test.ts",
+    "classname": "carryover bootstrap migration",
+    "name": "[TLV5-ADOPT.09-SERVER-MULTI-SEGMENT-01] boots a v3 workspace with its complete ordered ownership history",
+    "reason": "ADR-014: Rust refuses the pre-migration workspace.",
+    "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
+  },
+  {
+    "file": "tests/server/carryover-bootstrap-migration.test.ts",
+    "classname": "carryover bootstrap migration",
+    "name": "resumes a schema-%s checkpoint without closing the carryover rollback window",
+    "occurrences": 2,
+    "reason": "ADR-014: Rust refuses pre-migration workspaces and does not port rollback.",
+    "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
+  },
+  {
+    "file": "tests/server/carryover-bootstrap-migration.test.ts",
+    "classname": "carryover bootstrap migration",
+    "name": "resumes an interrupted rollback before the version ladder",
+    "reason": "ADR-014: Rust refuses pre-migration workspaces and does not port rollback.",
+    "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
+  },
+  {
+    "file": "tests/server/carryover-bootstrap-migration.test.ts",
+    "classname": "carryover bootstrap migration",
+    "name": "refuses rollback between boots after the registry gains a chat",
+    "reason": "ADR-014: Rust refuses pre-migration workspaces and does not port rollback.",
+    "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
+  },
+  {
+    "file": "tests/server/carryover-bootstrap-migration.test.ts",
+    "classname": "carryover bootstrap migration",
+    "name": "boots after quarantining a chat whose linked manifest is missing",
+    "reason": "ADR-014: This quarantine is part of migration from a pre-migration workspace.",
+    "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
+  },
+  {
+    "file": "tests/server/chat-activity-recovery.test.ts",
+    "name": "a delayed launch rejection cannot restore status after completed-run queue acceptance",
+    "reason": "The TypeScript launch fault is injected by a Bun preload.",
+    "nativeCounterpart": "rust/garcon-http/src/server_event_wiring/lifecycle/tests/activity_recovery.rs"
+  },
+  {
+    "file": "tests/server/chat-activity-recovery.test.ts",
+    "name": "optional worker contention at restart leaves transcript reads and execution available",
+    "reason": "The TypeScript outcome reader fault is injected by a Bun preload.",
+    "nativeCounterpart": "rust/garcon-http/src/server_event_wiring/lifecycle/tests/activity_recovery.rs"
+  },
+  {
+    "file": "tests/server/chat-activity-recovery.test.ts",
+    "name": "held replacement recovery cannot block terminal settlement or successor admission",
+    "reason": "The TypeScript outcome reader is held by a Bun preload.",
+    "nativeCounterpart": "rust/garcon-http/src/server_event_wiring/lifecycle/tests/activity_recovery.rs"
+  },
+  {
+    "file": "tests/server/chat-canvases-durability.test.ts",
+    "name": "POST retries keep reporting unconfirmed directory durability",
+    "reason": "The TypeScript directory sync fault is injected by a Bun preload.",
+    "nativeCounterpart": "rust/garcon-http/src/routes/chat_canvases/tests.rs"
+  },
+  {
+    "file": "tests/server/chat-canvases-durability.test.ts",
+    "name": "PUT retries keep reporting unconfirmed directory durability",
+    "reason": "The TypeScript directory sync fault is injected by a Bun preload.",
+    "nativeCounterpart": "rust/garcon-http/src/routes/chat_canvases/tests.rs"
+  },
+  {
+    "file": "tests/server/chat-canvases-durability.test.ts",
+    "name": "DELETE retries keep reporting unconfirmed directory durability",
+    "reason": "The TypeScript directory sync fault is injected by a Bun preload.",
+    "nativeCounterpart": "rust/garcon-http/src/routes/chat_canvases/tests.rs"
+  },
+  {
+    "file": "tests/server/provider-assignment-startup.test.ts",
+    "name": "an interrupted fresh workspace startup never receives legacy provider grants on restart (after-initialization)",
+    "reason": "The interrupted startup always spawns TypeScript directly with a Bun preload fault.",
+    "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
+  },
+  {
+    "file": "tests/server/provider-assignment-startup.test.ts",
+    "name": "an interrupted fresh workspace startup never receives legacy provider grants on restart (partial-assignment-file)",
+    "reason": "The interrupted startup always spawns TypeScript directly. Rust tests its own seed repair and refusal of a quarantined unversioned workspace.",
+    "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
+  }
+]

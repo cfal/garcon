@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use futures::TryStreamExt;
 use garcon_base::bounded_text_stream::{read_text_stream_prefix, read_text_stream_with_limit};
-use garcon_base::errors::{DiagnosticError, ErrorMetadata, NamedError};
+use garcon_base::errors::{DiagnosticError, ErrorMetadata, NamedError, abort_error_with_message};
 use garcon_base::path_boundary::ProjectBoundaryError;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{math_round, path::native, timer_delay, trim};
@@ -20,8 +20,6 @@ use tokio::process::{Child, Command};
 use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
-
-use crate::cancellation::aborted;
 
 use super::operation_context::{
     ScopedGitOptions, assert_git_working_path, git_operation_options, is_git_cancellation,
@@ -623,7 +621,7 @@ pub fn read_git_blob_prefix(
     track_git_process(async move {
         let options = options?;
         if signals_aborted(&options) {
-            return Err(aborted("The operation was aborted").into());
+            return Err(abort_error_with_message("The operation was aborted").into());
         }
         let mut command = Command::new("git");
         command

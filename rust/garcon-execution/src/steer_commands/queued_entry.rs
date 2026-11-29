@@ -75,16 +75,19 @@ impl SteerCommands {
             .into());
         }
         let owner = self.clone();
-        tokio::task::spawn_local(async move {
-            owner
-                .prepare_queued_entry(QueueSteerInput {
-                    request,
-                    request_id,
-                    entry_id,
-                })
-                .await
-        })
-        .await?
+        self.options
+            .support
+            .tasks
+            .spawn_local(async move {
+                owner
+                    .prepare_queued_entry(QueueSteerInput {
+                        request,
+                        request_id,
+                        entry_id,
+                    })
+                    .await
+            })
+            .await?
     }
 
     async fn prepare_queued_entry(

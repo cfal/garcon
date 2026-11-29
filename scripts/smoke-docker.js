@@ -5,10 +5,12 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-const image = process.argv[2];
-if (!image || process.argv.length !== 3) {
-  throw new Error('Usage: bun scripts/smoke-docker.js <image>');
+const [image, ...flags] = process.argv.slice(2);
+const useRustWorker = flags.length === 1 && flags[0] === '--rust';
+if (!image || (flags.length && !useRustWorker)) {
+  throw new Error('Usage: bun scripts/smoke-docker.js <image> [--rust]');
 }
+const workerCommand = useRustWorker ? ['garcon-executor'] : ['bun', '/app/server/main.ts', 'executor'];
 
 const prefix = `garcon-smoke-${crypto.randomUUID()}`;
 const network = `${prefix}-network`;
@@ -131,18 +133,18 @@ async function verifyExecutorConnects() {
   const connection = (await readFile(connectionFile, 'utf8')).trim();
   const envFile = path.join(directory, 'executor.env');
   await writeFile(envFile, `GARCON_CONTROLLER_URL=${connection}\n`, { mode: 0o600 });
-  await startContainer(dialer, ['bun', 'server/main.ts', 'executor', '--project-base-dir', '/projects', '--no-tls'],
+  await startContainer(dialer, [...workerCommand, '--project-base-dir', '/projects', '--no-tls'],
     ['--env-file', envFile, '--env', 'GARCON_RUNTIME=executor']);
   await verifyExecutorAccessAndRestart(created.id, dialer);
   console.log('Executor-connects: enrollment, CLI grant, target catalog, and restart passed.');
 }
 
 async function verifyControllerConnects() {
-  const listenerCommand = ['bun', 'server/main.ts', 'executor', '--project-base-dir', '/projects',
+  const listenerCommand = [...workerCommand, '--project-base-dir', '/projects',
     '--listen', '19781', '--bind-address', '0.0.0.0', '--no-tls'];
   const listenerOptions = ['--env', 'GARCON_RUNTIME=executor'];
   await startContainer(listener, listenerCommand, listenerOptions);
-  const reveal = ['exec', listener, 'bun', '/app/server/main.ts', 'executor', 'connection-url',
+  const reveal = ['exec', listener, ...workerCommand, 'connection-url',
     '--advertise-url', `ws://${listener}:19781/executor`, '--no-tls'];
   const deadline = Date.now() + 60_000;
   let credential;

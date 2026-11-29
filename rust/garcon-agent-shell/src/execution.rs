@@ -12,6 +12,7 @@ use garcon_agents_common::execution::{
     producer_adapter::failure_detail,
     resource_table::{AgentResourceTable, DEFAULT_AGENT_RESOURCE_LIMIT},
 };
+use garcon_base::listener_set::ListenerSet;
 use garcon_contract::{
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
     chat_types::{
@@ -76,7 +77,7 @@ struct Invocation {
     handle: AgentExecutionHandle,
 }
 
-type Listener = Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>;
+type Listener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 
 struct State {
     scope: AgentResourceScope,
@@ -87,8 +88,7 @@ struct State {
     new_id: Rc<dyn Fn() -> String>,
     bindings: AgentResourceTable<AgentProducerBindingKind, Rc<Binding>>,
     handles: AgentResourceTable<AgentExecutionKind, Rc<Invocation>>,
-    listeners: RefCell<IndexMap<u64, Listener>>,
-    next_listener: Cell<u64>,
+    listeners: ListenerSet<Listener>,
     active: RefCell<IndexMap<String, Rc<Invocation>>>,
     native_readers: RefCell<HashSet<String>>,
 }
@@ -135,8 +135,7 @@ impl ShellExecution {
             store,
             clock,
             new_id,
-            listeners: RefCell::default(),
-            next_listener: Cell::default(),
+            listeners: ListenerSet::default(),
             active: RefCell::default(),
             native_readers: RefCell::default(),
         }))
@@ -331,8 +330,7 @@ impl State {
             binding: binding.reference.clone(),
             event,
         };
-        let listeners: Vec<_> = self.listeners.borrow().values().cloned().collect();
-        for listener in listeners {
+        for listener in self.listeners.snapshot() {
             if let Err(error) = listener(notice.clone()) {
                 self.logger.warn(
                     "Shell transcript publication failed; native history retained",
@@ -766,16 +764,8 @@ impl AgentProducers for ShellExecution {
         }
     }
 
-    fn subscribe(&self, listener: Listener) -> Box<dyn Fn()> {
-        let id = self.0.next_listener.get();
-        self.0.next_listener.set(id + 1);
-        self.0.listeners.borrow_mut().insert(id, listener);
-        let state = Rc::downgrade(&self.0);
-        Box::new(move || {
-            if let Some(state) = state.upgrade() {
-                state.listeners.borrow_mut().shift_remove(&id);
-            }
-        })
+    fn subscribe(&self, listener: Rc<Listener>) -> Box<dyn Fn()> {
+        self.0.listeners.subscribe(listener).into_unsubscribe()
     }
 }
 

@@ -17,6 +17,7 @@ use garcon_stores::{
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use tokio_util::task::TaskTracker;
 
 use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use crate::{
@@ -49,6 +50,7 @@ pub struct TelegramRouteServices {
     pub telegram: Rc<TelegramSettingsStore>,
     pub settings: Rc<SettingsStore>,
     pub remote_settings: Rc<dyn RemoteSettingsSource>,
+    pub writes: TaskTracker,
 }
 
 #[derive(Clone, Copy)]
@@ -78,7 +80,16 @@ pub fn create_telegram_routes(services: TelegramRouteServices) -> RouteMap<Route
                     Body::Ignored => Value::Null,
                     Body::Json => read_json_body(request).await?,
                 };
-                handle(&services, action, &raw).await
+                match action {
+                    Action::TokenTest => handle(&services, action, &raw).await,
+                    _ => {
+                        services
+                            .writes
+                            .clone()
+                            .spawn_local(async move { handle(&services, action, &raw).await })
+                            .await?
+                    }
+                }
             }
         })
     };

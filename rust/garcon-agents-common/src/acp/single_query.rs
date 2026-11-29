@@ -1,9 +1,10 @@
 //! Ports `server-agents/common/src/acp/single-query.ts`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
+use garcon_base::subscription::Subscription;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json::is_truthy, trim};
@@ -73,13 +74,13 @@ impl QueryOutput {
 
 struct QueryConnection {
     client: Rc<AcpClient>,
-    detach: Rc<dyn Fn()>,
+    subscription: Rc<Cell<Option<Subscription>>>,
     abort: JoinHandle<()>,
 }
 
 impl Drop for QueryConnection {
     fn drop(&mut self) {
-        (self.detach)();
+        drop(self.subscription.take());
         self.abort.abort();
         self.client.close();
     }
@@ -123,7 +124,7 @@ pub async fn run_acp_single_query(options: AcpSingleQueryOptions) -> ExecutorRes
             }
         }
     });
-    let detach: Rc<dyn Fn()> = Rc::from(client.on_rpc_message({
+    let subscription = Rc::new(Cell::new(Some(client.on_rpc_message({
         let client = Rc::downgrade(&client);
         let output = Rc::clone(&output);
         let respond_to_request = options.respond_to_request;
@@ -131,10 +132,10 @@ pub async fn run_acp_single_query(options: AcpSingleQueryOptions) -> ExecutorRes
             Some(client) => on_rpc_message(&client, &output, respond_to_request.as_ref(), message),
             None => Ok(()),
         }
-    }));
+    }))));
     let connection = QueryConnection {
         client: Rc::clone(&client),
-        detach: Rc::clone(&detach),
+        subscription: Rc::clone(&subscription),
         abort,
     };
     client.connect(&options.spawn).await?;
@@ -163,7 +164,7 @@ pub async fn run_acp_single_query(options: AcpSingleQueryOptions) -> ExecutorRes
             params,
             AcpRequestOptions {
                 on_reply: Some(Rc::new(move |_| {
-                    detach();
+                    drop(subscription.take());
                     Ok(())
                 })),
                 timeout_ms: Some(

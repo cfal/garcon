@@ -31,7 +31,7 @@ use garcon_chats::{
     last_selected_chat_state::InMemoryLastSelectedChatState,
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
     native_activity::OperationalNotice,
-    store::{ChatRegistry, ChatRegistryOptions, ReferenceLease, RetainReferences},
+    store::{ChatRegistry, ChatRegistryOptions},
 };
 use garcon_contract::{chat_id::ChatId, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
@@ -134,6 +134,7 @@ pub(crate) struct StartedChatSurface {
     agent_commands: Rc<AgentCommandRuntime>,
     agent_command_subscriptions: Option<[Subscription; 2]>,
     clear: Rc<TranscriptClearService>,
+    reload: Rc<garcon_http::ws::ChatReloadHandler>,
     feeds: Rc<ChatTransientFeedStore>,
     last_selected: Rc<InMemoryLastSelectedChatState>,
     carryover: Rc<CarryoverLifecycle>,
@@ -143,6 +144,7 @@ pub(crate) struct StartedChatSurface {
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
     event_subscriptions: [Subscription; 2],
+    surface_observers: [Subscription; 2],
     settings_changes: Subscription,
     metadata_changes: Subscription,
     order_tasks: TaskTracker,
@@ -290,6 +292,7 @@ pub(crate) async fn start_chat_surface(
     ) {
         Ok(execution) => execution,
         Err(error) => {
+            drain_startup_ownership(&opened.ownership, logger.as_ref()).await;
             foundation.dispose_after_failed_start().await;
             artifacts.close().await;
             opened.carryover.close();
@@ -348,23 +351,24 @@ pub(crate) async fn start_chat_surface(
             .routes(),
             &create_chat_read_routes(&chats, clock.clone()),
         ])?;
+        let reload = chat_reload_handler(ChatReloadOptions {
+            chats: chats.clone(),
+            ledger: ledger.clone(),
+            reader: surface.reader.clone(),
+            carryover: opened.carryover_archive.clone(),
+            adoption: opened.adoption.clone(),
+            directory: execution.directory.clone(),
+            registry: execution.registry.clone(),
+            coordinator: execution.coordinator.clone(),
+            chat_mutation_lock: opened.chat_mutation_lock.clone(),
+            unhandled_rejections: unhandled_rejections.clone(),
+            clock: clock.clone(),
+        });
         let sockets = bind_browser(
             BrowserChatServices {
                 subscriptions: surface.subscriptions.clone(),
                 session_state: surface.session_state.clone(),
-                reload: Some(chat_reload_handler(ChatReloadOptions {
-                    chats: chats.clone(),
-                    ledger: ledger.clone(),
-                    reader: surface.reader.clone(),
-                    carryover: opened.carryover_archive.clone(),
-                    adoption: opened.adoption.clone(),
-                    directory: execution.directory.clone(),
-                    registry: execution.registry.clone(),
-                    coordinator: execution.coordinator.clone(),
-                    chat_mutation_lock: opened.chat_mutation_lock.clone(),
-                    unhandled_rejections: unhandled_rejections.clone(),
-                    clock: clock.clone(),
-                })),
+                reload: Some(reload.clone()),
             },
             terminals.clone(),
         )?;
@@ -410,13 +414,21 @@ pub(crate) async fn start_chat_surface(
             event_subscriptions,
             boards,
             routes,
+            reload,
         ))
     }
     .await;
-    let (surface, sockets, wiring, event_subscriptions, boards, routes) = match bound {
+    let (surface, sockets, wiring, event_subscriptions, boards, routes, reload) = match bound {
         Ok(bound) => bound,
         Err(error) => {
             execution.unsubscribe();
+            if tokio::time::timeout(SHUTDOWN_TIMEOUT, execution.drain_availability())
+                .await
+                .is_err()
+            {
+                logger.warn("server: startup executor availability cleanup timed out");
+            }
+            drain_startup_ownership(&opened.ownership, logger.as_ref()).await;
             artifacts.close().await;
             opened.carryover.close();
             let mut cleanup_error = None;
@@ -448,6 +460,7 @@ pub(crate) async fn start_chat_surface(
             adoption: execution.adoption.clone(),
             chat_mutation_lock: opened.chat_mutation_lock.clone(),
             now: Rc::new(performance_now_ms),
+            tasks: TaskTracker::new(),
         },
         ledger: ledger.clone(),
         transcripts: store.clone(),
@@ -492,7 +505,7 @@ pub(crate) async fn start_chat_surface(
         opened.chat_mutation_lock,
     ));
     artifacts.bind_share_revocation(&chats, logger.clone());
-    events.observe({
+    let browser_observer = events.observe({
         let wiring = Rc::downgrade(&wiring);
         let clock = clock.clone();
         let mark_search_catalog_dirty = mark_search_catalog_dirty.clone();
@@ -532,14 +545,14 @@ pub(crate) async fn start_chat_surface(
         settings: settings.clone(),
         store,
         ledger: ledger.clone(),
-        adoption: execution.adoption.clone(),
-        executors: &execution.manager,
+        adoption: execution.runtime.adoption.clone(),
+        executors: &execution.runtime.manager,
         sockets: &sockets,
         logger: create_agent_logger("transcript-search"),
         activities: activities.clone(),
     })
     .await;
-    events.observe({
+    let search_observer = events.observe({
         let index = Rc::downgrade(&search.index);
         move |event| {
             if let ChatSurfaceEvent::CatalogChanged(chat) = event
@@ -577,6 +590,7 @@ pub(crate) async fn start_chat_surface(
         agent_commands,
         agent_command_subscriptions: None,
         clear,
+        reload,
         feeds: surface.feeds,
         last_selected: surface.last_selected,
         carryover: opened.carryover,
@@ -586,6 +600,7 @@ pub(crate) async fn start_chat_surface(
         wiring,
         search,
         event_subscriptions,
+        surface_observers: [browser_observer, search_observer],
         settings_changes,
         metadata_changes,
         order_tasks,
@@ -621,22 +636,9 @@ async fn open_chat_stores(
     } = options;
     providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
     let mut settings_options = providers.settings_options();
-    let retain_executors = foundation.retain_chat_executor_references();
-    let retain_providers: Option<RetainReferences> = settings_options
-        .retain_provider_references
-        .clone()
-        .map(|retain| {
-            Rc::new(move |next: &[String], current: &[String]| {
-                retain(next, current).map(ReferenceLease::new)
-            }) as RetainReferences
-        });
-    settings_options.retain_executor_references = Some(Rc::new({
-        let retain = retain_executors.clone();
-        move |next, current| {
-            let lease = retain(next, current)?;
-            Ok(Box::new(move || drop(lease)))
-        }
-    }));
+    let retain_executors = foundation.retain_executor_references.clone();
+    let retain_providers = settings_options.retain_provider_references.clone();
+    settings_options.retain_executor_references = Some(retain_executors.clone());
     let carryover = Rc::new(CarryOverTranscriptStore::new(
         workspace,
         CarryOverTranscriptStoreOptions {
@@ -665,7 +667,7 @@ async fn open_chat_stores(
         },
     )
     .await?;
-    let ownership = AgentOwnershipJournal::open(
+    let ownership = match AgentOwnershipJournal::open(
         workspace,
         storage.registry.clone(),
         Rc::new(OwnershipDirectory(foundation.directory.clone())),
@@ -681,9 +683,31 @@ async fn open_chat_stores(
             ..Default::default()
         },
     )
-    .await?;
+    .await
+    {
+        Ok(ownership) => ownership,
+        Err(error) => {
+            record_error(
+                &mut None,
+                storage.transcript.service.close(),
+                logger.as_ref(),
+            );
+            return Err(error);
+        }
+    };
     let carryover_lifecycle =
-        CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await?;
+        match CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await {
+            Ok(carryover) => carryover,
+            Err(error) => {
+                drain_startup_ownership(&ownership, logger.as_ref()).await;
+                record_error(
+                    &mut None,
+                    storage.transcript.service.close(),
+                    logger.as_ref(),
+                );
+                return Err(error.into());
+            }
+        };
     let adoption = storage.transcript_adoption(
         foundation.directory.clone(),
         carryover.clone(),
@@ -693,7 +717,19 @@ async fn open_chat_stores(
         create_agent_logger("transcript-adoption"),
         clock.clone(),
     );
-    let (metadata, metadata_source) = storage.open_metadata(workspace, clock).await?;
+    let (metadata, metadata_source) = match storage.open_metadata(workspace, clock).await {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            carryover_lifecycle.close();
+            drain_startup_ownership(&ownership, logger.as_ref()).await;
+            record_error(
+                &mut None,
+                storage.transcript.service.close(),
+                logger.as_ref(),
+            );
+            return Err(error);
+        }
+    };
     let chat_mutation_lock = Rc::new(KeyedLock::new());
     Ok(OpenedChatStores {
         storage,
@@ -705,6 +741,15 @@ async fn open_chat_stores(
         metadata_source,
         chat_mutation_lock,
     })
+}
+
+async fn drain_startup_ownership(ownership: &AgentOwnershipJournal, logger: &dyn Logger) {
+    if tokio::time::timeout(SHUTDOWN_TIMEOUT, ownership.drain())
+        .await
+        .is_err()
+    {
+        logger.warn("server: startup ownership cleanup timed out");
+    }
 }
 
 impl StartedChatSurface {
@@ -758,14 +803,29 @@ impl StartedChatSurface {
         self.order_tasks.close();
         self.startup_tasks.close();
         self.carryover.quiesce();
-        let reserved = self.execution.coordinator.begin_shutdown();
-        self.execution.manager.quiesce();
+        let reserved = self.execution.runtime.coordinator.begin_shutdown();
+        self.execution.runtime.manager.quiesce();
         self.execution.handoffs.shutdown();
         reserved
     }
 
     pub(crate) fn registry(&self) -> Rc<ChatRegistry> {
         self.chats.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn agent_command_request_count(&self) -> usize {
+        self.agent_commands.requests.get()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn agent_command_terminal_waits(&self) -> Rc<std::cell::Cell<usize>> {
+        self.agent_commands.terminal_waits.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture_agent_command_requests(&self) {
+        self.agent_commands.capture_requests.set(true);
     }
 
     pub(crate) fn transcript_reader(&self) -> Rc<TranscriptViewReader> {
@@ -807,60 +867,105 @@ impl StartedChatSurface {
         let mut error = None;
         record_error(
             &mut error,
-            abort_execution_on_shutdown(&self.execution, reserved, SHUTDOWN_TIMEOUT, &self.logger)
-                .await,
+            abort_execution_on_shutdown(
+                &self.execution.runtime,
+                reserved,
+                SHUTDOWN_TIMEOUT,
+                &self.logger,
+            )
+            .await,
             self.logger.as_ref(),
         );
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
             self.order_tasks.wait().await;
             self.startup_tasks.wait().await;
-            self.execution.handoffs.wait_for_recovery().await;
+            self.execution.runtime.drain_availability().await;
+            self.execution.handoffs.drain().await;
+            self.execution.runtime.session_settings.drain().await;
+            self.agent_commands.drain().await;
+            self.execution.session_commands.support.drain().await;
             record_error(
                 &mut error,
-                self.execution.coordinator.wait_for_dispatches().await,
+                self.execution
+                    .runtime
+                    .coordinator
+                    .wait_for_dispatches()
+                    .await,
                 self.logger.as_ref(),
             );
-            self.execution.coordinator.wait_for_execution_owners().await;
-            self.agent_commands.drain().await;
+            self.execution
+                .runtime
+                .coordinator
+                .wait_for_execution_owners()
+                .await;
             self.preamble_selection.drain().await;
+            self.clear.drain().await;
+            self.reload.drain().await;
+            self.ownership.drain().await;
+            self.carryover.drain().await;
             // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
             self.parents.drain().await;
             self.execution.chat_tags.drain().await;
-            self.wiring.wait_for_idle().await
+            self.ledger.drain_commit_notifications().await;
+            self.chats.drain().await;
+            record_error(
+                &mut error,
+                self.wiring.wait_for_idle().await,
+                self.logger.as_ref(),
+            );
+            self.artifacts.close().await;
         })
         .await;
+        if drained.is_err() {
+            self.artifacts.close_without_draining();
+        }
         record_error(
             &mut error,
-            drained.unwrap_or_else(|_| Err("server: shutdown background phases timed out".into())),
+            drained.map_err(|_| "server: shutdown background phases timed out".into()),
             self.logger.as_ref(),
         );
-        self.artifacts.close().await;
+        drop(self.surface_observers);
         drop(self.event_subscriptions);
         drop(self.settings_changes);
         drop(self.metadata_changes);
         drop(self.agent_command_subscriptions.take());
-        self.execution.unsubscribe();
-        self.search.close().await;
+        self.execution.runtime.unsubscribe();
+        record_error(
+            &mut error,
+            self.search.close(SHUTDOWN_TIMEOUT).await,
+            self.logger.as_ref(),
+        );
         self.carryover.close();
         record_error(
             &mut error,
-            self.execution.manager.dispose().await,
+            self.execution
+                .runtime
+                .manager
+                .dispose_after_mutation_drain()
+                .await,
             self.logger.as_ref(),
         );
         record_error(&mut error, self.ledger.close(), self.logger.as_ref());
+        let metadata_flushed = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            metadata_closed.await?;
+            self.metadata.drain_saves().await;
+            self.metadata.flush().await
+        })
+        .await;
         record_error(
             &mut error,
-            metadata_closed.await.map_err(Into::into),
+            metadata_flushed.unwrap_or_else(|_| Err("server: metadata drain timed out".into())),
             self.logger.as_ref(),
         );
+        let registry_flushed = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            self.chats.drain().await;
+            self.chats.flush().await.map_err(Into::into)
+        })
+        .await;
         record_error(
             &mut error,
-            self.metadata.flush().await,
-            self.logger.as_ref(),
-        );
-        record_error(
-            &mut error,
-            self.chats.flush().await.map_err(Into::into),
+            registry_flushed
+                .unwrap_or_else(|_| Err("server: chat registry drain timed out".into())),
             self.logger.as_ref(),
         );
         error.map_or(Ok(()), Err)

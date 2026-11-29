@@ -64,11 +64,16 @@ pub struct TranscriptClearOptions {
     pub unhandled_rejections: Rc<UnhandledRejectionPolicy>,
 }
 
-pub struct TranscriptClearService(TranscriptClearOptions);
+pub struct TranscriptClearService(TranscriptClearOptions, tokio_util::task::TaskTracker);
 
 impl TranscriptClearService {
     pub fn new(options: TranscriptClearOptions) -> Self {
-        Self(options)
+        Self(options, tokio_util::task::TaskTracker::new())
+    }
+
+    pub async fn drain(&self) {
+        self.1.close();
+        self.1.wait().await;
     }
 
     pub async fn clear(
@@ -92,6 +97,7 @@ impl TranscriptClearService {
                     .await?
             }),
             Rc::clone(&self.0.unhandled_rejections),
+            &self.1,
         )
         .await
     }

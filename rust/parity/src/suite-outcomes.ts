@@ -1,0 +1,65 @@
+import { compareOutcomes, junitTestIdentity, junitTestKey, type JunitReport, type Outcome } from '../compare-junit.js';
+
+export interface OriginalOnlyTest {
+  file: string;
+  classname?: string;
+  name: string;
+  occurrences?: number;
+  reason: string;
+  nativeCounterpart: string;
+}
+
+export interface SuiteRun {
+  outcomes: JunitReport;
+  error?: string;
+}
+
+export function originalOnlyKey(test: OriginalOnlyTest): string {
+  return junitTestKey(test.file, test.classname ?? '', test.name);
+}
+
+function nameOf(key: string): string {
+  const [, classname, name] = junitTestIdentity(key);
+  return classname ? `${classname} > ${name}` : name;
+}
+
+export function compareSuite(
+  left: SuiteRun,
+  right: SuiteRun,
+  originalController?: { side: 'left' | 'right'; tests: readonly OriginalOnlyTest[] },
+) {
+  const leftOutcomes = new Map(left.outcomes);
+  const rightOutcomes = new Map(right.outcomes);
+  const errors: string[] = [];
+  if (left.error) errors.push(`left: ${left.error}`);
+  if (right.error) errors.push(`right: ${right.error}`);
+  const originalOnly = [];
+  if (originalController && errors.length === 0) {
+    const original = originalController.side === 'left' ? leftOutcomes : rightOutcomes;
+    const native = originalController.side === 'left' ? rightOutcomes : leftOutcomes;
+    for (const entry of originalController.tests) {
+      const key = originalOnlyKey(entry);
+      const count = entry.occurrences ?? 1;
+      const baseline = original.get(key) ?? [];
+      const candidate = native.get(key) ?? [];
+      if (baseline.length !== count || baseline.some((outcome) => outcome !== 'pass') || candidate.length > count) {
+        errors.push(`Original-only entry ${nameOf(key)} needs ${count} passing original occurrence(s) and no extra native occurrences.`);
+        continue;
+      }
+      for (let index = 0; index < count; index++) {
+        const name = count > 1 ? `${nameOf(key)} (occurrence ${index + 1})` : nameOf(key);
+        const outcome: Outcome | 'absent' = candidate.at(index) ?? 'absent';
+        originalOnly.push({ name, outcome, reason: entry.reason, nativeCounterpart: entry.nativeCounterpart });
+      }
+      leftOutcomes.delete(key);
+      rightOutcomes.delete(key);
+    }
+  }
+  const compared = compareOutcomes(leftOutcomes, rightOutcomes, nameOf);
+  if (compared.same === 0 && compared.differences.length === 0 && originalOnly.length === 0 && errors.length === 0) {
+    errors.push('Neither run reported any tests.');
+  }
+  const status: 'equal' | 'differing' | 'original-only' = errors.length > 0 || compared.differences.length > 0 ? 'differing'
+    : compared.same > 0 ? 'equal' : 'original-only';
+  return { status, errors, originalOnly, ...compared };
+}

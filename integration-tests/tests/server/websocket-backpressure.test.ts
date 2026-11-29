@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test';
 import { createConnection, type Socket } from 'node:net';
 import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { limitNextBackpressureConnection } from '../../support/websocket-backpressure-lane.js';
 
 async function pausedBrowser(baseUrl: string, authToken: string | null) {
   const url = new URL(baseUrl);
+  const releaseSocketBuffers = limitNextBackpressureConnection(Number(url.port));
   const socket = createConnection({ host: url.hostname, port: Number(url.port) });
   const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
   // A reset is the expected outcome when the server drops a slow consumer.
@@ -30,7 +32,10 @@ async function pausedBrowser(baseUrl: string, authToken: string | null) {
   const timeout = setTimeout(() => socket.destroy(new Error('Browser upgrade timed out')), 5_000);
   try { await upgraded; }
   catch (error) { socket.destroy(); throw error; }
-  finally { clearTimeout(timeout); }
+  finally {
+    clearTimeout(timeout);
+    releaseSocketBuffers();
+  }
   return { socket, closed };
 }
 

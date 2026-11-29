@@ -47,19 +47,16 @@ pub async fn execute_shell(options: ShellProcessOptions<'_>) -> ExecutorResult<S
 #[cfg(unix)]
 mod unix {
     use std::{
-        cell::RefCell,
-        future::pending,
-        io,
-        os::unix::{fs::PermissionsExt, process::ExitStatusExt},
-        process::Stdio,
+        cell::RefCell, future::pending, io, os::unix::fs::PermissionsExt, process::Stdio,
         time::Duration,
     };
 
     use garcon_agents_common::{
-        lifecycle::process_control::{TerminationSignal, signal_group, spawn_in_own_session},
+        lifecycle::process_control::{
+            TerminationSignal, exit_signal_name, signal_group, spawn_in_own_session,
+        },
         spawn_failure::spawn_failure,
     };
-    use nix::sys::signal::Signal;
     use tokio::{
         fs,
         io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
@@ -125,10 +122,7 @@ mod unix {
         let result = match captured {
             Ok((status, complete)) => Ok(ShellProcessResult {
                 exit_code: status.code().and_then(|code| u64::try_from(code).ok()),
-                signal: status
-                    .signal()
-                    .and_then(|signal| Signal::try_from(signal).ok())
-                    .map(|signal| signal.as_str().to_owned()),
+                signal: exit_signal_name(status).map(str::to_owned),
                 cwd: tokio::select! {
                     biased;
                     _ = options.signal.cancelled(), if escalation.deadline.is_none() => {

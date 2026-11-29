@@ -16,6 +16,7 @@ use std::rc::{Rc, Weak};
 use std::task::Poll;
 
 use futures::future::LocalBoxFuture;
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::{Opaque, is_truthy, stringify};
 use garcon_js::{number_to_string, trim};
@@ -120,11 +121,11 @@ pub struct AcpTransportOptions {
 }
 
 /// A listener to the process's messages.
-pub type AcpRpcListener = Rc<dyn Fn(&AcpJsonRpcMessage) -> ExecutorResult<()>>;
+type AcpRpcListener = dyn Fn(&AcpJsonRpcMessage) -> ExecutorResult<()>;
 /// A listener to the process's stderr and to the transport's own diagnostics.
-pub type AcpStderrListener = Rc<dyn Fn(&str)>;
+type AcpStderrListener = dyn Fn(&str);
 /// A listener to the process's exit.
-pub type AcpExitListener = Rc<dyn Fn(i32)>;
+type AcpExitListener = dyn Fn(i32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stream {
@@ -174,10 +175,9 @@ struct TransportState {
 
 #[derive(Default)]
 struct Listeners {
-    next: u64,
-    rpc: Vec<(u64, AcpRpcListener)>,
-    stderr: Vec<(u64, AcpStderrListener)>,
-    exit: Vec<(u64, AcpExitListener)>,
+    rpc: ListenerSet<AcpRpcListener>,
+    stderr: ListenerSet<AcpStderrListener>,
+    exit: ListenerSet<AcpExitListener>,
 }
 
 struct TransportInner {
@@ -186,7 +186,7 @@ struct TransportInner {
     spawn: AcpSpawn,
     request_timeout_ms: f64,
     state: RefCell<TransportState>,
-    listeners: RefCell<Listeners>,
+    listeners: Listeners,
     stdout_lines: RefCell<LineBuffer>,
     stderr_lines: RefCell<LineBuffer>,
     stdout_read_changed: Notify,
@@ -217,7 +217,7 @@ impl AcpTransport {
                 stdout_read: StdoutRead::Idle,
                 next_timer: 0,
             }),
-            listeners: RefCell::default(),
+            listeners: Listeners::default(),
             stdout_lines: RefCell::new(LineBuffer::new()),
             stderr_lines: RefCell::new(LineBuffer::new()),
             stdout_read_changed: Notify::new(),
@@ -400,53 +400,26 @@ impl AcpTransport {
     pub fn on_rpc_message(
         &self,
         callback: impl Fn(&AcpJsonRpcMessage) -> ExecutorResult<()> + 'static,
-    ) -> Box<dyn Fn()> {
-        let callback: AcpRpcListener = Rc::new(callback);
-        self.add_listener(|listeners| &mut listeners.rpc, callback)
+    ) -> Subscription {
+        self.0.listeners.rpc.subscribe(Rc::new(callback))
     }
 
-    pub fn on_stderr(&self, callback: impl Fn(&str) + 'static) -> Box<dyn Fn()> {
-        let callback: AcpStderrListener = Rc::new(callback);
-        self.add_listener(|listeners| &mut listeners.stderr, callback)
+    pub fn on_stderr(&self, callback: impl Fn(&str) + 'static) -> Subscription {
+        self.0.listeners.stderr.subscribe(Rc::new(callback))
     }
 
     /// A listener attached after the process exited still hears of it, so a
     /// watcher added after the last awaited reply cannot miss a death.
-    pub fn on_exit(&self, callback: impl Fn(i32) + 'static) -> Box<dyn Fn()> {
+    pub fn on_exit(&self, callback: impl Fn(i32) + 'static) -> Subscription {
         let exit_code = self.0.state.borrow().exit_code;
         if let Some(exit_code) = exit_code {
-            let detached = Rc::new(RefCell::new(false));
-            let flag = Rc::clone(&detached);
-            spawn_local(async move {
+            let delivery = spawn_local(async move {
                 tokio::task::yield_now().await;
-                if !*flag.borrow() {
-                    callback(exit_code);
-                }
+                callback(exit_code);
             });
-            return Box::new(move || *detached.borrow_mut() = true);
+            return Subscription::new(move || delivery.abort());
         }
-        let callback: AcpExitListener = Rc::new(callback);
-        self.add_listener(|listeners| &mut listeners.exit, callback)
-    }
-
-    fn add_listener<T: 'static>(
-        &self,
-        list: fn(&mut Listeners) -> &mut Vec<(u64, T)>,
-        callback: T,
-    ) -> Box<dyn Fn()> {
-        let id = {
-            let mut listeners = self.0.listeners.borrow_mut();
-            listeners.next += 1;
-            let id = listeners.next;
-            list(&mut listeners).push((id, callback));
-            id
-        };
-        let transport = Rc::downgrade(&self.0);
-        Box::new(move || {
-            if let Some(transport) = transport.upgrade() {
-                list(&mut transport.listeners.borrow_mut()).retain(|(other, _)| *other != id);
-            }
-        })
+        self.0.listeners.exit.subscribe(Rc::new(callback))
     }
 }
 
@@ -769,41 +742,20 @@ impl TransportInner {
     }
 
     fn emit_rpc_message(&self, message: &AcpJsonRpcMessage) -> ExecutorResult<()> {
-        let listeners: Vec<_> = self
-            .listeners
-            .borrow()
-            .rpc
-            .iter()
-            .map(|(_, listener)| Rc::clone(listener))
-            .collect();
-        for listener in listeners {
+        for listener in self.listeners.rpc.snapshot() {
             listener(message)?;
         }
         Ok(())
     }
 
     fn emit_stderr(&self, line: &str) {
-        let listeners: Vec<_> = self
-            .listeners
-            .borrow()
-            .stderr
-            .iter()
-            .map(|(_, listener)| Rc::clone(listener))
-            .collect();
-        for listener in listeners {
+        for listener in self.listeners.stderr.snapshot() {
             listener(line);
         }
     }
 
     fn emit_exit(&self, exit_code: i32) {
-        let listeners: Vec<_> = self
-            .listeners
-            .borrow()
-            .exit
-            .iter()
-            .map(|(_, listener)| Rc::clone(listener))
-            .collect();
-        for listener in listeners {
+        for listener in self.listeners.exit.snapshot() {
             listener(exit_code);
         }
     }

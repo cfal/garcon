@@ -14,13 +14,14 @@ use async_trait::async_trait;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
+    reference_retention::RetainReferences,
     subscription::Subscription,
     unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     registry_contracts::CarryOverSegmentRef,
-    store::{ChatRegistry, ChatRegistryPatch, ReferenceLease, RetainReferences},
+    store::{ChatRegistry, ChatRegistryPatch},
 };
 use garcon_contract::{agents::AgentExecutionPolicy, executors::effective_executor_id};
 use garcon_execution::{
@@ -43,7 +44,6 @@ use garcon_execution::{
     executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
     project_admission::ProjectAdmission,
     queued_steer_delivery::QueuedSteerContent,
-    reference_writes::RetainExecutorReferences,
     registered_execution_commands::{append_control_receipt, chat_execution_policy},
     registered_input::{InputPreambleSelection, RegisteredInputTranscript},
     registered_working_directory::RegisteredWorkingDirectory,
@@ -91,18 +91,7 @@ pub struct ExecutionFoundation {
     pub directory: Rc<AgentDirectory>,
     pub catalog: Rc<AgentCatalogService>,
     pub endpoints: Rc<ApiProviderEndpointResolver>,
-    pub retain_executor_references: RetainExecutorReferences,
-}
-
-impl ExecutionFoundation {
-    pub fn retain_chat_executor_references(&self) -> RetainReferences {
-        let retain = self.retain_executor_references.clone();
-        Rc::new(move |next, current| {
-            let next: Vec<_> = next.iter().map(|id| Some(id.as_str())).collect();
-            let current: Vec<_> = current.iter().map(|id| Some(id.as_str())).collect();
-            Ok(ReferenceLease::new(retain(&next, &current)?))
-        })
-    }
+    pub retain_executor_references: RetainReferences,
 }
 
 pub type ExecutionAdoption = TranscriptAdoptionService<Vec<CarryOverSegmentRef>>;
@@ -135,24 +124,26 @@ pub struct ExecutionRuntimeHandles {
     pub registry: Rc<AgentRegistry>,
     pub queries: Rc<dyn ChatExecutionQueries>,
     pub adoption: Rc<ExecutionAdoption>,
-    pub retain_executor_references: RetainExecutorReferences,
+    pub retain_executor_references: RetainReferences,
     pub coordinator: Rc<ChatExecutionCoordinator>,
     pub command_ledger: Rc<CommandLedger>,
     pub turn_runner: Rc<RegisteredTurnRunner>,
     pub title_generator: Rc<TitleGenerator>,
     pub session_settings: Rc<AgentSessionSettingsService>,
+    availability_tasks: tokio_util::task::TaskTracker,
     subscriptions: Vec<Subscription>,
 }
 
-fn unsubscribe_all(subscriptions: &mut Vec<Subscription>) {
-    while let Some(subscription) = subscriptions.pop() {
-        drop(subscription);
-    }
-}
-
 impl ExecutionRuntimeHandles {
+    pub async fn drain_availability(&self) {
+        self.availability_tasks.close();
+        self.availability_tasks.wait().await;
+    }
+
     pub fn unsubscribe(&mut self) {
-        unsubscribe_all(&mut self.subscriptions);
+        while let Some(subscription) = self.subscriptions.pop() {
+            drop(subscription);
+        }
     }
 }
 
@@ -163,16 +154,18 @@ fn subscribe_availability(
     chats: Rc<ChatRegistry>,
     ownership: Rc<AgentOwnershipJournal>,
     publish_processing: Rc<dyn Fn(&str)>,
+    tasks: tokio_util::task::TaskTracker,
 ) -> Subscription {
     let logger: Rc<dyn Logger> = Rc::new(create_logger("server-events"));
     let queue = Rc::downgrade(coordinator);
     let on_ready = Rc::new({
         let logger = logger.clone();
         let chats: Rc<dyn ExecutorAvailabilityChats> = chats;
+        let tasks = tasks.clone();
         move |id: &str| {
             if let Some(coordinator) = queue.upgrade() {
                 let coordinator: Rc<dyn ExecutorAvailabilityQueue> = coordinator;
-                recover_executor_queue(id, &chats, &coordinator, &logger);
+                recover_executor_queue(id, &chats, &coordinator, &logger, &tasks);
             }
         }
     });
@@ -183,6 +176,7 @@ fn subscribe_availability(
         publish_processing,
         on_ready,
         logger,
+        tasks,
     })
 }
 
@@ -371,15 +365,8 @@ impl ExecutionFoundation {
             Rc::new(SystemClock),
             performance_now_ms,
         );
-        let unsubscribe_run_ended = stores.ledger.subscribe_run_ended_committed(Rc::new({
-            let coordinator = Rc::downgrade(&coordinator);
-            move |run| {
-                if let Some(coordinator) = coordinator.upgrade() {
-                    coordinator.mark_run_terminal_committed(&run.chat_id, &run.run_id);
-                }
-                Ok(())
-            }
-        }));
+        let unsubscribe_run_ended =
+            coordinator.subscribe_run_ended_committed(stores.ledger.as_ref());
         let session_settings = Rc::new(AgentSessionSettingsService::new(
             AgentSessionSettingsServiceOptions {
                 registry: chats.clone(),
@@ -399,6 +386,7 @@ impl ExecutionFoundation {
                 unhandled_rejections,
             },
         ));
+        let availability_tasks = tokio_util::task::TaskTracker::new();
         let availability = subscribe_availability(
             &self.manager,
             &registry,
@@ -406,6 +394,7 @@ impl ExecutionFoundation {
             chats,
             stores.ownership,
             stores.publish_executor_processing,
+            availability_tasks.clone(),
         );
         Ok(ExecutionRuntimeHandles {
             manager: self.manager.clone(),
@@ -421,6 +410,7 @@ impl ExecutionFoundation {
             turn_runner,
             title_generator,
             session_settings,
+            availability_tasks,
             subscriptions: vec![
                 unsubscribe_session_cache,
                 unsubscribe_transcript,

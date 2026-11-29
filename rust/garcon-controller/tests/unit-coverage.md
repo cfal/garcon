@@ -1,0 +1,51 @@
+# Unit coverage dispositions
+
+One row per original unit test file owned by `garcon-controller`, relative to the
+repository root. `Tests` counts the declarations in the file. A status is
+`tests`, `recording`, `suite`, `not applicable` or `unreviewed`; see
+`rust/README.md`, "Unit coverage dispositions".
+
+| Original file | Tests | Status | Coverage |
+| --- | ---: | --- | --- |
+| server/controller/__tests__/architecture-budgets.test.js | 4 | unreviewed |  |
+| server/controller/__tests__/config.test.js | 21 | unreviewed |  |
+| server/controller/__tests__/error-codes.test.js | 3 | unreviewed |  |
+| server/controller/__tests__/execution-control-plane.test.js | 2 | unreviewed |  |
+| server/controller/__tests__/required-safety-dependencies.test.ts | 1 | unreviewed |  |
+| server/controller/__tests__/server-event-wiring.test.js | 63 | unreviewed |  |
+| server/controller/__tests__/startup-migration-progress.test.js | 3 | unreviewed |  |
+| server/controller/attachments/__tests__/support.test.js | 5 | unreviewed |  |
+| server/controller/attachments/__tests__/validation.test.js | 11 | unreviewed |  |
+| server/controller/cli-updates/__tests__/cli-update-service.test.ts | 5 | unreviewed |  |
+| server/controller/git/__tests__/commit-generation-boundary.test.ts | 2 | unreviewed |  |
+| server/controller/git/__tests__/commit-generation-repository.test.js | 6 | unreviewed |  |
+| server/controller/git/__tests__/commit-prefix.test.js | 22 | unreviewed |  |
+| server/controller/git/__tests__/http-error-mapping.test.js | 9 | unreviewed |  |
+| server/controller/git/__tests__/http-error.test.ts | 3 | unreviewed |  |
+| server/controller/lib/__tests__/command-http-error.test.js | 1 | unreviewed |  |
+| server/controller/lib/__tests__/command-project-path.test.js | 3 | unreviewed |  |
+| server/controller/lib/__tests__/command-provider-errors.test.ts | 1 | unreviewed |  |
+| server/controller/lib/__tests__/compose-routes.test.js | 2 | unreviewed |  |
+| server/controller/lib/__tests__/http-compression.test.js | 45 | unreviewed |  |
+| server/controller/lib/__tests__/http-request.test.js | 5 | unreviewed |  |
+| server/controller/lib/__tests__/http-route.test.js | 25 | unreviewed |  |
+| server/controller/lib/__tests__/rate-limit.test.js | 8 | unreviewed |  |
+| server/controller/lib/__tests__/shutdown.test.js | 10 | unreviewed |  |
+| server/controller/lib/__tests__/task-worker.test.js | 2 | unreviewed |  |
+| server/controller/lib/__tests__/websocket-auth.test.js | 3 | unreviewed |  |
+| server/controller/migrations/__tests__/chat-id-migration.test.js | 3 | unreviewed |  |
+| server/controller/migrations/__tests__/chat-relationships-split.test.js | 6 | unreviewed |  |
+| server/controller/migrations/__tests__/core-record-migration.test.js | 10 | unreviewed |  |
+| server/controller/migrations/__tests__/fork-ordinal-migration.test.js | 4 | unreviewed |  |
+| server/controller/migrations/__tests__/workspace-migrations.test.js | 8 | unreviewed |  |
+| server/controller/migrations/carryover/__tests__/carryover-migration-budget.test.js | 6 | unreviewed |  |
+| server/controller/migrations/carryover/__tests__/chat-carryover-migration.test.js | 28 | unreviewed |  |
+| server/controller/notifications/__tests__/attention-tracker.test.js | 35 | unreviewed |  |
+| server/controller/notifications/__tests__/late-permission-attention.test.js | 1 | unreviewed |  |
+| server/controller/notifications/__tests__/telegram-settings-store.test.js | 7 | unreviewed |  |
+| server/controller/notifications/__tests__/telegram.test.js | 10 | unreviewed |  |
+| server/controller/projects/__tests__/project-admission.test.js | 4 | unreviewed |  |
+| server/controller/projects/__tests__/working-directory-settlement.test.js | 7 | unreviewed |  |
+| server/controller/prompt-refinement/__tests__/refine-prompt.test.js | 16 | unreviewed |  |
+| server/controller/terminals/__tests__/controller.test.js | 2 | unreviewed |  |
+| server/controller/usage/__tests__/usage-service.test.ts | 6 | unreviewed |  |
