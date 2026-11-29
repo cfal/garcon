@@ -29,6 +29,7 @@ use garcon_ledger::{
     view_reader::TranscriptViewReader,
 };
 use serde::Serialize;
+use tokio::sync::oneshot;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tokio_util::sync::CancellationToken;
 
@@ -107,7 +108,8 @@ impl ChatReloadHandler {
             chat_id: chat_id.clone(),
         });
         let signal = active.signal.clone();
-        let work = self.read_after_reload(&chat_id, signal.clone(), progress.clone());
+        let (replied, reply) = oneshot::channel();
+        let work = self.read_after_reload(&chat_id, signal.clone(), progress.clone(), reply);
         match progress.wait(work).await {
             Ok(page) => send(
                 peer,
@@ -154,6 +156,7 @@ impl ChatReloadHandler {
                 );
             }
         }
+        drop(replied);
     }
 
     async fn read_after_reload(
@@ -161,9 +164,16 @@ impl ChatReloadHandler {
         chat_id: &str,
         signal: CancellationToken,
         progress: Rc<Progress>,
+        reply: oneshot::Receiver<()>,
     ) -> LedgerResult<TranscriptPage> {
         // INFALLIBLE: the controller binds this handler before serving requests.
-        let events = self.events.get().expect("reload event wiring is bound");
+        let events = self
+            .events
+            .get()
+            .expect("reload event wiring is bound")
+            .clone();
+        let (capture, fanout) = oneshot::channel();
+        let chat = chat_id.to_owned();
         self.reload
             .reload(
                 chat_id,
@@ -173,16 +183,23 @@ impl ChatReloadHandler {
                         progress.update(update);
                         Ok(())
                     })),
+                    on_cutover: Some(Box::new(move |view| {
+                        let publication =
+                            events.order_reload_reply(chat, view.view_id.clone(), reply);
+                        let _ = capture.send(publication);
+                    })),
                 },
             )
             .await?;
-        // The original sends the replacement through per-chat fanout before the reload reply.
-        let fanout = events.capture_commit_fanout(chat_id);
         let page = self
             .reader
             .page(chat_id, Number(100.0), None, None, None)
             .await?;
-        fanout.await;
+        // INFALLIBLE: a successful reload has already called its cutover hook.
+        fanout
+            .await
+            .expect("reload captured its replacement fanout")
+            .await;
         Ok(page)
     }
 

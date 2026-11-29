@@ -86,7 +86,7 @@ impl Browser {
 }
 
 #[tokio::test]
-async fn reload_broadcasts_view_replacement_before_reply_on_the_requesting_socket() {
+async fn reload_replies_between_view_replacement_and_activity_on_the_requesting_socket() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::open(true).await;
@@ -109,6 +109,7 @@ async fn reload_broadcasts_view_replacement_before_reply_on_the_requesting_socke
                     "chat-messages",
                     "chat-transcript-replaced",
                     "chat-reloaded",
+                    "chat-activity-updated",
                     "client-request-error",
                 ];
                 let rows = browser.next_matching(&types).await;
@@ -129,6 +130,10 @@ async fn reload_broadcasts_view_replacement_before_reply_on_the_requesting_socke
                 );
                 assert_eq!(replacement["transcriptViewId"], reply["transcriptViewId"]);
                 assert_ne!(reply["transcriptViewId"], fixture.view.as_str());
+                let activity = browser.next_matching(&types).await;
+                assert_eq!(activity["type"], "chat-activity-updated", "{activity}");
+                assert_eq!(activity["chatId"], CHAT);
+                assert_eq!(activity.get("activityStatus"), Some(&Value::Null));
             })
             .await
             .unwrap();
