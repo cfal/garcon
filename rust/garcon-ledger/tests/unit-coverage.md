@@ -7,46 +7,6 @@ repository root. `Tests` counts the declarations in the file. A status is
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
-| server/controller/ledger/__tests__/activity-worker.test.ts | 4 | unreviewed |  |
-| server/controller/ledger/__tests__/adoption-architecture.test.js | 4 | unreviewed |  |
-| server/controller/ledger/__tests__/adoption-revision18.test.js | 6 | unreviewed |  |
-| server/controller/ledger/__tests__/adoption.test.js | 10 | unreviewed |  |
-| server/controller/ledger/__tests__/agent-command-evidence.test.js | 9 | unreviewed |  |
-| server/controller/ledger/__tests__/agent-command-publication.test.js | 2 | unreviewed |  |
-| server/controller/ledger/__tests__/anchor-page.test.js | 15 | unreviewed |  |
-| server/controller/ledger/__tests__/bulk-operations.test.js | 13 | unreviewed |  |
-| server/controller/ledger/__tests__/clear.test.js | 26 | unreviewed |  |
-| server/controller/ledger/__tests__/codec-user-presentation.test.js | 2 | unreviewed |  |
-| server/controller/ledger/__tests__/event-fanout.test.js | 2 | unreviewed |  |
-| server/controller/ledger/__tests__/export-fold.test.js | 6 | unreviewed |  |
-| server/controller/ledger/__tests__/frozen-questions.test.js | 1 | unreviewed |  |
-| server/controller/ledger/__tests__/imported-drafts.test.js | 11 | unreviewed |  |
-| server/controller/ledger/__tests__/literal-final-response.test.js | 1 | unreviewed |  |
-| server/controller/ledger/__tests__/lru-close-recovery.test.js | 2 | unreviewed |  |
-| server/controller/ledger/__tests__/message-codec.test.js | 1 | unreviewed |  |
-| server/controller/ledger/__tests__/native-activity-page-reader.test.js | 3 | unreviewed |  |
-| server/controller/ledger/__tests__/native-activity.test.js | 5 | unreviewed |  |
-| server/controller/ledger/__tests__/native-history-seed.test.js | 6 | unreviewed |  |
-| server/controller/ledger/__tests__/paging-architecture.test.js | 1 | unreviewed |  |
-| server/controller/ledger/__tests__/permission-codec.test.js | 2 | unreviewed |  |
-| server/controller/ledger/__tests__/permission-occurrence.test.js | 14 | unreviewed |  |
-| server/controller/ledger/__tests__/preamble-history.test.js | 17 | unreviewed |  |
-| server/controller/ledger/__tests__/presentation.test.js | 3 | unreviewed |  |
-| server/controller/ledger/__tests__/preview.test.js | 16 | unreviewed |  |
-| server/controller/ledger/__tests__/quarantine-notice.test.js | 1 | unreviewed |  |
-| server/controller/ledger/__tests__/question-codec.test.ts | 2 | unreviewed |  |
-| server/controller/ledger/__tests__/read-fold-matrix.test.js | 6 | unreviewed |  |
-| server/controller/ledger/__tests__/reload.test.js | 22 | unreviewed |  |
-| server/controller/ledger/__tests__/run-lifecycle-restart.test.js | 2 | unreviewed |  |
-| server/controller/ledger/__tests__/service.test.js | 39 | unreviewed |  |
-| server/controller/ledger/__tests__/store.test.js | 65 | unreviewed |  |
-| server/controller/ledger/__tests__/ticket-command-publication.test.js | 8 | unreviewed |  |
-| server/controller/ledger/__tests__/ticket-source.test.js | 4 | unreviewed |  |
-| server/controller/ledger/__tests__/view-reader.test.js | 24 | unreviewed |  |
-| server/controller/ledger/__tests__/write-timings.test.js | 5 | unreviewed |  |
-A row identifies relevant evidence, not a claim that every original case is
-ported. The coverage column names behaviors still lacking an exact counterpart.
-
 | server/controller/ledger/__tests__/activity-worker.test.ts | 4 | tests | `src/store/activity.rs`: `activity_captures_the_ordinal_before_queueing_and_close_retires_pending_reads` and `bounds_activity_read_admission_and_reuses_a_dropped_slot`; `tests/storage/activity_startup.rs`: deep outcome parsing and secondary-schema failure. No exact counterpart for a successful read after a held SQLite lock is released. |
 | server/controller/ledger/__tests__/adoption-architecture.test.js | 4 | tests | `tests/architecture.rs`: the legacy/native facet and lossless source guards. `garcon-server/tests/workspace_structure.rs` guards dependency direction; the original Direct-provider string/prefix denylist and Direct capability matrix are not fully ported. |
 | server/controller/ledger/__tests__/adoption-revision18.test.js | 6 | tests | `tests/storage/adoption.rs`: `tlv5_adopt_01_empty_sources_and_unbound_chats_do_not_need_native_history`, `tlv5_adopt_02_04_10_a_failed_source_is_retryable_and_quarantine_skips_the_prefix`, `tlv5_adopt_03_genesis_order_and_existing_cache_repair_match_between_runtimes`. No standalone legacy iteration fails mid-stream case. |
@@ -84,3 +44,6 @@ ported. The coverage column names behaviors still lacking an exact counterpart.
 | server/controller/ledger/__tests__/ticket-source.test.js | 4 | tests | `tests/storage/view_reader.rs`: `ticket_source_resolution_does_not_adopt_a_missing_or_replaced_view`; `tests/storage/connection.rs` lazy migration parity; `garcon-controller/src/server.rs`: `finds_the_correlated_ticket_outcome_through_the_mounted_reader`. Explicit tie-breaking and cancellation versus corruption remain incomplete. |
 | server/controller/ledger/__tests__/view-reader.test.js | 24 | tests | `tests/storage/view_reader.rs` (5 direct tests plus seeded address model) and `src/view_reader/shutdown.rs`: both-writer page/replay, captures, anchor validation, fences, stale tickets and cancellation reason. Not every original read-vs-adopt/close permutation is individually covered. |
 | server/controller/ledger/__tests__/write-timings.test.js | 5 | tests | `src/write_timings.rs`: fast and slow reporting, phase accounting, and panicking diagnostics after success or failed rollback; `tests/storage/failure_fences.rs` checks rollback diagnosis. Not every commit-failure timing is pinned. |
+A row identifies relevant evidence, not a claim that every original case is
+ported. The coverage column names behaviors still lacking an exact counterpart.
+
