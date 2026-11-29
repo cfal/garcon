@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use futures::FutureExt;
+use garcon_base::subscription::Subscription;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::producer::AgentRunFailureDetail;
 use garcon_ledger::{
@@ -28,13 +29,14 @@ impl AgentRegistry {
     }
 
     pub fn on_transcript_committed(&self, listener: Rc<RegistryTranscriptListener>) {
-        let mut listeners = self.transcript_listeners.borrow_mut();
-        if !listeners
-            .iter()
-            .any(|current| Rc::ptr_eq(current, &listener))
-        {
-            listeners.push(listener);
-        }
+        self.transcript_listeners.add_unscoped(listener);
+    }
+
+    pub fn subscribe_transcript_commits(
+        &self,
+        listener: Rc<RegistryTranscriptListener>,
+    ) -> Subscription {
+        self.transcript_listeners.add(listener)
     }
 
     pub fn bind_transcript_commits(
@@ -139,14 +141,8 @@ impl AgentRegistry {
             | TranscriptCommitEvent::RunEnded { chat_id, .. }
             | TranscriptCommitEvent::ViewReplaced { chat_id, .. } => chat_id,
         };
-        let mut index = 0;
-        let listeners = std::iter::from_fn(|| {
-            let listener = self.transcript_listeners.borrow().get(index).cloned()?;
-            index += 1;
-            Some(listener)
-        });
         dispatch_listeners_sequentially(
-            listeners,
+            self.transcript_listeners.iter(),
             |listener| listener(event),
             |error| {
                 self.logger

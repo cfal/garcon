@@ -50,7 +50,7 @@ async fn an_abandoned_run_delivers_transcript_unavailable_to_failure_listeners()
         registry.events().track_turn(CHAT, &TurnEventMetadata { turn_id: Some(RUN.into()), ..Default::default() }).unwrap();
         let (send, received) = oneshot::channel();
         let send = RefCell::new(Some(send));
-        registry.events().on_failed(Rc::new(move |chat, message, code, metadata| {
+        let _failed = registry.events().on_failed(Rc::new(move |chat, message, code, metadata| {
             let failure = (chat.to_owned(), message.to_owned(), code.to_owned(), metadata.and_then(|turn| turn.turn_id.clone()));
             send.take().unwrap().send(failure).unwrap();
             ListenerWork::Synchronous(Ok(()))
@@ -120,7 +120,7 @@ async fn committed_terminal_waits_for_transcript_fanout_and_command_result() {
             let trace = trace.clone();
             move |_| { trace.borrow_mut().push("next-transcript-listener"); ListenerWork::Synchronous(Ok(())) }
         }));
-        registry.events().on_finished(Rc::new({
+        let _finished = registry.events().on_finished(Rc::new({
             let (trace, finished, commands) = (trace.clone(), finished.clone(), commands.clone());
             move |chat, _, _, _| {
                 let (trace, finished, commands) = (trace.clone(), finished.clone(), commands.clone());

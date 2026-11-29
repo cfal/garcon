@@ -54,10 +54,10 @@ impl CarryOverCompaction for StalledReopen {
 }
 
 async fn pending_handoff(controller: &Controller) -> (Rc<AgentHandoffService>, Rc<StalledReopen>) {
-    let registry = controller.chats.registry();
-    let execution = &controller.chats.execution;
+    let registry = controller.chats().registry();
+    let execution = &controller.chats().execution;
     let store = execution.start_commands.transcript_store.clone();
-    let ownership = controller.chats.ownership.clone();
+    let ownership = controller.chats().ownership.clone();
     let chat = parse_chat_id(&json!("1795810498301000")).unwrap();
     let mut entry = NewChatRegistryEntry::new(
         chat.clone(),
@@ -149,15 +149,21 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
                 let local = Rc::new(DisposeProbe::default());
                 let mut controller = Controller::start(config, local.clone()).await.unwrap();
                 // Wait for the real startup scan before planting an intent for the fixture.
-                let startup_tasks = controller.chats.startup_tasks();
+                let startup_tasks = controller.chats().startup_tasks();
                 startup_tasks.close();
                 startup_tasks.wait().await;
                 startup_tasks.reopen();
                 let (handoffs, runtime) = pending_handoff(&controller).await;
-                controller.chats.execution.handoffs = handoffs.clone();
+                controller
+                    .resources
+                    .chats
+                    .as_mut()
+                    .unwrap()
+                    .execution
+                    .handoffs = handoffs.clone();
                 let recovery = async move { handoffs.recover_pending_handoffs().await };
                 if startup {
-                    controller.chats.startup_tasks().spawn_local(recovery);
+                    controller.chats().startup_tasks().spawn_local(recovery);
                 } else {
                     tokio::task::spawn_local(recovery);
                 }

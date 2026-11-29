@@ -261,7 +261,7 @@ async fn event_trace(spec: &str) -> Value {
     let bus = Rc::new(AgentEventBus::new());
     let effects = Rc::new(RefCell::new(Vec::new()));
     let log = effects.clone();
-    bus.on_finished(Rc::new(move |chat, exit, metadata, outcome| {
+    let _finished = bus.on_finished(Rc::new(move |chat, exit, metadata, outcome| {
         log.borrow_mut().push(json!([
             "finished",
             chat,
@@ -272,7 +272,7 @@ async fn event_trace(spec: &str) -> Value {
         ListenerWork::Synchronous(Ok(()))
     }));
     let log = effects.clone();
-    bus.on_failed(Rc::new(move |chat, message, code, metadata| {
+    let _failed = bus.on_failed(Rc::new(move |chat, message, code, metadata| {
         log.borrow_mut().push(json!([
             "failed",
             chat,
@@ -282,7 +282,7 @@ async fn event_trace(spec: &str) -> Value {
         ]));
         ListenerWork::Synchronous(Ok(()))
     }));
-    bus.on_session_created(Rc::new(|_| {
+    let _session_failure = bus.on_session_created(Rc::new(|_| {
         ListenerWork::Synchronous(Err(
             std::io::Error::other("synthetic listener failure").into()
         ))
@@ -292,10 +292,10 @@ async fn event_trace(spec: &str) -> Value {
         log.borrow_mut().push(json!(["session", chat]));
         ListenerWork::Synchronous(Ok(()))
     });
-    bus.on_session_created(listener.clone());
-    bus.on_session_created(listener);
+    let _session = bus.on_session_created(listener.clone());
+    let _duplicate_session = bus.on_session_created(listener);
     let log = effects.clone();
-    bus.on_run_steerable(Rc::new(move |chat| {
+    let _steerable = bus.on_run_steerable(Rc::new(move |chat| {
         log.borrow_mut().push(json!(["steerable", chat]));
         ListenerWork::Synchronous(Ok(()))
     }));
@@ -309,14 +309,19 @@ async fn event_trace(spec: &str) -> Value {
     if spec == "listeners" {
         let weak = Rc::downgrade(&bus);
         let log = effects.clone();
-        bus.on_session_created(Rc::new(move |_| {
+        let added = RefCell::new(Vec::new());
+        let _register_during_dispatch = bus.on_session_created(Rc::new(move |_| {
             let log = log.clone();
-            weak.upgrade()
-                .unwrap()
-                .on_session_created(Rc::new(move |chat| {
-                    log.borrow_mut().push(json!(["added", chat]));
-                    ListenerWork::Synchronous(Ok(()))
-                }));
+            added
+                .borrow_mut()
+                .push(
+                    weak.upgrade()
+                        .unwrap()
+                        .on_session_created(Rc::new(move |chat| {
+                            log.borrow_mut().push(json!(["added", chat]));
+                            ListenerWork::Synchronous(Ok(()))
+                        })),
+                );
             ListenerWork::Synchronous(Ok(()))
         }));
         bus.publish_session(CHAT).await;
