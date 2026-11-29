@@ -539,7 +539,7 @@ async fn bind_controller(
         },
         auth_routes,
     )?;
-    let ticket_sockets = browser_sockets.clone();
+    let ticket_sockets = Rc::downgrade(&browser_sockets);
     let tickets = resources.tickets.insert(Rc::new(initialize_tickets(
         lease.workspace_dir(),
         TicketServiceOptions {
@@ -552,8 +552,11 @@ async fn bind_controller(
                 commands.enabled && commands.tickets
             }),
             on_invalidated: Some(Rc::new(move |revision| {
+                let Some(sockets) = ticket_sockets.upgrade() else {
+                    return Ok(());
+                };
                 let payload = serde_json::to_vec(&TicketsInvalidatedMessage::new(revision))?;
-                ticket_sockets.publish(CHAT_TOPIC, &payload.into());
+                sockets.publish(CHAT_TOPIC, &payload.into());
                 Ok(())
             })),
             clock,

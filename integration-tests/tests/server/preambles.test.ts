@@ -10,6 +10,7 @@ import type {
 import type { AgentRunFailedMessage } from '../../../common/ws-events.js';
 import { BUNDLED_PREAMBLES } from '../../../server/controller/preambles/bundled.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
+import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import type { ChatMessagesPage } from '../../support/garcon-client.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import {
@@ -193,8 +194,9 @@ describe('preambles', () => {
       expect(await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles')).toEqual(snapshot);
       expect(await readFile(path, 'utf8')).toBe(installedFile);
     }, {
-      prepareControllerWorkspace: async (directories) => {
-        await writeFile(join(directories.workspace, 'preambles.json'), `${JSON.stringify({
+      prepareControllerWorkspace: async ({ workspace }) => {
+        await seedCurrentWorkspace(workspace);
+        await writeFile(join(workspace, 'preambles.json'), `${JSON.stringify({
           version: 2,
           revision: 7,
           preambles: [custom, editedBundle],
