@@ -98,10 +98,36 @@ pub fn spawn_claude_subprocess(options: ClaudeProcessOptions) -> io::Result<Clau
     spawn_claude_subprocess_with_stdin(options, Stdio::piped())
 }
 
+#[cfg(all(test, unix))]
+type SpawnOverride = dyn Fn(&ClaudeProcessOptions) -> io::Result<ClaudeSubprocess>;
+
+#[cfg(all(test, unix))]
+thread_local! {
+    static SUBPROCESS_SPAWN: RefCell<Option<Rc<SpawnOverride>>> = const { RefCell::new(None) };
+}
+
+/// Replaces process creation until the returned guard is dropped, as the
+/// original's tests replace `Bun.spawn`.
+#[cfg(all(test, unix))]
+pub(crate) fn override_subprocess_spawn(spawn: Rc<SpawnOverride>) -> impl Drop {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SUBPROCESS_SPAWN.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+    SUBPROCESS_SPAWN.with(|slot| *slot.borrow_mut() = Some(spawn));
+    Reset
+}
+
 pub(crate) fn spawn_claude_subprocess_with_stdin(
     options: ClaudeProcessOptions,
     stdin: Stdio,
 ) -> io::Result<ClaudeSubprocess> {
+    #[cfg(all(test, unix))]
+    if let Some(spawn) = SUBPROCESS_SPAWN.with(|slot| slot.borrow().clone()) {
+        return spawn(&options);
+    }
     let mut child = Command::new(options.executable)
         .args(options.arguments)
         .current_dir(options.cwd)

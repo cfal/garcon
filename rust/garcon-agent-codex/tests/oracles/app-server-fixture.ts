@@ -112,6 +112,10 @@ for await (const line of input) {
     case 'thread/fork':
       if (mode === 'fork-unsettled') {
         write({ id, error: { code: -32600, message: `lastTurnId '${params.lastTurnId}' identifies an in-progress turn` } });
+      } else if (mode === 'fork-unknown-turn') {
+        write({ id, error: { code: -32600, message: `turn not found: ${params.lastTurnId}` } });
+      } else if (mode === 'fork-unsupported') {
+        write({ id, error: { code: -32601, message: 'paginated_threads is not supported yet' } });
       } else {
         write({ id, result: { thread: { id: 'forked-thread', path: nativePath }, model: params.model, serviceTier: null } });
       }

@@ -1,0 +1,72 @@
+{
+  "name": "chat-turn-interrupt",
+  "description": "Interrupt-and-send while a held loopback model turn runs, with duplicate interrupt, the interrupted turn receipt, and idle control readback.",
+  "server": {
+    "modelFixture": "openai-sse",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    {
+      "name": "target",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/rows?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "run",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/run",
+        "json": {
+          "clientRequestId": "interrupted-run",
+          "clientMessageId": "interrupted-input",
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{target.body.transcriptViewId}}",
+          "command": "Synthetic prompt"
+        }
+      }
+    },
+    {
+      "name": "interrupt-during-turn",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/interrupt-and-send",
+        "waitForModelRequest": true,
+        "json": {
+          "clientRequestId": "interrupt-running",
+          "chatId": "1000000000000001"
+        }
+      }
+    },
+    {
+      "name": "interrupt-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/interrupt-and-send",
+        "json": {
+          "clientRequestId": "interrupt-running",
+          "chatId": "1000000000000001"
+        }
+      }
+    },
+    {
+      "name": "interrupted-receipt",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{run.body.turnId}}",
+        "waitForTurnReceipt": true
+      }
+    },
+    {
+      "name": "running-after-interrupt",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/running"
+      }
+    }
+  ]
+}

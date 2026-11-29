@@ -256,7 +256,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn uses_the_message_after_the_anchor_and_omits_a_tip_boundary() {
+    async fn bounds_a_part_anchor_just_past_its_owning_message() {
         let messages = [
             json!({"info": {"id": "a"}, "parts": [{"id": "part"}]}),
             json!({"info": {"id": "b"}}),
@@ -268,31 +268,41 @@ mod tests {
                 .as_deref(),
             Some("b")
         );
-        assert_eq!(
-            exclusive_boundary(&messages, "a").await.unwrap().as_deref(),
-            Some("b")
-        );
-        assert_eq!(exclusive_boundary(&messages, "b").await.unwrap(), None);
     }
 
     #[tokio::test]
-    async fn distinguishes_a_missing_source_from_an_unsettled_row() {
+    async fn bounds_message_anchors_chronologically_and_omits_the_boundary_at_the_tip() {
+        let messages = [json!({"info":{"id":"z"}}), json!({"info":{"id":"a"}})];
+        assert_eq!(
+            exclusive_boundary(&messages, "z").await.unwrap().as_deref(),
+            Some("a")
+        );
+        assert_eq!(exclusive_boundary(&messages, "a").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn refuses_a_point_fork_of_a_session_with_no_stored_messages_as_source_missing() {
+        assert_boundary_failure(&[], "missing", "source-missing").await;
+    }
+
+    #[tokio::test]
+    async fn refuses_an_anchor_the_provider_has_not_persisted_as_not_settled() {
         let messages = [json!({"info": {"id": "before"}}), json!({"info": {}})];
-        for (messages, anchor, reason) in [
-            (&messages[..], "missing", "not-settled"),
-            (&messages[..], "before", "not-settled"),
-            (&[][..], "missing", "source-missing"),
-        ] {
-            let failure = exclusive_boundary(messages, anchor).await.unwrap_err();
-            let failure = failure.downcast::<AgentIntegrationError>().unwrap();
-            assert_eq!(failure.code, Code::TRANSCRIPT_UNAVAILABLE);
-            assert_eq!(
-                failure
-                    .details
-                    .as_ref()
-                    .and_then(|map| map.get("nativeForkReason")),
-                Some(&json!(reason))
-            );
-        }
+        assert_boundary_failure(&messages, "missing", "not-settled").await;
+        assert_boundary_failure(&messages, "before", "not-settled").await;
+    }
+
+    async fn assert_boundary_failure(messages: &[Value], anchor: &str, reason: &str) {
+        let failure = exclusive_boundary(messages, anchor).await.unwrap_err();
+        let failure = failure.downcast::<AgentIntegrationError>().unwrap();
+        assert_eq!(failure.code, Code::TRANSCRIPT_UNAVAILABLE);
+        assert!(failure.retryable);
+        assert_eq!(
+            failure
+                .details
+                .as_ref()
+                .and_then(|map| map.get("nativeForkReason")),
+            Some(&json!(reason))
+        );
     }
 }

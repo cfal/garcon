@@ -92,3 +92,6 @@ fn uncached(result: RouteResult) -> RouteResult {
     no_store(&mut response);
     Ok(response)
 }
+
+#[cfg(test)]
+mod tests;

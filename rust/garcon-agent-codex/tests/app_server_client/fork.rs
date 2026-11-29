@@ -19,7 +19,10 @@ use tokio_util::sync::CancellationToken;
 #[tokio::test]
 async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_point() {
     LocalSet::new().run_until(async {
-        for mode in ["fork", "fork-unsettled", "fork-downgrade"] {
+        for (mode, at_point) in [
+            ("fork", true), ("fork", false), ("fork-unsettled", true), ("fork-unknown-turn", true),
+            ("fork-unsupported", true), ("fork-unsupported", false), ("fork-downgrade", true),
+        ] {
             let fixture = Rc::new(Fixture::new(FIXTURE));
             let root = fixture._directory.path();
             let source_path = root.join("source.jsonl");
@@ -94,7 +97,7 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
                     project_path: "/synthetic".into(), model: "synthetic-model".into(), native_session,
                     carry_over_revision: "synthetic".into(), native_seed_receipt: None, settings,
                 },
-                provider_meta: Some(Opaque::from_value(json!({"entryId":"turn:chosen-turn:item:answer"}))),
+                provider_meta: at_point.then(|| Opaque::from_value(json!({"entryId":"turn:chosen-turn:item:answer"}))),
             };
             let outcome = forking.fork(request, None).await;
             if mode == "fork" {
@@ -104,17 +107,27 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
             } else {
                 let cause = outcome.unwrap_err();
                 let error = cause.downcast_ref::<AgentIntegrationError>().unwrap();
-                if mode == "fork-unsettled" {
-                    assert_eq!(error.code, AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE);
-                    assert_eq!(error.details.as_ref().unwrap()["nativeForkReason"], "not-settled");
-                } else {
-                    assert_eq!(error.code, AgentIntegrationErrorCode::INVALID_SETTINGS);
+                match mode {
+                    "fork-unsettled" | "fork-unknown-turn" => {
+                        assert_eq!(error.code, AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE);
+                        assert!(error.retryable);
+                        assert_eq!(error.details.as_ref().unwrap()["nativeForkReason"], "not-settled");
+                    }
+                    "fork-unsupported" => {
+                        assert_eq!(error.code, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED);
+                        assert!(!error.retryable);
+                        let details = error.details.as_ref().unwrap();
+                        assert_eq!(details["operation"], "fork");
+                        assert_eq!(details["historyMode"], "paginated");
+                        assert_eq!(details["provider"], "codex");
+                    }
+                    _ => assert_eq!(error.code, AgentIntegrationErrorCode::INVALID_SETTINGS),
                 }
             }
             let frames = fixture.frames();
             let fork = frames.iter().find(|frame| frame["method"] == "thread/fork").unwrap();
             assert_eq!(fork["params"]["threadId"], "source-thread");
-            assert_eq!(fork["params"]["lastTurnId"], "chosen-turn");
+            assert_eq!(fork["params"]["lastTurnId"].as_str(), at_point.then_some("chosen-turn"));
             let archives: Vec<_> = frames.iter().filter(|frame| frame["method"] == "thread/archive").collect();
             if mode == "fork-downgrade" {
                 assert_eq!(archives.len(), 1);

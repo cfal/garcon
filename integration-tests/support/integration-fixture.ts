@@ -17,6 +17,7 @@ import {
   DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_ID,
   type AgentId,
 } from '../../common/agents.js';
+import type { TranscriptSearchStatusMessage } from '../../common/ws-events.js';
 import { FakeAnthropicServer } from './fake-anthropic-server.js';
 import { FakeOpenAiServer } from './fake-openai-server.js';
 import { FakeOpenAiResponsesServer } from './fake-openai-responses-server.js';
@@ -33,6 +34,12 @@ import { ExecutionBackendFixture, executionBackend, type ExecutionBackend } from
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ARTIFACT_ROOT = join(REPO_ROOT, 'integration-tests', 'artifacts', 'server');
 let chatIdSequence = 0;
+
+async function waitForTraceSearchStatus(server: GarconProcess, client: GarconTestClient): Promise<void> {
+  if (!await server.releaseTraceSearchStatus()) return;
+  await client.waitForEvent((event): event is TranscriptSearchStatusMessage => event.type === 'transcript-search-status' && event.status.phase === 'disabled',
+    'the held startup search-status broadcast');
+}
 
 function directAgent(
   agentId: AgentId,
@@ -308,6 +315,7 @@ export class IntegrationFixture {
         redactSensitiveDiagnostics: options.redactSensitiveDiagnostics,
       });
       await client.ping();
+      await waitForTraceSearchStatus(garcon, client);
       const openAiProvider = await client.createOpenAiProvider(fakeProviders.openAi.baseUrl);
       const openAiResponsesProvider = await client.createOpenAiResponsesProvider(
         fakeProviders.openAiResponses.baseUrl,
@@ -621,6 +629,7 @@ export class IntegrationFixture {
     this.#clients.set('primary', this.client);
     try {
       await this.client.ping();
+      await waitForTraceSearchStatus(this.garcon, this.client);
     } catch (error) {
       await this.client.close().catch(() => undefined);
       throw error;

@@ -19,6 +19,8 @@ use serde_json::json;
 use tokio::{fs, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
+mod forking;
+
 #[derive(Default)]
 struct Environment {
     reads: RefCell<Vec<String>>,

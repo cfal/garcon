@@ -2,14 +2,14 @@
 
 Build: `native`
 
-Passed: 12869/12869 cases
-Matched natively: 12869/12869 cases
-Matched via fallback: 0/12869 cases
-Unported: 0/12869 cases
-Blocked by an unported step: 0/12869 cases
-After an unported write: 0/12869 cases
-Mismatching: 0/12869 cases
-Disk snapshots matched: 95/95 scenarios
+Passed: 13173/13173 cases
+Matched natively: 13173/13173 cases
+Matched via fallback: 0/13173 cases
+Unported: 0/13173 cases
+Blocked by an unported step: 0/13173 cases
+After an unported write: 0/13173 cases
+Mismatching: 0/13173 cases
+Disk snapshots matched: 107/107 scenarios
 
 ## Scenarios
 
@@ -20,8 +20,8 @@ Disk snapshots matched: 95/95 scenarios
 | api-provider-deletion-references | 7/7 | 7/7 | 0 | 0 | 0 | 0 |
 | api-provider-probes | 4/4 | 4/4 | 0 | 0 | 0 | 0 |
 | api-providers-management | 4/4 | 4/4 | 0 | 0 | 0 | 0 |
-| api-providers-seeded | 372/372 | 372/372 | 0 | 0 | 0 | 0 |
-| api-providers | 459/459 | 459/459 | 0 | 0 | 0 | 0 |
+| api-providers-seeded | 373/373 | 373/373 | 0 | 0 | 0 | 0 |
+| api-providers | 460/460 | 460/460 | 0 | 0 | 0 | 0 |
 | api-session | 197/197 | 197/197 | 0 | 0 | 0 | 0 |
 | auth-count-limit | 72/72 | 72/72 | 0 | 0 | 0 | 0 |
 | auth-credentials | 29/29 | 29/29 | 0 | 0 | 0 | 0 |
@@ -36,24 +36,30 @@ Disk snapshots matched: 95/95 scenarios
 | auth-surrogate-register | 3/3 | 3/3 | 0 | 0 | 0 | 0 |
 | auth-surrogate-username | 3/3 | 3/3 | 0 | 0 | 0 | 0 |
 | auth-username | 15/15 | 15/15 | 0 | 0 | 0 | 0 |
-| chat-archive | 20/20 | 20/20 | 0 | 0 | 0 | 0 |
+| chat-archive | 21/21 | 21/21 | 0 | 0 | 0 | 0 |
 | chat-boards-count-limit | 44/44 | 44/44 | 0 | 0 | 0 | 0 |
-| chat-boards-seeded | 143/143 | 143/143 | 0 | 0 | 0 | 0 |
-| chat-boards | 366/366 | 366/366 | 0 | 0 | 0 | 0 |
+| chat-boards-seeded | 144/144 | 144/144 | 0 | 0 | 0 | 0 |
+| chat-boards | 367/367 | 367/367 | 0 | 0 | 0 | 0 |
 | chat-canvases-count-limit | 44/44 | 44/44 | 0 | 0 | 0 | 0 |
-| chat-canvases-seeded | 132/132 | 132/132 | 0 | 0 | 0 | 0 |
+| chat-canvases-seeded | 133/133 | 133/133 | 0 | 0 | 0 | 0 |
 | chat-canvases-size-limits | 19/19 | 19/19 | 0 | 0 | 0 | 0 |
-| chat-canvases | 526/526 | 526/526 | 0 | 0 | 0 | 0 |
+| chat-canvases | 527/527 | 527/527 | 0 | 0 | 0 | 0 |
 | chat-clear-seeded | 9/9 | 9/9 | 0 | 0 | 0 | 0 |
 | chat-controls-seeded | 27/27 | 27/27 | 0 | 0 | 0 | 0 |
-| chat-order | 32/32 | 32/32 | 0 | 0 | 0 | 0 |
+| chat-fork-run | 16/16 | 16/16 | 0 | 0 | 0 | 0 |
+| chat-order | 33/33 | 33/33 | 0 | 0 | 0 | 0 |
 | chat-parent | 9/9 | 9/9 | 0 | 0 | 0 | 0 |
+| chat-permission-decision | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
+| chat-queue-entries | 44/44 | 44/44 | 0 | 0 | 0 | 0 |
 | chat-queue-seeded | 28/28 | 28/28 | 0 | 0 | 0 | 0 |
 | chat-read-seeded | 22/22 | 22/22 | 0 | 0 | 0 | 0 |
 | chat-run-reload-seeded | 18/18 | 18/18 | 0 | 0 | 0 | 0 |
+| chat-settings-patches | 29/29 | 29/29 | 0 | 0 | 0 | 0 |
 | chat-start-seeded | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
-| chat-tags | 548/548 | 548/548 | 0 | 0 | 0 | 0 |
+| chat-tags | 549/549 | 549/549 | 0 | 0 | 0 | 0 |
 | chat-transcript-seeded | 32/32 | 32/32 | 0 | 0 | 0 | 0 |
+| chat-turn-interrupt | 7/7 | 7/7 | 0 | 0 | 0 | 0 |
+| chat-turn-stop | 21/21 | 21/21 | 0 | 0 | 0 | 0 |
 | commands | 10/10 | 10/10 | 0 | 0 | 0 | 0 |
 | duplicate-http-headers | 6/6 | 6/6 | 0 | 0 | 0 | 0 |
 | executor-files | 37/37 | 37/37 | 0 | 0 | 0 | 0 |
@@ -62,14 +68,20 @@ Disk snapshots matched: 95/95 scenarios
 | executors-seeded | 272/272 | 272/272 | 0 | 0 | 0 | 0 |
 | executors | 601/601 | 601/601 | 0 | 0 | 0 | 0 |
 | exhausted-revisions | 244/244 | 244/244 | 0 | 0 | 0 | 0 |
-| folders-seeded | 82/82 | 82/82 | 0 | 0 | 0 | 0 |
-| folders | 113/113 | 113/113 | 0 | 0 | 0 | 0 |
+| folders-seeded | 83/83 | 83/83 | 0 | 0 | 0 | 0 |
+| folders | 114/114 | 114/114 | 0 | 0 | 0 | 0 |
 | fork-handoff | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
 | generation-actions | 11/11 | 11/11 | 0 | 0 | 0 | 0 |
 | gh | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
+| git-checkout-discard | 24/24 | 24/24 | 0 | 0 | 0 | 0 |
+| git-conflicts | 28/28 | 28/28 | 0 | 0 | 0 | 0 |
 | git-generation | 11/11 | 11/11 | 0 | 0 | 0 | 0 |
+| git-initial-commit | 26/26 | 26/26 | 0 | 0 | 0 | 0 |
+| git-remote | 28/28 | 28/28 | 0 | 0 | 0 | 0 |
 | git-repository | 30/30 | 30/30 | 0 | 0 | 0 | 0 |
 | git-review | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
+| git-stash | 22/22 | 22/22 | 0 | 0 | 0 | 0 |
+| git-worktrees | 28/28 | 28/28 | 0 | 0 | 0 | 0 |
 | handoff-artifact | 15/15 | 15/15 | 0 | 0 | 0 | 0 |
 | handoff-continuation | 6/6 | 6/6 | 0 | 0 | 0 | 0 |
 | models | 300/300 | 300/300 | 0 | 0 | 0 | 0 |
@@ -82,13 +94,13 @@ Disk snapshots matched: 95/95 scenarios
 | projects | 213/213 | 213/213 | 0 | 0 | 0 | 0 |
 | pull-request-reviews | 18/18 | 18/18 | 0 | 0 | 0 | 0 |
 | runtime | 156/156 | 156/156 | 0 | 0 | 0 | 0 |
-| saved-searches-seeded | 147/147 | 147/147 | 0 | 0 | 0 | 0 |
-| saved-searches | 171/171 | 171/171 | 0 | 0 | 0 | 0 |
-| scheduled-prompts-seeded | 92/92 | 92/92 | 0 | 0 | 0 | 0 |
+| saved-searches-seeded | 148/148 | 148/148 | 0 | 0 | 0 | 0 |
+| saved-searches | 172/172 | 172/172 | 0 | 0 | 0 | 0 |
+| scheduled-prompts-seeded | 93/93 | 93/93 | 0 | 0 | 0 | 0 |
 | scheduled-prompts-size-limits | 60/60 | 60/60 | 0 | 0 | 0 | 0 |
-| scheduled-prompts | 777/777 | 777/777 | 0 | 0 | 0 | 0 |
+| scheduled-prompts | 778/778 | 778/778 | 0 | 0 | 0 | 0 |
 | search-transcript-disabled | 10/10 | 10/10 | 0 | 0 | 0 | 0 |
-| settings-shell | 8/8 | 8/8 | 0 | 0 | 0 | 0 |
+| settings-shell | 9/9 | 9/9 | 0 | 0 | 0 | 0 |
 | shared-representations | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
 | shares-export | 33/33 | 33/33 | 0 | 0 | 0 | 0 |
 | snippets-count-limit | 50/50 | 50/50 | 0 | 0 | 0 | 0 |
@@ -103,10 +115,10 @@ Disk snapshots matched: 95/95 scenarios
 | telegram | 88/88 | 88/88 | 0 | 0 | 0 | 0 |
 | terminals | 244/244 | 244/244 | 0 | 0 | 0 | 0 |
 | ticket-source | 15/15 | 15/15 | 0 | 0 | 0 | 0 |
-| tickets-mutations | 858/858 | 858/858 | 0 | 0 | 0 | 0 |
+| tickets-mutations | 859/859 | 859/859 | 0 | 0 | 0 | 0 |
 | tickets-surrogates | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
 | tickets | 980/980 | 980/980 | 0 | 0 | 0 | 0 |
 | usage | 283/283 | 283/283 | 0 | 0 | 0 | 0 |
 | websocket-session | 33/33 | 33/33 | 0 | 0 | 0 | 0 |
-| workspace-seeded | 65/65 | 65/65 | 0 | 0 | 0 | 0 |
-| workspace | 538/538 | 538/538 | 0 | 0 | 0 | 0 |
+| workspace-seeded | 66/66 | 66/66 | 0 | 0 | 0 | 0 |
+| workspace | 539/539 | 539/539 | 0 | 0 | 0 | 0 |

@@ -7536,6 +7536,10 @@
       }
     },
     {
+      "name": "restart",
+      "restart": true
+    },
+    {
       "name": "canvas-by-id",
       "http": {
         "method": "GET",

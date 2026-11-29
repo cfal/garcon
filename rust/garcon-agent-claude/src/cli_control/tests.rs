@@ -53,6 +53,30 @@ async fn correlates_success_error_and_invalid_subtypes_without_crossing_sessions
     }).await;
 }
 
+#[tokio::test]
+async fn rejects_a_correlated_response_without_an_explicit_success_or_error_subtype() {
+    LocalSet::new()
+        .run_until(async {
+            let broker = broker(written());
+            let pending = broker.request(
+                "session-1",
+                json!({"subtype": "interrupt"}).into(),
+                Default::default(),
+            );
+            let response = json!({
+                "type": "control_response",
+                "response": {"request_id": "synthetic-request-1", "response": {}},
+            });
+            assert!(broker.handle_response("session-1", &response));
+            assert_eq!(
+                pending.await.unwrap_err().to_string(),
+                "Claude CLI interrupt control request returned an invalid response"
+            );
+            assert!(!broker.handle_response("session-1", &response));
+        })
+        .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn rejects_timeouts_failed_writes_process_exits_and_shutdown() {
     LocalSet::new()

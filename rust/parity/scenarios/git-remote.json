@@ -1,0 +1,253 @@
+{
+  "name": "git-remote",
+  "description": "Fetch, pull, and push against a local remote of an isolated repository, with the tracking status each one leaves.",
+  "server": {
+    "projectFixture": "git-remote"
+  },
+  "steps": [
+    {
+      "name": "refs-before",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/refs?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "remotes",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/remotes?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "remote-status-before",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/remote-status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "fetch-missing-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/fetch",
+        "json": {}
+      }
+    },
+    {
+      "name": "fetch-extra-field",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/fetch",
+        "json": {
+          "project": "{{projectDir}}",
+          "remote": "upstream"
+        }
+      }
+    },
+    {
+      "name": "fetch",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/fetch",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "refs-after-fetch",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/refs?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "remote-status-after-fetch",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/remote-status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "pull-missing-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/pull",
+        "json": {}
+      }
+    },
+    {
+      "name": "pull",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/pull",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "status-after-pull",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "remote-status-after-pull",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/remote-status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "graph-after-pull",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/graph?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "commit-selected",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "Local synthetic change",
+          "files": ["example.txt"]
+        }
+      }
+    },
+    {
+      "name": "remote-status-ahead",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/remote-status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "push-missing-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/push",
+        "json": {}
+      }
+    },
+    {
+      "name": "push-blank-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/push",
+        "json": {
+          "project": " "
+        }
+      }
+    },
+    {
+      "name": "push-extra-field",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/push",
+        "json": {
+          "project": "{{projectDir}}",
+          "force": true
+        }
+      }
+    },
+    {
+      "name": "push-unknown-remote",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/push",
+        "json": {
+          "project": "{{projectDir}}",
+          "remote": "upstream"
+        }
+      }
+    },
+    {
+      "name": "push-other-branch",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/push",
+        "json": {
+          "project": "{{projectDir}}",
+          "remoteBranch": "fixture-base"
+        }
+      }
+    },
+    {
+      "name": "push",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/push",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "remote-status-after-push",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/remote-status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "push-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/push",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "push-named-branch",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/push",
+        "json": {
+          "project": "{{projectDir}}",
+          "remote": "origin",
+          "remoteBranch": "main"
+        }
+      }
+    },
+    {
+      "name": "checkout-detached",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": "HEAD"
+        }
+      }
+    },
+    {
+      "name": "push-detached",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/push",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "checkout-main",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": "main"
+        }
+      }
+    }
+  ]
+}

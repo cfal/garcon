@@ -7,6 +7,9 @@ pub mod output;
 pub mod process;
 pub mod source;
 
+#[cfg(test)]
+mod tests;
+
 use std::rc::Rc;
 
 use async_trait::async_trait;

@@ -54,7 +54,26 @@ test('broadcast-only traces check cross-type lifecycle order without retaining H
   expect(trackTraceRegressions(mismatch, suite, tracked, 'rust').open).toHaveLength(1);
   expect(trackTraceRegressions(mismatch, suite, tracked, 'original').unexpected).toHaveLength(1);
   const changed = compareSuiteTrace(suite, fixtures, trace([row(1, 'chat-messages')]), 'rust');
-  expect(trackTraceRegressions(changed, suite, tracked, 'rust').unexpected).toHaveLength(1);
+  expect(trackTraceRegressions(changed, suite, tracked, 'rust').unexpected).toEqual([]);
+  expect(trackTraceRegressions(changed, suite, tracked, 'rust').moved).toHaveLength(1);
   const fixed = compareSuiteTrace(suite, fixtures, original, 'rust');
   expect(trackTraceRegressions(fixed, suite, tracked, 'rust').stale).toHaveLength(1);
+  const intermittent = { ...fixtures, regressions: tracked.regressions.map(entry => ({ ...entry, intermittent: true })) };
+  expect(trackTraceRegressions(fixed, suite, intermittent, 'rust').stale).toEqual([]);
+  expect(trackTraceRegressions(fixed, suite, intermittent, 'rust').intermittentMatches).toHaveLength(1);
+});
+
+test('keeps each socket order while ignoring their relative arrival order', () => {
+  const suite = 'integration-tests/tests/server/scenario.test.ts';
+  const trace = (entries: Array<[socket: number, type: string]>) => new Map([[suite, groupTrace(entries.map(([socket, type], order) => ({
+    test: 'two observers', stream: 'broadcasts', group: JSON.stringify(['chat', type]), socket, order, value: { type },
+  })), true)]]);
+  const row = 'chat-messages';
+  const end = 'agent-run-finished';
+  const original = trace([[1, row], [1, end], [2, row], [2, end]]);
+  const interleaved = trace([[2, row], [1, row], [2, end], [1, end]]);
+  const reversed = trace([[1, row], [2, end], [2, row], [1, end]]);
+  const fixtures = { goldens: original, known: [], exclusions: [] };
+  expect(compareSuiteTrace(suite, fixtures, interleaved, 'rust').problems).toEqual([]);
+  expect(compareSuiteTrace(suite, fixtures, reversed, 'rust').problems[0]?.difference.path).toContain('broadcastOrder["2"]');
 });

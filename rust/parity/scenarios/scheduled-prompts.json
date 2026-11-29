@@ -1931,6 +1931,10 @@
       }
     },
     {
+      "name": "restart",
+      "restart": true
+    },
+    {
       "name": "prompts-after-create",
       "http": {
         "method": "GET",

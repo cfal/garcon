@@ -1004,6 +1004,7 @@ impl TranscriptSearchController {
                 chat_id,
                 view_id,
                 rows,
+                ..
             } => {
                 let Some(row) = rows.last() else {
                     return;
