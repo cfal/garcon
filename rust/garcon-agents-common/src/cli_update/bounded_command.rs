@@ -1,6 +1,5 @@
 use std::{io, process::Stdio, sync::LazyLock, time::Duration};
 
-use garcon_interface::resources::ExecutorResult;
 use garcon_js::js::trim;
 use regress::Regex;
 use tokio::{
@@ -44,7 +43,7 @@ pub async fn run_bounded_command(
     executable: &str,
     args: &[String],
     options: BoundedCommandOptions<'_>,
-) -> ExecutorResult<BoundedCommandResult> {
+) -> io::Result<BoundedCommandResult> {
     let mut command = Command::new(executable);
     command
         .args(args)
