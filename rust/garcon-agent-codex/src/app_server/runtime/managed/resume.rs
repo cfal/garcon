@@ -12,7 +12,7 @@ use crate::{
         },
     },
     native_path::resolve_codex_native_path,
-    runtime_types::CodexResumeRequest,
+    runtime_types::{CodexResumeRequest, restore_admission_abort},
     service_tier::{CodexServiceTier, codex_service_tier},
 };
 
@@ -398,7 +398,8 @@ impl CodexAppServerRuntime {
             self.0.logger.as_ref(),
             &signal,
         )
-        .await?;
+        .await
+        .map_err(|error| restore_admission_abort(request.execution.admission.as_deref(), error))?;
         request.execution.assert_open()?;
         let Some(resolved) = resolved else {
             self.0
@@ -445,12 +446,11 @@ async fn wait_for_admission<T>(
     execution: &CodexExecutionRequest,
     wait: impl Future<Output = T>,
 ) -> ExecutorResult<T> {
+    let admission = execution.admission.as_deref();
     wait_unless_aborted(
         async { Ok::<_, Box<dyn std::error::Error>>(wait.await) },
-        execution
-            .admission
-            .as_ref()
-            .map(|admission| admission.signal()),
+        admission.map(|admission| admission.signal()),
     )
     .await
+    .map_err(|error| restore_admission_abort(admission, error))
 }
