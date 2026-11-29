@@ -20,7 +20,10 @@ use crate::{
     query::TranscriptSearchOrder,
     reader::{ReaderSlot, ReaderWorker},
     rows::{HistoricalSearchMessageRow, SearchMessageRowInput},
-    schema::{SearchChatStatus, SearchSyncMode},
+    schema::{
+        MAX_SAFE_ORDINAL, SearchChatStatus, SearchSyncMode, get_chat_state,
+        open_search_read_database, status_counts,
+    },
     worker_protocol::{ReaderEvent, ReaderFrame, ReaderRequest, ReaderSearch},
     worker_supervisor::{SearchWorker, WorkerSlot},
 };
@@ -203,6 +206,312 @@ async fn streams_bounded_frames_and_publishes_durable_resync_and_disabled_status
             assert!(phases.borrow().contains(&TranscriptSearchPhase::Opening));
             assert!(phases.borrow().contains(&TranscriptSearchPhase::Rebuilding));
             assert!(phases.borrow().contains(&TranscriptSearchPhase::Ready));
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn resync_scope_prevents_false_ready_status() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let service = service(dir.path(), Rc::new(Logs::default()));
+            let signal = CancellationToken::new();
+            service.enable(&signal).await.unwrap();
+            let observed = Rc::new(RefCell::new(Vec::new()));
+            let _listener = service.on_status_changed(Rc::new({
+                let observed = observed.clone();
+                move |status| observed.borrow_mut().push(status.phase)
+            }));
+            let scope = service.begin_resync(1).unwrap();
+            service
+                .sync_chat(sync_request(
+                    CHAT,
+                    1,
+                    vec![TranscriptSearchSyncFrame {
+                        rows: vec![row(1, "synthetic")],
+                        advance_to: 1,
+                    }],
+                ))
+                .await
+                .unwrap();
+            eventually(|| service.status().chats.indexed == 1).await;
+            assert_eq!(service.status().phase, TranscriptSearchPhase::Rebuilding);
+            assert!(!observed.borrow().contains(&TranscriptSearchPhase::Ready));
+            assert!(matches!(
+                scope.complete(),
+                Err(SearchServiceError::ResyncInvariant)
+            ));
+            scope.chat_settled().unwrap();
+            scope.complete().unwrap();
+            eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
+            let status = service.status();
+            assert_eq!(
+                (
+                    status.chats.indexed,
+                    status.chats.pending,
+                    status.chats.failed
+                ),
+                (1, 0, 0)
+            );
+            assert_eq!(status.backlog_rows, 0);
+            assert!(status.resync.is_none());
+
+            assert!(matches!(
+                service.begin_resync(MAX_SAFE_ORDINAL + 1),
+                Err(SearchServiceError::ResyncInvariant)
+            ));
+            let arithmetic = service.begin_resync(2).unwrap();
+            arithmetic.chat_settled().unwrap();
+            assert!(matches!(
+                arithmetic.complete(),
+                Err(SearchServiceError::ResyncInvariant)
+            ));
+            arithmetic.chat_settled().unwrap();
+            assert!(matches!(
+                arithmetic.chat_settled(),
+                Err(SearchServiceError::ResyncInvariant)
+            ));
+            let superseding = service.begin_resync(0).unwrap();
+            arithmetic.complete().unwrap();
+            arithmetic.fail("STALE_SCOPE_FAILURE");
+            superseding.complete().unwrap();
+            eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
+
+            service.record_resync_failure("CATALOG_READ_FAILED");
+            eventually(|| {
+                service.status().last_error_code.as_deref() == Some("CATALOG_READ_FAILED")
+            })
+            .await;
+            assert_eq!(service.status().phase, TranscriptSearchPhase::Degraded);
+            service.begin_resync(0).unwrap().complete().unwrap();
+            eventually(|| {
+                service.status().phase == TranscriptSearchPhase::Ready
+                    && service.status().last_error_code.is_none()
+            })
+            .await;
+            service.close().await;
+        })
+        .await;
+}
+
+struct HeldTail {
+    frames: Frames,
+    release: Option<oneshot::Receiver<()>>,
+}
+
+#[async_trait(?Send)]
+impl SearchFrameSource for HeldTail {
+    async fn next(&mut self) -> Result<Option<TranscriptSearchSyncFrame>, Box<dyn Error>> {
+        if self.frames.0.len() == 1 {
+            self.release.take().unwrap().await.unwrap();
+        }
+        self.frames.next().await
+    }
+}
+
+#[tokio::test]
+async fn status_readback_matches_a_held_mid_build_frontier() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let clock = Rc::new(ManualClock::new(1_767_225_600_000));
+            let service = TranscriptSearchService::with_clock(
+                TranscriptSearchServiceOptions {
+                    workspace_directory: dir.path().to_owned(),
+                    logger: Rc::new(Logs::default()),
+                    reader_request_timeout: None,
+                },
+                clock.clone(),
+            );
+            let signal = CancellationToken::new();
+            service.enable(&signal).await.unwrap();
+            let scope = service.begin_resync(1).unwrap();
+            let (release, held) = oneshot::channel();
+            let mut request = sync_request(CHAT, 20, vec![]);
+            let held = RefCell::new(Some(held));
+            request.source = Rc::new(move |_| {
+                let frames = [1_u64..=10, 11..=20]
+                    .into_iter()
+                    .map(|ordinals| TranscriptSearchSyncFrame {
+                        advance_to: *ordinals.end(),
+                        rows: ordinals.map(|ordinal| row(ordinal, "synthetic")).collect(),
+                    })
+                    .collect();
+                Box::new(HeldTail {
+                    frames: Frames(frames),
+                    release: held.borrow_mut().take(),
+                })
+            });
+            let sync = tokio::task::spawn_local({
+                let service = service.clone();
+                async move { service.sync_chat(request).await }
+            });
+            eventually(|| {
+                service
+                    .status()
+                    .active_chat
+                    .is_some_and(|chat| chat.position == 10)
+            })
+            .await;
+            let reader = open_search_read_database(&service.db_path).unwrap();
+            let durable = status_counts(&reader).unwrap();
+            reader.close().unwrap();
+            let status = service.status();
+            assert_eq!(status.phase, TranscriptSearchPhase::Rebuilding);
+            assert_eq!(
+                (
+                    status.chats.indexed,
+                    status.chats.pending,
+                    status.chats.failed,
+                    status.backlog_rows
+                ),
+                (
+                    durable.indexed,
+                    durable.pending,
+                    durable.failed,
+                    durable.backlog_rows
+                ),
+            );
+            let active = status.active_chat.unwrap();
+            assert_eq!((active.position, active.total), (10, 20));
+            clock.advance(300);
+            service.note_status();
+            assert_eq!(service.status().updated_at, status.updated_at);
+
+            release.send(()).unwrap();
+            sync.await.unwrap().unwrap();
+            scope.chat_settled().unwrap();
+            scope.complete().unwrap();
+            eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
+            let status = service.status();
+            assert_eq!(
+                (
+                    status.chats.indexed,
+                    status.chats.pending,
+                    status.chats.failed
+                ),
+                (1, 0, 0)
+            );
+            assert_eq!(status.backlog_rows, 0);
+            assert!(status.active_chat.is_none());
+            service.close().await;
+        })
+        .await;
+}
+
+struct AcknowledgedFrames {
+    frames: VecDeque<TranscriptSearchSyncFrame>,
+    durable_through: u64,
+    db_path: PathBuf,
+}
+
+#[async_trait(?Send)]
+impl SearchFrameSource for AcknowledgedFrames {
+    async fn next(&mut self) -> Result<Option<TranscriptSearchSyncFrame>, Box<dyn Error>> {
+        let db = open_search_read_database(&self.db_path)?;
+        let state = get_chat_state(&db, CHAT)?.unwrap();
+        assert_eq!(state.status, SearchChatStatus::Pending);
+        assert_eq!(state.indexed_through, self.durable_through);
+        assert_eq!(state.target_through, 600);
+        let frame = self.frames.pop_front();
+        if let Some(frame) = &frame {
+            self.durable_through = frame.advance_to;
+        }
+        Ok(frame)
+    }
+}
+
+#[tokio::test]
+async fn finalizes_only_after_the_target_frontier_is_acknowledged() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let service = service(dir.path(), Rc::new(Logs::default()));
+            service.enable(&CancellationToken::new()).await.unwrap();
+            let mut sync = sync_request(CHAT, 600, vec![]);
+            let path = service.db_path.clone();
+            sync.source = Rc::new(move |durable_through| {
+                assert_eq!(durable_through, 0);
+                let frames = (0..6)
+                    .map(|chunk| {
+                        let advance_to = (chunk + 1) * 100;
+                        TranscriptSearchSyncFrame {
+                            rows: ((chunk * 100 + 1)..=advance_to)
+                                .map(|ordinal| row(ordinal, "synthetic"))
+                                .collect(),
+                            advance_to,
+                        }
+                    })
+                    .collect();
+                Box::new(AcknowledgedFrames {
+                    frames,
+                    durable_through,
+                    db_path: path.clone(),
+                })
+            });
+            service.sync_chat(sync).await.unwrap();
+            let states = service.chat_states().await.unwrap();
+            assert_eq!(states.len(), 1);
+            assert_eq!(
+                (
+                    states[0].status,
+                    states[0].indexed_through,
+                    states[0].target_through
+                ),
+                (SearchChatStatus::Indexed, 600, 600)
+            );
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stale_replacement_rows_are_cleaned_before_new_frames() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(Logs::default());
+            let service = service(dir.path(), logs.clone());
+            service.enable(&CancellationToken::new()).await.unwrap();
+            service
+                .sync_chat(sync_request(
+                    CHAT,
+                    10_000,
+                    vec![TranscriptSearchSyncFrame {
+                        rows: (1..=10_000)
+                            .map(|ordinal| row(ordinal, "stale marker"))
+                            .collect(),
+                        advance_to: 10_000,
+                    }],
+                ))
+                .await
+                .unwrap();
+            let replacement_view = "replacement-view";
+            let mut sync = sync_request(CHAT, 2, vec![]);
+            sync.transcript_view_id = replacement_view.into();
+            let path = service.db_path.clone();
+            sync.source = Rc::new(move |durable_through| {
+                assert_eq!(durable_through, 0);
+                let db = open_search_read_database(&path).unwrap();
+                let old_rows: i64 = db.query_row(
+                "SELECT COUNT(*) FROM search_chunks WHERE chat_id = ? AND transcript_view_id = ?",
+                [CHAT, VIEW],
+                |row| row.get(0),
+            ).unwrap();
+                assert_eq!(old_rows, 0, "stale rows before replacement");
+                Box::new(Frames(VecDeque::from([TranscriptSearchSyncFrame {
+                    rows: vec![row(1, "new marker"), row(2, "new marker")],
+                    advance_to: 2,
+                }])))
+            });
+            service.sync_chat(sync).await.unwrap();
+            let states = service.chat_states().await.unwrap();
+            assert_eq!(states.len(), 1);
+            assert_eq!(states[0].status, SearchChatStatus::Indexed);
+            assert_eq!(states[0].transcript_view_id, replacement_view);
+            assert!(!logs.0.borrow().iter().any(|code| code.contains("TIMEOUT")));
             service.close().await;
         })
         .await;
