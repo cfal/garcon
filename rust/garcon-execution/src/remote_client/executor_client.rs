@@ -83,18 +83,33 @@ impl RemoteExecutorFactory for RemoteExecutorClientFactory {
         &self,
         options: CreateRemoteExecutor,
     ) -> ExecutorResult<Rc<dyn ManagedRemoteExecutor>> {
-        Ok(RemoteExecutorClient::new(
-            options.executor_id,
-            options.link,
-            RemoteExecutorClientOptions {
-                expected_inventory: options.previous_inventory,
-                report_error: options.report_setup_error,
-                setup_rpc: options.bind_reverse_requests,
-                logger: options.logger,
-                reconnect_grace_ms: EXECUTOR_RECONNECT_GRACE_MS,
-            },
-        )?)
+        create_client(options, EXECUTOR_RECONNECT_GRACE_MS)
     }
+}
+
+#[cfg(feature = "test-support")]
+pub fn test_client_with_grace(
+    options: CreateRemoteExecutor,
+    reconnect_grace_ms: u64,
+) -> ExecutorResult<Rc<dyn ManagedRemoteExecutor>> {
+    create_client(options, reconnect_grace_ms)
+}
+
+fn create_client(
+    options: CreateRemoteExecutor,
+    reconnect_grace_ms: u64,
+) -> ExecutorResult<Rc<dyn ManagedRemoteExecutor>> {
+    Ok(RemoteExecutorClient::new(
+        options.executor_id,
+        options.link,
+        RemoteExecutorClientOptions {
+            expected_inventory: options.previous_inventory,
+            report_error: options.report_setup_error,
+            setup_rpc: options.bind_reverse_requests,
+            logger: options.logger,
+            reconnect_grace_ms,
+        },
+    )?)
 }
 
 struct RemoteExecutorClient {

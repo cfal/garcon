@@ -304,9 +304,9 @@ pub struct Executor {
 }
 
 impl Executor {
-    pub fn start(options: ExecutorOptions) -> ExecutorResult<Self> {
+    pub fn start(mut options: ExecutorOptions) -> ExecutorResult<Self> {
         let instance_id = Uuid::new_v4().to_string();
-        let integrations = match options.integrations {
+        let integrations = match options.integrations.take() {
             Some(integrations) => {
                 let host = IntegrationHostFactory::new(IntegrationHostFactoryOptions {
                     workspace_dir: integrations.workspace_dir,
@@ -324,6 +324,14 @@ impl Executor {
             }
             None => IntegrationRegistry::from_instances([])?,
         };
+        Self::start_with_integrations(options, instance_id, integrations)
+    }
+
+    fn start_with_integrations(
+        options: ExecutorOptions,
+        instance_id: String,
+        integrations: IntegrationRegistry,
+    ) -> ExecutorResult<Self> {
         let lifetime: Rc<ExecutorLifetime> = Rc::default();
         let available = Rc::new({
             let lifetime = Rc::clone(&lifetime);
@@ -449,6 +457,10 @@ struct Worker {
     admission: Rc<RpcAdmissionBudgets>,
     activity: Rc<ActivityTracker>,
 }
+
+#[cfg(feature = "test-support")]
+#[path = "worker_fixture.rs"]
+pub mod testing;
 
 impl Worker {
     fn new(

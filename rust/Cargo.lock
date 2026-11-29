@@ -1661,6 +1661,7 @@ dependencies = [
  "bytes",
  "flate2",
  "futures",
+ "garcon-agents-common",
  "garcon-base",
  "garcon-chats",
  "garcon-contract",
@@ -1671,10 +1672,13 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "garcon-ledger",
+ "garcon-link",
+ "garcon-runtime",
  "garcon-stores",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "indexmap",
  "libc",
  "ruzstd",
  "serde_json",
@@ -1683,6 +1687,8 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tower-service",
+ "url",
+ "uuid",
 ]
 
 [[package]]
