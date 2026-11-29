@@ -1,16 +1,16 @@
 import { constants } from 'node:fs';
-import { access, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { SERVER_SUITE_TIMEOUT_MS, withServerSuiteLane } from '../../../integration-tests/support/server-suite-lane.js';
 import { SUITE_LAUNCH_LOG } from '../../../integration-tests/support/suite-launch-evidence.js';
-import { parseJunit } from '../compare-junit.js';
+import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import nativeCounterparts from '../suite-native-counterparts.json';
 import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
-import { evidencePath, writeSuiteReport } from './suite-evidence.js';
-import { compareSuite, hasStackEvidence, originalOnlyKey, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
+import { evidencePath, retainSuiteEvidence, writeSuiteReport } from './suite-evidence.js';
+import { compareSuite, hasStackEvidence, originalOnlyKey, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, loadSuiteTraces, trackTraceRegressions } from './suite-trace-check.js';
 import { readTraces } from './traces.js';
 import { STARTUP_SEARCH_STATUS } from './trace-unstable.js';
@@ -129,14 +129,16 @@ export async function runSuite(
     throw error;
   });
   const [raw, logged] = await Promise.all([read(xml), read(launchLog)]);
-  const outcomes = parseJunit(raw);
+  const failures: JunitFailure[] = [];
+  const outcomes = parseJunit(raw, failures);
   const launches = new Set(logged.split('\n').filter(Boolean));
-  const failed = [...outcomes.values()].some((group) => group.includes('fail'));
+  const failed = failures.length > 0;
+  const result = { outcomes, launches, failures };
   if (outcomes.size === 0 || !/<\/testsuites>\s*$/.test(raw) || exit !== (failed ? 1 : 0)) {
     const diagnostic = stderr.trim().split('\n').slice(-8).join(' ').slice(-1500);
-    return { outcomes, launches, error: `Incomplete test run (exit ${exit}): ${diagnostic}` };
+    return { ...result, stderr, error: `Incomplete test run (exit ${exit}): ${diagnostic}` };
   }
-  return { outcomes, launches };
+  return failed ? { ...result, stderr } : result;
 }
 
 async function originalOnlyByFile(repoRoot: string, files: readonly string[]) {
@@ -169,7 +171,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     } });
     if (values.help) { console.log(SUITES_USAGE); return 0; }
     if (!values.left || !values.right || !values.lanes) throw new Error('--left, --right and --lanes are required.');
-    if (values.evidence !== undefined) evidencePath(repoRoot, values.evidence, values.report);
+    const reportPath = values.evidence === undefined ? undefined : evidencePath(repoRoot, values.evidence, values.report);
     const left = parseStack(values.left);
     const right = parseStack(values.right);
     const selectedLanes = parseLanes(values.lanes);
@@ -208,17 +210,19 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
         const leftEnv = suiteEnvironment(repoRoot, lane, left);
         const rightEnv = suiteEnvironment(repoRoot, lane, right);
         for (const file of files) {
-          const xml = join(directory, 'suite.xml');
+          const suiteDirectory = join(directory, lane, file);
+          await mkdir(suiteDirectory, { recursive: true });
+          const xml = { left: join(suiteDirectory, 'left.xml'), right: join(suiteDirectory, 'right.xml') };
           const suite = `integration-tests/${file}`;
           const location = `${lane} ${suite}`;
           let traceFailed = false;
           let traceRegression = false;
           const startupFrames = { left: 0, right: 0 };
           const run = async (side: 'left' | 'right', stack: Stack, env: NodeJS.ProcessEnv): Promise<SuiteRun> => {
-            if (!traces?.goldens.has(suite)) return runSuite(cwd, file, xml, env);
+            if (!traces?.goldens.has(suite)) return runSuite(cwd, file, xml[side], env);
             const traceDir = join(directory, 'trace');
             await rm(traceDir, { recursive: true, force: true });
-            const result = await runSuite(cwd, file, xml, { ...env, GARCON_TEST_TRACE_DIR: traceDir });
+            const result = await runSuite(cwd, file, xml[side], { ...env, GARCON_TEST_TRACE_DIR: traceDir });
             const excluded = { startupSearchStatus: 0 };
             const actual = await readTraces(traceDir, 'jsonl', true, excluded);
             startupFrames[side] = excluded.startupSearchStatus;
@@ -267,6 +271,21 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           for (const error of result.errors) details.push(`ERROR ${location}: ${error}`);
           for (const entry of result.originalOnly) details.push(`ORIGINAL ONLY ${location} :: ${entry.name}: original=pass, native=${entry.outcome}. ${entry.reason} Native: ${entry.nativeCounterpart}`);
           for (const test of result.failedBoth) details.push(`FAILED BOTH ${location} :: ${test}`);
+          for (const [side, run, peer] of [['left', before, after], ['right', after, before]] as const) {
+            for (const { test, text } of suiteFailures(run, peer)) {
+              const excerpt = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 4)
+                .map(line => line.slice(0, 400)).join(' | ');
+              if (excerpt) details.push(`ASSERTION ${location} :: ${test} (${side}): ${excerpt}`);
+            }
+          }
+          if (reportPath && (traceFailed || traceRegression || result.status === 'differing'
+            || before.stderr !== undefined || after.stderr !== undefined)) {
+            const raw = await retainSuiteEvidence(reportPath, lane, file, {
+              left: { xml: xml.left, stderr: before.stderr },
+              right: { xml: xml.right, stderr: after.stderr },
+            });
+            details.push(`RAW ${location}: ${raw}`);
+          }
           for (const test of result.skippedBoth) details.push(`SKIPPED BOTH ${location} :: ${test}`);
           if (result.inProcess) {
             const counterpart = counterparts[file];

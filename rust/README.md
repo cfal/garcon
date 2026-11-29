@@ -633,8 +633,10 @@ even when outcomes differ; `--report` then names the Markdown file in that
 directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
 build-machine mirror has no `.git`. Pull the evidence directory back through
 the wrapper and commit only the generated Markdown outcome reports (`*.md`).
-Raw test logs (`*.log`) and JUnit results (`*.xml`) are ignored in the evidence
-tree.
+For a failing or differing suite, the report shows the first lines of each
+failure and points to `raw/<report>/<lane>/<suite>/`. That ignored directory
+keeps each stack's JUnit XML and the Bun stderr log of any failed or incomplete
+run.
 
 Each file runs in a separate Bun process on each stack with concurrency one.
 Server files use the same lane setup as the regular integration runner.
