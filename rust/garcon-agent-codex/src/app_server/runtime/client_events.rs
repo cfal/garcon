@@ -104,40 +104,86 @@ mod tests {
 
     use super::*;
 
+    async fn fixture_client() -> (tempfile::TempDir, CodexAppServerClient) {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("fake-codex");
+        let script = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/oracles/app-server-fixture.ts"
+        );
+        tokio::fs::write(
+            &binary,
+            format!(
+                "#!/bin/sh\nexec bun '{}' \"$@\"\n",
+                script.replace('\'', "'\\''")
+            ),
+        )
+        .await
+        .unwrap();
+        tokio::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
+            .await
+            .unwrap();
+        let client =
+            CodexAppServerClient::new(CodexAppServerClientOptions::new(Rc::new(move |_| {
+                let command = binary.to_str().unwrap().to_owned();
+                async move {
+                    Ok(ResolvedCodexCli {
+                        command,
+                        source: CodexCommandSource::Path,
+                    })
+                }
+                .boxed_local()
+            })));
+        (directory, client)
+    }
+
+    #[tokio::test]
+    async fn the_client_keeps_its_wiring_until_it_shuts_down() {
+        LocalSet::new()
+            .run_until(async {
+                let (_directory, client) = fixture_client().await;
+                let logger = Rc::new(NoopLogger);
+                let held = Rc::strong_count(&logger);
+                let received = Rc::new(Cell::new(0));
+                let events = CodexClientEvents::buffer(
+                    &client,
+                    logger.clone(),
+                    {
+                        let received = received.clone();
+                        move |_, _| {
+                            received.set(received.get() + 1);
+                            Ok(())
+                        }
+                    },
+                    |_, _| Ok(()),
+                );
+                events.discard();
+                drop(events);
+                assert_eq!(Rc::strong_count(&logger), held + 1);
+                client
+                    .request("send-events", None::<&Value>, Some(Duration::from_secs(3)))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    received.get(),
+                    3,
+                    "the wiring outlives the handle that installed it"
+                );
+                client.shutdown().await.unwrap();
+                assert_eq!(
+                    Rc::strong_count(&logger),
+                    held,
+                    "shutdown releases the wiring"
+                );
+            })
+            .await;
+    }
+
     #[tokio::test]
     async fn buffers_early_notifications_and_requests_in_wire_order_until_activation() {
         LocalSet::new()
             .run_until(async {
-                let directory = tempfile::tempdir().unwrap();
-                let binary = directory.path().join("fake-codex");
-                let script = concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/tests/oracles/app-server-fixture.ts"
-                );
-                tokio::fs::write(
-                    &binary,
-                    format!(
-                        "#!/bin/sh\nexec bun '{}' \"$@\"\n",
-                        script.replace('\'', "'\\''")
-                    ),
-                )
-                .await
-                .unwrap();
-                tokio::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
-                    .await
-                    .unwrap();
-                let client = CodexAppServerClient::new(CodexAppServerClientOptions::new(Rc::new(
-                    move |_| {
-                        let command = binary.to_str().unwrap().to_owned();
-                        async move {
-                            Ok(ResolvedCodexCli {
-                                command,
-                                source: CodexCommandSource::Path,
-                            })
-                        }
-                        .boxed_local()
-                    },
-                )));
+                let (_directory, client) = fixture_client().await;
                 let methods = Rc::new(RefCell::new(Vec::new()));
                 let exit = Rc::new(Cell::new(None));
                 let events = CodexClientEvents::buffer(

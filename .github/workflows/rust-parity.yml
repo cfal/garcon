@@ -4,13 +4,9 @@ on:
   push:
     branches:
       - main
+      - rust-server
   pull_request:
   workflow_dispatch:
-    inputs:
-      native:
-        description: Also build the full Rust workspace and replay the native controller
-        type: boolean
-        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -44,7 +40,6 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Check the lift difference inventory
-        if: github.event_name == 'workflow_dispatch' && inputs.native
         run: bun test --max-concurrency=1 rust/parity/src/__tests__/known-differences-inventory.test.ts
 
       - name: Check Rust formatting
@@ -57,12 +52,12 @@ jobs:
         run: cargo test --locked --manifest-path rust/Cargo.toml --release
 
       - name: Build the Rust workspace
-        if: github.event_name == 'workflow_dispatch' && inputs.native
         run: cargo build --locked --manifest-path rust/Cargo.toml --release --workspace
 
-      - name: Build the front door
-        if: github.event_name != 'workflow_dispatch' || !inputs.native
-        run: bun run rust:build
+      - name: Exercise the native worker in both dial directions
+        env:
+          GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/rust/target/release/garcon-executor
+        run: cargo test --locked --manifest-path rust/Cargo.toml --release -p garcon-execution --test remote_client_interop -- --include-ignored
 
       # The original must replay its own recordings, so a TypeScript change to
       # recorded behavior fails here until the recordings are made again.
@@ -78,7 +73,9 @@ jobs:
         run: git diff --exit-code rust/parity/replay-report.md
 
       - name: Replay recordings against the native controller
-        if: github.event_name == 'workflow_dispatch' && inputs.native
         env:
           GARCON_RS_CONTROLLER: native
-        run: bun rust/parity/cli.ts replay --build rust/target/release/garcon-server --label native --allow-unported
+        run: bun rust/parity/cli.ts replay --build rust/target/release/garcon-server --label native --report rust/parity/replay-report-native.md
+
+      - name: Check the committed native replay report
+        run: git diff --exit-code rust/parity/replay-report-native.md

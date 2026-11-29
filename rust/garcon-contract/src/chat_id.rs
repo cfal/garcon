@@ -16,11 +16,16 @@ pub const CHAT_ID_LENGTH: usize = 16;
 
 // Without the `u` flag `\d` is ASCII-only in JavaScript, where it is Unicode
 // in the `regex` crate.
-static CHAT_ID_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[0-9]{16}$").expect("CHAT_ID_PATTERN compiles"));
-static LEGACY_SECONDS_CHAT_ID_PATTERN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[0-9]{10}$").expect("LEGACY_SECONDS_CHAT_ID_PATTERN compiles"));
+static CHAT_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    // INFALLIBLE: the fixed digit count is a valid regex quantifier.
+    Regex::new(r"^[0-9]{16}$").expect("CHAT_ID_PATTERN compiles")
+});
+static LEGACY_SECONDS_CHAT_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    // INFALLIBLE: the fixed digit count is a valid regex quantifier.
+    Regex::new(r"^[0-9]{10}$").expect("LEGACY_SECONDS_CHAT_ID_PATTERN compiles")
+});
 static LEGACY_MILLISECONDS_CHAT_ID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    // INFALLIBLE: the fixed digit count is a valid regex quantifier.
     Regex::new(r"^[0-9]{13}$").expect("LEGACY_MILLISECONDS_CHAT_ID_PATTERN compiles")
 });
 const MICROSECONDS_PER_MILLISECOND: u64 = 1_000;

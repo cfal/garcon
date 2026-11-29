@@ -422,7 +422,7 @@ async fn interrupt_acknowledgements_coalesce_and_cannot_reopen_a_finished_turn()
                 assert_eq!(tokio::join!(first, second), (accepted, accepted));
                 assert_eq!(interrupt.current().is_some(), accepted);
                 client.shutdown().await.unwrap();
-                detach();
+                drop(detach);
                 assert_eq!(reopened.get(), reopen);
                 let frames: Vec<_> = fixture.frames().into_iter()
                     .filter(|frame| frame["method"] == "turn/interrupt").collect();
@@ -490,7 +490,7 @@ async fn confirms_settings_when_notification_precedes_the_rpc_response() {
             assert!(!source.has_pending_configuration());
             source.update(&target).await.unwrap();
             client.shutdown().await.unwrap();
-            detach();
+            drop(detach);
             let frames = fixture.frames();
             let mut updates = frames
                 .iter()
@@ -727,6 +727,38 @@ async fn shares_cached_discovery_misses_until_an_explicit_refresh() {
                 2
             );
             utility.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn utility_client_events_registration_lives_with_the_cached_client_and_ends_on_close() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let logger = Rc::new(DiscoveryLogger::default());
+            let created = Rc::new(RefCell::new(None));
+            let utility = CodexAppServerUtility::new(
+                Rc::new({
+                    let fixture = fixture.clone();
+                    let created = created.clone();
+                    move || {
+                        let client = CodexAppServerClient::new(fixture.options(""));
+                        *created.borrow_mut() = Some(client.clone());
+                        Ok(client)
+                    }
+                }),
+                logger.clone(),
+                NativePathDiscoveryRefreshLimiter::default(),
+            );
+            let held = Rc::strong_count(&logger);
+            utility.get_thread_list_cache(false).await.unwrap();
+            assert_eq!(Rc::strong_count(&logger), held + 1);
+            // Another holder keeps the client alive, so only its shutdown can release the wiring.
+            let alive = created.borrow().clone().unwrap();
+            utility.shutdown().await;
+            assert_eq!(Rc::strong_count(&logger), held);
+            drop(alive);
         })
         .await;
 }
@@ -1291,7 +1323,7 @@ async fn dispatches_rpc_failures_and_string_ids_and_continues_after_a_listener_f
         assert_eq!(rpc.message, "Synthetic RPC error");
         assert_eq!(rpc.data.as_ref().unwrap()["reason"], "synthetic");
         client.shutdown().await.unwrap();
-        unsubscribe();
+        drop(unsubscribe);
         assert!(fixture.frames().iter().any(|frame| frame == &json!({"id":"string-id","result":{"decision":"decline"}})));
         let events = events.borrow();
         assert!(events.iter().any(|event| matches!(event, CodexAppServerEvent::Notification(value) if value.method == "two")));

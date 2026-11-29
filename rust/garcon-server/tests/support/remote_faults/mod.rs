@@ -10,7 +10,9 @@ use garcon_base::{
 };
 use garcon_contract::executors::ExecutorBulkAvailability;
 use garcon_execution::{
-    executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory},
+    executor_manager_ports::{
+        BindReverseRequests, CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory,
+    },
     remote_client::{RemoteExecutorClientFactory, test_client_with_grace},
 };
 use garcon_executor::testing::WorkerFixture;
@@ -57,6 +59,7 @@ impl Fixture {
     async fn start<T>(
         controller_dials: bool,
         grace_ms: Option<u64>,
+        bind_reverse_requests: BindReverseRequests,
         customize: impl FnOnce(AgentResourceScope, &mut AgentIntegration) -> T,
     ) -> (Self, T) {
         let temp = tempfile::tempdir().unwrap();
@@ -79,7 +82,7 @@ impl Fixture {
             link: controller.clone(),
             previous_inventory: None,
             report_setup_error: Rc::new(|error| eprintln!("fixture setup: {error}")),
-            bind_reverse_requests: Rc::new(|_| {}),
+            bind_reverse_requests,
             logger: Rc::new(create_logger("remote-fault-test")),
         };
         let client = match grace_ms {
@@ -173,6 +176,10 @@ impl Fixture {
             .unwrap();
     }
 
+    pub async fn start_cli_gateway(&self) {
+        self.worker.start_cli_gateway(&self.project).await.unwrap();
+    }
+
     async fn dispose(self) {
         self.client.dispose().await.unwrap();
         self.worker.dispose().await;
@@ -192,6 +199,28 @@ pub async fn in_both_directions_with_provider<T>(
 
 pub async fn in_both_directions_with_grace<T>(
     grace_ms: Option<u64>,
+    configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
+    test: impl AsyncFnMut(&Fixture, T),
+) {
+    run_both_directions(grace_ms, Rc::new(|_| {}), configure, test).await;
+}
+
+pub async fn in_both_directions_with_reverse_requests(
+    bind: BindReverseRequests,
+    mut test: impl AsyncFnMut(&Fixture),
+) {
+    run_both_directions(
+        None,
+        bind,
+        |_, _| (),
+        async |fixture, ()| test(fixture).await,
+    )
+    .await;
+}
+
+async fn run_both_directions<T>(
+    grace_ms: Option<u64>,
+    bind: BindReverseRequests,
     mut configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     mut test: impl AsyncFnMut(&Fixture, T),
 ) {
@@ -200,7 +229,8 @@ pub async fn in_both_directions_with_grace<T>(
             for controller_dials in [true, false] {
                 timeout(LIMIT, async {
                     let (fixture, data) =
-                        Fixture::start(controller_dials, grace_ms, &mut configure).await;
+                        Fixture::start(controller_dials, grace_ms, bind.clone(), &mut configure)
+                            .await;
                     test(&fixture, data).await;
                     fixture.dispose().await;
                 })

@@ -3,7 +3,7 @@
 //! relays its logs and mirrors its lifetime.
 
 use std::process::{ExitStatus, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
@@ -59,7 +59,7 @@ fn parse_ready_line(line: &str) -> Option<ReadyLine<'_>> {
 /// Returns the readiness line rewritten to announce `public_url`, signalling
 /// `ready` with the original's origin, or `None` for any other line.
 fn rewrite_ready_line(line: &[u8], public_url: &str, ready: &ReadySignal) -> Option<Vec<u8>> {
-    let mut pending = ready.lock().expect("ready signal lock");
+    let mut pending = ready.lock().unwrap_or_else(PoisonError::into_inner);
     pending.as_ref()?;
     let text = std::str::from_utf8(line).ok()?;
     let parsed = parse_ready_line(text.strip_suffix('\n').unwrap_or(text))?;
@@ -147,7 +147,9 @@ pub async fn start(
     // of the original; the original's own port is ephemeral.
     command.args(["--runtime-origin", runtime_origin]);
     let mut child = command.spawn()?;
+    // INFALLIBLE: stdout is configured as a pipe before spawn.
     let stdout = child.stdout.take().expect("stdout is piped");
+    // INFALLIBLE: stderr is configured as a pipe before spawn.
     let stderr = child.stderr.take().expect("stderr is piped");
     let (ready_tx, ready_rx) = oneshot::channel();
     let ready: ReadySignal = Arc::new(Mutex::new(Some(ready_tx)));
