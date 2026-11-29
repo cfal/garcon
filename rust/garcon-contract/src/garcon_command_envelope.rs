@@ -758,11 +758,51 @@ mod tests {
     }
 
     #[test]
-    fn suffix_memoization_is_independent_of_lookup_order_after_sheltered_closers() {
+    fn suffix_memoization_is_scoped_to_its_message_command_family_and_parse_boundary() {
+        let first = r#"<garcon-start-agent ref="first">First.</garcon-start-agent>"#;
+        let second = r#"<garcon-resume-agent ref="second" chat-id="1111111111111111">Second.</garcon-resume-agent>"#;
+        let content = format!("{first}\n{second}\n</garcon-start-agent>");
+        let first_end = first.len();
+        let second_start = first_end + 1;
+        let second_end = second_start + second.len();
+        let content_end = content.len() as f64;
+        let mut scanner = GarconEnvelopeScanner::new(&content);
+        assert_eq!(
+            scanner.span_at(0.0, first_end as f64).unwrap().end,
+            Some(first_end)
+        );
+        assert_eq!(scanner.span_at(0.0, content_end).unwrap().end, None);
+        assert_eq!(
+            scanner
+                .span_at(second_start as f64, content_end)
+                .unwrap()
+                .end,
+            Some(second_end)
+        );
+        assert_eq!(
+            scanner.span_at(0.0, second_end as f64).unwrap().end,
+            Some(first_end)
+        );
+        assert_eq!(
+            GarconEnvelopeScanner::new(first)
+                .span_at(0.0, first_end as f64)
+                .unwrap()
+                .end,
+            Some(first_end)
+        );
+    }
+
+    #[test]
+    fn suffix_memoization_is_independent_of_span_lookup_order_after_sheltered_closers() {
         for family in ["start-agent", "resume-agent"] {
+            let other = if family == "start-agent" {
+                "resume-agent"
+            } else {
+                "start-agent"
+            };
             let command = format!("<garcon-{family}>Synthetic.</garcon-{family}>");
             for shelter in [command.clone(), format!("```xml\n{command}\n```")] {
-                let content = format!("{command}\n{shelter}\n<garcon-schedule\n");
+                let content = format!("{command}\n{shelter}\n<garcon-{other}\n");
                 let end = content.len() as f64;
                 let second_start = (command.len() + 1) as f64;
                 let mut scanner = GarconEnvelopeScanner::new(&content);
@@ -774,6 +814,99 @@ mod tests {
                 reverse.span_at(second_start, end);
                 assert_eq!(reverse.span_at(0.0, end), Some(first));
             }
+        }
+    }
+
+    #[test]
+    fn suffix_and_message_scans_require_the_same_complete_fence_delimiter() {
+        let command = r#"<garcon-start-agent ref="task">Synthetic.</garcon-start-agent>"#;
+        for (close, expected_end) in [
+            ("```\r\r", None),
+            ("```example", None),
+            ("```", Some(command.len())),
+            ("```\r", Some(command.len())),
+            ("``` \r", Some(command.len())),
+        ] {
+            let content = format!("{command}\n```xml\n{command}\n{close}");
+            assert_eq!(
+                garcon_envelope_span_at(&content, 0.0, content.len() as f64)
+                    .unwrap()
+                    .end,
+                expected_end,
+                "{close:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn envelope_recovery_stays_within_the_supplied_parse_boundary() {
+        let opener = "<garcon-start-agent>";
+        let content = format!("{opener}<garcon-schedule />body</garcon-start-agent>");
+        for end in [opener.len() - 1, content.len() - 1] {
+            assert_eq!(
+                garcon_envelope_span_at(&content, 0.0, end as f64).and_then(|span| span.end),
+                None
+            );
+        }
+        assert_eq!(
+            garcon_envelope_span_at(&content, 0.0, content.len() as f64)
+                .unwrap()
+                .end,
+            Some(content.len())
+        );
+    }
+
+    #[test]
+    fn deeply_nested_envelopes_are_scanned_without_recursive_calls() {
+        let content =
+            "<garcon-start-agent>".repeat(10_000) + &"</garcon-start-agent>".repeat(10_000);
+        assert_eq!(
+            garcon_envelope_span_at(&content, 0.0, content.len() as f64)
+                .unwrap()
+                .end,
+            Some(content.len())
+        );
+        assert_eq!(
+            garcon_envelope_span_at(&content, 0.0, (content.len() - 1) as f64)
+                .unwrap()
+                .end,
+            None
+        );
+    }
+
+    #[test]
+    fn quoted_delimiters_and_escaped_tag_text_cannot_change_the_outer_span() {
+        let content =
+            r#"<garcon-schedule ignored="a > b">&lt;garcon-schedule&gt;</garcon-schedule>"#;
+        assert_eq!(
+            garcon_envelope_span_at(content, 0.0, content.len() as f64)
+                .unwrap()
+                .end,
+            Some(content.len())
+        );
+    }
+
+    #[test]
+    fn opaque_contents_cannot_close_or_nest_the_surrounding_envelope() {
+        for (open, close) in [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?example", "?>")] {
+            let content = format!(
+                "<garcon-start-agent>{open}</garcon-start-agent><garcon-schedule>{close}</garcon-start-agent>"
+            );
+            assert_eq!(
+                garcon_envelope_span_at(&content, 0.0, content.len() as f64)
+                    .unwrap()
+                    .end,
+                Some(content.len()),
+                "{open}"
+            );
+            let end = content.find(close).unwrap() + close.len() - 1;
+            assert_eq!(
+                garcon_envelope_span_at(&content, 0.0, end as f64)
+                    .unwrap()
+                    .end,
+                None,
+                "{open}"
+            );
         }
     }
 
