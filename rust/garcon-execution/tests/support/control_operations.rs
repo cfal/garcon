@@ -662,3 +662,30 @@ async fn control_operations_announce_the_entry_even_if_the_caller_drops_after_co
         "{effects:?}",
     );
 }
+
+#[tokio::test]
+async fn discarding_a_dequeue_preserves_earlier_dispatch_receipts_without_adding_one_for_the_discard()
+ {
+    let harness = Harness::new();
+    let controls = &harness.operations;
+    for entry in ["first", "second"] {
+        controls
+            .create("chat", &create_input(entry, Vec::new()), None)
+            .await
+            .unwrap();
+    }
+    controls
+        .dequeue_next_turn("chat", |_| Ok(DequeuedTurnAdmission::Inserted))
+        .await
+        .unwrap();
+    let before = controls.read("chat").await.unwrap();
+    assert!(matches!(&before.recently_dispatched[..], [receipt] if receipt.entry_id == "first"));
+
+    controls
+        .dequeue_next_turn("chat", |_| Ok(DequeuedTurnAdmission::Discarded))
+        .await
+        .unwrap();
+    let after = controls.read("chat").await.unwrap();
+    assert!(after.entries.is_empty());
+    assert_eq!(after.recently_dispatched, before.recently_dispatched);
+}

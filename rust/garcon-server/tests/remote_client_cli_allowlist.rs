@@ -9,7 +9,6 @@ use std::{cell::RefCell, collections::BTreeSet, fs, path::Path, rc::Rc};
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{StreamExt, stream};
-use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_cli::{discovery::RuntimeConnection, garcon_client::GarconClient};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -29,25 +28,19 @@ use garcon_contract::{
     chat_transient_feed::ChatTransientControlAction,
     chat_view::ChatMessagesRequest,
     cli_presentation::{CliBodyDisclosure, CliPresentation, CliRowFormat},
-    cli_runtime_paths::cli_gateway_runtime_file,
     executors::{CreateExecutorRequest, ExecutorConnectionTarget, UpdateExecutorRequest},
-    server_runtime::{CliRuntimeDescriptor, parse_cli_runtime_descriptor},
     ticket_commands::{HttpTicketMutationRequest, TicketMutationPayload},
     tickets::{TicketHistoryQuery, TicketListQuery, TicketReadQuery},
 };
 use garcon_execution::remote_client::cli_dispatcher::{
-    CliDispatchAccess, CliRouteResponse, ControllerCliDispatcher, ControllerCliRoutes,
-    DelegatedCliContext,
+    CliRouteResponse, ControllerCliRoutes, DelegatedCliContext,
 };
 use garcon_js::{OptionalNullable, json::Opaque};
-use garcon_link::{
-    cli_protocol::{CLI_OPERATIONS, CliHttpRequest},
-    message_session::SessionError,
-};
-use serde_json::{Value, json};
+use garcon_link::cli_protocol::{CLI_OPERATIONS, CliHttpRequest};
+use remote_faults::cli::{CONTROLLER, bind_dispatcher, gateway};
+use serde_json::json;
 use syn::{ImplItem, ItemImpl, Type, Visibility, visit::Visit};
 
-const CONTROLLER: &str = "controller";
 const CHAT: &str = "1234567890123456";
 const TARGET: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const TICKET: &str = "synthetic";
@@ -90,53 +83,17 @@ impl ControllerCliRoutes for RecordingRoutes {
 #[tokio::test]
 async fn every_rust_client_operation_is_forwarded_and_nothing_else_is_allowlisted() {
     let routes = Rc::new(RecordingRoutes::default());
-    let dispatcher = Rc::new(ControllerCliDispatcher::new(
-        routes.clone(),
-        CONTROLLER.into(),
-        None,
-        Rc::new(|| false),
-        Rc::new(ActivityTracker::default()),
-    ));
     remote_faults::in_both_directions_with_reverse_requests(
-        Rc::new(move |rpc| {
-            let endpoint = Rc::downgrade(&rpc);
-            let dispatcher = dispatcher.clone();
-            rpc.handle(Rc::new(move |call, signal, guard, _| {
-                let endpoint = endpoint.clone();
-                let dispatcher = dispatcher.clone();
-                Box::pin(async move {
-                    assert_eq!(call.method, "controllerCli.request");
-                    assert!(call.integration_id.is_empty());
-                    let access = CliDispatchAccess::from_rpc(
-                        &endpoint.upgrade().unwrap(),
-                        signal,
-                        Rc::new(|| Ok(())),
-                        Rc::new(|| Ok(())),
-                    );
-                    let reply = dispatcher
-                        .request(call.request.as_value(), &access, &guard)
-                        .await
-                        .map_err(SessionError::from)?;
-                    Ok(Some(serde_json::to_value(reply).unwrap().into()))
-                })
-            }));
-        }),
+        bind_dispatcher(routes.clone()),
         async |fixture| {
-            fixture.start_cli_gateway().await;
-            let raw = fs::read(cli_gateway_runtime_file(&fixture.project)).unwrap();
-            let CliRuntimeDescriptor::ExecutorCli(gateway) =
-                parse_cli_runtime_descriptor(&garcon_js::json::from_slice::<Value>(&raw).unwrap())
-                    .unwrap()
-            else {
-                panic!("expected worker gateway descriptor");
-            };
+            let gateway = gateway(fixture).await;
             let client = GarconClient::new(RuntimeConnection {
-                base_url: gateway.endpoint.base_url,
+                base_url: gateway.base_url,
                 instance_id: CONTROLLER.into(),
-                endpoint_instance_id: gateway.endpoint.instance_id,
+                endpoint_instance_id: gateway.instance_id,
                 default_executor_id: fixture.client.get_info(None).await.unwrap().executor_id,
                 workspace_name: None,
-                local_capability: gateway.endpoint.local_capability,
+                local_capability: gateway.local_capability,
                 workspace_dir: None,
             });
             let covered = exercise(&client, &routes).await;

@@ -326,7 +326,7 @@ for the individual barriers and remaining gaps:
 | --- | --- |
 | `executor-git-prefetch-cancellation`, `executor-history-cancellation`, `executor-launch-cancellation`, `executor-launch-reconnect`, `executor-permission-reconnect`, `executor-project-cancellation`, `executor-resource-retention`, `executor-scheduler-isolation`, `executor-session-setup` | `garcon-server/tests/remote_client_<name>.rs` |
 | `executor-terminal-pressure` | `garcon-executor/src/terminal_rpc_server/terminal_pressure.rs` |
-| `executor-cli-response-limits` | `garcon-execution/tests/remote_client_cli_dispatcher.rs` and the gateway tests |
+| `executor-cli-response-limits` | `garcon-server/tests/remote_client_cli_response_limits.rs` |
 | `chat-activity-recovery` (delayed launch rejection, startup contention, held replacement) | foundation 26204d896 |
 | `chat-canvases-durability` (directory sync fault on POST, PUT, DELETE retries) | foundation fce79e288 |
 | `delegated-start-interleavings`, `garcon-agent-command-reload` | agent-pi ba063a7d1 |

@@ -471,6 +471,20 @@ impl Fixture {
         }
     }
 
+    fn initialize_empty_view(&self) -> garcon_ledger::contracts::TranscriptViewId {
+        self.store
+            .initialize_current_view(
+                CHAT,
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap()
+            .view_id
+    }
+
     async fn commit_row(&self) -> oneshot::Sender<()> {
         let (release, hold) = oneshot::channel();
         drop(
@@ -491,22 +505,12 @@ impl Fixture {
             }
             TranscriptCommitWork::Complete(Ok(()))
         }));
-        let view = self
-            .store
-            .initialize_current_view(
-                CHAT,
-                InitializeViewInput {
-                    view_id: None,
-                    content_start_ordinal: 1,
-                    rows: &[],
-                },
-            )
-            .unwrap();
+        let view_id = self.initialize_empty_view();
         self.ledger
             .append_chat_row(
                 CHAT,
                 AppendChatRowInput {
-                    view_id: &view.view_id,
+                    view_id: &view_id,
                     client_message_id: "row-1",
                     presentation: &CliPresentation::Info,
                     format: CliRowFormat::Plain,
