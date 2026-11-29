@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compareOutcomes, parseJunit, readReports } from '../../compare-junit.js';
+import { compareOutcomes, junitTestKey, parseJunit, readReports, type JunitFailure } from '../../compare-junit.js';
 
 test('distinguishes same-name cases within a file and classifies their outcomes', () => {
   const xml = `<testsuites><testsuite name="a.test.ts">
@@ -45,4 +45,18 @@ test('rejects duplicate identities across separate reports on the same side', as
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('captures decoded assertion text against the exact JUnit occurrence', () => {
+  const failures: JunitFailure[] = [];
+  const entry = (body: string) => `<testcase file="tests/a.test.ts" classname="suite" name="repeat">${body}</testcase>`;
+  const outcomes = parseJunit(entry('')
+    + entry('<failure message="short">AssertionError: expect(&lt;x&gt;)&#10;Expected: &quot;a&quot;&#xA;Received: &amp;#10;</failure>')
+    + entry('<error message="timed out" />'), failures);
+  const key = junitTestKey('tests/a.test.ts', 'suite', 'repeat');
+  expect(outcomes.get(key)).toEqual(['pass', 'fail', 'fail']);
+  expect(failures).toEqual([
+    { key, index: 1, text: 'AssertionError: expect(<x>)\nExpected: "a"\nReceived: &#10;' },
+    { key, index: 2, text: 'timed out' },
+  ]);
 });
