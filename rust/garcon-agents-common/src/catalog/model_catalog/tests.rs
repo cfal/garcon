@@ -58,7 +58,7 @@ fn catalog(warnings: Rc<Warnings>, discover: DiscoverModels) -> ModelCatalog {
 }
 
 #[tokio::test]
-async fn discovery_failure_is_visible_to_strict_and_native_callers_only() {
+async fn preserves_static_models_when_non_strict_discovery_fails() {
     let warnings = Rc::new(Warnings::default());
     let catalog = catalog(
         warnings.clone(),
@@ -78,15 +78,25 @@ async fn discovery_failure_is_visible_to_strict_and_native_callers_only() {
             )])
         )]
     );
+}
+
+#[tokio::test]
+async fn keeps_strict_discovery_failures_visible() {
+    let warnings = Rc::new(Warnings::default());
+    let mut catalog = catalog(
+        warnings.clone(),
+        Box::new(|_| Box::pin(async { Err("discovery failed".into()) })),
+    );
+    catalog.requires_strict_model_discovery = true;
     let mut native = request(false);
     native.require_native_discovery = Some(RequireNativeDiscovery);
     for request in [request(true), native] {
         assert_eq!(
             catalog.snapshot(request).await.unwrap_err().to_string(),
-            "synthetic provider payload"
+            "discovery failed"
         );
     }
-    assert_eq!(warnings.0.borrow().len(), 1);
+    assert!(warnings.0.borrow().is_empty());
 }
 
 #[tokio::test]

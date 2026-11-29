@@ -1,9 +1,10 @@
 use std::ffi::OsString;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use garcon_cases::fixtures::write_executable;
 use garcon_contract::gh::{
     CreatePullRequestCommentRequest, GetPullRequestRequest, GetPullRequestReviewTargetRequest,
     GhActorIdentity, GhAvailabilityReason, GhRepositoryIdentity, ListPullRequestsRequest,
@@ -58,15 +59,15 @@ impl Fixture {
         symlink(&bun, bin.path().join("bun")).unwrap();
         symlink(real_executable("git"), bin.path().join("git")).unwrap();
         let gh = bin.path().join("gh");
-        std::fs::copy(
-            concat!(
+        write_executable(
+            &gh,
+            include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../server/remote/__tests__/fixtures/fake-gh.js"
-            ),
-            &gh,
+            )),
+            0o755,
         )
         .unwrap();
-        std::fs::set_permissions(gh, std::fs::Permissions::from_mode(0o755)).unwrap();
         Self { repo, bin, bun }
     }
 
@@ -504,8 +505,7 @@ impl Runner {
         let bin = tempfile::tempdir().unwrap();
         if !script.is_empty() {
             let gh = bin.path().join("gh");
-            std::fs::write(&gh, format!("#!/bin/sh\n{script}\n")).unwrap();
-            std::fs::set_permissions(gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_executable(&gh, format!("#!/bin/sh\n{script}\n"), 0o755).unwrap();
         }
         Self { cwd, bin }
     }

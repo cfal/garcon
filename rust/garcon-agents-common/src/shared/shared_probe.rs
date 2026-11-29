@@ -230,7 +230,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_aborted_caller_leaves_no_failure_behind() {
+    async fn leaves_no_unhandled_rejection_when_the_caller_had_already_aborted() {
         LocalSet::new()
             .run_until(async {
                 let in_flight: InFlightProbes<i32> = Rc::default();

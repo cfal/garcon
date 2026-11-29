@@ -302,6 +302,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pulls_only_on_demand_and_forwards_consumer_cancellation() {
+        let (dropped, mut stopped) = oneshot::channel();
+        let reads = Arc::new(AtomicU32::new(0));
+        let mut body = stream_body(ObservedReader {
+            reads: reads.clone(),
+            dropped: Some(dropped),
+            remaining: (FILE_CHUNK_BYTES * 2) as u64,
+        });
+        assert_eq!(reads.load(Ordering::Relaxed), 0);
+
+        let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(first.len(), FILE_CHUNK_BYTES);
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+
+        drop(body);
+        stopped.try_recv().unwrap();
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
     async fn a_stalled_client_does_not_drain_the_source_and_disconnect_drops_it() {
         LocalSet::new().run_until(async {
             const TOTAL_CHUNKS: u32 = 1024;

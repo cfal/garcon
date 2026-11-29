@@ -180,9 +180,15 @@ mod tests {
             .kill_on_drop(true)
             .args([
                 "-c",
-                "(trap 'printf received > received; exit 0' TERM; touch ready; sleep 3; exit 0) &
-             trap 'wait; exit' TERM
-             wait",
+                r#"trap 'wait; exit' TERM
+                (
+                    sleep 3 &
+                    sleeper=$!
+                    trap 'kill -KILL "$sleeper"; wait "$sleeper"; printf received > received; exit 0' TERM
+                    : > ready
+                    wait "$sleeper"
+                ) &
+                wait"#,
             ]);
         let mut child = spawn_in_own_session(&mut command).unwrap();
         let pid = i32::try_from(child.id().unwrap()).unwrap();

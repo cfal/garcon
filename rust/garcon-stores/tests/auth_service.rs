@@ -251,6 +251,46 @@ async fn separate_changes_preserve_owner_and_atomically_issue_the_next_revision(
     assert_eq!(login.user.username, "owner-next");
 }
 
+async fn active(service: &AuthService, token: &str) -> Option<VerifiedAuthClaims> {
+    service
+        .tokens
+        .verify_auth_token_claims(&service.store, Some(token))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn credential_changes_retain_the_session_and_deadline_so_old_proofs_revoke_delayed_replacements()
+ {
+    let f = Fixture::new().await;
+    let first_token = f.service.register(&login(), &f.cancel).await.unwrap().token;
+    let first = active(&f.service, &first_token).await.unwrap();
+    let replacement = f.rename(&first, &f.cancel).await.unwrap();
+
+    let retained = active(&f.service, &replacement.token).await.unwrap();
+    assert_eq!(
+        (
+            retained.identity.owner_key.as_str(),
+            retained.identity.session_id.as_str(),
+            retained.expires_at_ms
+        ),
+        (
+            first.identity.owner_key.as_str(),
+            first.identity.session_id.as_str(),
+            first.expires_at_ms
+        )
+    );
+    assert_eq!(retained.identity.credential_revision, 2);
+
+    f.service
+        .store
+        .revoke_session(&first.identity.owner_key, &first.identity.session_id)
+        .await
+        .unwrap();
+    assert_eq!(active(&f.service, &first_token).await, None);
+    assert_eq!(active(&f.service, &replacement.token).await, None);
+}
+
 #[tokio::test]
 async fn cancelled_verification_retains_admission_until_actual_settlement() {
     let f = Fixture::new().await;
@@ -397,7 +437,7 @@ async fn revision_exhaustion_cannot_sign_write_or_wrap() {
 }
 
 #[tokio::test]
-async fn wrong_password_no_op_and_expired_sessions_cannot_commit() {
+async fn wrong_password_no_op_local_principal_and_expired_sessions_cannot_commit() {
     let f = Fixture::new().await;
     let principal = f.register().await;
     let mut expired = principal.clone();
@@ -606,6 +646,20 @@ async fn write_failure_preserves_the_correct_authority() {
         .unwrap();
         assert!(restarted.is_current(&principal.identity.owner_key, if renamed { 2 } else { 1 }));
     }
+}
+
+#[tokio::test]
+async fn pre_writer_failures_retain_the_previous_snapshot() {
+    let f = Fixture::new().await;
+    let principal = f.register().await;
+    let store = &f.service.store;
+    let previous = store.snapshot().await.unwrap();
+    f.writer.reject_before_rename.set(true);
+
+    let failure = f.rename(&principal, &f.cancel).await.unwrap_err();
+
+    assert_eq!(code(&*failure), ErrorCode::AUTH_SAVE_FAILED);
+    assert!(Rc::ptr_eq(&previous, &store.snapshot().await.unwrap()));
 }
 
 #[tokio::test]

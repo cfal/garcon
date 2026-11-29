@@ -1,4 +1,7 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use garcon_contract::{chat_command_contracts::PermissionDecisionPayload, chat_types::ChatMessage};
 use garcon_interface::producer::{
@@ -7,7 +10,7 @@ use garcon_interface::producer::{
 };
 use garcon_js::{clock::ManualClock, date_parse::date_parse};
 use garcon_ledger::{
-    contracts::{LedgerRow, LedgerRowData, RunOrigin, RunOutcome},
+    contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData, RunOrigin, RunOutcome},
     errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::GarconCommandDispatch,
     presentation::ledger_rows_to_messages,
@@ -27,6 +30,10 @@ use super::{
 };
 
 const NEXT_RUN: &str = "next-run";
+const START: &str = "<garcon-start-agent ref=\"task\" async=\"true\" agent=\"codex\" model=\"example\">Synthetic task.</garcon-start-agent>";
+const RESUME: &str = "<garcon-resume-agent ref=\"followup\" chat-id=\"2000000000000000\">Continue.</garcon-resume-agent>";
+const STOP: &str = "<garcon-stop-agent chat-id=\"2000000000000000\" remove=\"true\" />";
+const SCHEDULE: &str = "<garcon-schedule every=\"5m\" />";
 
 struct Fixture {
     service: Rc<TranscriptLedgerService>,
@@ -669,6 +676,80 @@ async fn commits_a_hidden_row_before_dispatching_a_marker_only_request() {
             assert!(rows[0].provider_meta.is_none());
             assert!(ledger_rows_to_messages(CHAT, &rows).is_empty());
             assert!(message_for_conversation_row(&rows[0]).is_none());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn commits_mixed_visible_private_drafts_before_dispatch_with_each_actual_request_ordinal() {
+    LocalSet::new()
+        .run_until(async {
+            let dispatches = Rc::new(RefCell::new(Vec::new()));
+            let observed = dispatches.clone();
+            let fixture = Fixture::with_options(|store, options| {
+                let store = store.clone();
+                options.command_sink = Some(Rc::new(move |event| {
+                    let GarconCommandDispatch::Request { source, command } = event else {
+                        panic!("expected a committed command request");
+                    };
+                    assert_eq!((source.chat_id, source.view_id.as_str(), source.run_id, source.at),
+                        (CHAT, VIEW, Some(RUN), AT));
+                    let committed = store.current_rows(CHAT)?;
+                    assert_eq!(committed.len(), 6);
+                    let row = &committed[source.request_ordinal as usize - 1];
+                    let LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(detail), .. } = &row.data else {
+                        panic!("expected command evidence");
+                    };
+                    let command = garcon_js::json::Opaque::from_value(serde_json::to_value(command)?);
+                    assert_eq!(row.ordinal, source.request_ordinal);
+                    assert_eq!(&detail["command"], command.as_value());
+                    observed.borrow_mut().push((row.ordinal, command["type"].as_str().unwrap().to_owned()));
+                    Ok(())
+                }));
+            });
+            fixture.begin(RUN);
+            let AgentProducerEvent::Rows { rows: mut batch } = rows(&format!("{START}\nRetained\n{SCHEDULE}")) else {
+                unreachable!();
+            };
+            let AgentProducerEvent::Rows { rows: second } = rows(&format!("{SCHEDULE}\n{START}\n{RESUME}")) else {
+                unreachable!();
+            };
+            batch.extend(second);
+            fixture.sink.publish(AgentProducerEvent::Rows { rows: batch }).unwrap();
+            assert_eq!(dispatches.borrow().iter().map(|(ordinal, kind)| (*ordinal, kind.as_str())).collect::<Vec<_>>(),
+                [(2, "start-agent"), (3, "schedule"), (4, "schedule"), (5, "start-agent"), (6, "resume-agent")]);
+            let committed = fixture.store.current_rows(CHAT).unwrap();
+            let visible = garcon_ledger::presentation::ledger_rows_to_transcript_messages(CHAT, &committed);
+            assert_eq!(visible.len(), 1);
+            assert_eq!(visible[0].ordinal.0, 1.0);
+            assert!(matches!(&visible[0].message, ChatMessage::Assistant(message) if message.content == "Retained"));
+            fixture.store.close_chat(CHAT).unwrap();
+            assert_eq!(fixture.store.current_rows(CHAT).unwrap(), committed);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_invoke_either_action_when_the_atomic_append_fails() {
+    LocalSet::new()
+        .run_until(async {
+            let dispatches = Rc::new(Cell::new(0));
+            let observed = dispatches.clone();
+            let fixture = Fixture::with_options(|_, options| {
+                options.command_sink = Some(Rc::new(move |_| {
+                    observed.set(observed.get() + 1);
+                    Ok(())
+                }));
+            });
+            let db = rusqlite::Connection::open(fixture.root.path().join(CHAT).join("ledger.sqlite")).unwrap();
+            db.execute_batch("CREATE TRIGGER fail_command_write BEFORE INSERT ON transcript_rows
+                WHEN NEW.ordinal = 2 BEGIN SELECT RAISE(FAIL, 'synthetic command append failure'); END").unwrap();
+            db.close().unwrap();
+            let error = fixture.sink.publish(rows(&format!("Retained\n{START}\n{RESUME}\n{STOP}\n{SCHEDULE}"))).unwrap_err();
+            assert!(matches!(error.downcast_ref(), Some(LedgerError::Fenced { .. })));
+            assert_eq!(dispatches.get(), 0);
+            assert!(fixture.store.current_rows(CHAT).unwrap().is_empty());
+            assert_eq!(fixture.store.high_watermark(CHAT).unwrap().ordinal, 0);
         })
         .await;
 }

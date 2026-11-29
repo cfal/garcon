@@ -9,6 +9,7 @@ use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode}
 use garcon_interface::resources::ExecutorResult;
 use garcon_outbound::provider_http::ProviderHttpError;
 use serde::Deserialize;
+use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, ChildStdout, Command};
@@ -479,6 +480,79 @@ async fn reply(socket: &mut TcpStream, status: &str, content_type: &str, body: &
     socket.shutdown().await.unwrap();
 }
 
+async fn read_fixture_json_body(
+    body: &str,
+    declared_length: usize,
+) -> ExecutorResult<serde_json::Value> {
+    let listener = TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let serving = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        take_request(&mut socket).await;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {declared_length}\r\nConnection: close\r\n\r\n{body}"
+        );
+        socket.write_all(response.as_bytes()).await.unwrap();
+        socket.shutdown().await.unwrap();
+    };
+    let reading = async {
+        let response = post_json(&url, HeaderMap::new(), &json!({})).await?;
+        read_json_response(response, "Synthetic source").await
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(reading, serving).0
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn parses_a_json_body() {
+    const TEST: &str = "shared::provider_http::tests::parses_a_json_body";
+    if env::var_os(MODE).is_none() {
+        run_child(child_command(TEST, "isolated", "")).await;
+        return;
+    }
+    let body = r#"{"synthetic":true}"#;
+    assert_eq!(
+        read_fixture_json_body(body, body.len()).await.unwrap(),
+        json!({"synthetic":true})
+    );
+}
+
+#[tokio::test]
+async fn names_a_body_that_is_not_json_without_echoing_it() {
+    const TEST: &str =
+        "shared::provider_http::tests::names_a_body_that_is_not_json_without_echoing_it";
+    if env::var_os(MODE).is_none() {
+        run_child(child_command(TEST, "isolated", "")).await;
+        return;
+    }
+    let body = r#"{"synthetic": SYNTHETIC_SENTINEL"#;
+    let error = read_fixture_json_body(body, body.len()).await.unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Synthetic source response is not valid JSON."
+    );
+    assert!(error.downcast_ref::<serde_json::Error>().is_none());
+}
+
+#[tokio::test]
+async fn keeps_the_error_of_a_body_that_fails_to_arrive() {
+    const TEST: &str =
+        "shared::provider_http::tests::keeps_the_error_of_a_body_that_fails_to_arrive";
+    if env::var_os(MODE).is_none() {
+        run_child(child_command(TEST, "isolated", "")).await;
+        return;
+    }
+    let partial = r#"{"synthetic":"#;
+    let error = read_fixture_json_body(partial, partial.len() + 100)
+        .await
+        .unwrap_err();
+    let cause = error.downcast_ref::<ProviderHttpError>().unwrap();
+    assert!(std::error::Error::source(cause).is_some());
+}
+
 #[tokio::test]
 async fn sends_bodyless_get_and_raw_bytes_with_the_shared_defaults() {
     const TEST: &str =
@@ -673,7 +747,6 @@ async fn cancels_or_times_out_after_receiving_sse_headers_and_data() {
 #[tokio::test]
 async fn retries_an_unresolved_checkpoint_once_and_only_before_output() {
     use crate::direct::openai_compatible_responses_protocol::ResponsesRequestError;
-    use serde_json::json;
 
     const TEST: &str = "shared::provider_http::tests::retries_an_unresolved_checkpoint_once_and_only_before_output";
     if env::var_os(MODE).is_none() {

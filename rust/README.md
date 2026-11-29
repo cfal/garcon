@@ -632,7 +632,11 @@ binaries under test. The runner writes the report to `rust/parity/evidence/<SHA>
 even when outcomes differ; `--report` then names the Markdown file in that
 directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
 build-machine mirror has no `.git`. Pull the evidence directory back through
-the wrapper and commit the reports, not the raw test logs or temporary JUnit files.
+the wrapper and commit only the generated Markdown outcome reports (`*.md`).
+For a failing or differing suite, the report shows the first lines of each
+failure and points to `raw/<report>/<lane>/<suite>/`. That ignored directory
+keeps each stack's JUnit XML and the Bun stderr log of any failed or incomplete
+run.
 
 Each file runs in a separate Bun process on each stack with concurrency one.
 Server files use the same lane setup as the regular integration runner.
@@ -640,7 +644,11 @@ The report names missing or changed outcomes, shared failures, and shared
 skips. To count as equal, a file must have comparable tests, all passing, and
 both sides must have launched at least one component under comparison. The
 fixtures log controller, worker, and CLI launches, so an unchanged original
-controller cannot count as evidence for a worker-only comparison. If a file
+controller cannot count as evidence for a worker-only comparison. A suite
+that starts the CLI itself does so through `spawnCli` in
+`integration-tests/support/cli-fixture.ts`, which honors the CLI binary
+override and records the launch; spawning `cliCommand()` directly leaves no
+launch evidence. If a file
 runs but has no paired launch, it is listed separately with its [native test
 counterpart](parity/suite-native-counterparts.json) or `none`. Differences,
 shared failures, incomplete suite runs, and missing counterparts exit 1;
@@ -747,11 +755,19 @@ The suite runner checks committed broadcast goldens under
 these with `traces record --broadcasts-only` and the matching execution lane;
 the projection retains each socket's broadcast payloads and its per-chat
 order of row, processing, and terminal events, without HTTP bodies or direct
-replies. Frames arriving on different sockets may interleave freely. The
-original fixture releases its disabled search startup timer after the primary
-socket pings, then waits for the actual status broadcast. That broadcast's
-presence and payload are compared without ordering it against other event types. A
-missing trace or different broadcast fails the suite comparison, except for
+replies. Frames arriving on different sockets may interleave freely.
+
+The projection leaves out the startup search status frame: the first
+`transcript-search-status` a socket receives, when it carries the empty v1
+disabled payload and no search settings update or rebuild preceded it on that socket.
+The server publishes that frame on a startup timer, so a socket receives it
+only by attaching before the timer fires, and no implementation can promise
+it to a test socket. `STARTUP_SEARCH_STATUS` in `src/trace-unstable.ts`
+records the reason and the tests that pin the publication itself. Every later
+search status frame stays compared in order. Recording, `traces compare` and
+the suite report count the frames left out on each side.
+
+A missing trace or different broadcast fails the suite comparison, except for
 traces in [the open trace regression list](parity/suite-trace-regressions.json).
 These are not approved differences or passing parity. A moved divergence is
 reported. A listed trace that now matches fails until removed. A regression
@@ -766,6 +782,11 @@ sides of the first divergence:
 bun rust/parity/cli.ts traces replay --suite tests/server/chat-lifecycle.test.ts \
   --test 'chat lifecycle > preserves provider context across direct turns'
 ```
+
+`--test` is the trace name: the describe path and the test joined by ` > `,
+with a parameterized title formatted as Bun's runner formats it, `$property`
+included. The replay applies the suite's known differences and exclusions,
+and selects exactly that test.
 
 Recordings use two sequential runs with the pinned Bun and the original
 controller and worker; use `--runs <N>` to sample more. Review every printed

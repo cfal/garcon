@@ -21,7 +21,7 @@ use garcon_chats::{
         AgentOwnershipJournalFileV5, HandoffPhase, HandoffSource, ResolvedAgentHandoffTarget,
         TranscriptWatermark,
     },
-    store::{ChatRegistry, NewChatRegistryEntry, RegistryWriteFailure},
+    store::{ChatRegistry, ChatRegistryPatch, NewChatRegistryEntry, RegistryWriteFailure},
 };
 use garcon_contract::{
     agent_integration::{AgentSettingDescriptor, AgentSettingsEnvelope},
@@ -157,6 +157,22 @@ async fn read(workspace: &Path) -> String {
     tokio::fs::read_to_string(workspace.join(FILE))
         .await
         .unwrap()
+}
+
+async fn open_offline_journal(
+    workspace: &Path,
+    registry: Rc<ChatRegistry>,
+) -> Rc<AgentOwnershipJournal> {
+    AgentOwnershipJournal::open(
+        workspace,
+        registry,
+        Rc::new(Directory::default()),
+        Rc::new(Ledger::default()),
+        Rc::new(|_| true),
+        Default::default(),
+    )
+    .await
+    .unwrap()
 }
 
 #[derive(Default)]
@@ -317,6 +333,135 @@ async fn handoff_decisions_use_the_real_writers_in_both_directions() {
         assert!(!read_bun.references_executor(EXECUTOR));
         assert!(ledger.calls.borrow().is_empty());
     }).await;
+}
+
+#[tokio::test]
+async fn preserves_the_chat_preamble_selection_and_revision_across_the_roll_forward() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let root = directory.path();
+            let registry = ChatRegistry::open(root).await.unwrap();
+            add(&registry, A, None, "source-epoch");
+            let selection = ChatPreambleSelection {
+                revision: 7,
+                ordered_preamble_ids: vec![EXECUTOR.into(), OTHER_EXECUTOR.into()],
+            };
+            registry
+                .update_chat_flushed(
+                    A,
+                    ChatRegistryPatch {
+                        preamble_selection: Some(selection.clone()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let journal = open_offline_journal(root, registry).await;
+            journal.decide_handoff(decision(A)).await.unwrap();
+            journal.drain().await;
+            drop(journal);
+
+            let registry = ChatRegistry::open(root).await.unwrap();
+            let journal = open_offline_journal(root, registry).await;
+            let installed = journal.apply_handoff_decision(HANDOFF).await.unwrap();
+            assert_eq!(installed.entry.preamble_selection, selection);
+            let boundary = Some(PendingPreambleBoundary::AgentSwitch {
+                ownership_epoch: "target-epoch".into(),
+            });
+            assert_eq!(installed.entry.pending_preamble_boundary, boundary);
+            journal.complete_handoff(HANDOFF).await.unwrap();
+
+            let reopened = ChatRegistry::open(root).await.unwrap().get_chat(A).unwrap();
+            assert_eq!(reopened.preamble_selection, selection);
+            assert_eq!(reopened.pending_preamble_boundary, boundary);
+            assert_eq!(read(root).await, EMPTY);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn keeps_durable_handoffs_pending_at_startup_for_ledger_aware_recovery() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let root = directory.path();
+            let registry = ChatRegistry::open(root).await.unwrap();
+            add(&registry, A, None, "source-epoch");
+            add(&registry, B, None, "other-epoch");
+            registry.flush().await.unwrap();
+            let original_registry = tokio::fs::read(registry.path()).await.unwrap();
+            let journal = open_offline_journal(root, registry).await;
+            let intent = journal.decide_handoff(decision(A)).await.unwrap();
+            journal.drain().await;
+            drop(journal);
+            let decided = read(root).await;
+
+            let registry = ChatRegistry::open(root).await.unwrap();
+            let journal = open_offline_journal(root, registry.clone()).await;
+            assert_eq!(journal.pending_handoffs(), [intent]);
+            assert!(journal.has_pending(A));
+            assert!(!journal.has_pending(B));
+            let source = registry.get_chat(A).unwrap();
+            assert_eq!(source.agent_id, "codex");
+            assert_eq!(source.agent_ownership_epoch, "source-epoch");
+            assert_eq!(source.agent_session_id.as_deref(), Some("fixture-session"));
+            assert_eq!(
+                tokio::fs::read(registry.path()).await.unwrap(),
+                original_registry
+            );
+            assert_eq!(read(root).await, decided);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_malformed_durable_handoff_decisions() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let root = directory.path();
+            let registry = ChatRegistry::open(root).await.unwrap();
+            add(&registry, A, None, "source-epoch");
+            registry.flush().await.unwrap();
+            let journal = open_offline_journal(root, registry.clone()).await;
+            journal.decide_handoff(decision(A)).await.unwrap();
+            journal.drain().await;
+            drop(journal);
+            let decided: serde_json::Value = from_str(&read(root).await).unwrap();
+
+            let ledger = Rc::new(Ledger::default());
+            for invalid in [
+                json!({"viewId": "", "ordinal": 7}),
+                json!({"viewId": "fixture-view", "ordinal": -1}),
+            ] {
+                let mut damaged = decided.clone();
+                damaged["ownershipIntents"][0]["watermark"] = invalid;
+                let raw = damaged.to_string();
+                tokio::fs::write(root.join(FILE), &raw).await.unwrap();
+                let Err(error) = AgentOwnershipJournal::open(
+                    root,
+                    registry.clone(),
+                    Rc::new(Directory::default()),
+                    ledger.clone(),
+                    Rc::new(|_| true),
+                    Default::default(),
+                )
+                .await
+                else {
+                    panic!("malformed handoff decision opened");
+                };
+                assert_eq!(error.to_string(), "Invalid agent ownership journal");
+                assert_eq!(read(root).await, raw);
+                assert_eq!(
+                    registry.get_chat(A).unwrap().agent_ownership_epoch,
+                    "source-epoch"
+                );
+            }
+            assert!(ledger.calls.borrow().is_empty());
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -493,6 +638,7 @@ async fn an_ambiguous_intent_holds_references_and_retries_the_identical_candidat
             request.await.unwrap().unwrap();
             assert!(journal.has_pending(A));
             assert_eq!(references.get(), 0);
+            let decided = read(directory.path()).await;
             let mut conflict = decision(A);
             conflict.watermark.ordinal += 1;
             let rejected = journal.decide_handoff(conflict).await.unwrap_err();
@@ -501,6 +647,7 @@ async fn an_ambiguous_intent_holds_references_and_retries_the_identical_candidat
                 "IDEMPOTENCY_CONFLICT"
             );
             assert_eq!(writer.candidates.borrow().len(), 3);
+            assert_eq!(read(directory.path()).await, decided);
         })
         .await;
 }
@@ -669,6 +816,143 @@ async fn provider_timeout_aborts_release_and_retries_only_the_ready_executor() {
                 [A, A, A]
             );
             assert_eq!(*ledger.calls.borrow(), [A, B]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retains_delete_cleanup_when_provider_release_fails() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let root = directory.path();
+            let registry = ChatRegistry::open(root).await.unwrap();
+            add(&registry, A, Some(EXECUTOR), "source-epoch");
+            registry.flush().await.unwrap();
+            let journal = open_offline_journal(root, registry).await;
+            journal.delete(A).await.unwrap();
+            journal.drain().await;
+            drop(journal);
+            let pending_before_restart = read(root).await;
+
+            let agents = Rc::new(Directory::default());
+            agents.online.borrow_mut().insert(EXECUTOR.into());
+            agents.native.fail.set(true);
+            let ledger = Rc::new(Ledger::default());
+            let registry = ChatRegistry::open(root).await.unwrap();
+            let journal = AgentOwnershipJournal::open(
+                root,
+                registry.clone(),
+                agents.clone(),
+                ledger.clone(),
+                Rc::new(|_| true),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            journal.wait_for_provider_cleanup().await;
+            assert!(!registry.has_chat(A));
+            assert!(journal.has_pending(A));
+            assert_eq!(*ledger.calls.borrow(), [A]);
+            {
+                let releases = agents.native.releases.borrow();
+                assert_eq!(releases.len(), 1);
+                assert_eq!(releases[0].request.chat.chat_id, A);
+            }
+            assert_eq!(read(root).await, pending_before_restart);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retains_a_failed_readiness_cleanup_and_retries_on_the_next_readiness_edge() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let root = directory.path();
+            let registry = ChatRegistry::open(root).await.unwrap();
+            add(&registry, A, Some(EXECUTOR), "source-epoch");
+            registry.flush().await.unwrap();
+            let agents = Rc::new(Directory::default());
+            agents.online.borrow_mut().insert(EXECUTOR.into());
+            agents.native.fail.set(true);
+            let ledger = Rc::new(Ledger::default());
+            let journal = AgentOwnershipJournal::open(
+                root,
+                registry.clone(),
+                agents.clone(),
+                ledger.clone(),
+                Rc::new(|_| true),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            journal.delete(A).await.unwrap();
+            journal.wait_for_provider_cleanup().await;
+            assert!(!registry.has_chat(A));
+            assert!(journal.has_pending(A));
+            assert_eq!(agents.native.releases.borrow().len(), 1);
+            let retained = read(root).await;
+
+            journal.retry_provider_cleanup(EXECUTOR).await.unwrap();
+            assert_eq!(agents.native.releases.borrow().len(), 2);
+            assert!(journal.has_pending(A));
+            assert_eq!(read(root).await, retained);
+
+            agents.native.fail.set(false);
+            journal.retry_provider_cleanup(EXECUTOR).await.unwrap();
+            assert_eq!(agents.native.releases.borrow().len(), 3);
+            assert!(!journal.has_pending(A));
+            assert!(!journal.references_executor(EXECUTOR));
+            assert_eq!(*ledger.calls.borrow(), [A]);
+            assert_eq!(read(root).await, EMPTY);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retires_cleanup_queued_behind_an_in_flight_release_without_resurrecting_the_intent() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let root = directory.path();
+            let registry = ChatRegistry::open(root).await.unwrap();
+            add(&registry, A, Some(EXECUTOR), "source-epoch");
+            registry.flush().await.unwrap();
+            let agents = Rc::new(Directory::default());
+            agents.online.borrow_mut().insert(EXECUTOR.into());
+            let (entered, running) = oneshot::channel();
+            let (finish, proceed) = oneshot::channel();
+            agents.native.gate.replace(Some((entered, proceed)));
+            let configured = Rc::new(Cell::new(true));
+            let availability = configured.clone();
+            let ledger = Rc::new(Ledger::default());
+            let journal = AgentOwnershipJournal::open(
+                root,
+                registry.clone(),
+                agents.clone(),
+                ledger.clone(),
+                Rc::new(move |id| id == "local" || availability.get()),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            journal.delete(A).await.unwrap();
+            running.await.unwrap();
+            assert!(!registry.has_chat(A));
+            assert!(journal.has_pending(A));
+            configured.set(false);
+            let mut retirement = std::pin::pin!(journal.retire_removed_executor(EXECUTOR));
+            assert!(futures::poll!(&mut retirement).is_pending());
+            agents.native.fail.set(true);
+            finish.send(()).unwrap();
+            retirement.await.unwrap();
+            journal.wait_for_provider_cleanup().await;
+
+            assert_eq!(agents.native.releases.borrow().len(), 1);
+            assert_eq!(*ledger.calls.borrow(), [A]);
+            assert!(!journal.has_pending(A));
+            assert_eq!(read(root).await, EMPTY);
         })
         .await;
 }

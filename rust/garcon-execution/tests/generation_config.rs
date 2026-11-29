@@ -26,7 +26,7 @@ use garcon_execution::{
         GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal,
         is_generation_timeout_error,
     },
-    title_model::{TitleModelUse, resolve_title_model_query},
+    title_model::{TITLE_MODEL_UNAVAILABLE_MESSAGE, TitleModelUse, resolve_title_model_query},
     types::ExecutionOperationResult,
 };
 use garcon_js::json;
@@ -376,4 +376,78 @@ async fn one_request_signal_uses_the_whole_generation_budget() {
             assert!(is_generation_timeout_error(error.as_ref()));
         })
         .await;
+}
+
+struct NoModels;
+
+#[async_trait(?Send)]
+impl GenerationDiscoveryAgents for NoModels {
+    async fn get_agent_auth_status_map(&self) -> ExecutionOperationResult<AgentAuthMap> {
+        Ok(IndexMap::new())
+    }
+
+    async fn get_agent_readiness_map(
+        &self,
+        _: &AgentAuthMap,
+    ) -> ExecutionOperationResult<AgentReadinessMap> {
+        Ok(IndexMap::new())
+    }
+
+    async fn get_agent_catalog_entries(&self) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
+        Ok(Vec::new())
+    }
+}
+
+// The warning goes to the process console, so the parent below starts this
+// test once per configuration and reads what the child printed.
+#[test]
+fn title_model_warning_child() {
+    let Ok(input) = std::env::var("GARCON_TITLE_MODEL_WARNING_INPUT") else {
+        return;
+    };
+    let input: Value = json::from_str(&input).unwrap();
+    let usage = if input["use"] == "automatic" {
+        TitleModelUse::Automatic
+    } else {
+        TitleModelUse::OnDemand
+    };
+    let runtime = Builder::new_current_thread().enable_time().build().unwrap();
+    LocalSet::new().block_on(&runtime, async {
+        let query = resolve_title_model_query(Rc::new(NoModels), &input["persisted"], usage, None)
+            .await
+            .unwrap();
+        assert!(query.is_none());
+    });
+}
+
+#[test]
+fn warns_about_a_missing_automatic_title_model_only_when_generation_is_enabled() {
+    for (persisted, usage) in [
+        (json!({}), "automatic"),
+        (json!({"enabled": false}), "automatic"),
+        (json!({"enabled": true}), "on-demand"),
+        (json!({"enabled": true}), "automatic"),
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "title_model_warning_child", "--nocapture"])
+            .env(
+                "GARCON_TITLE_MODEL_WARNING_INPUT",
+                json!({"persisted": persisted, "use": usage}).to_string(),
+            )
+            .env("GARCON_LOG_LEVEL", "info")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let warns = usage == "automatic" && persisted["enabled"] == Value::Bool(true);
+        assert!(output.status.success(), "{text}");
+        assert_eq!(
+            text.matches(TITLE_MODEL_UNAVAILABLE_MESSAGE).count(),
+            usize::from(warns),
+            "{persisted} {usage}: {text}"
+        );
+    }
 }

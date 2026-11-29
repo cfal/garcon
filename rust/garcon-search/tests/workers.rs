@@ -66,6 +66,117 @@ fn directory() -> tempfile::TempDir {
 }
 
 #[tokio::test]
+async fn searches_and_cooperatively_exits() {
+    use garcon_js::clock::ManualClock;
+    use garcon_search::schema::*;
+
+    let temp = directory();
+    let path = temp.path().join("index.sqlite");
+    let db = open_search_database(&path).unwrap().db;
+    let clock = ManualClock::new(0);
+    let chats = ["chat-0001", "chat-2001"];
+    for chat_id in chats {
+        plan_chat_sync(
+            &db,
+            PlanChatSync {
+                mode: SearchSyncMode::Replace,
+                chat_id,
+                transcript_view_id: VIEW,
+                expected_after_ordinal: 0,
+                target_through: 1,
+            },
+            &clock,
+        )
+        .unwrap();
+        insert_rows_batch(
+            &db,
+            InsertRowsBatch {
+                chat_id,
+                transcript_view_id: VIEW,
+                rows: &[HistoricalSearchMessageRow {
+                    ordinal: 1,
+                    row: SearchMessageRowInput {
+                        role: ChatSearchSnippetRole::User,
+                        timestamp: None,
+                        body: "synthetic reader marker".into(),
+                    },
+                }],
+                advance_to: 1,
+            },
+            &clock,
+        )
+        .unwrap();
+        finish_chat_sync(&db, chat_id, VIEW, &clock).unwrap();
+    }
+    close_search_database(db).unwrap();
+
+    let reader = reader_slot();
+    assert_eq!(
+        reader.start(path, None, DEADLINE).await.unwrap(),
+        ReaderEvent::Opened
+    );
+    let worker = reader.worker().unwrap();
+    let allow = |chat_id: &str| TranscriptSearchAllowedChat {
+        through_ordinal: 1,
+        ..allowed(chat_id)
+    };
+    let first = std::iter::once(allow(chats[1]))
+        .chain((0..1_999).map(|index| TranscriptSearchAllowedChat {
+            chat_id: format!("dummy-{index:04}"),
+            transcript_view_id: format!("dummy-view-{index}"),
+            through_ordinal: 0,
+        }))
+        .collect();
+    let event = worker
+        .request(
+            [
+                ReaderRequest::Search(ReaderFrame::SearchStart(ReaderSearch {
+                    query: compile_chat_search_query("marker", None),
+                    order: TranscriptSearchOrder::Allowlist,
+                    limit: 2,
+                    snippet_limit: 3,
+                    ..options()
+                })),
+                ReaderRequest::Search(ReaderFrame::SearchAllowlistChunk {
+                    chunk_index: 0,
+                    allowed_chats: first,
+                    done: false,
+                }),
+                ReaderRequest::Search(ReaderFrame::SearchAllowlistChunk {
+                    chunk_index: 1,
+                    allowed_chats: vec![allow(chats[0])],
+                    done: true,
+                }),
+            ],
+            None,
+            DEADLINE,
+            complete,
+        )
+        .await
+        .unwrap();
+    let ReaderEvent::SearchResult(result) = event else {
+        panic!("expected search result");
+    };
+    assert_eq!(
+        result
+            .results
+            .iter()
+            .map(|entry| entry.chat_id.as_str())
+            .collect::<Vec<_>>(),
+        [chats[1], chats[0]],
+    );
+    assert_eq!(
+        worker
+            .request([ReaderRequest::Close], None, DEADLINE, complete)
+            .await
+            .unwrap(),
+        ReaderEvent::Closed
+    );
+    reader.stop(DEADLINE).await.unwrap();
+    assert!(reader.worker().is_none());
+}
+
+#[tokio::test]
 async fn distinct_readers_keep_their_own_connection_and_ignore_unrelated_retirement() {
     let temp = directory();
     let path = temp.path().join("index.sqlite");

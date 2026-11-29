@@ -2,16 +2,17 @@ use std::{error::Error, rc::Rc};
 
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::chat_command_contracts::{
-    PartialChatRelationships, SteerDeliveryOutcome, parse_queue_entry_steer_command_request,
-    parse_steer_command_request,
+    PartialChatRelationships, QueueEntrySteerCommandRequest, SteerDeliveryOutcome,
+    parse_queue_entry_steer_command_request, parse_steer_command_request,
 };
+use garcon_contract::chat_id::ChatId;
 use garcon_execution::{
     control_projection::ClientChatExecutionControlState,
     control_state::to_client_chat_execution_control_state,
     queue_steer_error::QueueEntrySteerError,
-    steer_commands::{QueuedSteerResponse, SteerCommands, SteerResponse},
+    steer_commands::{QueueEntrySteerResponse, QueuedSteerResponse, SteerCommands, SteerResponse},
     steering_errors::SteerDeliveryError,
-    types::ChatExecutionQueries,
+    types::{ChatExecutionQueries, ExecutionOperationResult},
 };
 use http::{Method, StatusCode};
 use serde::Serialize;
@@ -81,9 +82,36 @@ pub fn create_chat_steer_routes(
             })
         }
     });
-    let entry = Route::new(Default::default(), move |request, _, _| {
-        let commands = commands.clone();
-        let queries = queries.clone();
+    let entry = queue_entry_steer_route(
+        async move |input| commands.submit_queue_entry(input).await,
+        async move |chat| {
+            Ok(queries
+                .read_chat_execution_control(&chat)
+                .await?
+                .server_instance_id)
+        },
+    );
+    RouteMap::from([
+        ("/api/v1/chats/steer".into(), [(Method::POST, steer)].into()),
+        (
+            "/api/v1/chats/queue/entries/steer".into(),
+            [(Method::POST, entry)].into(),
+        ),
+    ])
+}
+
+fn queue_entry_steer_route(
+    submit: impl AsyncFn(
+        QueueEntrySteerCommandRequest,
+    ) -> ExecutionOperationResult<QueueEntrySteerResponse>
+    + 'static,
+    instance: impl AsyncFn(ChatId) -> ExecutionOperationResult<String> + 'static,
+) -> Route {
+    let submit = Rc::new(submit);
+    let instance = Rc::new(instance);
+    Route::new(Default::default(), move |request, _, _| {
+        let submit = submit.clone();
+        let instance = instance.clone();
         async move {
             let body = read_json_body(request).await?;
             let input = match parse_queue_entry_steer_command_request(&body) {
@@ -91,7 +119,7 @@ pub fn create_chat_steer_routes(
                 Err(error) => return command_error(&validation(error)),
             };
             let chat_id = input.chat_id.clone();
-            match commands.submit_queue_entry(input).await {
+            match submit(input).await {
                 Ok(response) => Ok(json_response(StatusCode::ACCEPTED, &response)?),
                 Err(error) => {
                     let Some(error) = error.downcast_ref::<QueueEntrySteerError>() else {
@@ -99,12 +127,7 @@ pub fn create_chat_steer_routes(
                     };
                     let server_instance_id = match &error.control {
                         Some(control) => control.server_instance_id.clone(),
-                        None => {
-                            queries
-                                .read_chat_execution_control(chat_id.as_str())
-                                .await?
-                                .server_instance_id
-                        }
+                        None => instance(chat_id).await?,
                     };
                     Ok(json_response(
                         StatusCode::from_u16(error.domain.status)?,
@@ -124,14 +147,7 @@ pub fn create_chat_steer_routes(
                 }
             }
         }
-    });
-    RouteMap::from([
-        ("/api/v1/chats/steer".into(), [(Method::POST, steer)].into()),
-        (
-            "/api/v1/chats/queue/entries/steer".into(),
-            [(Method::POST, entry)].into(),
-        ),
-    ])
+    })
 }
 
 fn inline_steer_error(error: &(dyn Error + 'static)) -> RouteResult {
@@ -149,6 +165,112 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    #[tokio::test]
+    async fn post_queue_entries_steer_preserves_typed_finalization_failure_state() {
+        use garcon_contract::{
+            chat_command_contracts::CommandErrorCode,
+            error_codes::ErrorCode,
+            queue_state::{QueueEntryKind, QueuePause, QueuePauseKind},
+        };
+        use garcon_execution::control_state::{
+            StoredQueueEntry, StoredQueueEntryStatus, empty_stored_chat_execution_control,
+        };
+
+        use crate::{
+            http_route::invoke_raw_route,
+            http_route_types::{HttpRouteContext, RouteBody},
+            listener::RequestBody,
+        };
+
+        const CHAT: &str = "1000000000000001";
+        const ENTRY: &str = "entry-head";
+        const AT: &str = "2030-01-01T00:00:00.000Z";
+        let route = queue_entry_steer_route(
+            async |request| {
+                assert_eq!(request.chat_id.as_str(), CHAT);
+                assert_eq!(request.entry_id, ENTRY);
+                assert_eq!(request.transcript_view_id, "view-current");
+                assert_eq!(request.client_request_id, "request-finalization");
+                assert_eq!(request.expected_revision, 3);
+                assert_eq!(request.expected_reorder_revision, 7);
+                let mut control = empty_stored_chat_execution_control("server-instance-test");
+                control.version = 6;
+                control.reorder_revision = 7;
+                control.updated_at = Some(AT.into());
+                control.entries.push(StoredQueueEntry {
+                    id: ENTRY.into(),
+                    content: "Synthetic authorized guidance".into(),
+                    kind: QueueEntryKind::Turn,
+                    images: vec![],
+                    revision: 3,
+                    status: StoredQueueEntryStatus::Queued,
+                    created_at: AT.into(),
+                    updated_at: AT.into(),
+                    submission: None,
+                });
+                control.pause = Some(QueuePause {
+                    id: "pause-review".into(),
+                    kind: QueuePauseKind::CompletionUncertain {
+                        entry_id: ENTRY.into(),
+                        paused_at: AT.into(),
+                    },
+                });
+                let code =
+                    CommandErrorCode::try_from(ErrorCode::QUEUE_STEER_FINALIZATION_FAILED).unwrap();
+                Err(QueueEntrySteerError::new(
+                    code,
+                    "finalization failed",
+                    500,
+                    SteerDeliveryOutcome::Accepted,
+                    Some(&control),
+                    None,
+                )
+                .into())
+            },
+            async |_| panic!("the captured failure state owns the instance identity"),
+        );
+        let url = url::Url::parse("http://local/api/v1/chats/queue/entries/steer").unwrap();
+        let request = http::Request::post(url.as_str())
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .body(RequestBody::buffered(
+                serde_json::to_vec(&json!({"chatId":CHAT,"entryId":ENTRY,
+                    "transcriptViewId":"view-current","clientRequestId":"request-finalization",
+                    "expectedRevision":3,"expectedReorderRevision":7,
+                }))
+                .unwrap()
+                .into(),
+                Default::default(),
+            ))
+            .unwrap();
+        let response = invoke_raw_route(
+            &route,
+            request,
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), 500);
+        let RouteBody::Buffered(Some(body)) = response.body() else {
+            panic!("expected JSON");
+        };
+        let body: Value = garcon_js::json::from_slice(body).unwrap();
+        assert_eq!(
+            body,
+            json!({"success":false,"error":"finalization failed",
+                "errorCode":"QUEUE_STEER_FINALIZATION_FAILED","deliveryOutcome":"accepted",
+                "retryable":false,"serverInstanceId":"server-instance-test","control":{
+                    "serverInstanceId":"server-instance-test","version":6,"updatedAt":AT,"queue":{
+                        "reorderRevision":7,"steeringEntryId":null,"recentlyDispatched":[],
+                        "entries":[{"id":ENTRY,"content":"Synthetic authorized guidance","kind":"turn","attachments":[],
+                            "revision":3,"createdAt":AT,"updatedAt":AT}],
+                        "pause":{"id":"pause-review","kind":"completion-uncertain","entryId":ENTRY,"pausedAt":AT},
+                    },
+                },
+            })
+        );
+    }
 
     #[test]
     fn sanitizes_strict_steering_delivery_failures_without_making_them_retryable() {

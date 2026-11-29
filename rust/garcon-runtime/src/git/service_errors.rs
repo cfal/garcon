@@ -229,11 +229,11 @@ mod tests {
     #[tokio::test]
     async fn distinguishes_missing_git_on_the_child_path_from_a_missing_working_directory() {
         use std::io;
-        use std::os::unix::fs::PermissionsExt;
         use std::path::PathBuf;
         use std::process::Stdio;
 
         use garcon_base::errors::{NamedError, diagnostic_error_code};
+        use garcon_cases::fixtures::write_executable;
         use serde_json::json;
         use tokio::io::AsyncWriteExt;
         use tokio::process::Command;
@@ -249,10 +249,7 @@ mod tests {
                 let bin = fixture.path().join("bin");
                 tokio::fs::create_dir(&bin).await.unwrap();
                 let git = bin.join("git");
-                tokio::fs::write(&git, "#!/nonexistent\n").await.unwrap();
-                tokio::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700))
-                    .await
-                    .unwrap();
+                write_executable(&git, "#!/nonexistent\n", 0o700).unwrap();
 
                 let cases = [
                     (cwd, Some(absent), false, None),

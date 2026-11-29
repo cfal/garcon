@@ -99,7 +99,209 @@ pub(super) fn validate_attachments(
 
 #[cfg(test)]
 mod tests {
+    use base64::{engine::Engine as _, prelude::BASE64_STANDARD};
+
     use super::*;
+
+    fn attachment(name: &str, mime: &str, bytes: u64) -> AgentCommandImage {
+        let base64 = "AAAA".repeat((bytes / 3) as usize);
+        let padding = match bytes % 3 {
+            1 => "AA==",
+            2 => "AAA=",
+            _ => "",
+        };
+        image(
+            format!("data:{mime};base64,{base64}{padding}"),
+            Some(name),
+            None,
+        )
+    }
+
+    fn image(data: String, name: Option<&str>, mime: Option<&str>) -> AgentCommandImage {
+        AgentCommandImage {
+            data,
+            name: name.map(str::to_owned),
+            mime_type: mime.map(str::to_owned),
+        }
+    }
+
+    fn data_url(mime: &str, content: &[u8]) -> String {
+        format!("data:{mime};base64,{}", BASE64_STANDARD.encode(content))
+    }
+
+    fn validated(images: Vec<AgentCommandImage>) -> Vec<AgentCommandImage> {
+        let mut images = Some(images);
+        validate_attachments(&mut images).unwrap();
+        images.unwrap()
+    }
+
+    fn refusal(images: Vec<AgentCommandImage>) -> DomainError {
+        validate_attachments(&mut Some(images)).unwrap_err()
+    }
+
+    #[test]
+    fn accepts_common_browser_video_formats_and_canonicalizes_mime_aliases() {
+        for (name, declared, mime) in [
+            ("clip.mp4", "video/mp4", "video/mp4"),
+            ("clip.mov", "video/quicktime", "video/quicktime"),
+            ("clip.webm", "video/webm", "video/webm"),
+            ("clip.mkv", "video/matroska", "video/x-matroska"),
+            ("clip.m4v", "video/x-m4v", "video/mp4"),
+        ] {
+            let images = validated(vec![image(data_url(declared, b"video"), Some(name), None)]);
+            assert_eq!(images[0].mime_type.as_deref(), Some(mime), "{name}");
+        }
+    }
+
+    #[test]
+    fn applies_the_25mb_video_cap_while_retaining_the_10mb_document_cap() {
+        const MIB: u64 = 1024 * 1024;
+
+        validate_attachments(&mut Some(vec![attachment(
+            "clip.mp4",
+            "video/mp4",
+            MAX_CHAT_VIDEO_ATTACHMENT_FILE_BYTES,
+        )]))
+        .unwrap();
+        for (name, mime, max) in [
+            ("huge.txt", "text/plain", MAX_CHAT_ATTACHMENT_FILE_BYTES),
+            (
+                "huge.mp4",
+                "video/mp4",
+                MAX_CHAT_VIDEO_ATTACHMENT_FILE_BYTES,
+            ),
+        ] {
+            let error = refusal(vec![attachment(name, mime, max + 1)]);
+            assert_eq!(error.status, 413);
+            assert_eq!(
+                error.message,
+                format!("File too large. Maximum file size is {}MB.", max / MIB)
+            );
+        }
+        assert_eq!(
+            MAX_CHAT_VIDEO_ATTACHMENT_FILE_BYTES,
+            MAX_CHAT_ATTACHMENT_TOTAL_BYTES
+        );
+    }
+
+    #[test]
+    fn enforces_command_attachment_count_and_combined_size() {
+        const MIB: u64 = 1024 * 1024;
+
+        let data = data_url("text/plain", b"x");
+        let too_many = vec![image(data, None, None); 6];
+        assert_eq!(refusal(too_many).message, "Maximum 5 files allowed");
+        let error = refusal(vec![attachment("", "text/plain", 9 * MIB); 3]);
+        assert_eq!(error.status, 413);
+        assert_eq!(
+            error.message,
+            "Total upload too large. Maximum combined size is 25MB."
+        );
+    }
+
+    #[test]
+    fn normalizes_browser_data_urls_that_rely_on_a_declared_filename_derived_mime_type() {
+        let data = format!("data:;base64,{}", BASE64_STANDARD.encode("# Notes"));
+        let images = validated(vec![image(data, Some("notes.md"), Some("text/markdown"))]);
+
+        assert_eq!(images[0].data, data_url("text/markdown", b"# Notes"));
+        assert_eq!(images[0].name.as_deref(), Some("notes.md"));
+        assert_eq!(images[0].mime_type.as_deref(), Some("text/markdown"));
+    }
+
+    #[test]
+    fn normalizes_equivalent_video_mime_aliases_in_direct_send_payloads() {
+        let images = validated(vec![image(
+            data_url("video/x-m4v", b"video"),
+            Some("clip.m4v"),
+            Some("video/mp4"),
+        )]);
+
+        assert_eq!(images[0].data, data_url("video/mp4", b"video"));
+        assert_eq!(images[0].name.as_deref(), Some("clip.m4v"));
+        assert_eq!(images[0].mime_type.as_deref(), Some("video/mp4"));
+    }
+
+    #[test]
+    fn admits_any_well_formed_file_type_and_canonicalizes_known_extensions() {
+        const XLSX: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+        let images = validated(vec![
+            image(
+                data_url("application/octet-stream", b"binary"),
+                Some("payload.bin"),
+                None,
+            ),
+            image(
+                data_url("application/vnd.ms-excel", b"a,b"),
+                Some("table.csv"),
+                Some("application/vnd.ms-excel"),
+            ),
+            image(data_url("", b"sheet"), Some("budget.xlsx"), None),
+        ]);
+
+        let types: Vec<_> = images
+            .iter()
+            .map(|image| image.mime_type.clone().unwrap())
+            .collect();
+        assert_eq!(types, ["application/octet-stream", "text/csv", XLSX]);
+    }
+
+    #[test]
+    fn rejects_empty_attachments_instead_of_dropping_them() {
+        let data = "data:text/plain;base64,".to_owned();
+        assert_eq!(
+            refusal(vec![image(data, Some(".gitkeep"), None)]).message,
+            "Attachment .gitkeep is empty."
+        );
+    }
+
+    #[test]
+    fn keeps_a_declared_image_type_that_disagrees_with_the_extension() {
+        let images = validated(vec![image(
+            data_url("image/png", b"png"),
+            Some("shot.jpg"),
+            Some("image/png"),
+        )]);
+
+        assert_eq!(images[0].mime_type.as_deref(), Some("image/png"));
+    }
+
+    #[test]
+    fn rejects_malformed_attachment_mime_types() {
+        let images = vec![image(
+            data_url("not a mime", b"binary"),
+            Some("payload"),
+            None,
+        )];
+        assert_eq!(refusal(images).message, "Invalid attachment MIME type.");
+    }
+
+    #[test]
+    fn rejects_mismatched_direct_send_mime_declarations() {
+        let images = vec![image(
+            data_url("text/plain", b"hello"),
+            Some("hello"),
+            Some("text/markdown"),
+        )];
+        assert_eq!(
+            refusal(images).message,
+            "Attachment MIME type does not match its data URL."
+        );
+    }
+
+    #[test]
+    fn rejects_direct_send_attachments_over_the_per_file_cap() {
+        let images = vec![attachment(
+            "huge.txt",
+            "text/plain",
+            MAX_CHAT_ATTACHMENT_FILE_BYTES + 1,
+        )];
+        assert_eq!(
+            refusal(images).message,
+            "File too large. Maximum file size is 10MB."
+        );
+    }
 
     #[test]
     fn canonicalizes_data_and_declared_type_without_rewriting_base64() {

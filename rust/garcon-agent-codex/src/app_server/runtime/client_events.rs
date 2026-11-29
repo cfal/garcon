@@ -90,9 +90,10 @@ impl CodexClientEvents {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::{cell::Cell, os::unix::fs::PermissionsExt, time::Duration};
+    use std::{cell::Cell, time::Duration};
 
     use futures::FutureExt;
+    use garcon_cases::fixtures::write_executable;
     use serde_json::Value;
     use tokio::task::LocalSet;
 
@@ -104,25 +105,22 @@ mod tests {
 
     use super::*;
 
-    async fn fixture_client() -> (tempfile::TempDir, CodexAppServerClient) {
+    fn fixture_client() -> (tempfile::TempDir, CodexAppServerClient) {
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("fake-codex");
         let script = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/oracles/app-server-fixture.ts"
         );
-        tokio::fs::write(
+        write_executable(
             &binary,
             format!(
                 "#!/bin/sh\nexec bun '{}' \"$@\"\n",
                 script.replace('\'', "'\\''")
             ),
+            0o755,
         )
-        .await
         .unwrap();
-        tokio::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
-            .await
-            .unwrap();
         let client =
             CodexAppServerClient::new(CodexAppServerClientOptions::new(Rc::new(move |_| {
                 let command = binary.to_str().unwrap().to_owned();
@@ -141,7 +139,7 @@ mod tests {
     async fn the_client_keeps_its_wiring_until_it_shuts_down() {
         LocalSet::new()
             .run_until(async {
-                let (_directory, client) = fixture_client().await;
+                let (_directory, client) = fixture_client();
                 let logger = Rc::new(NoopLogger);
                 let held = Rc::strong_count(&logger);
                 let received = Rc::new(Cell::new(0));
@@ -183,7 +181,7 @@ mod tests {
     async fn a_dropped_shutdown_still_releases_the_wiring_once_the_process_exits() {
         LocalSet::new()
             .run_until(async {
-                let (_directory, client) = fixture_client().await;
+                let (_directory, client) = fixture_client();
                 client.connect().await.unwrap();
                 let logger = Rc::new(NoopLogger);
                 let held = Rc::strong_count(&logger);
@@ -213,7 +211,7 @@ mod tests {
     async fn buffers_early_notifications_and_requests_in_wire_order_until_activation() {
         LocalSet::new()
             .run_until(async {
-                let (_directory, client) = fixture_client().await;
+                let (_directory, client) = fixture_client();
                 let methods = Rc::new(RefCell::new(Vec::new()));
                 let exit = Rc::new(Cell::new(None));
                 let events = CodexClientEvents::buffer(

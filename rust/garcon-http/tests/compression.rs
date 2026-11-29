@@ -213,3 +213,214 @@ async fn ignores_unverifiable_or_unsupported_ranges_without_compressing() {
         );
     }
 }
+
+fn accept(encoding: &'static str) -> HeaderMap {
+    let mut request = HeaderMap::new();
+    request.insert(ACCEPT_ENCODING, HeaderValue::from_static(encoding));
+    request
+}
+
+fn plain(body: Bytes) -> Response<Option<Bytes>> {
+    Response::builder()
+        .header(CONTENT_TYPE, "text/plain")
+        .header(CONTENT_LENGTH, body.len())
+        .body(Some(body))
+        .unwrap()
+}
+
+#[test]
+fn exposes_a_supported_set_that_excludes_brotli() {
+    for token in ["gzip", "zstd", "deflate"] {
+        assert_eq!(
+            negotiate_encoding(Some(token)).map(Encoding::token),
+            Some(token)
+        );
+    }
+    assert_eq!(negotiate_encoding(Some("br")), None);
+}
+
+#[tokio::test]
+async fn serves_range_requests_before_compression() {
+    let mut request = accept("gzip");
+    request.insert(RANGE, HeaderValue::from_static("bytes=0-99"));
+    let response = finish_native(
+        &Method::GET,
+        &request,
+        plain(Bytes::from(vec![b'x'; 6000])),
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert!(!response.headers().contains_key(CONTENT_ENCODING));
+    assert_eq!(response.headers()[CONTENT_RANGE], "bytes 0-99/6000");
+    assert_eq!(response.headers()[CONTENT_LENGTH], "100");
+}
+
+#[tokio::test]
+async fn skips_text_event_stream() {
+    let mut response = plain(Bytes::from(vec![b'x'; 6000]));
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    let response = finish_native(&Method::GET, &accept("gzip"), response, true)
+        .await
+        .unwrap();
+    assert!(!response.headers().contains_key(CONTENT_ENCODING));
+}
+
+#[tokio::test]
+async fn compresses_image_svg_xml_despite_the_image_prefix() {
+    let mut response = plain(Bytes::from(vec![b'x'; 6000]));
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"));
+    let response = finish_native(&Method::GET, &accept("gzip"), response, true)
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[CONTENT_ENCODING], "gzip");
+}
+
+#[tokio::test]
+async fn streams_unknown_length_responses_instead_of_buffering() {
+    let body = Bytes::from("hello ".repeat(1000));
+    let response = Response::builder()
+        .header(CONTENT_TYPE, "text/plain")
+        .body(Some(body.clone()))
+        .unwrap();
+    let response = finish_native(&Method::GET, &accept("gzip"), response, true)
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[CONTENT_ENCODING], "gzip");
+    assert!(!response.headers().contains_key(CONTENT_LENGTH));
+    assert_eq!(
+        &Encoding::Gzip
+            .decode(&response.into_body().unwrap())
+            .unwrap(),
+        body.as_ref()
+    );
+}
+
+#[tokio::test]
+async fn leaves_weak_etags_unchanged() {
+    let mut response = plain(Bytes::from(vec![b'x'; 6000]));
+    response
+        .headers_mut()
+        .insert(ETAG, HeaderValue::from_static("W/\"abc123\""));
+    let response = finish_native(&Method::GET, &accept("gzip"), response, true)
+        .await
+        .unwrap();
+    assert_eq!(response.headers()[CONTENT_ENCODING], "gzip");
+    assert_eq!(response.headers()[ETAG], "W/\"abc123\"");
+}
+
+#[tokio::test]
+async fn preserves_status_and_body_across_range_requests() {
+    for status in [401, 404, 500, 206] {
+        let mut request = accept("gzip");
+        request.insert(RANGE, HeaderValue::from_static("bytes=5-9"));
+        let mut original = Response::builder()
+            .status(status)
+            .header(CONTENT_LENGTH, "5");
+        if status == 206 {
+            original = original.header(CONTENT_RANGE, "bytes 5-9/10");
+        }
+        let original = original.body(Some(Bytes::from_static(b"56789"))).unwrap();
+        let response = finish_native(&Method::GET, &request, original, true)
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), status);
+        assert!(!response.headers().contains_key(CONTENT_ENCODING));
+        assert_eq!(response.into_body(), Some(Bytes::from_static(b"56789")));
+    }
+}
+
+#[tokio::test]
+async fn ignores_unknown_or_invalid_length_headers() {
+    for length in [
+        None,
+        Some(""),
+        Some("not-a-number"),
+        Some("1e3"),
+        Some("-1"),
+    ] {
+        let mut request = accept("gzip");
+        request.insert(RANGE, HeaderValue::from_static("bytes=0-1"));
+        let mut original = Response::builder();
+        if let Some(length) = length {
+            let value = HeaderValue::from_str(length).unwrap();
+            original = original.header(CONTENT_LENGTH, value);
+        }
+        let original = original
+            .body(Some(Bytes::from_static(b"full body")))
+            .unwrap();
+        let response = finish_native(&Method::GET, &request, original, true)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{length:?}");
+        assert_eq!(response.into_body(), Some(Bytes::from_static(b"full body")));
+    }
+}
+
+#[tokio::test]
+async fn preserves_an_encoded_representation_and_its_encoding() {
+    let bytes = Encoding::Gzip.compress(b"compressed body").unwrap();
+    let mut request = accept("gzip");
+    request.insert(RANGE, HeaderValue::from_static("bytes=0-2"));
+    let original = Response::builder()
+        .header(CONTENT_LENGTH, bytes.len())
+        .header(CONTENT_ENCODING, "gzip")
+        .body(Some(bytes.clone()))
+        .unwrap();
+    let response = finish_native(&Method::GET, &request, original, true)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[CONTENT_ENCODING], "gzip");
+    assert_eq!(response.into_body(), Some(bytes));
+}
+
+#[tokio::test]
+async fn honors_a_matching_strong_if_range_etag() {
+    let mut request = accept("gzip");
+    request.insert(RANGE, HeaderValue::from_static("bytes=5-9"));
+    request.insert(IF_RANGE, HeaderValue::from_static("\"current\""));
+    let mut original = plain(Bytes::from_static(b"0123456789"));
+    original
+        .headers_mut()
+        .insert(ETAG, HeaderValue::from_static("\"current\""));
+    let response = finish_native(&Method::GET, &request, original, true)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.into_body(), Some(Bytes::from_static(b"56789")));
+}
+
+#[tokio::test]
+async fn adds_vary_accept_encoding_without_setting_content_encoding_for_brotli_only() {
+    let body = Bytes::from("hello ".repeat(1000));
+    let response = finish_native(&Method::GET, &accept("br"), plain(body.clone()), true)
+        .await
+        .unwrap();
+    assert!(!response.headers().contains_key(CONTENT_ENCODING));
+    assert_eq!(response.headers()[VARY], "Accept-Encoding");
+    assert_eq!(response.into_body(), Some(body));
+}
+
+#[tokio::test]
+async fn appends_to_an_existing_vary_header_without_duplicating() {
+    let body = Bytes::from("hello ".repeat(1000));
+    for (vary, expected) in [
+        ("Cookie", "Cookie, Accept-Encoding"),
+        ("Accept-Encoding", "Accept-Encoding"),
+    ] {
+        let mut original = plain(body.clone());
+        original
+            .headers_mut()
+            .insert(VARY, HeaderValue::from_static(vary));
+        let response = finish_native(&Method::GET, &accept("br"), original, true)
+            .await
+            .unwrap();
+        assert_eq!(response.headers()[VARY], expected);
+    }
+}

@@ -745,7 +745,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn each_login_has_a_unique_durable_session_and_revocation_survives_restart() {
+    async fn each_login_has_a_unique_durable_session_revocation_survives_restart_without_affecting_others()
+     {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().to_str().unwrap();
         let clock = Rc::new(ManualClock::new(1000));

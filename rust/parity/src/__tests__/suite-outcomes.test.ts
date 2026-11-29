@@ -67,6 +67,38 @@ test('does not credit a worker-only quadrant for starting a controller', () => {
   expect(hasStackEvidence(originalBoth, originalBoth, original, worker)).toBe(false);
 });
 
+test('counts direct CLI spawns, not command construction, as suite launch evidence', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'garcon-suite-cli-'));
+  const file = 'tests/e2e/cli-launch.test.ts';
+  const fixture = fileURLToPath(new URL('../../../../integration-tests/support/cli-fixture.ts', import.meta.url));
+  try {
+    await mkdir(join(cwd, 'tests/e2e'), { recursive: true });
+    await writeFile(join(cwd, file), `
+import { expect, test } from 'bun:test';
+import { cliCommand, spawnCli } from ${JSON.stringify(fixture)};
+test('runs a CLI child directly', async () => {
+  cliCommand();
+  expect(await Bun.file(process.env.GARCON_TEST_SUITE_LAUNCH_LOG!).exists()).toBe(false);
+  const child = spawnCli(['--version'], { stdout: 'pipe' });
+  expect(await child.stdout.text()).not.toBe('');
+  expect(await child.exited).toBe(0);
+});`);
+    const original = parseStack('original,original,original');
+    const native = parseStack('original,original,rust');
+    // Bun's own version command is a self-contained stand-in for the executable override.
+    const env = { ...process.env, GARCON_TEST_RUST_CLI_BINARY: process.execPath };
+    const left = await runSuite(cwd, file, join(cwd, 'original.xml'), suiteEnvironment(cwd, 'local', original, env));
+    const right = await runSuite(cwd, file, join(cwd, 'native.xml'), suiteEnvironment(cwd, 'local', native, env));
+    expect(left.error).toBeUndefined();
+    expect(right.error).toBeUndefined();
+    expect([...(left.launches ?? [])]).toEqual(['cli:original']);
+    expect([...(right.launches ?? [])]).toEqual(['cli:rust']);
+    expect(compareSuite(left, right, undefined, hasStackEvidence(left, right, original, native)).status).toBe('equal');
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test('an original-only file stays outside equal files even if the candidate also passes', () => {
   const original = run(caseXml(preload.name), caseXml(preload.name));
   const result = compareSuite(original, run(caseXml(preload.name)), { side: 'left', tests: [{ ...preload, occurrences: 2 }] });

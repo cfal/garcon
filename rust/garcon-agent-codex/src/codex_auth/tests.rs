@@ -1,5 +1,6 @@
-use std::{os::unix::fs::PermissionsExt, rc::Rc};
+use std::rc::Rc;
 
+use garcon_cases::fixtures::write_executable;
 use garcon_interface::host::AgentEnvironmentReader;
 use serde_json::json;
 
@@ -28,12 +29,12 @@ async fn auth_probe_matches_bun_without_a_real_account_or_cli() {
     tokio::fs::create_dir_all(&home).await.unwrap();
     let binary = dir.path().join("fake-codex");
     let fixture = format!("{ORACLES}/auth-fixture.ts").replace('\'', "'\\''");
-    tokio::fs::write(&binary, format!("#!/bin/sh\nexec bun '{fixture}' \"$@\"\n"))
-        .await
-        .unwrap();
-    tokio::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
-        .await
-        .unwrap();
+    write_executable(
+        &binary,
+        format!("#!/bin/sh\nexec bun '{fixture}' \"$@\"\n"),
+        0o755,
+    )
+    .unwrap();
     let token = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(b"{\"email\":\"synthetic@example.invalid\"}");
     tokio::fs::write(

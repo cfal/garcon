@@ -78,7 +78,7 @@ use crate::{
     factory_model_id::{infer_factory_model_supports_images, is_factory_custom_model},
     factory_models::FactoryModelCatalogService,
     factory_text::{convert_factory_assistant_text, visible_factory_assistant_text},
-    history_loader::{check_signal, find_factory_session_file_by_session_id, to_timestamp},
+    history_loader::{find_factory_session_file_by_session_id, to_timestamp},
     runtime_types::{
         FactoryExecutionRequest, FactoryResumeRequest, FactoryStartRequest, FactoryStartedSession,
         OnSessionActivated, assert_factory_execution_open, mark_factory_execution_started,
@@ -586,12 +586,9 @@ impl FactoryCliRuntime {
     pub async fn run_turn(&self, request: FactoryResumeRequest) -> ExecutorResult<()> {
         let execution = &request.start.execution;
         let id = &request.agent_session_id;
-        let signal = execution
-            .execution_admission
-            .as_ref()
-            .map(|admission| admission.signal());
+        let admission = execution.execution_admission.as_deref();
         assert_factory_execution_open(execution)?;
-        self.0.exits.wait(id, signal).await?;
+        self.0.exits.wait(id, admission).await?;
         assert_factory_execution_open(execution)?;
         self.check_session(id, &execution.chat_id)?;
 
@@ -605,7 +602,7 @@ impl FactoryCliRuntime {
             .unwrap_or_else(|| self.session(&execution.chat_id, id));
         let turn = self.turn(execution.operation.clone(), prompt.cleanup, None);
         let result = async {
-            self.0.exits.wait(id, signal).await?;
+            self.0.exits.wait(id, admission).await?;
             assert_factory_execution_open(execution)?;
             self.0.exits.assert_clear(id)?;
             self.check_session(id, &execution.chat_id)?;
@@ -718,20 +715,23 @@ impl FactoryCliRuntime {
             .execution_admission
             .as_ref()
             .map(|admission| admission.signal());
-        let send = capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory");
-        let failed = match signal {
-            None => send.await,
-            Some(signal) => tokio::select! {
-                biased;
-                _ = signal.cancelled() => {
-                    drop(self.terminate(session, turn));
-                    return check_signal(Some(signal));
-                }
-                result = send => result,
-            },
+        assert_factory_execution_open(execution)?;
+        let failed = {
+            let send = capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory");
+            tokio::pin!(send);
+            match signal {
+                None => send.await,
+                Some(signal) => tokio::select! {
+                    biased;
+                    _ = signal.cancelled() => {
+                        drop(self.terminate(session, turn));
+                        send.await
+                    }
+                    result = &mut send => result,
+                },
+            }
         };
         drop(stdin);
-        check_signal(signal)?;
         if let Some(error) = failed {
             if !turn.aborted.get() {
                 let code = exit_code_after_input_failure(child.wait()).await;
@@ -747,7 +747,7 @@ impl FactoryCliRuntime {
             }
             return Err(error);
         }
-        Ok(())
+        assert_factory_execution_open(execution)
     }
 
     async fn read_stdout(

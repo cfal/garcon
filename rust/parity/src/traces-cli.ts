@@ -4,10 +4,10 @@ import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pinnedBunVersion } from './bun-version.js';
 import { readKnownDifferences } from './known-differences.js';
-import { loadSuiteTraces, traceContext } from './suite-trace-check.js';
+import { compareNamedTrace, loadSuiteTraces, traceContext } from './suite-trace-check.js';
 import { runSuite as runNamedSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
-import { broadcastExclusions, readTraceExclusions, traceGroup } from './trace-unstable.js';
-import { compareTraces, formatTraceDifferences, mergeTraces, readTraces, writeTraces, type Traces } from './traces.js';
+import { STARTUP_SEARCH_STATUS, broadcastExclusions, readTraceExclusions, traceGroup } from './trace-unstable.js';
+import { compareTraces, formatTraceDifferences, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only]
@@ -43,7 +43,7 @@ function recordArgs(args: string[]): { suites: string[]; output: string; runs: n
   return { suites, output: resolve(output), runs };
 }
 
-async function runSuite(repoRoot: string, file: string, directory: string, broadcastsOnly: boolean): Promise<void> {
+async function runSuite(repoRoot: string, file: string, directory: string): Promise<void> {
   const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', '--timeout=30000', file], {
     cwd: join(repoRoot, 'integration-tests'),
     env: {
@@ -51,7 +51,6 @@ async function runSuite(repoRoot: string, file: string, directory: string, broad
       GARCON_TEST_CONTROLLER: 'original',
       GARCON_TEST_WORKER: 'original',
       GARCON_TEST_TRACE_DIR: directory,
-      ...(broadcastsOnly ? { GARCON_TEST_TRACE_STABLE_BROADCASTS: '1' } : {}),
     },
     stdin: 'ignore',
     stdout: 'inherit',
@@ -76,14 +75,18 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
     const directory = await mkdtemp(join(tmpdir(), 'garcon-traces-'));
     try {
       const samples: Traces[] = [];
+      const startupFrames: number[] = [];
       for (let index = 0; index < runs; index++) {
         const sample = join(directory, String(index));
-        await runSuite(repoRoot, file, sample, broadcastsOnly);
-        const trace = await readTraces(sample, 'jsonl', broadcastsOnly);
+        await runSuite(repoRoot, file, sample);
+        const excluded = { startupSearchStatus: 0 };
+        const trace = await readTraces(sample, 'jsonl', broadcastsOnly, excluded);
         if (!trace.has(name)) throw new Error(`The client captured no traces in run ${index + 1}`);
         samples.push(trace);
+        startupFrames.push(excluded.startupSearchStatus);
       }
       const [first, second, ...rest] = samples;
+      console.log(`Startup search status frames left out in ${name}, per run: ${startupFrames.join(', ')}`);
       const declared = exclusions.filter((entry) => entry.suite === name);
       const { golden, problems, noise, unstableBroadcasts } = mergeTraces([first!, second!, ...rest], declared);
       for (const wildcard of noise) console.log(`wildcard ${wildcard}`);
@@ -113,6 +116,17 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
   return failed ? 1 : 0;
 }
 
+// Bun matches the pattern against the describe path and the test name joined by single spaces.
+export function namedTracePattern(name: string): string {
+  return `^${name.replaceAll(' > ', ' ').replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')}$`;
+}
+
+function reportStartupFrames(excluded: ExcludedFrames): void {
+  if (excluded.startupSearchStatus) {
+    console.log(`Left out ${excluded.startupSearchStatus} startup search status frame(s): ${STARTUP_SEARCH_STATUS.reason}.`);
+  }
+}
+
 async function replay(repoRoot: string, args: string[]): Promise<number> {
   const { values } = parseArgs({ args, options: { suite: { type: 'string' }, test: { type: 'string' } } });
   if (!values.suite || !values.test) throw new Error('Replay requires --suite and --test.');
@@ -128,13 +142,13 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
   const directory = await mkdtemp(join(tmpdir(), 'garcon-replay-trace-'));
   try {
     const env = { ...suiteEnvironment(repoRoot, 'local', ['rust', 'original', 'original']), GARCON_TEST_TRACE_DIR: directory };
-    const tail = name.split(' > ').at(-1)!;
-    const escaped = tail.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&');
-    const run = await runNamedSuite(cwd, file, join(directory, 'suite.xml'), env, undefined, `${escaped}$`);
+    const run = await runNamedSuite(cwd, file, join(directory, 'suite.xml'), env, undefined, namedTracePattern(name));
     if (run.error) throw new Error(run.error);
-    const actual = (await readTraces(directory, 'jsonl', true)).get(suite)?.[name];
+    const excluded = { startupSearchStatus: 0 };
+    const actual = (await readTraces(directory, 'jsonl', true, excluded)).get(suite)?.[name];
     if (!actual) throw new Error(`No native trace recorded for ${name}.`);
-    const problem = compareTraces(new Map([[suite, { [name]: expected }]]), new Map([[suite, { [name]: actual }]]), [], fixtures.exclusions).problems[0];
+    reportStartupFrames(excluded);
+    const problem = compareNamedTrace(fixtures, suite, name, expected, actual);
     if (!problem) { console.log(`Matched ${suite} > ${name}.`); return 0; }
     console.log(formatTraceDifferences([problem]));
     console.log(`Original:\n${traceContext(expected, problem.difference.path)}\nNative:\n${traceContext(actual, problem.difference.path)}`);
@@ -153,7 +167,8 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
     const paths = operands.filter(arg => arg !== '--broadcasts-only');
     if (command === 'compare' && paths.length === 2) {
       const expected = await readTraces(paths[0]!, 'json');
-      const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly);
+      const excluded = { startupSearchStatus: 0 };
+      const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded);
       if (expected.size === 0) throw new Error('No golden traces found');
       const known = await readKnownDifferences(repoRoot);
       const exclusions = await readTraceExclusions(repoRoot);
@@ -161,6 +176,7 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
         broadcastsOnly ? known.filter(entry => entry.path.startsWith('$.broadcast')) : known,
         broadcastsOnly ? broadcastExclusions(exclusions) : exclusions);
       console.log(`Matched ${total - problems.length}/${total} traced tests`);
+      reportStartupFrames(excluded);
       if (excludedBroadcasts || excludedTests || excludedPaths) {
         console.log(`Excluded as unstable: ${excludedTests} tests, ${excludedPaths} paths, ${excludedBroadcasts} broadcast groups`);
       }

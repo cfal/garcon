@@ -446,6 +446,302 @@ mod tests {
     }
 
     #[test]
+    fn config_root_prefers_the_flag_then_environment_then_home_and_rejects_workspace_flags() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_str().unwrap();
+        let secret = create_executor_secret().unwrap();
+        let dial = format!("wss://controller.example/executor#secret={secret}");
+        let mut env = environment(&[
+            ("HOME", home),
+            ("USERPROFILE", home),
+            ("GARCON_CONTROLLER_URL", &dial),
+        ]);
+        assert_eq!(
+            read_worker_cli_options(&[], &mut env).unwrap().config_dir,
+            root.path().join(".garcon").to_str().unwrap()
+        );
+        let explicit = root.path().join("explicit");
+        let explicit = explicit.to_str().unwrap();
+        let inherited = root.path().join("inherited");
+        let inherited = inherited.to_str().unwrap();
+        let configured = || {
+            environment(&[
+                ("HOME", home),
+                ("USERPROFILE", home),
+                ("GARCON_CONTROLLER_URL", &dial),
+                ("GARCON_CONFIG_DIR", inherited),
+            ])
+        };
+        assert_eq!(
+            read_worker_cli_options(&[], &mut configured())
+                .unwrap()
+                .config_dir,
+            inherited
+        );
+        assert_eq!(
+            read_worker_cli_options(&args(&["--config-dir", explicit]), &mut configured())
+                .unwrap()
+                .config_dir,
+            explicit
+        );
+        for (flags, message) in [
+            (&["--config-dir", ""][..], "non-empty"),
+            (
+                &["--workspace-dir", home],
+                "--workspace-dir is controller-only",
+            ),
+            (&["--workspace", "default"], "Invalid executor arguments"),
+        ] {
+            let error = read_worker_cli_options(&args(flags), &mut configured())
+                .err()
+                .unwrap();
+            assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn listen_parsing_writes_no_storage_and_startup_reuses_the_private_secret() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().to_str().unwrap();
+        let flags = args(&["--listen", "0", "--no-tls", "--config-dir", config]);
+        let home = || environment(&[("HOME", config), ("USERPROFILE", config)]);
+        for _ in 0..2 {
+            let options = read_worker_cli_options(&flags, &mut home()).unwrap();
+            assert_eq!(options.config_dir, config);
+            assert!(matches!(options.connection, WorkerConnection::Listen {
+                port: 0, bind_address, tls: None
+            } if bind_address == "0.0.0.0"));
+            assert!(!root.path().join("executor").exists());
+        }
+        let unverified_listener = [flags.clone(), args(&["--allow-unverified-tls"])].concat();
+        assert!(
+            read_worker_cli_options(&unverified_listener, &mut home())
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("only when dialing")
+        );
+        let data = executor_data_directory(config);
+        let first = crate::listener_secret::load_listener_secret(&data)
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::listener_secret::load_listener_secret(&data)
+                .await
+                .unwrap(),
+            first
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(root.path().join("executor/executor-secret.json"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        let url = "wss://controller.example/prefix?tag=x&tag=y";
+        let credential = format!("{url}#secret={first}");
+        for unverified in [false, true] {
+            let mut env = environment(&[
+                ("HOME", config),
+                ("USERPROFILE", config),
+                ("GARCON_CONTROLLER_URL", &credential),
+            ]);
+            let flags = if unverified {
+                args(&["--allow-unverified-tls", "--config-dir", config])
+            } else {
+                args(&["--config-dir", config])
+            };
+            let options = read_worker_cli_options(&flags, &mut env).unwrap();
+            assert!(
+                matches!(options.connection, WorkerConnection::Dial { url: actual, secret } if actual == url && secret == first)
+            );
+            assert_eq!(options.allow_unverified_tls, unverified);
+        }
+    }
+
+    #[test]
+    fn bind_address_policy_is_independent_of_the_advertised_and_dial_urls() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().to_str().unwrap();
+        let home = || environment(&[("HOME", config), ("USERPROFILE", config)]);
+        let advertised = "wss://public.example/any-prefix?route=worker&tag=a&tag=b";
+        let mut flags = args(&[
+            "--listen",
+            "0",
+            "--no-tls",
+            "--config-dir",
+            config,
+            "--advertise-url",
+            advertised,
+            "--bind-address",
+            "127.0.0.1",
+        ]);
+        let options = read_worker_cli_options(&flags, &mut home()).unwrap();
+        assert!(
+            matches!(options.connection, WorkerConnection::Listen { port: 0, bind_address, tls: None } if bind_address == "127.0.0.1")
+        );
+        assert_eq!(options.advertised_url.as_deref(), Some(advertised));
+        *flags.last_mut().unwrap() = " ".into();
+        assert!(
+            read_worker_cli_options(&flags, &mut home())
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("non-empty hostname or IP address")
+        );
+        for address in ["fe80::1%eth0", "[fe80::1%eth0]"] {
+            *flags.last_mut().unwrap() = address.into();
+            assert!(
+                read_worker_cli_options(&flags, &mut home())
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("Scoped IPv6")
+            );
+            assert!(!root.path().join("executor/executor-secret.json").exists());
+        }
+        let secret = create_executor_secret().unwrap();
+        let dial =
+            format!("ws://controller.example/any-prefix?route=worker&tag=a&tag=b#secret={secret}");
+        let configured = || {
+            environment(&[
+                ("HOME", config),
+                ("USERPROFILE", config),
+                ("GARCON_CONTROLLER_URL", &dial),
+            ])
+        };
+        assert!(
+            read_worker_cli_options(
+                &args(&["--no-tls", "--bind-address", "127.0.0.1"]),
+                &mut configured()
+            )
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("only to listeners")
+        );
+        let options = read_worker_cli_options(&args(&["--no-tls"]), &mut configured()).unwrap();
+        assert!(
+            matches!(options.connection, WorkerConnection::Dial { url, secret: actual } if url == "ws://controller.example/any-prefix?route=worker&tag=a&tag=b" && actual == secret)
+        );
+        assert!(options.no_tls);
+        assert!(read_worker_cli_options(&[], &mut configured()).is_err());
+    }
+
+    #[test]
+    fn validation_errors_hide_credentials_even_when_the_flags_are_invalid() {
+        let secret = create_executor_secret().unwrap();
+        for flags in [
+            &[][..],
+            &["--listen", "NaN"],
+            &["--listen", "99999"],
+            &["--connect", &secret, "--listen", "0"],
+            &["--unexpected", &secret],
+        ] {
+            let error = read_worker_cli_options(&args(flags), &mut Environment(Vec::new()))
+                .err()
+                .unwrap();
+            assert!(!error.to_string().contains(&secret));
+        }
+    }
+
+    #[test]
+    fn listener_tls_and_public_url_validation_are_independent_and_fail_closed() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().to_str().unwrap();
+        let inherited = "wss://public.example/proxy?target=worker";
+        let home = || {
+            environment(&[
+                ("HOME", config),
+                ("USERPROFILE", config),
+                ("GARCON_EXECUTOR_ADVERTISE_URL", inherited),
+            ])
+        };
+        for args_ in [
+            &["--listen", "0"][..],
+            &["--listen", "0", "--tls-cert", "/missing"],
+            &["--listen", "0", "--tls-private-key", "/missing"],
+            &[
+                "--listen",
+                "0",
+                "--no-tls",
+                "--tls-cert",
+                "/missing",
+                "--tls-private-key",
+                "/missing",
+            ],
+            &[
+                "--listen",
+                "0",
+                "--tls-cert",
+                "/missing",
+                "--tls-private-key",
+                "/missing",
+            ],
+        ] {
+            assert!(read_worker_cli_options(&args(args_), &mut home()).is_err());
+        }
+        let dial = format!(
+            "wss://controller.example/executor#secret={}",
+            create_executor_secret().unwrap()
+        );
+        let mut dialing = environment(&[
+            ("HOME", config),
+            ("USERPROFILE", config),
+            ("GARCON_CONTROLLER_URL", &dial),
+        ]);
+        assert!(
+            read_worker_cli_options(&args(&["--tls-cert", "/missing"]), &mut dialing)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("only to listeners")
+        );
+        assert_eq!(
+            read_worker_cli_options(&args(&["--listen", "0", "--no-tls"]), &mut home())
+                .unwrap()
+                .advertised_url
+                .as_deref(),
+            Some(inherited)
+        );
+        let mut flags = args(&[
+            "--listen",
+            "0",
+            "--no-tls",
+            "--advertise-url",
+            "wss://override.example/",
+        ]);
+        assert_eq!(
+            read_worker_cli_options(&flags, &mut home())
+                .unwrap()
+                .advertised_url
+                .as_deref(),
+            Some("wss://override.example/")
+        );
+        for unsafe_address in [
+            "ws://0.0.0.0/executor",
+            "wss://host/#secret=invalid",
+            "wss://user:password@host/",
+        ] {
+            *flags.last_mut().unwrap() = unsafe_address.into();
+            assert!(read_worker_cli_options(&flags, &mut home()).is_err());
+            let mut env = environment(&[
+                ("HOME", config),
+                ("USERPROFILE", config),
+                ("GARCON_EXECUTOR_ADVERTISE_URL", unsafe_address),
+            ]);
+            assert!(
+                read_worker_cli_options(&args(&["--listen", "0", "--no-tls"]), &mut env).is_err()
+            );
+        }
+    }
+
+    #[test]
     fn rejects_controller_only_flags_and_consumes_credentials_before_validation() {
         let url = format!(
             "wss://worker.example/executor#secret={}",
@@ -458,6 +754,10 @@ mod tests {
             ),
             (
                 &["--connect", &url],
+                "Invalid executor arguments; use executor --help",
+            ),
+            (
+                &["--allow-insecure-development"],
                 "Invalid executor arguments; use executor --help",
             ),
             (

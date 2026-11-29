@@ -66,8 +66,8 @@ use crate::{
     amp_stream_input::build_amp_user_input,
     config::AmpConfig,
     runtime_types::{
-        AmpResumeRequest, AmpStartRequest, AmpStartedSession, assert_amp_execution_open,
-        mark_amp_execution_started,
+        AmpExecutionRequest, AmpResumeRequest, AmpStartRequest, AmpStartedSession,
+        assert_amp_execution_open, mark_amp_execution_started,
     },
 };
 
@@ -469,13 +469,7 @@ impl AmpCliRuntime {
         }
         self.0
             .exits
-            .wait(
-                id,
-                execution
-                    .admission
-                    .as_ref()
-                    .map(|admission| admission.signal()),
-            )
+            .wait(id, execution.admission.as_deref())
             .await?;
         assert_amp_execution_open(execution)?;
         self.0.exits.assert_clear(id)?;
@@ -520,9 +514,9 @@ impl AmpCliRuntime {
             .map(|admission| admission.signal());
         let launched = async {
             mark_amp_execution_started(execution).await?;
-            assert_turn_open(turn, signal)?;
+            assert_turn_open(turn, execution)?;
             self.spawn_amp(session, turn, request).await?;
-            assert_turn_open(turn, signal)
+            assert_turn_open(turn, execution)
         }
         .await;
         if let Err(error) = &launched {
@@ -605,7 +599,7 @@ impl AmpCliRuntime {
             .admission
             .as_ref()
             .map(|admission| admission.signal());
-        check_abort(signal)?;
+        assert_amp_execution_open(&request.execution)?;
         turn.pending_echoes.borrow_mut().push_back(PendingEcho {
             text: request.command.clone(),
             acknowledge: None,
@@ -645,7 +639,7 @@ impl AmpCliRuntime {
             }
             return Err(error);
         }
-        check_abort(signal)
+        assert_amp_execution_open(&request.execution)
     }
 
     async fn read_stdout(
@@ -1158,8 +1152,8 @@ impl AmpCliRuntime {
     }
 }
 
-fn assert_turn_open(turn: &Turn, signal: Option<&CancellationToken>) -> ExecutorResult<()> {
-    check_abort(signal)?;
+fn assert_turn_open(turn: &Turn, execution: &AmpExecutionRequest) -> ExecutorResult<()> {
+    assert_amp_execution_open(execution)?;
     if turn.aborted.get() {
         return Err("Amp session was retired before launch".into());
     }

@@ -8,7 +8,7 @@ assert the original outcome at the original boundary.
 
 ## executor-launch-reconnect.test.ts
 
-Rust tests in `garcon-server/tests/remote_client_launch_reconnect.rs`.
+Rust tests in `garcon-server/tests/remote_client/launch_reconnect.rs`.
 
 | Original test title | Rust test |
 | --- | --- |
@@ -39,7 +39,7 @@ Rust tests in `garcon-server/tests/remote_client_launch_reconnect.rs`.
 
 ## executor-launch-cancellation.test.ts
 
-Rust tests in `garcon-server/tests/remote_client_launch_cancellation.rs`.
+Rust tests in `garcon-server/tests/remote_client/launch_cancellation.rs`.
 
 | Original test title | Rust test |
 | --- | --- |
@@ -53,7 +53,7 @@ Rust tests in `garcon-server/tests/remote_client_launch_cancellation.rs`.
 
 ## executor-permission-reconnect.test.ts
 
-Rust tests in `garcon-server/tests/remote_client_permission_reconnect.rs`.
+Rust tests in `garcon-server/tests/remote_client/permission_reconnect.rs`.
 
 | Original test title | Rust test |
 | --- | --- |
@@ -65,7 +65,7 @@ Rust tests in `garcon-server/tests/remote_client_permission_reconnect.rs`.
 
 ## executor-git-prefetch-cancellation.test.ts
 
-Rust tests in `garcon-server/tests/remote_client_git_prefetch_cancellation.rs`.
+Rust tests in `garcon-server/tests/remote_client/git_prefetch_cancellation.rs`.
 
 | Original test title | Rust test |
 | --- | --- |
@@ -73,7 +73,7 @@ Rust tests in `garcon-server/tests/remote_client_git_prefetch_cancellation.rs`.
 
 ## executor-history-cancellation.test.ts
 
-Rust tests in `garcon-server/tests/remote_client_history_cancellation.rs`.
+Rust tests in `garcon-server/tests/remote_client/history_cancellation.rs`.
 
 | Original test title | Rust test |
 | --- | --- |
@@ -81,7 +81,7 @@ Rust tests in `garcon-server/tests/remote_client_history_cancellation.rs`.
 
 ## executor-project-cancellation.test.ts
 
-Rust tests in `garcon-server/tests/remote_client_project_cancellation.rs`.
+Rust tests in `garcon-server/tests/remote_client/project_cancellation.rs`.
 
 | Original test title | Rust test |
 | --- | --- |
@@ -90,7 +90,7 @@ Rust tests in `garcon-server/tests/remote_client_project_cancellation.rs`.
 
 ## executor-resource-retention.test.ts
 
-Rust tests in `garcon-server/tests/remote_client_resource_retention.rs`.
+Rust tests in `garcon-server/tests/remote_client/resource_retention.rs`.
 
 | Original test title | Rust test |
 | --- | --- |
@@ -100,7 +100,7 @@ Rust tests in `garcon-server/tests/remote_client_resource_retention.rs`.
 
 ## executor-scheduler-isolation.test.ts
 
-Rust tests in `garcon-server/tests/remote_client_scheduler_isolation.rs`.
+Rust tests in `garcon-server/tests/remote_client/scheduler_isolation.rs`.
 
 | Original test title | Rust test |
 | --- | --- |
@@ -109,7 +109,7 @@ Rust tests in `garcon-server/tests/remote_client_scheduler_isolation.rs`.
 
 ## executor-session-setup.test.ts
 
-Rust tests in `garcon-server/tests/remote_client_session_setup.rs`.
+Rust tests in `garcon-link/src/websocket_link/tests/session_setup.rs`.
 
 | Original test title | Rust test |
 | --- | --- |
@@ -128,7 +128,7 @@ Rust tests in `garcon-executor/src/terminal_rpc_server/terminal_pressure.rs`.
 
 ## executor-cli-response-limits.test.ts
 
-Rust tests in `garcon-server/tests/remote_client_cli_response_limits.rs`.
+Rust tests in `garcon-server/tests/remote_client/cli_response_limits.rs`.
 
 | Original test title | Rust test |
 | --- | --- |

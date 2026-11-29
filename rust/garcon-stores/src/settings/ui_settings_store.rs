@@ -90,3 +90,6 @@ impl SettingsStore {
         .await
     }
 }
+
+#[cfg(test)]
+mod tests;

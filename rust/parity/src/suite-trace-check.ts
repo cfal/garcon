@@ -45,6 +45,15 @@ export function compareSuiteTrace(
     controller === 'rust' ? goldens.known : [], goldens.exclusions);
 }
 
+// A named replay compares its one test as the suite run would, so the same known differences
+// and exclusions apply to it.
+export function compareNamedTrace(
+  fixtures: SuiteTraces, suite: string, name: string, expected: Json, actual: Json,
+): TraceDifference | undefined {
+  return compareSuiteTrace(suite, { ...fixtures, goldens: new Map([[suite, { [name]: expected }]]) },
+    new Map([[suite, { [name]: actual }]]), 'rust').problems[0];
+}
+
 export function trackTraceRegressions(comparison: ReturnType<typeof compareSuiteTrace>, suite: string,
   fixtures: SuiteTraces, controller: 'original' | 'rust') {
   const listed = new Map((controller === 'rust' ? fixtures.regressions ?? [] : [])

@@ -753,6 +753,7 @@ mod tests {
     mod agent_command_faults;
     mod search_status;
     mod share_shutdown;
+    mod shutdown_bounds;
     mod stalled_handoff;
     mod telegram_shutdown;
 

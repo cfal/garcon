@@ -71,7 +71,7 @@ pub(super) fn normalize_commit_message(text: &str) -> String {
     trim(&NEWLINES.replace_all(&cleaned.join("\n"), "\n\n")).to_owned()
 }
 
-pub(super) fn common_dir_prefix(paths: &[String]) -> String {
+pub(super) fn common_dir_prefix(paths: &[String], trim_extension: bool) -> String {
     const GENERIC: &[&str] = &[
         "src",
         "source",
@@ -107,11 +107,30 @@ pub(super) fn common_dir_prefix(paths: &[String]) -> String {
             prefix = prefix.rsplit_once('/').map_or("", |(parent, _)| parent);
         }
     }
-    prefix
+    let mut prefix = prefix
         .split('/')
         .filter(|token| !GENERIC.contains(token))
         .collect::<Vec<_>>()
-        .join("/")
+        .join("/");
+    if trim_extension {
+        let (dot, slash) = (prefix.rfind('.'), prefix.rfind('/'));
+        if let Some(dot) = dot.filter(|&dot| slash.is_none_or(|slash| dot > slash)) {
+            prefix.truncate(dot);
+        }
+    }
+    prefix
+}
+
+pub(super) fn apply_dir_prefix(message: &str, prefix: &str) -> String {
+    if prefix.is_empty() || message.is_empty() {
+        return message.to_owned();
+    }
+    let first_line_end = message.find('\n').unwrap_or(message.len());
+    format!(
+        "{prefix}: {}{}",
+        &message[..first_line_end],
+        &message[first_line_end..]
+    )
 }
 
 pub(super) fn git_name_prompt(input: &Value) -> String {
@@ -158,14 +177,199 @@ mod tests {
             "- patch\npatch"
         );
         assert_eq!(
-            common_dir_prefix(&[
-                "a/src/edit.ts".into(),
-                "a/src/another.ts".into(),
-                "bun.lock".into()
-            ]),
+            common_dir_prefix(
+                &[
+                    "a/src/edit.ts".into(),
+                    "a/src/another.ts".into(),
+                    "bun.lock".into()
+                ],
+                false
+            ),
             "a"
         );
-        assert_eq!(common_dir_prefix(&["a/src/edit.ts".into()]), "a/edit.ts");
+        assert_eq!(
+            common_dir_prefix(&["a/src/edit.ts".into()], false),
+            "a/edit.ts"
+        );
+    }
+
+    fn prefix(paths: &[&str], trim_extension: bool) -> String {
+        let paths: Vec<String> = paths.iter().map(|path| (*path).into()).collect();
+        common_dir_prefix(&paths, trim_extension)
+    }
+
+    #[test]
+    fn returns_empty_string_for_empty_input() {
+        assert_eq!(prefix(&[], false), "");
+    }
+
+    #[test]
+    fn includes_filename_for_a_single_file() {
+        assert_eq!(
+            prefix(&["server/runtime/git/git-service.js"], false),
+            "server/runtime/git/git-service.js"
+        );
+    }
+
+    #[test]
+    fn trims_extension_for_a_single_file_when_trim_extension_is_true() {
+        assert_eq!(
+            prefix(&["server/runtime/git/git-service.js"], true),
+            "server/runtime/git/git-service"
+        );
+    }
+
+    #[test]
+    fn finds_common_directory_prefix_across_multiple_files() {
+        assert_eq!(
+            prefix(
+                &[
+                    "server/runtime/git/git-service.js",
+                    "server/runtime/git/git-error-classifier.js",
+                ],
+                false
+            ),
+            "server/runtime/git"
+        );
+    }
+
+    #[test]
+    fn filters_out_generic_tokens_like_src_and_lib() {
+        assert_eq!(
+            prefix(
+                &[
+                    "src/components/Button.svelte",
+                    "src/components/Input.svelte"
+                ],
+                false
+            ),
+            "components"
+        );
+    }
+
+    #[test]
+    fn returns_empty_string_when_only_generic_tokens_remain() {
+        assert_eq!(prefix(&["src/foo.ts", "src/bar.ts"], false), "");
+    }
+
+    #[test]
+    fn ignores_lock_files_when_computing_prefix() {
+        assert_eq!(
+            prefix(
+                &[
+                    "server/runtime/git/git-service.js",
+                    "package-lock.lock",
+                    "go.sum",
+                ],
+                false
+            ),
+            "server/runtime/git/git-service.js"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_all_files_when_every_file_is_ignored() {
+        assert_eq!(prefix(&["go.sum", "Cargo.lock"], false), "");
+    }
+
+    #[test]
+    fn returns_empty_when_files_have_no_common_directory() {
+        assert_eq!(prefix(&["server/foo.ts", "web/bar.ts"], false), "");
+    }
+
+    #[test]
+    fn preserves_dotted_directory_segments_in_multi_file_prefix() {
+        assert_eq!(
+            prefix(&["web/vite.config/a.ts", "web/vite.config/b.ts"], false),
+            "web/vite.config"
+        );
+    }
+
+    #[test]
+    fn handles_root_level_files_with_no_directories() {
+        assert_eq!(prefix(&["README.md", "LICENSE"], false), "");
+    }
+
+    #[test]
+    fn ignores_lockb_files() {
+        assert_eq!(
+            prefix(&["web/src/components/Foo.svelte", "bun.lockb"], false),
+            "web/components/Foo.svelte"
+        );
+    }
+
+    #[test]
+    fn filters_generic_tokens_from_single_file_path() {
+        assert_eq!(prefix(&["src/lib/utils/foo.ts"], false), "utils/foo.ts");
+    }
+
+    #[test]
+    fn filters_generic_tokens_from_single_file_path_with_trim_extension() {
+        assert_eq!(prefix(&["src/lib/utils/foo.ts"], true), "utils/foo");
+    }
+
+    #[test]
+    fn filters_sources_token() {
+        assert_eq!(
+            prefix(&["sources/api/handler.go", "sources/api/router.go"], false),
+            "api"
+        );
+    }
+
+    #[test]
+    fn returns_a_root_level_single_file_name() {
+        assert_eq!(prefix(&["package.json"], false), "package.json");
+    }
+
+    #[test]
+    fn strips_extension_from_a_root_level_single_file_when_requested() {
+        assert_eq!(prefix(&["package.json"], true), "package");
+    }
+
+    #[test]
+    fn prepends_prefix_to_message() {
+        assert_eq!(
+            apply_dir_prefix("add a new feature", "server/runtime/git"),
+            "server/runtime/git: add a new feature"
+        );
+    }
+
+    #[test]
+    fn prepends_prefix_to_conventional_commit_as_is() {
+        assert_eq!(
+            apply_dir_prefix("feat: add feature", "server/runtime/git"),
+            "server/runtime/git: feat: add feature"
+        );
+    }
+
+    #[test]
+    fn preserves_multiline_body() {
+        assert_eq!(
+            apply_dir_prefix("add feature\n\nDetailed description here.", "web"),
+            "web: add feature\n\nDetailed description here."
+        );
+    }
+
+    #[test]
+    fn returns_original_message_when_prefix_is_empty() {
+        assert_eq!(apply_dir_prefix("fix: something", ""), "fix: something");
+    }
+
+    #[test]
+    fn returns_original_message_when_message_is_empty() {
+        assert_eq!(apply_dir_prefix("", "web"), "");
+    }
+
+    #[test]
+    fn keeps_up_to_eighty_thousand_diff_characters_in_generated_commit_message_prompts() {
+        let diff = format!("{}after-limit-marker", "a".repeat(80_000));
+        let prompt = commit_prompt(&["a.txt".into()], &diff, "");
+        let start = prompt.find("Diff excerpt:\n").unwrap() + "Diff excerpt:\n".len();
+        let end = start
+            + prompt[start..]
+                .find("\n\nReturn only the commit message now.")
+                .unwrap();
+        assert_eq!(&prompt[start..end], "a".repeat(80_000));
     }
 
     #[test]

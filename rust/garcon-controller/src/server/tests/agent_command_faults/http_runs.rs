@@ -1,0 +1,441 @@
+use std::net::SocketAddr;
+
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
+
+use super::*;
+
+const ROUTES: &str = "/fixture/api/v1/chats";
+const PROMPT: &str = "Synthetic direct prompt";
+const REQUEST: &str = "run-request";
+const MESSAGE: &str = "run-message";
+
+impl Fixture {
+    pub(super) async fn http(
+        &self,
+        method: &str,
+        suffix: &str,
+        body: Value,
+    ) -> (u16, String, Value) {
+        request(&self.controller, method, suffix, body).await
+    }
+
+    fn direct_input(&self, client_request_id: &str, client_message_id: &str) -> Value {
+        json!({"chatId":CHAT,"transcriptViewId":self.view.as_str(),"command":PROMPT,
+            "clientRequestId":client_request_id,"clientMessageId":client_message_id})
+    }
+
+    fn hold_resume(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered, enter) = oneshot::channel();
+        let (release, held) = oneshot::channel();
+        self.provider.resume_barrier.set(Some((entered, held)));
+        (enter, release)
+    }
+}
+
+pub(super) async fn request(
+    controller: &Controller,
+    method: &str,
+    suffix: &str,
+    body: Value,
+) -> (u16, String, Value) {
+    let body = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
+    request_raw(controller, method, suffix, &body).await
+}
+
+pub(super) async fn request_raw(
+    controller: &Controller,
+    method: &str,
+    suffix: &str,
+    body: &str,
+) -> (u16, String, Value) {
+    let (status, headers, body) = request_response(controller, method, suffix, body).await;
+    (status, headers, garcon_js::json::from_str(&body).unwrap())
+}
+
+pub(super) async fn request_response(
+    controller: &Controller,
+    method: &str,
+    suffix: &str,
+    body: &str,
+) -> (u16, String, String) {
+    let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+    let wire = format!(
+        "{method} {ROUTES}/{suffix} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len(),
+    );
+    let response = timeout(WAIT, async {
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream.write_all(wire.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        response
+    })
+    .await
+    .unwrap();
+    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+    let status = headers
+        .split_ascii_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    (status, headers.into(), body.into())
+}
+
+fn check_acknowledgement(status: u16, reply: &Value) -> &str {
+    assert_eq!(status, 202, "{reply}");
+    assert_eq!(reply["success"], true);
+    assert_eq!(reply["commandType"], "agent-run");
+    assert_eq!(reply["chatId"], CHAT);
+    assert_eq!(reply["clientRequestId"], REQUEST);
+    assert_eq!(reply["status"], "accepted");
+    reply["turnId"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn post_run_validates_content_and_session_existence() {
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            let mut blank = f.direct_input(REQUEST, MESSAGE);
+            blank["command"] = json!("   ");
+            let (status, _, reply) = f.http("POST", "run", blank).await;
+            assert_eq!(status, 400, "{reply}");
+            assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+            assert!(
+                reply["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("command or images")
+            );
+
+            // The original's route double bypasses adoption to reach the later 404.
+            let missing = "1111111111111112";
+            let mut absent = f.direct_input(REQUEST, MESSAGE);
+            absent["chatId"] = json!(missing);
+            let (status, _, reply) = f.http("POST", "run", absent).await;
+            assert_eq!(status, 500, "{reply}");
+            assert_eq!(reply["errorCode"], "INTERNAL_ERROR");
+            assert_eq!(reply["error"], "Internal server error");
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            for chat in [CHAT, missing] {
+                assert!(
+                    ledger
+                        .get_record(&command_ledger_key("agent-run", chat, REQUEST))
+                        .await
+                        .is_none()
+                );
+            }
+            assert!(f.provider.resumed.borrow().is_empty());
+            assert_eq!(f.provider.start_count.get(), 0);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn post_run_rejects_a_handoff_before_preparation_when_the_chat_is_not_idle() {
+    use super::http_queue::{control, enqueue, start_held_run};
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let f =
+                Fixture::open_fixture(true, Rc::new(Provider::default()), Some((&target, "codex")))
+                    .await;
+            let (_, release) = start_held_run(&f).await;
+            let queued = enqueue(&f, "pending").await;
+            let current = control(&f).await;
+            let mut input = f.direct_input("handoff-request", "handoff-message");
+            input["handoff"] = handoff_target();
+            let (status, _, reply) = f.http("POST", "run", input).await;
+            assert_eq!(status, 409, "{reply}");
+            assert_eq!(reply["errorCode"], "AGENT_HANDOFF_REQUIRES_IDLE");
+            assert_eq!(reply["retryable"], true);
+            assert_eq!(reply["control"], current);
+            assert_eq!(reply["control"]["queue"]["entries"][0]["id"], queued);
+            let ledger = &f.controller.chats().execution.runtime.command_ledger;
+            assert!(
+                ledger
+                    .get_record(&command_ledger_key("agent-run", CHAT, "handoff-request"))
+                    .await
+                    .is_none()
+            );
+            assert_eq!(
+                f.controller
+                    .chats()
+                    .registry()
+                    .get_chat(CHAT)
+                    .unwrap()
+                    .agent_id,
+                AGENT
+            );
+            assert_eq!(f.provider.start_count.get(), 0);
+            assert_eq!(target.start_count.get(), 0);
+            assert_eq!(f.provider.resumed.borrow().len(), 1);
+            release.send(()).unwrap();
+            f.close().await;
+        })
+        .await;
+}
+
+fn handoff_target() -> Value {
+    json!({"expectedAgentOwnershipEpoch":"synthetic-epoch",
+        "target":{"agentId":"codex","model":MODEL,"executorId":"local"},
+    })
+}
+
+#[tokio::test]
+async fn post_agent_handoff_returns_the_durable_chat_without_a_turn_receipt() {
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let f = Fixture::open_fixture(
+                false,
+                Rc::new(Provider::default()),
+                Some((&target, "codex")),
+            )
+            .await;
+            let (status, headers, reply) = f.http("POST","agent-handoff",json!({
+            "chatId":CHAT,"clientRequestId":"settings-handoff","handoff":handoff_target(),
+        })).await;
+            assert_eq!(status, 200, "{reply}");
+            assert_eq!(reply["success"], true);
+            assert_eq!(reply["chatId"], CHAT);
+            assert_eq!(reply["chat"]["id"], CHAT);
+            assert_eq!(reply["chat"]["agentId"], "codex");
+            assert!(reply.get("turnId").is_none());
+            assert!(!headers.to_ascii_lowercase().contains("\r\nlocation:"));
+            let registry = f.controller.chats().registry();
+            let disk = garcon_chats::store::ChatRegistry::open(registry.path().parent().unwrap())
+                .await
+                .unwrap();
+            let chat = disk.get_chat(CHAT).unwrap();
+            assert_eq!(chat.agent_id, "codex");
+            assert_ne!(chat.agent_ownership_epoch, "synthetic-epoch");
+            assert_eq!(target.start_count.get(), 0);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn post_run_disables_the_bun_idle_timeout_for_an_accepted_handoff() {
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let provider = Rc::new(Provider::default());
+            provider.project_delay.set(Duration::from_millis(4_500));
+            let f = Fixture::open_fixture(false, provider, Some((&target, "codex"))).await;
+            let (entered, wait) = oneshot::channel();
+            target.start.set(Some(entered));
+            let mut input = f.direct_input(REQUEST, MESSAGE);
+            input["handoff"] = handoff_target();
+            assert_eq!(f.provider.project_delay.get(), Duration::from_millis(4_500));
+            let (status, _, reply) = f.http("POST", "run", input).await;
+            let turn = check_acknowledgement(status, &reply);
+            assert!(f.provider.project_delay.get().is_zero());
+            let launch = timeout(WAIT, wait).await.unwrap().unwrap();
+            assert_eq!(launch.chat, CHAT);
+            assert_eq!(launch.run, turn);
+            assert_eq!(
+                f.controller
+                    .chats()
+                    .registry()
+                    .get_chat(CHAT)
+                    .unwrap()
+                    .agent_id,
+                "codex"
+            );
+            assert_eq!(target.start_count.get(), 1);
+            assert_eq!(f.provider.start_count.get(), 0);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn maps_retryable_transcript_adoption_failure_to_the_typed_run_response() {
+    use garcon_base::domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE;
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            f.store.delete_chat(CHAT).unwrap();
+            f.provider
+                .import_failure
+                .set(Some("Synthetic private source failure"));
+            let input = f.direct_input(REQUEST, MESSAGE);
+            let (status, headers, body) = f.http("POST", "run", input.clone()).await;
+            assert_eq!(status, 503, "{body}");
+            assert_eq!(
+                body,
+                json!({
+                    "success":false,"errorCode":"TRANSCRIPT_UNAVAILABLE","retryable":true,
+                    "error":TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE,
+                })
+            );
+            assert!(!headers.to_ascii_lowercase().contains("\r\nlocation:"));
+            let runtime = &f.controller.chats().execution.runtime;
+            let key = command_ledger_key("agent-run", CHAT, REQUEST);
+            assert!(runtime.command_ledger.get_record(&key).await.is_none());
+            assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
+            assert!(f.provider.resumed.borrow().is_empty());
+            assert_eq!(f.provider.start_count.get(), 0);
+
+            // Restores the same view named by the request once the source is available.
+            f.store
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: Some(f.view.clone()),
+                        content_start_ordinal: 1,
+                        rows: &[LedgerRowDraft {
+                            at: AT.into(),
+                            provider_meta: None,
+                            data: LedgerRowData::Session { detail: session() },
+                        }],
+                    },
+                )
+                .unwrap();
+            let (idle, drained) = oneshot::channel();
+            let _listener = idle_once(f.execution(), idle);
+            let (status, _, body) = f.http("POST", "run", input).await;
+            let turn = check_acknowledgement(status, &body);
+            timeout(WAIT, drained).await.unwrap().unwrap();
+            assert!(
+                runtime
+                    .command_ledger
+                    .get_turn_record(CHAT, turn)
+                    .await
+                    .is_some()
+            );
+            assert_eq!(f.provider.resumed.borrow().len(), 1);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn returns_a_receipt_location_under_the_incoming_http_mount() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::open(true).await;
+            let (idle, drained) = oneshot::channel();
+            let _listener = idle_once(fixture.execution(), idle);
+            let (status, headers, reply) = fixture
+                .http("POST", "run", fixture.direct_input(REQUEST, MESSAGE))
+                .await;
+            let turn = check_acknowledgement(status, &reply);
+            let location = headers
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(key, _)| key.eq_ignore_ascii_case("location"))
+                .unwrap()
+                .1
+                .trim();
+            assert_eq!(
+                location,
+                format!("{ROUTES}/turn-receipt?chatId={CHAT}&turnId={turn}")
+            );
+            timeout(WAIT, drained).await.unwrap().unwrap();
+            fixture.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn post_run_returns_before_agent_completion_and_persists_before_running() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::open(true).await;
+            let (entered, release) = fixture.hold_resume();
+            let store = fixture.store.clone();
+            fixture
+                .provider
+                .before_resume
+                .set(Some(Box::new(move |request| {
+                    assert_eq!(request.prompt, PROMPT);
+                    let rows = store.current_rows(CHAT).unwrap();
+                    let inputs: Vec<_> = rows
+                        .iter()
+                        .filter_map(|row| match &row.data {
+                            LedgerRowData::UserInput { detail } => Some(detail),
+                            _ => None,
+                        })
+                        .collect();
+                    let [input] = inputs.as_slice() else {
+                        panic!("exactly one durable input must precede dispatch");
+                    };
+                    assert_eq!(input.client_message_id.as_deref(), Some(MESSAGE));
+                    assert_eq!(input.message.content, PROMPT);
+                })));
+            let (idle, drained) = oneshot::channel();
+            let _listener = idle_once(fixture.execution(), idle);
+            let (status, _, reply) = fixture
+                .http("POST", "run", fixture.direct_input(REQUEST, MESSAGE))
+                .await;
+            let turn = check_acknowledgement(status, &reply);
+            timeout(WAIT, entered).await.unwrap().unwrap();
+            let (status, _, receipt) = fixture
+                .http(
+                    "GET",
+                    &format!("turn-receipt?chatId={CHAT}&turnId={turn}"),
+                    Value::Null,
+                )
+                .await;
+            assert_eq!(status, 200, "{receipt}");
+            assert_eq!(receipt["state"], "pending");
+            release.send(()).unwrap();
+            timeout(WAIT, drained).await.unwrap().unwrap();
+            fixture.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn post_run_returns_current_execution_control_when_direct_admission_is_busy() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::open(true).await;
+            let (entered, release) = fixture.hold_resume();
+            let (idle, drained) = oneshot::channel();
+            let _listener = idle_once(fixture.execution(), idle);
+            let (status, _, reply) = fixture
+                .http("POST", "run", fixture.direct_input(REQUEST, MESSAGE))
+                .await;
+            check_acknowledgement(status, &reply);
+            timeout(WAIT, entered).await.unwrap().unwrap();
+            let (status, _, queue) = fixture
+                .http("GET", &format!("queue?chatId={CHAT}"), Value::Null)
+                .await;
+            assert_eq!(status, 200, "{queue}");
+            let (status, _, error) = fixture
+                .http(
+                    "POST",
+                    "run",
+                    fixture.direct_input("busy-request", "busy-message"),
+                )
+                .await;
+            assert_eq!(status, 409, "{error}");
+            assert_eq!(error["errorCode"], "SESSION_BUSY");
+            assert_eq!(error["retryable"], true);
+            assert_eq!(error["control"], queue["control"]);
+            assert_eq!(*fixture.provider.resumed.borrow(), [PROMPT]);
+            release.send(()).unwrap();
+            timeout(WAIT, drained).await.unwrap().unwrap();
+            fixture.close().await;
+        })
+        .await;
+}

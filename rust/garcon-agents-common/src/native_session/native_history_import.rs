@@ -200,9 +200,9 @@ mod tests {
         );
     }
 
-    // [TLV5-ADOPT.08-NATIVE-WRAPPER-UNIT-01] in the original.
     #[tokio::test]
-    async fn preserves_valid_empty_and_selected_source_failure_outcomes() {
+    async fn tlv5_adopt_08_native_wrapper_unit_01_preserves_valid_empty_and_selected_source_failure_outcomes()
+     {
         let unavailable = AgentIntegrationError::new(
             AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
             "selected native session is unavailable",
