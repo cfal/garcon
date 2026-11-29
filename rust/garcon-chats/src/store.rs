@@ -384,22 +384,23 @@ impl ChatRegistry {
                 .any(|stored| stored.entry.api_provider_id.as_deref() == Some(id))
     }
 
-    pub fn subscribe(&self, listener: RegistryListener) {
-        self.listeners.borrow_mut().push(listener);
-    }
-
     pub fn subscribe_scoped(self: &Rc<Self>, listener: RegistryListener) -> Subscription {
-        let entry: RegistryListener = Rc::new(move |event| listener(event));
-        self.subscribe(entry.clone());
-        let registry = Rc::downgrade(self);
+        // A separate registration preserves the registry's duplicate-listener semantics.
+        let listener: RegistryListener = Rc::new(move |event| listener(event));
+        self.subscribe(listener.clone());
+        let (owner, listener) = (Rc::downgrade(self), Rc::downgrade(&listener));
         Subscription::new(move || {
-            if let Some(registry) = registry.upgrade() {
-                registry
+            if let (Some(owner), Some(listener)) = (owner.upgrade(), listener.upgrade()) {
+                owner
                     .listeners
                     .borrow_mut()
-                    .retain(|registered| !Rc::ptr_eq(registered, &entry));
+                    .retain(|other| !Rc::ptr_eq(other, &listener));
             }
         })
+    }
+
+    pub fn subscribe(&self, listener: RegistryListener) {
+        self.listeners.borrow_mut().push(listener);
     }
 
     fn emit(&self, event: RegistryEvent) -> Result<(), RegistryError> {
