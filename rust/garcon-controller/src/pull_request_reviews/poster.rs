@@ -27,9 +27,11 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, clock::to_iso_string, is_safe_integer, utf16};
 use garcon_stores::pull_request_reviews::{
-    errors::review_conflict,
+    errors::{review_conflict, review_storage_unavailable},
     store::{PullRequestReviewStore, StoredRepository, StoredRun},
 };
+
+use crate::workspace_tasks::WorkspaceTasks;
 
 use super::GhServiceSource;
 
@@ -46,8 +48,8 @@ pub struct PullRequestReviewPoster {
     executors: Rc<dyn GhServiceSource>,
     changed: Rc<dyn Fn()>,
     clock: Rc<dyn Clock>,
+    tasks: WorkspaceTasks,
     posting_pulls: RefCell<HashMap<String, String>>,
-    tasks: tokio_util::task::TaskTracker,
 }
 
 struct Posting {
@@ -69,19 +71,20 @@ fn posting_pull_key(repository: &GhRepositoryIdentity, number: garcon_js::Number
 }
 
 impl PullRequestReviewPoster {
-    pub fn new(
+    pub(crate) fn new(
         store: Rc<PullRequestReviewStore>,
         executors: Rc<dyn GhServiceSource>,
         changed: Rc<dyn Fn()>,
         clock: Rc<dyn Clock>,
+        tasks: WorkspaceTasks,
     ) -> Self {
         Self {
             store,
             executors,
             changed,
             clock,
+            tasks,
             posting_pulls: RefCell::default(),
-            tasks: tokio_util::task::TaskTracker::new(),
         }
     }
 
@@ -213,11 +216,7 @@ impl PullRequestReviewPoster {
                 result
             })
             .await?
-    }
-
-    pub(super) async fn drain(&self) {
-        self.tasks.close();
-        self.tasks.wait().await;
+            .ok_or_else(review_storage_unavailable)?
     }
 
     async fn deliver(

@@ -79,14 +79,14 @@ pub struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
     notifier: Rc<TelegramNotifier>,
     telegram_writes: tokio_util::task::TaskTracker,
-    attention: Rc<AttentionTracker>,
-    observers: Option<Observers>,
+    observers: Observers,
     routes: RouteMap<Route>,
 }
 
 struct Observers {
-    _reviews: [Subscription; 2],
-    _settings_broadcast: SettingsBroadcast,
+    reviews: Option<[Subscription; 2]>,
+    tracker: Rc<AttentionTracker>,
+    settings_broadcast: SettingsBroadcast,
 }
 
 pub fn compose_workspace_features(
@@ -204,8 +204,9 @@ pub fn compose_workspace_features(
         }
     }));
     let observers = Observers {
-        _reviews: [off_transcript, off_chat_removed],
-        _settings_broadcast: settings_broadcast,
+        reviews: Some([off_transcript, off_chat_removed]),
+        tracker,
+        settings_broadcast,
     };
     let telegram_writes = tokio_util::task::TaskTracker::new();
     let routes = compose_routes([
@@ -223,8 +224,7 @@ pub fn compose_workspace_features(
         reviews,
         notifier,
         telegram_writes,
-        attention: tracker,
-        observers: Some(observers),
+        observers,
         routes,
     })
 }
@@ -283,18 +283,29 @@ impl WorkspaceFeatures {
     }
 
     pub fn stop(&mut self) {
-        self.observers.take();
-        self.attention.stop();
+        self.observers.reviews.take();
+        self.observers.tracker.stop();
+        self.observers.settings_broadcast.stop();
         self.reviews.stop();
     }
 
-    pub async fn drain_reviews(&self) {
-        self.reviews.drain().await;
+    pub async fn drain(&self) {
+        tokio::join!(
+            self.reviews.drain(),
+            self.observers.tracker.drain(),
+            self.observers.settings_broadcast.drain(),
+        );
     }
 
-    pub async fn drain_telegram(&self) {
+    pub(crate) fn cancel_pending(&self) {
+        self.reviews.cancel_pending();
+        self.observers.tracker.cancel_pending();
+        self.observers.settings_broadcast.cancel_pending();
+    }
+
+    pub(crate) async fn drain_telegram_routes(&self) {
         self.telegram_writes.close();
-        tokio::join!(self.telegram_writes.wait(), self.attention.drain());
+        self.telegram_writes.wait().await;
     }
 
     pub fn close(&self) {

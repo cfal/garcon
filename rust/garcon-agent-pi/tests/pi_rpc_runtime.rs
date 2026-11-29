@@ -1,7 +1,6 @@
 #![cfg(unix)]
 
 use std::cell::{Cell, RefCell};
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
@@ -83,12 +82,12 @@ async fn assert_reply(finished: oneshot::Receiver<ProviderRunOutcome>, expected:
 
 async fn test_runtime(dir: &Path) -> PiRpcRuntime {
     let executable = dir.join("fake-pi.ts");
-    fs::write(&executable, include_str!("fixtures/rpc-pi.ts"))
-        .await
-        .unwrap();
-    fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700))
-        .await
-        .unwrap();
+    garcon_cases::fixtures::write_executable(
+        &executable,
+        include_bytes!("fixtures/rpc-pi.ts"),
+        0o700,
+    )
+    .unwrap();
     fs::write(
         dir.join("synthetic-session.jsonl"),
         r#"{"type":"session","id":"synthetic-session"}"#,

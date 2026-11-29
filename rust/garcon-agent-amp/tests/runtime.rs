@@ -2,7 +2,6 @@
 
 use std::{
     cell::{Cell, RefCell},
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::Stdio,
     rc::Rc,
@@ -48,13 +47,9 @@ impl AgentEnvironmentReader for Fixture {
     }
 }
 
-async fn config(root: &Path) -> Rc<AmpConfig> {
+fn config(root: &Path) -> Rc<AmpConfig> {
     let binary = root.join("amp.ts");
-    fs::write(&binary, include_str!("fixtures/amp.ts"))
-        .await
-        .unwrap();
-    fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))
-        .await
+    garcon_cases::fixtures::write_executable(&binary, include_bytes!("fixtures/amp.ts"), 0o700)
         .unwrap();
     Rc::new(create_amp_config(Rc::new(Fixture(
         binary.to_str().unwrap().to_owned(),
@@ -98,7 +93,7 @@ async fn publishes_web_input_suppresses_local_echoes_and_acknowledges_steering()
             let root = tempfile::tempdir().unwrap();
             let host = conformance_host("amp", root.path()).unwrap();
             let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
-            let runtime = AmpCliRuntime::new(config(root.path()).await, host.logger, clock, DEFAULT_TIMINGS);
+            let runtime = AmpCliRuntime::new(config(root.path()), host.logger, clock, DEFAULT_TIMINGS);
             let events = Rc::new(RefCell::new(Vec::new()));
             let terminal = Rc::new(Notify::new());
             let started = runtime.start_session(request(root.path(), "hold", events.clone(), terminal.clone())).await.unwrap();
@@ -133,7 +128,7 @@ async fn publishes_web_input_suppresses_local_echoes_and_acknowledges_steering()
 #[tokio::test]
 async fn replays_the_export_and_preserves_one_shot_exit_diagnostics() {
     let root = tempfile::tempdir().unwrap();
-    let config = config(root.path()).await;
+    let config = config(root.path());
     let host = conformance_host("amp", root.path()).unwrap();
     let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(0));
     let runtime = AmpCliRuntime::new(
@@ -201,7 +196,7 @@ async fn cancelling_an_in_flight_export_returns_an_abort_error() {
     let root = tempfile::tempdir().unwrap();
     let host = conformance_host("amp", root.path()).unwrap();
     let runtime = AmpCliRuntime::new(
-        config(root.path()).await,
+        config(root.path()),
         host.logger,
         Rc::new(ManualClock::new(0)),
         DEFAULT_TIMINGS,
@@ -271,7 +266,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let thread_cli = config(root.path()).await.binary().unwrap();
+            let thread_cli = config(root.path()).binary().unwrap();
             let original = Command::new("bun")
                 .arg(concat!(
                     env!("CARGO_MANIFEST_DIR"),

@@ -4,10 +4,8 @@
 
 #![cfg(unix)]
 
-use std::{
-    collections::BTreeMap, env, ffi::OsStr, fs, io, os::unix::fs::PermissionsExt, path::Path,
-    rc::Rc, time::Duration,
-};
+use garcon_cases::fixtures::write_executable;
+use std::{collections::BTreeMap, env, ffi::OsStr, fs, io, path::Path, rc::Rc, time::Duration};
 
 use garcon_agents_common::acp::{
     client::{AcpClient, AcpClientOptions},
@@ -146,8 +144,7 @@ async fn a_leaf_uses_the_child_path_to_classify_launch_failures() {
     fs::create_dir(&parent).unwrap();
     fs::create_dir(&child).unwrap();
     let interpreter = root.join("non-executable-interpreter");
-    fs::write(&interpreter, "#!/bin/sh\n").unwrap();
-    fs::set_permissions(&interpreter, fs::Permissions::from_mode(0o644)).unwrap();
+    write_executable(&interpreter, "#!/bin/sh\n", 0o644).unwrap();
     for (file, script) in [
         (parent.join("parent-only"), "#!/bin/sh\nexit 0\n".to_owned()),
         (
@@ -155,8 +152,7 @@ async fn a_leaf_uses_the_child_path_to_classify_launch_failures() {
             format!("#!{}\n", interpreter.display()),
         ),
     ] {
-        fs::write(&file, script).unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&file, script, 0o755).unwrap();
     }
 
     let bun = which(OsStr::new("bun")).unwrap();

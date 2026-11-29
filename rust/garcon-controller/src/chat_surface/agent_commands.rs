@@ -41,6 +41,12 @@ use crate::{
 pub(super) struct AgentCommandRuntime {
     commands: AgentCommandComposition,
     stopped: Cell<bool>,
+    #[cfg(test)]
+    pub(super) requests: Cell<usize>,
+    #[cfg(test)]
+    pub(super) capture_requests: Cell<bool>,
+    #[cfg(test)]
+    pub(super) terminal_waits: Rc<Cell<usize>>,
 }
 
 pub(super) struct AgentCommandRuntimeOptions<'a> {
@@ -64,6 +70,16 @@ impl AgentCommandRuntime {
             if let Some(runtime) = runtime.upgrade()
                 && !runtime.stopped.get()
             {
+                #[cfg(test)]
+                if matches!(
+                    command,
+                    garcon_ledger::garcon_command_publication::GarconCommandDispatch::Request { .. }
+                ) {
+                    runtime.requests.set(runtime.requests.get() + 1);
+                    if runtime.capture_requests.get() {
+                        return Ok(());
+                    }
+                }
                 runtime.commands.dispatch(command)?;
             }
             Ok(())
@@ -119,7 +135,19 @@ impl AgentCommandRuntime {
                     settings: options.settings.clone(),
                 }),
             )),
-            turns: execution.runtime.command_ledger.clone(),
+            turns: {
+                #[cfg(test)]
+                {
+                    Rc::new(TrackingTerminals {
+                        ledger: execution.runtime.command_ledger.clone(),
+                        registered: self.terminal_waits.clone(),
+                    })
+                }
+                #[cfg(not(test))]
+                {
+                    execution.runtime.command_ledger.clone()
+                }
+            },
             chat_ids: options.chat_ids,
             scheduler: options.scheduled.agent_scheduler(),
             tickets: Box::new({
@@ -166,6 +194,32 @@ impl AgentCommandRuntime {
 
     pub(super) async fn drain(&self) {
         self.commands.drain().await;
+    }
+}
+
+#[cfg(test)]
+struct TrackingTerminals {
+    ledger: Rc<garcon_execution::command_ledger::CommandLedger>,
+    registered: Rc<Cell<usize>>,
+}
+
+#[cfg(test)]
+impl garcon_chats::agent_child_turn_replies::ChildTurnTerminals for TrackingTerminals {
+    fn wait_for_turn_terminal(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+        signal: tokio_util::sync::CancellationToken,
+    ) -> futures::future::LocalBoxFuture<
+        'static,
+        garcon_ledger::sqlite_operations::LedgerResult<
+            Option<garcon_chats::agent_child_turn_replies::ChildTurnReceipt>,
+        >,
+    > {
+        use garcon_chats::agent_child_turn_replies::ChildTurnTerminals;
+
+        self.registered.set(self.registered.get() + 1);
+        ChildTurnTerminals::wait_for_turn_terminal(&*self.ledger, chat_id, turn_id, signal)
     }
 }
 

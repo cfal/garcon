@@ -42,7 +42,9 @@ use garcon_stores::pull_request_reviews::{
     store::{PullRequestReviewStore, RunPayload, StoredRepository, StoredRun},
 };
 use tokio::time::sleep;
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use tokio_util::sync::CancellationToken;
+
+use crate::workspace_tasks::WorkspaceTasks;
 
 use super::{
     poster::PullRequestReviewPoster,
@@ -80,6 +82,7 @@ pub struct PullRequestReviewRunnerDeps {
     pub turns: Rc<CommandLedger>,
     pub changed: Rc<dyn Fn()>,
     pub clock: Rc<dyn Clock>,
+    pub(crate) tasks: WorkspaceTasks,
 }
 
 #[derive(Default)]
@@ -113,7 +116,6 @@ pub struct PullRequestReviewRunner {
     abort: CancellationToken,
     started: Cell<bool>,
     state: RefCell<State>,
-    tasks: TaskTracker,
 }
 
 impl PullRequestReviewRunner {
@@ -123,7 +125,6 @@ impl PullRequestReviewRunner {
             abort: CancellationToken::new(),
             started: Cell::new(false),
             state: RefCell::default(),
-            tasks: TaskTracker::new(),
         }
     }
 
@@ -137,11 +138,6 @@ impl PullRequestReviewRunner {
         for (_, timer) in self.state.replace(State::default()).permission_timers {
             timer.cancel();
         }
-    }
-
-    pub(super) async fn drain(&self) {
-        self.tasks.close();
-        self.tasks.wait().await;
     }
 
     pub fn enqueue(
@@ -212,7 +208,7 @@ impl PullRequestReviewRunner {
             count += 1;
             let claim = self.claim(&queued);
             let runner = self.clone();
-            self.tasks.spawn_local(async move {
+            self.deps.tasks.spawn_local(async move {
                 match claim {
                     Ok(Some((repository, chat))) => {
                         if let Err(error) = runner.run(queued, repository, chat).await {
@@ -437,7 +433,7 @@ impl PullRequestReviewRunner {
             .insert(run.clone(), timer.clone());
         let deadline = tokio::time::Instant::now() + delay;
         let runner = Rc::downgrade(self);
-        self.tasks.spawn_local(async move {
+        self.deps.tasks.spawn_local(async move {
             tokio::select! { biased;
                 () = timer.cancelled() => {}
                 () = sleep(deadline.saturating_duration_since(tokio::time::Instant::now())) => {
@@ -537,7 +533,7 @@ impl PullRequestReviewRunner {
         let commands = self.deps.commands.clone();
         let name = format!("Review {}#{}", repository.name_with_owner, queued.number);
         let named_chat = chat.clone();
-        self.tasks.spawn_local(async move {
+        self.deps.tasks.spawn_local(async move {
             if let Err(error) = commands.set_chat_name(&named_chat, &name).await {
                 warn("Could not name a review chat.", error.as_ref());
             }

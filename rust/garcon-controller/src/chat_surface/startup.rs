@@ -225,11 +225,7 @@ pub(crate) async fn start_chat_surface(
     let foundation = match foundation {
         Ok(foundation) => foundation,
         Err(error) => {
-            record_error(
-                &mut None,
-                artifacts.close(SHUTDOWN_TIMEOUT).await,
-                logger.as_ref(),
-            );
+            artifacts.close().await;
             return Err(error);
         }
     };
@@ -252,11 +248,7 @@ pub(crate) async fn start_chat_surface(
         Ok(opened) => opened,
         Err(error) => {
             foundation.dispose_after_failed_start().await;
-            record_error(
-                &mut None,
-                artifacts.close(SHUTDOWN_TIMEOUT).await,
-                logger.as_ref(),
-            );
+            artifacts.close().await;
             return Err(error);
         }
     };
@@ -302,11 +294,7 @@ pub(crate) async fn start_chat_surface(
         Err(error) => {
             drain_startup_ownership(&opened.ownership, logger.as_ref()).await;
             foundation.dispose_after_failed_start().await;
-            record_error(
-                &mut None,
-                artifacts.close(SHUTDOWN_TIMEOUT).await,
-                logger.as_ref(),
-            );
+            artifacts.close().await;
             opened.carryover.close();
             let mut cleanup_error = None;
             record_error(
@@ -441,11 +429,7 @@ pub(crate) async fn start_chat_surface(
                 logger.warn("server: startup executor availability cleanup timed out");
             }
             drain_startup_ownership(&opened.ownership, logger.as_ref()).await;
-            record_error(
-                &mut None,
-                artifacts.close(SHUTDOWN_TIMEOUT).await,
-                logger.as_ref(),
-            );
+            artifacts.close().await;
             opened.carryover.close();
             let mut cleanup_error = None;
             record_error(
@@ -829,6 +813,21 @@ impl StartedChatSurface {
         self.chats.clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn agent_command_request_count(&self) -> usize {
+        self.agent_commands.requests.get()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn agent_command_terminal_waits(&self) -> Rc<std::cell::Cell<usize>> {
+        self.agent_commands.terminal_waits.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture_agent_command_requests(&self) {
+        self.agent_commands.capture_requests.set(true);
+    }
+
     pub(crate) fn transcript_reader(&self) -> Rc<TranscriptViewReader> {
         self.reader.clone()
     }
@@ -909,17 +908,20 @@ impl StartedChatSurface {
             self.execution.chat_tags.drain().await;
             self.ledger.drain_commit_notifications().await;
             self.chats.drain().await;
-            self.wiring.wait_for_idle().await
+            record_error(
+                &mut error,
+                self.wiring.wait_for_idle().await,
+                self.logger.as_ref(),
+            );
+            self.artifacts.close().await;
         })
         .await;
+        if drained.is_err() {
+            self.artifacts.close_without_draining();
+        }
         record_error(
             &mut error,
-            drained.unwrap_or_else(|_| Err("server: shutdown background phases timed out".into())),
-            self.logger.as_ref(),
-        );
-        record_error(
-            &mut error,
-            self.artifacts.close(SHUTDOWN_TIMEOUT).await,
+            drained.map_err(|_| "server: shutdown background phases timed out".into()),
             self.logger.as_ref(),
         );
         drop(self.surface_observers);

@@ -121,8 +121,16 @@ impl ControllerResources {
         });
         drop(self.executor_changes.take());
         if let Some(features) = &self.features {
-            drain!("pull request review drain", features.drain_reviews());
-            drain!("Telegram settings drain", features.drain_telegram());
+            let mut feature_drain = std::pin::pin!(features.drain());
+            if let Err(error) =
+                drain_phase(logger, "workspace feature drain", &mut feature_drain).await
+            {
+                features.cancel_pending();
+                // Only task destruction remains after cancellation.
+                feature_drain.await;
+                drain_error.get_or_insert(error);
+            }
+            drain!("Telegram settings drain", features.drain_telegram_routes());
         }
         if let Some(chats) = &self.chats {
             drain!(
