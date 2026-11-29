@@ -1,7 +1,7 @@
 //! Browser-owned request identities for the ledger's manual Reload.
 
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::{HashMap, hash_map::Entry},
     future::Future,
     rc::Rc,
@@ -29,10 +29,12 @@ use garcon_ledger::{
     view_reader::TranscriptViewReader,
 };
 use serde::Serialize;
+use tokio::sync::oneshot;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tokio_util::sync::CancellationToken;
 
 use super::primary_delivery::PrimaryPeer;
+use crate::server_event_wiring::ServerEventWiring;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
 type Requests = RefCell<HashMap<(*const PrimaryPeer, String), ActiveReload>>;
@@ -41,6 +43,7 @@ pub struct ChatReloadHandler {
     registry: Rc<ChatRegistry>,
     reload: Rc<TranscriptReloadService<Vec<CarryOverSegmentRef>>>,
     reader: Rc<TranscriptViewReader>,
+    events: OnceCell<Rc<ServerEventWiring>>,
     requests: Requests,
 }
 
@@ -58,8 +61,17 @@ impl ChatReloadHandler {
             registry,
             reload,
             reader,
+            events: OnceCell::new(),
             requests: Default::default(),
         }
+    }
+
+    pub fn bind_event_wiring(&self, events: Rc<ServerEventWiring>) {
+        // INFALLIBLE: the composition root binds the socket's wiring once before serving.
+        assert!(
+            self.events.set(events).is_ok(),
+            "reload event wiring already bound"
+        );
     }
 
     pub(super) async fn reload(&self, peer: &Rc<PrimaryPeer>, request_id: String, chat_id: String) {
@@ -96,7 +108,8 @@ impl ChatReloadHandler {
             chat_id: chat_id.clone(),
         });
         let signal = active.signal.clone();
-        let work = self.read_after_reload(&chat_id, signal.clone(), progress.clone());
+        let (replied, reply) = oneshot::channel();
+        let work = self.read_after_reload(&chat_id, signal.clone(), progress.clone(), reply);
         match progress.wait(work).await {
             Ok(page) => send(
                 peer,
@@ -143,6 +156,7 @@ impl ChatReloadHandler {
                 );
             }
         }
+        drop(replied);
     }
 
     async fn read_after_reload(
@@ -150,7 +164,16 @@ impl ChatReloadHandler {
         chat_id: &str,
         signal: CancellationToken,
         progress: Rc<Progress>,
+        reply: oneshot::Receiver<()>,
     ) -> LedgerResult<TranscriptPage> {
+        // INFALLIBLE: the controller binds this handler before serving requests.
+        let events = self
+            .events
+            .get()
+            .expect("reload event wiring is bound")
+            .clone();
+        let (capture, fanout) = oneshot::channel();
+        let chat = chat_id.to_owned();
         self.reload
             .reload(
                 chat_id,
@@ -160,12 +183,24 @@ impl ChatReloadHandler {
                         progress.update(update);
                         Ok(())
                     })),
+                    on_cutover: Some(Box::new(move |view| {
+                        let publication =
+                            events.order_reload_reply(chat, view.view_id.clone(), reply);
+                        let _ = capture.send(publication);
+                    })),
                 },
             )
             .await?;
-        self.reader
+        let page = self
+            .reader
             .page(chat_id, Number(100.0), None, None, None)
+            .await?;
+        // INFALLIBLE: a successful reload has already called its cutover hook.
+        fanout
             .await
+            .expect("reload captured its replacement fanout")
+            .await;
+        Ok(page)
     }
 
     pub(super) fn cancel(&self, peer: &Rc<PrimaryPeer>, chat_id: &str, request_id: &str) {

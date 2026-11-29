@@ -30,6 +30,9 @@ const server = {
   startupMs: 1,
   logs: () => '',
   shutdown: async () => true,
+      restart: async () => {
+        throw new Error('The stand-in is never restarted');
+      },
   dispose: async () => undefined,
   stop: async () => undefined,
 } satisfies StartedServer;

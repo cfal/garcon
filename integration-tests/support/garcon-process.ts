@@ -1,5 +1,6 @@
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { fixtureAuthToken, prepareFixtureAuth } from './fixture-auth.js';
@@ -145,6 +146,7 @@ export class GarconProcess {
   #expectedExit = false;
   #unexpectedExit: string | null = null;
   #exitCode: number | null = null;
+  #traceSearchRelease: string | null = null;
 
   private constructor(
     child: GarconChild,
@@ -185,6 +187,13 @@ export class GarconProcess {
       ...(launch.controller === 'rust' ? { GARCON_RS_CONTROLLER: 'native' } : {}),
     });
     await mkdir(environment.TMPDIR, { recursive: true });
+    const traceSearchRelease = launch.controller === 'original' && process.env.GARCON_TEST_TRACE_STABLE_BROADCASTS === '1'
+      ? join(environment.TMPDIR, `trace-search-release-${crypto.randomUUID()}`) : null;
+    if (traceSearchRelease) {
+      const preload = fileURLToPath(new URL('./trace-search-clock.ts', import.meta.url));
+      environment.GARCON_TEST_TRACE_SEARCH_RELEASE = traceSearchRelease;
+      environment.BUN_OPTIONS = [environment.BUN_OPTIONS, `--preload=${preload}`].filter(Boolean).join(' ');
+    }
     const credentials = options.authentication === 'existing' ? null : await prepareFixtureAuth(options.configDir);
     const workspaceArguments = options.workspaceName
       ? ['--workspace', options.workspaceName]
@@ -213,6 +222,7 @@ export class GarconProcess {
       ready,
       options.redactEnvironmentValues ? options.environment ?? {} : {},
     );
+    instance.#traceSearchRelease = traceSearchRelease;
 
     try {
       await recordSuiteLaunch('controller', launch.controller);
@@ -258,6 +268,14 @@ export class GarconProcess {
 
   get isRunning(): boolean {
     return this.#exitCode === null;
+  }
+
+  async releaseTraceSearchStatus(): Promise<boolean> {
+    const release = this.#traceSearchRelease;
+    if (!release) return false;
+    await writeFile(release, 'release');
+    this.#traceSearchRelease = null;
+    return true;
   }
 
   async stop(): Promise<void> {

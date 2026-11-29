@@ -1,0 +1,277 @@
+{
+  "name": "git-initial-commit",
+  "description": "Commits on a repository without any: the initial commit, commits of selected files, and reverts, with their validation branches.",
+  "server": {
+    "projectFixture": "git-empty",
+    "files": {
+      "project/example.txt": "first\n",
+      "project/notes.txt": "notes\n"
+    }
+  },
+  "steps": [
+    {
+      "name": "status-unborn",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "initial-missing-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/initial-commit",
+        "json": {}
+      }
+    },
+    {
+      "name": "initial-blank-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/initial-commit",
+        "json": {
+          "project": " "
+        }
+      }
+    },
+    {
+      "name": "initial-commit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/initial-commit",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "initial-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/initial-commit",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "status-after-initial",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "graph",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/graph?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "commit-missing-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {}
+      }
+    },
+    {
+      "name": "commit-missing-message",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "files": [
+            "notes.txt"
+          ]
+        }
+      }
+    },
+    {
+      "name": "commit-missing-files",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "No files"
+        }
+      }
+    },
+    {
+      "name": "commit-empty-files",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "No files",
+          "files": []
+        }
+      }
+    },
+    {
+      "name": "commit-file-not-string",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "Mixed",
+          "files": [
+            "notes.txt",
+            7
+          ]
+        }
+      }
+    },
+    {
+      "name": "commit-nul-path",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "Nul",
+          "files": [
+            "a\u0000b"
+          ]
+        }
+      }
+    },
+    {
+      "name": "commit-outside-path",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "Outside",
+          "files": [
+            "../outside.txt"
+          ]
+        }
+      }
+    },
+    {
+      "name": "commit-missing-path",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "Missing",
+          "files": [
+            "absent.txt"
+          ]
+        }
+      }
+    },
+    {
+      "name": "commit-extra-field",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "Extra",
+          "files": [
+            "notes.txt"
+          ],
+          "extra": true
+        }
+      }
+    },
+    {
+      "name": "commit-unchanged-notes",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "Commit notes",
+          "files": [
+            "notes.txt"
+          ]
+        }
+      }
+    },
+    {
+      "name": "status-after-selected",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "commit-unchanged-file",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "Nothing new",
+          "files": [
+            "notes.txt"
+          ]
+        }
+      }
+    },
+    {
+      "name": "revert-missing-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/revert-commit",
+        "json": {}
+      }
+    },
+    {
+      "name": "revert-missing-commit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/revert-commit",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "revert-unknown-commit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/revert-commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "commit": "not-a-commit"
+        }
+      }
+    },
+    {
+      "name": "revert-root-commit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/revert-commit",
+        "json": {
+          "project": "{{projectDir}}",
+          "commit": "{{graph.body.commits[0].hash}}"
+        }
+      }
+    },
+    {
+      "name": "status-after-revert",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "graph-after-revert",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/graph?project={{projectDir}}"
+      }
+    }
+  ]
+}

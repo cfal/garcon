@@ -16,7 +16,8 @@ const WEB_BUILD_FIXTURE = 'rust/parity/fixtures/web-build';
 const SERVER_TOOLS = ['sh', 'bash', 'git'];
 const SYSTEM_PATH = '/usr/bin:/bin';
 const FIXTURE_COMMIT_DATE = '2026-01-03T12:00:00Z';
-export type ProjectFixture = 'git' | 'gh';
+export const PROJECT_FIXTURES = ['git', 'gh', 'git-empty', 'git-remote'] as const;
+export type ProjectFixture = typeof PROJECT_FIXTURES[number];
 export type ModelFixture = 'openai-sse' | 'openai-sse-git';
 
 export interface ParityDirectories {
@@ -65,9 +66,13 @@ export interface StartedServer {
   // Stops the process and waits for its exit, forcing it after ten seconds
   // when it ignores the signal. Resolves to whether it stopped on its own.
   shutdown(): Promise<boolean>;
-  // Removes the directories. The process must have stopped first.
+  // Stops the model fixture and removes the directories. The process must
+  // have stopped first.
   dispose(): Promise<void>;
   stop(): Promise<void>;
+  // Stops the server and starts it again on the same directories, with the
+  // session the first start took: the original keeps its sessions on disk.
+  restart(): Promise<StartedServer>;
 }
 
 export interface ServerOptions {
@@ -170,6 +175,7 @@ async function seedProjectFixture(repoRoot: string, dirs: ParityDirectories, bin
   await runFixtureGit(project, 'init', '-b', 'main', '--template=', '--object-format=sha1');
   await runFixtureGit(project, 'config', 'user.name', 'Parity Fixture');
   await runFixtureGit(project, 'config', 'user.email', 'parity@example.invalid');
+  if (fixture === 'git-empty') return;
   await writeFile(join(project, 'example.txt'), 'initial\n');
   await runFixtureGit(project, 'add', '--', 'example.txt');
   await runFixtureGitAt(project, FIXTURE_COMMIT_DATE, 'commit', '-m', 'Initial synthetic commit');
@@ -182,6 +188,37 @@ async function seedProjectFixture(repoRoot: string, dirs: ParityDirectories, bin
     await chmod(join(bin, 'gh'), 0o700);
     await symlink(process.execPath, join(bin, 'bun'));
   }
+  if (fixture === 'git-remote') await seedRemoteFixture(dirs);
+}
+
+async function seedRemoteFixture({ root, projectDir: project }: ParityDirectories): Promise<void> {
+  const remote = join(root, 'remote.git');
+  const clone = join(root, 'remote-work');
+  const base = (await runFixtureGit(project, 'rev-parse', 'HEAD')).trim();
+  const remoteCommitDate = '2026-01-04T12:00:00Z';
+
+  await mkdir(remote);
+  await runFixtureGit(remote, 'init', '--bare', '-b', 'main', '--template=', '--object-format=sha1');
+  await runFixtureGit(project, 'remote', 'add', 'origin', remote);
+  await runFixtureGit(project, 'config', 'pull.rebase', 'false');
+  await runFixtureGit(project, 'push', '--set-upstream', 'origin', 'main');
+  await runFixtureGit(root, 'clone', '--no-hardlinks', remote, clone);
+  await runFixtureGit(clone, 'config', 'user.name', 'Parity Fixture');
+  await runFixtureGit(clone, 'config', 'user.email', 'parity@example.invalid');
+
+  await writeFile(join(clone, 'remote.txt'), 'from the remote\n');
+  await runFixtureGit(clone, 'add', '--', 'remote.txt');
+  await runFixtureGitAt(clone, remoteCommitDate, 'commit', '-m', 'Remote synthetic commit');
+  await runFixtureGit(clone, 'push', '--quiet', 'origin', 'main');
+
+  await runFixtureGit(clone, 'checkout', '--quiet', '-b', 'diverged', base);
+  await writeFile(join(clone, 'example.txt'), 'initial\nremote\n');
+  await runFixtureGitAt(clone, remoteCommitDate, 'commit', '-am', 'Diverged synthetic commit');
+  await runFixtureGit(clone, 'push', '--quiet', 'origin', 'diverged');
+  await rm(clone, { recursive: true, force: true });
+  await runFixtureGit(project, 'branch', 'diverged-local', base);
+  await runFixtureGit(project, 'config', 'branch.diverged-local.remote', 'origin');
+  await runFixtureGit(project, 'config', 'branch.diverged-local.merge', 'refs/heads/diverged');
 }
 
 async function seedModelFixture(dirs: ParityDirectories, model: FakeChatCompletionsModel,
@@ -292,93 +329,112 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     ...(options.basePath ? ['--base-path', options.basePath] : []),
     ...(options.auth === 'disabled' ? ['--disable-auth'] : []),
   ];
-  const spawnedAt = performance.now();
-  // A fixed umask keeps the mode of a file the server writes with default
-  // permissions the same on every machine.
-  const umask = process.umask(0o022);
-  const child = Bun.spawn({
-    cmd: [...build.command, ...args],
-    cwd: repoRoot,
-    // A fixed time zone and locale keep recordings comparable across machines.
-    env: isolatedEnvironment(dirs.homeDir, {
-      TZ: 'UTC',
-      LANG: 'C.UTF-8',
-      ...frontDoorEnvironment(),
-      GARCON_RS_FALLBACK_LOG: fallbackLogPath,
-      GARCON_WEB_BUILD_DIR: options.webBuildDir ?? join(repoRoot, WEB_BUILD_FIXTURE),
-      ...options.environment,
-      PATH: path,
-      ...(options.terminalFixture === 'quiet-shell' ? { GARCON_TERMINAL_SHELL: join(path, 'quiet-terminal') } : {}),
-      ...(options.projectFixture ? {
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_AUTHOR_DATE: FIXTURE_COMMIT_DATE,
-        GIT_COMMITTER_DATE: FIXTURE_COMMIT_DATE,
-      } : {}),
-    }),
-    stdin: 'ignore',
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  process.umask(umask);
-
   let output = '';
-  const ready = new Deferred<string>();
-  const onLine = (line: string) => {
-    const match = READY_PATTERN.exec(line);
-    if (match) ready.resolve(match[1].replace(/\/$/, ''));
-  };
-  const onText = (text: string) => { output += text; };
-  void pumpLines(child.stdout, 'stdout', onText, onLine);
-  void pumpLines(child.stderr, 'stderr', onText, onLine);
-  void child.exited.then((code) => ready.reject(new Error(`${build.label} exited with code ${code} before it was ready\n${output}`)));
-
-  let stopping: Promise<boolean> | undefined;
-  const shutdown = (): Promise<boolean> => stopping ??= (async () => {
-    child.kill('SIGTERM');
-    const exited = await Promise.race([child.exited.then(() => true), Bun.sleep(10_000).then(() => false)]);
-    if (!exited) child.kill('SIGKILL');
-    await child.exited;
+  const dispose = async () => {
     model?.stop();
-    return exited;
-  })();
-  const dispose = () => rm(dirs.root, { recursive: true, force: true });
-  const stop = async () => {
-    await shutdown();
-    await dispose();
+    await rm(dirs.root, { recursive: true, force: true });
+  };
+
+  // Starts a process and waits for its URL. The first start takes a session
+  // token; a restart keeps the one it took, which must outlive the process.
+  const launch = async (session: string | null): Promise<StartedServer> => {
+    // The held model turn answers once, so only the first start waits for it.
+    const turn = session === null ? heldTurn : undefined;
+    const spawnedAt = performance.now();
+    // A fixed umask keeps the mode of a file the server writes with default
+    // permissions the same on every machine.
+    const umask = process.umask(0o022);
+    const child = Bun.spawn({
+      cmd: [...build.command, ...args],
+      cwd: repoRoot,
+      // A fixed time zone and locale keep recordings comparable across machines.
+      env: isolatedEnvironment(dirs.homeDir, {
+        TZ: 'UTC',
+        LANG: 'C.UTF-8',
+        ...frontDoorEnvironment(),
+        GARCON_RS_FALLBACK_LOG: fallbackLogPath,
+        GARCON_WEB_BUILD_DIR: options.webBuildDir ?? join(repoRoot, WEB_BUILD_FIXTURE),
+        ...options.environment,
+        PATH: path,
+        ...(options.terminalFixture === 'quiet-shell' ? { GARCON_TERMINAL_SHELL: join(path, 'quiet-terminal') } : {}),
+        ...(options.projectFixture ? {
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_AUTHOR_DATE: FIXTURE_COMMIT_DATE,
+          GIT_COMMITTER_DATE: FIXTURE_COMMIT_DATE,
+        } : {}),
+      }),
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    process.umask(umask);
+
+    const ready = new Deferred<string>();
+    const onLine = (line: string) => {
+      const match = READY_PATTERN.exec(line);
+      if (match) ready.resolve(match[1].replace(/\/$/, ''));
+    };
+    const onText = (text: string) => { output += text; };
+    void pumpLines(child.stdout, 'stdout', onText, onLine);
+    void pumpLines(child.stderr, 'stderr', onText, onLine);
+    void child.exited.then((code) => ready.reject(new Error(`${build.label} exited with code ${code} before it was ready\n${output}`)));
+
+    let stopping: Promise<boolean> | undefined;
+    const shutdown = (): Promise<boolean> => stopping ??= (async () => {
+      child.kill('SIGTERM');
+      const exited = await Promise.race([child.exited.then(() => true), Bun.sleep(10_000).then(() => false)]);
+      if (!exited) child.kill('SIGKILL');
+      await child.exited;
+      return exited;
+    })();
+    try {
+      const baseUrl = await withTimeout(ready.promise, STARTUP_TIMEOUT_MS,
+        () => `${build.label} did not start within ${STARTUP_TIMEOUT_MS} ms\n${output}`);
+      const url = new URL(baseUrl);
+      const started: StartedServer = {
+        origin: url.origin,
+        baseUrl,
+        port: url.port,
+        // A server without an account has no session to log into, and with
+        // authentication disabled the login route refuses: neither needs a token.
+        token: session === null
+          ? (unprovisioned || options.auth === 'disabled' ? '' : await fixtureAuthToken(baseUrl, credentials))
+          : session,
+        credentials,
+        dirs,
+        fallbackLogPath,
+        fixture,
+        pid: child.pid,
+        startupMs: performance.now() - spawnedAt,
+        logs: () => output,
+        shutdown,
+        dispose,
+        stop: async () => {
+          await shutdown();
+          await dispose();
+        },
+        restart: async () => {
+          await shutdown();
+          return launch(started.token);
+        },
+        ...(turn ? {
+          waitForModelRequest: async () => {
+            await withTimeout(turn.requested, 10_000, () => 'The held model turn did not receive a request');
+          },
+          releaseModelResponse: turn.release,
+        } : {}),
+      };
+      return started;
+    } catch (error) {
+      await shutdown();
+      throw error;
+    }
   };
 
   try {
-    const baseUrl = await withTimeout(ready.promise, STARTUP_TIMEOUT_MS,
-      () => `${build.label} did not start within ${STARTUP_TIMEOUT_MS} ms\n${output}`);
-    const startupMs = performance.now() - spawnedAt;
-    const url = new URL(baseUrl);
-    const turn = heldTurn;
-    return {
-      origin: url.origin,
-      baseUrl,
-      port: url.port,
-      // A server without an account has no session to log into, and with
-      // authentication disabled the login route refuses: neither needs a token.
-      token: unprovisioned || options.auth === 'disabled' ? '' : await fixtureAuthToken(baseUrl, credentials),
-      credentials,
-      dirs,
-      fallbackLogPath,
-      fixture,
-      pid: child.pid,
-      startupMs,
-      ...(turn ? {
-        waitForModelRequest: async () => {
-          await withTimeout(turn.requested, 10_000, () => 'The held model turn did not receive a request');
-        },
-        releaseModelResponse: turn.release,
-      } : {}),
-      logs: () => output,
-      shutdown,
-      dispose,
-      stop,
-    };
+    return await launch(null);
   } catch (error) {
-    await stop();
+    await dispose();
     throw error;
   }
 }

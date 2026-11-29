@@ -28,6 +28,9 @@ const server = {
   startupMs: 1,
   logs: () => '',
   shutdown: async () => true,
+  restart: async () => {
+    throw new Error('The stand-in is never restarted');
+  },
   dispose: async () => undefined,
   stop: async () => undefined,
 } satisfies StartedServer;
@@ -97,6 +100,16 @@ describe('placeholders of a step', () => {
     expect(resolved.carried).toEqual([[ticket, '{{create-first.body.ticket.id}}']]);
     // Text that only looks like a placeholder is still sent as written.
     expect(expandPlaceholders('{{not-a-placeholder}}', resolved.values)).toBe('{{not-a-placeholder}}');
+  });
+
+  test('names a dotted object key in brackets without treating it as another path', () => {
+    const body = exchange('GET', '/review', {
+      kind: 'json', value: { files: { 'example.txt': { proof: 'review-proof' }, example: { txt: { proof: 'other' } } } },
+    });
+    const json = { proof: '{{review.body.files[example.txt].proof}}' };
+    const step: ScenarioStep = { name: 'stage', http: { method: 'POST', path: '/stage', json } };
+    const resolved = resolvePlaceholders(server, step, new Map([['review', body]]), now);
+    expect(expandJson(json, resolved)).toEqual({ proof: 'review-proof' });
   });
 
   test('names an earlier raw response header and checks its value when repeated', () => {

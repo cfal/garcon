@@ -119,4 +119,15 @@ describe('scenario steps', () => {
     const scenario = { name: 's', description: '', steps: [{ name: DISK_SNAPSHOT, http: { method: 'GET', path: '/' } }] };
     expect(() => assertScenario(scenario, 's.json')).toThrow('s.json: disk-snapshot is reserved for the disk snapshot case');
   });
+
+  test('are exactly one of a request, a socket, or a restart', () => {
+    const http = { method: 'GET', path: '/' };
+    const valid = (steps: unknown[]) => assertScenario({ name: 's', description: '', steps }, 's.json');
+    valid([{ name: 'a', http }, { name: 'b', ws: { path: '/ws' } }, { name: 'c', restart: true }]);
+    const one = (step: unknown) => expect(() => valid([step])).toThrow('s.json: every step needs a name and exactly one of http, ws, or restart');
+    one({ name: 'a' });
+    one({ name: 'a', http, restart: true });
+    // A restart is true or absent, never false.
+    expect(() => valid([{ name: 'a', restart: false }])).toThrow('s.json: a: restart is true or absent');
+  });
 });

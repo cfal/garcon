@@ -60,6 +60,7 @@ pub trait TranscriptReloadIntegrations {
 
 pub type CarryoverRevision<C> = dyn Fn(&C, Option<&CarryoverQuarantine>) -> String;
 pub type ReloadProgress = dyn Fn(ChatReloadProgress) -> LedgerResult<()>;
+pub type ReloadCutover = dyn FnOnce(&TranscriptView);
 
 pub struct TranscriptReloadServiceOptions<C> {
     pub ledger: Rc<TranscriptLedgerService>,
@@ -78,6 +79,7 @@ pub struct TranscriptReloadServiceOptions<C> {
 pub struct TranscriptReloadOptions {
     pub signal: CancellationToken,
     pub on_progress: Option<Rc<ReloadProgress>>,
+    pub on_cutover: Option<Box<ReloadCutover>>,
 }
 
 pub struct TranscriptReloadService<C> {
@@ -110,7 +112,12 @@ impl<C: 'static> TranscriptReloadService<C> {
         let service = Rc::clone(self);
         settle_owned_mutation(
             Box::pin(async move {
-                let signal = TranscriptReadSignal::new(&options.signal);
+                let TranscriptReloadOptions {
+                    signal,
+                    on_progress,
+                    on_cutover,
+                } = options;
+                let signal = TranscriptReadSignal::new(&signal);
                 service
                     .options
                     .adoption
@@ -122,7 +129,14 @@ impl<C: 'static> TranscriptReloadService<C> {
                     .chat_mutation_lock
                     .run_exclusive(
                         &key,
-                        || service.reload_locked(&chat_id, signal, options.on_progress.as_deref()),
+                        || {
+                            service.reload_locked(
+                                &chat_id,
+                                signal,
+                                on_progress.as_deref(),
+                                on_cutover,
+                            )
+                        },
                         None,
                     )
                     .await?
@@ -138,6 +152,7 @@ impl<C: 'static> TranscriptReloadService<C> {
         chat_id: &str,
         signal: TranscriptReadSignal<'_>,
         on_progress: Option<&ReloadProgress>,
+        on_cutover: Option<Box<ReloadCutover>>,
     ) -> LedgerResult<TranscriptView> {
         let release = self
             .options
@@ -168,7 +183,8 @@ impl<C: 'static> TranscriptReloadService<C> {
                 .into());
             }
             signal.check()?;
-            self.reload_reserved(chat_id, signal, on_progress).await
+            self.reload_reserved(chat_id, signal, on_progress, on_cutover)
+                .await
         }
         .await;
         release().await.and(result)
@@ -179,6 +195,7 @@ impl<C: 'static> TranscriptReloadService<C> {
         chat_id: &str,
         signal: TranscriptReadSignal<'_>,
         on_progress: Option<&ReloadProgress>,
+        on_cutover: Option<Box<ReloadCutover>>,
     ) -> LedgerResult<TranscriptView> {
         let ledger = &self.options.ledger;
         let store = ledger.store();
@@ -298,6 +315,9 @@ impl<C: 'static> TranscriptReloadService<C> {
             let replacement =
                 ledger.replace_current_view(chat_id, &current.view_id, &staged.view_id)?;
             staging = None;
+            if let Some(on_cutover) = on_cutover {
+                on_cutover(&replacement);
+            }
             Ok(replacement)
         }
         .await;

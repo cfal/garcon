@@ -3,7 +3,7 @@
 mod lifecycle;
 mod task_queue;
 
-use std::{future::Future, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, future::Future, rc::Rc};
 
 use futures::future::{FutureExt, LocalBoxFuture};
 use garcon_base::{event_loop_stalls::ActivityTracker, subscription::Subscription};
@@ -20,6 +20,7 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_transient_feed::ChatTransientFeedMutation,
     chat_types::{ChatMessage, ChatProcessingPhase},
+    chat_view::ResendCandidate,
     ws_events::{
         ChatActivityUpdatedMessage, ChatExecutionControlUpdatedMessage, ChatListInvalidationReason,
         ChatListRefreshRequestedMessage, ChatMessagesMessage, ChatPreamblesInvalidatedMessage,
@@ -33,14 +34,17 @@ use garcon_execution::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
     contracts::{
-        LedgerNoticeDetail, LedgerRow, LedgerRowData, RunOutcome, is_conversational_ledger_row,
+        LedgerNoticeDetail, LedgerRow, LedgerRowData, RunOutcome, TranscriptViewId,
+        is_conversational_ledger_row,
     },
     presentation::{ledger_row_to_message, ledger_rows_to_transcript_messages},
     service::{
         PermissionActionability as LedgerPermissionActionability, RetiredPermissionControl,
         TranscriptCommitEvent, TranscriptLedgerService,
     },
+    store::TranscriptWatermark,
 };
+use tokio::sync::oneshot;
 
 use task_queue::ChatTaskQueue;
 
@@ -50,6 +54,8 @@ pub type ChatExecutionControlPublisher = dyn Fn(
 ) -> ExecutorResult<()>;
 pub type ReplaceChatMetadata =
     dyn Fn(ChatId, String) -> LocalBoxFuture<'static, ExecutorResult<()>>;
+pub type QueuedResendCandidates =
+    dyn Fn(&str, &TranscriptWatermark) -> ExecutorResult<Vec<ResendCandidate>>;
 
 pub struct ServerEventWiringDeps {
     pub registry: Rc<ChatRegistry>,
@@ -60,6 +66,7 @@ pub struct ServerEventWiringDeps {
     pub activities: Rc<ActivityTracker>,
     pub replace_metadata: Rc<ReplaceChatMetadata>,
     pub resend_candidates: Rc<ResendCandidates>,
+    pub queued_resend_candidates: Rc<QueuedResendCandidates>,
     pub publish: Rc<ChatEventPublisher>,
     pub publish_execution_control: Rc<ChatExecutionControlPublisher>,
 }
@@ -68,6 +75,7 @@ pub struct ServerEventWiring {
     deps: ServerEventWiringDeps,
     queue: Rc<ChatTaskQueue>,
     lifecycle: lifecycle::LifecycleState,
+    reload_replies: RefCell<HashMap<(String, TranscriptViewId), oneshot::Receiver<()>>>,
 }
 
 impl ServerEventWiring {
@@ -77,6 +85,7 @@ impl ServerEventWiring {
             deps,
             queue,
             lifecycle: lifecycle::LifecycleState::default(),
+            reload_replies: RefCell::default(),
         })
     }
 
@@ -208,6 +217,20 @@ impl ServerEventWiring {
         .boxed_local()
     }
 
+    pub(crate) fn order_reload_reply(
+        &self,
+        chat_id: String,
+        view_id: TranscriptViewId,
+        reply: oneshot::Receiver<()>,
+    ) -> LocalBoxFuture<'static, ()> {
+        // Capture at cutover: later fanout may be queued behind the reply itself.
+        let fanout = self.capture_commit_fanout(&chat_id);
+        self.reload_replies
+            .borrow_mut()
+            .insert((chat_id, view_id), reply);
+        fanout
+    }
+
     fn schedule_after_prior_commits(
         &self,
         chat_id: &ChatId,
@@ -319,12 +342,19 @@ impl ServerEventWiring {
                         }),
                 );
             }
-            TranscriptCommitEvent::ViewReplaced { .. } => {
+            TranscriptCommitEvent::ViewReplaced { view, .. } => {
                 let wiring = Rc::clone(self);
                 let chat = chat_id.clone();
+                let reply = self
+                    .reload_replies
+                    .borrow_mut()
+                    .remove(&(chat_id.to_string(), view.view_id.clone()));
                 drop(
                     self.queue
                         .schedule(&chat_id, "chat activity publication", async move {
+                            if let Some(reply) = reply {
+                                let _ = reply.await;
+                            }
                             wiring.publish_activity(&chat)
                         }),
                 );
@@ -426,7 +456,24 @@ impl ServerEventWiring {
                 None,
             )?;
         }
-        let candidates = if self.deps.processing.phase(chat_id).is_none() {
+        let candidates = if matches!(
+            event,
+            TranscriptCommitEvent::Rows {
+                queued_input: true,
+                ..
+            }
+        ) {
+            // Dequeue commits the input before starting its turn. Fanout may
+            // run after either activation or more commits; neither changes the
+            // candidates at the dequeue's causal boundary.
+            (self.deps.queued_resend_candidates)(
+                chat_id,
+                &TranscriptWatermark {
+                    view_id: view_id.clone(),
+                    ordinal: last.ordinal,
+                },
+            )?
+        } else if self.deps.processing.phase(chat_id).is_none() {
             (self.deps.resend_candidates)(chat_id)?
         } else {
             vec![]

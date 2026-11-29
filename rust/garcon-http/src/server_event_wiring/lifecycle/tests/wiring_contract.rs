@@ -231,6 +231,104 @@ async fn suppresses_resend_candidates_in_commit_broadcasts_while_processing() {
 }
 
 #[tokio::test]
+async fn queued_user_row_uses_its_resend_frontier_before_provider_activation() {
+    use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
+    use garcon_interface::producer::AgentProducedRow;
+    use garcon_ledger::{contracts::LedgerUserInputDetail, service::AppendInput};
+
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            let view = fixture.initialize_empty_view();
+            let (release, hold) = oneshot::channel::<()>();
+            drop(
+                fixture
+                    .wiring
+                    .queue
+                    .schedule(CHAT, "hold dequeue fanout", async {
+                        hold.await?;
+                        Ok(())
+                    }),
+            );
+            let detail = LedgerUserInputDetail {
+                message: UserMessage {
+                    timestamp: "2026-08-12T00:00:00.000Z".into(),
+                    content: "Synthetic queued input".into(),
+                    images: None,
+                    metadata: None,
+                    presentation: None,
+                },
+                client_message_id: Some("dequeue".into()),
+                attachments: vec![],
+                steer: false,
+                preamble_boundary: None,
+                preamble_prefix_receipt: None,
+            };
+            fixture
+                .ledger
+                .append_queued_input_and_compose(
+                    CHAT,
+                    AppendInput {
+                        view_id: &view,
+                        detail: &detail,
+                        excluded_ordinals: None,
+                        preamble_boundary: None,
+                        preambles: &[],
+                    },
+                )
+                .unwrap();
+            fixture.processing.1.replace(vec![CHAT.into()]);
+            let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
+            fixture.ledger.begin_run(CHAT, Some(TURN)).unwrap();
+            producer
+                .sink()
+                .publish(AgentProducerEvent::Rows {
+                    rows: vec![AgentProducedRow {
+                        message: ChatMessage::Assistant(AssistantMessage {
+                            timestamp: "2026-08-12T00:00:00.000Z".into(),
+                            content: "Synthetic provider response".into(),
+                            questions: None,
+                        }),
+                        provider_meta: None,
+                    }],
+                })
+                .unwrap();
+
+            timeout(
+                WAIT,
+                fixture.ledger.capture_after_commit_dispatch(CHAT, || ()),
+            )
+            .await
+            .unwrap();
+            assert!(fixture.events.borrow().is_empty());
+            assert!(fixture.store.resend_candidates(CHAT).unwrap().is_empty());
+            release.send(()).unwrap();
+            idle(&fixture).await;
+            let events = fixture.events.borrow();
+            let [
+                ServerWsMessage::ChatMessages(input),
+                ServerWsMessage::ChatMessages(output),
+            ] = events.as_slice()
+            else {
+                panic!("expected input and output commits");
+            };
+            assert_eq!(input.first_ordinal, 1);
+            assert_eq!(output.first_ordinal, 2);
+            assert_eq!(
+                input.resend_candidates,
+                [ResendCandidate {
+                    ordinal: Number(1.0),
+                    content: "Synthetic queued input".into(),
+                    attachment_names: vec![],
+                }]
+            );
+            assert!(output.resend_candidates.is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn broadcasts_committed_output_before_failed_and_interrupted_terminals() {
     LocalSet::new()
         .run_until(async {

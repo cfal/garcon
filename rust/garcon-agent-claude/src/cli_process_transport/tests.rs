@@ -330,3 +330,375 @@ async fn only_a_started_write_failure_kills_and_reports_before_returning() {
         })
         .await;
 }
+
+fn blank_process() -> ClaudeSubprocess {
+    ClaudeSubprocess {
+        stdin: None,
+        stdout: None,
+        stderr: None,
+        pid: None,
+        exited: Box::pin(std::future::pending()),
+        kill: Rc::new(|_| panic!("the process must not be signalled")),
+    }
+}
+
+#[tokio::test]
+async fn fails_truncated_json_frames() {
+    LocalSet::new()
+        .run_until(async {
+            let (mut output, read) = tokio::io::duplex(64);
+            let (_transport, mut events) = transport(
+                ClaudeSubprocess {
+                    stdout: Some(Box::pin(read)),
+                    ..blank_process()
+                },
+                Rc::default(),
+                None,
+            );
+            output.write_all(b"{\"type\":\"partial\"").await.unwrap();
+            output.shutdown().await.unwrap();
+            assert_eq!(
+                events.failures.recv().await.unwrap(),
+                ClaudeTransportFailure {
+                    kind: ClaudeTransportFailureKind::Stdout,
+                    message: "Claude CLI emitted malformed JSON".into(),
+                }
+            );
+            assert!(events.messages.try_recv().is_err());
+            assert!(events.eof.try_recv().is_err());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn accepts_replay_frames_above_the_sdk_default_within_garcon_attachment_limits() {
+    LocalSet::new()
+        .run_until(async {
+            let (mut output, read) = tokio::io::duplex(4096);
+            let (_transport, mut events) = transport(
+                ClaudeSubprocess {
+                    stdout: Some(Box::pin(read)),
+                    ..blank_process()
+                },
+                Rc::default(),
+                None,
+            );
+            let frame = json!({"type": "user", "content": "x".repeat(1024 * 1024 + 1)});
+            output
+                .write_all(format!("{frame}\n").as_bytes())
+                .await
+                .unwrap();
+            output.shutdown().await.unwrap();
+            assert_eq!(events.messages.recv().await.unwrap().into_value(), frame);
+            assert_eq!(events.eof.recv().await, Some(()));
+            assert!(events.failures.try_recv().is_err());
+        })
+        .await;
+}
+
+struct BrokenOutput(&'static str);
+
+impl AsyncRead for BrokenOutput {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        _buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Poll::Ready(Err(io::Error::other(self.0)))
+    }
+}
+
+#[tokio::test]
+async fn propagates_stdout_and_stderr_reader_failures_once() {
+    LocalSet::new()
+        .run_until(async {
+            for (kind, message) in [
+                (ClaudeTransportFailureKind::Stdout, "stdout exploded"),
+                (ClaudeTransportFailureKind::Stderr, "stderr exploded"),
+            ] {
+                let mut process = ClaudeSubprocess {
+                    exited: Box::pin(async { Ok(0) }),
+                    ..blank_process()
+                };
+                let output = Some(Box::pin(BrokenOutput(message)) as ProcessOutput);
+                if kind == ClaudeTransportFailureKind::Stdout {
+                    process.stdout = output;
+                } else {
+                    process.stderr = output;
+                }
+                let (_transport, mut events) = transport(process, Rc::default(), None);
+                assert_eq!(
+                    events.failures.recv().await.unwrap(),
+                    ClaudeTransportFailure {
+                        kind,
+                        message: message.into(),
+                    }
+                );
+                events.exits.recv().await.unwrap();
+                assert!(events.failures.try_recv().is_err());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn serializes_writes_through_backpressure_and_reports_write_failures() {
+    LocalSet::new()
+        .run_until(async {
+            let (stdin, mut reader) = tokio::io::duplex(1);
+            let (transport, mut events) = transport(
+                ClaudeSubprocess {
+                    stdin: Some(Box::pin(stdin)),
+                    ..blank_process()
+                },
+                Rc::default(),
+                None,
+            );
+            let (started, starting) = oneshot::channel();
+            let first = transport.write_line(
+                "1".into(),
+                ClaudeWriteLineOptions {
+                    before_write: Some(Box::new(move || {
+                        started.send(()).unwrap();
+                        Ok(())
+                    })),
+                    ..Default::default()
+                },
+            );
+            let attempted = Rc::new(Cell::new(false));
+            let second = transport.write_line(
+                "2".into(),
+                ClaudeWriteLineOptions {
+                    before_write: Some(Box::new({
+                        let attempted = attempted.clone();
+                        move || {
+                            attempted.set(true);
+                            Ok(())
+                        }
+                    })),
+                    ..Default::default()
+                },
+            );
+            let third = transport.write_line("3".into(), Default::default());
+            starting.await.unwrap();
+            assert!(!attempted.get());
+            let mut frames = [0; 6];
+            reader.read_exact(&mut frames).await.unwrap();
+            assert_eq!(&frames, b"1\n2\n3\n");
+            first.await.unwrap();
+            second.await.unwrap();
+            third.await.unwrap();
+
+            drop(reader);
+            let error = transport
+                .write_line("4".into(), Default::default())
+                .await
+                .unwrap_err();
+            assert_eq!(
+                events.failures.recv().await.unwrap(),
+                ClaudeTransportFailure {
+                    kind: ClaudeTransportFailureKind::Write,
+                    message: error.to_string(),
+                }
+            );
+        })
+        .await;
+}
+
+#[derive(Default)]
+struct WriteTrace {
+    operations: Rc<RefCell<Vec<String>>>,
+    flush_failure: bool,
+}
+
+impl AsyncWrite for WriteTrace {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let line = std::str::from_utf8(bytes).unwrap();
+        self.operations
+            .borrow_mut()
+            .push(format!("write:{}", line.trim_end()));
+        Poll::Ready(Ok(bytes.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.operations.borrow_mut().push("flush".into());
+        Poll::Ready(if self.flush_failure {
+            Err(io::Error::other("flush exploded"))
+        } else {
+            Ok(())
+        })
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn awaits_flush_failures_and_reports_them_through_the_transport() {
+    LocalSet::new()
+        .run_until(async {
+            let stdin = WriteTrace {
+                flush_failure: true,
+                ..Default::default()
+            };
+            let operations = stdin.operations.clone();
+            let (transport, mut events) = transport(
+                ClaudeSubprocess {
+                    stdin: Some(Box::pin(stdin)),
+                    ..blank_process()
+                },
+                Rc::default(),
+                None,
+            );
+            let error = transport
+                .write_line("1".into(), Default::default())
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "flush exploded");
+            assert_eq!(*operations.borrow(), ["write:1", "flush"]);
+            assert_eq!(
+                events.failures.recv().await.unwrap(),
+                ClaudeTransportFailure {
+                    kind: ClaudeTransportFailureKind::Write,
+                    message: "flush exploded".into(),
+                }
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn marks_the_native_attempt_immediately_before_write_and_preserves_fifo_hooks() {
+    LocalSet::new()
+        .run_until(async {
+            let stdin = WriteTrace::default();
+            let operations = stdin.operations.clone();
+            let (transport, _) = transport(
+                ClaudeSubprocess {
+                    stdin: Some(Box::pin(stdin)),
+                    ..blank_process()
+                },
+                Rc::default(),
+                None,
+            );
+            let writes = (1..=2)
+                .map(|index| {
+                    transport.write_line(
+                        index.to_string(),
+                        ClaudeWriteLineOptions {
+                            before_write: Some(Box::new({
+                                let operations = operations.clone();
+                                move || {
+                                    operations.borrow_mut().push(format!("attempt:{index}"));
+                                    Ok(())
+                                }
+                            })),
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect::<Vec<_>>();
+            futures::future::try_join_all(writes).await.unwrap();
+            assert_eq!(
+                *operations.borrow(),
+                [
+                    "attempt:1",
+                    "write:1",
+                    "flush",
+                    "attempt:2",
+                    "write:2",
+                    "flush"
+                ]
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn closes_stdin_and_awaits_natural_exit_during_retirement() {
+    LocalSet::new()
+        .run_until(async {
+            let (stdin, mut reader) = tokio::io::duplex(64);
+            let (exit, exited) = oneshot::channel();
+            let (transport, mut events) = transport(
+                ClaudeSubprocess {
+                    stdin: Some(Box::pin(stdin)),
+                    exited: Box::pin(async move { exited.await.unwrap() }),
+                    ..blank_process()
+                },
+                Rc::default(),
+                None,
+            );
+            let retiring = tokio::task::spawn_local(transport.retire());
+            assert_eq!(reader.read(&mut [0; 1]).await.unwrap(), 0);
+            assert!(!retiring.is_finished());
+            exit.send(Ok(0)).unwrap();
+            retiring.await.unwrap().unwrap();
+            assert_eq!(events.exits.recv().await.unwrap().exit_code, 0);
+            assert!(!transport.killed());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn kills_before_reporting_a_strict_attempted_write_failure() {
+    LocalSet::new()
+        .run_until(async {
+            let (stdin, reader) = tokio::io::duplex(1);
+            drop(reader);
+            let signals = Rc::new(RefCell::new(Vec::new()));
+            let observed = Rc::new(RefCell::new(Vec::new()));
+            let transport = ClaudeProcessTransport::new(ClaudeProcessTransportOptions {
+                process: ClaudeSubprocess {
+                    stdin: Some(Box::pin(stdin)),
+                    kill: Rc::new({
+                        let signals = signals.clone();
+                        move |signal| {
+                            signals.borrow_mut().push(signal);
+                            Ok(())
+                        }
+                    }),
+                    ..blank_process()
+                },
+                logger: Rc::new(Logger::default()),
+                session_id: "synthetic-session".into(),
+                on_message: Rc::new(|_| {}),
+                on_failure: Rc::new({
+                    let signals = signals.clone();
+                    let observed = observed.clone();
+                    move |failure| {
+                        observed
+                            .borrow_mut()
+                            .push((failure.kind, signals.borrow().clone()))
+                    }
+                }),
+                on_eof: Rc::new(|| {}),
+                on_exit: Rc::new(|_| {}),
+                max_stdout_frame_bytes: None,
+            });
+            transport
+                .write_line(
+                    "1".into(),
+                    ClaudeWriteLineOptions {
+                        kill_process_after_attempt_failure: true,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(
+                *observed.borrow(),
+                [(
+                    ClaudeTransportFailureKind::Write,
+                    vec![ClaudeProcessSignal::Sigterm]
+                )]
+            );
+            assert_eq!(*signals.borrow(), [ClaudeProcessSignal::Sigterm]);
+        })
+        .await;
+}

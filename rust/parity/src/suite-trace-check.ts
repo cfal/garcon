@@ -5,7 +5,9 @@ import { broadcastExclusions, readTraceExclusions, type TraceExclusion } from '.
 import { compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
 import { isObject, parseJsonPath, type Json } from './wildcard.js';
 
-type TraceRegression = Pick<TraceDifference, 'suite' | 'test'> & Pick<TraceDifference['difference'], 'path' | 'expected' | 'actual'>;
+type TraceRegression = Pick<TraceDifference, 'suite' | 'test'> & Pick<TraceDifference['difference'], 'path' | 'expected' | 'actual'> & {
+  intermittent?: boolean;
+};
 
 interface SuiteTraces {
   goldens: Traces;
@@ -48,18 +50,22 @@ export function trackTraceRegressions(comparison: ReturnType<typeof compareSuite
   const listed = new Map((controller === 'rust' ? fixtures.regressions ?? [] : [])
     .filter(entry => entry.suite === suite).map(entry => [entry.test, entry]));
   const open: TraceDifference[] = [];
+  const moved: TraceDifference[] = [];
   const unexpected: TraceDifference[] = [];
   for (const problem of comparison.problems) {
     const { test, difference } = problem;
     const entry = problem.suite === suite ? listed.get(test) : undefined;
-    if (entry && entry.path === difference.path && entry.expected === difference.expected && entry.actual === difference.actual) {
+    if (entry) {
       open.push(problem);
+      if (entry.path !== difference.path || entry.expected !== difference.expected || entry.actual !== difference.actual) moved.push(problem);
     } else {
       unexpected.push(problem);
     }
     if (entry) listed.delete(test);
   }
-  return { open, unexpected, stale: [...listed.values()] };
+  const remaining = [...listed.values()];
+  return { open, moved, unexpected, stale: remaining.filter(entry => !entry.intermittent),
+    intermittentMatches: remaining.filter(entry => entry.intermittent) };
 }
 
 export function traceContext(value: Json | undefined, path: string): string {

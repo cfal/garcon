@@ -1,0 +1,209 @@
+use std::{cell::RefCell, path::Path};
+
+use garcon_base::json_file_store::testing::fail_directory_sync;
+use garcon_contract::snippets::SnippetsInvalidationReason;
+use garcon_js::ManualClock;
+use garcon_stores::snippets::{
+    setup::initialize_snippet_and_preamble_stores,
+    short_name_coordinator::SnippetShortNameCoordinator,
+};
+use http::Request;
+use serde_json::json;
+use tokio::task::LocalSet;
+use url::Url;
+
+use crate::{
+    http_route::invoke_raw_route,
+    http_route_types::{HttpRouteContext, RouteBody},
+    listener::RequestBody,
+};
+
+use super::*;
+
+const PATH: &str = "/api/v1/snippets";
+const EXPAND: &str = "/api/v1/snippets/expand";
+const ID: &str = "11111111-1111-4111-8111-111111111111";
+
+struct Fixture {
+    service: Rc<SnippetService>,
+    invalidations: Rc<RefCell<Vec<SnippetsInvalidationReason>>>,
+}
+
+impl Fixture {
+    async fn open(root: &Path) -> Self {
+        let clock = Rc::new(ManualClock::new(0));
+        let stores =
+            initialize_snippet_and_preamble_stores(root.to_str().unwrap(), clock.as_ref(), None)
+                .await
+                .unwrap();
+        let invalidations = Rc::new(RefCell::new(Vec::new()));
+        let short_names = Rc::new(SnippetShortNameCoordinator::new(
+            stores.snippets.clone(),
+            stores.preambles.clone(),
+        ));
+        let service = Rc::new(SnippetService {
+            store: stores.snippets,
+            preambles: stores.preambles,
+            short_names,
+            get_chat: Rc::new(|_| panic!("unexpected chat lookup")),
+            inspect_project: Rc::new(|_, _| panic!("unexpected project inspection")),
+            clock,
+            new_id: Rc::new(|| ID.into()),
+            on_invalidated: Rc::new({
+                let invalidations = invalidations.clone();
+                move |reason| invalidations.borrow_mut().push(reason)
+            }),
+        });
+        Self {
+            service,
+            invalidations,
+        }
+    }
+
+    async fn request(&self, method: Method, path: &str, payload: Value) -> (StatusCode, Value) {
+        let routes = create_snippet_mutation_routes(&self.service);
+        let url = Url::parse(&format!("http://localhost{path}")).unwrap();
+        let body = RequestBody::buffered(
+            serde_json::to_vec(&payload).unwrap().into(),
+            Default::default(),
+        );
+        let request = Request::builder()
+            .method(&method)
+            .uri(url.as_str())
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .unwrap();
+        let response = invoke_raw_route(
+            &routes[path][&method],
+            request,
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 12345).into()),
+        )
+        .await
+        .unwrap();
+        let RouteBody::Buffered(Some(body)) = response.body() else {
+            panic!("expected a JSON response");
+        };
+        (
+            response.status(),
+            garcon_js::json::from_slice(body).unwrap(),
+        )
+    }
+
+    async fn create(&self) {
+        let (status, body) = self.request(Method::POST, PATH, json!({
+            "expectedRevision": 0,
+            "snippet": {"shortName": "review", "template": "Original", "defaultArguments": ""},
+        })).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(body["snapshot"]["revision"], 1);
+        assert_eq!(body["snapshot"]["snippets"][0]["id"], ID);
+    }
+
+    async fn drain(&self) {
+        self.service.short_names.drain().await;
+        self.service.store.drain().await;
+        self.service.preambles.drain().await;
+    }
+}
+
+fn update(revision: u64, template: &str) -> Value {
+    json!({
+        "id": ID,
+        "expectedRevision": revision,
+        "snippet": {"shortName": "review", "template": template, "defaultArguments": ""},
+    })
+}
+
+#[tokio::test]
+async fn preserves_validation_envelopes_for_pre_default_and_malformed_argument_variants() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(root.path()).await;
+            fixture.create().await;
+            for arguments in [json!(""), json!({"type": "unknown"})] {
+                let (status, body) = fixture
+                    .request(
+                        Method::POST,
+                        EXPAND,
+                        json!({
+                            "shortName": "review",
+                            "arguments": arguments,
+                            "context": {"type": "chat", "chatId": "1787471053739199"},
+                        }),
+                    )
+                    .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST);
+                assert_eq!(body["errorCode"], "SNIPPET_VALIDATION_FAILED");
+                assert_eq!(body["success"], false);
+            }
+            fixture.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn preserves_domain_error_status_code_and_retryability() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(root.path()).await;
+            fixture.create().await;
+            let before = fixture.service.snapshot();
+            let (status, body) = fixture
+                .request(Method::PUT, PATH, update(0, "Rejected"))
+                .await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(body["errorCode"], "SNIPPET_REVISION_CONFLICT");
+            assert_eq!(body["retryable"], true);
+            assert_eq!(fixture.service.snapshot(), before);
+            assert_eq!(
+                *fixture.invalidations.borrow(),
+                [SnippetsInvalidationReason::Created]
+            );
+            fixture.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn uncertain_catalog_save_returns_the_refusal_and_fences_later_mutations() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(root.path()).await;
+            fixture.create().await;
+            let fault = fail_directory_sync(root.path());
+            let (status, body) = fixture
+                .request(Method::PUT, PATH, update(1, "Committed"))
+                .await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(body["errorCode"], "SNIPPET_CATALOG_SAVE_UNKNOWN");
+            assert_eq!(body["retryable"], false);
+            drop(fault);
+
+            let (status, body) = fixture
+                .request(Method::PUT, PATH, update(2, "Rejected"))
+                .await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(body["errorCode"], "SNIPPET_CATALOG_SAVE_UNKNOWN");
+            assert_eq!(body["retryable"], false);
+            let snapshot = fixture.service.snapshot();
+            assert_eq!(snapshot.revision, 2);
+            assert_eq!(snapshot.snippets[0].definition.template, "Committed");
+            assert_eq!(
+                *fixture.invalidations.borrow(),
+                [
+                    SnippetsInvalidationReason::Created,
+                    SnippetsInvalidationReason::Updated
+                ]
+            );
+            fixture.drain().await;
+
+            let reopened = Fixture::open(root.path()).await;
+            assert_eq!(reopened.service.snapshot(), snapshot);
+            reopened.drain().await;
+        })
+        .await;
+}

@@ -221,6 +221,7 @@ fn event(tracker: &AttentionTracker, action: Action) {
             chat_id: chat.to_owned(),
             view_id: view_id.clone(),
             rows: vec![row(data)],
+            queued_input: false,
         })
     };
     let ended = |turn: Option<String>, outcome, error, final_response| {

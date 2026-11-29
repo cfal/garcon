@@ -1,4 +1,5 @@
 mod provider;
+mod transcript_publication;
 
 use std::{
     cell::{Cell, RefCell},
@@ -74,6 +75,7 @@ impl Fixture {
     async fn open(with_session: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         let mut config = config(root.path());
+        config.auth_disabled = true;
         let base = root.path().to_str().unwrap().to_owned();
         config.project_base_path = base.clone();
         let db = PathBuf::from(&config.workspace_dir)

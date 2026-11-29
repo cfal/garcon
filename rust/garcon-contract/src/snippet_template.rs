@@ -205,6 +205,29 @@ mod tests {
     }
 
     #[test]
+    fn throws_typed_expansion_too_long_and_scheduled_boundary_errors() {
+        let arguments = "x".repeat(SNIPPET_EXPANDED_MAX_LENGTH);
+        let values = SnippetTemplateValues {
+            arguments: &arguments,
+            project_path: "/repo",
+            context: &TEMPLATE_VALIDATION_VALUES,
+        };
+        let Err(SnippetTemplateError::ExpansionTooLong(error)) =
+            expand_snippet_template("{{arguments}}{{arguments}}", &values)
+        else {
+            panic!("expected a typed expansion limit error");
+        };
+        assert_eq!(error.code().as_str(), "SNIPPET_EXPANSION_TOO_LONG");
+
+        let Err(SnippetTemplateError::Boundary(error)) =
+            expand_scheduled_snippet_template("{{arguments}}{{chat_id}}", "report\\", "/repo")
+        else {
+            panic!("expected a typed schedule boundary error");
+        };
+        assert_eq!(error.code().as_str(), "SNIPPET_VALIDATION_FAILED");
+    }
+
+    #[test]
     fn rejects_joins_that_create_or_escape_runtime_tokens() {
         for variable in RUNTIME_TEMPLATE_VARIABLES {
             let mut template = format!("{{{{arguments}}}}{{{{{variable}}}}}");

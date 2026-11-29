@@ -408,7 +408,20 @@ impl TranscriptLedgerStore {
     pub fn resend_candidates(&self, chat_id: &str) -> LedgerResult<Vec<LedgerRow>> {
         self.read(chat_id, |entry| {
             let current = require_current(entry)?;
-            read_resend_candidates(entry, &current.view_id)
+            read_resend_candidates(entry, &current.view_id, None)
+        })
+    }
+
+    pub fn resend_candidates_through(
+        &self,
+        chat_id: &str,
+        mark: &TranscriptWatermark,
+    ) -> LedgerResult<Vec<LedgerRow>> {
+        self.read(chat_id, |entry| {
+            if require_current(entry)?.view_id != mark.view_id {
+                return Ok(Vec::new());
+            }
+            read_resend_candidates(entry, &mark.view_id, Some(mark.ordinal))
         })
     }
 

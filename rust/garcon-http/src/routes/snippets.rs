@@ -134,3 +134,6 @@ async fn mutate(snippets: &Rc<SnippetService>, action: Mutation, body: &Value) -
         },
     )?)
 }
+
+#[cfg(test)]
+mod tests;

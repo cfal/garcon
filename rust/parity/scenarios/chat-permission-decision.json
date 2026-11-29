@@ -1,0 +1,216 @@
+{
+  "name": "chat-permission-decision",
+  "description": "Permission decision validation on a seeded chat: each required field, the control action, and an occurrence that does not exist.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"codex\",\"agentOwnershipEpoch\":\"fixture-epoch\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    {
+      "name": "decision-empty-body",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/permissions/decision",
+        "json": {}
+      }
+    },
+    {
+      "name": "decision-allow-not-boolean",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/permissions/decision",
+        "json": {
+          "clientRequestId": "decision-1",
+          "chatId": "1000000000000001",
+          "permissionOccurrenceId": "permission-1",
+          "allow": "yes",
+          "alwaysAllow": false,
+          "control": {
+            "serverInstanceId": "foreign-instance",
+            "chatId": "1000000000000001",
+            "runId": "foreign-run",
+            "permissionOccurrenceId": "permission-1"
+          }
+        }
+      }
+    },
+    {
+      "name": "decision-always-allow-missing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/permissions/decision",
+        "json": {
+          "clientRequestId": "decision-2",
+          "chatId": "1000000000000001",
+          "permissionOccurrenceId": "permission-1",
+          "allow": true,
+          "control": {
+            "serverInstanceId": "foreign-instance",
+            "chatId": "1000000000000001",
+            "runId": "foreign-run",
+            "permissionOccurrenceId": "permission-1"
+          }
+        }
+      }
+    },
+    {
+      "name": "decision-control-missing",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/permissions/decision",
+        "json": {
+          "clientRequestId": "decision-3",
+          "chatId": "1000000000000001",
+          "permissionOccurrenceId": "permission-1",
+          "allow": true,
+          "alwaysAllow": false
+        }
+      }
+    },
+    {
+      "name": "decision-control-incomplete",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/permissions/decision",
+        "json": {
+          "clientRequestId": "decision-4",
+          "chatId": "1000000000000001",
+          "permissionOccurrenceId": "permission-1",
+          "allow": true,
+          "alwaysAllow": false,
+          "control": {
+            "serverInstanceId": "instance",
+            "chatId": "1000000000000001"
+          }
+        }
+      }
+    },
+    {
+      "name": "decision-control-other-chat",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/permissions/decision",
+        "json": {
+          "clientRequestId": "decision-5",
+          "chatId": "1000000000000001",
+          "permissionOccurrenceId": "permission-1",
+          "allow": true,
+          "alwaysAllow": false,
+          "control": {
+            "serverInstanceId": "foreign-instance",
+            "chatId": "1999999999999999",
+            "runId": "foreign-run",
+            "permissionOccurrenceId": "permission-1"
+          }
+        }
+      }
+    },
+    {
+      "name": "decision-control-other-occurrence",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/permissions/decision",
+        "json": {
+          "clientRequestId": "decision-6",
+          "chatId": "1000000000000001",
+          "permissionOccurrenceId": "permission-1",
+          "allow": true,
+          "alwaysAllow": false,
+          "control": {
+            "serverInstanceId": "foreign-instance",
+            "chatId": "1000000000000001",
+            "runId": "foreign-run",
+            "permissionOccurrenceId": "permission-2"
+          }
+        }
+      }
+    },
+    {
+      "name": "decision-invalid-answer",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/permissions/decision",
+        "json": {
+          "clientRequestId": "decision-7",
+          "chatId": "1000000000000001",
+          "permissionOccurrenceId": "permission-1",
+          "allow": true,
+          "alwaysAllow": false,
+          "control": {
+            "serverInstanceId": "foreign-instance",
+            "chatId": "1000000000000001",
+            "runId": "foreign-run",
+            "permissionOccurrenceId": "permission-1"
+          },
+          "response": {
+            "type": "ask-user-question-response"
+          }
+        }
+      }
+    },
+    {
+      "name": "decision-unknown-occurrence",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/permissions/decision",
+        "json": {
+          "clientRequestId": "decision-8",
+          "chatId": "1000000000000001",
+          "permissionOccurrenceId": "permission-1",
+          "allow": true,
+          "alwaysAllow": false,
+          "control": {
+            "serverInstanceId": "foreign-instance",
+            "chatId": "1000000000000001",
+            "runId": "foreign-run",
+            "permissionOccurrenceId": "permission-1"
+          }
+        }
+      }
+    },
+    {
+      "name": "decision-unknown-occurrence-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/permissions/decision",
+        "json": {
+          "clientRequestId": "decision-8",
+          "chatId": "1000000000000001",
+          "permissionOccurrenceId": "permission-1",
+          "allow": true,
+          "alwaysAllow": false,
+          "control": {
+            "serverInstanceId": "foreign-instance",
+            "chatId": "1000000000000001",
+            "runId": "foreign-run",
+            "permissionOccurrenceId": "permission-1"
+          }
+        }
+      }
+    },
+    {
+      "name": "decision-unknown-chat",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/permissions/decision",
+        "json": {
+          "clientRequestId": "decision-9",
+          "chatId": "1999999999999999",
+          "permissionOccurrenceId": "permission-1",
+          "allow": false,
+          "alwaysAllow": false,
+          "control": {
+            "serverInstanceId": "foreign-instance",
+            "chatId": "1999999999999999",
+            "runId": "foreign-run",
+            "permissionOccurrenceId": "permission-1"
+          }
+        }
+      }
+    }
+  ]
+}
