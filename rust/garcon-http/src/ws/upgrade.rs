@@ -1,4 +1,4 @@
-//! Browser upgrade recognition and Bun's HTTP/1 handshake response.
+//! Browser and executor upgrade routing and HTTP/1 handshakes.
 
 use std::rc::Rc;
 
@@ -6,10 +6,16 @@ use base64::engine::{
     Engine,
     general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD},
 };
+use bytes::Bytes;
 use garcon_base::errors::ErrorInput;
 use garcon_base::http_body::fetch_header_value;
 use garcon_base::http_error::json_error_from_unknown;
 use garcon_js::trim;
+use garcon_link::{
+    noise_ws::{NoiseServer, NoiseServerOptions, TypeError, create_noise_server},
+    socket_admission::{EXECUTOR_PENDING_SOCKET_LIMIT, EXECUTOR_SOCKET_LIMIT},
+    websocket_link::WebSocketLink,
+};
 use http::header::{
     CONNECTION, HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_EXTENSIONS, SEC_WEBSOCKET_KEY,
     SEC_WEBSOCKET_PROTOCOL, SEC_WEBSOCKET_VERSION, UPGRADE,
@@ -18,9 +24,10 @@ use http::{Method, Request, Response, StatusCode, Version};
 use sha1::{Digest, Sha1};
 use uuid::Uuid;
 
+use crate::file_response::buffered_body;
 use crate::http_route::{shutting_down, text_response};
 use crate::http_route_types::{RouteResponse, RouteResult};
-use crate::listener::HttpRequest;
+use crate::listener::{HttpRequest, HttpResponse};
 use crate::websocket_auth::select_web_socket_protocol;
 
 use super::server_sockets::BrowserSockets;
@@ -34,22 +41,11 @@ const PERMESSAGE_DEFLATE: &str =
     "permessage-deflate; client_no_context_takeover; server_no_context_takeover";
 
 impl BrowserSockets {
-    pub(crate) async fn upgrade(
-        self: &Rc<Self>,
-        mut request: HttpRequest,
-        target: UpgradeTarget,
-    ) -> RouteResult {
+    pub(crate) async fn upgrade(self: &Rc<Self>, mut request: HttpRequest) -> RouteResult {
         if self.options.shutting_down.get() {
             return Ok(shutting_down());
         }
         let method = request.method();
-        if target == UpgradeTarget::Executor {
-            return Ok(text_response(
-                method,
-                StatusCode::NOT_FOUND,
-                "Executor is unavailable",
-            ));
-        }
         let principal = match self.auth.authenticate(&request).await {
             Ok(principal) => principal,
             Err(error) => {
@@ -109,13 +105,49 @@ impl BrowserSockets {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UpgradeTarget {
-    Browser,
-    Executor,
+type InboundLink = dyn Fn(&str) -> Option<Rc<WebSocketLink>>;
+
+pub struct ExecutorSockets {
+    inbound_link: Box<InboundLink>,
+    noise: NoiseServer,
 }
 
-pub(crate) fn upgrade_target<B>(request: &Request<B>, path: &str) -> Option<UpgradeTarget> {
+impl ExecutorSockets {
+    pub fn new(
+        inbound_link: impl Fn(&str) -> Option<Rc<WebSocketLink>> + 'static,
+    ) -> Result<Self, TypeError> {
+        Ok(Self {
+            inbound_link: Box::new(inbound_link),
+            noise: create_noise_server(NoiseServerOptions {
+                max_connections: Some(EXECUTOR_SOCKET_LIMIT),
+                max_pending_handshakes: Some(EXECUTOR_PENDING_SOCKET_LIMIT),
+            })?,
+        })
+    }
+
+    pub(crate) fn upgrade(&self, request: HttpRequest, id: &str) -> Option<HttpResponse> {
+        let link = (self.inbound_link)(id)?;
+        Some(
+            link.upgrade_http(request, &self.noise)
+                .map(|()| buffered_body(Bytes::new())),
+        )
+    }
+
+    pub fn close(&self) {
+        self.noise.close();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UpgradeTarget<'a> {
+    Browser,
+    Executor(&'a str),
+}
+
+pub(crate) fn upgrade_target<'a, B>(
+    request: &Request<B>,
+    path: &'a str,
+) -> Option<UpgradeTarget<'a>> {
     if !fetch_header_value(request.headers(), &UPGRADE)
         .is_some_and(|value| value.eq_ignore_ascii_case("websocket"))
     {
@@ -129,7 +161,7 @@ pub(crate) fn upgrade_target<B>(request: &Request<B>, path: &str) -> Option<Upgr
         && id
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f' | b'-')))
-    .then_some(UpgradeTarget::Executor)
+    .then_some(UpgradeTarget::Executor(id))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,7 +250,7 @@ mod tests {
         );
         assert_eq!(
             upgrade_target(&request, "/executor/123-abc"),
-            Some(UpgradeTarget::Executor)
+            Some(UpgradeTarget::Executor("123-abc"))
         );
         for path in [
             "/ws/",

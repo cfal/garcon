@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { cliRuntimeFile } from '../../../../common/cli-runtime-paths.ts';
 import { runtimeProofPayload } from '../../../../common/server-runtime.ts';
 import { scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from '../../../../cli/__tests__/schedule-fixtures.ts';
 import catalog from '../fixtures/catalog-query.json';
@@ -15,7 +16,9 @@ const root = await mkdtemp(join(work, 'cli-http-policy-'));
 const instanceId = 'synthetic-controller';
 const capability = `garcon_local_${'a'.repeat(43)}`;
 const startedAt = '2026-01-01T00:00:00.000Z';
-const descriptorPath = join(root, 'runtime.json');
+const descriptorPath = cliRuntimeFile(root, 'controller');
+const gatewayRoot = join(root, 'gateway');
+const gatewayInstanceId = 'synthetic-executor-gateway';
 const executorId = '11111111-1111-4111-8111-111111111111';
 const reservedExecutorId = "synthetic /%?#[]!'()*~\u00e9";
 const chatId = '1785337200123456';
@@ -76,11 +79,13 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       const challenge = url.searchParams.get('challenge') ?? '';
       const replaced = (mode === 'wait-restarted' && targetRequests.some((entry) => (entry as { path: string }).path === '/api/v1/chats/turn-receipt'))
         || (mode === 'consult-restarted' && submissionCount > 0);
-      return Response.json({ schemaVersion: 1, instanceId, proof: createHmac('sha256', capability)
-        .update(runtimeProofPayload(instanceId, mode === 'stale-proof' || replaced ? 'stale' : challenge)).digest('base64url') });
+      const endpointId = mode.startsWith('gateway-') ? gatewayInstanceId : instanceId;
+      return Response.json({ schemaVersion: 1, instanceId: endpointId, proof: createHmac('sha256', capability)
+        .update(runtimeProofPayload(endpointId, mode === 'stale-proof' || replaced ? 'stale' : challenge)).digest('base64url') });
     }
     case '/api/v1/cli/context':
-      return Response.json({ serverInstanceId: instanceId, defaultExecutorId: 'local', workspaceName: 'synthetic' });
+      if (mode === 'gateway-denied') return Response.json({ error: 'Synthetic access denied' }, { status: 403 });
+      return Response.json({ serverInstanceId: instanceId, defaultExecutorId: mode.startsWith('gateway-') ? executorId : 'local', workspaceName: 'synthetic' });
     case '/api/v1/models':
       if (mode === 'consult-handoff') return Response.json({ catalog: { ...catalog.catalog,
         agents: [...catalog.catalog.agents, { ...catalog.catalog.agents[0], id: 'synthetic-agent',
@@ -90,7 +95,10 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       if (mode === 'redirect-without-location') return new Response(null, { status: 302 });
       if (mode === 'controller-changed') return Response.json({ error: 'Synthetic controller changed', errorCode: 'CLI_CONTROLLER_CHANGED' }, { status: 409 });
       if (mode === 'outcome-unknown') return Response.json({ error: 'Synthetic outcome is unknown', errorCode: 'CLI_OUTCOME_UNKNOWN' }, { status: 503 });
+      if (mode.startsWith('list-')) return Response.json(catalog);
       return Response.json({ catalog: { agents: [], apiProviders: [] } });
+    case '/api/v1/preambles':
+      return Response.json({ revision: 1, preambles: [] });
     case '/api/v1/app/settings':
       if (request.method === 'PUT') {
         const { features } = JSON.parse(body);
@@ -336,6 +344,11 @@ try {
     pid: process.pid, baseUrl: endpoint.url.origin, localCapability: capability,
   };
   await writeFile(descriptorPath, JSON.stringify(descriptor), { mode: 0o600 });
+  await mkdir(join(gatewayRoot, 'executor'), { recursive: true });
+  const { workspaceDir: _controllerWorkspace, ...gatewayDescriptor } = descriptor;
+  await writeFile(cliRuntimeFile(gatewayRoot, 'executor'), JSON.stringify({
+    ...gatewayDescriptor, kind: 'executor-cli', instanceId: gatewayInstanceId,
+  }), { mode: 0o600 });
   const output = [];
   const rust = rustBinary ? [rustBinary, '--config-dir', root, '--runtime', 'controller'] : undefined;
   for (mode of ['argv-help', 'argv-version', 'argv-empty', 'argv-invalid-runtime', 'argv-duplicate', 'argv-unknown-option',
@@ -358,6 +371,14 @@ try {
       }
     }
   }
+  if (rustBinary) {
+    const args = ['--config-dir', root, '--runtime', 'controller', 'start', '--agent', 'codex', '--model', 'synthetic-model', '-'];
+    const expected = await interruptStdin([process.execPath, 'cli/main.ts', ...args]);
+    const actual = await interruptStdin([rustBinary, ...args]);
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw new Error(`CLI stdin interrupt mismatch: ${JSON.stringify({ expected, actual })}`);
+    }
+  }
   for (mode of ['proxy', 'no-proxy', 'stale-proof', 'redirect', 'redirect-without-location', 'controller-changed', 'outcome-unknown', 'unsupported-schema']) {
     if (mode === 'unsupported-schema') await writeFile(descriptorPath, JSON.stringify({ ...descriptor, schemaVersion: 2 }));
     const original = [process.execPath, 'cli/main.ts', '--config-dir', root, '--runtime', 'controller', 'list', 'agents', '--json'];
@@ -372,6 +393,18 @@ try {
   }
   await writeFile(descriptorPath, JSON.stringify(descriptor));
   const base = [process.execPath, 'cli/main.ts', '--config-dir', root, '--runtime', 'controller'];
+  for (mode of ['gateway-list', 'gateway-lookup', 'gateway-denied']) {
+    const args = ['--config-dir', gatewayRoot, '--runtime', 'executor',
+      ...(mode === 'gateway-lookup' ? ['lookup-native-session', 'synthetic-native'] : ['list', 'agents', '--json'])];
+    const expected = await run([process.execPath, 'cli/main.ts', ...args]);
+    output.push(expected);
+    if (rustBinary) {
+      const actual = await run([rustBinary, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw new Error(`Executor gateway discovery mismatch: ${JSON.stringify({ expected, actual })}`);
+      }
+    }
+  }
   const definition = JSON.stringify(scheduleDefinition);
   const scheduleCases = [
     ['schedule-list', 'list'], ['schedule-list-json', 'list', '--json'],
@@ -475,6 +508,7 @@ try {
   }
   const consultCases = [
     ['consult-start', 'start'], ['consult-async', 'start-async'], ['consult-collision', 'start'],
+    ['consult-start-json', 'start'], ['consult-async-json', 'start-async'], ['consult-resume-json', 'resume'],
     ['consult-resume', 'resume'], ['consult-handoff', 'resume'], ['consult-degraded', 'resume'], ['consult-retry', 'resume'], ['consult-fenced', 'resume'],
     ['consult-restarted', 'resume'], ['consult-uncertain', 'resume'], ['consult-title-rejected', 'resume'],
   ] as const;
@@ -484,6 +518,7 @@ try {
       ? [verb, chatId, '--model', 'synthetic-model', '--tag', 'cli', '--tag', 'review', '--title', 'Synthetic title',
         ...(mode === 'consult-handoff' ? ['--agent', 'synthetic-agent'] : []), 'Synthetic prompt']
       : [verb, '--cwd', root, '--agent', 'codex', '--model', 'synthetic-model', '--tag', 'review', '--title', 'Synthetic title', 'Synthetic prompt'];
+    if (mode.endsWith('-json')) args.push('--json');
     const original = await run([...base, ...args]);
     output.push(original);
     if (rust) {
@@ -537,14 +572,29 @@ try {
     }
   }
   const ticketRetry = ['--request-id', ticketRequest, '--expected-store-id', ticketStore];
-  for (mode of ['ticket-list', 'ticket-read', 'ticket-history', 'ticket-create', 'ticket-stdin', 'ticket-retry', 'ticket-unknown', 'ticket-conflict', 'ticket-wrong-store']) {
-    const args = mode === 'ticket-list' ? ['list', '--assignee', 'user:name:team', '--query', '%_&', '--before-number', '9', '--expected-collection-revision', '1', '--json']
-      : mode === 'ticket-read' ? ['read', 'G-1', '--include-description', 'false', '--comment-limit', '1', '--before-comment-sequence', '2', '--expected-collection-revision', '1']
-      : mode === 'ticket-history' ? ['history', 'G-1', '--before-sequence', '2']
-      : mode === 'ticket-create' ? ['create', '--title', 'Synthetic task', '--cwd', root, '--description', 'Synthetic body', '--json']
-      : mode === 'ticket-stdin' ? ['create', '--title', 'Synthetic task', '--cwd', root, '--stdin', '--json']
-      : mode === 'ticket-retry' ? ['create', '--title', 'Synthetic task', '--project', 'Release', '--description', 'Synthetic body', ...ticketRetry, '--json']
-      : ['claim', 'G-1', '--expected-revision', '1', ...ticketRetry];
+  const ticketEdit = ['G-1', '--expected-revision', '1', ...ticketRetry];
+  const ticketComment = ['--comment-id', '33333333-3333-4333-8333-333333333333'];
+  const ticketLink = ['--target-id', 'G-2', '--target-revision', '1', '--link-kind', 'related'];
+  const ticketCases = [
+    ['ticket-list', 'list', '--assignee', 'user:name:team', '--query', '%_&', '--before-number', '9', '--expected-collection-revision', '1', '--json'],
+    ['ticket-read', 'read', 'G-1', '--include-description', 'false', '--comment-limit', '1', '--before-comment-sequence', '2', '--expected-collection-revision', '1'],
+    ['ticket-history', 'history', 'G-1', '--before-sequence', '2'],
+    ['ticket-create', 'create', '--title', 'Synthetic task', '--cwd', root, '--description', 'Synthetic body', '--json'],
+    ['ticket-stdin', 'create', '--title', 'Synthetic task', '--cwd', root, '--stdin', '--json'],
+    ['ticket-retry', 'create', '--title', 'Synthetic task', '--project', 'Release', '--description', 'Synthetic body', ...ticketRetry, '--json'],
+    ['ticket-update', 'update', ...ticketEdit, '--patch', '{"title":"Synthetic renamed task"}'],
+    ['ticket-claim', 'claim', ...ticketEdit], ['ticket-release', 'release', ...ticketEdit],
+    ['ticket-close', 'close', ...ticketEdit, '--resolution', 'done', '--comment', 'Synthetic closure'],
+    ['ticket-reopen', 'reopen', ...ticketEdit],
+    ['ticket-comment', 'comment', 'G-1', ...ticketRetry, '--body', 'Synthetic comment'],
+    ['ticket-comment-edit', 'comment-edit', ...ticketEdit, ...ticketComment, '--body', 'Synthetic edited comment'],
+    ['ticket-comment-delete', 'comment-delete', ...ticketEdit, ...ticketComment],
+    ['ticket-link', 'link', ...ticketEdit, ...ticketLink], ['ticket-unlink', 'unlink', ...ticketEdit, ...ticketLink],
+    ['ticket-unknown', 'claim', ...ticketEdit], ['ticket-conflict', 'claim', ...ticketEdit],
+    ['ticket-wrong-store', 'claim', ...ticketEdit],
+  ] as const;
+  for (const [which, ...args] of ticketCases) {
+    mode = which;
     const original = await run([...base, 'ticket', ...args]);
     output.push(original);
     if (rust) {
@@ -555,12 +605,20 @@ try {
     }
   }
   const chatCases = [
+    ['list-agents', 'list', 'agents'], ['list-providers', 'list', 'providers', '--json'],
+    ['list-endpoints', 'list', 'endpoints', '--provider', 'synthetic'],
+    ['list-models', 'list', 'models', '--agent', 'codex', '--json'],
+    ['list-permissions', 'list', 'permissions', '--agent', 'codex'],
+    ['list-reasoning', 'list', 'reasoning-efforts', '--agent', 'codex', '--json'],
+    ['list-preambles', 'list', 'preambles', '--json'],
+    ['chats-human', 'chats'], ['chats-json', 'chats', '--filter', `id:${chatId}`, '--json'],
     ['search-human', 'search', 'synthetic', '--snippets', '1'], ['search-json', 'search', 'synthetic', '--json'],
     ['search-filter', 'search', 'synthetic', '--filter', `id:${chatId}`],
     ['search-offset', 'search', 'synthetic', '--offset', '2'], ['search-timeout', 'search', 'synthetic'],
     ['search-disabled', 'search', 'synthetic'], ['search-status', 'transcript-search', 'status'],
     ['search-status-json', 'transcript-search', 'status', '--json'],
-    ['search-rebuild', 'transcript-search', 'rebuild'], ['search-enable', 'transcript-search', 'enable'],
+    ['search-rebuild', 'transcript-search', 'rebuild'], ['search-rebuild-json', 'transcript-search', 'rebuild', '--json'],
+    ['search-enable', 'transcript-search', 'enable'],
     ['search-disable', 'transcript-search', 'disable', '--json'],
     ['lookup-found', 'lookup-native-session', 'synthetic-native-id', '--agent', 'codex'],
     ['lookup-missing', 'lookup-native-session', 'synthetic-native-id'],
@@ -619,7 +677,7 @@ async function run(args: string[]) {
       entry.body = clean(entry.body);
     }
   }
-  if (mode.startsWith('consult-') || mode.startsWith('fork-') || mode.startsWith('control-') || mode.startsWith('metadata-') || mode.startsWith('search-')) {
+  if (/^(consult|fork|control|metadata|search|list)-/.test(mode)) {
     const generatedIds = new Map<string, string>();
     for (const entry of targetRequests as { path: string; body: string }[]) {
       if (!entry.body || !['/api/v1/chats/start', '/api/v1/chats/run', '/api/v1/chats/fork', '/api/v1/chats/fork-run', '/api/v1/chats/steer', '/api/v1/chats/stop', '/api/v1/chats/rows'].includes(entry.path)) continue;
@@ -648,4 +706,26 @@ async function run(args: string[]) {
     }
   }
   return { mode, stdout: clean(stdout), stderr: clean(stderr), status, targetRequests, redirected, proxyRequests };
+}
+
+async function interruptStdin(args: string[]) {
+  const child = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe', stdin: 'pipe' });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    child.stdin.write('Unfinished synthetic prompt');
+    await Bun.sleep(200);
+    child.kill('SIGINT');
+    const [stdout, stderr, status] = await Promise.race([
+      Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('CLI did not exit while stdin was still open')), 5_000);
+      }),
+    ]);
+    return { stdout, stderr, status };
+  } finally {
+    clearTimeout(timer);
+    child.stdin.end();
+    if (child.exitCode === null) child.kill();
+    await child.exited;
+  }
 }

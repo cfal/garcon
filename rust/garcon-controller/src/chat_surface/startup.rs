@@ -65,6 +65,7 @@ use garcon_stores::{
     settings::SettingsStore,
 };
 use indexmap::IndexMap;
+use tokio_util::task::TaskTracker;
 
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
@@ -111,6 +112,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) terminals: Rc<TerminalController>,
     pub(crate) boards: Rc<ChatBoardService>,
     pub(crate) execution: ExecutionHandles,
+    pub(crate) activities: Rc<ActivityTracker>,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
@@ -121,6 +123,7 @@ pub(crate) struct StartedChatSurface {
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
     off_permissions: Box<dyn Fn()>,
+    startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
 }
 
@@ -142,16 +145,26 @@ pub(crate) async fn start_chat_surface(
         clock,
         bind_browser,
     } = options;
-    let artifacts = Rc::new(
-        TranscriptArtifactRoutes::open(
-            workspace,
-            base_path,
-            trust_proxy,
-            shared_page,
-            clock.clone(),
-        )
-        .await?,
-    );
+    let artifacts = match TranscriptArtifactRoutes::open(
+        workspace,
+        base_path,
+        trust_proxy,
+        shared_page,
+        clock.clone(),
+    )
+    .await
+    {
+        Ok(artifacts) => Rc::new(artifacts),
+        Err(error) => {
+            // The manager takes over Local disposal only after this stage.
+            if let Err(dispose) = local.dispose().await {
+                logger.warn(&format!(
+                    "Failed to dispose Local after startup failure: {dispose}"
+                ));
+            }
+            return Err(error);
+        }
+    };
     let provider_access = providers.access();
     let preambles = Rc::new(StoredPreambleSelection(preambles));
     let events = Rc::new(RefCell::new(Weak::<ServerEventWiring>::new()));
@@ -355,7 +368,9 @@ pub(crate) async fn start_chat_surface(
     let mut execution = match execution {
         Ok(execution) => execution,
         Err(error) => {
+            artifacts.close().await;
             if let Some(opened) = opened {
+                opened.carryover.close();
                 let mut cleanup_error = None;
                 record_error(
                     &mut cleanup_error,
@@ -437,6 +452,7 @@ pub(crate) async fn start_chat_surface(
             mark_search_catalog_dirty.clone(),
         ) {
             off_permissions();
+            boards.drain().await;
             return Err(error);
         }
         Ok((surface, sockets, wiring, off_permissions, boards))
@@ -446,6 +462,8 @@ pub(crate) async fn start_chat_surface(
         Ok(bound) => bound,
         Err(error) => {
             execution.unsubscribe();
+            artifacts.close().await;
+            opened.carryover.close();
             let mut cleanup_error = None;
             record_error(
                 &mut cleanup_error,
@@ -490,8 +508,9 @@ pub(crate) async fn start_chat_surface(
     let execution = execution.bind_commands(commands);
     artifacts.bind_share_revocation(&chats, logger.clone());
     events.replace(Rc::downgrade(&wiring));
+    let startup_tasks = TaskTracker::new();
     let handoffs = execution.handoffs.clone();
-    tokio::task::spawn_local(async move { handoffs.recover_pending_handoffs().await });
+    startup_tasks.spawn_local(async move { handoffs.recover_pending_handoffs().await });
     let search = SearchSurface::start(SearchSurfaceOptions {
         workspace,
         registry: &chats,
@@ -502,7 +521,7 @@ pub(crate) async fn start_chat_surface(
         executors: &execution.manager,
         sockets: &sockets,
         logger: Rc::new(ControllerAgentLogger(create_logger("transcript-search"))),
-        activities,
+        activities: activities.clone(),
     })
     .await;
     search_index.replace(Rc::downgrade(&search.index));
@@ -514,6 +533,7 @@ pub(crate) async fn start_chat_surface(
         terminals,
         boards,
         execution,
+        activities,
         chats,
         ownership: opened.ownership,
         ledger,
@@ -524,12 +544,14 @@ pub(crate) async fn start_chat_surface(
         wiring,
         search,
         off_permissions,
+        startup_tasks,
         logger,
     })
 }
 
 impl StartedChatSurface {
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
+        self.startup_tasks.close();
         self.carryover.quiesce();
         let reserved = self.execution.coordinator.begin_shutdown();
         self.execution.manager.quiesce();
@@ -544,11 +566,16 @@ impl StartedChatSurface {
     pub(crate) fn repair_metadata(&self) {
         let wiring = self.wiring.clone();
         let logger = self.logger.clone();
-        tokio::task::spawn_local(async move {
+        self.startup_tasks.spawn_local(async move {
             if let Err(error) = wiring.repair_chat_metadata().await {
                 logger.warn(&format!("Metadata repair failed: {error}"));
             }
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn startup_tasks(&self) -> &TaskTracker {
+        &self.startup_tasks
     }
 
     pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
@@ -563,6 +590,8 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         );
         self.artifacts.close().await;
+        self.startup_tasks.wait().await;
+        self.execution.handoffs.wait_for_recovery().await;
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
             record_error(
                 &mut error,

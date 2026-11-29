@@ -175,15 +175,15 @@ Parallel after the core milestone.
 | Unit | Scope | Oracle | State |
 | --- | --- | --- | --- |
 | service-routes | Files, Git, GH, terminal routes, terminal stream, git generation, project resolution | `git-*`, `executor-files`, `executor-terminals` suites on all lanes | claimed by harness 2026-11-28. Native: Files and project resolution, GH reads; in the gate: Git reads and mutations (native replay 6,845 matched, 0 mismatching, with deterministic Git and fake-gh scenario fixtures). Open: Git generation (waits for the shared generation modules of catalog-surface), terminal HTTP and stream, the Local and remote suites once executor CRUD and chat commands are native |
-| carryover | Carryover store, compaction, token fitting, garbage collection | `carryover-*` suites; token estimates equal to `tokenx` on golden inputs | open |
-| fork-handoff | Fork, agent handoff, handoff artifact, self-handoff | `fork-*`, `cross-executor-handoff`, `self-*` suites | open |
+| carryover | Carryover store, compaction, token fitting, garbage collection | `carryover-*` suites; token estimates equal to `tokenx` on golden inputs | in progress: store, notices and token fitting worker merged (foundation); native compaction admission 4c30d94b9 (research). The carryover-* suites under the Rust controller are not yet run (interface) |
+| fork-handoff | Fork, agent handoff, handoff artifact, self-handoff | `fork-*`, `cross-executor-handoff`, `self-*` suites | in progress (foundation, research): fork and continuation commands d0bc0dd9b, read-only handoff artifact route and handoff commands 011f50a69, live handoff cancellation 3733bc646. The four fork and handoff command routes are not yet mounted |
 | shares-export | Share snapshots and pages, Markdown and XML export, rendering off the core thread | Suites for shares and export; `long-chat-responsiveness` | claimed by foundation 2026-11-28: the `TaskWorker` supervisor first (also used by token fitting), then transcript rendering, export (Markdown, XML), shares (snapshot, page, store), and handoff-artifact rendering. Plan requested |
-| search-surface | Search controller, settings coordinator, routes | `search-*` suites; search gate | open |
-| schedules | Scheduled-prompt scheduler, dispatcher, run log, routes | `scheduled-*`, `garcon-schedule-*` suites | open |
-| agent-commands | Inter-agent messages, start, resume, stop, schedule, and ticket commands, replies | `garcon-agent-*`, `delegated-*` suites | open |
-| pull-request-reviews | Scanner, runner, poster, routes | `pull-request-reviews` suite | open |
-| notifications | Telegram notifier, attention tracker | Ported unit tests | open |
-| catalog-surface | Agents, models, API-provider, usage, CLI-update, prompt-refinement routes, title generation | `provider-*`, `usage-*`, `agent-*` suites | open |
+| search-surface | Search controller, settings coordinator, routes | `search-*` suites; search gate | in progress (agent-acp): search routes mounted natively; search gate pending |
+| schedules | Scheduled-prompt scheduler, dispatcher, run log, routes | `scheduled-*`, `garcon-schedule-*` suites | in progress (agent-acp): scheduled start and send admission 2efad047b; scheduler, dispatcher, run log and routes not yet mounted |
+| agent-commands | Inter-agent messages, start, resume, stop, schedule, and ticket commands, replies | `garcon-agent-*`, `delegated-*` suites | in progress (agent-pi): delegated resume and stop merged; follow-ups remain |
+| pull-request-reviews | Scanner, runner, poster, routes | `pull-request-reviews` suite | in progress (agent-opencode): domain bound to the workspace bb8b2433d; routes not yet mounted |
+| notifications | Telegram notifier, attention tracker | Ported unit tests | in progress (agent-opencode): Telegram routes ported 26a6e5289, not mounted until the settings snapshot is native |
+| catalog-surface | Agents, models, API-provider, usage, CLI-update, prompt-refinement routes, title generation | `provider-*`, `usage-*`, `agent-*` suites | in progress (agent-claude, scenarios): catalog, provider utility, generation, provider profile and assignment mutation, and saved search routes mounted. Profile DELETE stays marked until the schedule and review reference owners are composed; app settings not yet native (agent-opencode) |
 | controller-only | The `garcon-controller` binary (ADR-023): a controller whose Local executor is absent. New behavior with no original to mirror; its semantics need the user's confirmation before the unit starts (see open questions) | New server suites for startup, chat admission, catalogs, and the SPA with only remote executors | claimed by interface 2026-11-29; semantics in ADR-030 with its consequences (an unavailable Local is a full runtime handle; the manager lists it from availability) |
 
 ### Wave 4: lift
@@ -193,7 +193,7 @@ Parallel after the core milestone.
 | quadrants | Four quadrants at 100%; E2E and Chromium identical under the Rust controller; parity replay native with no fallback; restart and crash suites | open |
 | known-differences | Every remaining difference listed with its reason and accepted or fixed | open |
 | remove-fallback | Delete the proxy, the shadow mode, and the kill switches; native becomes the only mode | open |
-| packaging | `build-exe`, Docker, `scripts/start.js`, CI lanes, benchmarks rerun | open |
+| packaging | `build-exe`, Docker, `scripts/start.js`, CI lanes, benchmarks rerun | in progress (link): opt-in Rust bundle, launcher, Docker target and native CI replay lane e803cf2b3; Docker build not run (no daemon on the build host); benchmark rerun waits for a quiet window |
 
 ### Wave 5: CLI
 
@@ -368,6 +368,34 @@ runs.
 | 030 | A controller without a Local executor lists Local as unavailable |
 | 031 | Provider requests identify as Garcon and never follow a redirect to another origin |
 | 032 | Provider integrations are ported in parallel sessions, on a second build machine |
+
+## Architecture review follow-ups
+
+A one-off architecture review of the tree at 2eb812ba1 (2026-11-29) found the
+controller and executor wall, provider isolation, the single-threaded runtime
+discipline, and the oracle layout sound. Its findings are split by when they
+are paid.
+
+Before the lift, each as its own commit with no behavior change:
+
+| Item | Owner |
+| --- | --- |
+| Composition root: startup rollback and shutdown of everything started, subscriptions kept and released, detached startup tasks tracked; then one explicit construction order instead of the three `Deref`-chained handle structs and the unused read-only stage | research |
+| The native static route serves through `AssetCache`, and no response compresses on the core thread | link |
+| Children receive their environment through `ChildEnvironment`; `run_native` stops mutating the process environment and stops being `unsafe` | link |
+| Convenience edges removed: `garcon-runtime` to `garcon-agents-common`, `garcon-contract` to `async-trait` and `tokio-util`, `garcon-stores` to `garcon-link`, `rustls` out of `garcon-base` | link |
+| One implementation each of JavaScript truthiness, timer delay clamping, URI component encoding, abort and timeout errors, process-group termination, and the logger adapter; the unused `garcon-base` WebSocket capacity module deleted | agent-pi |
+| Every production `expect` carries its `INFALLIBLE` reason | agent-pi, link |
+| `garcon_interface::testing` compiled only for tests | interface |
+| Half-wired seams: the Telegram settings store opened and dropped, tickets without the chat predicate, Reload unset | agent-opencode, scenarios, harness |
+
+In the reshape pass after the lift, because each moves code that sessions are
+still mounting into:
+
+- Typed errors across crates in place of `Box<dyn Error>` with a downcast table in `garcon-base`.
+- `garcon-controller` back to a composition root: pull-request reviews, search, Telegram and attention tracking into their own crates; `remote_client` out of `garcon-execution`; Git generation and the terminal controller out of `garcon-http`; shares in one crate.
+- Module visibility: about 260 modules are `pub` only for `tests/*.rs`.
+- Single-implementation traits without a test double, the carryover type parameter threaded through the ledger, chat identifiers passed as `&str`.
 
 ## Open questions
 

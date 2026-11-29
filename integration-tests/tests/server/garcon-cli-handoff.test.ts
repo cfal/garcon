@@ -16,6 +16,7 @@ import type { ConfiguredDirectTestAgent } from '../../support/garcon-client.js';
 import {
   withCliFixture,
   cliConnectionArguments,
+  cliCommand,
   type IntegrationFixture,
 } from '../../support/cli-fixture.js';
 
@@ -266,8 +267,7 @@ async function runCli(
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   const child = Bun.spawn({
     cmd: [
-      process.execPath,
-      'cli/main.ts',
+      ...cliCommand(),
       ...cliConnectionArguments(fixture),
       ...arguments_,
     ],

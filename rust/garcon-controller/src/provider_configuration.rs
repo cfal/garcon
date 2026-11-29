@@ -1,9 +1,11 @@
 //! Joins the two provider files to the controller's executor configuration.
 
-use std::{cell::OnceCell, error::Error, path::Path, rc::Rc};
+use std::{error::Error, path::Path, rc::Rc};
 
 use garcon_contract::{executors::LOCAL_EXECUTOR_ID, ws_events::ApiProvidersInvalidatedMessage};
-use garcon_execution::reference_writes::RetainExecutorReferences;
+use garcon_execution::{
+    model_catalog_cache::ModelCatalogResponseCache, reference_writes::RetainExecutorReferences,
+};
 use garcon_http::{
     compose_routes::RouteMap, http_route_types::Route,
     routes::api_providers::create_api_provider_routes, ws::BrowserSockets,
@@ -25,8 +27,6 @@ pub(crate) use garcon_stores::api_providers::store::ApiProviderStore as Provider
 
 pub(crate) struct ProviderConfiguration {
     access: Rc<ApiProviderAccess>,
-    // Assignment writes use this same guard when their routes are mounted.
-    executor_retention: OnceCell<RetainExecutorReferences>,
 }
 
 impl ProviderConfiguration {
@@ -38,9 +38,7 @@ impl ProviderConfiguration {
         &self,
         retain: RetainExecutorReferences,
     ) -> ExecutorResult<()> {
-        self.executor_retention
-            .set(retain)
-            .map_err(|_| "Provider executor retention is already bound".into())
+        self.access.assignments.bind_executor_retention(retain)
     }
 
     pub(crate) async fn open(
@@ -64,10 +62,7 @@ impl ProviderConfiguration {
             assignments,
             Rc::new(move |id| id == "local" || executors.get(id).is_some()),
         );
-        Ok(Self {
-            access,
-            executor_retention: OnceCell::new(),
-        })
+        Ok(Self { access })
     }
 
     pub(crate) fn local_credentials(&self) -> Rc<dyn AgentApiProviderReader> {
@@ -84,10 +79,19 @@ impl ProviderConfiguration {
         }
     }
 
-    pub(crate) fn routes(&self, sockets: &Rc<BrowserSockets>) -> RouteMap<Route> {
+    /// Provider changes clear the model catalog before browsers refetch it.
+    pub(crate) fn routes(
+        &self,
+        sockets: &Rc<BrowserSockets>,
+        catalog_cache: &Rc<ModelCatalogResponseCache>,
+    ) -> RouteMap<Route> {
         let notify = Rc::new({
             let sockets = Rc::downgrade(sockets);
+            let catalog_cache = Rc::downgrade(catalog_cache);
             move || {
+                if let Some(catalog_cache) = catalog_cache.upgrade() {
+                    catalog_cache.clear(None);
+                }
                 if let Some(sockets) = sockets.upgrade() {
                     let payload = serde_json::to_vec(&ApiProvidersInvalidatedMessage::new())?;
                     sockets.publish("chat", &payload.into());
