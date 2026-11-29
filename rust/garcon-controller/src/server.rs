@@ -578,7 +578,8 @@ async fn bind_controller(
         )?
         .with_browser_sockets(browser_sockets.clone())
         .with_executor_sockets(executor_sockets.clone());
-        let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
+        // Installed before the listener binds, as in the original: remote executors are already
+        // dialing and must not find the controller CLI still initializing.
         chats
             .execution
             .manager
@@ -589,6 +590,7 @@ async fn bind_controller(
                 Rc::new(move || shutting_down.get()),
                 chats.activities.clone(),
             )));
+        let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
         Ok::<_, Box<dyn Error>>((
             router,
             listener,
