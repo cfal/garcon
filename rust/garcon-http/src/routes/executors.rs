@@ -15,9 +15,7 @@ use garcon_contract::{
         parse_update_executor_request,
     },
 };
-use garcon_execution::executor_manager::{
-    AssertExecutorAuthority, ExecutorManager, ExecutorSnapshotWire,
-};
+use garcon_execution::executor_manager::{ExecutorManager, ExecutorSnapshotWire};
 use garcon_stores::executors::{
     config_store::{ExecutorConfigStore, RemoteExecutorConnection},
     public_url::request_public_url,
@@ -85,13 +83,6 @@ pub struct ExecutorManagementRoutes {
     base_path: String,
 }
 
-pub struct ExecutorManagementContext<'a> {
-    pub url: &'a Url,
-    pub host: Option<&'a str>,
-    pub principal: Option<&'a ServerPrincipal>,
-    pub assert_current: Option<AssertExecutorAuthority>,
-}
-
 #[derive(Serialize)]
 struct ExecutorList {
     executors: Vec<ExecutorSnapshotWire>,
@@ -135,40 +126,31 @@ impl ExecutorManagementRoutes {
             }
             _ => Value::Null,
         };
-        self.handle(
-            operation,
-            body,
-            ExecutorManagementContext {
-                url,
-                host: host.as_deref(),
-                principal: context.principal.as_ref(),
-                assert_current: None,
-            },
-        )
-        .await
+        self.handle(operation, body, url, host.as_deref(), context)
+            .await
     }
 
     pub async fn handle(
         &self,
         operation: ExecutorManagementOperation,
         body: Value,
-        context: ExecutorManagementContext<'_>,
+        url: &Url,
+        host: Option<&str>,
+        context: HttpRouteContext,
     ) -> RouteResult {
-        no_store(self.execute(operation, body, context).await)
+        no_store(self.execute(operation, body, url, host, context).await)
     }
 
     async fn execute(
         &self,
         operation: ExecutorManagementOperation,
         body: Value,
-        ExecutorManagementContext {
-            url,
-            host,
-            principal,
-            assert_current,
-        }: ExecutorManagementContext<'_>,
+        url: &Url,
+        host: Option<&str>,
+        context: HttpRouteContext,
     ) -> RouteResult {
         let id = executor_id(url);
+        let principal = context.principal.as_ref();
         let own_executor = matches!(principal, Some(ServerPrincipal::Executor { executor_id, .. }) if executor_id == id);
         match operation {
             ExecutorManagementOperation::List => {}
@@ -199,7 +181,7 @@ impl ExecutorManagementRoutes {
                     .create(
                         serde_json::to_value(request)?,
                         public_base.clone(),
-                        assert_current,
+                        Some(Rc::new(move || context.assert_current())),
                     )
                     .await?;
                 let connection = self
@@ -227,7 +209,11 @@ impl ExecutorManagementRoutes {
                         "Only a label change is allowed through the managed executor itself; use another executor or the controller", 403, false).into());
                 }
                 self.manager
-                    .update(id.into(), serde_json::to_value(request)?, assert_current)
+                    .update(
+                        id.into(),
+                        serde_json::to_value(request)?,
+                        Some(Rc::new(move || context.assert_current())),
+                    )
                     .await?;
             }
             ExecutorManagementOperation::Remove => {
@@ -240,7 +226,9 @@ impl ExecutorManagementRoutes {
                     )
                     .into());
                 }
-                self.manager.remove(id.into(), assert_current).await?;
+                self.manager
+                    .remove(id.into(), Some(Rc::new(move || context.assert_current())))
+                    .await?;
             }
         }
         Ok(json_response(

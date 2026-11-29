@@ -18,6 +18,12 @@ const descriptorPath = join(root, 'runtime.json');
 const executorId = '11111111-1111-4111-8111-111111111111';
 const chatId = '1785337200123456';
 const turnId = 'turn-1';
+const ticketStore = '22222222-2222-4222-8222-222222222222';
+const ticketRequest = '11111111-1111-4111-8111-111111111111';
+const ticketVersion = { storeId: ticketStore, collectionRevision: 1 };
+const ticket = { id: 'G-1', number: 1, revision: 1, title: 'Synthetic task', description: 'Synthetic body',
+  project: 'Release', status: 'open', resolution: null, priority: 2, labels: [], assignee: null, parentId: null,
+  createdAt: startedAt, updatedAt: startedAt, createdBy: { kind: 'user', username: 'local', principalMode: 'local', declaredChatId: null } };
 const document = 'Synthetic transcript.\n\n';
 const messages = [
   { ordinal: 1, message: { type: 'user-message', timestamp: startedAt, content: 'Synthetic request' } },
@@ -210,6 +216,21 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       return Response.json({ providers: [{ id: 'synthetic', label: 'Synthetic' }], assignments: {
         revision: 1, assignments: request.method === 'DELETE' ? {} : { [executorId]: ['synthetic'] },
       } });
+    case '/api/v1/tickets/bootstrap':
+      return Response.json({ ...ticketVersion, viewerKey: 'local' });
+    case '/api/v1/tickets/project-default':
+      return Response.json({ project: 'Release', kind: 'repository' });
+    case '/api/v1/tickets':
+      return Response.json({ ...ticketVersion, items: [], nextBeforeNumber: null });
+    case '/api/v1/tickets/detail':
+      return Response.json({ ...ticketVersion, ticket, links: [],
+        comments: { ...ticketVersion, items: [], nextBeforeSequence: null } });
+    case '/api/v1/tickets/history':
+      return Response.json({ ...ticketVersion, items: [], nextBeforeSequence: null });
+    case '/api/v1/tickets/mutate':
+      if (mode === 'ticket-unknown') return new Response('Synthetic intermediary failure', { status: 503 });
+      if (mode === 'ticket-conflict') return Response.json({ error: 'Synthetic conflict', errorCode: 'TICKET_REVISION_CONFLICT' }, { status: 409 });
+      return Response.json({ success: true, ...ticketVersion, storeId: mode === 'ticket-wrong-store' ? ticketRequest : ticketStore, ticket });
     case '/api/v1/chats/messages': {
       if (mode === 'read-stale') return Response.json({ error: 'Synthetic stale view', errorCode: 'STALE_TRANSCRIPT_VIEW' }, { status: 409 });
       if (mode === 'read-degraded') return Response.json({ historyState: { kind: 'degraded', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true }, chatId, messages: [] });
@@ -425,6 +446,24 @@ try {
       }
     }
   }
+  const ticketRetry = ['--request-id', ticketRequest, '--expected-store-id', ticketStore];
+  for (mode of ['ticket-list', 'ticket-read', 'ticket-history', 'ticket-create', 'ticket-stdin', 'ticket-retry', 'ticket-unknown', 'ticket-conflict', 'ticket-wrong-store']) {
+    const args = mode === 'ticket-list' ? ['list', '--assignee', 'user:name:team', '--query', '%_&', '--before-number', '9', '--expected-collection-revision', '1', '--json']
+      : mode === 'ticket-read' ? ['read', 'G-1', '--include-description', 'false', '--comment-limit', '1', '--before-comment-sequence', '2', '--expected-collection-revision', '1']
+      : mode === 'ticket-history' ? ['history', 'G-1', '--before-sequence', '2']
+      : mode === 'ticket-create' ? ['create', '--title', 'Synthetic task', '--cwd', root, '--description', 'Synthetic body', '--json']
+      : mode === 'ticket-stdin' ? ['create', '--title', 'Synthetic task', '--cwd', root, '--stdin', '--json']
+      : mode === 'ticket-retry' ? ['create', '--title', 'Synthetic task', '--project', 'Release', '--description', 'Synthetic body', ...ticketRetry, '--json']
+      : ['claim', 'G-1', '--expected-revision', '1', ...ticketRetry];
+    const original = await run([...base, 'ticket', ...args]);
+    output.push(original);
+    if (rustHarness) {
+      const actual = await run([rustHarness, '--http-policy', root, 'ticket', ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Ticket command mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+  }
   console.log(JSON.stringify(output));
 } finally {
   endpoint.stop(true);
@@ -444,12 +483,23 @@ async function run(args: string[]) {
   const env = { ...process.env, HTTP_PROXY: proxyUrl, http_proxy: proxyUrl,
     HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl, ALL_PROXY: proxyUrl, all_proxy: proxyUrl, NO_PROXY: noProxy, no_proxy: noProxy };
   const child = Bun.spawn(args, {
-    env, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore',
+    env, stdout: 'pipe', stderr: 'pipe', stdin: mode === 'ticket-stdin' ? new Blob(['Synthetic stdin']) : 'ignore',
   });
   const [stdout, stderr, status] = await Promise.all([
     new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
   ]);
   let clean = (text: string) => text.replaceAll(root, '<root>');
+  if (mode.startsWith('ticket-')) {
+    for (const entry of targetRequests as { path: string; body: string }[]) {
+      if (entry.path === '/api/v1/tickets/mutate') {
+        const { requestId } = JSON.parse(entry.body);
+        if (requestId !== ticketRequest) {
+          clean = (text) => text.replaceAll(root, '<root>').replaceAll(requestId, '<request-id>');
+        }
+      }
+      entry.body = clean(entry.body);
+    }
+  }
   if (mode.startsWith('consult-') || mode.startsWith('fork-') || mode.startsWith('control-')) {
     const generatedIds = new Map<string, string>();
     for (const entry of targetRequests as { path: string; body: string }[]) {
