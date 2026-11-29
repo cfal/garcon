@@ -44,22 +44,42 @@ const FILE_VERSION: u64 = 4;
 const WRITE_LOCK: &str = "scheduled-prompts";
 const MINUTE_MS: i64 = 60_000;
 
-#[derive(Clone, Serialize)]
-struct ScheduledPromptsFile {
-    version: u64,
-    revision: u64,
-    prompts: Vec<ScheduledPrompt>,
-}
+mod writer {
+    use serde::Serialize;
 
-impl Default for ScheduledPromptsFile {
-    fn default() -> Self {
-        Self {
-            version: FILE_VERSION,
-            revision: 0,
-            prompts: Vec::new(),
+    use super::{ScheduledPrompt, ScheduledPromptWriteError};
+
+    #[derive(Clone, Serialize)]
+    pub struct ScheduledPromptsFile {
+        pub(super) version: u64,
+        pub(super) revision: u64,
+        pub(super) prompts: Vec<ScheduledPrompt>,
+    }
+
+    impl Default for ScheduledPromptsFile {
+        fn default() -> Self {
+            Self {
+                version: super::FILE_VERSION,
+                revision: 0,
+                prompts: Vec::new(),
+            }
         }
     }
+
+    #[async_trait::async_trait(?Send)]
+    pub trait ScheduledPromptWriter {
+        async fn write(
+            &self,
+            path: &str,
+            file: &ScheduledPromptsFile,
+        ) -> std::result::Result<(), ScheduledPromptWriteError>;
+    }
 }
+
+#[cfg(feature = "test-support")]
+pub use writer::{ScheduledPromptWriter, ScheduledPromptsFile};
+#[cfg(not(feature = "test-support"))]
+use writer::{ScheduledPromptWriter, ScheduledPromptsFile};
 
 struct NormalizedScheduledPromptsFile {
     file: ScheduledPromptsFile,
@@ -352,13 +372,11 @@ pub struct ScheduledPromptWriteError {
     source: BoxError,
 }
 
-#[async_trait::async_trait(?Send)]
-trait ScheduledPromptWriter {
-    async fn write(
-        &self,
-        path: &str,
-        file: &ScheduledPromptsFile,
-    ) -> std::result::Result<(), ScheduledPromptWriteError>;
+impl ScheduledPromptWriteError {
+    #[cfg(feature = "test-support")]
+    pub fn new(renamed: bool, source: BoxError) -> Self {
+        Self { renamed, source }
+    }
 }
 
 #[async_trait::async_trait(?Send)]
@@ -402,6 +420,25 @@ impl ScheduledPromptStore {
         options: ScheduledPromptStoreOptions,
         clock: Rc<dyn Clock>,
     ) -> Self {
+        Self::build(workspace, options, clock, Rc::new(JsonFileStore::default()))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_writer(
+        workspace: &str,
+        options: ScheduledPromptStoreOptions,
+        clock: Rc<dyn Clock>,
+        writer: Rc<dyn ScheduledPromptWriter>,
+    ) -> Self {
+        Self::build(workspace, options, clock, writer)
+    }
+
+    fn build(
+        workspace: &str,
+        options: ScheduledPromptStoreOptions,
+        clock: Rc<dyn Clock>,
+        writer: Rc<dyn ScheduledPromptWriter>,
+    ) -> Self {
         Self {
             file_path: native::join(&[workspace, FILE_NAME]),
             lock: KeyedLock::new(),
@@ -410,7 +447,7 @@ impl ScheduledPromptStore {
             confirmed_providers: RefCell::default(),
             uncertain_providers: RefCell::default(),
             options,
-            writer: Rc::new(JsonFileStore::default()),
+            writer,
             clock,
         }
     }
