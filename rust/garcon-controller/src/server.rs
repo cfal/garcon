@@ -71,11 +71,12 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::chat_surface::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
-use super::config::{HELP_TEXT, ServerConfig, initialize_server_config, is_help_requested};
+use super::config::{HELP_TEXT, ServerConfig};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
 
+pub use runtime_environment::{NativeStartup, install as install_runtime_environment};
 pub use unavailable_local_executor::UnavailableLocalExecutor;
 
 pub struct LocalExecutorContext<'a> {
@@ -112,28 +113,25 @@ pub struct Controller {
 }
 
 /// Runs the native controller in the calling process.
-///
-/// # Safety
-/// Call before starting other threads; startup changes the process environment.
-pub unsafe fn run_native(args: &[String], local: Rc<dyn ExecutionRuntimeApi>) -> ExitCode {
-    // SAFETY: the caller guarantees the startup environment can be changed.
-    unsafe { run_native_with_local(args, |_| Ok(local)) }
+pub fn run_native(startup: NativeStartup, local: Rc<dyn ExecutionRuntimeApi>) -> ExitCode {
+    run_native_with_local(startup, |_| Ok(local))
 }
 
 /// Builds Local on the controller's LocalSet after the workspace and provider
 /// policy are open and before the listener is bound.
-/// # Safety
-/// Call before starting other threads; startup changes the process environment.
-pub unsafe fn run_native_with_local(
-    args: &[String],
+pub fn run_native_with_local(
+    startup: NativeStartup,
     start_local: impl FnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
 ) -> ExitCode {
-    if is_help_requested(args) {
-        print!("{HELP_TEXT}");
-        return ExitCode::SUCCESS;
-    }
-    // SAFETY: callers guarantee the startup environment can be changed.
-    match unsafe { run_process(args, Box::new(start_local)) } {
+    let result = startup.0.and_then(|config| {
+        if let Some(config) = config {
+            run_process(config, Box::new(start_local))
+        } else {
+            print!("{HELP_TEXT}");
+            Ok(())
+        }
+    });
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             create_logger("server").error(&format!("Failed to start or stop server: {error}"));
@@ -142,34 +140,11 @@ pub unsafe fn run_native_with_local(
     }
 }
 
-unsafe fn run_process(args: &[String], start_local: StartLocal<'_>) -> Result<(), Box<dyn Error>> {
-    if args.first().is_some_and(|argument| argument == "executor") {
-        return Err("The native controller does not run the executor subcommand".into());
-    }
-    let server_root = install_root()?;
-    let config = initialize_server_config(args, &server_root.to_string_lossy())?;
-    // SAFETY: the native entry point is single threaded and has not built the runtime yet.
-    unsafe { runtime_environment::install(&config.config_dir) };
+fn run_process(config: ServerConfig, start_local: StartLocal<'_>) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     tokio::task::LocalSet::new().block_on(&runtime, run_until_shutdown(config, start_local))
-}
-
-fn install_root() -> std::io::Result<PathBuf> {
-    let executable = std::env::current_exe()?;
-    let cwd = std::env::current_dir()?;
-    let installed = executable
-        .ancestors()
-        .skip(1)
-        .find(|root| root.join("web/build").is_dir());
-    if let Some(installed) = installed {
-        Ok(installed.to_path_buf())
-    } else if cwd.join("web/build").is_dir() {
-        Ok(cwd)
-    } else {
-        Ok(executable.parent().map_or(cwd, Path::to_path_buf))
-    }
 }
 
 async fn run_until_shutdown(
@@ -566,6 +541,10 @@ async fn bind_controller(
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
             &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),
             &create_git_routes(chats.execution.manager.clone(), git_budget_ms),
+            &generation_routes::create_git_generation_routes(
+                &chats.execution,
+                chats.settings.clone(),
+            ),
             &create_terminal_routes(chats.terminals.clone()),
             &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
             &provider_catalog_routes,

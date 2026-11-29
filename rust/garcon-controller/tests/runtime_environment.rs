@@ -1,17 +1,23 @@
 use std::env::{self, var, var_os};
 use std::process::Command;
 
-#[path = "../src/server/runtime_environment.rs"]
-mod runtime_environment;
+use garcon_controller::server::install_runtime_environment;
 
-const CONFIG_DIR: &str = "/fixture/controller-config";
+fn config_dir() -> String {
+    env::current_dir()
+        .unwrap()
+        .join("fixture-controller-config")
+        .into_os_string()
+        .into_string()
+        .unwrap()
+}
 
 fn main() {
     let exe = env::current_exe().unwrap();
     match env::args().nth(1).as_deref() {
-        Some("--install") => {
+        Some("--config-dir") => {
             // SAFETY: this standalone test uses no runtime or test harness threads.
-            unsafe { runtime_environment::install(CONFIG_DIR) };
+            let _startup = unsafe { install_runtime_environment() };
             assert!(
                 Command::new(exe)
                     .arg("--observe")
@@ -28,7 +34,7 @@ fn main() {
             ] {
                 assert!(var_os(key).is_none(), "child inherited {key}");
             }
-            assert_eq!(var("GARCON_CONFIG_DIR").as_deref(), Ok(CONFIG_DIR));
+            assert_eq!(var("GARCON_CONFIG_DIR").unwrap(), config_dir());
             assert_eq!(var("GARCON_RUNTIME").as_deref(), Ok("controller"));
             assert_eq!(
                 var("GARCON_PROJECT_BASE_DIR").as_deref(),
@@ -37,7 +43,8 @@ fn main() {
         }
         _ => {
             let result = Command::new(exe)
-                .arg("--install")
+                .arg("--config-dir")
+                .arg(config_dir())
                 .env("GARCON_CLI_RUNTIME", "executor")
                 .env("GARCON_WORKSPACE", "fixture-workspace")
                 .env("GARCON_WORKSPACE_DIR", "fixture-workspace-dir")

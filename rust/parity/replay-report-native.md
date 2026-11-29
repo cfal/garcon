@@ -2,13 +2,13 @@
 
 Build: `native`
 
-Passed: 9972/12642 cases
-Matched natively: 9972/12642 cases
-Matched via fallback: 0/12642 cases
-Unported: 2276/12642 cases
-Blocked by an unported step: 118/12642 cases
-After an unported write: 276/12642 cases
-Mismatching: 0/12642 cases
+Passed: 10000/12661 cases
+Matched natively: 10000/12661 cases
+Matched via fallback: 0/12661 cases
+Unported: 2267/12661 cases
+Blocked by an unported step: 118/12661 cases
+After an unported write: 276/12661 cases
+Mismatching: 0/12661 cases
 
 ## Scenarios
 
@@ -34,6 +34,7 @@ Mismatching: 0/12642 cases
 | auth-surrogate-register | 2/2 | 2/2 | 0 | 0 | 0 | 0 |
 | auth-surrogate-username | 2/2 | 2/2 | 0 | 0 | 0 | 0 |
 | auth-username | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
+| chat-archive | 19/19 | 19/19 | 0 | 0 | 0 | 0 |
 | chat-boards-count-limit | 43/43 | 43/43 | 0 | 0 | 0 | 0 |
 | chat-boards-seeded | 142/142 | 142/142 | 0 | 0 | 0 | 0 |
 | chat-boards | 365/365 | 365/365 | 0 | 0 | 0 | 0 |
@@ -59,7 +60,7 @@ Mismatching: 0/12642 cases
 | fork-handoff | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
 | generation-actions | 10/10 | 10/10 | 0 | 0 | 0 | 0 |
 | gh | 13/13 | 13/13 | 0 | 0 | 0 | 0 |
-| git-generation | 1/10 | 1/10 | 9 | 0 | 0 | 0 |
+| git-generation | 10/10 | 10/10 | 0 | 0 | 0 | 0 |
 | git-repository | 29/29 | 29/29 | 0 | 0 | 0 | 0 |
 | git-review | 11/11 | 11/11 | 0 | 0 | 0 | 0 |
 | handoff-artifact | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
