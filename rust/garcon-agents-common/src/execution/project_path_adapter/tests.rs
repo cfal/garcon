@@ -3,6 +3,9 @@ use std::cell::Cell;
 use tokio::{task::LocalSet, time::sleep};
 
 use super::*;
+use futures::poll;
+use std::{io, pin::pin};
+use tokio::sync::oneshot;
 
 struct Change {
     commits: Cell<u32>,
@@ -140,47 +143,210 @@ async fn commits_or_rolls_back_once_and_does_not_unblock_unknown_or_expired_deci
 }
 
 #[tokio::test]
-async fn only_definitive_prepare_refusals_release_the_chat_fence() {
-    for outcome in [
-        AgentDeliveryOutcome::Rejected,
-        AgentDeliveryOutcome::NotDispatched,
-        AgentDeliveryOutcome::Unknown,
+async fn a_path_refusal_permits_a_corrected_destination() {
+    for expected in [
+        AgentIntegrationErrorCode::SESSION_BUSY,
+        AgentIntegrationErrorCode::SESSION_NOT_FOUND,
+        AgentIntegrationErrorCode::OPERATION_UNSUPPORTED,
+        AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
+        AgentIntegrationErrorCode::PROJECT_PATH_DESTINATION_REJECTED,
     ] {
-        let calls = Rc::new(Cell::new(0));
-        let updates = create_agent_project_path_updates(
-            scope(),
-            Rc::new({
-                let calls = calls.clone();
-                move |_| {
-                    let count = calls.get();
-                    calls.set(count + 1);
-                    Box::pin(async move {
-                        if count == 0 {
-                            Err(AgentCallError::new(outcome, "Synthetic refusal").into())
-                        } else {
-                            Ok(None)
-                        }
-                    })
-                }
-            }),
-            new_ids(),
+        let (updates, seen) = refuses_first(Box::new(AgentIntegrationError::new(
+            expected,
+            "Path update refused",
+            false,
+            None,
+        )));
+        let first = updates.prepare(request(), None).await.unwrap_err();
+        assert_eq!(
+            first.downcast_ref::<AgentIntegrationError>().unwrap().code,
+            expected
         );
+        assert_corrected_path_available(updates, seen).await;
+    }
+}
+
+type Destinations = Rc<RefCell<Vec<String>>>;
+
+fn refuses_first(error: Box<dyn Error>) -> (Rc<dyn AgentProjectPathUpdates>, Destinations) {
+    let seen = Destinations::default();
+    let updates = create_agent_project_path_updates(
+        scope(),
+        Rc::new({
+            let seen = seen.clone();
+            let error = RefCell::new(Some(error));
+            move |request| {
+                seen.borrow_mut().push(request.next_project_path);
+                let error = error.take();
+                Box::pin(async move { error.map_or(Ok(None), Err) })
+            }
+        }),
+        new_ids(),
+    );
+    (updates, seen)
+}
+
+async fn assert_corrected_path_available(
+    updates: Rc<dyn AgentProjectPathUpdates>,
+    seen: Destinations,
+) {
+    let mut corrected = request();
+    corrected.next_project_path = "/correct".into();
+    assert!(
+        updates
+            .prepare(corrected.clone(), None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(updates.prepare(corrected, None).await.unwrap().is_none());
+    assert_eq!(*seen.borrow(), ["/next", "/correct", "/correct"]);
+}
+
+#[tokio::test]
+async fn keeps_an_uncertain_path_preparation_blocked() {
+    let unknown = AgentDeliveryOutcome::Unknown;
+    for error in [
+        Box::new(AgentIntegrationError::new(
+            AgentIntegrationErrorCode::TIMEOUT,
+            "Timed out",
+            true,
+            None,
+        )) as Box<dyn Error>,
+        Box::new(AgentIntegrationError::new(
+            AgentIntegrationErrorCode::UNAVAILABLE,
+            "Unavailable",
+            true,
+            None,
+        )),
+        Box::new(AgentIntegrationError::new(
+            AgentIntegrationErrorCode::PROVIDER_FAILURE,
+            "Native failure",
+            false,
+            None,
+        )),
+        Box::new(AgentCallError::with_code(
+            unknown,
+            "Lost result",
+            AgentIntegrationErrorCode::SESSION_BUSY,
+        )),
+        Box::new(AgentCallError::with_code(
+            unknown,
+            "Lost refusal",
+            AgentIntegrationErrorCode::PROJECT_PATH_DESTINATION_REJECTED,
+        )),
+    ] {
+        let expected = error.to_string();
+        let (updates, seen) = refuses_first(error);
         assert_eq!(
             updates
                 .prepare(request(), None)
                 .await
                 .unwrap_err()
                 .to_string(),
-            "Synthetic refusal"
+            expected
         );
-        let next = updates.prepare(request(), None).await;
-        if outcome == AgentDeliveryOutcome::Unknown {
-            assert_eq!(code(next), AgentIntegrationErrorCode::SESSION_BUSY);
-            assert_eq!(calls.get(), 1);
-        } else {
-            assert!(next.unwrap().is_none());
-            assert!(updates.prepare(request(), None).await.unwrap().is_none());
-            assert_eq!(calls.get(), 3);
-        }
+        let mut retry = request();
+        retry.next_project_path = "/retry".into();
+        let blocked = updates.prepare(retry, None).await.unwrap_err();
+        assert_eq!(
+            blocked.to_string(),
+            "Project path decision requires reconciliation"
+        );
+        assert_eq!(*seen.borrow(), ["/next"]);
     }
+}
+
+#[tokio::test]
+async fn permits_retry_after_a_definite_path_preparation_refusal() {
+    for outcome in [
+        AgentDeliveryOutcome::Rejected,
+        AgentDeliveryOutcome::NotDispatched,
+    ] {
+        let (updates, seen) = refuses_first(Box::new(AgentCallError::new(outcome, "No change")));
+        let first = updates.prepare(request(), None).await.unwrap_err();
+        assert_eq!(
+            first.downcast_ref::<AgentCallError>().unwrap().outcome,
+            outcome
+        );
+        assert_corrected_path_available(updates, seen).await;
+    }
+}
+
+#[tokio::test]
+async fn path_capacity_is_reserved_before_native_mutation_and_ambiguity_stays_quarantined() {
+    let mutations = Rc::new(Cell::new(0));
+    let (release, held) = oneshot::channel();
+    let updates = create_agent_project_path_updates(
+        scope(),
+        Rc::new({
+            let mutations = mutations.clone();
+            let held = RefCell::new(Some(held));
+            move |request| {
+                mutations.update(|count| count + 1);
+                let wait = (request.chat.chat_id == "held").then(|| held.take().unwrap());
+                Box::pin(async move {
+                    if let Some(wait) = wait {
+                        wait.await.unwrap();
+                    }
+                    Err(io::Error::other("Native result lost").into())
+                })
+            }
+        }),
+        new_ids(),
+    );
+    let path = |id: String| {
+        let mut request = request();
+        request.chat.chat_id = id;
+        request
+    };
+    let mut preparing = pin!(updates.prepare(path("held".into()), None));
+    assert!(poll!(&mut preparing).is_pending());
+    let err = updates
+        .prepare(path("held".into()), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "Project path decision requires reconciliation"
+    );
+    for index in 1..64 {
+        assert_eq!(
+            updates
+                .prepare(path(format!("chat-{index}")), None)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Native result lost"
+        );
+    }
+    let overflow = || path("overflow".into());
+    let err = updates.prepare(overflow(), None).await.unwrap_err();
+    assert_eq!(err.to_string(), "Project path preparation budget exhausted");
+    assert_eq!(
+        err.downcast_ref::<AgentCallError>().unwrap().outcome,
+        AgentDeliveryOutcome::NotDispatched
+    );
+    release.send(()).unwrap();
+    assert_eq!(
+        preparing.await.unwrap_err().to_string(),
+        "Native result lost"
+    );
+    assert_eq!(
+        updates
+            .prepare(path("held".into()), None)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "Project path decision requires reconciliation"
+    );
+    assert_eq!(
+        updates
+            .prepare(overflow(), None)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "Project path preparation budget exhausted"
+    );
+    assert_eq!(mutations.get(), 64);
 }

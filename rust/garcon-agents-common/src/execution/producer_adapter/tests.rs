@@ -76,11 +76,11 @@ impl AgentLogger for Logger {
     }
 }
 
-struct Fixture {
-    adapter: Rc<AgentProducerAdapter>,
+pub(in crate::execution) struct Fixture {
+    pub(in crate::execution) adapter: Rc<AgentProducerAdapter>,
     runtime: Rc<Runtime>,
     logger: Rc<Logger>,
-    source: AgentStartRequestV5,
+    pub(in crate::execution) source: AgentStartRequestV5,
     events: Rc<RefCell<Vec<AgentProducerNotification>>>,
     abortions: Rc<RefCell<Vec<String>>>,
     closed_sink: Rc<Cell<bool>>,
@@ -88,7 +88,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn new() -> Self {
+    pub(in crate::execution) async fn new() -> Self {
         let source: AgentStartRequestV5 = garcon_js::json::from_str(r#"{
           "chatId":"chat-1","projectPath":"/project","model":"model","permissionMode":"default",
           "thinkingMode":"medium","settings":{"ownerId":"test","schemaVersion":1,"values":{}},
@@ -149,7 +149,7 @@ impl Fixture {
         }
     }
 
-    async fn start(&self) -> ExecutorResult<AgentExecutionHandle> {
+    pub(in crate::execution) async fn start(&self) -> ExecutorResult<AgentExecutionHandle> {
         self.adapter.start(self.source.clone(), None).await
     }
 
@@ -191,7 +191,7 @@ impl Fixture {
     }
 }
 
-fn new_ids() -> Rc<dyn Fn() -> String> {
+pub(in crate::execution) fn new_ids() -> Rc<dyn Fn() -> String> {
     let count = Cell::new(0);
     Rc::new(move || {
         count.update(|count| count + 1);
