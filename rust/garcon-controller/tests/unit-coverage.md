@@ -12,7 +12,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/__tests__/error-codes.test.js | 3 | unreviewed |  |
 | server/controller/__tests__/execution-control-plane.test.js | 2 | unreviewed |  |
 | server/controller/__tests__/required-safety-dependencies.test.ts | 1 | unreviewed |  |
-| server/controller/__tests__/server-event-wiring.test.js | 63 | unreviewed |  |
+| server/controller/__tests__/server-event-wiring.test.js | 63 | tests | [Title inventory](../../garcon-http/tests/server-event-wiring-coverage.md) names Rust counterparts for 36 declarations and flags the other 27 as missing or partial. All six warden callouts have counterparts. |
 | server/controller/__tests__/startup-migration-progress.test.js | 3 | unreviewed |  |
 | server/controller/attachments/__tests__/support.test.js | 5 | unreviewed |  |
 | server/controller/attachments/__tests__/validation.test.js | 11 | unreviewed |  |

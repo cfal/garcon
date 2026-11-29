@@ -121,10 +121,13 @@ impl AgentTurnRunnerPort for Ports {
             admission.signal().cancelled().await;
             return Err("Turn interrupted by the user".into());
         }
-        if content == "queued while stopping" {
+        if matches!(content, "queued while stopping" | "queued successor") {
             self.successor_released.notified().await;
         } else if self.scenario != "terminal" {
             self.released.notified().await;
+        }
+        if self.scenario == "late-interrupt-rejection" && content == "initial" {
+            return Err("late provider failure".into());
         }
         if self.scenario == "literal-admission-failed" {
             return Err("Unavailable executable".into());
@@ -183,7 +186,10 @@ impl AgentTurnRunnerPort for Ports {
         if matches!(self.scenario.as_str(), "coalesced" | "suppressed-drain") {
             self.abort.notified().await;
         }
-        Ok(self.scenario == "suppressed-drain")
+        Ok(matches!(
+            self.scenario.as_str(),
+            "suppressed-drain" | "interrupt-successor" | "late-interrupt-rejection"
+        ))
     }
 
     fn is_chat_running(&self, _: &str) -> bool {
@@ -1297,6 +1303,124 @@ async fn holds_direct_ownership_until_the_matching_run_ended_signal() {
                 .await
                 .unwrap();
             assert!(!execution.owns_execution(CHAT));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retires_an_interrupted_run_and_starts_its_successor_before_the_old_reply() {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in ["interrupt-successor", "late-interrupt-rejection"] {
+                let (execution, ports) = fixture(scenario);
+                let settled = Rc::new(RefCell::new(Vec::new()));
+                let failures = Rc::new(RefCell::new(Vec::new()));
+                let _settled = execution.on_turn_settled({
+                    let settled = settled.clone();
+                    move |_, turn| {
+                        settled.borrow_mut().push(turn.turn_id.clone().unwrap());
+                        Ok(())
+                    }
+                });
+                let _failed = execution.on_turn_failed({
+                    let failures = failures.clone();
+                    move |_, message, _| {
+                        failures.borrow_mut().push(message.to_owned());
+                        Ok(())
+                    }
+                });
+                let reserved = execution
+                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .unwrap();
+                let admission = reserved.execution_admission.clone();
+                let during_launch = async {
+                    ports.launched.notified().await;
+                    execution
+                        .create_chat_queue_entry(CHAT, "queued successor".into(), None)
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        execution.interrupt_active_turn(CHAT).await.unwrap(),
+                        ChatStopOutcome::InterruptRequested
+                    );
+                    ports.launched.notified().await;
+                    assert!(admission.signal().is_cancelled());
+                    assert_eq!(*settled.borrow(), ["first"]);
+                    let id = ports.last_turn.borrow().clone().unwrap();
+                    assert_ne!(id, "first");
+                    assert!(execution.owns_execution(CHAT));
+                    execution
+                        .on_agent_turn_terminal(
+                            CHAT,
+                            Some(&turn(&id)),
+                            AgentTurnSettlementOutcome::Finished,
+                        )
+                        .await
+                        .unwrap();
+                    ports.successor_released.notify_one();
+                    execution.wait_for_execution_owners().await;
+                    ports.released.notify_one();
+                };
+                let (first, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                    tokio::join!(run(&execution, reserved), during_launch)
+                })
+                .await
+                .unwrap();
+                if scenario == "late-interrupt-rejection" {
+                    assert_eq!(first.unwrap_err().to_string(), "late provider failure");
+                } else {
+                    first.unwrap();
+                }
+                assert!(failures.borrow().is_empty());
+                assert!(!execution.owns_execution(CHAT));
+                let control = execution.read_chat_execution_control(CHAT).await.unwrap();
+                assert!(control.entries.is_empty());
+                assert!(control.pause.is_none());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn blocks_hidden_control_delivery_while_chat_deletion_is_suppressing_execution() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("hidden-deletion");
+            assert!(execution.abort_for_chat_deletion(CHAT).await.unwrap());
+            let token = CancellationToken::new();
+            let error = execution
+                .deliver_control_input(
+                    CHAT,
+                    "Synthetic control",
+                    VIEW,
+                    None,
+                    ControlInputSignal {
+                        token: &token,
+                        reason: &|| "cancelled".into(),
+                    },
+                    Box::new(|_| panic!("deletion must fence control admission")),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "Server control input is currently blocked"
+            );
+            assert_eq!(
+                garcon_base::domain_error::as_domain_error(error.as_ref())
+                    .unwrap()
+                    .code,
+                ErrorCode::SESSION_BUSY
+            );
+            assert!(
+                ports
+                    .effects
+                    .borrow()
+                    .iter()
+                    .all(|effect| effect[0] != "run")
+            );
+            assert!(!execution.owns_execution(CHAT));
+            execution.rollback_chat_deletion(CHAT).unwrap();
         })
         .await;
 }
