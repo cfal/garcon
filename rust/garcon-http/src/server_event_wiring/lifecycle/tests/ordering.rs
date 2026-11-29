@@ -1,16 +1,225 @@
 use garcon_chats::store::NewChatRegistryEntry;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage, ChatProcessingPhase};
 use garcon_execution::command_ledger::CommandLedgerError;
+use garcon_execution::turn_terminal_settlement::WorkingDirectorySettlementPort;
 use garcon_execution::types::ChatExecutionCommands;
 use garcon_interface::producer::AgentProducedRow;
 use garcon_js::optional_nullable::OptionalNullable;
-use garcon_ledger::{contracts::transcript_view_id, store::StageViewInput};
+use garcon_ledger::{
+    contracts::{TranscriptViewId, transcript_view_id},
+    service::TranscriptNoticeInput,
+    store::StageViewInput,
+};
 use tokio::{task::LocalSet, time::timeout};
 
 use super::*;
 
 const WAIT: Duration = Duration::from_secs(5);
 const AT: &str = "2026-08-12T00:00:00.000Z";
+const CWD_FAILURE: &str = "Synthetic working directory failure";
+
+fn append_failure_notice(ledger: &TranscriptLedgerService, view: &TranscriptViewId) {
+    ledger
+        .append_notice(
+            CHAT,
+            view,
+            TranscriptNoticeInput {
+                title: Some("Working directory not saved"),
+                content: CWD_FAILURE,
+                detail: None,
+                at: Some(AT),
+            },
+        )
+        .unwrap();
+}
+
+struct FailedDirectorySettlement(Rc<TranscriptLedgerService>, TranscriptViewId);
+
+#[async_trait(?Send)]
+impl WorkingDirectorySettlementPort for FailedDirectorySettlement {
+    async fn settle(
+        &self,
+        chat_id: &str,
+        _: &TurnEventMetadata,
+        is_current: &dyn Fn() -> bool,
+    ) -> ExecutorResult<WorkingDirectorySettlement> {
+        assert_eq!(chat_id, CHAT);
+        assert!(is_current());
+        append_failure_notice(&self.0, &self.1);
+        Ok(WorkingDirectorySettlement::Failed {
+            message: CWD_FAILURE.into(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn publishes_working_directory_notice_and_idle_phase_before_reporting_failure() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let view = transcript_view_id("cwd-settlement").unwrap();
+            let fixture = Fixture::build(
+                workspace.path(),
+                |_, ledger| FixturePorts {
+                    working_directory_settlement: Some(Rc::new(FailedDirectorySettlement(
+                        ledger.clone(),
+                        view.clone(),
+                    ))),
+                    ..Default::default()
+                },
+                |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
+            )
+            .await;
+            fixture.store.initialize_current_view(CHAT, InitializeViewInput {
+                view_id: Some(view),
+                content_start_ordinal: 1,
+                rows: &[],
+            }).unwrap();
+            fixture.accept_run().await;
+            fixture.coordinator.reserve_direct_turn(CHAT, &TurnIdentity {
+                turn_id: Some(TURN.into()),
+                client_request_id: Some(REQUEST.into()),
+            }).unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            fixture.events.borrow_mut().clear();
+
+            let (release, held) = oneshot::channel::<()>();
+            let (entered, waiting) = oneshot::channel();
+            let barrier = RefCell::new(Some((entered, held)));
+            let _subscription = fixture.coordinator.on_turn_settled({
+                let queue = fixture.wiring.queue.clone();
+                move |chat, _| {
+                    let (entered, held) = barrier.take().unwrap();
+                    drop(queue.schedule(chat, "hold notice fanout", async move {
+                        entered.send(()).unwrap();
+                        held.await?;
+                        Ok(())
+                    }));
+                    Ok(())
+                }
+            });
+            let turn = TurnEventMetadata {
+                turn_id: Some(TURN.into()),
+                client_request_id: Some(REQUEST.into()),
+                command_type: Some(TurnCommandType::AgentRun),
+                ..Default::default()
+            };
+            let ListenerWork::Pending(terminal) = fixture.wiring.agent_terminal(
+                fixture.coordinator.clone(),
+                CHAT,
+                Some(&turn),
+                Terminal::Finished(0, AgentRunCompletionOutcome::Finished),
+                fixture.clock.clone(),
+            ) else {
+                panic!("terminal settlement must be queued");
+            };
+            let mut terminal = Box::pin(terminal);
+            timeout(WAIT, waiting).await.unwrap().unwrap();
+            timeout(WAIT, fixture.ledger.capture_after_commit_dispatch(CHAT, || ()))
+                .await
+                .unwrap();
+            assert!(futures::poll!(&mut terminal).is_pending());
+            assert!(fixture.events.borrow().iter().all(|event| !matches!(
+                event,
+                ServerWsMessage::ChatMessages(_)
+                    | ServerWsMessage::ChatProcessingUpdated(_)
+                    | ServerWsMessage::AgentRunFailed(_)
+                    | ServerWsMessage::AgentRunFinished(_)
+            )));
+            release.send(()).unwrap();
+            timeout(WAIT, terminal).await.unwrap().unwrap();
+
+            let order = fixture.events.borrow().iter().filter_map(|event| match event {
+                ServerWsMessage::ChatMessages(rows) => {
+                    assert!(matches!(rows.messages.as_slice(), [row]
+                        if matches!(&row.message, ChatMessage::Notice(notice) if notice.content == CWD_FAILURE)));
+                    Some("notice")
+                }
+                ServerWsMessage::ChatProcessingUpdated(update) if update.phase.is_none() => Some("idle"),
+                ServerWsMessage::AgentRunFailed(failed) => {
+                    assert_eq!(failed.error, CWD_FAILURE);
+                    Some("failed")
+                }
+                ServerWsMessage::AgentRunFinished(_) => panic!("settlement failure published success"),
+                _ => None,
+            }).collect::<Vec<_>>();
+            assert_eq!(order, ["notice", "idle", "failed"]);
+            let receipt = fixture.commands.get_turn_record(CHAT, TURN).await.unwrap();
+            assert_eq!(receipt.status, CommandLedgerStatus::Failed);
+            assert_eq!(receipt.error_code().map(String::as_str), Some("PROJECT_PATH_DESTINATION_REJECTED"));
+            fixture.wiring.wait_for_idle().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn queues_a_dispatch_failure_behind_a_notice_that_has_not_dispatched_yet() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            let view = fixture.initialize_empty_view();
+            append_failure_notice(&fixture.ledger, &view);
+            fixture.wiring.queue_failure(
+                chat_id(CHAT).unwrap(),
+                "Synthetic queued dispatch failure".into(),
+                TurnEventMetadata::default(),
+                fixture.clock.clone(),
+            );
+            timeout(WAIT, fixture.wiring.wait_for_idle())
+                .await
+                .unwrap()
+                .unwrap();
+            let order = fixture
+                .events
+                .borrow()
+                .iter()
+                .filter_map(|event| match event {
+                    ServerWsMessage::ChatMessages(_) => Some("notice"),
+                    ServerWsMessage::ChatProcessingUpdated(update) if update.phase.is_none() => {
+                        Some("idle")
+                    }
+                    ServerWsMessage::AgentRunFailed(_) => Some("failed"),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(order, ["notice", "idle", "failed"]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn queues_a_settlement_failure_behind_a_notice_that_has_not_dispatched_yet() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            let view = fixture.initialize_empty_view();
+            let chat = chat_id(CHAT).unwrap();
+            append_failure_notice(&fixture.ledger, &view);
+            fixture.wiring.schedule_processing(&chat);
+            timeout(
+                WAIT,
+                fixture.wiring.defer_settlement_failure(
+                    chat,
+                    CWD_FAILURE.into(),
+                    ErrorCode::PROJECT_PATH_DESTINATION_REJECTED.as_str().into(),
+                    None,
+                    None,
+                    fixture.clock.clone(),
+                ),
+            )
+            .await
+            .unwrap();
+            assert!(matches!(fixture.events.borrow().as_slice(), [
+                ServerWsMessage::ChatMessages(_),
+                ServerWsMessage::ChatProcessingUpdated(idle),
+                ServerWsMessage::ChatActivityUpdated(_),
+                ServerWsMessage::AgentRunFailed(failed),
+            ] if idle.phase.is_none() && failed.error == CWD_FAILURE));
+        })
+        .await;
+}
 
 #[tokio::test]
 async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_terminal_enqueue() {
@@ -111,14 +320,19 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
             let chat = chat_id(CHAT).unwrap();
             let inline_releases = &fixture.wiring.lifecycle.inline_terminal_releases;
             // The terminal release may still own its inline publication while Stop finalizes.
-            assert!(inline_releases.borrow_mut().insert(chat.clone()));
+            assert!(
+                inline_releases
+                    .borrow_mut()
+                    .insert(chat.clone(), TerminalPhaseSource::Captured)
+                    .is_none()
+            );
             release.send(()).unwrap();
             assert_eq!(
                 timeout(WAIT, stopping).await.unwrap().unwrap(),
                 ChatStopOutcome::InterruptRequested
             );
             assert_eq!(order(), ["rows", "stop", "phase"]);
-            assert!(inline_releases.borrow_mut().remove(&chat));
+            assert!(inline_releases.borrow_mut().remove(&chat).is_some());
             release_browser.send(()).unwrap();
             timeout(WAIT, fixture.wiring.wait_for_idle())
                 .await

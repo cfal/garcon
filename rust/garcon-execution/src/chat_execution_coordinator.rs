@@ -158,6 +158,7 @@ impl RunEndedCommittedSource for garcon_ledger::service::TranscriptLedgerService
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ProcessingInvalidation {
     StateChanged,
+    DirectTurnReserved,
     TerminalReleased,
 }
 
@@ -1013,7 +1014,10 @@ impl ChatExecutionCoordinator {
         if let Some(id) = turn.turn_id.as_deref().filter(|id| !id.is_empty()) {
             self.emit(CoordinatorEvent::TurnStarted(chat_id, id))?;
         }
-        self.invalidate_processing(chat_id)?;
+        self.emit(CoordinatorEvent::ProcessingInvalidated(
+            chat_id,
+            ProcessingInvalidation::DirectTurnReserved,
+        ))?;
         Ok(reservation)
     }
 
