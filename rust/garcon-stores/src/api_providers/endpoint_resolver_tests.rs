@@ -272,8 +272,9 @@ async fn reference_resolution_rechecks_assignment_revision_and_historical_classi
                 assert!(current.is_empty());
                 Ok(Box::new(|| {}))
             });
+            access.assignments.bind_executor_retention(retain).unwrap();
             access
-                .unassign(REMOTE.into(), "remote_only".into(), retain, None)
+                .unassign(REMOTE.into(), "remote_only".into(), None)
                 .await
                 .unwrap();
             assert_eq!(
