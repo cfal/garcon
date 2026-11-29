@@ -11,7 +11,7 @@ use garcon_contract::{
 };
 use garcon_js::{
     OptionalNullable,
-    json::{Opaque, as_number},
+    json::{Opaque, as_number, is_truthy},
     trim,
 };
 use indexmap::IndexMap;
@@ -118,13 +118,13 @@ fn convert_codex_app_server_item_impl(
         "imageGeneration" => {
             let generated = item.get("fileId").map(|file_id| {
                 let mut result = json!({"fileId":file_id});
-                if truthy(&item["savedPath"]) {
+                if is_truthy(&item["savedPath"]) {
                     result["savedPath"] = item["savedPath"].clone();
                 }
                 result
             });
             let result = generated.as_ref().unwrap_or(&item["result"]);
-            if !truthy(result) {
+            if !is_truthy(result) {
                 return Vec::new();
             }
             vec![tool_result(
@@ -251,7 +251,7 @@ fn convert_command_execution(item: &Value, timestamp: &str, id: &str) -> Vec<Cha
     })];
     if item["status"] != "inProgress" {
         let status = &item["status"];
-        let content = if truthy(&item["aggregatedOutput"]) {
+        let content = if is_truthy(&item["aggregatedOutput"]) {
             &item["aggregatedOutput"]
         } else if status == "completed" {
             &Value::Null
@@ -337,7 +337,8 @@ fn convert_dynamic_tool_call(item: &Value, timestamp: &str, id: &str) -> Vec<Cha
         Some(Value::String(value)) => OptionalNullable::some(value.clone()),
         _ => OptionalNullable::ABSENT,
     };
-    let known = convert_known_dynamic_tool(timestamp, id, name, truthy(&item["namespace"]), &input);
+    let known =
+        convert_known_dynamic_tool(timestamp, id, name, is_truthy(&item["namespace"]), &input);
     let mut messages = vec![ChatMessage::ToolUse(known.unwrap_or_else(|| {
         ToolUseChatMessage::External {
             timestamp: timestamp.into(),
@@ -438,7 +439,7 @@ fn convert_mcp_tool_call(item: &Value, timestamp: &str, id: &str) -> Vec<ChatMes
             timestamp,
             id,
             not_null(item, "error").or_else(|| item.get("result")),
-            truthy(&item["error"]) || item["status"] == "failed",
+            is_truthy(&item["error"]) || item["status"] == "failed",
         ));
     }
     messages
@@ -551,14 +552,4 @@ fn not_null<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
 
 fn nonempty_trimmed(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !trim(text).is_empty())
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(text) => !text.is_empty(),
-        Value::Number(_) => as_number(value).is_some_and(|number| number != 0.0),
-        _ => true,
-    }
 }

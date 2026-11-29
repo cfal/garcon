@@ -371,31 +371,41 @@ runs.
 
 ## Architecture review follow-ups
 
-A one-off architecture review of the tree at 2eb812ba1 (2026-11-29) found the
-controller and executor wall, provider isolation, the single-threaded runtime
-discipline, and the oracle layout sound. Its findings are split by when they
-are paid.
+Two read-only architecture reviews (2eb812ba1 and 6356d14f9, 2026-11-29)
+found the controller and executor wall, provider isolation, the
+single-threaded runtime discipline, off-thread heavy work, and the oracle
+layout sound. Their findings are split by when they are paid.
 
 Before the lift, each as its own commit with no behavior change:
 
-| Item | Owner |
-| --- | --- |
-| Composition root: startup rollback and shutdown of everything started, subscriptions kept and released, detached startup tasks tracked; then one explicit construction order instead of the three `Deref`-chained handle structs and the unused read-only stage | research |
-| The native static route serves through `AssetCache`, and no response compresses on the core thread | link |
-| Children receive their environment through `ChildEnvironment`; `run_native` stops mutating the process environment and stops being `unsafe` | link |
-| Convenience edges removed: `garcon-runtime` to `garcon-agents-common`, `garcon-contract` to `async-trait` and `tokio-util`, `garcon-stores` to `garcon-link`, `rustls` out of `garcon-base` | link |
-| One implementation each of JavaScript truthiness, timer delay clamping, URI component encoding, abort and timeout errors, process-group termination, and the logger adapter; the unused `garcon-base` WebSocket capacity module deleted | agent-pi |
-| Every production `expect` carries its `INFALLIBLE` reason | agent-pi, link |
-| `garcon_interface::testing` compiled only for tests | interface |
-| Half-wired seams: the Telegram settings store opened and dropped, tickets without the chat predicate, Reload unset | agent-opencode, scenarios, harness |
+| Item | Owner | State |
+| --- | --- | --- |
+| Linear controller startup, startup rollback, tracked startup tasks, bounded shutdown waits | research | done |
+| One cleanup shared by startup rollback and shutdown in `server.rs`; every subscription in `garcon-controller` and `garcon-http` held as a `Subscription` | research, agent-opencode | in progress |
+| One `ListenerSet` returning a must-use `Subscription` for the hand-rolled listener registries; one reference-retention type; runtime handles embedded in `ExecutionHandles` | research | after the last mounts |
+| The native static route serves through `AssetCache`; no response compresses on the core thread | link | done |
+| The process environment is installed once in `main` before any thread exists; `run_native` is safe | link | done |
+| Convenience edges removed: `garcon-runtime` to `garcon-agents-common`, `garcon-contract` to `async-trait` and `tokio-util`, `garcon-stores` to `garcon-link`, `rustls` out of `garcon-base`; one Zstandard implementation in `garcon-http` | link | in progress |
+| One implementation each of JavaScript truthiness, timer delay clamping, URI component encoding, abort and timeout errors | agent-pi | done |
+| One process-group termination helper and logger adapter; unused `garcon-base` modules deleted; every production `expect` carries its `INFALLIBLE` reason | agent-pi | in progress |
+| `garcon_interface::testing` compiled only for tests | interface | done |
+| `ChatId` parsed from `&str` without a throwaway JSON value; one typed chat topic constant | interface | in progress |
+| One JSON body reader and one unknown-error reply in `garcon-http` in place of the per-route copies | foundation | in progress |
+| Half-wired seams: reviews started before the listener with failures propagated, tickets with the chat predicate, weak socket captures in catalog publishers | agent-opencode, agent-codex, agent-claude | in progress |
+
+Children still inherit the process environment rather than receiving it
+through `ChildEnvironment`, as the reviews proposed: most provider launchers
+read the process environment directly, the original relies on the same
+inheritance, and threading a snapshot through every launcher is reshape work.
 
 In the reshape pass after the lift, because each moves code that sessions are
 still mounting into:
 
-- Typed errors across crates in place of `Box<dyn Error>` with a downcast table in `garcon-base`.
+- Typed errors across crates in place of `Box<dyn Error>` with a downcast table in `garcon-base` and per-route `downcast_ref` ladders. Pulled forward only if a remaining route fails its replay on an unmapped domain error.
 - `garcon-controller` back to a composition root: pull-request reviews, search, Telegram and attention tracking into their own crates; `remote_client` out of `garcon-execution`; Git generation and the terminal controller out of `garcon-http`; shares in one crate.
-- Module visibility: about 260 modules are `pub` only for `tests/*.rs`.
-- Single-implementation traits without a test double, the carryover type parameter threaded through the ledger, chat identifiers passed as `&str`.
+- Module visibility: about 260 modules are `pub` only for the 235 `tests/*.rs` binaries.
+- Single-implementation traits without a test double, the carryover type parameter threaded through the ledger, chat identifiers passed as `&str` in signatures.
+- At `remove-fallback`: the seven front-door modules of `garcon-server` go, and `AssetCache` becomes single-threaded.
 
 ## Open questions
 

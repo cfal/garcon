@@ -6,7 +6,7 @@ use std::rc::Rc;
 use futures::future::LocalBoxFuture;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::trim;
+use garcon_js::{json::is_truthy, trim};
 use indexmap::IndexSet;
 use serde_json::{Map, Value, json};
 use tokio::task::{JoinHandle, spawn_local};
@@ -19,7 +19,7 @@ use super::event_converter::{acp_content_text, as_object, as_string};
 use super::in_band_failure::{
     AcpFailureSplitter, AcpInBandFailure, AcpSplitChunk, acp_output_update_type,
 };
-use super::json_values::{is_truthy, member};
+use super::json_values::member;
 use super::protocol::{AcpInitializeParams, AcpJsonRpcMessage, AcpSessionNewResult};
 use super::runtime_helpers::{AcpPermissionChoice, permission_choice_outcome};
 use super::transport::{AcpRequestOptions, AcpSpawnSpec, AcpTransport, AcpTransportOptions};

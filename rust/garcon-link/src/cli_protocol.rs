@@ -4,7 +4,7 @@ use garcon_base::domain_error::DomainError;
 use garcon_contract::api_providers::is_api_provider_id;
 use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::executors::{is_executor_id, is_remote_executor_id};
-use garcon_js::json::{Opaque, as_number, stringify};
+use garcon_js::json::{Opaque, as_number, is_truthy, stringify};
 use garcon_js::{sort_object_keys, utf16};
 use indexmap::IndexMap;
 use serde::ser::SerializeMap;
@@ -310,7 +310,7 @@ pub fn cli_policy(operation: CliOperation, body: &Value) -> CliPolicy {
         && body
             .as_object()
             .and_then(|body| body.get("handoff"))
-            .is_some_and(truthy)
+            .is_some_and(is_truthy)
     {
         return CliPolicy {
             timeout_ms: Some(600_000),
@@ -318,16 +318,6 @@ pub fn cli_policy(operation: CliOperation, body: &Value) -> CliPolicy {
         };
     }
     operation.policy()
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(value) => value.as_f64().is_some_and(|value| value != 0.0),
-        Value::String(value) => !value.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
 }
 
 fn exact(value: &Value, keys: &[&str]) -> bool {

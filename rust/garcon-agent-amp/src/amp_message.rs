@@ -7,7 +7,7 @@ use garcon_contract::chat_types::{
     AssistantMessage, ChatMessage, ThinkingMessage, ToolResultMessage,
 };
 use garcon_js::{
-    json::{Opaque, as_number},
+    json::{Opaque, is_truthy},
     trim,
 };
 use serde_json::Value;
@@ -31,16 +31,6 @@ pub fn get_user_text(message: &Value) -> String {
         .join("\n")
 }
 
-pub(crate) fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(value) => !value.is_empty(),
-        Value::Number(_) => as_number(value).is_some_and(|number| number != 0.0),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 pub(crate) fn tool_result(timestamp: &str, part: &Value) -> ChatMessage {
     ChatMessage::ToolResult(ToolResultMessage::new(
         timestamp.to_owned(),
@@ -51,7 +41,7 @@ pub(crate) fn tool_result(timestamp: &str, part: &Value) -> ChatMessage {
                 .map(Opaque::from_value)
                 .as_ref(),
         ),
-        truthy(&part["is_error"]),
+        is_truthy(&part["is_error"]),
         None,
     ))
 }

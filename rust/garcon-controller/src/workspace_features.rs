@@ -56,6 +56,7 @@ pub struct WorkspaceFeaturesOptions<'a> {
     pub workspace: &'a Path,
     pub execution: &'a ExecutionHandles,
     pub registry: Rc<ChatRegistry>,
+    pub chat_ids: Rc<ChatIdAllocator>,
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub sockets: Rc<BrowserSockets>,
@@ -85,6 +86,7 @@ pub fn compose_workspace_features(
         workspace,
         execution,
         registry,
+        chat_ids,
         settings,
         metadata,
         sockets,
@@ -107,7 +109,7 @@ pub fn compose_workspace_features(
             commands: Rc::new(WorkspaceReviewCommands {
                 start: execution.start_commands.clone(),
                 session: execution.session_commands.clone(),
-                chat_ids: Rc::new(ChatIdAllocator::new(clock.clone())),
+                chat_ids,
                 chats: registry.clone(),
                 settings: settings.clone(),
                 cancel_handoff: Rc::new({

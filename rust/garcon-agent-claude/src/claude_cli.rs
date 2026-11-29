@@ -29,7 +29,11 @@ use garcon_interface::{
     producer::{AgentProviderPermissionLifecycle, AgentRunFailureDetail, AgentTerminalPermission},
     resources::ExecutorResult,
 };
-use garcon_js::{Number, json::Opaque, trim};
+use garcon_js::{
+    Number,
+    json::{Opaque, is_truthy},
+    trim,
+};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -48,7 +52,7 @@ use crate::{
     cli_protocol::{
         ClaudeProviderSessionState, ClaudeResultCorrelation, ClaudeTurnInputEvent,
         ClaudeTurnTerminalState, claude_result_failure_message,
-        convert_cli_message_to_chat_messages, is_claude_subagent_content, truthy,
+        convert_cli_message_to_chat_messages, is_claude_subagent_content,
     },
     cli_session_state::{
         ClaudeProviderStateHandlers, flush_deferred_claude_provider_idle,
@@ -1235,7 +1239,7 @@ impl ClaudeCli {
             return;
         };
         let mut protocol = turn.protocol.borrow_mut();
-        let error = truthy(&message["is_error"]);
+        let error = is_truthy(&message["is_error"]);
         let text = message["result"].as_str().map(trim).unwrap_or_default();
         let details = cli_log_fields([
             ("chatId", json!(session.chat_id)),
@@ -1361,7 +1365,11 @@ impl ClaudeCli {
             ),
             (
                 "precedingResultWasError",
-                json!(prior.as_ref().is_some_and(|msg| truthy(&msg["is_error"]))),
+                json!(
+                    prior
+                        .as_ref()
+                        .is_some_and(|msg| is_truthy(&msg["is_error"]))
+                ),
             ),
         ]);
         drop(protocol);
@@ -1378,7 +1386,7 @@ impl ClaudeCli {
             "Claude CLI submitted input ended before starting",
             Some(&details),
         );
-        let failure = if let Some(prior) = prior.filter(|prior| truthy(&prior["is_error"])) {
+        let failure = if let Some(prior) = prior.filter(|prior| is_truthy(&prior["is_error"])) {
             claude_result_failure_message(prior.as_value())
         } else if state == ClaudeTurnTerminalState::Completed {
             "Claude CLI marked the submitted message complete without starting it or producing a response.".to_owned()

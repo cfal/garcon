@@ -351,12 +351,7 @@ pub(crate) fn invalid_endpoint() -> AgentIntegrationError {
 
 pub(crate) fn check_signal(signal: &tokio_util::sync::CancellationToken) -> ExecutorResult<()> {
     if signal.is_cancelled() {
-        return Err(garcon_base::errors::NamedError {
-            name: "AbortError".into(),
-            message: "The operation was aborted.".into(),
-            code: None,
-        }
-        .into());
+        return Err(garcon_base::errors::abort_error());
     }
     Ok(())
 }

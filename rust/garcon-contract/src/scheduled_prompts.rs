@@ -11,7 +11,7 @@ use garcon_js::{
     trim, trim_start, utf16,
 };
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
@@ -135,18 +135,58 @@ pub enum ScheduledPromptTarget {
     ExistingChat(ExistingChatScheduledPromptTarget),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduledPrompt {
     pub id: String,
     pub enabled: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub schedule: ScheduledPromptSchedule,
     pub target: ScheduledPromptTarget,
     pub prompt: String,
     pub created_at: String,
     pub updated_at: String,
+    // The original builds a definition's prompt with its name after the
+    // target, and the store keeps that key order until it loads the file again.
+    #[serde(skip)]
+    pub from_definition: bool,
+}
+
+impl PartialEq for ScheduledPrompt {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.enabled == other.enabled
+            && self.name == other.name
+            && self.schedule == other.schedule
+            && self.target == other.target
+            && self.prompt == other.prompt
+            && self.created_at == other.created_at
+            && self.updated_at == other.updated_at
+    }
+}
+
+impl Serialize for ScheduledPrompt {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("id", &self.id)?;
+        map.serialize_entry("enabled", &self.enabled)?;
+        if !self.from_definition
+            && let Some(name) = &self.name
+        {
+            map.serialize_entry("name", name)?;
+        }
+        map.serialize_entry("schedule", &self.schedule)?;
+        map.serialize_entry("target", &self.target)?;
+        if self.from_definition
+            && let Some(name) = &self.name
+        {
+            map.serialize_entry("name", name)?;
+        }
+        map.serialize_entry("prompt", &self.prompt)?;
+        map.serialize_entry("createdAt", &self.created_at)?;
+        map.serialize_entry("updatedAt", &self.updated_at)?;
+        map.end()
+    }
 }
 
 pub const SCHEDULED_PROMPT_RUN_OUTCOMES: &[&str] = &[
@@ -631,6 +671,7 @@ pub fn normalize_scheduled_prompt(value: &Value) -> Option<ScheduledPrompt> {
         prompt: prompt.to_owned(),
         created_at,
         updated_at,
+        from_definition: false,
     })
 }
 

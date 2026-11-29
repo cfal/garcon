@@ -14,14 +14,14 @@ use garcon_base::bounded_text_stream::{read_text_stream_prefix, read_text_stream
 use garcon_base::errors::{DiagnosticError, ErrorMetadata, NamedError};
 use garcon_base::path_boundary::ProjectBoundaryError;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{math_round, path::native, trim};
+use garcon_js::{math_round, path::native, timer_delay, trim};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 
-use crate::cancellation::abort_error;
+use crate::cancellation::aborted;
 
 use super::operation_context::{
     ScopedGitOptions, assert_git_working_path, git_operation_options, is_git_cancellation,
@@ -162,14 +162,6 @@ fn git_spawn_error(
 fn is_lock_error(stderr: &str) -> bool {
     let lower = stderr.to_lowercase();
     lower.contains("index.lock") || lower.contains("unable to create") && lower.contains(".lock")
-}
-
-pub(super) fn timer_delay(milliseconds: f64) -> Duration {
-    if !(1.0..=i32::MAX as f64).contains(&milliseconds) {
-        Duration::from_millis(1)
-    } else {
-        Duration::from_millis(milliseconds as u64)
-    }
 }
 
 fn budget_duration(milliseconds: f64) -> Duration {
@@ -631,7 +623,7 @@ pub fn read_git_blob_prefix(
     track_git_process(async move {
         let options = options?;
         if signals_aborted(&options) {
-            return Err(abort_error("The operation was aborted").into());
+            return Err(aborted("The operation was aborted").into());
         }
         let mut command = Command::new("git");
         command

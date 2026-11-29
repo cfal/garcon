@@ -1,4 +1,4 @@
-use std::{io, process::Stdio, sync::LazyLock, time::Duration};
+use std::{ffi::OsStr, io, process::Stdio, sync::LazyLock, time::Duration};
 
 use garcon_js::js::trim;
 use regress::Regex;
@@ -8,7 +8,7 @@ use tokio::{
 };
 
 use super::installer_environment::Environment;
-use crate::spawn_failure::spawn_failure;
+use crate::spawn_failure::spawn_failure_in;
 
 const KILL_GRACE: Duration = Duration::from_secs(1);
 const MAX_PARTIAL_LINE_CHARS: usize = 4_096;
@@ -63,9 +63,14 @@ pub async fn run_bounded_command(
             }
         });
     }
-    let mut child = command
-        .spawn()
-        .map_err(|error| spawn_failure(executable, error))?;
+    let mut child = command.spawn().map_err(|error| {
+        let path = options
+            .env
+            .get("PATH")
+            .or_else(|| options.env.get("Path"))
+            .map(OsStr::new);
+        spawn_failure_in(executable, path, error)
+    })?;
     let pid = child
         .id()
         .ok_or_else(|| io::Error::other("Child did not report a process ID"))?;
