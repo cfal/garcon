@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::Cell, path::Path, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::keyed_lock::KeyedLock;
@@ -13,20 +13,25 @@ use garcon_contract::{
 };
 use garcon_execution::{
     catalog_service::{AgentCatalogService, CatalogEndpointResolver, ModelImageSupport},
-    command_ledger::CommandLedger,
+    command_ledger::{CommandLedger, LedgerAcceptInput},
     command_support::CommandSupport,
     directory::AgentDirectory,
-    session_commands::{CommandExecutionControlError, SessionCommands},
+    session_commands::{CommandExecutionControlError, ScheduleAcceptedHttpRun, SessionCommands},
+    session_types::RunAgentTurnOptions,
+    turn_identity::TurnCommandType,
     turn_terminal_settlement::AgentTurnSettlementOutcome,
-    types::{ChatExecutionCommands, ExecutionOperationResult},
+    types::{
+        ChatExecutionCommands, DirectInputPreparation, DirectInputPreparationContext,
+        DirectInputPreparationOperation, ExecutionOperationResult,
+    },
 };
-use garcon_js::clock::ManualClock;
+use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_ledger::store::TranscriptLedgerStore;
 use serde_json::json;
 use tokio::task::LocalSet;
 
 use super::{
-    fixture,
+    ChatExecutionCoordinator, fixture,
     queue_commands::{CHAT, Offline, Transcript, chat_registry},
     turn,
 };
@@ -64,36 +69,38 @@ impl TagArchiveState for Unused {
     }
 }
 
+async fn commands(root: &Path, queue: Rc<ChatExecutionCoordinator>) -> Rc<SessionCommands> {
+    let chats = chat_registry(root).await.unwrap();
+    let lock = Rc::new(KeyedLock::new());
+    let directory = Rc::new(AgentDirectory::new(Rc::new(Offline)));
+    Rc::new(SessionCommands {
+        support: CommandSupport {
+            chats: chats.clone(),
+            adoption: Rc::new(Transcript),
+            chat_mutation_lock: lock.clone(),
+            now: Rc::new(|| 0.0),
+        },
+        queue,
+        ledger: Rc::new(
+            CommandLedger::new(Default::default(), Rc::new(ManualClock::new(60_123))).unwrap(),
+        ),
+        catalog: Rc::new(AgentCatalogService::new(directory.clone(), Rc::new(Unused))),
+        directory,
+        tags: ChatTagMutationService::new(chats, lock, Rc::new(Unused), Rc::new(Unused)),
+        transcripts: Rc::new(
+            TranscriptLedgerStore::new(root.to_str().unwrap(), Default::default()).unwrap(),
+        ),
+        new_id: Rc::new(|| "turn-command".into()),
+    })
+}
+
 #[tokio::test]
 async fn retries_unpublished_admission_failure_without_dispatching_a_duplicate() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let chats = chat_registry(root.path()).await.unwrap();
-            let lock = Rc::new(KeyedLock::new());
             let (queue, ports) = fixture("receipt");
-            let directory = Rc::new(AgentDirectory::new(Rc::new(Offline)));
-            let commands = Rc::new(SessionCommands {
-                support: CommandSupport {
-                    chats: chats.clone(),
-                    adoption: Rc::new(Transcript),
-                    chat_mutation_lock: lock.clone(),
-                    now: Rc::new(|| 0.0),
-                },
-                queue: queue.clone(),
-                ledger: Rc::new(
-                    CommandLedger::new(Default::default(), Rc::new(ManualClock::new(60_123)))
-                        .unwrap(),
-                ),
-                catalog: Rc::new(AgentCatalogService::new(directory.clone(), Rc::new(Unused))),
-                directory,
-                tags: ChatTagMutationService::new(chats, lock, Rc::new(Unused), Rc::new(Unused)),
-                transcripts: Rc::new(
-                    TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default())
-                        .unwrap(),
-                ),
-                new_id: Rc::new(|| "turn-command".into()),
-            });
+            let commands = commands(root.path(), queue.clone()).await;
             let input = parse_agent_run_command_request(&json!({
                 "chatId": CHAT, "transcriptViewId": "view-1", "command": "synthetic prompt",
                 "clientRequestId": "a", "clientMessageId": "message", "tagsToAdd": ["synthetic"],
@@ -140,6 +147,99 @@ async fn retries_unpublished_admission_failure_without_dispatching_a_duplicate()
                     .count(),
                 1
             );
+        })
+        .await;
+}
+
+struct ForkPreparation {
+    calls: Cell<u32>,
+    lock: Rc<KeyedLock>,
+    keys: [String; 2],
+}
+
+#[async_trait(?Send)]
+impl DirectInputPreparation for ForkPreparation {
+    fn operation(&self) -> DirectInputPreparationOperation {
+        DirectInputPreparationOperation::ForkRun
+    }
+
+    async fn prepare(
+        &self,
+        context: DirectInputPreparationContext<'_>,
+    ) -> ExecutionOperationResult<()> {
+        (context.assert_admission_active)()?;
+        for key in &self.keys {
+            let mut waiter = std::pin::pin!(self.lock.run_exclusive(key, || async {}, None));
+            assert!(futures::poll!(&mut waiter).is_pending());
+        }
+        self.calls.set(self.calls.get() + 1);
+        Ok(())
+    }
+
+    async fn compensate(&self) -> ExecutionOperationResult<()> {
+        Err("unexpected fork compensation".into())
+    }
+}
+
+#[tokio::test]
+async fn schedules_an_accepted_fork_with_preparation_under_both_mutation_locks() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (queue, ports) = fixture("receipt");
+            let commands = commands(root.path(), queue.clone()).await;
+            let target = parse_chat_id(&json!(CHAT)).unwrap();
+            let source = parse_chat_id(&json!("1783725900000001")).unwrap();
+            let preparation = Rc::new(ForkPreparation {
+                calls: Cell::new(0),
+                lock: commands.support.chat_mutation_lock.clone(),
+                keys: [format!("chat:{source}"), format!("chat:{target}")],
+            });
+            let accepted = commands
+                .support
+                .with_chat_mutation_locks(&[source, target], {
+                    let commands = commands.clone();
+                    let preparation = preparation.clone();
+                    move |deadline| async move {
+                        let record = commands
+                            .ledger
+                            .accept(&LedgerAcceptInput {
+                                command_type: "fork-run".into(),
+                                chat_id: CHAT.into(),
+                                client_request_id: "fork-request".into(),
+                                payload: Opaque::from_value(json!({"command":"synthetic prompt"})),
+                                turn_id: Some("fork-turn".into()),
+                                entry_id: None,
+                            })
+                            .await?;
+                        commands
+                            .schedule_accepted_http_run_locked(
+                                record,
+                                ScheduleAcceptedHttpRun {
+                                    content: "synthetic prompt".into(),
+                                    client_message_id: "fork-message".into(),
+                                    options: RunAgentTurnOptions {
+                                        command_type: Some(TurnCommandType::ForkRun),
+                                        ..Default::default()
+                                    },
+                                    user_message_presentation: None,
+                                    admission_deadline: Some(deadline),
+                                    preparation: Some(preparation),
+                                    handoff: false,
+                                },
+                            )
+                            .await
+                    }
+                })
+                .await
+                .unwrap();
+            assert_eq!(preparation.calls.get(), 1);
+            assert_eq!(accepted.command_type, "fork-run");
+            assert_eq!(accepted.turn_id, "fork-turn");
+            assert_eq!(accepted.status, CommandStatus::Accepted);
+            ports.launched.notified().await;
+            ports.released.notify_one();
+            queue.wait_for_dispatches().await.unwrap();
         })
         .await;
 }

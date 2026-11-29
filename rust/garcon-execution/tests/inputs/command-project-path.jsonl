@@ -1,0 +1,12 @@
+{"fn":"projectPathCommandTrace","args":["start"," \t ",{"kind":"available","effectiveProjectKey":"/real/project"}]}
+{"fn":"projectPathCommandTrace","args":["update"," \t ",{"kind":"available","effectiveProjectKey":"/real/project"}]}
+{"fn":"projectPathCommandTrace","args":["start","/workspace/project ",{"kind":"available","effectiveProjectKey":"/real/project"}]}
+{"fn":"projectPathCommandTrace","args":["update","/workspace/project ",{"kind":"available","effectiveProjectKey":"/real/project"}]}
+{"fn":"projectPathCommandTrace","args":["start","/workspace/project",{"kind":"unavailable","reason":"not-found"}]}
+{"fn":"projectPathCommandTrace","args":["update","/workspace/project",{"kind":"unavailable","reason":"not-found"}]}
+{"fn":"projectPathCommandTrace","args":["start","/workspace/project",{"kind":"unavailable","reason":"not-a-directory"}]}
+{"fn":"projectPathCommandTrace","args":["update","/workspace/project",{"kind":"unavailable","reason":"not-a-directory"}]}
+{"fn":"projectPathCommandTrace","args":["start","/workspace/project",{"kind":"unavailable","reason":"outside-base"}]}
+{"fn":"projectPathCommandTrace","args":["update","/workspace/project",{"kind":"unavailable","reason":"outside-base"}]}
+{"fn":"projectPathCommandTrace","args":["start","/workspace/project",{"kind":"unavailable","reason":"permission-denied"}]}
+{"fn":"projectPathCommandTrace","args":["update","/workspace/project",{"kind":"unavailable","reason":"permission-denied"}]}

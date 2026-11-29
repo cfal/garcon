@@ -1,0 +1,32 @@
+{"fn":"searchRoute","args":["search",{"query":" marker ","chatIds":[" 1000000000002000 ","unknown","1000000000002000","1000000000001000"]}]}
+{"fn":"searchRoute","args":["search",{"textTokens":[" alpha ","","bravo"],"sort":"created","mode":"prefix","limit":500,"snippetLimit":1}]}
+{"fn":"searchRoute","args":["search",{"query":"marker","chatIds":[],"sort":"activity","offset":9999,"limit":100}]}
+{"fn":"searchRoute","args":["search",{"query":"marker","sort":"activity","chatIds":["1000000000001000","1000000000002000"]}]}
+{"fn":"searchRoute","args":["search",null]}
+{"fn":"searchRoute","args":["search",{"query":23}]}
+{"fn":"searchRoute","args":["search",{"query":"\ufeff  "}]}
+{"fn":"searchRoute","args":["search",{"query":"x","textTokens":["x",10]}]}
+{"fn":"searchRoute","args":["search",{"query":"one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen"}]}
+{"fn":"searchRoute","args":["search",{"query":"\"one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty one two three four five six seven eight nine ten eleven twelve thirteen\""}]}
+{"fn":"searchRoute","args":["search",{"query":"x","mode":null}]}
+{"fn":"searchRoute","args":["search",{"query":"x","offset":10000,"snippetLimit":0}]}
+{"fn":"searchRoute","args":["search",{"query":"x","offset":"0"}]}
+{"fn":"searchRoute","args":["search",{"query":"x","snippetLimit":1.5}]}
+{"fn":"searchRoute","args":["search",{"query":"x","mode":"prefix"}]}
+{"fn":"searchRoute","args":["search",{"query":"x","mode":"prefix","offset":1,"snippetLimit":1}]}
+{"fn":"searchRoute","args":["search",{"query":"x","chatIds":"id"}]}
+{"fn":"searchRoute","args":["search",{"query":"x","sort":"recent"}]}
+{"fn":"searchRoute","args":["search",{"query":"x","limit":101}]}
+{"fn":"searchRoute","args":["search",{"query":"x","mode":"prefix","snippetLimit":1,"limit":501}]}
+{"fn":"searchRoute","args":["search",{"query":"x"},"aborted"]}
+{"fn":"searchRoute","args":["search",{"query":"x"},"timeout"]}
+{"fn":"searchRoute","args":["search",null,"absent"]}
+{"fn":"searchRoute","args":["navigate",{"chatId":"1000000000001000","transcriptViewId":"live-view","ordinal":9007199254740991}]}
+{"fn":"searchRoute","args":["navigate",{"chatId":"1000000000001000","transcriptViewId":"live-view","ordinal":9007199254740992}]}
+{"fn":"searchRoute","args":["navigate",{"chatId":"1000000000001000","transcriptViewId":"live-view","ordinal":"1"}]}
+{"fn":"searchRoute","args":["navigate",{"chatId":"1000000000001000","transcriptViewId":"","ordinal":1}]}
+{"fn":"searchRoute","args":["navigate",{"chatId":"1000000000001000","transcriptViewId":"stale","ordinal":1}]}
+{"fn":"searchRoute","args":["navigate",{"chatId":" 1000000000001000 ","transcriptViewId":"live-view","ordinal":1}]}
+{"fn":"searchRoute","args":["status",null,"absent"]}
+{"fn":"searchRoute","args":["rebuild",null,"absent"]}
+{"fn":"searchRoute","args":["rebuild",null]}

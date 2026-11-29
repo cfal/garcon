@@ -19,7 +19,7 @@ use garcon_ledger::{
 };
 
 use crate::{
-    command_ledger::{CommandLedgerRecord, LedgerAcceptResult},
+    command_ledger::{CommandLedgerRecord, CommandLedgerStatus, LedgerAcceptResult},
     command_validation_error::CommandValidationError,
     types::ExecutionOperationResult,
 };
@@ -70,14 +70,57 @@ impl CommandSupport {
         F: FnOnce(f64) -> Fut + 'static,
         Fut: Future<Output = ExecutionOperationResult<T>> + 'static,
     {
+        self.with_chat_mutation_locks(std::slice::from_ref(&chat_id), work)
+            .await
+    }
+
+    pub async fn with_chat_mutation_locks<T: 'static, F, Fut>(
+        &self,
+        chat_ids: &[ChatId],
+        work: F,
+    ) -> ExecutionOperationResult<T>
+    where
+        F: FnOnce(f64) -> Fut + 'static,
+        Fut: Future<Output = ExecutionOperationResult<T>> + 'static,
+    {
         let deadline = interactive_deadline_at((self.now)());
         let lock = self.chat_mutation_lock.clone();
+        let keys: Vec<_> = chat_ids.iter().map(|id| format!("chat:{id}")).collect();
         // The operation keeps the lock through settlement after a request drops.
         tokio::task::spawn_local(async move {
-            lock.run_exclusive(&format!("chat:{chat_id}"), || work(deadline), None)
-                .await?
+            let keys: Vec<_> = keys.iter().map(String::as_str).collect();
+            lock.run_exclusive_many(&keys, || work(deadline)).await
         })
         .await?
+    }
+
+    pub fn throw_recorded_execution_failure(
+        &self,
+        record: &CommandLedgerRecord,
+    ) -> Result<(), CommandValidationError> {
+        if !matches!(
+            record.status,
+            CommandLedgerStatus::Failed | CommandLedgerStatus::Rejected
+        ) {
+            return Ok(());
+        }
+        let code = match record.error_code().map(String::as_str) {
+            Some("PREAMBLE_SLASH_COMMAND_BLOCKED") => {
+                Some(ErrorCode::PREAMBLE_SLASH_COMMAND_BLOCKED)
+            }
+            Some("PREAMBLE_SELECTION_COMPOSITION_INVALID") => {
+                Some(ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID)
+            }
+            _ => None,
+        };
+        let message = record
+            .error()
+            .map_or("The previous execution did not complete", String::as_str);
+        Err(validation(
+            code.unwrap_or(ErrorCode::INTERNAL_ERROR),
+            message,
+            if code.is_some() { 422 } else { 409 },
+        ))
     }
 }
 
