@@ -107,9 +107,11 @@ generated variants of every step: missing and forged
 credentials, HEAD, trailing and doubled slashes, dot segments, encoded
 traversal, non-ASCII path segments, and malformed or non-ASCII JSON bodies.
 
-`server.projectFixture` accepts only `git` or `gh`. Both create the same
-synthetic repository with fixed author, dates, and content; `gh` also installs
-the repository's fake GitHub CLI in the private PATH, with no credentials.
+`server.projectFixture` accepts `git`, `gh`, `git-empty`, or `git-remote`.
+The Git fixtures fix authors, dates, and content. `gh` adds the fake GitHub
+CLI to the private PATH with no credentials. `git-empty` starts on an unborn
+branch. `git-remote` adds a local bare remote with a fast-forward and a
+divergent branch, so fetch, pull, and push never need a network.
 `server.terminalFixture: "quiet-shell"` runs a fixed prompt-free peer on the
 real terminal service so attachment snapshots do not depend on prompt timing.
 `server.modelFixture: "openai-sse"` seeds one direct chat and a credential-free
@@ -221,6 +223,21 @@ A golden recorded before snapshots existed fails its replay until it is
 recorded again. The report's `Disk snapshots matched` line counts the
 scenarios whose snapshot matched.
 
+A step can restart the server instead of sending a request:
+
+```json
+{ "name": "restart", "restart": true }
+```
+
+It stops the server and starts it again on the same directories, and the
+steps after it run against the new process with the session the first start
+took. Its case holds what the stopped server left, as `disk-snapshot` does,
+so a restart between a write and a readback checks that the write reached the
+disk and was loaded again. The stop comes right after the previous step, so
+a deferred save has only the shutdown to flush it. Scenarios restart for
+settings, chat order, archive and tags, tickets, schedules, provider profiles
+and assignments, saved searches, folders, boards, and canvases.
+
 An HTTP step can append `rawHeaders`, an ordered array of `[name, value]` pairs,
 to its regular `headers`. Unlike Fetch, this writes each pair as a separate
 HTTP/1.1 field, including repeated names. For example:
@@ -248,7 +265,9 @@ A request can hold these placeholders, in a path, a query, a header, or a body:
   day the scenario names shows it under the same placeholder.
 - `{{<step>.body.<path>}}`: the value at `path` in the JSON body of another
   step's response, for example `{{bootstrap.body.storeId}}` or
-  `{{create.body.endpoints[0].id}}`. Use `{{<step>.headers.<name>}}` for a
+  `{{create.body.endpoints[0].id}}`. Brackets also name literal object keys,
+  for example `{{review.body.files[example.txt].patchDigest}}`.
+  Use `{{<step>.headers.<name>}}` for a
   response header, with a lowercase name, for example
   `{{catalog.headers.etag}}`. Both are read from that step's response when
   the step runs, so the recorded request keeps the placeholder and the golden

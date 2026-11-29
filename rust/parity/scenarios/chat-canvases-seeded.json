@@ -156,6 +156,10 @@
       }
     },
     {
+      "name": "restart",
+      "restart": true
+    },
+    {
       "name": "canvases-after-update",
       "http": {
         "method": "GET",

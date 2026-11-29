@@ -1214,6 +1214,10 @@
       }
     },
     {
+      "name": "restart",
+      "restart": true
+    },
+    {
       "name": "management-after-create",
       "http": {
         "method": "GET",

@@ -125,6 +125,10 @@
       }
     },
     {
+      "name": "restart",
+      "restart": true
+    },
+    {
       "name": "folders-after-update",
       "http": {
         "method": "GET",

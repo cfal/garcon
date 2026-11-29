@@ -509,22 +509,38 @@ mod tests {
 
     #[test]
     fn encodes_assignees_without_conflating_colon_or_unicode_usernames() {
-        assert_eq!(
-            ticket_assignee_query(&TicketAssignee::Unassigned(TicketUnassigned::Unassigned)),
-            "unassigned"
-        );
-        assert_eq!(
-            ticket_assignee_query(&TicketAssignee::Owner(TicketOwner::Chat {
-                chat_id: "1000000000000001".into()
-            })),
-            "chat:1000000000000001"
-        );
-        assert_eq!(
-            ticket_assignee_query(&TicketAssignee::Owner(TicketOwner::User {
-                owner_key: "user:\u{03bb}".into()
-            })),
-            "user:user:\u{03bb}"
-        );
+        use crate::ticket_query::{parse_ticket_list_query, ticket_query_params};
+
+        for (owner, wire) in [
+            (
+                TicketAssignee::Unassigned(TicketUnassigned::Unassigned),
+                "unassigned",
+            ),
+            (
+                TicketAssignee::Owner(TicketOwner::Chat {
+                    chat_id: "1000000000000001".into(),
+                }),
+                "chat:1000000000000001",
+            ),
+            (
+                TicketAssignee::Owner(TicketOwner::User {
+                    owner_key: "user:\u{03bb}".into(),
+                }),
+                "user:user:\u{03bb}",
+            ),
+        ] {
+            let encoded = ticket_assignee_query(&owner);
+            assert_eq!(encoded, wire);
+            let query = url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("assignee", &encoded)
+                .finish();
+            let parsed = ticket_query_params(&query).unwrap();
+            assert_eq!(parsed["assignee"], serde_json::to_value(owner).unwrap());
+        }
+        for invalid in ["limit=10&limit=20", "ready=1"] {
+            assert!(ticket_query_params(invalid).is_err(), "{invalid}");
+        }
+        assert!(parse_ticket_list_query(&ticket_query_params("__proto__=bad").unwrap()).is_err());
         assert_eq!(
             ticket_owner_key(&TicketOwner::Executor {
                 executor_id: "local".into()

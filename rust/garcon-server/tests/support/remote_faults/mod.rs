@@ -26,6 +26,7 @@ use garcon_interface::{
 use garcon_js::json::parse;
 use garcon_link::{
     link_handshake::LinkRole,
+    rpc_lane::RpcLane,
     session_transport::SessionTransport,
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
 };
@@ -40,7 +41,8 @@ use tokio::{
 pub use native_provider::{NativeProvider, ResumePause, StartPause, assistant_row};
 #[allow(unused_imports)]
 pub use provider::{
-    AGENT, Provider, assert_unknown, cancelled, chat, context, context_for_chat, resume, start,
+    AGENT, Provider, assert_unknown, cancelled, chat, context, context_for_chat, resume, session,
+    start,
 };
 
 const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -152,7 +154,6 @@ impl Fixture {
             controller_dials,
             _project: temp,
         };
-        fixture.ready_after(None).await;
         (fixture, data.unwrap())
     }
 
@@ -378,6 +379,33 @@ async fn run_both_directions<T>(
     limits: FixtureLimits,
     bind: BindReverseRequests,
     logger: Rc<dyn Logger>,
+    configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
+    mut test: impl AsyncFnMut(&Fixture, T),
+) {
+    run_from_dial(limits, bind, logger, configure, async |fixture, data| {
+        fixture.ready_after(None).await;
+        test(fixture, data).await;
+    })
+    .await;
+}
+
+pub async fn in_both_directions_from_dial(mut test: impl AsyncFnMut(&Fixture)) {
+    run_from_dial(
+        FixtureLimits::default(),
+        Rc::new(|_| {}),
+        default_logger(),
+        |_, _| (),
+        async |fixture, ()| {
+            test(fixture).await;
+        },
+    )
+    .await;
+}
+
+async fn run_from_dial<T>(
+    limits: FixtureLimits,
+    bind: BindReverseRequests,
+    logger: Rc<dyn Logger>,
     mut configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     mut test: impl AsyncFnMut(&Fixture, T),
 ) {
@@ -521,11 +549,25 @@ impl Wire {
         kind: &'static str,
         method: &'static str,
     ) -> mpsc::UnboundedReceiver<Frame> {
-        self.watch(None, kind, method, usize::MAX)
+        self.watch(None, kind, method, usize::MAX, None)
     }
 
     pub fn hold(&self, kind: &'static str, method: &'static str) -> mpsc::UnboundedReceiver<Frame> {
-        self.watch(Some(Action::Hold), kind, method, usize::MAX)
+        self.watch(Some(Action::Hold), kind, method, usize::MAX, None)
+    }
+
+    pub fn hold_bulk(
+        &self,
+        kind: &'static str,
+        method: &'static str,
+    ) -> mpsc::UnboundedReceiver<Frame> {
+        self.watch(
+            Some(Action::Hold),
+            kind,
+            method,
+            usize::MAX,
+            Some(RpcLane::Bulk),
+        )
     }
 
     pub fn disconnect_once(
@@ -542,7 +584,7 @@ impl Wire {
         method: &'static str,
         times: usize,
     ) -> mpsc::UnboundedReceiver<Frame> {
-        self.watch(Some(Action::Disconnect), kind, method, times)
+        self.watch(Some(Action::Disconnect), kind, method, times, None)
     }
 
     fn watch(
@@ -551,11 +593,16 @@ impl Wire {
         kind: &'static str,
         method: &'static str,
         times: usize,
+        lane: Option<RpcLane>,
     ) -> mpsc::UnboundedReceiver<Frame> {
         let (send, receive) = mpsc::unbounded_channel();
         let remaining = std::cell::Cell::new(times);
         self.rules.borrow_mut().push(Box::new(move |frame| {
-            if frame.body["type"] != kind || frame.method != method || remaining.get() == 0 {
+            if frame.body["type"] != kind
+                || frame.method != method
+                || remaining.get() == 0
+                || lane.is_some_and(|lane| frame.session.lane != lane)
+            {
                 return None;
             }
             send.send(Frame {

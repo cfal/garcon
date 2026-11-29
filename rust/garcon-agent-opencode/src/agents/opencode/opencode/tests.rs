@@ -16,8 +16,32 @@ use super::{
 };
 
 mod abort;
+mod fork;
+mod forking;
+mod idle_retirement;
+mod server_death;
 
 type Reply = (ExecutorResult<OpenCodeSdkResult>, oneshot::Sender<()>);
+
+struct ObservedRequest {
+    operation: OpenCodeRequest,
+    parameters: Map<String, Value>,
+    signal: AbortSignal,
+    reply: oneshot::Sender<ExecutorResult<OpenCodeSdkResult>>,
+}
+
+impl ObservedRequest {
+    fn settle(self, result: ExecutorResult<OpenCodeSdkResult>) {
+        assert!(
+            self.reply.send(result).is_ok(),
+            "provider request was dropped"
+        );
+    }
+
+    fn success(self, data: Value) {
+        self.settle(Ok(OpenCodeSdkResult::success(data, 200)));
+    }
+}
 
 struct Client {
     requests: mpsc::UnboundedSender<OpenCodeRequest>,
@@ -31,6 +55,7 @@ struct Client {
     events: Cell<Option<mpsc::UnboundedReceiver<Value>>>,
     subscriptions: RefCell<Vec<AbortSignal>>,
     next_subscription: Cell<Option<oneshot::Sender<()>>>,
+    scripted: RefCell<Option<mpsc::UnboundedSender<ObservedRequest>>>,
 }
 
 #[async_trait(?Send)]
@@ -41,6 +66,22 @@ impl OpenCodeClient for Client {
         parameters: Map<String, Value>,
         signal: &AbortSignal,
     ) -> ExecutorResult<OpenCodeSdkResult> {
+        let scripted = self.scripted.borrow().clone();
+        if let Some(scripted) = scripted {
+            let (reply, receive) = oneshot::channel();
+            assert!(
+                scripted
+                    .send(ObservedRequest {
+                        operation,
+                        parameters,
+                        signal: signal.clone(),
+                        reply,
+                    })
+                    .is_ok(),
+                "provider request observer closed"
+            );
+            return receive.await?;
+        }
         let _ = self.requests.send(operation);
         if operation == OpenCodeRequest::SessionPrompt {
             self.prompt_parameters.replace(Some(parameters));
@@ -111,6 +152,7 @@ struct InstanceFixture {
     client: Rc<Client>,
     terminate: oneshot::Sender<()>,
     observed: oneshot::Receiver<()>,
+    exited: Rc<Cell<bool>>,
     closed: Rc<Cell<u32>>,
     requests: mpsc::UnboundedReceiver<OpenCodeRequest>,
 }
@@ -130,6 +172,7 @@ impl InstanceFixture {
             events: Cell::new(None),
             subscriptions: RefCell::new(Vec::new()),
             next_subscription: Cell::new(None),
+            scripted: RefCell::new(None),
         });
         let (terminate, receive) = oneshot::channel();
         let (observed, wait_observed) = oneshot::channel();
@@ -158,7 +201,10 @@ impl InstanceFixture {
                 }
             })),
             termination: Some(termination),
-            exit_observed: Some(Rc::new(move || exited.get())),
+            exit_observed: Some(Rc::new({
+                let exited = exited.clone();
+                move || exited.get()
+            })),
         };
         let instance = Rc::new(OpenCodeInstance {
             client: client.clone(),
@@ -171,6 +217,7 @@ impl InstanceFixture {
             client,
             terminate,
             observed: wait_observed,
+            exited,
             closed,
             requests: receive_requests,
         }
@@ -188,13 +235,54 @@ impl InstanceFixture {
     }
 }
 
+struct ScriptedEndpoint {
+    instance: InstanceFixture,
+    requests: mpsc::UnboundedReceiver<ObservedRequest>,
+}
+
+impl ScriptedEndpoint {
+    fn new() -> Self {
+        let instance = InstanceFixture::new(true);
+        let (scripted, requests) = mpsc::unbounded_channel();
+        instance.client.scripted.replace(Some(scripted));
+        Self { instance, requests }
+    }
+
+    async fn request(&mut self, operation: OpenCodeRequest) -> ObservedRequest {
+        let request = tokio::time::timeout(std::time::Duration::from_secs(2), self.requests.recv())
+            .await
+            .expect("provider request not dispatched")
+            .unwrap();
+        assert_eq!(request.operation, operation);
+        request
+    }
+
+    async fn exit(self, runtime: &OpenCodeRuntime) -> mpsc::UnboundedReceiver<ObservedRequest> {
+        self.instance.exit(runtime).await;
+        self.requests
+    }
+}
+
 fn runtime(fixtures: &[&InstanceFixture]) -> Rc<OpenCodeRuntime> {
-    runtime_with_clock(fixtures, Rc::new(ManualClock::new(1000)))
+    runtime_with_options(fixtures, OpenCodeRuntimeOptions::default())
 }
 
 fn runtime_with_clock(
     fixtures: &[&InstanceFixture],
     clock: Rc<ManualClock>,
+) -> Rc<OpenCodeRuntime> {
+    runtime_with_options(
+        fixtures,
+        OpenCodeRuntimeOptions {
+            clock: Some(clock),
+            ..Default::default()
+        },
+    )
+}
+
+fn runtime_with_options(
+    fixtures: &[&InstanceFixture],
+    options: OpenCodeRuntimeOptions,
 ) -> Rc<OpenCodeRuntime> {
     let instances = RefCell::new(
         fixtures
@@ -204,17 +292,19 @@ fn runtime_with_clock(
             .collect::<Vec<_>>(),
     );
     OpenCodeRuntime::new(OpenCodeRuntimeOptions {
-        clock: Some(clock),
-        request_timeout_ms: Some(1000.0),
+        clock: options
+            .clock
+            .or_else(|| Some(Rc::new(ManualClock::new(1000)))),
+        request_timeout_ms: options.request_timeout_ms.or(Some(1000.0)),
         startup_timeout_ms: Some(1000.0),
         unavailable_retry_ms: Some(1000.0),
-        sse_heartbeat_timeout_ms: Some(1000.0),
+        sse_heartbeat_timeout_ms: options.sse_heartbeat_timeout_ms.or(Some(1000.0)),
         sse_retry_delay_ms: Some(100.0),
         create_instance: Some(Rc::new(move |_| {
             let instance = instances.borrow_mut().pop();
             async move { instance.ok_or_else(|| error("Error", "unexpected spawn")) }.boxed_local()
         })),
-        ..Default::default()
+        ..options
     })
 }
 
@@ -446,7 +536,7 @@ async fn prompt_response_publishes_rows_before_its_terminal_and_retires_its_rout
 }
 
 #[tokio::test(start_paused = true)]
-async fn one_shot_fences_a_created_session_on_process_death() {
+async fn fences_a_one_shot_query_whose_session_creation_crosses_the_death() {
     LocalSet::new()
         .run_until(async {
             let mut first = InstanceFixture::new(true);

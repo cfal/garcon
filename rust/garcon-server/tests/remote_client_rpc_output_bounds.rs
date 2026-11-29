@@ -181,6 +181,7 @@ struct History {
     rows: RefCell<Option<Vec<AgentImportedTranscriptRow>>>,
     keep_open: Cell<bool>,
     closed: Rc<Cell<usize>>,
+    opened: Cell<Option<oneshot::Sender<CancellationToken>>>,
 }
 
 struct MarkClosed(Rc<Cell<usize>>);
@@ -194,12 +195,15 @@ impl Drop for MarkClosed {
 impl AgentHistoryImport for History {
     fn load(
         &self,
-        _: AgentHistoryImportRequest,
+        request: AgentHistoryImportRequest,
         _: Option<AgentInstanceCallOptions>,
     ) -> AgentHistoryStream<'_> {
         let batch = self.rows.borrow_mut().take();
         let closed = MarkClosed(self.closed.clone());
         let keep_open = self.keep_open.get();
+        if let Some(opened) = self.opened.take() {
+            opened.send(request.signal).unwrap();
+        }
         stream::unfold((batch, closed), move |(batch, closed)| async move {
             if let Some(rows) = batch {
                 Some((Ok(rows), (None, closed)))
@@ -221,72 +225,161 @@ fn history_row(text: &str) -> AgentImportedTranscriptRow {
     }
 }
 
+fn install_history(
+    _: garcon_interface::resources::AgentResourceScope,
+    integration: &mut AgentIntegration,
+) -> Rc<History> {
+    let source = Rc::new(History::default());
+    integration.native_history_import = Some(source.clone());
+    source
+}
+
+// Mirrors server/remote/__tests__/resource-lifecycle.test.ts.
+#[tokio::test]
+async fn cancelling_history_reaches_and_closes_the_worker_reader() {
+    in_both_directions_with_provider(install_history, async |fixture, source| {
+        let integration = fixture.integration().await;
+        let history = integration.native_history_import.as_ref().unwrap();
+        let (opened, entered) = oneshot::channel();
+        source.opened.set(Some(opened));
+        source.keep_open.set(true);
+        let caller = CancellationToken::new();
+        let mut requests = fixture.from_controller.observe("request", "history.next");
+        let mut rows = history.load(
+            AgentHistoryImportRequest {
+                chat: chat(&fixture.project),
+                signal: caller.clone(),
+            },
+            None,
+        );
+        let mut next = Box::pin(rows.next());
+        let worker = tokio::select! {
+            result = &mut next => panic!("reader finished before cancellation: {result:?}"),
+            worker = async {
+                let worker = entered.await.unwrap();
+                for page in 0..4 {
+                    assert_eq!(requests.recv().await.unwrap().body["request"]["page"].as_f64(), Some(f64::from(page)));
+                }
+                worker
+            } => worker,
+        };
+        assert!(!worker.is_cancelled());
+        caller.cancel();
+        assert_unknown(next.await.unwrap().unwrap_err().as_ref());
+        worker.cancelled().await;
+        while source.closed.get() == 0 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(source.closed.get(), 1);
+        assert!(requests.try_recv().is_err());
+        assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn history_admits_four_pages_before_the_first_reply_and_yields_in_order() {
+    in_both_directions_with_provider(install_history, async |fixture, source| {
+        let integration = fixture.integration().await;
+        let history = integration.native_history_import.as_ref().unwrap();
+        let expected: Vec<_> = (0..10).map(|n| format!("page {n}:{}", "x".repeat(600 * 1024))).collect();
+        source.rows.replace(Some(expected.iter().map(|text| history_row(text)).collect()));
+        let mut requests = fixture.from_controller.observe("request", "history.next");
+        let mut replies = fixture.from_worker.hold("result", "history.next");
+        let mut pages = history.load(AgentHistoryImportRequest { chat: chat(&fixture.project), signal: CancellationToken::new() }, None);
+        let loading = async {
+            let mut contents = Vec::new();
+            while let Some(page) = pages.next().await {
+                for row in page.unwrap() {
+                    let ChatMessage::Assistant(message) = row.message else { panic!("expected assistant history"); };
+                    contents.push(message.content);
+                }
+            }
+            contents
+        };
+        tokio::pin!(loading);
+        let held = async {
+            let mut frames = Vec::new();
+            for page in 0..4 {
+                assert_eq!(requests.recv().await.unwrap().body["request"]["page"].as_f64(), Some(f64::from(page)));
+                frames.push(replies.recv().await.unwrap());
+            }
+            assert!(requests.try_recv().is_err());
+            frames
+        };
+        tokio::select! {
+            early = &mut loading => panic!("history returned {} rows before any page was released", early.len()),
+            frames = held => {
+                drop(replies);
+                for reply in frames.into_iter().rev() {
+                    reply.release();
+                }
+            }
+        }
+        assert_eq!(loading.await, expected);
+        assert_eq!(source.closed.get(), 1);
+    }).await;
+}
+
 #[tokio::test]
 async fn large_history_is_paged_and_an_oversized_row_closes_only_its_reader() {
-    in_both_directions_with_provider(
-        |_, integration| {
-            let source = Rc::new(History::default());
-            integration.native_history_import = Some(source.clone());
-            source
-        },
-        async |fixture, source| {
-            let integration = fixture.integration().await;
-            let ctx = context(&integration, &fixture.project, "unrelated").await;
-            let (entered, entry) = oneshot::channel();
-            let (release, wait) = oneshot::channel();
-            fixture.provider.launch_pause.set(Some((entered, wait)));
-            let mut unrelated = Box::pin(integration.execution.start(start(ctx), None));
-            assert!(poll!(&mut unrelated).is_pending());
-            entry.await.unwrap();
-            let old = fixture.controller.current().unwrap();
-            let history = integration.native_history_import.as_ref().unwrap();
-            let request = || AgentHistoryImportRequest {
-                chat: chat(&fixture.project),
-                signal: CancellationToken::new(),
-            };
-            source
-                .rows
-                .replace(Some(vec![history_row(&"x".repeat(64 * 1024)); 272]));
-            let mut page_count = 0;
-            let mut row_count = 0;
-            let mut pages = history.load(request(), None);
-            while let Some(page) = pages.next().await {
-                let page = page.unwrap();
-                assert!(serde_json::to_vec(&page).unwrap().len() < 1024 * 1024);
-                page_count += 1;
-                row_count += page.len();
-            }
-            assert_eq!(row_count, 272);
-            assert!(page_count > 1);
-            let escaped = "\"".repeat(5 * 1024 * 1024);
-            source.rows.replace(Some(vec![history_row(&escaped)]));
-            let mut pages = history.load(request(), None);
-            let page = pages.next().await.unwrap().unwrap();
-            assert_eq!(page.len(), 1);
-            let ChatMessage::Assistant(message) = &page[0].message else {
-                panic!("expected escaped assistant message");
-            };
-            assert_eq!(message.content, escaped);
-            assert!(pages.next().await.is_none());
-            let previous = source.closed.get();
-            source.keep_open.set(true);
-            source.rows.replace(Some(vec![history_row(
-                &"x".repeat(SESSION_MESSAGE_BYTES + 1024),
-            )]));
-            let mut pages = history.load(request(), None);
-            let error = pages.next().await.unwrap().unwrap_err();
-            assert_eq!(
-                as_agent_call_error(error.as_ref()).unwrap().outcome,
-                AgentDeliveryOutcome::Rejected
-            );
-            assert_eq!(source.closed.get(), previous + 1);
-            assert!(poll!(&mut unrelated).is_pending());
-            release.send(()).unwrap();
-            unrelated.await.unwrap();
-            assert_eq!(fixture.controller.current().unwrap().id, old.id);
-            assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);
-        },
-    )
+    in_both_directions_with_provider(install_history, async |fixture, source| {
+        let integration = fixture.integration().await;
+        let ctx = context(&integration, &fixture.project, "unrelated").await;
+        let (entered, entry) = oneshot::channel();
+        let (release, wait) = oneshot::channel();
+        fixture.provider.launch_pause.set(Some((entered, wait)));
+        let mut unrelated = Box::pin(integration.execution.start(start(ctx), None));
+        assert!(poll!(&mut unrelated).is_pending());
+        entry.await.unwrap();
+        let old = fixture.controller.current().unwrap();
+        let history = integration.native_history_import.as_ref().unwrap();
+        let request = || AgentHistoryImportRequest {
+            chat: chat(&fixture.project),
+            signal: CancellationToken::new(),
+        };
+        source
+            .rows
+            .replace(Some(vec![history_row(&"x".repeat(64 * 1024)); 272]));
+        let mut page_count = 0;
+        let mut row_count = 0;
+        let mut pages = history.load(request(), None);
+        while let Some(page) = pages.next().await {
+            let page = page.unwrap();
+            assert!(serde_json::to_vec(&page).unwrap().len() < 1024 * 1024);
+            page_count += 1;
+            row_count += page.len();
+        }
+        assert_eq!(row_count, 272);
+        assert!(page_count > 1);
+        let escaped = "\"".repeat(5 * 1024 * 1024);
+        source.rows.replace(Some(vec![history_row(&escaped)]));
+        let mut pages = history.load(request(), None);
+        let page = pages.next().await.unwrap().unwrap();
+        assert_eq!(page.len(), 1);
+        let ChatMessage::Assistant(message) = &page[0].message else {
+            panic!("expected escaped assistant message");
+        };
+        assert_eq!(message.content, escaped);
+        assert!(pages.next().await.is_none());
+        let previous = source.closed.get();
+        source.keep_open.set(true);
+        source.rows.replace(Some(vec![history_row(
+            &"x".repeat(SESSION_MESSAGE_BYTES + 1024),
+        )]));
+        let mut pages = history.load(request(), None);
+        let error = pages.next().await.unwrap().unwrap_err();
+        assert_eq!(
+            as_agent_call_error(error.as_ref()).unwrap().outcome,
+            AgentDeliveryOutcome::Rejected
+        );
+        assert_eq!(source.closed.get(), previous + 1);
+        assert!(poll!(&mut unrelated).is_pending());
+        release.send(()).unwrap();
+        unrelated.await.unwrap();
+        assert_eq!(fixture.controller.current().unwrap().id, old.id);
+        assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);
+    })
     .await;
 }
 
