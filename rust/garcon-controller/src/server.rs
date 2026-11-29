@@ -20,8 +20,10 @@ use garcon_base::server_runtime::{
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
+use garcon_execution::remote_client::cli_dispatcher::ControllerCliDispatcher;
 use garcon_http::app_title::resolve_public_app_title;
 use garcon_http::compose_routes::compose_routes;
+use garcon_http::controller_cli_routes::HttpControllerCliRoutes;
 use garcon_http::http_request::HttpAuthentication;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter};
 use garcon_http::listener::Listener;
@@ -40,7 +42,7 @@ use garcon_http::routes::{
     terminals::create_terminal_routes,
     tickets::create_ticket_routes,
 };
-use garcon_http::ws::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets};
+use garcon_http::ws::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, ExecutorSockets};
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_interface::host::AgentApiProviderReader;
 use garcon_interface::resources::ExecutorResult;
@@ -87,6 +89,7 @@ pub struct Controller {
     listener: JoinHandle<()>,
     auth_routes: Rc<AuthRoutes>,
     browser_sockets: Rc<BrowserSockets>,
+    executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
@@ -245,6 +248,7 @@ impl Controller {
             instance_id,
             auth_routes,
             browser_sockets,
+            executor_sockets,
             chats,
             providers,
             executors,
@@ -289,6 +293,7 @@ impl Controller {
             listener,
             auth_routes,
             browser_sockets,
+            executor_sockets,
             chats,
             providers,
             executors,
@@ -323,6 +328,7 @@ impl Controller {
         self.providers.drain().await;
         self.executors.drain().await;
         let chats = self.chats.dispose(reserved).await;
+        self.executor_sockets.close();
         self.executor_changes.stop().await;
         self.boards.drain().await;
         self.canvases.drain().await;
@@ -346,6 +352,7 @@ struct BoundController {
     instance_id: String,
     auth_routes: Rc<AuthRoutes>,
     browser_sockets: Rc<BrowserSockets>,
+    executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
@@ -457,6 +464,10 @@ async fn bind_controller(
     let browser_sockets = chats.sockets.clone();
     let boards = chats.boards.clone();
     let bound = async {
+        let executor_sockets = Rc::new(ExecutorSockets::new({
+            let manager = Rc::downgrade(&chats.execution.manager);
+            move |executor_id| manager.upgrade()?.inbound_link(executor_id)
+        })?);
         let settings = chats.settings.clone();
         let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
@@ -536,6 +547,7 @@ async fn bind_controller(
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),
         ])?;
+        let cli_routes = Rc::new(HttpControllerCliRoutes::new(&routes, unported_log.clone()));
         let router = HttpRouter::new(
             routes,
             HttpRouteOptions {
@@ -543,7 +555,7 @@ async fn bind_controller(
                 auth_disabled: config.auth_disabled,
                 compression_enabled: config.http_compression_enabled,
                 server_instance_id: Some(runtime.identity.instance_id.clone()),
-                shutting_down,
+                shutting_down: shutting_down.clone(),
                 unported_log,
             },
             Rc::new(HttpAuthentication::new(
@@ -551,12 +563,30 @@ async fn bind_controller(
                 runtime.local_capability.clone(),
             )),
         )?
-        .with_browser_sockets(browser_sockets.clone());
+        .with_browser_sockets(browser_sockets.clone())
+        .with_executor_sockets(executor_sockets.clone());
         let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
-        Ok::<_, Box<dyn Error>>((router, listener, address, runtime_file, tickets))
+        chats
+            .execution
+            .manager
+            .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
+                cli_routes,
+                runtime.identity.instance_id.clone(),
+                config.workspace_name.clone(),
+                Rc::new(move || shutting_down.get()),
+                chats.activities.clone(),
+            )));
+        Ok::<_, Box<dyn Error>>((
+            router,
+            listener,
+            address,
+            runtime_file,
+            tickets,
+            executor_sockets,
+        ))
     }
     .await;
-    let (router, listener, address, runtime_file, tickets) = match bound {
+    let (router, listener, address, runtime_file, tickets, executor_sockets) = match bound {
         Ok(bound) => bound,
         Err(error) => {
             let reserved = chats.quiesce_execution();
@@ -582,6 +612,7 @@ async fn bind_controller(
         instance_id: runtime.identity.instance_id.clone(),
         auth_routes,
         browser_sockets,
+        executor_sockets,
         chats,
         providers,
         executors,
