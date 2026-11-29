@@ -55,6 +55,7 @@ use tokio::sync::{Notify, oneshot};
 use super::{super::ServerEventWiringDeps, *};
 
 mod activity_recovery;
+mod ordering;
 
 const CHAT: &str = "1000000000000001";
 const TURN: &str = "turn-1";
@@ -250,15 +251,15 @@ impl MetadataTranscriptSource for PreviewSource {
 }
 
 #[derive(Default)]
-struct Processing(Cell<bool>);
+struct Processing(Cell<bool>, RefCell<Vec<String>>);
 
 impl RunningChatSource for Processing {
-    fn is_chat_running(&self, _: &str) -> bool {
-        false
+    fn is_chat_running(&self, chat: &str) -> bool {
+        self.1.borrow().iter().any(|running| running == chat)
     }
 
     fn get_running_chat_ids_snapshot(&self) -> Vec<String> {
-        vec![]
+        self.1.borrow().clone()
     }
 }
 
@@ -314,6 +315,9 @@ struct Fixture {
 struct FixturePorts {
     input_transcript: Option<Rc<dyn AcceptedInputTranscriptPort>>,
     outcome_reader: Option<Rc<dyn garcon_chats::metadata_store::MetadataOutcomeReader>>,
+    replace_metadata: Option<Rc<super::super::ReplaceChatMetadata>>,
+    reconnecting_chat: Option<(&'static str, Rc<Cell<bool>>)>,
+    command_clock: Option<Rc<dyn Clock>>,
 }
 
 impl Fixture {
@@ -371,6 +375,9 @@ impl Fixture {
         let agents = agents(ledger.clone());
         let mut ports = ports(&store, &ledger);
         let outcome_reader = ports.outcome_reader.take();
+        let replace_metadata = ports.replace_metadata.take();
+        let reconnecting_chat = ports.reconnecting_chat.take();
+        let command_clock = ports.command_clock.take();
         let coordinator = coordinator(clock.clone(), ports);
         let processing = Rc::new(Processing::default());
         let reservations = reservations(&coordinator, &processing);
@@ -391,11 +398,16 @@ impl Fixture {
             processing: Rc::new(ChatProcessingActivity {
                 running: processing.clone(),
                 reservations,
-                is_chat_executor_reconnecting: Rc::new(|_| false),
+                is_chat_executor_reconnecting: Rc::new(move |chat| {
+                    reconnecting_chat
+                        .as_ref()
+                        .is_some_and(|(id, reconnecting)| *id == chat && reconnecting.get())
+                }),
             }),
             feeds: Rc::new(ChatTransientFeedStore::new("fixture-instance".into()).unwrap()),
             activities: Rc::default(),
-            replace_metadata: Rc::new(|_, _| async { Ok(()) }.boxed_local()),
+            replace_metadata: replace_metadata
+                .unwrap_or_else(|| Rc::new(|_, _| async { Ok(()) }.boxed_local())),
             resend_candidates: Rc::new(|_| Ok(vec![])),
             publish: {
                 let events = events.clone();
@@ -414,7 +426,13 @@ impl Fixture {
                 })
             },
         });
-        let commands = Rc::new(CommandLedger::new(Default::default(), clock.clone()).unwrap());
+        let commands = Rc::new(
+            CommandLedger::new(
+                Default::default(),
+                command_clock.unwrap_or_else(|| clock.clone()),
+            )
+            .unwrap(),
+        );
         let execution_events = wiring
             .wire_execution(
                 &coordinator,
