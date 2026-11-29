@@ -1,0 +1,191 @@
+# Execution unit test disposition
+
+This table distinguishes verified Rust assertions from related coverage that
+does not reproduce the original boundary or interleaving. Case identifiers
+refer to the JSONL recordings, exercised by the named Rust replay fixture.
+
+## Queue drainer
+
+Source: [queue-drainer.test.js](../../../server/controller/chat-execution/__tests__/queue-drainer.test.js).
+Rust: [execution_delivery_recordings](execution_delivery.rs) and
+[`queueDrainerTrace`](cases/execution-delivery/cases.jsonl).
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| leaves queued inputs untouched when the node goes offline while waiting for admission | `queueDrainerTrace#0`. |
+| discards a prepared input when queue removal fails after transcript admission | `queueDrainerTrace#1`. |
+| does not commit finalization for a turn dropped during shutdown | `queueDrainerTrace#2`. |
+| removes a blocked preamble slash command and drains the next queued turn | `queueDrainerTrace#3`. |
+| observes a provider rejection after the execution attempt settles first | `queueDrainerTrace#4`. |
+| runs the dequeue transition and synchronous admission inside the selection admission lock | `queueDrainerTrace#5` (lock recorded during synchronous admission). |
+| pauses an unavailable queue before dequeue or transcript admission | `queueDrainerTrace#6`. |
+| does not create a hidden pause for an unavailable control-only lane | `queueDrainerTrace#7`. |
+| rechecks visible pause eligibility after project resolution | `queueDrainerTrace#8`. |
+| does not resolve empty, paused, or steering-blocked queues | `queueDrainerTrace#9-11`. |
+| halts after deferred resolution when Stop acquires suppression | `queueDrainerTrace#12`. |
+| admits and dispatches a queued entry with its attachments | `queueDrainerTrace#13`. |
+| pauses on an attachment entry the current selection rejects without consuming it | `queueDrainerTrace#14`. |
+| waits for readiness instead of pausing when attachment admission is retryable | `queueDrainerTrace#15`. |
+
+## Queued steering delivery
+
+Source: [queued-steer-delivery.test.js](../../../server/controller/chat-execution/__tests__/queued-steer-delivery.test.js).
+Rust: [execution_delivery_recordings](execution_delivery.rs) and
+[`queuedDeliveryTrace`](cases/execution-delivery/cases.jsonl).
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| delivers queued steers in order and preserves the queued turn attachments: %j | `queuedDeliveryTrace#0-1`. |
+| resolves file context for the steer it delivers | `queuedDeliveryTrace#2`. |
+| keeps steers queued while the turn cannot take them or the queue is paused | `queuedDeliveryTrace#3-4`. |
+| holds a steer back when the queue is paused while its delivery is prepared | `queuedDeliveryTrace#5`. |
+| leaves an entry without a submission identity for the drain | `queuedDeliveryTrace#6`. |
+| releases a steer that was refused before it was recorded | `queuedDeliveryTrace#7`. |
+| does not offer queued steers again to a turn that refused one before recording it | `queuedDeliveryTrace#8`. |
+| consumes a steer that was recorded but not delivered | `queuedDeliveryTrace#9`. |
+| runs again when a request arrives during a pass | `queuedDeliveryTrace#10`. |
+| runs a pass requested during a failed one | `queuedDeliveryTrace#11`. |
+| stops without delivering when target capture fails | `queuedDeliveryTrace#12`. |
+
+## Inline steering delivery
+
+Source: [steer-input-delivery.test.js](../../../server/controller/chat-execution/__tests__/steer-input-delivery.test.js).
+The table refers to [execution_delivery.rs](execution_delivery.rs).
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| refuses a turn that cannot take steering yet before admitting the input | `refuses_a_turn_that_cannot_take_steering_yet_before_admitting_the_input`. |
+| admits the input before delivering it to a steerable turn | `admits_the_input_before_delivering_it_to_a_steerable_turn`. |
+| does not authorize resubmitting an admitted question after %s | `does_not_authorize_resubmitting_an_admitted_question_after_provider_rejection`; tests no-active-turn and turn-changed. |
+| does not authorize another route when the captured turn settles after question admission | `does_not_authorize_another_route_when_the_captured_turn_settles_after_question_admission`. |
+
+## Accepted input
+
+Source: [accepted-input-handler.test.js](../../../server/controller/chat-execution/__tests__/accepted-input-handler.test.js).
+Rust: [accepted input trace](support/accepted_input_handler_trace.rs) and
+[`acceptedInputHandlerTrace`](cases/execution-helpers/cases.jsonl).
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| settles an enqueue before requesting dispatch | `acceptedInputHandlerTrace#0`. |
+| queues a steer under its submission identity before requesting dispatch | `acceptedInputHandlerTrace#25`. |
+| records a queued steer that could not be created as a failed steer | `acceptedInputHandlerTrace#1`. |
+| keeps a queued message as a steer and settles it | `acceptedInputHandlerTrace#2`. |
+| settles a queue move with every concurrency precondition | `acceptedInputHandlerTrace#22`. |
+| records synchronous admission rejection without mutating the transcript | `acceptedInputHandlerTrace#26`. |
+| settles a committed duplicate without dispatching it again | `acceptedInputHandlerTrace#3-4`. |
+| skips control, preparation, and project admission for a matching input | `acceptedInputHandlerTrace#3`. |
+| does not count a slow preparation, such as a native fork, against the deadline | `acceptedInputHandlerTrace#5`. |
+| leaves the deadline in place after a quick preparation of any kind | `acceptedInputHandlerTrace#28`. |
+| ends a budget spent before the preparation began at once | `acceptedInputHandlerTrace#6`. |
+| keeps background admission without a deadline | The no-deadline schedule/prepare paths in `acceptedInputHandlerTrace#7-10`. |
+| checks admission within the given deadline without a preparation | `acceptedInputHandlerTrace#27`. |
+| compensates preparation when the project is unavailable before transcript admission | `acceptedInputHandlerTrace#6` records compensation before settlement and release. |
+| rejects compact when the project is unavailable and releases ownership | `acceptedInputHandlerTrace#13`. |
+| admits direct presentation without exposing it to provider run options | `acceptedInputHandlerTrace#5`. |
+| settles a detached startup failure before release without compensating accepted creation | `acceptedInputHandlerTrace#10`. |
+| rolls back preparation before releasing admission on pre-schedule failure | `acceptedInputHandlerTrace#9`. |
+| retains a prepared target when preambles block its opening slash command | `acceptedInputHandlerTrace#7`. |
+| finishes initial-input settlement before release after %s | `acceptedInputHandlerTrace#11-12, #31-32` exercise compensation and settlement for uncertain launch, setup failure, ordinary failure, and expired reconnect deadline. Missing: observing the reservation release during these four failures. |
+| settles strict steering without creating a queue fallback | `acceptedInputHandlerTrace#14`. |
+| reserves and consumes the queue head around accepted native steering | `acceptedInputHandlerTrace#15`. |
+| releases the queue source after definite non-delivery | `acceptedInputHandlerTrace#17`. |
+| consumes the queue source after an unknown native outcome | `acceptedInputHandlerTrace#16`. |
+| pauses the source when accepted steering cannot be consumed | `acceptedInputHandlerTrace#18`. |
+| reports recovery failure when release and compensation both fail | `acceptedInputHandlerTrace#19`. |
+| preserves a reservation rejection when ledger settlement also fails | `acceptedInputHandlerTrace#20`. |
+| requeues and pauses a recoverable queue steer | `acceptedInputHandlerTrace#21`. |
+
+## Coordinator
+
+Source: [chat-execution-coordinator.test.js](../../../server/controller/chat-execution/__tests__/chat-execution-coordinator.test.js).
+Rust: [execution_coordinator.rs](execution_coordinator.rs),
+[coordinator recordings](cases/execution-coordinator/cases.jsonl), and the
+[execution delivery recordings](cases/execution-delivery/cases.jsonl)
+where control dispatch or queue ownership is tested at its own boundary.
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| retains a committed terminal owner across Stop and interrupt-and-send while cwd settles | `coordinatorTrace#3` (`terminal`). |
+| pauses waiting literal work after a direct %s terminal | `pauses_waiting_literal_work_after_a_direct_terminal_failure`, all three failure modes. |
+| pauses literal work when direct admission fails before a terminal exists | `pauses_literal_work_when_direct_admission_fails_before_a_terminal_exists`. |
+| admits server control input on literal targets | `admits_server_control_input_on_literal_targets`. |
+| releases direct ownership after startup compensation removes the chat (terminal committed: %s) | `releases_direct_ownership_after_startup_compensation_removes_the_chat`, with and without a committed terminal. |
+| stops a startup before a provider run exists and fences its late completion from a successor | `coordinatorTrace#1` (`startup`). |
+| excludes direct execution until a transcript snapshot is released | `coordinatorTrace#4` (`snapshot`). |
+| defers a requested queue drain until a transcript snapshot is released | `coordinatorTrace#4` (`snapshot`). |
+| leaves a resumed queue unowned and untouched until its executor is ready | `leaves_a_resumed_queue_unowned_and_untouched_until_its_executor_is_ready`. |
+| [TLV5-L04.03-CORE-UNIT-01] keeps future-turn inputs out of the transcript until dequeue | `leaves_a_resumed_queue_unowned_and_untouched_until_its_executor_is_ready` asserts no admission at enqueue and then transcript admission before launching. |
+| removes a committed duplicate without dispatching it again | `queueDrainerTrace#17`. |
+| admits queued schedules under the current execution policy | Missing at the coordinator's policy boundary. |
+| does not restore a committed queue input when provider dispatch fails | `queueDrainerTrace#18`. |
+| pauses the remaining queue before releasing a failed queued turn | Missing: the pause versus reservation release order. |
+| holds direct ownership until the matching run-ended signal | `holds_direct_ownership_until_the_matching_run_ended_signal` tests both unrelated and matching terminals. |
+| preserves a direct-turn failure when the follow-on drain also fails | Missing: both failures in the same run. |
+| releases direct ownership when the follow-on drain fails | Missing. |
+| delivers control steering without admitting or cleaning up user input | `execution_delivery.rs::uses_the_captured_emitting_turn_steer_exactly_once` and `controlDeliveryTrace`; missing coordinator-level input-admission counters. |
+| falls back once when the emitting turn settles during asynchronous target capture | Missing: the control-delivery fallback tests wait for the captured attempt, but do not retire it mid-capture. |
+| queues server control input instead of steering a successor after target capture | Missing: delivery's mismatched-successor refusal does not observe the queued control entry. |
+| offers server control input and returns a running turn it did not reach without waiting for it | `coordinatorTrace#11` (`fallback`) checks the offer contains the exact emitting attempt before release. |
+| captures and steers server control input within one interactive deadline | `coordinatorTrace#11` supplies a deadline; missing separate assertions on capture and delivery. |
+| steers background server control input without an interactive deadline | `coordinatorTrace#12` (`ambiguous`) takes a background steer path; missing deadline propagation assertions. |
+| queues server control after unavailable ${failureAt} and exact-attempt settlement | `coordinatorTrace#11` records queueing after definitive rejection and exact-attempt settlement. Missing unavailable target capture and delivery variants. |
+| schedules control input only after unavailable ${failureAt} and emitting-attempt settlement | Missing: both unavailable edges followed by direct scheduling. |
+| keeps user target capture fail-fast when the node is unavailable | Missing at coordinator entry. |
+| cancels control fallback while waiting after failed target capture | `execution_delivery.rs::aborts_while_waiting_for_the_emitting_attempt_to_settle` covers cancellation during fallback. Missing failed capture as its trigger. |
+| does not fall back after steering accepts without preparing delivery | `execution_delivery.rs::an_acceptance_without_the_pre_send_checkpoint_is_uncertain` and `coordinatorTrace#12`. |
+| queues ticket %s even when the active turn would acknowledge but not sample a steer | Missing: the ticket-targeting policy for both report variants. |
+| steers inter-agent control input to the active target before queue admission | `execution_delivery.rs::uses_the_captured_emitting_turn_steer_exactly_once`; missing coordinator's prohibition on creating an entry. |
+| queues inter-agent control input after a definitively rejected attempt settles | `coordinatorTrace#11` (`fallback`). |
+| drains queued inter-agent control input with a receipt and no user admission | `coordinatorTrace#8` (`receipt`). |
+| queues inter-agent control input behind a shared pause without steering | Missing. |
+| serializes a handoff decision against control enqueue without locking other chats | Missing: the competing control enqueue and independent chat. |
+| drains preserved control input after the public queue is cleared | Control transition cases retain the control lane. Missing: subsequent coordinator receipt and dispatch. |
+| retains queued control input when receipt admission fails | `coordinatorTrace#9` (`receipt-failure`). |
+| drops stale-view controls before receipt admission (${receipt === null ? 'null' : 'received'} receipt) | `coordinatorTrace#10` (`stale`) and `drops_a_stale_view_control_without_a_receipt_before_dispatch`. |
+| preserves a control entry when view validation fails with a storage error | Missing: error is distinct from a false validation result. |
+| continues the control lane after dispatch failure without pausing the user queue | Missing. |
+| [TLV5-CHAT-ID-DISCOVERY.04-CORE-HIDDEN-RUN-UNIT-01] schedules a control turn without admitting user input | `coordinatorTrace#5` (`hidden`). |
+| rejects a hidden control run when the project is unavailable and releases ownership | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, project case. |
+| releases hidden control ownership when run options cannot be resolved | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, run options case. |
+| blocks hidden control delivery when pause state exists without entries | `coordinatorTrace#6` (`hidden-paused`). |
+| blocks hidden control delivery while chat deletion is suppressing execution | Missing: deletion suppression held during a hidden delivery. |
+| blocks hidden control delivery after the chat leaves the registry | `coordinatorTrace#7` (`hidden-missing`). |
+| reports pending queue work after unsupported steering and releases ownership | Missing at coordinator entry. |
+| runs a queued steer as the next turn when no turn is running | Missing: queue scheduling/receipt must distinguish steer from normal queued turn. |
+| steers a queued steer into the active turn once its run reports that it can take it | `queuedDeliveryTrace#3-4` cover delivery eligibility, not the coordinator wake wiring. |
+| treats an accepted queued steer without preparation as an unknown outcome | Missing: the inline checkpoint test does not pin queue consumption or pause. |
+| retires an interrupted run immediately and starts its queued successor | `coordinatorTrace#16` drains input queued during plain Stop; missing the interrupt-and-send successor case. |
+| ignores a late provider rejection after interruption | Missing: the startup trace returns late success instead of rejection. |
+| pauses queued work for a plain Stop instead of draining it | `coordinatorTrace#13` (`plain-stop`). |
+| drains input requested while Stop suppression is active | `coordinatorTrace#16` (`suppressed-drain`). |
+| stops a reserved turn before the provider run starts | `stops_reserved_and_dequeued_turns_before_the_provider_run_starts`, direct case. |
+| cancels reserved admission before waiting for provider interruption | `dropping_stop_waiter_does_not_cancel_provider_interrupt_or_state_cleanup` checks admission cancellation while the provider abort is held; `coordinatorTrace#1` checks the Stop outcome. |
+| stops a dequeued turn before the provider run starts | `stops_reserved_and_dequeued_turns_before_the_provider_run_starts`, dequeue case. |
+| treats interruption while idle as a no-op | `treats_interruption_while_idle_as_a_no_op`. |
+| coalesces simultaneous interruption requests around one provider abort | `coordinatorTrace#2` (`coalesced`); one abort while both waits are pending. |
+| clears ephemeral queue and ownership state when a chat is deleted | `coordinatorTrace#15` (`deletion`). |
+
+## Queue receipts and steering boundaries
+
+Files in the first column are relative to `server/controller/`. Counts
+are source declarations, not expanded parameter sets.
+
+| Original file | Titles | Rust coverage and gaps |
+| --- | ---: | --- |
+| `chat-execution/__tests__/queue-clear-steering.test.ts` | 1 | `queued_delivery_trace::clear_cannot_retire_a_reserved_steer_during_delivery` covers accepted, refused after admission, and refused before admission. |
+| `chat-execution/__tests__/queue-dispatch-receipts.test.ts` | 3 | `control_operations::discarding_a_dequeue_preserves_earlier_dispatch_receipts_without_adding_one_for_the_discard` covers the discard. Partial: `queueDrainerTrace#3, #17` cover blocked preamble and duplicate input separately. Missing: their shared receipt projection and the manually steered entry. |
+| `chat-execution/__tests__/control-input-delivery.test.js` | 9 | [execution_delivery.rs](execution_delivery.rs) ports each named case, including exact-attempt fallback, ambiguity, abort, and failed reservation. The five typed non-delivery errors are exercised by `uses_one_direct_fallback_after_definite_non_delivery`. |
+| `chat-execution/__tests__/control-input-offer.test.js` | 6 | [execution_delivery.rs](execution_delivery.rs), the six tests against `offer_to_captured_target` (all 13 expanded cases). |
+| `chat-execution/__tests__/steering-errors.test.js` | 1 | `steerDeliveryTrace` records not-sent, after-send rejection and unknown outcomes. Missing: the original strict-error sanitization matrix as an explicit assertion. |
+| `commands/__tests__/steer-error-codes.test.js` | 3 | `steer_commands::error_code_tests` checks all 27 input/status pairs for both paths. |
+| `commands/__tests__/steer-commands.test.js` | 4 | Missing: the four structured logging assertions (accepted correlation, rejection, unknown delivery, and queued-steer identity), including omission of prompt content. |
+| `commands/__tests__/project-path-steering.test.ts` | 3 | Partial: [project-path and queue oracles](cases/command-project-path/cases.jsonl) cover the command and [control operation recordings](cases/control-operations/cases.jsonl) cover steering-entry state. Missing: the two Stop/settlement barriers, discarding unreserved guidance in the same command flow, and a captured steer losing to a snapshot. |
+| `commands/__tests__/chat-command-service.test.js` | 247 | Partial: [queue command replay](support/queue_commands.rs), [session command replay](support/session_commands.rs), [Stop reply replay](support/stop_commands.rs), and the native command scenario recordings. The whole command service is not counted as covered; these replay only the command cases named in their inputs. |
+
+The rest of the execution-control suite has focused Rust fixtures:
+[control operations](support/control_operations.rs),
+[control state](control_state.rs), [control cases](control_cases.rs),
+[ownership](ownership.rs), [ownership recordings](ownership_cases.rs),
+and [API facet guard](execution_api_contract.rs). The existence of a
+fixture is not a disposition for unreviewed titles in those files.

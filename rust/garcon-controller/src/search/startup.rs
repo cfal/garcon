@@ -100,6 +100,9 @@ impl SearchSurface {
             activities: options.activities,
             timeout: None,
         });
+        let off_availability = observe_search_source_availability(registry, &index, |listener| {
+            options.executors.on_availability_changed(listener)
+        });
         if let Err(error) = index
             .initialize(
                 options
@@ -144,24 +147,6 @@ impl SearchSurface {
                 _ => (),
             }
             Ok(())
-        }));
-        let off_availability = options.executors.on_availability_changed(Rc::new({
-            let index = Rc::downgrade(&index);
-            let registry = Rc::downgrade(registry);
-            move |executor_id, availability| {
-                if availability != ExecutorAvailability::Ready {
-                    return;
-                }
-                let (Some(index), Some(registry)) = (index.upgrade(), registry.upgrade()) else {
-                    return;
-                };
-                for (id, session) in registry.list_all_chats() {
-                    if effective_executor_id(session.executor_id.as_deref()) != executor_id {
-                        continue;
-                    }
-                    index.schedule_source_available(id.to_string());
-                }
-            }
         }));
         let sockets = Rc::downgrade(options.sockets);
         let status_subscription = index.on_status_changed(Rc::new(move |status| {
@@ -209,6 +194,30 @@ impl SearchSurface {
         drop(self.registry_subscription);
         self.index.close(timeout).await
     }
+}
+
+type SourceAvailabilityListener = dyn Fn(&str, ExecutorAvailability);
+
+pub(super) fn observe_search_source_availability(
+    registry: &Rc<ChatRegistry>,
+    index: &Rc<TranscriptSearchController>,
+    subscribe: impl FnOnce(Rc<SourceAvailabilityListener>) -> Subscription,
+) -> Subscription {
+    let registry = Rc::downgrade(registry);
+    let index = Rc::downgrade(index);
+    subscribe(Rc::new(move |executor_id, availability| {
+        if availability != ExecutorAvailability::Ready {
+            return;
+        }
+        let (Some(index), Some(registry)) = (index.upgrade(), registry.upgrade()) else {
+            return;
+        };
+        for (id, session) in registry.list_all_chats() {
+            if effective_executor_id(session.executor_id.as_deref()) == executor_id {
+                index.schedule_source_available(id.to_string());
+            }
+        }
+    }))
 }
 
 #[async_trait(?Send)]

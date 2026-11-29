@@ -294,8 +294,10 @@ the user corrects how a port behaves, the correction is added under
 - Before reporting a unit done, plant a bug in it and confirm its oracle fails
   on the expected field. The build wrapper syncs sources to the build machine
   by content and gives every changed file the time of the transfer, so a
-  restored file is always rebuilt there; a run that seems to have used an old
-  artifact is reported to the manager, not worked around by touching files.
+  file planted and restored in the worktree is always rebuilt there; a run
+  that seems to have used an old artifact after such a restore is reported to
+  the manager, not worked around by touching files. A bug planted on the build
+  machine itself, inside a wrapper call, is covered under Build.
 - A replay dispatcher reads a recorded argument as the JSON it round-trips to:
   a property that is `undefined` is absent, and `undefined` in an array is
   `null`. A function that takes a JavaScript number gets the exact recorded
@@ -382,11 +384,13 @@ the user corrects how a port behaves, the correction is added under
 - Before porting a module another lane owns, or asking for it, look for it in
   `origin/rust-server`; it may already be there.
 
-- A planted bug is restored with a fresh modification time: `touch` the
-  restored file, or restore it with `git checkout`. Cargo decides what to
-  rebuild from modification times, and a file put back by renaming a backup
-  keeps its old one, so the next build silently reuses the planted artifact.
-  A run after a restore counts only if the build recompiled the crate.
+- A bug planted on the build machine itself, inside a wrapper call, is
+  restored there with a fresh modification time: `touch` the file after
+  putting it back. Cargo decides what to rebuild from modification times, and
+  a backup renamed into place keeps its old one, so the next build silently
+  reuses the planted artifact. Planting in the worktree needs none of this
+  (see Tests). A run after a restore counts only if the build recompiled the
+  crate.
 - A gate for a commit that touches a `Cargo.toml` includes
   `cargo test -p garcon-server --test workspace_structure`, and a gate for
   shared code runs the tests of every crate that uses it.
