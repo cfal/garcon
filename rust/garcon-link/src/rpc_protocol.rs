@@ -229,6 +229,9 @@ pub struct ExecutorRpcRequest {
     /// Inbound metadata from the original JSON text; not a wire field.
     #[serde(skip)]
     pub prompt_had_unpaired_surrogate: bool,
+    /// Original CLI body token when normalization would replace an unpaired surrogate.
+    #[serde(skip)]
+    pub controller_cli_raw_body: Option<Box<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

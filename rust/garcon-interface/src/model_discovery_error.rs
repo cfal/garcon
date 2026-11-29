@@ -12,6 +12,8 @@ use garcon_contract::agents::AgentModelOption;
 pub struct ModelDiscoveryUnavailableError {
     pub message: String,
     pub stale_models: Vec<AgentModelOption>,
+    pub diagnostic_name: Option<&'static str>,
+    pub diagnostic_code: Option<&'static str>,
 }
 
 impl ModelDiscoveryUnavailableError {
@@ -19,7 +21,15 @@ impl ModelDiscoveryUnavailableError {
         Self {
             message: message.into(),
             stale_models,
+            diagnostic_name: None,
+            diagnostic_code: None,
         }
+    }
+
+    pub fn with_diagnostic(mut self, name: &'static str, code: &'static str) -> Self {
+        self.diagnostic_name = Some(name);
+        self.diagnostic_code = Some(code);
+        self
     }
 }
 

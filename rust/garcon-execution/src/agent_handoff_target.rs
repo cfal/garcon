@@ -1,0 +1,313 @@
+//! Resolves the destination under the caller's interactive executor deadline.
+
+use std::rc::Rc;
+
+use futures::future::LocalBoxFuture;
+use garcon_base::{
+    domain_error::DomainError, interactive_deadline::read_before, keyed_lock::LockAborted,
+};
+use garcon_chats::{
+    agent_ownership_journal_format::ResolvedAgentHandoffTarget,
+    registry_contracts::ChatRegistryEntry,
+};
+use garcon_contract::{
+    chat_command_contracts::AgentHandoffRequest,
+    chat_modes::{PermissionMode, ThinkingMode},
+    error_codes::ErrorCode,
+    execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
+    executors::effective_executor_id,
+    project_resolution::{ProjectResolution, ProjectUnavailableReason},
+};
+use garcon_interface::{integration::AgentIntegration, resources::ExecutorCallOptions};
+use garcon_js::{OptionalNullable, trim};
+use garcon_stores::api_providers::endpoint_resolver::{
+    ApiProviderEndpointResolver, ModelSelectionInput,
+};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    catalog_service::{AgentCatalogService, AgentModelQuery, CatalogQuerySignal},
+    command_validation_error::CommandValidationError,
+    directory::AgentDirectory,
+    execution_planning::to_agent_endpoint_selection,
+    types::ExecutionOperationResult,
+};
+
+pub type InspectHandoffProject =
+    dyn Fn(
+        String,
+        String,
+        ExecutorCallOptions,
+    ) -> LocalBoxFuture<'static, ExecutionOperationResult<ProjectResolution>>;
+
+pub struct AgentHandoffTargetResolver {
+    pub(crate) integrations: Rc<AgentDirectory>,
+    inspect_project: Rc<InspectHandoffProject>,
+    pub(crate) endpoint_resolver: Rc<ApiProviderEndpointResolver>,
+    pub(crate) catalog: Rc<AgentCatalogService>,
+}
+
+pub struct ResolveHandoffTarget<'a> {
+    pub chat: &'a ChatRegistryEntry,
+    pub handoff: &'a AgentHandoffRequest,
+    pub require_explicit_bypass: bool,
+    pub deadline: f64,
+    pub signal: Option<&'a CancellationToken>,
+}
+
+impl AgentHandoffTargetResolver {
+    pub fn new(
+        integrations: Rc<AgentDirectory>,
+        inspect_project: Rc<InspectHandoffProject>,
+        endpoint_resolver: Rc<ApiProviderEndpointResolver>,
+        catalog: Rc<AgentCatalogService>,
+    ) -> Self {
+        Self {
+            integrations,
+            inspect_project,
+            endpoint_resolver,
+            catalog,
+        }
+    }
+
+    pub async fn resolve(
+        &self,
+        input: ResolveHandoffTarget<'_>,
+    ) -> ExecutionOperationResult<ResolvedAgentHandoffTarget> {
+        if input.handoff.expected_agent_ownership_epoch != input.chat.agent_ownership_epoch {
+            return Err(domain(
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                "The chat owner changed before this handoff was submitted.",
+                409,
+            ));
+        }
+        let requested = &input.handoff.target;
+        let executor_id = effective_executor_id(
+            requested
+                .executor_id
+                .as_deref()
+                .or(input.chat.executor_id.as_deref()),
+        );
+        if requested.agent_id == input.chat.agent_id
+            && executor_id == effective_executor_id(input.chat.executor_id.as_deref())
+        {
+            return Err(domain(
+                ErrorCode::VALIDATION_FAILED,
+                "A handoff target must differ from the current chat owner.",
+                400,
+            ));
+        }
+        let read = || read_before(Some(input.deadline), input.signal.cloned());
+        let project = requested
+            .project_path
+            .as_deref()
+            .unwrap_or(&input.chat.project_path);
+        if trim(project).is_empty() {
+            return Err(CommandValidationError::new(
+                ErrorCode::VALIDATION_FAILED,
+                "projectPath is required",
+                400,
+                false,
+            )
+            .into());
+        }
+        let resolution =
+            (self.inspect_project)(project.into(), executor_id.clone(), read()).await?;
+        let project_path = match resolution {
+            ProjectResolution::Available {
+                effective_project_key,
+                ..
+            } => effective_project_key,
+            ProjectResolution::Unavailable { reason } => {
+                return Err(path_error(project, reason).into());
+            }
+        };
+        let integration = self
+            .integrations
+            .get(&requested.agent_id, Some(&executor_id));
+        let options = read();
+        let catalog = self
+            .catalog
+            .get_agent_catalog_entry(
+                &requested.agent_id,
+                AgentModelQuery {
+                    executor_id: Some(&executor_id),
+                    signal: input.signal.map(|token| CatalogQuerySignal {
+                        token,
+                        reason: &|| LockAborted.into(),
+                    }),
+                    timeout_ms: options.timeout_ms,
+                    dispatch_deadline: options.dispatch_deadline,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let (Some(integration), Some(catalog)) = (integration, catalog) else {
+            return Err(domain(
+                ErrorCode::UNSUPPORTED_AGENT,
+                format!("Unsupported agent: {}", requested.agent_id),
+                422,
+            ));
+        };
+        assert_handoff_destination(&integration)?;
+        let selection = self
+            .endpoint_resolver
+            .resolve_selection(ModelSelectionInput {
+                executor_id: Some(&executor_id),
+                agent_id: Some(&requested.agent_id),
+                model: &requested.model,
+                api_provider_id: requested.api_provider_id.as_deref(),
+                model_endpoint_id: requested.model_endpoint_id.as_deref(),
+            })?;
+        if !requested.model_protocol.is_absent()
+            && requested.model_protocol.as_option() != selection.protocol.as_ref()
+        {
+            return Err(domain(
+                ErrorCode::VALIDATION_FAILED,
+                "The handoff model protocol does not match its resolved endpoint.",
+                422,
+            ));
+        }
+        if let Some(endpoint) = to_agent_endpoint_selection(&self.endpoint_resolver, &selection)? {
+            let endpoints = integration.endpoints.as_ref().ok_or_else(|| {
+                domain(
+                    ErrorCode::VALIDATION_FAILED,
+                    format!(
+                        "Agent {} does not accept API provider endpoints.",
+                        requested.agent_id
+                    ),
+                    422,
+                )
+            })?;
+            endpoints.validate(endpoint, Some(read())).await?;
+        }
+        let permission_mode = requested.permission_mode.unwrap_or_else(|| {
+            preferred(&catalog.supported_permission_modes, PermissionMode::Default)
+        });
+        let thinking_mode = requested
+            .thinking_mode
+            .unwrap_or_else(|| preferred(&catalog.supported_thinking_modes, ThinkingMode::None));
+        if !is_permission_mode_supported(permission_mode, &catalog.supported_permission_modes) {
+            return Err(unsupported_value(
+                permission_mode.as_str(),
+                "permission mode",
+            ));
+        }
+        if !is_thinking_mode_supported(thinking_mode, &catalog.supported_thinking_modes) {
+            return Err(unsupported_value(
+                thinking_mode.as_str(),
+                "reasoning effort",
+            ));
+        }
+        if input.require_explicit_bypass
+            && requested.permission_mode.is_none()
+            && matches!(
+                permission_mode,
+                PermissionMode::ManualBypass | PermissionMode::BypassPermissions
+            )
+        {
+            return Err(domain(
+                ErrorCode::EXPLICIT_BYPASS_REQUIRED,
+                format!(
+                    "Resolved permission mode {} requires an explicit override.",
+                    permission_mode.as_str()
+                ),
+                422,
+            ));
+        }
+        let settings = match requested
+            .agent_settings
+            .as_ref()
+            .or_else(|| input.chat.agent_settings_by_id.get(&requested.agent_id))
+        {
+            Some(settings) => settings.clone(),
+            None => integration.settings.defaults()?,
+        };
+        let agent_settings = integration.settings.parse(settings)?;
+        if agent_settings.owner_id != requested.agent_id {
+            return Err(domain(
+                ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
+                format!(
+                    "The chat has no valid settings for agent {}.",
+                    requested.agent_id
+                ),
+                422,
+            ));
+        }
+        Ok(ResolvedAgentHandoffTarget {
+            executor_id: OptionalNullable::some(executor_id),
+            project_path: Some(project_path),
+            agent_id: requested.agent_id.clone(),
+            model: selection.model,
+            api_provider_id: selection.api_provider_id,
+            model_endpoint_id: selection.endpoint_id,
+            model_protocol: selection.protocol,
+            permission_mode,
+            thinking_mode,
+            agent_settings,
+        })
+    }
+}
+
+pub(crate) fn assert_handoff_destination(
+    integration: &AgentIntegration,
+) -> ExecutionOperationResult<()> {
+    if integration.literal_execution.is_some() {
+        Err(domain(
+            ErrorCode::VALIDATION_FAILED,
+            "Literal execution agents cannot receive handoffs. Start a new chat instead.",
+            422,
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn preferred<T: Copy + PartialEq>(supported: &[T], preferred: T) -> T {
+    if supported.contains(&preferred) {
+        preferred
+    } else {
+        supported.first().copied().unwrap_or(preferred)
+    }
+}
+
+fn unsupported_value(value: &str, label: &str) -> Box<dyn std::error::Error> {
+    domain(
+        ErrorCode::VALIDATION_FAILED,
+        format!("The target agent does not support {label} {value}."),
+        422,
+    )
+}
+
+fn domain(code: ErrorCode, message: impl Into<String>, status: u16) -> Box<dyn std::error::Error> {
+    DomainError::new(code, message, status, false).into()
+}
+
+fn path_error(path: &str, reason: ProjectUnavailableReason) -> CommandValidationError {
+    match reason {
+        ProjectUnavailableReason::NotFound => CommandValidationError::new(
+            ErrorCode::VALIDATION_FAILED,
+            format!("Project path not found: {path}"),
+            404,
+            false,
+        ),
+        ProjectUnavailableReason::NotADirectory => CommandValidationError::new(
+            ErrorCode::VALIDATION_FAILED,
+            format!("Project path is not a directory: {path}"),
+            400,
+            false,
+        ),
+        ProjectUnavailableReason::OutsideBase => CommandValidationError::new(
+            ErrorCode::PROJECT_PATH_OUTSIDE_BASE,
+            "Project path is outside the allowed base directory",
+            403,
+            false,
+        ),
+        _ => CommandValidationError::new(
+            ErrorCode::VALIDATION_FAILED,
+            format!("Project folder cannot be accessed: {path}"),
+            403,
+            false,
+        ),
+    }
+}

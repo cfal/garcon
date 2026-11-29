@@ -43,6 +43,7 @@ pub struct CliDispatchAccess {
     signal: CancellationToken,
     assert_current: Rc<Assertion>,
     assert_management: Rc<Assertion>,
+    raw_http_body: Option<Rc<str>>,
 }
 
 impl CliDispatchAccess {
@@ -57,16 +58,24 @@ impl CliDispatchAccess {
             signal,
             assert_current,
             assert_management,
+            raw_http_body: None,
         }
+    }
+
+    pub fn with_raw_http_body(mut self, raw_http_body: Option<Rc<str>>) -> Self {
+        self.raw_http_body = raw_http_body;
+        self
     }
 }
 
 /// Only the application route adapter converts this to its executor principal.
 /// The optional target remains in the request and cannot change the origin.
+#[derive(Clone)]
 pub struct DelegatedCliContext {
     executor_id: String,
     signal: CancellationToken,
     assert_current: Rc<Assertion>,
+    raw_http_body: Option<Rc<str>>,
 }
 
 impl DelegatedCliContext {
@@ -80,6 +89,10 @@ impl DelegatedCliContext {
 
     pub fn assert_current(&self) -> Result<(), DomainError> {
         (self.assert_current)()
+    }
+
+    pub fn raw_http_body(&self) -> Option<&str> {
+        self.raw_http_body.as_deref()
     }
 }
 
@@ -233,6 +246,7 @@ impl ControllerCliDispatcher {
         let context = DelegatedCliContext {
             executor_id: access.transport.executor_id.clone(),
             signal: signal.clone(),
+            raw_http_body: access.raw_http_body.clone(),
             assert_current: Rc::new({
                 let signal = signal.clone();
                 let assert = assert.clone();
