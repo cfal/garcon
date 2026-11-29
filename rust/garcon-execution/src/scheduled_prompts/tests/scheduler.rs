@@ -1,6 +1,8 @@
 use super::*;
 use crate::scheduled_prompts::scheduler::*;
-use garcon_base::{domain_error::DomainError, subscription::Subscription};
+use garcon_base::{
+    domain_error::DomainError, json_file_store::JsonFileStore, subscription::Subscription,
+};
 use garcon_contract::{
     agents::AgentExecutionPolicy,
     error_codes::ErrorCode,
@@ -12,7 +14,8 @@ use garcon_contract::{
 };
 use garcon_js::OptionalNullable;
 use garcon_stores::scheduled_prompts::store::{
-    ScheduledPromptDomainError, ScheduledPromptStore, ScheduledPromptStoreOptions, next_run_at,
+    ScheduledPromptDomainError, ScheduledPromptStore, ScheduledPromptStoreOptions,
+    ScheduledPromptWriteError, ScheduledPromptWriter, ScheduledPromptsFile, next_run_at,
 };
 use tokio::{sync::Notify, task::LocalSet};
 
@@ -258,6 +261,14 @@ impl Fixture {
             ScheduledPromptStoreOptions::default(),
             clock.clone(),
         ));
+        Self::with_store(workspace, store, clock)
+    }
+
+    fn with_store(
+        workspace: tempfile::TempDir,
+        store: Rc<ScheduledPromptStore>,
+        clock: Rc<ManualClock>,
+    ) -> Self {
         let dispatcher = Rc::new(Dispatch::default());
         let validation = Rc::new(Validation::default());
         let inspector = Rc::new(Inspector::default());
@@ -849,21 +860,146 @@ async fn rechecks_time_and_agent_after_create_and_update_finish_project_inspecti
     }
 }
 
-#[tokio::test]
-async fn serializes_same_chat_creation_with_http_creation_without_external_revisions_or_retry() {
-    let f = Fixture::unstarted(date_parse("2030-01-01T12:00:20.000Z").unwrap());
-    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+fn same_chat_request() -> ScheduleForChatRequest {
     let parsed =
         parse_garcon_schedule(r#"<garcon-schedule in="1m" busy="skip">Check.</garcon-schedule>"#)
             .unwrap();
-    let request = ScheduleForChatRequest {
+    ScheduleForChatRequest {
         chat_id: "123".into(),
         first_run: parsed.first_run,
         interval_minutes: parsed.interval_minutes,
         end_at_utc: parsed.end_at_utc,
         busy_behavior: parsed.busy_behavior,
         prompt: garcon_schedule_action_content(&parsed.body),
-    };
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WriteFault {
+    BeforeRenameAfter(usize),
+    AfterRename,
+}
+
+#[derive(Default)]
+struct FaultingWriter(Cell<Option<WriteFault>>);
+
+#[async_trait::async_trait(?Send)]
+impl ScheduledPromptWriter for FaultingWriter {
+    async fn write(
+        &self,
+        path: &str,
+        file: &ScheduledPromptsFile,
+    ) -> std::result::Result<(), ScheduledPromptWriteError> {
+        let fault = self.0.get();
+        if matches!(fault, Some(WriteFault::BeforeRenameAfter(0))) {
+            return Err(ScheduledPromptWriteError::new(
+                false,
+                "rollback failed".into(),
+            ));
+        }
+        JsonFileStore::default().write(path, file).await?;
+        match fault {
+            Some(WriteFault::AfterRename) => {
+                return Err(ScheduledPromptWriteError::new(true, "sync failed".into()));
+            }
+            Some(WriteFault::BeforeRenameAfter(n)) => {
+                self.0.set(Some(WriteFault::BeforeRenameAfter(n - 1)));
+            }
+            None => {}
+        }
+        Ok(())
+    }
+}
+
+fn uncertain_fixture(now: i64, writer: Rc<FaultingWriter>) -> (Fixture, Rc<ScheduledPromptStore>) {
+    let workspace = tempfile::tempdir().unwrap();
+    let clock = Rc::new(ManualClock::new(now));
+    let store = Rc::new(ScheduledPromptStore::with_writer(
+        workspace.path().to_str().unwrap(),
+        ScheduledPromptStoreOptions::default(),
+        clock.clone(),
+        writer,
+    ));
+    (Fixture::with_store(workspace, store.clone(), clock), store)
+}
+
+fn stored_prompt_ids(fixture: &Fixture) -> Vec<String> {
+    let file =
+        std::fs::read_to_string(fixture.workspace.path().join("scheduled-prompts.json")).unwrap();
+    garcon_js::json::from_str::<Value>(&file).unwrap()["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|prompt| prompt["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn does_not_dispatch_a_registered_occurrence_after_an_uncertain_schedule_mutation() {
+    let now = date_parse("2029-12-31T00:00:00.000Z").unwrap();
+    let writer = Rc::new(FaultingWriter::default());
+    let (f, store) = uncertain_fixture(now, writer.clone());
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    let created = f.scheduler.create(0, &definition(FIRST)).await.unwrap();
+    let occurrence = f.cron.at(FIRST);
+
+    writer.0.set(Some(WriteFault::AfterRename));
+    let error = store
+        .remove(&created.scheduled_prompt.id, store.revision())
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .downcast_ref::<ScheduledPromptWriteError>()
+            .is_some_and(|error| error.renamed)
+    );
+
+    f.time(FIRST);
+    (occurrence.callback)().await;
+    assert!(f.dispatcher.calls.borrow().is_empty());
+    assert_eq!(stored_prompt_ids(&f), Vec::<String>::new());
+    f.scheduler.stop();
+}
+
+#[tokio::test]
+async fn reports_uncertain_creation_with_its_schedule_id_after_a_renamed_write_or_failed_rollback()
+{
+    let now = date_parse("2030-01-01T12:00:00.000Z").unwrap();
+    let request = same_chat_request();
+    for renamed_write in [true, false] {
+        let writer = Rc::new(FaultingWriter::default());
+        let (f, _) = uncertain_fixture(now, writer.clone());
+        f.scheduler.start(f.clock.now_ms()).await.unwrap();
+        if renamed_write {
+            writer.0.set(Some(WriteFault::AfterRename));
+        } else {
+            // Registration fails, and the rollback write fails with it.
+            f.cron.fail.set(true);
+            writer.0.set(Some(WriteFault::BeforeRenameAfter(1)));
+        }
+
+        let error = f
+            .scheduler
+            .schedule_for_chat(&request, Some(now))
+            .await
+            .unwrap_err()
+            .downcast::<ScheduledPromptCreationOutcomeUnknownError>()
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "Scheduled prompt creation outcome is unknown"
+        );
+        assert_eq!(stored_prompt_ids(&f), [error.schedule_id]);
+        assert_eq!(f.store.list().len(), usize::from(!renamed_write));
+        f.scheduler.stop();
+    }
+}
+
+#[tokio::test]
+async fn serializes_same_chat_creation_with_http_creation_without_external_revisions_or_retry() {
+    let f = Fixture::unstarted(date_parse("2030-01-01T12:00:20.000Z").unwrap());
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    let request = same_chat_request();
     let mut http_definition = definition("2030-01-02T12:00:00.000Z");
     http_definition["schedule"]["intervalMinutes"] = json!(5);
 
