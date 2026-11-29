@@ -1,0 +1,246 @@
+use garcon_chats::{metadata_store::AgentPreviewMetadata, registry_contracts::CarryOverSegmentRef};
+use garcon_interface::{resources::ExecutorResult, transcript::AgentTranscriptSourceLocation};
+use tokio::task::LocalSet;
+
+use crate::{
+    http_route::invoke_raw_route,
+    http_route_types::{HttpRouteContext, RouteBody},
+    listener::RequestBody,
+    routes::chat_details::{
+        ChatDetailsRoutes, DescribeTranscriptSource, create_chat_details_routes,
+    },
+};
+
+use super::*;
+
+const ACTIVITY: &str = "2026-02-25T12:00:00.000Z";
+
+struct TranscriptPreview {
+    first_message: &'static str,
+    created_at: Option<&'static str>,
+}
+
+impl MetadataTranscriptSource for TranscriptPreview {
+    fn existing_view_id(&self, _: &ChatId) -> Result<Option<String>, Box<dyn Error>> {
+        Ok(None)
+    }
+
+    fn existing_preview(
+        &self,
+        _: &ChatRegistryEntry,
+        _: &ChatId,
+    ) -> Result<Option<ExistingTranscriptPreview>, Box<dyn Error>> {
+        Ok(Some(ExistingTranscriptPreview {
+            preview: Some(AgentPreviewMetadata {
+                first_message: self.first_message.into(),
+                last_message: None,
+                created_at: self.created_at.map(str::to_owned),
+                last_activity: Some(ACTIVITY.into()),
+            }),
+        }))
+    }
+}
+
+fn seed(dir: &std::path::Path, id: &str, fields: Value) {
+    let mut chat = json!({
+        "agentId":"shell", "agentOwnershipEpoch":"synthetic-epoch",
+        "agentSettingsById":{}, "projectPath":"/synthetic",
+        "carryOverSegments":[], "nativeSeedReceipt":null,
+        "carryOverMigrationQuarantine":null, "parentChatId":null, "lineage":null,
+    });
+    chat.as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    std::fs::write(
+        dir.join("chats.json"),
+        json!({"version":6,"sessions":{(id):chat}}).to_string(),
+    )
+    .unwrap();
+}
+
+async fn list(fields: Value, preview: bool) -> Value {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            seed(dir.path(), A, fields);
+            let registry = ChatRegistry::open(dir.path()).await.unwrap();
+            let source: Rc<dyn MetadataTranscriptSource> = if preview {
+                Rc::new(TranscriptPreview {
+                    first_message: "Hello",
+                    created_at: None,
+                })
+            } else {
+                Rc::new(NoTranscript)
+            };
+            let metadata = MetadataIndex::open(registry.clone(), source, Default::default()).await;
+            metadata.repair().await;
+            let reply = request(routes_for_registry(registry, Rc::new(Settings), metadata)).await;
+            assert_eq!(reply["total"], 1);
+            assert_eq!(reply["sessions"].as_array().unwrap().len(), 1);
+            for_chat(&reply, A).clone()
+        })
+        .await
+}
+
+#[tokio::test]
+async fn returns_last_read_at_and_is_unread_in_session_response() {
+    let read = "2026-02-25T10:00:00.000Z";
+    let chat = list(json!({"lastReadAt":read}), true).await;
+    assert_eq!(
+        chat["activity"],
+        json!({
+            "createdAt":"2001-09-09T01:46:40.000Z", "lastActivityAt":ACTIVITY, "lastReadAt":read,
+        })
+    );
+    assert_eq!(chat["isUnread"], true);
+}
+
+#[tokio::test]
+async fn returns_is_unread_false_when_fully_read() {
+    let chat = list(json!({"lastReadAt":"2026-02-25T13:00:00.000Z"}), true).await;
+    assert_eq!(chat["activity"]["lastActivityAt"], ACTIVITY);
+    assert_eq!(chat["isUnread"], false);
+}
+
+#[tokio::test]
+async fn returns_is_unread_false_when_no_activity() {
+    let chat = list(json!({}), false).await;
+    assert!(chat["activity"]["lastReadAt"].is_null());
+    assert!(chat["activity"]["lastActivityAt"].is_null());
+    assert_eq!(chat["isUnread"], false);
+}
+
+#[tokio::test]
+async fn returns_canonical_modes_and_the_active_integration_settings_envelope() {
+    let expected = json!({"ownerId":"shell","schemaVersion":2,"values":{"providerMode":"focused"}});
+    let chat = list(
+        json!({
+            "permissionMode":"acceptEdits", "thinkingMode":"medium",
+            "agentSettingsById":{
+                "claude":{"ownerId":"claude","schemaVersion":1,"values":{}},
+                "shell":expected,
+            },
+        }),
+        false,
+    )
+    .await;
+    assert_eq!(chat["permissionMode"], "acceptEdits");
+    assert_eq!(chat["thinkingMode"], "medium");
+    assert_eq!(chat["agentSettings"], expected);
+    assert!(chat.get("agentSettingsById").is_none());
+}
+
+#[tokio::test]
+async fn defaults_canonical_modes_and_settings_for_partial_persisted_sessions() {
+    let chat = list(json!({}), false).await;
+    assert_eq!(chat["permissionMode"], "default");
+    assert_eq!(chat["thinkingMode"], "none");
+    assert_eq!(
+        chat["agentSettings"],
+        json!({"ownerId":"shell","schemaVersion":1,"values":{}})
+    );
+}
+
+#[tokio::test]
+async fn normalizes_invalid_canonical_mode_values() {
+    let chat = list(
+        json!({"permissionMode":"bogus","thinkingMode":"very-hard"}),
+        false,
+    )
+    .await;
+    assert_eq!(chat["permissionMode"], "default");
+    assert_eq!(chat["thinkingMode"], "none");
+}
+
+#[tokio::test]
+async fn rejects_an_invalid_persisted_id_before_the_list_route_can_be_mounted() {
+    use garcon_chats::{registry_entry_codec::RegistryCodecError, store::RegistryError};
+
+    let dir = tempfile::tempdir().unwrap();
+    seed(dir.path(), "178372590000007231252", json!({}));
+    assert!(matches!(
+        ChatRegistry::open(dir.path()).await,
+        Err(RegistryError::Codec(RegistryCodecError::ChatId(_))),
+    ));
+}
+
+struct NativeSource;
+
+#[async_trait::async_trait(?Send)]
+impl DescribeTranscriptSource for NativeSource {
+    async fn describe_transcript_source(
+        &self,
+        session: &ChatRegistryEntry,
+        chat_id: &str,
+    ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
+        assert_eq!(chat_id, A);
+        assert_eq!(session.agent_session_id.as_deref(), Some("native-session"));
+        Ok(Some(AgentTranscriptSourceLocation::FilesystemPath {
+            value: "/synthetic/transcript.jsonl".into(),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn returns_provider_neutral_chat_metadata_as_a_flat_response() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let created_at = "2026-02-20T10:00:00.000Z";
+            let captured_at = "2026-02-20T09:00:00.000Z";
+            let segment = "11111111-1111-4111-8111-111111111111";
+            seed(dir.path(), A, json!({
+                "agentSessionId":"native-session",
+                "carryOverSegments":[{
+                    "id":segment, "agentId":"claude", "model":"opus", "capturedAt":captured_at,
+                    "storedMessageCount":12, "visibleMessageCount":7,
+                    "trailingHandoff":{"agentId":"codex","model":"gpt"},
+                }],
+            }));
+            let registry = ChatRegistry::open(dir.path()).await.unwrap();
+            let metadata = MetadataIndex::open(
+                registry.clone(),
+                Rc::new(TranscriptPreview {
+                    first_message: "Synthetic first line\nSynthetic second line",
+                    created_at: Some(created_at),
+                }),
+                Default::default(),
+            ).await;
+            metadata.repair().await;
+            let routes = create_chat_details_routes(&Rc::new(ChatDetailsRoutes {
+                registry,
+                metadata,
+                sources: Rc::new(NativeSource),
+                archived_logical_count: |refs: &[CarryOverSegmentRef]| {
+                    assert_eq!(refs.len(), 1);
+                    assert_eq!(refs[0].visible_message_count, 7);
+                    8
+                },
+            }));
+            let path = "/api/v1/chats/details";
+            let url = url::Url::parse(&format!("http://localhost{path}?chatId={A}")).unwrap();
+            let request = http::Request::get(url.as_str())
+                .body(RequestBody::buffered(Default::default(), Default::default()))
+                .unwrap();
+            let reply = invoke_raw_route(&routes[path][&Method::GET], request, url,
+                HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into())).await.unwrap();
+            assert_eq!(reply.status(), StatusCode::OK);
+            let RouteBody::Buffered(Some(body)) = reply.body() else { panic!("expected JSON"); };
+            let actual: Value = garcon_js::json::from_slice(body).unwrap();
+            let revision = actual["carryOver"]["revision"].as_str().unwrap();
+            assert!(revision.starts_with("carry-v5:"));
+            assert_eq!(actual, json!({
+                "chatId":A, "firstMessage":"Synthetic first line\nSynthetic second line",
+                "createdAt":created_at, "lastActivityAt":ACTIVITY, "agentSessionId":"native-session",
+                "transcriptSource":{"kind":"filesystem-path","value":"/synthetic/transcript.jsonl"},
+                "carryOver":{
+                    "revision":revision, "archivedMessageCount":8,
+                    "segments":[{
+                        "id":segment, "agentId":"claude", "model":"opus", "capturedAt":captured_at,
+                        "storedMessageCount":12, "visibleMessageCount":7, "truncated":true,
+                        "trailingHandoff":{"agentId":"codex","model":"gpt"},
+                    }],
+                },
+            }));
+        }).await;
+}

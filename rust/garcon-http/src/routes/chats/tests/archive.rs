@@ -14,15 +14,15 @@ use super::*;
 const PIN: &str = "/api/v1/chats/pin";
 const ARCHIVE: &str = "/api/v1/chats/archive";
 
-struct Fixture {
-    root: tempfile::TempDir,
-    routes: RouteMap<Route>,
-    list: ChatListRoutes,
-    settings: Rc<SettingsStore>,
+pub(super) struct Fixture {
+    pub(super) root: tempfile::TempDir,
+    pub(super) routes: RouteMap<Route>,
+    pub(super) list: ChatListRoutes,
+    pub(super) settings: Rc<SettingsStore>,
 }
 
 impl Fixture {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let settings = seeded_settings(root.path()).await;
         for chat in [A, B, C] {
@@ -51,16 +51,28 @@ impl Fixture {
         }
     }
 
-    async fn call(&self, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
+    pub(super) async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        self.call_raw(method, path, serde_json::to_vec(&body).unwrap())
+            .await
+    }
+
+    pub(super) async fn call_raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+    ) -> (StatusCode, Value) {
         let url = url::Url::parse(&format!("http://localhost{path}")).unwrap();
         let request = Request::builder()
             .method(&method)
             .uri(url.as_str())
             .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                serde_json::to_vec(&body).unwrap().into(),
-                Default::default(),
-            ))
+            .body(RequestBody::buffered(body.into(), Default::default()))
             .unwrap();
         let reply = invoke_raw_route(
             &self.routes[path][&method],
