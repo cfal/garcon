@@ -385,6 +385,100 @@ async fn a_failed_index_rename_does_not_publish_or_revoke_a_share_in_memory() {
 }
 
 #[tokio::test]
+async fn persists_revocation_before_snapshot_cleanup_can_fail() {
+    let root = tempfile::tempdir().unwrap();
+    write(root.path());
+    let rendering = Rc::new(TranscriptRenderingWorker::new());
+    let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+    store.init().await.unwrap();
+    let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
+    assert!(store.get_messages(&token, None).await.unwrap().is_some());
+    let text = store.get_text_path(&token).await.unwrap().unwrap();
+    let snapshot = text.with_extension("ndjson");
+    std::fs::remove_file(&snapshot).unwrap();
+    std::fs::create_dir(&snapshot).unwrap();
+
+    assert!(store.revoke_share_by_chat_id(CHAT).await.is_err());
+    assert!(snapshot.is_dir());
+    assert!(text.is_file());
+    assert!(store.get_entry_by_chat_id(CHAT).unwrap().is_none());
+    assert!(store.get_messages(&token, None).await.unwrap().is_none());
+    assert!(store.get_text_path(&token).await.unwrap().is_none());
+
+    let restarted = ShareStore::new(root.path(), ShareStoreOptions::new(rendering));
+    restarted.init().await.unwrap();
+    assert!(restarted.get_entry_by_chat_id(CHAT).unwrap().is_none());
+    assert!(
+        restarted
+            .get_messages(&token, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(restarted.get_text_path(&token).await.unwrap().is_none());
+}
+
+#[cfg(unix)]
+fn permissions(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata().unwrap().permissions().mode() & 0o777
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stores_the_share_index_snapshot_and_plain_text_with_owner_only_permissions() {
+    let root = tempfile::tempdir().unwrap();
+    write(root.path());
+    let store = ShareStore::new(
+        root.path(),
+        ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
+    );
+    store.init().await.unwrap();
+    let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
+    let text = store.get_text_path(&token).await.unwrap().unwrap();
+    assert_eq!(permissions(&root.path().join("shares")), 0o700);
+    for path in [
+        root.path().join("shared-chats.json"),
+        text.with_extension("ndjson"),
+        text,
+    ] {
+        assert_eq!(permissions(&path), 0o600, "{}", path.display());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn repairs_permissions_on_an_existing_share_index_directory_and_snapshot() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    write(root.path());
+    let rendering = Rc::new(TranscriptRenderingWorker::new());
+    let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+    store.init().await.unwrap();
+    let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
+    let directory = root.path().join("shares");
+    let index = root.path().join("shared-chats.json");
+    let snapshot = directory.join(format!("{token}.ndjson"));
+    for (path, mode) in [(&directory, 0o755), (&index, 0o644), (&snapshot, 0o644)] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    let fresh = ShareStore::new(root.path(), ShareStoreOptions::new(rendering));
+    fresh.init().await.unwrap();
+    assert_eq!(permissions(&directory), 0o700);
+    assert_eq!(permissions(&index), 0o600);
+    assert!(
+        fresh
+            .get_messages(&token, Some(&|_| 0..1))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(permissions(&snapshot), 0o600);
+}
+
+#[tokio::test]
 #[ignore = "release-build responsiveness measurement"]
 async fn long_share_render_matches_bun() {
     let root = tempfile::tempdir().unwrap();
