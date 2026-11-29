@@ -2,6 +2,7 @@ use std::future::Future;
 
 use garcon_base::executor_connection_url::create_executor_secret;
 use garcon_base::server_runtime::create_server_runtime_proof;
+use garcon_base::subscription::Subscription;
 use garcon_contract::server_runtime::{ServerRuntimeIdentity, parse_cli_runtime_descriptor};
 use garcon_link::link_handshake::LinkRole;
 use garcon_link::rpc::RpcHandler;
@@ -52,10 +53,15 @@ fn link(role: LinkRole, secret: String) -> Rc<WebSocketLink> {
     WebSocketLink::new(options).unwrap()
 }
 
-fn sessions(link: &Rc<WebSocketLink>) -> mpsc::UnboundedReceiver<Rc<ExecutorRpcConnection>> {
+fn sessions(
+    link: &Rc<WebSocketLink>,
+) -> (
+    Subscription,
+    mpsc::UnboundedReceiver<Rc<ExecutorRpcConnection>>,
+) {
     let (send, receive) = mpsc::unbounded_channel();
     let weak = Rc::downgrade(link);
-    let _off = link
+    let subscription = link
         .on_session(Rc::new(move |session| {
             let connection =
                 ExecutorRpcConnection::new(weak.upgrade().unwrap(), session, Default::default())?;
@@ -63,7 +69,7 @@ fn sessions(link: &Rc<WebSocketLink>) -> mpsc::UnboundedReceiver<Rc<ExecutorRpcC
             Ok(())
         }))
         .unwrap();
-    receive
+    (subscription, receive)
 }
 
 async fn pair(
@@ -77,13 +83,13 @@ async fn pair(
     let secret = create_executor_secret().unwrap();
     let worker = link(LinkRole::Worker, secret.clone());
     let controller = link(LinkRole::Controller, secret);
-    let mut worker_sessions = sessions(&worker);
-    let mut controller_sessions = sessions(&controller);
+    let (_worker_sessions, mut worker_sessions) = sessions(&worker);
+    let (_controller_sessions, mut controller_sessions) = sessions(&controller);
     let address = worker.listen(0, "0.0.0.0", None).await.unwrap();
     controller.dial(&address).unwrap();
     let controller_connection = controller_sessions.recv().await.unwrap();
     let worker_connection = worker_sessions.recv().await.unwrap();
-    let _off = controller_connection
+    let endpoint = controller_connection
         .on_endpoint(Rc::new(move |endpoint| {
             endpoint.handle(Rc::clone(&handler));
             Ok(())
@@ -102,6 +108,7 @@ async fn pair(
         .acquire(RpcLane::Bulk, CancellationToken::new(), Some(5_000))
         .await
         .unwrap();
+    controller_connection.retain_subscription(endpoint);
     (worker, controller, worker_connection, controller_connection)
 }
 

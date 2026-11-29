@@ -217,12 +217,12 @@ fn primary_target() -> LinkDialTarget {
     }
 }
 
-fn closures(link: &WebSocketLink) -> mpsc::UnboundedReceiver<LinkClosure> {
+fn closures(link: &WebSocketLink) -> (Subscription, mpsc::UnboundedReceiver<LinkClosure>) {
     let (send, receive) = mpsc::unbounded_channel();
-    let _off = link.on_closure(Rc::new(move |closure| {
+    let subscription = link.on_closure(Rc::new(move |closure| {
         let _ = send.send(closure.clone());
     }));
-    receive
+    (subscription, receive)
 }
 
 #[tokio::test(start_paused = true)]
@@ -340,8 +340,8 @@ async fn closure_diagnostics_distinguish_noise_record_errors_socket_writes_and_n
                 ] {
                     let left = WebSocketLink::new(options(dialer)).unwrap();
                     let right = WebSocketLink::new(options(other)).unwrap();
-                    let mut left_closed = closures(&left);
-                    let mut right_closed = closures(&right);
+                    let (_left_closed_subscription, mut left_closed) = closures(&left);
+                    let (_right_closed_subscription, mut right_closed) = closures(&right);
                     let path = connect_in_memory(&left, &right, primary_target());
                     let sending = within(left.ready()).await.unwrap();
                     within(right.ready()).await.unwrap();
@@ -401,8 +401,9 @@ async fn reconnects_after_exhausting_record_budget_and_keeps_new_session_usable(
                 };
                 let controller = configured(LinkRole::Controller);
                 let worker = configured(LinkRole::Worker);
-                let mut worker_closed = closures(&worker);
-                let mut controller_closed = closures(&controller);
+                let (_worker_closed_subscription, mut worker_closed) = closures(&worker);
+                let (_controller_closed_subscription, mut controller_closed) =
+                    closures(&controller);
                 let (dialing, listening) = if dialer == LinkRole::Controller {
                     (&controller, &worker)
                 } else {
@@ -473,7 +474,7 @@ async fn oversized_encrypted_messages_are_attributed_to_the_receiver() {
             });
             let controller = WebSocketLink::new(config).unwrap();
             let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
-            let mut closure = closures(&controller);
+            let (_closure_subscription, mut closure) = closures(&controller);
             let _path = connect_in_memory(&worker, &controller, primary_target());
             let sending = within(worker.ready()).await.unwrap();
             within(controller.ready()).await.unwrap();
@@ -502,7 +503,7 @@ async fn counts_an_encrypted_message_that_never_completes_as_a_liveness_timeout(
             });
             let controller = WebSocketLink::new(config).unwrap();
             let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
-            let mut closed = closures(&controller);
+            let (_closed_subscription, mut closed) = closures(&controller);
             let path = connect_in_memory(&worker, &controller, primary_target());
             within(worker.ready()).await.unwrap();
             let receiving = within(controller.ready()).await.unwrap();
@@ -556,8 +557,8 @@ async fn slow_bulk_stays_live_and_silent_bulk_retires_without_primary_loss_in_ei
                         && right.bulk().is_some_and(|session| session.connected())
                 })
                 .await;
-                let mut left_closed = closures(&left);
-                let mut right_closed = closures(&right);
+                let (_left_closed_subscription, mut left_closed) = closures(&left);
+                let (_right_closed_subscription, mut right_closed) = closures(&right);
                 let bulk = right.bulk().unwrap();
                 let (send, mut received) = mpsc::unbounded_channel();
                 let _unsubscribe = bulk.on_message(Rc::new(move |message| {
@@ -1390,7 +1391,7 @@ impl PairedRpc {
         )
         .unwrap();
         let executions = Rc::new(Cell::new(0));
-        let _off = service
+        let endpoint = service
             .on_endpoint(Rc::new({
                 let executions = executions.clone();
                 move |endpoint| {
@@ -1405,6 +1406,7 @@ impl PairedRpc {
                 }
             }))
             .unwrap();
+        service.retain_subscription(endpoint);
         caller.activate().unwrap();
         Self {
             controller,
@@ -1463,7 +1465,7 @@ impl PairedRpc {
                 && self.worker.bulk().is_some_and(|bulk| bulk.connected())
         })
         .await;
-        off();
+        drop(off);
         BulkPath {
             controller_gate,
             worker_gate,
