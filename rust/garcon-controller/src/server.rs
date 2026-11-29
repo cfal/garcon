@@ -1,4 +1,5 @@
 mod catalog_configuration;
+mod executor_routes;
 mod runtime_environment;
 mod unavailable_local_executor;
 
@@ -25,10 +26,16 @@ use garcon_http::listener::Listener;
 use garcon_http::routes::chat_boards::create_chat_board_routes;
 use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
-    auth::AuthRoutes, create_edge_routes, executors::create_executor_connection_routes,
-    files::create_files_routes, gh::create_gh_routes, git::create_git_routes,
-    project_resolution::create_project_resolution_routes, r#static::StaticRoutes,
-    terminals::create_terminal_routes, tickets::create_ticket_routes,
+    auth::AuthRoutes,
+    create_edge_routes,
+    executors::{create_executor_connection_routes, create_executor_management_routes},
+    files::create_files_routes,
+    gh::create_gh_routes,
+    git::create_git_routes,
+    project_resolution::create_project_resolution_routes,
+    r#static::StaticRoutes,
+    terminals::create_terminal_routes,
+    tickets::create_ticket_routes,
 };
 use garcon_http::ws::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets};
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
@@ -80,6 +87,7 @@ pub struct Controller {
     chats: StartedChatSurface,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
+    executor_changes: executor_routes::ExecutorChanges,
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
@@ -237,6 +245,7 @@ impl Controller {
             chats,
             providers,
             executors,
+            executor_changes,
             tickets,
             boards,
             canvases,
@@ -280,6 +289,7 @@ impl Controller {
             chats,
             providers,
             executors,
+            executor_changes,
             tickets,
             boards,
             canvases,
@@ -303,12 +313,14 @@ impl Controller {
         self.chats.quiesce_carryover();
         self.logger.info("server: shutting down...");
         self.listener_shutdown.cancel();
+        self.chats.execution.manager.quiesce();
         self.browser_sockets.shutdown().await;
         let listener = self.listener.await;
         self.auth_routes.drain().await;
         self.providers.drain().await;
         self.executors.drain().await;
         let chats = self.chats.dispose().await;
+        self.executor_changes.stop().await;
         self.boards.drain().await;
         self.canvases.drain().await;
         self.tickets.close();
@@ -334,6 +346,7 @@ struct BoundController {
     chats: StartedChatSurface,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
+    executor_changes: executor_routes::ExecutorChanges,
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
@@ -376,7 +389,7 @@ async fn bind_controller(
         ProviderConfiguration::open(profiles, lease.workspace_dir(), &executors).await?;
     TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?;
     let canvases = CanvasStore::new(&lease.workspace_dir().to_string_lossy(), clock.clone());
-    let catalog_routes = catalog_configuration::initialize_catalog_routes(
+    let (catalog_routes, _preambles) = catalog_configuration::initialize_catalog_routes(
         &lease.workspace_dir().to_string_lossy(),
         clock.as_ref(),
     )
@@ -495,6 +508,11 @@ async fn bind_controller(
                 config.public_url.clone(),
                 config.base_path.clone(),
             ),
+            &create_executor_management_routes(
+                &chats.execution.manager,
+                config.public_url.clone(),
+                config.base_path.clone(),
+            ),
             &create_ticket_routes(&tickets),
             &chats.routes,
             &chats.search_routes,
@@ -537,6 +555,13 @@ async fn bind_controller(
             return Err(error);
         }
     };
+    let executor_changes = executor_routes::ExecutorChanges::observe(
+        &chats.execution.manager,
+        &browser_sockets,
+        chats.settings.clone(),
+        providers.access().assignments.clone(),
+        chats.ownership.clone(),
+    );
     Ok(BoundController {
         local,
         listener,
@@ -549,6 +574,7 @@ async fn bind_controller(
         chats,
         providers,
         executors,
+        executor_changes,
         tickets,
         boards,
         canvases,
@@ -799,7 +825,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn exports_the_stored_executor_connection_without_running_the_manager() {
+    async fn exports_the_stored_executor_connection_for_an_unavailable_local() {
         async fn read(address: SocketAddr, path: &str) -> String {
             let mut stream = TcpStream::connect(address).await.unwrap();
             stream.write_all(format!("GET /fixture/api/v1/executors{path} HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
@@ -850,8 +876,12 @@ mod tests {
                     )
                 );
                 let list = read(address, "").await;
-                assert!(list.starts_with("HTTP/1.1 501 "), "{list}");
-                assert!(list.contains("\r\nx-garcon-rs-unported: 1\r\n"), "{list}");
+                assert!(list.starts_with("HTTP/1.1 200 "), "{list}");
+                assert!(list.contains("\r\ncache-control: no-store\r\n"), "{list}");
+                assert!(
+                    !list.contains(&stored.secret),
+                    "list exposed the connection secret"
+                );
                 assert_eq!(fs::read(path).await.unwrap(), before);
                 controller.shutdown().await.unwrap();
             })
