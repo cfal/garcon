@@ -11,6 +11,8 @@ import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
 import { evidencePath, writeSuiteReport } from './suite-evidence.js';
 import { compareSuite, hasStackEvidence, originalOnlyKey, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
+import { compareSuiteTrace, loadSuiteTraces, trackTraceRegressions } from './suite-trace-check.js';
+import { readTraces } from './traces.js';
 
 const lanes = {
   local: 'in-process',
@@ -108,6 +110,7 @@ export async function selectSuites(cwd: string, selectors: readonly string[]): P
 
 export async function runSuite(
   cwd: string, file: string, xml: string, env: NodeJS.ProcessEnv, withLane = withServerSuiteLane,
+  testNamePattern?: string,
 ): Promise<SuiteRun> {
   const launchLog = `${xml}.launches`;
   await Promise.all([rm(xml, { force: true }), rm(launchLog, { force: true })]);
@@ -115,7 +118,7 @@ export async function runSuite(
   const timeout = isServer ? SERVER_SUITE_TIMEOUT_MS : file.startsWith('tests/e2e/') ? 60_000 : 120_000;
   const run = async (prepared: NodeJS.ProcessEnv) => {
     const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', `--timeout=${timeout}`,
-      '--reporter=junit', `--reporter-outfile=${xml}`, resolve(cwd, file)],
+      '--reporter=junit', `--reporter-outfile=${xml}`, ...(testNamePattern ? ['--test-name-pattern', testNamePattern] : []), resolve(cwd, file)],
     { cwd, env: { ...prepared, [SUITE_LAUNCH_LOG]: launchLog }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
     return Promise.all([child.exited, new Response(child.stderr).text()]);
   };
@@ -195,21 +198,53 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     let different = false;
     try {
       for (const lane of selectedLanes) {
+        const traces = await loadSuiteTraces(repoRoot, lane);
         const counters = {
           equal: 0, differing: 0, 'original-only': 0, 'failed-in-both': 0, 'skipped-in-both': 0, 'in-process': 0,
-          originalOnlyTests: 0, failedBoth: 0, skippedBoth: 0,
+          originalOnlyTests: 0, failedBoth: 0, skippedBoth: 0, traced: 0, traceDifferences: 0, openTraces: 0, 'trace-regression': 0,
         };
         const leftEnv = suiteEnvironment(repoRoot, lane, left);
         const rightEnv = suiteEnvironment(repoRoot, lane, right);
         for (const file of files) {
           const xml = join(directory, 'suite.xml');
-          const before = await runSuite(cwd, file, xml, leftEnv);
-          const after = await runSuite(cwd, file, xml, rightEnv);
+          const suite = `integration-tests/${file}`;
+          const location = `${lane} ${suite}`;
+          let traceFailed = false;
+          let traceRegression = false;
+          const run = async (side: 'left' | 'right', stack: Stack, env: NodeJS.ProcessEnv): Promise<SuiteRun> => {
+            if (!traces?.goldens.has(suite)) return runSuite(cwd, file, xml, env);
+            const traceDir = join(directory, 'trace');
+            await rm(traceDir, { recursive: true, force: true });
+            const result = await runSuite(cwd, file, xml, { ...env, GARCON_TEST_TRACE_DIR: traceDir });
+            const actual = await readTraces(traceDir, 'jsonl', true);
+            const comparison = compareSuiteTrace(suite, traces, actual, stack[0]);
+            const tracked = trackTraceRegressions(comparison, suite, traces, stack[0]);
+            counters.traced += comparison.total;
+            counters.traceDifferences += tracked.unexpected.length + tracked.stale.length;
+            counters.openTraces += tracked.open.length;
+            traceFailed ||= tracked.unexpected.length > 0 || tracked.stale.length > 0;
+            traceRegression ||= tracked.open.length > 0;
+            const open = new Set(tracked.open);
+            for (const problem of comparison.problems) {
+              const { suite: tracedSuite, test, difference } = problem;
+              const category = open.has(problem) ? 'OPEN TRACE REGRESSION' : 'TRACE DIFFERS';
+              details.push(`${category} ${lane} ${tracedSuite} :: ${test} (${side}) ${difference.path}: expected ${difference.expected}, got ${difference.actual}`);
+            }
+            for (const entry of tracked.stale) {
+              details.push(`STALE TRACE REGRESSION ${location} :: ${entry.test} (${side}): remove the listed divergence at ${entry.path}`);
+            }
+            const { excludedTests, excludedPaths, excludedBroadcasts } = comparison;
+            if (excludedTests || excludedPaths || excludedBroadcasts) {
+              details.push(`TRACE EXCLUSIONS ${location} (${side}): ${excludedTests} test(s), ${excludedPaths} path(s), ${excludedBroadcasts} broadcast group(s)`);
+            }
+            return result;
+          };
+          const before = await run('left', left, leftEnv);
+          const after = await run('right', right, rightEnv);
           const tests = originalOnly.get(file);
           const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined,
             hasStackEvidence(before, after, left, right));
-          const location = `${lane} integration-tests/${file}`;
-          counters[result.status]++;
+          counters[traceFailed ? 'differing' : traceRegression && result.status === 'equal' ? 'trace-regression' : result.status]++;
           counters.originalOnlyTests += result.originalOnly.length;
           counters.failedBoth += result.failedBoth.length;
           counters.skippedBoth += result.skippedBoth.length;
@@ -225,14 +260,14 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           }
         }
         different ||= counters.differing > 0 || counters.failedBoth > 0;
-        rows.push(`| ${lane} | ${counters.equal} | ${counters.differing} | ${counters['failed-in-both']} | ${counters['skipped-in-both']} | ${counters['in-process']} | ${counters['original-only']} | ${counters.originalOnlyTests} | ${counters.failedBoth} | ${counters.skippedBoth} |`);
+        rows.push(`| ${lane} | ${counters.equal} | ${counters.differing} | ${counters['failed-in-both']} | ${counters['skipped-in-both']} | ${counters['in-process']} | ${counters['original-only']} | ${counters.originalOnlyTests} | ${counters.failedBoth} | ${counters.skippedBoth} | ${counters.traced} | ${counters['trace-regression']} | ${counters.openTraces} | ${counters.traceDifferences} |`);
       }
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
     const report = [`Stacks (controller, worker, CLI): left=${left.join(',')}; right=${right.join(',')}. Bun ${Bun.version}.`, '',
-      '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | In-process (TypeScript only) files | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both |',
-      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
+      '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | In-process (TypeScript only) files | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both | Traced tests | Files with open trace regressions | Open trace regressions | New or stale trace regressions |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
     await writeSuiteReport(repoRoot, report, selectors, values.report, values.evidence);
     console.log(report.trimEnd());
     return different ? 1 : 0;

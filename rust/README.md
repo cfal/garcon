@@ -719,6 +719,25 @@ bun rust/parity/cli.ts traces record --suite integration-tests/tests/server/tick
 bun rust/parity/cli.ts traces compare "$HOME/tmp/golden" "$HOME/tmp/run"
 ```
 
+The suite runner checks committed broadcast goldens under
+`rust/parity/suite-traces/<lane>/` for each selected file and stack. Record
+these with `traces record --broadcasts-only` and the matching execution lane;
+the projection retains broadcast payloads and the per-chat order of row,
+processing, and terminal events, without HTTP bodies or direct replies. A
+missing trace or different broadcast fails the suite comparison, except for
+the exact first divergences in [the open trace regression list](parity/suite-trace-regressions.json).
+These are not approved differences or passing parity. A changed divergence or
+an entry whose trace now matches fails the suite comparison too. Exclusions
+and open regressions are counted separately in the same outcome report.
+
+To replay one trace on the Rust controller and see adjacent events on both
+sides of the first divergence:
+
+```bash
+bun rust/parity/cli.ts traces replay --suite tests/server/chat-lifecycle.test.ts \
+  --test 'chat lifecycle > preserves provider context across direct turns'
+```
+
 Recordings use two sequential runs with the pinned Bun and the original
 controller and worker; use `--runs <N>` to sample more. Review every printed
 wildcard. `rust/parity/trace-unstable.json` declares original nondeterminism by
