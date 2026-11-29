@@ -15,6 +15,11 @@ pub mod selection;
 pub mod service;
 pub mod setup;
 
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod tests;
+
 #[async_trait(?Send)]
 pub trait GhServiceSource {
     async fn gh(&self, executor_id: &str) -> ExecutorResult<Rc<dyn ExecutionGhService>>;
