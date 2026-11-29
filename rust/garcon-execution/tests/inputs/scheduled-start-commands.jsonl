@@ -1,0 +1,6 @@
+{"fn":"forwardScheduledStart","args":[{}]}
+{"fn":"forwardScheduledStart","args":[{"title":"  A synthetic scheduled title  ","orderedPreambleIds":[]}]}
+{"fn":"forwardScheduledStart","args":[{"title":"two\nlines","executorId":null}]}
+{"fn":"forwardScheduledStart","args":[{"agentId":"synthetic-agent","agentSettingsById":{"shell":{"ownerId":"shell","schemaVersion":1,"values":{}},"synthetic-agent":{"ownerId":"synthetic-agent","schemaVersion":2,"values":{"example":true}}}}]}
+{"fn":"forwardScheduledStart","args":[{"agentSettingsById":{}}]}
+{"fn":"forwardScheduledStart","args":[{"executorId":"12345678-1234-4123-8123-123456789abc","apiProviderId":"fixture-profile","modelEndpointId":"fixture-endpoint","modelProtocol":"openai-compatible","tags":["one","two"],"orderedPreambleIds":["fixture-preamble"]}]}
