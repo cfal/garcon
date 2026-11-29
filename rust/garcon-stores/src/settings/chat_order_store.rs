@@ -1,7 +1,9 @@
-use std::collections::HashSet;
-use std::error::Error;
+use std::{collections::HashSet, error::Error, rc::Rc};
 
 use garcon_base::log::{Logger, create_logger};
+use garcon_contract::chat_order_contracts::{
+    PersistedChatOrderGroup, ReorderChatErrorCode, SetChatOrderStateResponse,
+};
 use garcon_js::{collation::Collation, json, utf16};
 use serde::Serialize;
 
@@ -104,6 +106,128 @@ impl SettingsStore {
             Ok(Mutation::Save(!was_archived, events))
         })
         .await
+    }
+
+    pub fn is_archived(&self, chat_id: &str) -> bool {
+        self.snapshot()
+            .archived_chat_ids
+            .iter()
+            .any(|id| id == chat_id)
+    }
+
+    /// Moves a chat into or out of the archived group. Unlike the toggle, a
+    /// chat already in the requested group stays where it is. An admitted
+    /// write outlives the request that asked for it.
+    pub async fn set_archived(
+        self: &Rc<Self>,
+        chat_id: String,
+        is_archived: bool,
+        is_known_chat: impl Fn(&str) -> bool + 'static,
+    ) -> Result<ChatOrderStateMutationResult, Box<dyn Error>> {
+        self.mutate_detached(move |settings| {
+            let chat_id = chat_id.as_str();
+            // Read inside the serialized mutation, so the answer belongs to the write it guards.
+            if !is_known_chat(chat_id) {
+                return Ok(Mutation::Unchanged(session_not_found()));
+            }
+            let before = order_snapshot(settings);
+            let before_pinned = pinned_order(settings);
+            let current = resolve_or_reconcile_group(settings, chat_id);
+            let mut order_group = current;
+            if is_archived && current != PersistedChatOrderGroup::Archived {
+                remove_from_every_order_group(settings, chat_id);
+                settings.archived_chat_ids.insert(0, chat_id.into());
+                order_group = PersistedChatOrderGroup::Archived;
+            } else if !is_archived && current == PersistedChatOrderGroup::Archived {
+                remove_from_every_order_group(settings, chat_id);
+                settings.normal_chat_ids.insert(0, chat_id.into());
+                order_group = PersistedChatOrderGroup::Normal;
+            }
+            let changed = before != order_snapshot(settings);
+            let result = ChatOrderStateMutationResult::Saved(SetChatOrderStateResponse {
+                success: true,
+                chat_id: chat_id.to_owned(),
+                order_group,
+                is_pinned: order_group == PersistedChatOrderGroup::Pinned,
+                is_archived: order_group == PersistedChatOrderGroup::Archived,
+                changed,
+            });
+            if !changed {
+                return Ok(Mutation::Unchanged(result));
+            }
+            let mut events = pinned_version_change(settings, &before_pinned);
+            events.push(list_change("archive-toggled", chat_id));
+            Ok(Mutation::Save(result, events))
+        })
+        .await
+    }
+}
+
+/// Ports `FailedChatReorder`: a chat order mutation the store refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedChatReorder {
+    pub error: String,
+    pub error_code: ReorderChatErrorCode,
+    pub status: u16,
+}
+
+/// Ports `ChatOrderStateMutationResult`: the order state a caller asked for
+/// once it is saved, or the refusal to answer with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChatOrderStateMutationResult {
+    Saved(SetChatOrderStateResponse),
+    Failed(FailedChatReorder),
+}
+
+fn session_not_found() -> ChatOrderStateMutationResult {
+    ChatOrderStateMutationResult::Failed(FailedChatReorder {
+        error: "Chat not found".into(),
+        error_code: ReorderChatErrorCode::SessionNotFound,
+        status: 404,
+    })
+}
+
+type OrderSnapshot = [Vec<String>; 3];
+
+fn order_snapshot(settings: &ProjectSettings) -> OrderSnapshot {
+    [
+        settings.pinned_chat_ids.clone(),
+        settings.normal_chat_ids.clone(),
+        settings.archived_chat_ids.clone(),
+    ]
+}
+
+// A chat that is in no order list belongs to the normal list.
+fn resolve_or_reconcile_group(
+    settings: &mut ProjectSettings,
+    chat_id: &str,
+) -> PersistedChatOrderGroup {
+    let (pinned, normal, archived) = (
+        settings.pinned_chat_ids.iter().any(|id| id == chat_id),
+        settings.normal_chat_ids.iter().any(|id| id == chat_id),
+        settings.archived_chat_ids.iter().any(|id| id == chat_id),
+    );
+    match (pinned, normal, archived) {
+        (true, _, _) => PersistedChatOrderGroup::Pinned,
+        (_, true, _) => PersistedChatOrderGroup::Normal,
+        (_, _, true) => PersistedChatOrderGroup::Archived,
+        _ => {
+            settings.normal_chat_ids.push(chat_id.to_owned());
+            PersistedChatOrderGroup::Normal
+        }
+    }
+}
+
+fn remove_from_every_order_group(settings: &mut ProjectSettings, chat_id: &str) {
+    for list in [
+        &mut settings.pinned_chat_ids,
+        &mut settings.normal_chat_ids,
+        &mut settings.archived_chat_ids,
+    ] {
+        *list = dedup(list.iter().map(String::as_str))
+            .into_iter()
+            .filter(|id| id != chat_id)
+            .collect();
     }
 }
 
@@ -234,6 +358,9 @@ fn move_to_top(ids: &mut Vec<String>, chat_id: &str) {
     ids.insert(0, chat_id.into());
 }
 
+#[cfg(test)]
+#[path = "chat_order_state_tests.rs"]
+mod chat_order_state_tests;
 #[cfg(test)]
 #[path = "registry_reconciliation_tests.rs"]
 mod registry_reconciliation_tests;
