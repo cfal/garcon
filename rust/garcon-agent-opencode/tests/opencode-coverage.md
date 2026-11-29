@@ -325,21 +325,21 @@ another name is named, and still needs the original's name.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| settles termination once with the first outcome when exit and error both arrive | Missing. |
-| settles termination with the error outcome when error arrives first | Missing. |
-| ignores a late discovery failure from a death-retired generation | Missing. |
+| settles termination once with the first outcome when exit and error both arrive | `src/agents/opencode/server_instance.rs` `settles_termination_once_with_the_first_outcome_when_exit_and_error_both_arrive`. Rust observes one child wait outcome, not separate Node events. |
+| settles termination with the error outcome when error arrives first | `src/agents/opencode/server_instance.rs` `settles_termination_with_the_error_outcome_when_error_arrives_first`. Rust observes one child wait outcome, not separate Node events. |
+| ignores a late discovery failure from a death-retired generation | `src/agents/opencode/opencode/tests/server_death.rs` `ignores_a_late_discovery_failure_from_a_death_retired_generation`. |
 | preserves an armed cooldown when a deliberate close kills a live process | `src/agents/opencode/opencode/tests.rs` `preserves_an_armed_cooldown_when_a_deliberate_close_kills_a_live_process`. |
-| disarms a cooldown when cleanup closes an already-dead process | Missing. |
-| fences ${admission} when %s discovery crosses death | Missing. |
-| preserves the replacement turn waiter when retired discovery finishes late | Missing. |
-| waits for the turn terminal when the stream fails during discovery | Missing. |
-| publishes exactly one failure when a provider error terminal races the death | Missing. One failure on death is asserted by `rejects_a_start_whose_execution_admission_crosses_the_retirement_without_activating`; the racing provider terminal is not. |
-| skips quiescence for a session whose provider work died with the process | `src/agents/opencode/opencode/tests.rs` `rejects_a_start_whose_execution_admission_crosses_the_retirement_without_activating` carries this title under another name; it still needs the original's name. |
-| retains a created session for the replacement when cleanup hits the dead endpoint | `src/agents/opencode/opencode/tests.rs` `rejects_an_admission_whose_session_create_resolves_after_the_instance_died` carries this title under another name; it still needs the original's name. |
-| fences a one-shot query whose session creation crosses the death | `src/agents/opencode/opencode/tests.rs` `one_shot_fences_a_created_session_on_process_death` carries this title under another name; it still needs the original's name. |
-| never arms the cooldown when stale-cleanup deletion would hang | Missing. |
-| rejects a native fork while the source session is running a compaction | Missing. |
-| fails a manual compaction turn once when the server dies during summarize | Missing. |
+| disarms a cooldown when cleanup closes an already-dead process | `src/agents/opencode/opencode/tests/server_death.rs` `disarms_a_cooldown_when_cleanup_closes_an_already_dead_process`. |
+| fences ${admission} when %s discovery crosses death | `src/agents/opencode/opencode/tests/server_death.rs` `fences_admission_when_discovery_crosses_death` (six combinations of start, resume, and one-shot with resolved or rejected discovery). |
+| preserves the replacement turn waiter when retired discovery finishes late | `src/agents/opencode/opencode/tests/server_death.rs` `preserves_the_replacement_turn_waiter_when_retired_discovery_finishes_late`. |
+| waits for the turn terminal when the stream fails during discovery | `src/agents/opencode/opencode/tests/server_death.rs` `waits_for_the_turn_terminal_when_the_stream_fails_during_discovery`. |
+| publishes exactly one failure when a provider error terminal races the death | `src/agents/opencode/opencode/tests/server_death.rs` `publishes_exactly_one_failure_when_a_provider_error_terminal_races_the_death`. |
+| skips quiescence for a session whose provider work died with the process | `src/agents/opencode/opencode/tests/server_death.rs` `skips_quiescence_for_a_session_whose_provider_work_died_with_the_process`. |
+| retains a created session for the replacement when cleanup hits the dead endpoint | `src/agents/opencode/opencode/tests/server_death.rs` `retains_a_created_session_for_the_replacement_when_cleanup_hits_the_dead_endpoint`. |
+| fences a one-shot query whose session creation crosses the death | `src/agents/opencode/opencode/tests.rs` `fences_a_one_shot_query_whose_session_creation_crosses_the_death`. |
+| never arms the cooldown when stale-cleanup deletion would hang | `src/agents/opencode/opencode/tests/server_death.rs` `never_arms_the_cooldown_when_stale_cleanup_deletion_would_hang`. |
+| rejects a native fork while the source session is running a compaction | `src/agents/opencode/opencode/tests/server_death.rs` `rejects_a_native_fork_while_the_source_session_is_running_a_compaction`. |
+| fails a manual compaction turn once when the server dies during summarize | `src/agents/opencode/opencode/tests/server_death.rs` `fails_a_manual_compaction_turn_once_when_the_server_dies_during_summarize`. |
 ## session-activation.test.js
 
 | Original title | Rust counterpart or missing assertion |

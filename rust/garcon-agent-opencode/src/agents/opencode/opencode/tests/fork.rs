@@ -12,52 +12,15 @@ const SOURCE: &str = "source-session";
 const CHILD: &str = "forked-session";
 const CANCELLED: &str = "fork admission cancelled";
 
-struct ForkEndpoint {
-    instance: InstanceFixture,
-    requests: mpsc::UnboundedReceiver<ObservedRequest>,
-}
-
-impl ForkEndpoint {
-    fn new() -> Self {
-        let instance = InstanceFixture::new(true);
-        let (scripted, requests) = mpsc::unbounded_channel();
-        instance.client.scripted.replace(Some(scripted));
-        Self { instance, requests }
-    }
-
-    async fn request(&mut self, operation: OpenCodeRequest) -> ObservedRequest {
-        let request = timeout(Duration::from_secs(2), self.requests.recv())
-            .await
-            .expect("provider request not dispatched")
-            .unwrap();
-        assert_eq!(request.operation, operation);
-        request
-    }
-
+impl ScriptedEndpoint {
     async fn delete_child(&mut self) -> ObservedRequest {
         let request = self.request(OpenCodeRequest::SessionDelete).await;
         assert_eq!(request.parameters["sessionID"], CHILD);
         request
     }
-
-    async fn exit(self, runtime: &OpenCodeRuntime) -> mpsc::UnboundedReceiver<ObservedRequest> {
-        self.instance.exit(runtime).await;
-        self.requests
-    }
 }
 
 impl ObservedRequest {
-    fn settle(self, result: ExecutorResult<OpenCodeSdkResult>) {
-        assert!(
-            self.reply.send(result).is_ok(),
-            "provider request was dropped"
-        );
-    }
-
-    fn success(self, data: Value) {
-        self.settle(Ok(OpenCodeSdkResult::success(data, 200)));
-    }
-
     fn child(self) {
         self.success(json!({"id": CHILD}));
     }
@@ -153,7 +116,7 @@ impl Warnings {
 async fn rejects_admission_during_cold_startup_without_later_calling_the_provider_fork() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let instance = endpoint.instance.instance.clone();
             let (started, wait_started) = oneshot::channel();
             let (ready, wait_ready) = oneshot::channel::<()>();
@@ -196,7 +159,7 @@ async fn rejects_admission_during_cold_startup_without_later_calling_the_provide
 }
 
 async fn cancelled_fork_without_child(reply: ExecutorResult<OpenCodeSdkResult>) {
-    let mut endpoint = ForkEndpoint::new();
+    let mut endpoint = ScriptedEndpoint::new();
     let runtime = runtime(&[&endpoint.instance]);
     let caller = AbortSignal::new();
     let fork = spawn_fork(&runtime, fork_options(Some(caller.clone())), None);
@@ -233,7 +196,7 @@ async fn preserves_cancellation_when_the_native_fork_returns_an_error_without_a_
 async fn keeps_the_endpoint_alive_through_shutdown_until_a_cancelled_native_fork_is_cleaned_up() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
                 OpenCodeRuntimeOptions {
@@ -266,7 +229,7 @@ async fn keeps_the_endpoint_alive_through_shutdown_until_a_cancelled_native_fork
 async fn bounds_shutdown_when_a_native_fork_never_produces_a_child_id() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let warnings = Rc::new(Warnings::default());
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
@@ -295,7 +258,7 @@ async fn bounds_shutdown_when_a_native_fork_never_produces_a_child_id() {
 async fn warns_when_shutdown_loses_a_retained_child_deletion_after_fast_cleanup_failure() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let warnings = Rc::new(Warnings::default());
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
@@ -325,7 +288,7 @@ async fn warns_when_shutdown_loses_a_retained_child_deletion_after_fast_cleanup_
 async fn bounds_shutdown_around_an_explicit_child_deletion_still_in_flight() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let warnings = Rc::new(Warnings::default());
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
@@ -357,8 +320,8 @@ async fn bounds_shutdown_around_an_explicit_child_deletion_still_in_flight() {
 async fn deletes_a_cancelled_late_fork_through_an_already_installed_replacement_endpoint() {
     LocalSet::new()
         .run_until(async {
-            let mut first = ForkEndpoint::new();
-            let mut second = ForkEndpoint::new();
+            let mut first = ScriptedEndpoint::new();
+            let mut second = ScriptedEndpoint::new();
             let runtime = runtime(&[&first.instance, &second.instance]);
             let caller = AbortSignal::new();
             let fork = spawn_fork(&runtime, fork_options(Some(caller.clone())), None);
@@ -387,8 +350,8 @@ async fn deletes_a_cancelled_late_fork_through_an_already_installed_replacement_
 async fn retries_a_cancelled_fork_deletion_that_rejects_after_endpoint_replacement() {
     LocalSet::new()
         .run_until(async {
-            let mut first = ForkEndpoint::new();
-            let mut second = ForkEndpoint::new();
+            let mut first = ScriptedEndpoint::new();
+            let mut second = ScriptedEndpoint::new();
             let runtime = runtime(&[&first.instance, &second.instance]);
             let caller = AbortSignal::new();
             let fork = spawn_fork(&runtime, fork_options(Some(caller.clone())), None);
@@ -418,7 +381,7 @@ async fn retries_a_cancelled_fork_deletion_that_rejects_after_endpoint_replaceme
 async fn routes_native_fork_requests_through_the_source_project_directory() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
             let fork = spawn_fork(&runtime, fork_options(None), None);
             let request = endpoint.request(OpenCodeRequest::SessionFork).await;
@@ -438,7 +401,7 @@ async fn routes_native_fork_requests_through_the_source_project_directory() {
 async fn passes_the_exclusive_message_boundary_through_to_the_provider_fork() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
             let fork = spawn_fork(
                 &runtime,
@@ -487,7 +450,7 @@ async fn rejects_missing_source_session_ids_before_starting_opencode() {
 async fn rejects_fork_responses_without_a_session_id() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
             let fork = spawn_fork(&runtime, OpenCodeForkOptions::default(), None);
             endpoint
@@ -507,7 +470,7 @@ async fn rejects_fork_responses_without_a_session_id() {
 async fn surfaces_opencode_fork_error_responses_as_typed_retryable_failures() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
             let fork = spawn_fork(&runtime, OpenCodeForkOptions::default(), None);
             endpoint
@@ -524,7 +487,7 @@ async fn surfaces_opencode_fork_error_responses_as_typed_retryable_failures() {
 async fn refuses_a_fork_of_a_session_the_provider_cannot_return_as_source_missing() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
             let fork = spawn_fork(&runtime, OpenCodeForkOptions::default(), None);
             endpoint
@@ -548,7 +511,7 @@ async fn refuses_a_fork_of_a_session_the_provider_cannot_return_as_source_missin
 }
 
 async fn permission_update(
-    endpoint: &mut ForkEndpoint,
+    endpoint: &mut ScriptedEndpoint,
     runtime: &Rc<OpenCodeRuntime>,
     signal: Option<AbortSignal>,
 ) -> (JoinHandle<ExecutorResult<String>>, ObservedRequest) {
@@ -568,7 +531,7 @@ async fn permission_update(
 async fn lets_the_fork_permission_update_outlive_the_ordinary_request_timeout() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime_with_options(
                 &[&endpoint.instance],
                 OpenCodeRuntimeOptions {
@@ -592,7 +555,7 @@ async fn lets_the_fork_permission_update_outlive_the_ordinary_request_timeout() 
 async fn deletes_the_child_and_preserves_cancellation_during_the_permission_update() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
             let caller = AbortSignal::new();
             let (fork, update) =
@@ -613,7 +576,7 @@ async fn deletes_the_child_and_preserves_cancellation_during_the_permission_upda
 async fn deletes_the_child_when_a_successful_permission_update_races_admission_cancellation() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
             let caller = AbortSignal::new();
             let (fork, update) =
@@ -632,7 +595,7 @@ async fn deletes_the_child_when_a_successful_permission_update_races_admission_c
 async fn deletes_the_forked_session_when_the_permission_update_fails() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
             let (fork, update) = permission_update(&mut endpoint, &runtime, None).await;
             update.fail("update rejected");
@@ -650,7 +613,7 @@ async fn deletes_the_forked_session_when_the_permission_update_fails() {
 async fn does_not_touch_session_update_when_no_permission_mode_is_given() {
     LocalSet::new()
         .run_until(async {
-            let mut endpoint = ForkEndpoint::new();
+            let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
             let fork = spawn_fork(&runtime, OpenCodeForkOptions::default(), None);
             endpoint.request(OpenCodeRequest::SessionFork).await.child();
@@ -673,8 +636,8 @@ async fn retains_the_forked_session_deletion_when_the_endpoint_dies_and_replays_
  {
     LocalSet::new()
         .run_until(async {
-            let mut first = ForkEndpoint::new();
-            let mut second = ForkEndpoint::new();
+            let mut first = ScriptedEndpoint::new();
+            let mut second = ScriptedEndpoint::new();
             let runtime = runtime(&[&first.instance, &second.instance]);
             let (fork, update) = permission_update(&mut first, &runtime, None).await;
             update.settle(Err(error("Error", "server gone")));
@@ -699,8 +662,8 @@ async fn retains_the_forked_session_deletion_when_the_endpoint_dies_and_replays_
 async fn retains_an_explicit_fork_discard_and_replays_it_on_a_replacement_endpoint() {
     LocalSet::new()
         .run_until(async {
-            let mut first = ForkEndpoint::new();
-            let mut second = ForkEndpoint::new();
+            let mut first = ScriptedEndpoint::new();
+            let mut second = ScriptedEndpoint::new();
             let runtime = runtime(&[&first.instance, &second.instance]);
             runtime.get_client().await.unwrap();
             let discard = spawn_local({

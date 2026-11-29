@@ -17,6 +17,7 @@ use super::{
 
 mod abort;
 mod fork;
+mod server_death;
 
 type Reply = (ExecutorResult<OpenCodeSdkResult>, oneshot::Sender<()>);
 
@@ -25,6 +26,19 @@ struct ObservedRequest {
     parameters: Map<String, Value>,
     signal: AbortSignal,
     reply: oneshot::Sender<ExecutorResult<OpenCodeSdkResult>>,
+}
+
+impl ObservedRequest {
+    fn settle(self, result: ExecutorResult<OpenCodeSdkResult>) {
+        assert!(
+            self.reply.send(result).is_ok(),
+            "provider request was dropped"
+        );
+    }
+
+    fn success(self, data: Value) {
+        self.settle(Ok(OpenCodeSdkResult::success(data, 200)));
+    }
 }
 
 struct Client {
@@ -136,6 +150,7 @@ struct InstanceFixture {
     client: Rc<Client>,
     terminate: oneshot::Sender<()>,
     observed: oneshot::Receiver<()>,
+    exited: Rc<Cell<bool>>,
     closed: Rc<Cell<u32>>,
     requests: mpsc::UnboundedReceiver<OpenCodeRequest>,
 }
@@ -184,7 +199,10 @@ impl InstanceFixture {
                 }
             })),
             termination: Some(termination),
-            exit_observed: Some(Rc::new(move || exited.get())),
+            exit_observed: Some(Rc::new({
+                let exited = exited.clone();
+                move || exited.get()
+            })),
         };
         let instance = Rc::new(OpenCodeInstance {
             client: client.clone(),
@@ -197,6 +215,7 @@ impl InstanceFixture {
             client,
             terminate,
             observed: wait_observed,
+            exited,
             closed,
             requests: receive_requests,
         }
@@ -210,6 +229,34 @@ impl InstanceFixture {
             .run_transition(|| async { Ok(()) })
             .await
             .unwrap();
+        self.requests
+    }
+}
+
+struct ScriptedEndpoint {
+    instance: InstanceFixture,
+    requests: mpsc::UnboundedReceiver<ObservedRequest>,
+}
+
+impl ScriptedEndpoint {
+    fn new() -> Self {
+        let instance = InstanceFixture::new(true);
+        let (scripted, requests) = mpsc::unbounded_channel();
+        instance.client.scripted.replace(Some(scripted));
+        Self { instance, requests }
+    }
+
+    async fn request(&mut self, operation: OpenCodeRequest) -> ObservedRequest {
+        let request = tokio::time::timeout(std::time::Duration::from_secs(2), self.requests.recv())
+            .await
+            .expect("provider request not dispatched")
+            .unwrap();
+        assert_eq!(request.operation, operation);
+        request
+    }
+
+    async fn exit(self, runtime: &OpenCodeRuntime) -> mpsc::UnboundedReceiver<ObservedRequest> {
+        self.instance.exit(runtime).await;
         self.requests
     }
 }
@@ -487,7 +534,7 @@ async fn prompt_response_publishes_rows_before_its_terminal_and_retires_its_rout
 }
 
 #[tokio::test(start_paused = true)]
-async fn one_shot_fences_a_created_session_on_process_death() {
+async fn fences_a_one_shot_query_whose_session_creation_crosses_the_death() {
     LocalSet::new()
         .run_until(async {
             let mut first = InstanceFixture::new(true);

@@ -14,6 +14,10 @@ const ABORTED: Option<(&str, &str)> = Some(("MessageAbortedError", "Aborted"));
 pub(super) struct Published(Rc<RefCell<Vec<AgentRuntimeEvent>>>);
 
 impl Published {
+    pub(super) fn assert_empty(&self) {
+        assert!(self.0.borrow().is_empty());
+    }
+
     pub(super) fn start(&self, run: &str) -> OpenCodeStartRequest {
         let events = self.0.clone();
         let mut start = request(move |event| events.borrow_mut().push(event));
@@ -21,7 +25,11 @@ impl Published {
         start
     }
 
-    fn resume(&self, runtime: &Rc<OpenCodeRuntime>, run: &str) -> JoinHandle<ExecutorResult<()>> {
+    pub(super) fn resume(
+        &self,
+        runtime: &Rc<OpenCodeRuntime>,
+        run: &str,
+    ) -> JoinHandle<ExecutorResult<()>> {
         let runtime = runtime.clone();
         let resume = OpenCodeResumeRequest {
             agent_session_id: SESSION.to_owned(),
@@ -80,7 +88,7 @@ impl Published {
         );
     }
 
-    fn assert_text(&self, expected: &[&str]) {
+    pub(super) fn assert_text(&self, expected: &[&str]) {
         use garcon_contract::chat_types::ChatMessage;
 
         let events = self.0.borrow();
@@ -135,7 +143,7 @@ impl HeldReply {
     }
 }
 
-fn stream_for(instance: &InstanceFixture) -> mpsc::UnboundedSender<Value> {
+pub(super) fn stream_for(instance: &InstanceFixture) -> mpsc::UnboundedSender<Value> {
     let (send, receive) = mpsc::unbounded_channel();
     assert!(instance.client.events.replace(Some(receive)).is_none());
     send
@@ -145,7 +153,7 @@ fn envelope(kind: &str, id: &str, properties: Value) -> Value {
     json!({"directory":"/project", "payload":{"type":kind,"id":id,"properties":properties}})
 }
 
-fn connect(provider: &mpsc::UnboundedSender<Value>) {
+pub(super) fn connect(provider: &mpsc::UnboundedSender<Value>) {
     provider
         .send(envelope("server.connected", "connected", json!({})))
         .unwrap();
@@ -175,7 +183,7 @@ fn prompt_part(parameters: &Map<String, Value>, user: &str) -> Value {
     )
 }
 
-fn completion(assistant: &str, user: &str, failure: Option<(&str, &str)>) -> Value {
+pub(super) fn completion(assistant: &str, user: &str, failure: Option<(&str, &str)>) -> Value {
     let mut info = json!({"id":assistant,"parentID":user,"role":"assistant",
         "finish":if failure.is_some() { "error" } else { "stop" }, "time":{"completed":1000}});
     if let Some((name, message)) = failure {
@@ -184,7 +192,7 @@ fn completion(assistant: &str, user: &str, failure: Option<(&str, &str)>) -> Val
     info
 }
 
-fn response(info: &Value) -> Value {
+pub(super) fn response(info: &Value) -> Value {
     json!({"info":info,"parts":[]})
 }
 
