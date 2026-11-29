@@ -413,3 +413,6 @@ async fn retires_permission_controls_after_their_committed_request_and_before_an
         })
         .await;
 }
+
+#[path = "producer_service/cts.rs"]
+mod cts;
