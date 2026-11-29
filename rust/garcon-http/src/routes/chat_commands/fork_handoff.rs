@@ -155,6 +155,7 @@ fn accepted(result: ForkRunCommandResponse) -> RouteResult {
 
 #[cfg(test)]
 mod tests {
+    use garcon_base::domain_error::DomainError;
     use garcon_cases::{CaseError, replay, text};
     use garcon_contract::error_codes::ErrorCode;
     use garcon_execution::{
@@ -162,9 +163,113 @@ mod tests {
         control_state::empty_stored_chat_execution_control,
         session_commands::CommandExecutionControlError,
     };
+    use garcon_interface::errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+    };
     use serde_json::{Value, json};
 
     use super::*;
+
+    fn envelope(error: &(dyn Error + 'static)) -> (u16, Value) {
+        let response = command_error_response(Command::ForkRun, error).unwrap();
+        let body = garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap();
+        (response.status().as_u16(), body)
+    }
+
+    #[test]
+    fn keeps_command_validation_and_domain_errors_in_the_same_http_envelope() {
+        let validation: Box<dyn Error> = Box::new(CommandValidationError::new(
+            ErrorCode::SESSION_BUSY,
+            "Synthetic conflict",
+            409,
+            true,
+        ));
+        let domain: Box<dyn Error> = Box::new(DomainError::new(
+            ErrorCode::SESSION_BUSY,
+            "Synthetic conflict",
+            409,
+            true,
+        ));
+        for error in [validation, domain] {
+            assert_eq!(
+                envelope(error.as_ref()),
+                (
+                    409,
+                    json!({
+                        "success": false,
+                        "error": "Synthetic conflict",
+                        "errorCode": "SESSION_BUSY",
+                        "retryable": true,
+                    })
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_command_failure_and_retry_policy() {
+        let integration = |code, message: &str, retryable| {
+            AgentIntegrationError::new(code, message.to_owned(), retryable, None)
+        };
+        let unknown = AgentDeliveryOutcome::Unknown;
+        let cases: Vec<(Box<dyn Error>, u16, Value)> = vec![
+            (
+                Box::new(integration(
+                    AgentIntegrationErrorCode::SESSION_BUSY,
+                    "Session changed",
+                    true,
+                )),
+                409,
+                json!({ "errorCode": "SESSION_BUSY", "error": "Session changed", "retryable": true }),
+            ),
+            (
+                Box::new(integration(
+                    AgentIntegrationErrorCode::UNAVAILABLE,
+                    "Catalog unavailable",
+                    true,
+                )),
+                503,
+                json!({ "errorCode": "UNAVAILABLE", "error": "Catalog unavailable", "retryable": true }),
+            ),
+            (
+                Box::new(integration(
+                    AgentIntegrationErrorCode::TIMEOUT,
+                    "Discovery timed out",
+                    true,
+                )),
+                504,
+                json!({ "errorCode": "TIMEOUT", "error": "Discovery timed out", "retryable": true }),
+            ),
+            (
+                Box::new(integration(
+                    AgentIntegrationErrorCode::TIMEOUT,
+                    "Settings not confirmed",
+                    false,
+                )),
+                504,
+                json!({ "errorCode": "TIMEOUT", "error": "Settings not confirmed", "retryable": false }),
+            ),
+            (
+                Box::new(AgentCallError::new(unknown, "Dispatch unconfirmed")),
+                503,
+                json!({ "errorCode": "OUTCOME_UNKNOWN", "error": "Dispatch unconfirmed", "retryable": false }),
+            ),
+            (
+                Box::new(AgentCallError::with_code(
+                    unknown,
+                    "Dispatch unconfirmed",
+                    AgentIntegrationErrorCode::SESSION_BUSY,
+                )),
+                503,
+                json!({ "errorCode": "SESSION_BUSY", "error": "Dispatch unconfirmed", "retryable": false }),
+            ),
+        ];
+        for (error, status, fields) in cases {
+            let mut expected = fields;
+            expected["success"] = json!(false);
+            assert_eq!(envelope(error.as_ref()), (status, expected));
+        }
+    }
 
     #[test]
     fn busy_fork_and_handoff_routes_match_bun() {

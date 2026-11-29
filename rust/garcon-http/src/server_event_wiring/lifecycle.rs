@@ -704,6 +704,9 @@ impl ServerEventWiring {
         let result = coordinator
             .on_agent_turn_terminal(chat_id, turn, outcome)
             .await;
+        // The original awaits terminal settlement before projecting the phase,
+        // allowing a control turn waiting on retirement to reserve first.
+        tokio::task::yield_now().await;
         self.lifecycle
             .inline_terminal_releases
             .borrow_mut()

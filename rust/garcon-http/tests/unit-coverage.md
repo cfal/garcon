@@ -7,6 +7,8 @@ repository root. `Tests` counts the declarations in the file. A status is
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
+| server/controller/lib/__tests__/command-http-error.test.js | 1 | tests | `src/routes/chat_commands/fork_handoff.rs`: `keeps_command_validation_and_domain_errors_in_the_same_http_envelope`. |
+| server/controller/lib/__tests__/command-provider-errors.test.ts | 1 | tests | `src/routes/chat_commands/fork_handoff.rs`: `preserves_command_failure_and_retry_policy`. |
 | server/controller/routes/__tests__/agent-cli-updates.test.ts | 3 | tests | HTTP replay `parity/scenarios/agent-cli-updates.json`: `unsupported-update` and `offline-executor` cover status mapping. Missing: `reads statuses for the requested executor and refresh mode`, `starts an update for the agent and executor in the body` (the recording covers invalid inputs, not successful dispatch). |
 | server/controller/routes/__tests__/agent-turn-receipt.test.js | 3 | unreviewed |  |
 | server/controller/routes/__tests__/auth.test.js | 7 | unreviewed |  |
