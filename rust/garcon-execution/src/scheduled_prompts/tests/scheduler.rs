@@ -76,6 +76,7 @@ struct Validation {
     unready: Cell<bool>,
     unknown: Cell<bool>,
     preamble_calls: Cell<usize>,
+    reject_effort: Cell<bool>,
 }
 
 impl Default for Validation {
@@ -90,6 +91,7 @@ impl Default for Validation {
             unready: Cell::default(),
             unknown: Cell::default(),
             preamble_calls: Cell::default(),
+            reject_effort: Cell::default(),
         }
     }
 }
@@ -120,6 +122,17 @@ impl ScheduledPromptValidation for Validation {
         &self,
         _: &NewChatScheduledPromptTarget,
     ) -> ExecutorResult<()> {
+        // The controller's directory decides which efforts exist; here the switch
+        // stands for an effort that catalog does not offer.
+        if self.reject_effort.get() {
+            return Err(DomainError::new(
+                ErrorCode::VALIDATION_FAILED,
+                "Synthetic unsupported effort",
+                422,
+                false,
+            )
+            .into());
+        }
         Ok(())
     }
     fn chat_execution_policy(&self, _: &str) -> ExecutorResult<AgentExecutionPolicy> {
@@ -783,4 +796,201 @@ async fn drain_awaits_a_callback_left_running_by_a_stopped_timer() {
             .unwrap();
         })
         .await;
+}
+
+#[tokio::test]
+async fn rechecks_time_and_agent_after_create_and_update_finish_project_inspection() {
+    for update in [false, true] {
+        for changed in ["time", "agent"] {
+            let f = Fixture::unstarted(date_parse("2030-01-01T08:59:30.000Z").unwrap());
+            f.scheduler.start(f.clock.now_ms()).await.unwrap();
+            let editable = f
+                .scheduler
+                .create(0, &definition("2030-01-02T09:00:00.000Z"))
+                .await
+                .unwrap()
+                .scheduled_prompt;
+            // The project inspection is in flight when the clock or the catalog changes.
+            f.inspector.hold.set(true);
+            let saving = async {
+                let definition = new_chat_definition(FIRST);
+                if update {
+                    f.scheduler
+                        .update(&editable.id, 1, &definition)
+                        .await
+                        .map(|_| ())
+                } else {
+                    f.scheduler.create(1, &definition).await.map(|_| ())
+                }
+                .unwrap_err()
+            };
+            let during = async {
+                f.inspector.entered.notified().await;
+                if changed == "time" {
+                    f.time("2030-01-01T09:00:05.000Z");
+                } else {
+                    f.validation.unknown.set(true);
+                }
+                f.inspector.proceed.notify_one();
+            };
+            let (error, ()) = tokio::join!(saving, during);
+            assert_eq!(
+                code(error.as_ref()),
+                if changed == "time" {
+                    "SCHEDULED_PROMPT_VALIDATION_FAILED"
+                } else {
+                    "UNSUPPORTED_AGENT"
+                },
+                "update: {update}, changed: {changed}"
+            );
+            assert_eq!(*f.store.list(), [editable]);
+            f.scheduler.stop();
+        }
+    }
+}
+
+#[tokio::test]
+async fn serializes_same_chat_creation_with_http_creation_without_external_revisions_or_retry() {
+    let f = Fixture::unstarted(date_parse("2030-01-01T12:00:20.000Z").unwrap());
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    let parsed =
+        parse_garcon_schedule(r#"<garcon-schedule in="1m" busy="skip">Check.</garcon-schedule>"#)
+            .unwrap();
+    let request = ScheduleForChatRequest {
+        chat_id: "123".into(),
+        first_run: parsed.first_run,
+        interval_minutes: parsed.interval_minutes,
+        end_at_utc: parsed.end_at_utc,
+        busy_behavior: parsed.busy_behavior,
+        prompt: garcon_schedule_action_content(&parsed.body),
+    };
+    let mut http_definition = definition("2030-01-02T12:00:00.000Z");
+    http_definition["schedule"]["intervalMinutes"] = json!(5);
+
+    let (http, same_chat) = tokio::join!(
+        f.scheduler.create(0, &http_definition),
+        f.scheduler
+            .schedule_for_chat(&request, Some(f.clock.now_ms())),
+    );
+    let http = http.unwrap();
+    let same_chat = same_chat.unwrap();
+    assert_eq!(http.snapshot.revision, 1);
+    assert_eq!(same_chat.snapshot.revision, 2);
+    assert_ne!(http.scheduled_prompt.id, same_chat.scheduled_prompt.id);
+    let prompt = serde_json::to_value(&same_chat.scheduled_prompt).unwrap();
+    assert_eq!(
+        prompt["schedule"],
+        json!({"type": "once", "nextRunAt": "2030-01-01T12:02:00.000Z"})
+    );
+    assert_eq!(prompt["target"]["type"], "existing-chat");
+    assert_eq!(prompt["target"]["chatId"], "123");
+    assert_eq!(prompt["target"]["busyBehavior"], "skip");
+    f.scheduler.stop();
+}
+
+#[tokio::test]
+async fn rejects_malformed_schedule_in_expectations_without_creating_a_schedule() {
+    let f = Fixture::new().await;
+    for expected in [
+        Value::Null,
+        json!({}),
+        json!({"agentId": "synthetic-literal", "model": "notes"}),
+    ] {
+        let mut request = json!({"chatId": "123", "duration": "1h", "prompt": "Synthetic note"});
+        request["expectedSelection"] = expected;
+        assert_eq!(
+            code(
+                f.scheduler
+                    .schedule_in(&request, None)
+                    .await
+                    .unwrap_err()
+                    .as_ref()
+            ),
+            "SCHEDULED_PROMPT_VALIDATION_FAILED"
+        );
+    }
+    assert!(f.store.list().is_empty());
+}
+
+#[tokio::test]
+async fn rejects_mismatched_captures_on_general_creation_and_unguarded_schedule_edits() {
+    let f = Fixture::new().await;
+    let mut mismatched = f.validation.selection.borrow().clone();
+    mismatched.model = Some("sh".into());
+    let guarded = || {
+        let mut raw = definition("2099-01-01T00:00:00.000Z");
+        raw["target"]["expectedSelection"] = serde_json::to_value(&mismatched).unwrap();
+        raw
+    };
+    assert_eq!(
+        code(
+            f.scheduler
+                .create(0, &guarded())
+                .await
+                .unwrap_err()
+                .as_ref()
+        ),
+        "SCHEDULED_PROMPT_SELECTION_CHANGED"
+    );
+    assert!(f.store.list().is_empty());
+
+    let created = f.scheduler.create(0, &definition(FIRST)).await.unwrap();
+    assert!(matches!(
+        &created.scheduled_prompt.target,
+        ScheduledPromptTarget::ExistingChat(target) if target.expected_selection.is_none()
+    ));
+    assert_eq!(
+        code(
+            f.scheduler
+                .update(&created.scheduled_prompt.id, 1, &guarded())
+                .await
+                .unwrap_err()
+                .as_ref()
+        ),
+        "SCHEDULED_PROMPT_SELECTION_CHANGED"
+    );
+    assert_eq!(f.store.list(), created.snapshot.prompts);
+}
+
+#[tokio::test]
+async fn rejects_unsupported_new_chat_effort_before_create_or_update_persistence() {
+    let f = Fixture::new().await;
+    f.validation.reject_effort.set(true);
+    let error = f
+        .scheduler
+        .create(0, &new_chat_definition(FIRST))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<DomainError>().unwrap().code,
+        ErrorCode::VALIDATION_FAILED
+    );
+    assert_eq!(f.store.revision(), 0);
+    assert!(f.store.list().is_empty());
+
+    f.validation.reject_effort.set(false);
+    let created = f
+        .scheduler
+        .create(0, &new_chat_definition(FIRST))
+        .await
+        .unwrap();
+    f.validation.reject_effort.set(true);
+    let error = f
+        .scheduler
+        .update(
+            &created.scheduled_prompt.id,
+            1,
+            &new_chat_definition(SECOND),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<DomainError>().unwrap().code,
+        ErrorCode::VALIDATION_FAILED
+    );
+    assert_eq!(f.store.revision(), 1);
+    assert_eq!(
+        f.store.get(&created.scheduled_prompt.id),
+        Some(created.scheduled_prompt)
+    );
 }

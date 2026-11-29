@@ -9,7 +9,10 @@ use std::{
 use garcon_cases::{CaseError, replay, text, unknown};
 use garcon_contract::{
     chat_id::ChatId,
-    scheduled_prompts::{ScheduledPromptRunOutcome, normalize_scheduled_prompt},
+    scheduled_prompts::{
+        SCHEDULED_PROMPT_CHAT_ID_TOKEN, SCHEDULED_PROMPT_MAX_LENGTH, ScheduledPromptRunOutcome,
+        normalize_scheduled_prompt,
+    },
     template_tokens::RuntimeTemplateValues,
 };
 use garcon_interface::resources::ExecutorResult;
@@ -41,10 +44,13 @@ struct DispatchScript {
     start_id: Option<ChatId>,
 }
 
+#[derive(Default)]
 struct DispatchCommands {
     calls: RefCell<Vec<Value>>,
     existing_outcome: Option<ScheduledPromptRunOutcome>,
     start_id: Option<ChatId>,
+    /// A set value is the next start reply, in place of the allocated chat.
+    start_reply: RefCell<Option<Option<ChatId>>>,
 }
 
 #[async_trait::async_trait(?Send)]
@@ -79,7 +85,10 @@ impl ScheduledPromptCommands for DispatchCommands {
             .clone()
             .unwrap_or_else(|| input.chat_id.clone());
         self.calls.borrow_mut().push(serde_json::to_value(input)?);
-        Ok(Some(id))
+        match self.start_reply.borrow_mut().take() {
+            Some(reply) => Ok(reply),
+            None => Ok(Some(id)),
+        }
     }
 }
 
@@ -100,6 +109,7 @@ async fn dispatch_script(script: DispatchScript) -> Value {
         calls: RefCell::default(),
         existing_outcome: script.existing_outcome,
         start_id: script.start_id,
+        start_reply: RefCell::default(),
     });
     let allocations = Rc::new(Cell::new(0));
     let count = allocations.clone();
@@ -227,6 +237,143 @@ fn stored_prompt(id: &str, schedule: Value) -> garcon_contract::scheduled_prompt
         "updatedAt":"2029-01-01T00:00:00.000Z"
     }))
     .unwrap()
+}
+
+fn chat_id(text: &str) -> ChatId {
+    ChatId::parse_str(text).unwrap()
+}
+
+fn dispatch_prompt(
+    target: Value,
+    prompt: &str,
+) -> garcon_contract::scheduled_prompts::ScheduledPrompt {
+    normalize_scheduled_prompt(&json!({
+        "id": "prompt-a", "enabled": true,
+        "schedule": {"type": "once", "nextRunAt": "2030-01-01T09:00:00.000Z"},
+        "target": target, "prompt": prompt,
+        "createdAt":"2029-01-01T00:00:00.000Z", "updatedAt":"2029-01-01T00:00:00.000Z"
+    }))
+    .unwrap()
+}
+
+fn new_chat_target() -> Value {
+    json!({
+        "type": "new-chat", "agentId": "codex", "projectPath": "/synthetic/project",
+        "model": "synthetic-model", "apiProviderId": null, "modelEndpointId": null,
+        "modelProtocol": null, "permissionMode": "acceptEdits", "thinkingMode": "high",
+        "agentSettingsById": {"codex": {"ownerId": "codex", "schemaVersion": 2, "values": {}}},
+        "tags": [], "preambleChoice": {"mode": "defaults"},
+    })
+}
+
+// The second value counts how often the dispatcher asked for a chat ID.
+fn limited_dispatcher(
+    commands: Rc<DispatchCommands>,
+    allocate: Rc<dyn Fn() -> ExecutorResult<ChatId>>,
+) -> (ScheduledPromptDispatcher, Rc<Cell<usize>>) {
+    let allocations = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&allocations);
+    (
+        ScheduledPromptDispatcher::with_template_values(
+            commands,
+            Rc::new(move || {
+                counted.set(counted.get() + 1);
+                allocate()
+            }),
+            Rc::new(DispatchClock {
+                at: ManualClock::default(),
+                reads: Cell::default(),
+            }),
+            Rc::new(|chat_id, _| {
+                Ok(RuntimeTemplateValues {
+                    chat_id: chat_id.into(),
+                    current_date: "2030-01-01".into(),
+                    current_date_local: "2030-01-01".into(),
+                })
+            }),
+        ),
+        allocations,
+    )
+}
+
+#[tokio::test]
+async fn rejects_an_oversized_rendered_prompt_before_allocating_or_submitting() {
+    let oversized = format!(
+        "{}{SCHEDULED_PROMPT_CHAT_ID_TOKEN}",
+        "x".repeat(SCHEDULED_PROMPT_MAX_LENGTH - SCHEDULED_PROMPT_CHAT_ID_TOKEN.len())
+    );
+    let commands = Rc::new(DispatchCommands::default());
+    let (dispatcher, allocations) = limited_dispatcher(
+        Rc::clone(&commands),
+        Rc::new(|| Ok(chat_id("1783725900000000"))),
+    );
+    let error = dispatcher
+        .dispatch(
+            &dispatch_prompt(new_chat_target(), &oversized),
+            "2030-01-01T09:00:00.000Z",
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Scheduled prompt exceeds the maximum length after variable expansion"
+    );
+    assert_eq!(allocations.get(), 0);
+    assert!(commands.calls.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn fails_when_the_command_service_does_not_return_the_allocated_chat_id() {
+    for reply in [None, Some(chat_id("1783725900000001"))] {
+        let created = chat_id("1783725900000000");
+        let commands = Rc::new(DispatchCommands::default());
+        *commands.start_reply.borrow_mut() = Some(reply);
+        let (dispatcher, allocations) =
+            limited_dispatcher(Rc::clone(&commands), Rc::new(move || Ok(created.clone())));
+        let error = dispatcher
+            .dispatch(
+                &dispatch_prompt(new_chat_target(), "Review the current work"),
+                "2030-01-01T09:00:00.000Z",
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Scheduled chat start did not return the allocated chat ID"
+        );
+        assert_eq!(allocations.get(), 1);
+        assert_eq!(commands.calls.borrow().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn reports_the_domain_error_for_a_persisted_existing_chat_id_that_renders_over_the_limit() {
+    let created = "1783725900000000";
+    // Exactly at the limit once the token renders the allocated chat's ID.
+    let exact_for_canonical_id = format!(
+        "{}{SCHEDULED_PROMPT_CHAT_ID_TOKEN}",
+        "x".repeat(SCHEDULED_PROMPT_MAX_LENGTH - created.len())
+    );
+    let commands = Rc::new(DispatchCommands::default());
+    let (dispatcher, _) = limited_dispatcher(
+        Rc::clone(&commands),
+        Rc::new(|| Ok(ChatId::parse_str(created).unwrap())),
+    );
+    let persisted = json!({
+        "type": "existing-chat", "chatId": format!("{created}0"), "busyBehavior": "queue",
+    });
+    let error = dispatcher
+        .dispatch(
+            &dispatch_prompt(persisted, &exact_for_canonical_id),
+            "2030-01-01T09:00:00.000Z",
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Scheduled prompt exceeds the maximum length after variable expansion"
+    );
+    assert!(commands.calls.borrow().is_empty());
 }
 
 mod scheduler;
