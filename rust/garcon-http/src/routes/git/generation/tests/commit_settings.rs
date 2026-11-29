@@ -1,4 +1,9 @@
 use super::*;
+use garcon_base::reference_retention::ReferenceLease;
+use garcon_contract::api_providers::ApiProtocol;
+use garcon_stores::api_providers::{
+    endpoint_resolver::ModelSelectionInput, service::ApiProviderService,
+};
 
 const REPO: &str = "11111111-1111-4111-8111-111111111111";
 const GENERATOR: &str = "22222222-2222-4222-8222-222222222222";
@@ -37,6 +42,7 @@ enum Call {
 struct Execution {
     unavailable: bool,
     calls: RefCell<Vec<Call>>,
+    endpoint_resolver: Option<ApiProviderEndpointResolver>,
 }
 
 #[async_trait::async_trait(?Send)]
@@ -94,16 +100,39 @@ impl CommitGeneration for Execution {
         options: &SingleQueryOptions<'_>,
     ) -> ExecutionOperationResult<String> {
         assert!(!options.signal.unwrap().is_cancelled());
+        let selected = self
+            .endpoint_resolver
+            .as_ref()
+            .map(|resolver| {
+                resolver.resolve_selection(ModelSelectionInput {
+                    executor_id: options.executor_id,
+                    agent_id: Some(options.agent_id),
+                    model: options.model.unwrap(),
+                    api_provider_id: options.api_provider_id,
+                    model_endpoint_id: options.model_endpoint_id,
+                })
+            })
+            .transpose()?;
         self.calls.borrow_mut().push(Call::Query(json!({
             "agent": options.agent_id, "executor": options.executor_id, "model": options.model,
             "effort": options.thinking_mode, "prompt": prompt,
             "provider": options.api_provider_id, "endpoint": options.model_endpoint_id,
+            "protocol": selected.and_then(|endpoint| endpoint.protocol),
         })));
         Ok("feat: generated".into())
     }
 }
 
 async fn post(saved: Value, submitted: Value, unavailable: bool) -> (StatusCode, Value, Vec<Call>) {
+    post_with_provider(saved, submitted, unavailable, None).await
+}
+
+async fn post_with_provider(
+    saved: Value,
+    mut submitted: Value,
+    unavailable: bool,
+    protocol: Option<ApiProtocol>,
+) -> (StatusCode, Value, Vec<Call>) {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -111,12 +140,36 @@ async fn post(saved: Value, submitted: Value, unavailable: bool) -> (StatusCode,
                 .await
                 .unwrap();
             settings
-                .set_ui_settings(&json!({"commitMessage": saved}).as_object().unwrap().clone())
+                .set_ui_settings(json!({"commitMessage": saved}).as_object().unwrap())
                 .await
                 .unwrap();
+            let mut stores = None;
+            let endpoint_resolver = if let Some(protocol) = protocol {
+                let path = root.path().to_str().unwrap();
+                ApiProviderAssignmentStore::initialize_fresh_workspace(root.path()).await.unwrap();
+                let assignments = ApiProviderAssignmentStore::open(path).await.unwrap();
+                assignments.bind_executor_retention(Rc::new(|ids, _| {
+                    assert_eq!(ids, [LOCAL_EXECUTOR_ID]);
+                    Ok(ReferenceLease::new(|| {}))
+                })).unwrap();
+                let profiles = ApiProviderStore::open(path, Rc::new(SystemClock)).await.unwrap();
+                let access = ApiProviderAccess::new(profiles.clone(), assignments.clone(), Rc::new(|id| id == LOCAL_EXECUTOR_ID));
+                let provider = ApiProviderService::new(access.clone()).create(json!({
+                    "templateId":"custom", "label":"Synthetic provider",
+                    "endpoint":{"protocol":protocol,"baseUrl":"https://example.test/api","defaultModel":"synthetic-model","models":[]},
+                }), LOCAL_EXECUTOR_ID).await.unwrap();
+                submitted["apiProviderId"] = json!(provider.entry.id);
+                submitted["modelEndpointId"] = json!(provider.entry.endpoints[0].id);
+                submitted["modelProtocol"] = json!(protocol);
+                stores = Some((profiles, assignments));
+                Some(ApiProviderEndpointResolver::new(access, Rc::new(move |_, _| vec![protocol])))
+            } else {
+                None
+            };
             let execution = Rc::new(Execution {
                 unavailable,
                 calls: RefCell::default(),
+                endpoint_resolver,
             });
             let route = commit_route(settings, Rc::new(AvailableModels), execution.clone());
             let mut input =
@@ -126,9 +179,43 @@ async fn post(saved: Value, submitted: Value, unavailable: bool) -> (StatusCode,
                 .unwrap()
                 .extend(submitted.as_object().unwrap().clone());
             let response = post_route(&route, COMMIT, input, CancellationToken::new()).await;
+            if let Some((profiles, assignments)) = stores {
+                profiles.drain().await;
+                assignments.drain().await;
+            }
             (response.0, response.1, execution.calls.take())
         })
         .await
+}
+
+async fn forwards_endpoint(agent: &str, protocol: ApiProtocol) {
+    let (status, body, calls) = post_with_provider(
+        json!({}),
+        json!({"agentId":agent,"model":"synthetic-model","customPrompt":""}),
+        false,
+        Some(protocol),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let query = query(&calls, "local", "local", agent);
+    assert_eq!(query["model"], "synthetic-model");
+    assert!(query["provider"].is_string());
+    assert!(query["endpoint"].is_string());
+    assert_eq!(query["protocol"], json!(protocol));
+}
+
+#[tokio::test]
+async fn passes_api_provider_endpoint_metadata_through_to_generation() {
+    forwards_endpoint("direct-openai-compatible", ApiProtocol::OpenAiCompatible).await;
+}
+
+#[tokio::test]
+async fn passes_direct_anthropic_endpoint_metadata_through_to_generation() {
+    forwards_endpoint(
+        "direct-anthropic-compatible",
+        ApiProtocol::AnthropicMessages,
+    )
+    .await;
 }
 
 fn query(calls: &[Call], repository: &str, generator: &str, agent: &str) -> Value {
