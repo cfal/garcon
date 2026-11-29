@@ -3,7 +3,7 @@ use std::rc::Rc;
 use super::*;
 
 #[tokio::test]
-async fn start_and_stop_are_idempotent_and_failed_start_releases_partial_ownership() {
+async fn is_idempotent_and_cleans_up_a_partial_start() {
     let starts = Rc::new(Cell::new(0));
     let stops = Rc::new(Cell::new(0));
     let start_count = starts.clone();

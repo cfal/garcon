@@ -225,7 +225,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn consecutive_passes_share_one_step_budget() {
+    async fn consecutive_passes_on_shared_steps_yield_once_their_combined_work_uses_the_budget() {
         LocalSet::new()
             .run_until(async {
                 let ran = Rc::new(Cell::new(false));
@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn reports_a_held_step_past_the_slow_limit_with_its_operation() {
+    async fn reports_a_step_that_held_the_event_loop_past_the_slow_step_limit_with_its_operation() {
         let (history, reporter) = record_steps();
         let stop = report_slow_steps(reporter);
         let now = Rc::new(Cell::new(0.0));
@@ -267,7 +267,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn does_not_report_a_long_step_that_let_the_loop_run_while_it_waited() {
+    async fn does_not_report_a_long_step_that_let_the_event_loop_run_while_it_waited() {
         let (history, reporter) = record_steps();
         let stop = report_slow_steps(reporter);
         let now = Rc::new(Cell::new(0.0));
