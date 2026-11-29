@@ -14,6 +14,7 @@ pub mod chat_execution_control_repository;
 pub mod chat_execution_control_transitions;
 pub mod chat_execution_coordinator;
 pub mod command_ledger;
+pub mod command_project_path;
 pub mod command_support;
 pub mod command_validation_error;
 pub mod control_input_delivery;

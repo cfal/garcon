@@ -40,8 +40,7 @@ use garcon_ledger::{
 };
 use garcon_stores::{
     api_providers::{
-        access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
-        endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
+        access::ApiProviderAccess, assignments::ApiProviderAssignmentStore, store::ApiProviderStore,
     },
     executors::config_store::ExecutorConfigStore,
 };
@@ -123,12 +122,25 @@ impl LaunchContext for Idle {
     }
 }
 
-fn options(
+async fn options(
     executor_config: Rc<ExecutorConfigStore>,
     local: Rc<dyn ExecutionRuntimeApi>,
+    root: &Path,
 ) -> ExecutionStartup {
+    ApiProviderAssignmentStore::initialize_fresh_workspace(root)
+        .await
+        .unwrap();
+    let path = root.to_str().unwrap();
+    let provider_access = ApiProviderAccess::new(
+        ApiProviderStore::open(path, Rc::new(garcon_js::SystemClock))
+            .await
+            .unwrap(),
+        ApiProviderAssignmentStore::open(path).await.unwrap(),
+        Rc::new(|id| id == "local"),
+    );
     ExecutionStartup {
         executor_config,
+        provider_access,
         server_instance_id: "process-instance".into(),
         local,
         resolve_credential: Rc::new(|_, _, _| Box::pin(async { unexpected() })),
@@ -230,7 +242,7 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                 .unwrap();
             let instance = local.get_info(None).await.unwrap().instance_id;
             let reads = start_execution_reads(
-                options(executor_config.clone(), local.clone()),
+                options(executor_config.clone(), local.clone(), root).await,
                 |foundation| {
                     assert!(Rc::ptr_eq(&foundation.manager.config, &executor_config));
                     bind_stores(root, foundation)
@@ -249,21 +261,8 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
             assert_eq!(controls.server_instance_id, "process-instance");
             assert!(controls.entries.is_empty());
             let adoption = reads.adoption.clone();
-            ApiProviderAssignmentStore::initialize_fresh_workspace(root)
-                .await
-                .unwrap();
-            let path = root.to_str().unwrap();
-            let access = ApiProviderAccess::new(
-                ApiProviderStore::open(path, Rc::new(garcon_js::SystemClock))
-                    .await
-                    .unwrap(),
-                ApiProviderAssignmentStore::open(path).await.unwrap(),
-                Rc::new(|id| id == "local"),
-            );
-            let endpoints = Rc::new(ApiProviderEndpointResolver::new(
-                access,
-                Rc::new(|_, _| vec![]),
-            ));
+            let catalog = reads.catalog.clone();
+            let endpoints = reads.endpoints.clone();
             let mut handles = reads
                 .bind_runtime(Box::new({
                     let adoption = adoption.clone();
@@ -273,7 +272,6 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                         let fixture = Rc::new(Idle);
                         Ok(ExecutionRuntimeBindings {
                             preamble_selection: fixture.clone(),
-                            endpoints,
                             chat_mutation_lock: Rc::default(),
                             launch_context: fixture,
                             max_sessions: 50.0,
@@ -284,6 +282,8 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                 .unwrap();
             assert!(Rc::ptr_eq(&handles.adoption, &adoption));
             assert!(Rc::ptr_eq(&handles.queries, &queries));
+            assert!(Rc::ptr_eq(&handles.catalog, &catalog));
+            assert!(Rc::ptr_eq(&handles.endpoints, &endpoints));
             let reservation = handles
                 .coordinator
                 .reserve_transcript_snapshot(chat_id)
@@ -313,9 +313,10 @@ async fn a_store_binding_failure_disposes_the_started_local_runtime() {
             let executor_config = ExecutorConfigStore::open(workspace.path().to_str().unwrap())
                 .await
                 .unwrap();
-            let result = start_execution(options(executor_config, local.clone()), |_| async {
-                Err("synthetic store failure".into())
-            })
+            let result = start_execution(
+                options(executor_config, local.clone(), workspace.path()).await,
+                |_| async { Err("synthetic store failure".into()) },
+            )
             .await;
             assert_eq!(result.err().unwrap().to_string(), "synthetic store failure");
             assert_eq!(local.availability(), ExecutorAvailability::Disposed);
