@@ -10,6 +10,7 @@
     { "name": "missing-project", "http": { "method": "GET", "path": "/api/v1/git/status" } },
     { "name": "outside-base", "http": { "method": "GET", "path": "/api/v1/git/status?project={{workspaceDir}}" } },
     { "name": "remote-unavailable", "http": { "method": "GET", "path": "/api/v1/git/status?project={{projectDir}}&executorId=33333333-3333-4333-8333-333333333333" } },
+    { "name": "invalid-executor-id", "http": { "method": "GET", "path": "/api/v1/git/status?project={{projectDir}}&executorId=not-an-executor" } },
     { "name": "duplicate-project", "http": { "method": "GET", "path": "/api/v1/git/status?project=.&project=." } },
     { "name": "branches", "http": { "method": "GET", "path": "/api/v1/git/branches?project={{projectDir}}" } },
     { "name": "refs", "http": { "method": "GET", "path": "/api/v1/git/refs?project={{projectDir}}&sort=name&direction=desc&limit=0x2" } },

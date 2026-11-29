@@ -65,10 +65,10 @@ impl PrimaryHandler {
         let Ok(raw) = json::parse(&String::from_utf8_lossy(input)) else {
             return Some(Reply::fault("Malformed JSON"));
         };
-        self.reply_raw(&raw).await
+        self.reply_raw(&raw, None).await
     }
 
-    async fn reply_raw(&self, raw: &Value) -> Option<Reply> {
+    async fn reply_raw(&self, raw: &Value, peer: Option<&Rc<PrimaryPeer>>) -> Option<Reply> {
         if is_terminal_stream_client_message_type(&raw["type"])
             && let Some(request_type) = raw["type"].as_str()
         {
@@ -154,13 +154,30 @@ impl PrimaryHandler {
                 let Some(chat_id) = nonempty(request.chat_id) else {
                     return Some(missing_chat(ty, id));
                 };
-                Some(Reply::unported(ty, Some(id?), Some(chat_id)))
+                let id = id?;
+                if let Some((peer, reload)) = peer.zip(
+                    self.chat_services
+                        .as_ref()
+                        .and_then(|chat| chat.reload.as_ref()),
+                ) {
+                    reload.reload(peer, id, chat_id).await;
+                    return None;
+                }
+                Some(Reply::unported(ty, Some(id), Some(chat_id)))
             }
             ClientWsMessage::ChatReloadCancel(request) => {
-                // This slice cannot start a reload, so only request validation runs.
-                nonempty(request.chat_id)
-                    .is_none()
-                    .then(|| missing_chat(ChatReloadCancelRequest::TYPE, None))
+                let Some(chat_id) = nonempty(request.chat_id) else {
+                    return Some(missing_chat(ChatReloadCancelRequest::TYPE, None));
+                };
+                if let Some((peer, reload)) = peer.zip(
+                    self.chat_services
+                        .as_ref()
+                        .and_then(|chat| chat.reload.as_ref()),
+                ) && let Some(id) = nonempty(request.reload_request_id)
+                {
+                    reload.cancel(peer, &chat_id, &id);
+                }
+                None
             }
         }
     }
@@ -179,7 +196,7 @@ impl PrimaryRequests for PrimaryHandler {
                         .await;
                     return;
                 }
-                self.reply_raw(&raw).await
+                self.reply_raw(&raw, Some(peer)).await
             }
             Err(_) => Some(Reply::fault("Malformed JSON")),
         };
@@ -504,6 +521,7 @@ mod tests {
         let handler = handler.with_chat_services(BrowserChatServices {
             subscriptions: Rc::new(Chat),
             session_state: Rc::new(Chat),
+            reload: None,
         });
         let reply = handler.reply(request).await.unwrap();
         assert_eq!(reply.unported, None);

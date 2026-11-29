@@ -1,3 +1,4 @@
+mod chat_reload;
 mod chat_session_state;
 mod chat_subscribe;
 mod primary;
@@ -8,6 +9,7 @@ mod terminal_stream;
 mod transport;
 mod upgrade;
 
+pub use chat_reload::ChatReloadHandler;
 pub use chat_session_state::{BrowserChatServices, ChatSessionState, ChatSessionStateHandler};
 pub use chat_subscribe::{ChatSubscribeHandler, ChatSubscriptions};
 pub use server_sockets::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets};
