@@ -509,6 +509,9 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         .await
         .unwrap();
     let directory = config.path().to_str().unwrap();
+    let registry = garcon_chats::store::ChatRegistry::open(config.path())
+        .await
+        .unwrap();
     let settings = garcon_stores::settings::SettingsStore::open(directory, Default::default())
         .await
         .unwrap();
@@ -548,6 +551,12 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     let routes = compose_routes::compose_routes([
         &edge_routes,
         &routes::api_providers::create_api_provider_routes(providers),
+        &routes::chat_archive::create_chat_archive_routes(
+            &registry,
+            &settings,
+            &Rc::new(garcon_base::KeyedLock::new()),
+            &tokio_util::task::TaskTracker::new(),
+        ),
         &routes::chat_boards::create_chat_board_routes(&boards),
         &routes::chat_canvases::create_canvas_routes(&canvases),
         &routes::executors::create_executor_connection_routes(&executors, None, "/tools".into()),

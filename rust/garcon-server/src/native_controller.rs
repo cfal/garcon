@@ -1,17 +1,16 @@
 use std::{process::ExitCode, rc::Rc};
 
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
-use garcon_controller::server::{LocalExecutorContext, run_native_with_local};
+use garcon_controller::server::{LocalExecutorContext, NativeStartup, run_native_with_local};
 use garcon_executor::{Executor, ExecutorIntegrationOptions, ExecutorOptions};
 use garcon_interface::{
     execution_runtime::ExecutionRuntimeApi, host::AgentResolveCredentialRequest,
     resources::ExecutorResult,
 };
 
-pub(crate) unsafe fn run(args: &[String]) -> ExitCode {
+pub(crate) fn run(startup: NativeStartup) -> ExitCode {
     let mut local = None;
-    // SAFETY: the native binary runs this before creating threads.
-    unsafe { run_native_with_local(args, |context| start_local(&mut local, context)) }
+    run_native_with_local(startup, |context| start_local(&mut local, context))
 }
 
 fn start_local(

@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12642/12642 cases
-Matched natively: 122/12642 cases
-Matched via fallback: 12520/12642 cases
-Unported: 0/12642 cases
-Blocked by an unported step: 0/12642 cases
-After an unported write: 0/12642 cases
-Mismatching: 0/12642 cases
+Passed: 12661/12661 cases
+Matched natively: 122/12661 cases
+Matched via fallback: 12539/12661 cases
+Unported: 0/12661 cases
+Blocked by an unported step: 0/12661 cases
+After an unported write: 0/12661 cases
+Mismatching: 0/12661 cases
 
 ## Scenarios
 
@@ -34,6 +34,7 @@ Mismatching: 0/12642 cases
 | auth-surrogate-register | 2/2 | 0/2 | 0 | 0 | 0 | 0 |
 | auth-surrogate-username | 2/2 | 0/2 | 0 | 0 | 0 | 0 |
 | auth-username | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
+| chat-archive | 19/19 | 0/19 | 0 | 0 | 0 | 0 |
 | chat-boards-count-limit | 43/43 | 0/43 | 0 | 0 | 0 | 0 |
 | chat-boards-seeded | 142/142 | 0/142 | 0 | 0 | 0 | 0 |
 | chat-boards | 365/365 | 0/365 | 0 | 0 | 0 | 0 |

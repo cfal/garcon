@@ -1,9 +1,9 @@
 //! Controller-only binary (ADR-023 and ADR-030).
 
-use garcon_controller::server::{UnavailableLocalExecutor, run_native};
+use garcon_controller::server;
 
 fn main() -> std::process::ExitCode {
-    let args: Vec<_> = std::env::args().skip(1).collect();
     // SAFETY: main has not started a runtime or any threads.
-    unsafe { run_native(&args, std::rc::Rc::new(UnavailableLocalExecutor)) }
+    let startup = unsafe { server::install_runtime_environment() };
+    server::run_native(startup, std::rc::Rc::new(server::UnavailableLocalExecutor))
 }

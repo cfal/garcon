@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
-import { readFile, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { chmod, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import { cliCommand } from '../../support/cli-fixture.js';
 import { discoverRuntime } from '../../../cli/discovery.js';
 import { GarconClient } from '../../../cli/garcon-client.js';
@@ -11,6 +12,7 @@ import type { TerminalCreateResponse, TerminalListResponse } from '../../../comm
 import type { PrimaryWsServerMessage } from '../../../common/ws-protocol.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
+import { GarconProcess } from '../../support/garcon-process.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
@@ -62,6 +64,45 @@ async function shellCommand(client: GarconTestClient, terminalId: string, attach
   }, 'CLI shell command', { afterIndex: cursor, timeoutMs: 20_000 });
   return output;
 }
+
+test.skipIf(process.platform === 'win32')('Local PTY and provider inherit the resolved controller discovery environment', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-child-env-'));
+  const configDir = join(root, 'config');
+  const provider = join(root, 'pi');
+  const captured = join(root, 'provider-env');
+  const inspect = `printf 'child-env:%s:%s:%s:%s:%s:end\\n' "$GARCON_CONFIG_DIR" "$GARCON_RUNTIME" "\${GARCON_CLI_RUNTIME-unset}" "\${GARCON_WORKSPACE-unset}" "\${GARCON_WORKSPACE_DIR-unset}"`;
+  let server: GarconProcess | undefined;
+  let client: GarconTestClient | undefined;
+  try {
+    await mkdir(join(root, 'project'));
+    await Bun.write(provider, `#!/bin/sh\nif [ "$1" = --list-models ]; then\n${inspect} > ${shellQuote(captured)}\nprintf '%s\\n' 'provider  model  context  max-out  thinking  images' 'fixture   text   32K      4K       no        no'\nelse\nprintf '1.6.0\\n'\nfi\n`);
+    await chmod(provider, 0o700);
+    server = await GarconProcess.start({
+      repoRoot: resolve(import.meta.dir, '../../..'), configDir,
+      workspaceDir: join(root, 'workspace'), projectDir: join(root, 'project'), homeDir: join(root, 'home'),
+      environment: {
+        GARCON_PI_BINARY: provider, GARCON_TERMINAL_SHELL: '/bin/sh',
+        GARCON_CONFIG_DIR: join(root, 'ignored'), GARCON_RUNTIME: 'executor',
+        GARCON_CLI_RUNTIME: 'executor', GARCON_WORKSPACE: 'ignored', GARCON_WORKSPACE_DIR: join(root, 'ignored'),
+      },
+    });
+    client = await GarconTestClient.connect(server.baseUrl, { authToken: server.authToken });
+    const expected = `child-env:${configDir}:controller:unset:unset:unset:end`;
+    await client.get('/api/v1/models?executorId=local&agent=pi');
+    expect(await readFile(captured, 'utf8')).toBe(`${expected}\n`);
+    const inventory = await client.get<TerminalListResponse>('/api/v1/terminals?executorId=local');
+    const { terminal } = await client.post<TerminalCreateResponse>('/api/v1/terminals', {
+      executorId: 'local', expectedTerminalRuntimeId: inventory.terminalRuntimeId, requestId: 'local-child-env',
+      requestedInitialWorkingDirectory: join(root, 'project'),
+    });
+    const attachment = await attach(client, terminal.terminalId, inventory);
+    expect(await shellCommand(client, terminal.terminalId, attachment, inspect)).toContain(expected);
+  } finally {
+    await client?.close();
+    await server?.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);
 
 for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`CLI gateway preserves targeting, executor authority and a retained shell across restart (${backend})`, async () => {
