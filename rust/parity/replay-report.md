@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12625/12625 cases
-Matched natively: 122/12625 cases
-Matched via fallback: 12503/12625 cases
-Unported: 0/12625 cases
-Blocked by an unported step: 0/12625 cases
-After an unported write: 0/12625 cases
-Mismatching: 0/12625 cases
+Passed: 12642/12642 cases
+Matched natively: 122/12642 cases
+Matched via fallback: 12520/12642 cases
+Unported: 0/12642 cases
+Blocked by an unported step: 0/12642 cases
+After an unported write: 0/12642 cases
+Mismatching: 0/12642 cases
 
 ## Scenarios
 
@@ -56,12 +56,14 @@ Mismatching: 0/12625 cases
 | exhausted-revisions | 243/243 | 0/243 | 0 | 0 | 0 | 0 |
 | folders-seeded | 81/81 | 0/81 | 0 | 0 | 0 | 0 |
 | folders | 112/112 | 0/112 | 0 | 0 | 0 | 0 |
+| fork-handoff | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
 | generation-actions | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
 | gh | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
 | git-generation | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
 | git-repository | 29/29 | 0/29 | 0 | 0 | 0 | 0 |
 | git-review | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
 | handoff-artifact | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
+| handoff-continuation | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
 | models | 299/299 | 0/299 | 0 | 0 | 0 | 0 |
 | preambles-count-limit | 25/25 | 0/25 | 0 | 0 | 0 | 0 |
 | preambles-seeded | 102/102 | 0/102 | 0 | 0 | 0 | 0 |

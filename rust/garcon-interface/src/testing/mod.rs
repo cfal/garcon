@@ -1,7 +1,8 @@
 //! The provider interface conformance kit (ADR-027).
 //!
-//! Call this from the provider crate's current-thread test on a `LocalSet`,
-//! passing its real integration class and an isolated fixture host:
+//! Enable `garcon-interface`'s `test-support` feature in the provider's
+//! dev-dependencies. Call this from a current-thread test on a `LocalSet`,
+//! passing the real integration class and an isolated fixture host:
 //!
 //! ```no_run
 //! use garcon_interface::{
@@ -29,6 +30,8 @@
 //! contradictory facets incorrectly pass validation.
 
 mod conformance;
+#[cfg(test)]
+mod tests;
 
 pub use conformance::{
     AgentIntegrationConformanceOptions, run_agent_integration_conformance,
