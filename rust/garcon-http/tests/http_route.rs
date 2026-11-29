@@ -670,6 +670,7 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "PATCH /api/v1/executors/:executorId",
             "POST /api/v1/executors",
             "POST /api/v1/files/directories",
+            "PUT /api/v1/app/session-name",
             "PUT /api/v1/chats/last-selected",
             "PUT /api/v1/files/text",
         ])

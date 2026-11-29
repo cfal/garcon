@@ -43,7 +43,6 @@
   {"method":"POST","path":"/api/v1/git/generate-name"},
   {"method":"POST","path":"/api/v1/git/generate-commit-message"},
   {"method":"GET","path":"/api/v1/commands"},
-  {"method":"PUT","path":"/api/v1/app/session-name"},
   {"method":"GET","path":"/api/v1/app/settings"},
   {"method":"PUT","path":"/api/v1/app/settings"},
   {"method":"POST","path":"/api/v1/app/telegram/test"},

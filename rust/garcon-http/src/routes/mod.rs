@@ -32,6 +32,7 @@ pub mod pull_request_reviews;
 pub mod runtime;
 pub mod saved_searches;
 pub mod scheduled_prompts;
+pub mod session_name;
 pub mod shares;
 pub mod snippets;
 pub mod r#static;
