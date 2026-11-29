@@ -334,8 +334,7 @@ fn log_probe_error(logger: &dyn AgentLogger, warning: &str, project_path: &str, 
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
+    use garcon_cases::fixtures::write_executable;
     use garcon_js::ManualClock;
     use tokio::{fs, task::LocalSet};
 
@@ -382,7 +381,7 @@ mod tests {
         LocalSet::new().run_until(async {
             let root = tempfile::tempdir().unwrap();
             let cli = root.path().join("fake-claude");
-            fs::write(&cli, r#"#!/usr/bin/env bun
+            write_executable(&cli, r#"#!/usr/bin/env bun
                 const { appendFileSync } = require('node:fs');
                 const { createInterface } = require('node:readline');
                 const input = createInterface({ input: process.stdin });
@@ -392,8 +391,7 @@ mod tests {
                     process.stdout.write(JSON.stringify({ type: 'control_response', response: { request_id: 'wrong', subtype: 'success', response: { commands: ['foreign'] } } }) + '\n');
                     process.stdout.write(JSON.stringify({ type: 'control_response', response: { request_id: frame.request_id, subtype: 'success', response: { commands: ['clear', 'compact', { name: 'review', type: 'skill', description: 'Read the fixture' }], skills: ['review'] } } }) + '\n');
                 });
-            "#).await.unwrap();
-            fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).await.unwrap();
+            "#, 0o700).unwrap();
             let clock = Rc::new(ManualClock::new(10));
             let discovery = ClaudeSlashCommandDiscovery::with_clock_and_ids(
                 Rc::new(move || Ok(cli.clone().into_os_string())),
