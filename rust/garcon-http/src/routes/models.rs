@@ -368,6 +368,7 @@ fn catalog_response(headers: &HeaderMap, snapshot: &ModelCatalogSnapshot) -> Rou
 #[cfg(test)]
 mod tests {
     mod aggregate;
+    mod capabilities;
     mod selected;
     use std::cell::Cell;
 
