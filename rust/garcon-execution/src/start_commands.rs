@@ -85,7 +85,7 @@ pub struct ChatStartInput {
     pub routing: CommandRoutingOverrides,
     pub permission_mode: PermissionMode,
     pub thinking_mode: ThinkingMode,
-    pub agent_settings: AgentSettingsEnvelope,
+    pub agent_settings: Option<AgentSettingsEnvelope>,
     pub command: String,
     pub images: Option<Vec<AgentCommandImage>>,
     pub tags: Vec<String>,
@@ -112,7 +112,7 @@ impl From<StartChatCommandRequest> for ChatStartInput {
             routing: request.routing,
             permission_mode: request.permission_mode,
             thinking_mode: request.thinking_mode,
-            agent_settings: request.agent_settings,
+            agent_settings: Some(request.agent_settings),
             command: request.command,
             images: request.images,
             tags: request.tags,
@@ -159,6 +159,7 @@ pub struct StartCommands {
 
 struct NormalizedChatStart {
     input: ChatStartInput,
+    agent_settings: AgentSettingsEnvelope,
     executor_id: ExecutorId,
     title: Option<String>,
     project_path: String,
@@ -307,14 +308,18 @@ impl StartCommands {
                 attachments: input.images.as_deref().unwrap_or_default(),
             },
         )?;
-        if input.agent_settings.owner_id != input.agent_id {
+        let Some(agent_settings) = input
+            .agent_settings
+            .as_ref()
+            .filter(|settings| settings.owner_id == input.agent_id)
+        else {
             return Err(validation(
                 ErrorCode::VALIDATION_FAILED,
                 "agentSettings must be owned by agentId",
                 400,
             )
             .into());
-        }
+        };
         if let Err(error) = self
             .session_settings
             .validate_configuration(
@@ -330,7 +335,7 @@ impl StartCommands {
                         .map(str::to_owned),
                     permission_mode: input.permission_mode,
                     thinking_mode: input.thinking_mode,
-                    agent_settings: input.agent_settings.clone(),
+                    agent_settings: agent_settings.clone(),
                 },
                 Some(read_before(Some(deadline), None)),
             )
@@ -377,6 +382,7 @@ impl StartCommands {
             trim(&input.command).to_owned()
         };
         Ok(NormalizedChatStart {
+            agent_settings: agent_settings.clone(),
             input,
             executor_id,
             title,
@@ -451,7 +457,7 @@ impl StartCommands {
         entry
             .entry
             .agent_settings_by_id
-            .insert(input.agent_id.clone(), input.agent_settings.clone());
+            .insert(input.agent_id.clone(), start.agent_settings.clone());
         entry.entry.parent_chat_id = input.parent_chat_id.clone();
         entry.entry.lineage = start
             .snapshot
@@ -465,7 +471,7 @@ impl StartCommands {
             model: None,
             permission_mode: None,
             thinking_mode: None,
-            agent_settings: Some(input.agent_settings.clone()),
+            agent_settings: Some(start.agent_settings.clone()),
             project_path: Some(start.project_path.clone()),
             client_request_id: Some(input.client_request_id.clone()),
             client_message_id: Some(input.client_message_id.clone()),
@@ -511,7 +517,7 @@ impl StartCommands {
                 client_message_id: Some(input.client_message_id.clone()),
                 turn_id: Some(turn_id.clone()),
                 command_type: Some(TurnCommandType::ChatStart),
-                agent_settings: Some(input.agent_settings.clone()),
+                agent_settings: Some(start.agent_settings.clone()),
                 ..Default::default()
             },
             user_message_presentation: input.user_message_presentation.clone(),
@@ -573,7 +579,7 @@ impl StartCommands {
                     "modelProtocol": input.routing.model_protocol,
                     "permissionMode": input.permission_mode,
                     "thinkingMode": input.thinking_mode,
-                    "agentSettings": input.agent_settings,
+                    "agentSettings": start.agent_settings,
                 }))
                 .await;
         }
@@ -778,7 +784,7 @@ fn start_payload(
     title: Option<&str>,
     snapshot: Option<&delegated::StartSnapshot>,
 ) -> Opaque {
-    Opaque::from_value(json!({
+    let mut payload = json!({
         "executorId": executor_id,
         "title": title,
         "transcriptSnapshot": snapshot,
@@ -800,5 +806,13 @@ fn start_payload(
         "tags": input.tags,
         "orderedPreambleIds": input.ordered_preamble_ids,
         "userMessagePresentation": input.user_message_presentation,
-    }))
+    });
+    if input.agent_settings.is_none() {
+        // INFALLIBLE: the command fingerprint is an object literal.
+        payload
+            .as_object_mut()
+            .expect("start payload object")
+            .shift_remove("agentSettings");
+    }
+    Opaque::from_value(payload)
 }
