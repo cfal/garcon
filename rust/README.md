@@ -199,13 +199,14 @@ left in `config/` and `workspace/`. A response only shows what a route
 answers, and a route can answer every recorded case correctly while writing
 the wrong thing or never flushing. After the last step the harness waits
 1.2 s for deferred writes to land on their own, stops the server with SIGTERM,
-and fails the scenario if the server has to be killed. Every file is recorded
-by its path from the parity root and its mode: a JSON file structurally, other
+and fails the scenario if the server has to be killed. Directories (including
+empty directories) are recorded by path and mode. Files are recorded by path
+from the parity root and by mode: a JSON file structurally, other
 text exactly, a SQLite database by its `user_version`, its schema, and the
 sorted rows of every table, and any other file by its SHA-256. A database is
 read from a copy, together with any write-ahead log beside it, so nothing is
 checkpointed; side-car files are recorded by name. The server runs under a
-fixed umask of 022, so the mode of a file it writes with default permissions
+fixed umask of 022, so the mode of an entry it creates with default permissions
 does not depend on the machine. The placeholders above apply, and on disk:
 
 - An identifier a response made (a UUID or a chat ID) is shown under that

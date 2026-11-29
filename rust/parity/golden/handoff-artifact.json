@@ -278,7 +278,7 @@
           "value": {
             "chatId": "1000000000000001",
             "success": true,
-            "transcriptViewId": "{{uuid}}"
+            "transcriptViewId": "fixture-handoff-view"
           }
         },
         "headers": {
@@ -306,10 +306,10 @@
             "budgetOmittedEntryCount": 0,
             "chatId": "1000000000000001",
             "contextWindowTokens": 131072,
-            "document": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<handoff-artifact version=\"1\" fold=\"handoff-v1\" gap-unit=\"eligible-entry\" chat-id=\"1000000000000001\" transcript-view-id=\"{{uuid}}\" last-ordinal=\"0\" context-window-tokens=\"131072\" usable-token-budget=\"98304\" estimated-tokens=\"[..digits:3]\" source-entries=\"0\" eligible-entries=\"0\" included-entries=\"0\" budget-omitted-entries=\"0\" abridged-entries=\"0\" gaps=\"0\" projection-truncated=\"false\">\n  <chat title=\"Fixture title &lt;&amp;&gt;\" agent=\"direct-openai-compatible\" model=\"fixture-model\"/>\n  <entries/>\n</handoff-artifact>\n",
-            "documentCodeUnits": 579,
+            "document": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<handoff-artifact version=\"1\" fold=\"handoff-v1\" gap-unit=\"eligible-entry\" chat-id=\"1000000000000001\" transcript-view-id=\"fixture-handoff-view\" last-ordinal=\"0\" context-window-tokens=\"131072\" usable-token-budget=\"98304\" estimated-tokens=\"173\" source-entries=\"0\" eligible-entries=\"0\" included-entries=\"0\" budget-omitted-entries=\"0\" abridged-entries=\"0\" gaps=\"0\" projection-truncated=\"false\">\n  <chat title=\"Fixture title &lt;&amp;&gt;\" agent=\"direct-openai-compatible\" model=\"fixture-model\"/>\n  <entries/>\n</handoff-artifact>\n",
+            "documentCodeUnits": 563,
             "eligibleEntryCount": 0,
-            "estimatedTokens": "[..]",
+            "estimatedTokens": 173,
             "excludedEntryCounts": [],
             "fold": "handoff-v1",
             "gapCount": 0,
@@ -320,7 +320,7 @@
             "projectionTruncated": false,
             "sourceEntryCount": 0,
             "success": true,
-            "transcriptViewId": "{{uuid}}",
+            "transcriptViewId": "fixture-handoff-view",
             "usableTokenBudget": 98304
           }
         },
@@ -337,10 +337,7 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.document",
-        "$.body.value.estimatedTokens"
-      ]
+      "noise": []
     },
     {
       "name": "append-diagnostic",
@@ -389,10 +386,10 @@
             "budgetOmittedEntryCount": 0,
             "chatId": "1000000000000001",
             "contextWindowTokens": 1024,
-            "document": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<handoff-artifact version=\"1\" fold=\"handoff-v1\" gap-unit=\"eligible-entry\" chat-id=\"1000000000000001\" transcript-view-id=\"{{view.body.transcriptViewId}}\" last-ordinal=\"1\" context-window-tokens=\"1024\" usable-token-budget=\"768\" estimated-tokens=\"[..digits:3]\" source-entries=\"1\" eligible-entries=\"0\" included-entries=\"0\" budget-omitted-entries=\"0\" abridged-entries=\"0\" gaps=\"0\" projection-truncated=\"false\">\n  <chat title=\"Fixture title &lt;&amp;&gt;\" agent=\"direct-openai-compatible\" model=\"fixture-model\"/>\n  <fixed-fold-excluded diagnostics=\"1\"/>\n  <entries/>\n</handoff-artifact>\n",
-            "documentCodeUnits": 616,
+            "document": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<handoff-artifact version=\"1\" fold=\"handoff-v1\" gap-unit=\"eligible-entry\" chat-id=\"1000000000000001\" transcript-view-id=\"{{view.body.transcriptViewId}}\" last-ordinal=\"1\" context-window-tokens=\"1024\" usable-token-budget=\"768\" estimated-tokens=\"184\" source-entries=\"1\" eligible-entries=\"0\" included-entries=\"0\" budget-omitted-entries=\"0\" abridged-entries=\"0\" gaps=\"0\" projection-truncated=\"false\">\n  <chat title=\"Fixture title &lt;&amp;&gt;\" agent=\"direct-openai-compatible\" model=\"fixture-model\"/>\n  <fixed-fold-excluded diagnostics=\"1\"/>\n  <entries/>\n</handoff-artifact>\n",
+            "documentCodeUnits": 600,
             "eligibleEntryCount": 0,
-            "estimatedTokens": "[..]",
+            "estimatedTokens": 184,
             "excludedEntryCounts": [
               {
                 "category": "diagnostics",
@@ -425,14 +422,26 @@
         },
         "status": 200
       },
-      "noise": [
-        "$.body.value.document",
-        "$.body.value.estimatedTokens"
-      ]
+      "noise": []
     },
     {
       "name": "disk-snapshot",
       "expected": {
+        "directories": {
+          "config": "0700",
+          "workspace": "0700",
+          "workspace/agent-data": "0755",
+          "workspace/agent-data/shell": "0755",
+          "workspace/agent-data/shell/sessions-v1": "0755",
+          "workspace/carryover-transcripts": "0700",
+          "workspace/carryover-transcripts/quarantine": "0700",
+          "workspace/carryover-transcripts/segments": "0700",
+          "workspace/carryover-transcripts/tmp": "0700",
+          "workspace/carryover-transcripts/trash": "0700",
+          "workspace/shares": "0700",
+          "workspace/transcript-ledgers": "0700",
+          "workspace/transcript-ledgers/{{view.body.chatId}}": "0700"
+        },
         "files": {
           "config/api-providers.json": {
             "kind": "json",
@@ -500,7 +509,21 @@
             "kind": "json",
             "mode": "0600",
             "value": {
-              "chats": {},
+              "chats": {
+                "{{view.body.chatId}}": {
+                  "chatId": "{{view.body.chatId}}",
+                  "createdAt": null,
+                  "firstMessage": "",
+                  "identity": {
+                    "agentOwnershipEpoch": "fixture-epoch",
+                    "carryOverRevision": "carry-v1:0"
+                  },
+                  "lastActivity": null,
+                  "lastMessage": "",
+                  "source": "agent-preview",
+                  "transcriptViewId": "{{view.body.transcriptViewId}}"
+                }
+              },
               "version": 1
             }
           },
