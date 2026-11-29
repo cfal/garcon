@@ -90,6 +90,7 @@ let submission: { chatId: string; clientRequestId: string } | undefined;
 let submittedBody: string | undefined;
 let submissionCount = 0;
 let controlRouteTimes: number[] = [];
+let brokenMutations: string[] = [];
 let hold: { path: string; method: string; entered: () => void; wait: Promise<void> } | undefined;
 const proxy = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() {
   proxyRequests++;
@@ -582,6 +583,16 @@ const brokenBody = createServer((request, response) => {
     response.write('{"success":true', () => response.socket?.destroy());
     return;
   }
+  if (request.url?.startsWith('/api/v1/chats/tags') || request.url === '/api/v1/chats/search/rebuild') {
+    brokenMutations.push(`${request.method} ${request.url.split('?')[0]}`);
+    if (request.method === 'GET') {
+      response.socket?.destroy();
+    } else {
+      response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '100', Connection: 'close' });
+      response.write('{"success":true', () => response.socket?.destroy());
+    }
+    return;
+  }
   response.writeHead(404).end();
 });
 await new Promise<void>((resolve) => brokenBody.listen(0, '127.0.0.1', resolve));
@@ -1030,6 +1041,27 @@ try {
     if (!(error instanceof GarconTransportError)) throw new Error(`Original did not classify a broken body as transport: ${error}`);
     const result = await run([rustHarness, 'probe-receipt-errors', root, brokenUrl]);
     if (result.status !== 0) throw new Error(`Rust receipt error classification failed: ${JSON.stringify(result)}`);
+    brokenMutations = [];
+    const tagsError = await brokenClient.setChatTags({ chatId, tags: [] }).catch((error: unknown) => error);
+    if (!(tagsError instanceof GarconTransportError) || !tagsError.message.includes('no confirmed response')) {
+      throw new Error(`Tag preflight hid its transport failure: ${tagsError}`);
+    }
+    const signal = AbortSignal.abort(new Error('Synthetic preflight cancellation'));
+    const cancelled = await brokenClient.rebuildTranscriptSearch(signal).catch((error: unknown) => error);
+    if (cancelled !== signal.reason) throw new Error(`Pre-cancelled maintenance was treated as submitted: ${cancelled}`);
+    const mutation = await brokenClient.rebuildTranscriptSearch().catch((error: unknown) => error);
+    if (!(mutation instanceof Error) || !mutation.message.includes('mutation outcome is unknown')) {
+      throw new Error(`Broken mutation body was not classified as uncertain: ${mutation}`);
+    }
+    const expected = brokenMutations.join(',');
+    if (expected !== 'GET /api/v1/chats/tags,POST /api/v1/chats/search/rebuild') {
+      throw new Error(`Unexpected original preflight or mutation dispatch: ${expected}`);
+    }
+    brokenMutations = [];
+    const probe = await run([rustHarness, 'probe-mutations', brokenUrl]);
+    if (probe.status !== 0 || brokenMutations.join(',') !== expected) {
+      throw new Error(`Rust preflight or mutation dispatch mismatch: ${JSON.stringify({ probe, brokenMutations })}`);
+    }
   }
   const consultCases = [
     ['consult-start', 'start'], ['consult-async', 'start-async'], ['consult-collision', 'start'],

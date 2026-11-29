@@ -4,8 +4,12 @@ use garcon_cli::{
     discovery::{RuntimeConnection, RuntimeDiscoveryOptions, discover_runtime},
     garcon_client::{GarconClient, GarconClientError},
 };
-use garcon_contract::{cli_runtime_paths::RuntimeSelection, executors::UpdateExecutorRequest};
+use garcon_contract::{
+    chat_tags_contracts::SetChatTagsRequest, cli_runtime_paths::RuntimeSelection,
+    executors::UpdateExecutorRequest,
+};
 use tokio::process::Command;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -29,6 +33,12 @@ async fn main() -> ExitCode {
         probe_receipt_errors(config, broken_url).await;
         return ExitCode::SUCCESS;
     }
+    if let [mode, url] = args.as_slice()
+        && mode == "probe-mutations"
+    {
+        probe_mutations(url).await;
+        return ExitCode::SUCCESS;
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -48,6 +58,34 @@ async fn main() -> ExitCode {
         String::from_utf8_lossy(&output.stderr)
     );
     ExitCode::SUCCESS
+}
+
+async fn probe_mutations(url: &str) {
+    let client = GarconClient::new(RuntimeConnection {
+        base_url: url.into(),
+        instance_id: "synthetic-controller".into(),
+        endpoint_instance_id: "synthetic-controller".into(),
+        default_executor_id: "local".into(),
+        workspace_name: None,
+        local_capability: "synthetic".into(),
+        workspace_dir: None,
+    });
+    let request = SetChatTagsRequest {
+        chat_id: "1785337200123456".into(),
+        tags: vec![],
+    };
+    let error = client.set_chat_tags(&request, None).await.unwrap_err();
+    assert!(matches!(error, GarconClientError::Transport(_)));
+    assert!(error.to_string().contains("no confirmed response"));
+    let signal = CancellationToken::new();
+    signal.cancel();
+    let error = client
+        .rebuild_transcript_search(Some(&signal))
+        .await
+        .unwrap_err();
+    assert_eq!(error.diagnostic().exit_code as u8, 130);
+    let error = client.rebuild_transcript_search(None).await.unwrap_err();
+    assert!(error.to_string().contains("mutation outcome is unknown"));
 }
 
 async fn probe_receipt_errors(config_dir: &str, broken_url: &str) {

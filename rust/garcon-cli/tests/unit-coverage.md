@@ -33,7 +33,7 @@ coverage, not a replacement for an unported unit case.
 | executor-commands.test.ts | `executor_args.rs`, `executor-*`, `interrupt-executor-before`, `stdin.rs`: verbs, credential input and exclusive file output, readiness failures/retries and malformed provider data | Original throwing submission callback cannot occur: Rust's callback only sets an internal flag and returns unit. Transport-reset readiness is not yet exercised separately. |
 | garcon-client.test.ts | `http_policy.rs`: loopback, malformed and mismatched replies, signed runtime verification, interrupted receipt body and Retry-After, authenticated and one-shot mutations, fork lineage, Stop recovery, permission rejection, and search-maintenance cancellation | The original's AbortSignal timeout spy does not apply to Rust; a long-held maintenance response has not been tested separately. |
 | main.test.ts | `argv-*`, `interrupt-*`, stdin cancellation, cross-executor path spelling, and command process cases | None. |
-| mutation-outcome.test.ts | `one-shot-*` loopback reply matrix | None. |
+| mutation-outcome.test.ts | `one-shot-*` loopback reply matrix and `probe-mutations`: tag preflight, cancellation before dispatch, and truncated mutation replies | The original's injected timeout uses a JS-only clock hook; the equivalent loss after dispatch uses a real broken response. |
 | output.test.ts | `output.rs`: stable text, diagnostic, delivery, Stop, documents and newline branches | None. |
 | receipt-poller.test.ts | `receipt_poller.rs`; `wait-*`: correlation, recovery, delay, restart and terminal outcomes | None. |
 | runtime-selection.test.ts | `selection-*`: role ordering, no-fallback, invalid descriptors, assertion, refused/reset/timeout; `interrupt-discovery`; `args.rs` | None. |
