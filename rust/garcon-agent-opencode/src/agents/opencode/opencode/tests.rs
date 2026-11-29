@@ -15,12 +15,22 @@ use super::{
     *,
 };
 
+mod abort;
+
+type Reply = (ExecutorResult<OpenCodeSdkResult>, oneshot::Sender<()>);
+
 struct Client {
     requests: mpsc::UnboundedSender<OpenCodeRequest>,
     permission_reply: bool,
     create: RefCell<Option<oneshot::Receiver<Value>>>,
     prompt: RefCell<Option<Value>>,
     prompt_parameters: RefCell<Option<Map<String, Value>>>,
+    prompt_reply: Cell<Option<oneshot::Receiver<Reply>>>,
+    abort_reply: Cell<Option<oneshot::Receiver<Reply>>>,
+    summarize_reply: Cell<Option<oneshot::Receiver<Reply>>>,
+    events: Cell<Option<mpsc::UnboundedReceiver<Value>>>,
+    subscriptions: RefCell<Vec<AbortSignal>>,
+    next_subscription: Cell<Option<oneshot::Sender<()>>>,
 }
 
 #[async_trait(?Send)]
@@ -34,6 +44,19 @@ impl OpenCodeClient for Client {
         let _ = self.requests.send(operation);
         if operation == OpenCodeRequest::SessionPrompt {
             self.prompt_parameters.replace(Some(parameters));
+        }
+        let pending = match operation {
+            OpenCodeRequest::SessionPrompt => self.prompt_reply.take(),
+            OpenCodeRequest::SessionAbort => self.abort_reply.take(),
+            OpenCodeRequest::SessionSummarize => self.summarize_reply.take(),
+            _ => None,
+        };
+        if let Some(reply) = pending {
+            let (result, consumed) = reply.await?;
+            let _ = consumed.send(());
+            return result;
+        }
+        if operation == OpenCodeRequest::SessionPrompt {
             if let Some(response) = self.prompt.take() {
                 return Ok(OpenCodeSdkResult::success(response, 200));
             }
@@ -54,7 +77,17 @@ impl OpenCodeClient for Client {
         ))
     }
 
-    async fn global_events(&self, _: &AbortSignal) -> ExecutorResult<OpenCodeEnvelopes> {
+    async fn global_events(&self, signal: &AbortSignal) -> ExecutorResult<OpenCodeEnvelopes> {
+        self.subscriptions.borrow_mut().push(signal.clone());
+        if let Some(subscribed) = self.next_subscription.take() {
+            let _ = subscribed.send(());
+        }
+        if let Some(events) = self.events.take() {
+            return Ok(stream::unfold(events, |mut events| async move {
+                events.recv().await.map(|envelope| (Ok(envelope), events))
+            })
+            .boxed_local());
+        }
         Ok(stream::iter([Ok(
             json!({"payload":{"type":"server.connected","properties":{}}}),
         )])
@@ -91,6 +124,12 @@ impl InstanceFixture {
             create: RefCell::new(None),
             prompt: RefCell::new(None),
             prompt_parameters: RefCell::new(None),
+            prompt_reply: Cell::new(None),
+            abort_reply: Cell::new(None),
+            summarize_reply: Cell::new(None),
+            events: Cell::new(None),
+            subscriptions: RefCell::new(Vec::new()),
+            next_subscription: Cell::new(None),
         });
         let (terminate, receive) = oneshot::channel();
         let (observed, wait_observed) = oneshot::channel();
@@ -150,6 +189,13 @@ impl InstanceFixture {
 }
 
 fn runtime(fixtures: &[&InstanceFixture]) -> Rc<OpenCodeRuntime> {
+    runtime_with_clock(fixtures, Rc::new(ManualClock::new(1000)))
+}
+
+fn runtime_with_clock(
+    fixtures: &[&InstanceFixture],
+    clock: Rc<ManualClock>,
+) -> Rc<OpenCodeRuntime> {
     let instances = RefCell::new(
         fixtures
             .iter()
@@ -158,7 +204,7 @@ fn runtime(fixtures: &[&InstanceFixture]) -> Rc<OpenCodeRuntime> {
             .collect::<Vec<_>>(),
     );
     OpenCodeRuntime::new(OpenCodeRuntimeOptions {
-        clock: Some(Rc::new(ManualClock::new(1000))),
+        clock: Some(clock),
         request_timeout_ms: Some(1000.0),
         startup_timeout_ms: Some(1000.0),
         unavailable_retry_ms: Some(1000.0),
@@ -213,7 +259,7 @@ impl AgentExecutionAdmission for Admission {
 }
 
 #[tokio::test(start_paused = true)]
-async fn process_death_fails_waiters_once_and_fences_late_activation() {
+async fn rejects_a_start_whose_execution_admission_crosses_the_retirement_without_activating() {
     LocalSet::new()
         .run_until(async {
             let mut first = InstanceFixture::new(true);
@@ -246,7 +292,8 @@ async fn process_death_fails_waiters_once_and_fences_late_activation() {
             let (entered, wait_entered) = oneshot::channel();
             let (release, wait_release) = oneshot::channel();
             let activations = Rc::new(Cell::new(0));
-            let mut start = request(|_| {});
+            let start_events = abort::Published::default();
+            let mut start = start_events.start("starting");
             start.execution.execution_admission = Some(Rc::new(Admission {
                 signal: CancellationToken::new(),
                 entered: RefCell::new(Some(entered)),
@@ -293,6 +340,7 @@ async fn process_death_fails_waiters_once_and_fences_late_activation() {
                 "OpenCode server process was retired while the request was in flight"
             );
             assert_eq!(activations.get(), 0);
+            start_events.assert_terminal("starting", Some(message));
             assert!(runtime.session("new-session").is_none());
             assert!(retired_requests.try_recv().is_err());
 
@@ -311,7 +359,7 @@ async fn process_death_fails_waiters_once_and_fences_late_activation() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn deliberately_closed_process_exit_preserves_cooldown() {
+async fn preserves_an_armed_cooldown_when_a_deliberate_close_kills_a_live_process() {
     LocalSet::new()
         .run_until(async {
             let first = InstanceFixture::new(true);
@@ -330,7 +378,7 @@ async fn deliberately_closed_process_exit_preserves_cooldown() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn late_session_create_is_retained_for_cleanup_without_publication() {
+async fn rejects_an_admission_whose_session_create_resolves_after_the_instance_died() {
     LocalSet::new()
         .run_until(async {
             let mut first = InstanceFixture::new(true);
