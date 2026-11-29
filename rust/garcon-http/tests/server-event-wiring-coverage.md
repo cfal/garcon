@@ -53,7 +53,7 @@ References in the table:
 | publishes working, actionable permission, resumed work and settled results in the queued fanout | Missing: permission service and final fanout have separate tests, not this sequence. |
 | fails a successful process receipt when cwd settlement fails without publishing success | Ordering: `publishes_working_directory_notice_and_idle_phase_before_reporting_failure`. |
 | removes a validated permission through the production registry listener chain without a terminal fact | Missing: runtime router tests claim settlement; browser mutation without a terminal is not pinned. |
-| preserves interrupted completion outcomes in the browser contract | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, interrupted variant. |
+| preserves interrupted completion outcomes in the browser contract | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, interrupted variant. Ordering: `provider_interruption_retires_running_before_publishing` and `terminal_during_stop_retires_stopping_before_abort_returns`. |
 | captures only the committed final response before terminal settlement | Lifecycle: `committed_message_fanout_precedes_terminal_processing_and_finished_event` asserts the committed response. Missing: rejection of an uncommitted response. |
 | broadcasts committed output before a failed run transition | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, failed variant. |
 | publishes a dispatch failure once when %s reports first | Lifecycle: `deduplicates_agent_and_queue_failure_by_turn_and_settles_the_command` (queue first); wiring contract: `publishes_a_dispatch_failure_once_when_the_agent_reports_first`. |

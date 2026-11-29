@@ -59,7 +59,7 @@ pub(super) struct LifecycleState {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TerminalPhaseSource {
     Live,
-    Captured,
+    InterruptedWhileIdle,
 }
 
 enum Terminal {
@@ -577,12 +577,16 @@ impl ServerEventWiring {
             .capture_failure_attempt(&chat_id, turn.and_then(|turn| turn.turn_id.as_deref()));
         let turn = turn.cloned();
         let wiring = self.clone();
-        // A successor can activate before the interrupted turn's queued publication runs.
-        let interrupted_phase = matches!(
+        // Keep an already-idle interrupted turn separate from a successor's activation.
+        let phase_source = if matches!(
             terminal,
             Terminal::Finished(_, AgentRunCompletionOutcome::Interrupted)
-        )
-        .then(|| self.deps.processing.phase(&chat_id));
+        ) && self.deps.processing.phase(&chat_id).is_none()
+        {
+            TerminalPhaseSource::InterruptedWhileIdle
+        } else {
+            TerminalPhaseSource::Live
+        };
         let settlement_failure = Rc::new(RefCell::new(None));
         let deferred = settlement_failure.clone();
         let task = self
@@ -612,7 +616,7 @@ impl ServerEventWiring {
                             &chat_id,
                             turn.as_ref(),
                             outcome,
-                            interrupted_phase,
+                            phase_source,
                         )
                         .await?;
                     released = true;
@@ -672,7 +676,7 @@ impl ServerEventWiring {
                             &chat_id,
                             turn.as_ref(),
                             AgentTurnSettlementOutcome::Failed,
-                            interrupted_phase,
+                            phase_source,
                         )
                         .await?;
                     if was_finished && let WorkingDirectorySettlement::Failed { message } = released
@@ -716,16 +720,12 @@ impl ServerEventWiring {
         chat_id: &ChatId,
         turn: Option<&TurnEventMetadata>,
         outcome: AgentTurnSettlementOutcome,
-        interrupted_phase: Option<Option<super::ChatProcessingPhase>>,
+        phase_source: TerminalPhaseSource,
     ) -> ExecutorResult<WorkingDirectorySettlement> {
-        self.lifecycle.inline_terminal_releases.borrow_mut().insert(
-            chat_id.clone(),
-            if interrupted_phase.is_some() {
-                TerminalPhaseSource::Captured
-            } else {
-                TerminalPhaseSource::Live
-            },
-        );
+        self.lifecycle
+            .inline_terminal_releases
+            .borrow_mut()
+            .insert(chat_id.clone(), phase_source);
         let result = coordinator
             .on_agent_turn_terminal(chat_id, turn, outcome)
             .await;
@@ -741,8 +741,10 @@ impl ServerEventWiring {
             if matches!(result, WorkingDirectorySettlement::Failed { .. }) {
                 self.schedule_processing(chat_id);
             } else {
-                let phase =
-                    interrupted_phase.unwrap_or_else(|| self.deps.processing.phase(chat_id));
+                let phase = match phase_source {
+                    TerminalPhaseSource::Live => self.deps.processing.phase(chat_id),
+                    TerminalPhaseSource::InterruptedWhileIdle => None,
+                };
                 self.publish_processing(chat_id, phase)?;
             }
         }

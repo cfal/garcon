@@ -26,6 +26,7 @@ use garcon_execution::{
     accepted_input_transcript::{
         AcceptedInputTranscriptPort, AcceptedInputTranscriptResult, IdentifiedUserInput,
     },
+    chat_command_settlement::ChatCommandSettlement,
     chat_execution_control_repository::{
         ChatExecutionControlRepository, InMemoryChatExecutionControlRepository,
     },
@@ -34,6 +35,7 @@ use garcon_execution::{
         ChatExecutionCoordinatorOptions, RunEndedCommittedCallback, RunEndedCommittedListener,
         RunEndedCommittedSource,
     },
+    command_ledger::{CommandLedger, LedgerAcceptInput, LedgerAcceptResult},
     control_input_delivery::ControlInputSignal,
     control_state::{StoredControlInputEntry, StoredControlReceipt},
     session_types::{AgentSteerOptions, RunAgentTurnOptions},
@@ -44,7 +46,8 @@ use garcon_execution::{
         WorkingDirectorySettlementPort,
     },
     types::{
-        AgentTurnRunnerPort, ChatExecutionCommands, ChatExecutionQueries, DirectTurnReservation,
+        AcceptedExecutionCommand, AcceptedQueueSteerCreate, AgentTurnRunnerPort,
+        ChatExecutionCommands, ChatExecutionQueries, DirectTurnReservation,
         ExecutionOperationResult, PrepareSteerDelivery, ProjectAdmissionPort,
         QueuedAttachmentAdmissionPort, ServerControlInput, ServerControlOffer,
         UserInputAdmissionOptions, execution_error_input,
@@ -82,6 +85,7 @@ struct Ports {
     exists: Cell<bool>,
     ready: Cell<bool>,
     running: Cell<bool>,
+    steerable: Cell<bool>,
     project_checks: Cell<usize>,
     effects: RefCell<Vec<Value>>,
     launched: Notify,
@@ -144,6 +148,9 @@ impl AgentTurnRunnerPort for Ports {
         _: &str,
         _: Option<f64>,
     ) -> ExecutionOperationResult<Option<AgentSteerTarget>> {
+        if self.scenario == "queued-steer-ready" && !self.steerable.get() {
+            return Ok(None);
+        }
         Ok(Some(AgentResourceRef {
             scope: AgentResourceScope {
                 executor_id: "executor".into(),
@@ -161,10 +168,13 @@ impl AgentTurnRunnerPort for Ports {
         _: &str,
         _: &AgentSteerOptions,
         _: Option<&AgentSteerTarget>,
-        _: PrepareSteerDelivery<'_>,
+        prepare: PrepareSteerDelivery<'_>,
         _: Option<f64>,
     ) -> ExecutionOperationResult<AgentSteerResult> {
         self.effect(json!(["steer"]));
+        if self.scenario == "queued-steer-ready" {
+            prepare().await?;
+        }
         if self.scenario == "fallback" {
             Err(Box::new(DomainError::new(
                 ErrorCode::STEER_TURN_CHANGED,
@@ -345,6 +355,7 @@ fn fixture_with_ids(
         exists: Cell::new(scenario != "hidden-missing"),
         ready: Cell::new(!matches!(scenario, "receipt" | "receipt-failure" | "stale")),
         running: Cell::new(scenario == "provider"),
+        steerable: Cell::new(false),
         project_checks: Cell::new(0),
         effects: RefCell::default(),
         launched: Notify::new(),
@@ -1003,6 +1014,206 @@ async fn leaves_a_resumed_queue_unowned_and_untouched_until_its_executor_is_read
 }
 
 #[tokio::test]
+async fn idle_dispatch_requires_a_ready_executor_and_an_unpaused_queue() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("idle-dispatch");
+            execution
+                .create_chat_queue_entry(CHAT, "waiting".into(), None)
+                .await
+                .unwrap();
+            let idle = Rc::new(Cell::new(0));
+            let _idle = execution.on_chat_idle({
+                let idle = idle.clone();
+                move |_| {
+                    idle.set(idle.get() + 1);
+                    Ok(())
+                }
+            });
+            ports.ready.set(false);
+            execution.check_chat_idle(CHAT).await.unwrap();
+            assert_eq!(idle.get(), 1, "offline work does not hold idle attention");
+            assert!(ports.effects.borrow().is_empty());
+
+            ports.ready.set(true);
+            let paused = execution.pause_chat_queue(CHAT).await.unwrap();
+            execution.check_chat_idle(CHAT).await.unwrap();
+            assert_eq!(idle.get(), 2, "a paused queue is idle without dispatch");
+            assert!(ports.effects.borrow().is_empty());
+            execution
+                .resume_chat_queue(CHAT, &paused.pause.unwrap().id)
+                .await
+                .unwrap();
+
+            let (drained, settled) = tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::join!(
+                    execution.check_chat_idle(CHAT),
+                    settle_launched(&execution, &ports)
+                )
+            })
+            .await
+            .unwrap();
+            drained.unwrap();
+            settled.unwrap();
+            assert_eq!(ports.effects.borrow()[0], json!(["queued-admission"]));
+            assert_eq!(ports.effects.borrow()[1][1], "waiting");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn queue_drain_cannot_take_a_direct_reservation_snapshot_or_settling_attempt() {
+    LocalSet::new()
+        .run_until(async {
+            for owner in ["direct", "snapshot", "attempt"] {
+                let (execution, ports) = fixture("terminal");
+                let mut direct = None;
+                let mut snapshot = None;
+                if owner == "snapshot" {
+                    snapshot = Some(execution.reserve_transcript_snapshot(CHAT).unwrap());
+                } else {
+                    direct = Some(
+                        execution
+                            .reserve_direct_turn(CHAT, &identity("first"))
+                            .unwrap(),
+                    );
+                    if owner == "attempt" {
+                        run(&execution, direct.take().unwrap()).await.unwrap();
+                    }
+                }
+                execution
+                    .create_chat_queue_entry(CHAT, "waiting".into(), None)
+                    .await
+                    .unwrap();
+                let effects = ports.effects.borrow().clone();
+                let project_checks = ports.project_checks.get();
+                execution.trigger_drain(CHAT).await.unwrap();
+                assert_eq!(
+                    *ports.effects.borrow(),
+                    effects,
+                    "drain touched {owner}'s queue"
+                );
+                assert_eq!(
+                    ports.project_checks.get(),
+                    project_checks,
+                    "drain inspected {owner}'s project"
+                );
+                assert!(execution.owns_execution(CHAT));
+                assert_eq!(
+                    execution
+                        .read_chat_execution_control(CHAT)
+                        .await
+                        .unwrap()
+                        .entries
+                        .len(),
+                    1
+                );
+                execution.begin_shutdown();
+                if let Some(snapshot) = snapshot {
+                    execution
+                        .release_transcript_snapshot(&snapshot)
+                        .await
+                        .unwrap();
+                } else {
+                    if let Some(direct) = direct {
+                        execution.complete_direct_turn(&direct).await.unwrap();
+                    }
+                    ports.settlement.notify_one();
+                    execution
+                        .on_agent_turn_terminal(
+                            CHAT,
+                            Some(&turn("first")),
+                            AgentTurnSettlementOutcome::Finished,
+                        )
+                        .await
+                        .unwrap();
+                }
+                execution.wait_for_execution_owners().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn pauses_the_remaining_queue_before_releasing_a_failed_queued_turn() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("failed-queued-terminal");
+            let head = execution.create_chat_queue_entry(CHAT, "failed head".into(), None).await.unwrap();
+            execution.create_chat_queue_entry(CHAT, "queued tail".into(), None).await.unwrap();
+            let terminal = async {
+                ports.launched.notified().await;
+                assert!(execution.is_chat_turn_reserved(CHAT));
+                let id = ports.last_turn.borrow().clone().unwrap();
+                execution.on_agent_turn_terminal(CHAT, Some(&turn(&id)), AgentTurnSettlementOutcome::Failed).await.unwrap();
+                assert!(execution.owns_execution(CHAT), "the drain still owns the provider waiter");
+                assert!(!execution.is_chat_turn_reserved(CHAT), "the retired entry no longer projects processing");
+                let control = execution.read_chat_execution_control(CHAT).await.unwrap();
+                assert!(matches!(control.entries.as_slice(), [entry] if entry.content == "queued tail"));
+                assert!(matches!(control.pause.unwrap().kind,
+                    QueuePauseKind::QueuedTurnFailed { entry_id, .. } if entry_id == head.control.entries[0].id));
+                ports.released.notify_one();
+            };
+            let (drain, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::join!(execution.trigger_drain(CHAT), terminal)
+            }).await.unwrap();
+            drain.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stop_suppression_keeps_a_pending_request_from_starting_a_drain() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("suppressed-drain");
+            let phases = Rc::new(Cell::new(0));
+            let _phases = execution.on_processing_invalidated({
+                let phases = phases.clone();
+                move |_, _| {
+                    phases.set(phases.get() + 1);
+                    Ok(())
+                }
+            });
+            let concurrent_enqueue = async {
+                ports.aborting.notified().await;
+                execution
+                    .create_chat_queue_entry(CHAT, "queued while stopping".into(), None)
+                    .await
+                    .unwrap();
+                execution.trigger_drain(CHAT).await.unwrap();
+                assert_eq!(
+                    phases.get(),
+                    0,
+                    "no drain may start or finish under Stop suppression"
+                );
+                assert_eq!(*ports.effects.borrow(), [json!(["abort"])]);
+                ports.abort.notify_one();
+            };
+            let (stopped, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::join!(execution.stop_active_turn(CHAT), concurrent_enqueue)
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                stopped.unwrap().outcome,
+                ChatStopOutcome::InterruptRequested
+            );
+            assert_eq!(
+                execution
+                    .read_chat_execution_control(CHAT)
+                    .await
+                    .unwrap()
+                    .entries
+                    .len(),
+                1
+            );
+            assert!(ports.last_turn.borrow().is_none());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn stops_reserved_and_dequeued_turns_before_the_provider_run_starts() {
     LocalSet::new()
         .run_until(async {
@@ -1053,6 +1264,88 @@ async fn stops_reserved_and_dequeued_turns_before_the_provider_run_starts() {
                     );
                 }
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn steers_a_queued_steer_into_the_active_turn_once_it_can_take_it() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("queued-steer-ready");
+            let reservation = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            let receipts = Rc::new(
+                CommandLedger::new(Default::default(), Rc::new(ManualClock::new(60_123))).unwrap(),
+            );
+            let LedgerAcceptResult::Accepted { record } = receipts
+                .accept(&LedgerAcceptInput {
+                    command_type: "agent-steer".into(),
+                    chat_id: CHAT.into(),
+                    client_request_id: "steer-request".into(),
+                    payload: json!({}).into(),
+                    turn_id: None,
+                    entry_id: Some("steer-1".into()),
+                })
+                .await
+                .unwrap()
+            else {
+                panic!("expected fresh steer receipt");
+            };
+            execution
+                .enqueue_accepted_steer(AcceptedQueueSteerCreate {
+                    command: AcceptedExecutionCommand {
+                        key: record.key,
+                        chat_id: CHAT.into(),
+                        client_request_id: "steer-request".into(),
+                        turn_id: None,
+                        entry_id: "steer-1".into(),
+                    },
+                    content: "early guidance".into(),
+                    client_message_id: "message-steer".into(),
+                    transcript_view_id: VIEW.into(),
+                    settlement: Rc::new(ChatCommandSettlement::new(receipts)),
+                })
+                .await
+                .unwrap();
+            execution.wait_for_dispatches().await.unwrap();
+            assert!(ports.effects.borrow().is_empty());
+            assert_eq!(
+                execution
+                    .read_chat_execution_control(CHAT)
+                    .await
+                    .unwrap()
+                    .entries
+                    .len(),
+                1
+            );
+
+            ports.steerable.set(true);
+            execution.retry_queued_steers(CHAT).unwrap();
+            execution.wait_for_dispatches().await.unwrap();
+            assert_eq!(
+                *ports.effects.borrow(),
+                [json!(["direct-admission"]), json!(["steer"])]
+            );
+            assert!(
+                execution
+                    .read_chat_execution_control(CHAT)
+                    .await
+                    .unwrap()
+                    .entries
+                    .is_empty()
+            );
+            assert!(ports.last_turn.borrow().is_none());
+            execution.complete_direct_turn(&reservation).await.unwrap();
+            execution
+                .on_agent_turn_terminal(
+                    CHAT,
+                    Some(&turn("first")),
+                    AgentTurnSettlementOutcome::Finished,
+                )
+                .await
+                .unwrap();
         })
         .await;
 }
