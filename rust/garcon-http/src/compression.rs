@@ -15,6 +15,7 @@ use http::header::{
 };
 use http::{Method, Response, StatusCode};
 
+use crate::asset_cache::{AssetCache, CachedAsset, FileVersion, compress_off_runtime};
 use crate::file_response::{FileResponseBody, HttpResponseBody, buffered_body};
 
 const MIN_COMPRESSED_BYTES: usize = 1024;
@@ -286,15 +287,13 @@ fn weaken_strong_etag(headers: &mut HeaderMap) {
     }
 }
 
-/// Applies the original's compression rules to a native response.
-/// `encode` produces the compressed body; callers with stable content pass
-/// a cache (see `asset_cache.rs`), others `Encoding::compress`.
-pub fn finish(
+/// Applies the original's compression rules to a front-door response.
+pub async fn finish(
     method: &Method,
     request: &HeaderMap,
     response: NativeResponse,
     enabled: bool,
-    encode: impl FnOnce(Encoding, &Bytes) -> std::io::Result<Bytes>,
+    cached: Option<(&AssetCache, &FileVersion)>,
 ) -> NativeResponse {
     if should_skip(method, response.status, &response.headers, enabled) {
         return response;
@@ -306,12 +305,23 @@ pub fn finish(
         append_vary_accept_encoding(&mut response.headers);
         return response;
     };
-    let compressed = match encode(encoding, &response.body) {
+    let compressed = match encode(encoding, response.body.clone(), cached).await {
         Ok(compressed) => compressed,
         Err(_) => return response,
     };
     apply_encoding(&mut response, encoding, compressed);
     response
+}
+
+async fn encode(
+    encoding: Encoding,
+    body: Bytes,
+    cached: Option<(&AssetCache, &FileVersion)>,
+) -> std::io::Result<Bytes> {
+    match cached {
+        Some((cache, version)) => cache.encode(version, encoding, body).await,
+        None => compress_off_runtime(encoding, body).await,
+    }
 }
 
 fn apply_encoding(response: &mut NativeResponse, encoding: Encoding, body: Bytes) {
@@ -484,9 +494,15 @@ pub async fn finish_native(
         if let Some(encoding) =
             negotiate_encoding(fetch_header_value(request, &ACCEPT_ENCODING).as_deref())
         {
-            let input = response.body.clone();
-            let compressed =
-                tokio::task::spawn_blocking(move || encoding.compress(&input)).await??;
+            let cached = parts.extensions.remove::<CachedAsset>();
+            let compressed = encode(
+                encoding,
+                response.body.clone(),
+                cached
+                    .as_ref()
+                    .map(|asset| (asset.cache.as_ref(), &asset.version)),
+            )
+            .await?;
             apply_encoding(&mut response, encoding, compressed);
             stream_framing(&mut response.headers);
         } else {
@@ -589,8 +605,8 @@ mod tests {
         assert_eq!(negotiate_encoding(None), None);
     }
 
-    #[test]
-    fn skips_small_declared_bodies_but_not_undeclared_ones() {
+    #[tokio::test]
+    async fn skips_small_declared_bodies_but_not_undeclared_ones() {
         let request = {
             let mut headers = HeaderMap::new();
             headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
@@ -611,11 +627,10 @@ mod tests {
                 body: Bytes::from_static(b"{}"),
             }
         };
-        let compress = |encoding: Encoding, body: &Bytes| encoding.compress(body);
-        let declared = finish(&Method::GET, &request, small(true), true, compress);
+        let declared = finish(&Method::GET, &request, small(true), true, None).await;
         assert!(!declared.headers.contains_key(CONTENT_ENCODING));
         assert!(!declared.headers.contains_key(VARY));
-        let undeclared = finish(&Method::GET, &request, small(false), true, compress);
+        let undeclared = finish(&Method::GET, &request, small(false), true, None).await;
         assert_eq!(undeclared.headers.get(CONTENT_ENCODING).unwrap(), "gzip");
         assert_eq!(undeclared.headers.get(VARY).unwrap(), "Accept-Encoding");
     }
@@ -628,16 +643,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn finish_negotiates_all_accept_encoding_fields_in_order() {
+    #[tokio::test]
+    async fn finish_negotiates_all_accept_encoding_fields_in_order() {
         for (first, second, expected) in [("br", "gzip", Some("gzip")), ("gzip", "gzip;q=0", None)]
         {
             let mut request = HeaderMap::new();
             request.append(ACCEPT_ENCODING, HeaderValue::from_static(first));
             request.append(ACCEPT_ENCODING, HeaderValue::from_static(second));
-            let response = finish(&Method::GET, &request, asset(), true, |encoding, body| {
-                encoding.compress(body)
-            });
+            let response = finish(&Method::GET, &request, asset(), true, None).await;
             assert_eq!(
                 response
                     .headers
@@ -649,8 +662,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn finish_joins_response_fields_before_skipping_and_transforming() {
+    #[tokio::test]
+    async fn finish_joins_response_fields_before_skipping_and_transforming() {
         let mut request = HeaderMap::new();
         request.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
         let mut untouched = asset();
@@ -660,9 +673,7 @@ mod tests {
         untouched
             .headers
             .append(CACHE_CONTROL, HeaderValue::from_static("no-transform"));
-        let untouched = finish(&Method::GET, &request, untouched, true, |_, _| {
-            panic!("no-transform prevents compression")
-        });
+        let untouched = finish(&Method::GET, &request, untouched, true, None).await;
         assert!(!untouched.headers.contains_key(VARY));
 
         let mut response = asset();
@@ -678,9 +689,7 @@ mod tests {
                     .append(&name, HeaderValue::from_static(value));
             }
         }
-        let response = finish(&Method::GET, &request, response, true, |encoding, body| {
-            encoding.compress(body)
-        });
+        let response = finish(&Method::GET, &request, response, true, None).await;
         assert_eq!(response.headers[CONTENT_ENCODING], "gzip");
         assert_eq!(response.headers[VARY], "Origin, Cookie, Accept-Encoding");
         assert_eq!(response.headers[ETAG], "W/\"one\", \"two\"");

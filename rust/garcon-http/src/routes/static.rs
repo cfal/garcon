@@ -1,10 +1,12 @@
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use http::header::CONTENT_DISPOSITION;
+use http::header::{CONTENT_DISPOSITION, RANGE};
 use http::{Method, Response};
 
 use super::super::app_title::PublicAppTitle;
+use super::super::asset_cache::{ASSET_CACHE_BUDGET, AssetCache};
 use super::super::compose_routes::RouteMap;
 use super::super::compression::NativeResponse;
 use super::super::http_route_types::{Route, RouteMetadata, RouteResponse};
@@ -50,11 +52,16 @@ pub fn create_static_routes(options: StaticRoutes) -> RouteMap<Route> {
         }
     });
     let file_options = Rc::clone(&options);
+    let cache = Arc::new(AssetCache::new(ASSET_CACHE_BUDGET));
+    let file_cache = Arc::clone(&cache);
     let file = Route::with_file_body(public.clone(), move |request, url, _| {
         let options = Rc::clone(&file_options);
+        let cache = file_cache.clone();
         let head = request.method() == Method::HEAD;
+        let buffer = !head && !request.headers().contains_key(RANGE);
         async move {
-            let mut file = serve_path(&options.web_build_dir, url.path()).await;
+            let mut file =
+                serve_path(&options.web_build_dir, url.path(), buffer.then_some(&cache)).await;
             if head {
                 // Bun adds this implicit header only when sending the file body.
                 file.headers_mut().remove(CONTENT_DISPOSITION);
@@ -62,9 +69,18 @@ pub fn create_static_routes(options: StaticRoutes) -> RouteMap<Route> {
             Ok(file)
         }
     });
-    let worker = Route::with_file_body(public, move |_, _, _| {
+    let worker = Route::with_file_body(public, move |request, _, _| {
         let options = Rc::clone(&options);
-        async move { Ok(serve_path(&options.web_build_dir, "/service-worker.js").await) }
+        let cache = cache.clone();
+        let buffer = request.method() != Method::HEAD && !request.headers().contains_key(RANGE);
+        async move {
+            Ok(serve_path(
+                &options.web_build_dir,
+                "/service-worker.js",
+                buffer.then_some(&cache),
+            )
+            .await)
+        }
     });
     let get = |route| [(Method::GET, route)].into();
     RouteMap::from([
