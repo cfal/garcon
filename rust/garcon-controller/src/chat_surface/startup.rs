@@ -42,9 +42,9 @@ use garcon_execution::{
     preamble_selection::StoredPreambleSelection, session_settings_service::SettingsCommitCallback,
 };
 use garcon_http::{
-    compose_routes::RouteMap,
+    compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
-    routes::shares::SharedPageOptions,
+    routes::{chat_archive::create_chat_archive_routes, shares::SharedPageOptions},
     server_event_wiring::ServerEventWiring,
     terminal_controller::TerminalController,
     ws::{BrowserChatServices, BrowserSockets},
@@ -123,6 +123,8 @@ pub(crate) struct StartedChatSurface {
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
     off_permissions: Box<dyn Fn()>,
+    off_archive_changes: Box<dyn FnOnce()>,
+    order_tasks: TaskTracker,
     startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
 }
@@ -388,6 +390,7 @@ pub(crate) async fn start_chat_surface(
     let settings = opened.storage.settings.clone();
     let ledger = opened.storage.transcript.service.clone();
     let store = opened.storage.transcript.store.clone();
+    let order_tasks = TaskTracker::new();
     let surface = ChatReadStartup {
         artifacts: artifacts.clone(),
         fitting: opened.carryover.fitting.clone(),
@@ -416,6 +419,15 @@ pub(crate) async fn start_chat_surface(
     let activities = Rc::new(ActivityTracker::new(performance_now_ms));
     let bound = async {
         let surface = surface?;
+        let routes = compose_routes([
+            &surface.routes,
+            &create_chat_archive_routes(
+                &chats,
+                &settings,
+                &opened.chat_mutation_lock,
+                &order_tasks,
+            ),
+        ])?;
         let sockets = bind_browser(
             BrowserChatServices {
                 subscriptions: surface.socket.subscriptions.clone(),
@@ -455,10 +467,10 @@ pub(crate) async fn start_chat_surface(
             boards.drain().await;
             return Err(error);
         }
-        Ok((surface, sockets, wiring, off_permissions, boards))
+        Ok((surface, sockets, wiring, off_permissions, boards, routes))
     }
     .await;
-    let (surface, sockets, wiring, off_permissions, boards) = match bound {
+    let (surface, sockets, wiring, off_permissions, boards, routes) = match bound {
         Ok(bound) => bound,
         Err(error) => {
             execution.unsubscribe();
@@ -525,8 +537,9 @@ pub(crate) async fn start_chat_surface(
     })
     .await;
     search_index.replace(Rc::downgrade(&search.index));
+    let off_archive_changes = super::archive_changes::wire_archive_changes(&settings, &sockets);
     Ok(StartedChatSurface {
-        routes: surface.routes,
+        routes,
         search_routes: search.routes(chats.clone(), surface.projector),
         settings,
         sockets,
@@ -544,6 +557,8 @@ pub(crate) async fn start_chat_surface(
         wiring,
         search,
         off_permissions,
+        off_archive_changes,
+        order_tasks,
         startup_tasks,
         logger,
     })
@@ -579,6 +594,9 @@ impl StartedChatSurface {
     }
 
     pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
+        self.order_tasks.close();
+        self.order_tasks.wait().await;
+        (self.off_archive_changes)();
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.reader.close();

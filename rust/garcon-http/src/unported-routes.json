@@ -7,8 +7,6 @@
   {"method":"GET","path":"/api/v1/chats/validate-start"},
   {"method":"POST","path":"/api/v1/chats/pin"},
   {"method":"PUT","path":"/api/v1/chats/pin"},
-  {"method":"POST","path":"/api/v1/chats/archive"},
-  {"method":"PUT","path":"/api/v1/chats/archive"},
   {"method":"POST","path":"/api/v1/chats/read"},
   {"method":"POST","path":"/api/v1/chats/reorder"},
   {"method":"POST","path":"/api/v1/chats/sort"},
