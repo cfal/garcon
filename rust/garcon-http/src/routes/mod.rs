@@ -1,4 +1,5 @@
 pub mod agent_turn_receipt;
+pub mod agents;
 pub mod api_provider_discovery;
 pub mod api_providers;
 pub mod auth;
@@ -21,6 +22,7 @@ pub mod generation_model_test;
 pub mod gh;
 pub mod git;
 mod git_http_error;
+pub mod models;
 pub mod preambles;
 pub mod project_resolution;
 pub mod prompt_refinement;
