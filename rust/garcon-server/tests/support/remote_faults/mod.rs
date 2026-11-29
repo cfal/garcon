@@ -211,13 +211,15 @@ pub async fn in_both_directions_with_reverse_requests(
     bind: BindReverseRequests,
     mut test: impl AsyncFnMut(&Fixture),
 ) {
-    run_both_directions(
-        None,
-        bind,
-        |_, _| (),
-        async |fixture, ()| test(fixture).await,
-    )
-    .await;
+    in_both_directions_with_ports(bind, |_, _| (), async |fixture, ()| test(fixture).await).await;
+}
+
+pub async fn in_both_directions_with_ports<T>(
+    bind: BindReverseRequests,
+    configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
+    test: impl AsyncFnMut(&Fixture, T),
+) {
+    run_both_directions(None, bind, configure, test).await;
 }
 
 async fn run_both_directions<T>(

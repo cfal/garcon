@@ -33,6 +33,9 @@ use super::wire::own_rpc_error;
 
 const HELD_CALL_BUDGET_MS: f64 = 1_000.0;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) struct RemoteSessionBacking {
     pub rpc: Rc<ExecutorRpc>,
     pub info: Rc<ExecutorInfo>,
