@@ -6,10 +6,10 @@ use garcon_execution::{
 };
 use garcon_stores::settings::{SettingsChange, SettingsStore};
 
-use super::ExecutionReadHandles;
+use super::ExecutionFoundation;
 
 pub(super) fn title_generator(
-    execution: &ExecutionReadHandles,
+    execution: &ExecutionFoundation,
     settings: Rc<SettingsStore>,
 ) -> (Rc<TitleGenerator>, impl FnOnce() + use<>) {
     let icons = Rc::new(RecentTitleIconStore::default());
