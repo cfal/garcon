@@ -40,6 +40,7 @@ use garcon_http::routes::{
     git::create_git_routes,
     project_resolution::create_project_resolution_routes,
     saved_searches::create_saved_search_routes,
+    session_name::create_session_name_routes,
     r#static::StaticRoutes,
     terminals::create_terminal_routes,
     tickets::create_ticket_routes,
@@ -473,6 +474,7 @@ async fn bind_controller(
         let settings = chats.settings.clone();
         let folder_routes = create_folder_routes(&settings, clock.clone());
         let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
+        let session_name_routes = create_session_name_routes(&settings, chats.registry());
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
             &chats.execution,
             providers.access(),
@@ -559,6 +561,7 @@ async fn bind_controller(
             &generation_routes,
             &folder_routes,
             &saved_search_routes,
+            &session_name_routes,
             &catalog_routes,
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),
