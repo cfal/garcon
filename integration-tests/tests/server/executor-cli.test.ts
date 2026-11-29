@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { cliCommand } from '../../support/cli-fixture.js';
 import { discoverRuntime } from '../../../cli/discovery.js';
 import { GarconClient } from '../../../cli/garcon-client.js';
 import { shellQuote } from '../../../cli/shell-quote.js';
@@ -18,7 +18,7 @@ import { cliRuntimeFile, type RuntimeSelection } from '../../../common/cli-runti
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 
-const CLI = fileURLToPath(new URL('../../../cli/main.ts', import.meta.url));
+const CLI = cliCommand().map(shellQuote).join(' ');
 
 async function runtimeFile(fixture: IntegrationFixture): Promise<string> {
   const file = cliRuntimeFile(fixture.executionDirs.config, 'executor');
@@ -27,7 +27,7 @@ async function runtimeFile(fixture: IntegrationFixture): Promise<string> {
 }
 
 async function runCli(fixture: IntegrationFixture, args: string[], runtime: RuntimeSelection = 'auto') {
-  return runWorkerCommand(fixture, [process.execPath, CLI, ...args], runtime);
+  return runWorkerCommand(fixture, [...cliCommand(), ...args], runtime);
 }
 
 async function runWorkerCommand(fixture: IntegrationFixture, argv: string[], runtime: RuntimeSelection = 'auto') {
@@ -123,7 +123,7 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       client.sendTerminal({ type: 'terminal-input', terminalId: terminal.terminalId, attachmentId: attachment, data: 'stty -echo\r' });
       expect(await shellCommand(client, terminal.terminalId, attachment,
         'printf "credential-length:%s" "${#GARCON_CONTROLLER_URL}"')).toContain('credential-length:0');
-      const command = `${shellQuote(process.execPath)} ${shellQuote(CLI)} status ${chatId} --messages 0 --json`;
+      const command = `${CLI} status ${chatId} --messages 0 --json`;
       expect(await shellCommand(client, terminal.terminalId, attachment, command)).toContain(`"id": "${chatId}"`);
       await fixture.crashAndRestartGarcon({ preserveExecutorWorker: true });
       client = fixture.client;
@@ -169,12 +169,12 @@ test.each([true, false])('shared-root roles select by start time while children 
     });
     const attachment = await attach(fixture.client, terminal.terminalId, inventory);
     fixture.client.sendTerminal({ type: 'terminal-input', terminalId: terminal.terminalId, attachmentId: attachment, data: 'stty -echo\r' });
-    const command = `${shellQuote(process.execPath)} ${shellQuote(CLI)} ticket create --title 'Synthetic controller ticket' --project 'Synthetic project' --json`;
+    const command = `${CLI} ticket create --title 'Synthetic controller ticket' --project 'Synthetic project' --json`;
     const output = await shellCommand(fixture.client, terminal.terminalId, attachment, command);
     expect(output).toContain('"principalMode":"local"');
     expect(output).not.toContain('"kind":"executor"');
     expect(output).not.toContain('both runtime files exist');
-    const retarget = `${shellQuote(process.execPath)} ${shellQuote(CLI)} --config-dir ${shellQuote(fixture.executionDirs.config)} --runtime executor list agents --json`;
+    const retarget = `${CLI} --config-dir ${shellQuote(fixture.executionDirs.config)} --runtime executor list agents --json`;
     expect(await shellCommand(fixture.client, terminal.terminalId, attachment, retarget)).toContain('"agents":');
     await fixture.client.delete('/api/v1/terminals', { terminalId: terminal.terminalId, requestId: 'controller-cli-shell-end' });
     await fixture.crashAndRestartGarcon({ preserveExecutorWorker: true });
@@ -182,7 +182,7 @@ test.each([true, false])('shared-root roles select by start time while children 
     expect(afterRestart).toMatchObject({ exitCode: 0 });
     expect(JSON.parse(afterRestart.stdout).agents.length).toBeGreaterThan(0);
     expect(afterRestart.stderr).toContain('both runtime files exist; selected controller');
-    const retry = await runWorkerCommand(fixture, ['bash', '-c', `${shellQuote(process.execPath)} ${shellQuote(CLI)} ${retryPrefix} ticket create --title 'Synthetic worker ticket' --project 'Synthetic project' --request-id ${shellQuote(requestId)} --expected-store-id ${shellQuote(savedTicket.storeId)} --json`]);
+    const retry = await runWorkerCommand(fixture, ['bash', '-c', `${CLI} ${retryPrefix} ticket create --title 'Synthetic worker ticket' --project 'Synthetic project' --request-id ${shellQuote(requestId)} --expected-store-id ${shellQuote(savedTicket.storeId)} --json`]);
     expect(retry.exitCode).toBe(0);
     expect(retry.stderr).not.toContain('both runtime files exist');
     expect(parseTicketWriteResult(JSON.parse(retry.stdout))).toEqual(savedTicket);
@@ -197,7 +197,7 @@ test('a real permission-approved Claude tool inherits worker CLI discovery and c
       const executorId = fixture.client.executorId;
       await fixture.client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
       const output = join(fixture.executionDirs.project, 'synthetic-cli-output.json');
-      const command = `${shellQuote(process.execPath)} ${shellQuote(CLI)} list agents --json > ${shellQuote(output)}`;
+      const command = `${CLI} list agents --json > ${shellQuote(output)}`;
       environment.model.scriptTurn([claudeToolUse('synthetic_cli_tool', 'Bash', { command })]);
       environment.model.scriptTurn([claudeText('Synthetic CLI completed.')]);
       const chatId = fixture.newChatId();
@@ -213,7 +213,7 @@ test('a real permission-approved Claude tool inherits worker CLI discovery and c
       expect(allow).toContain("--runtime 'executor'");
       expect(allow).toContain('--config-dir');
       const decision = await runWorkerCommand(fixture, ['/bin/sh', '-c',
-        `${shellQuote(process.execPath)} ${shellQuote(CLI)}${allow!.slice('garcon-cli'.length)}`], 'executor');
+        `${CLI}${allow!.slice('garcon-cli'.length)}`], 'executor');
       expect(decision, decision.stderr).toMatchObject({ exitCode: 0 });
       await fixture.client.waitForTurnTerminal(chatId, turn.turnId!, { afterIndex: cursor, timeoutMs: 60_000 });
       const result = JSON.parse(await readFile(output, 'utf8'));
@@ -242,7 +242,7 @@ test('a missing worker runtime file keeps execution and terminals available with
     });
     const attachment = await attach(client, terminal.terminalId, inventory);
     client.sendTerminal({ type: 'terminal-input', terminalId: terminal.terminalId, attachmentId: attachment, data: 'stty -echo\r' });
-    const command = `${shellQuote(process.execPath)} ${shellQuote(CLI)} list agents --json`;
+    const command = `${CLI} list agents --json`;
     const output = await shellCommand(client, terminal.terminalId, attachment, command);
     expect(output).toContain('no executor runtime file');
     expect(output).toContain(fixture.executionDirs.config);

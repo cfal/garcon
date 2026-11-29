@@ -7,6 +7,7 @@ import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   withCliFixture,
   cliConnectionArguments,
+  cliCommand,
   type IntegrationFixture,
 } from '../../support/cli-fixture.js';
 
@@ -38,8 +39,7 @@ async function runAddRow(
 ): Promise<AddRowCliResult> {
   const child = Bun.spawn({
     cmd: [
-      process.execPath,
-      'cli/main.ts',
+      ...cliCommand(),
       ...cliConnectionArguments(fixture),
       'add-row', chatId,
       '--type', type,
@@ -106,8 +106,7 @@ async function runAddRow(
 async function runStatus(fixture: IntegrationFixture, chatId: string): Promise<string> {
   const child = Bun.spawn({
     cmd: [
-      process.execPath,
-      'cli/main.ts',
+      ...cliCommand(),
       ...cliConnectionArguments(fixture),
       'status', chatId,
       '--messages', '200',
