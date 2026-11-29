@@ -1,0 +1,661 @@
+{
+  "scenario": "chat-archive",
+  "cases": [
+    {
+      "name": "malformed-json",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "unauthenticated",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "none",
+          "method": "PUT",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-state",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid desired archived state",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "nonboolean-state",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid desired archived state",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "extra-field",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid desired archived state",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "unknown-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Chat not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "keep-pinned",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "changed": false,
+            "chatId": "1000000000000001",
+            "isArchived": false,
+            "isPinned": true,
+            "orderGroup": "pinned",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "archive-pinned",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "changed": true,
+            "chatId": "1000000000000001",
+            "isArchived": true,
+            "isPinned": false,
+            "orderGroup": "archived",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "already-archived",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "changed": false,
+            "chatId": "1000000000000001",
+            "isArchived": true,
+            "isPinned": false,
+            "orderGroup": "archived",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "read-archived",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "lastSelectedChatId": null,
+            "sessions": [
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "archive-fixture",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000001",
+                "isActive": false,
+                "isArchived": true,
+                "isPinned": false,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "archived",
+                "parentChatId": null,
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "New Session",
+                  "lastMessage": "New Session"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [],
+                "thinkingMode": "none",
+                "title": "New Session"
+              }
+            ],
+            "total": 1
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "unarchive-to-normal",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "changed": true,
+            "chatId": "1000000000000001",
+            "isArchived": false,
+            "isPinned": false,
+            "orderGroup": "normal",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "already-normal",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "changed": false,
+            "chatId": "1000000000000001",
+            "isArchived": false,
+            "isPinned": false,
+            "orderGroup": "normal",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "read-normal",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "lastSelectedChatId": null,
+            "sessions": [
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "archive-fixture",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000001",
+                "isActive": false,
+                "isArchived": false,
+                "isPinned": false,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "normal",
+                "parentChatId": null,
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "New Session",
+                  "lastMessage": "New Session"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [],
+                "thinkingMode": "none",
+                "title": "New Session"
+              }
+            ],
+            "total": 1
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "toggle-missing-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/archive"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "toggle-unknown-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/archive?chatId=1999999999999999"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "toggle-archive-body-wins",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "isArchived": true,
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/archive?chatId=1999999999999999"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "read-toggled-archived",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "lastSelectedChatId": null,
+            "sessions": [
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "archive-fixture",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000001",
+                "isActive": false,
+                "isArchived": true,
+                "isPinned": false,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "archived",
+                "parentChatId": null,
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "New Session",
+                  "lastMessage": "New Session"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [],
+                "thinkingMode": "none",
+                "title": "New Session"
+              }
+            ],
+            "total": 1
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "toggle-unarchive-query",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "isArchived": false,
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/archive?chatId=%201000000000000001%20"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "read-toggled-normal",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "lastSelectedChatId": null,
+            "sessions": [
+              {
+                "activity": {
+                  "createdAt": "{{timestamp}}",
+                  "lastActivityAt": null,
+                  "lastReadAt": null
+                },
+                "activityStatus": null,
+                "agentId": "direct-openai-compatible",
+                "agentOwnershipEpoch": "archive-fixture",
+                "agentSettings": {
+                  "ownerId": "direct-openai-compatible",
+                  "schemaVersion": 1,
+                  "values": {}
+                },
+                "apiProviderId": null,
+                "canReloadFromNativeHistory": false,
+                "id": "1000000000000001",
+                "isActive": false,
+                "isArchived": false,
+                "isPinned": false,
+                "isProcessing": false,
+                "isUnread": false,
+                "lineage": null,
+                "model": null,
+                "modelEndpointId": null,
+                "modelProtocol": null,
+                "orderGroup": "normal",
+                "parentChatId": null,
+                "permissionMode": "default",
+                "preview": {
+                  "firstMessage": "New Session",
+                  "lastMessage": "New Session"
+                },
+                "processingPhase": null,
+                "projectPath": "/srv/seeded-project",
+                "tags": [],
+                "thinkingMode": "none",
+                "title": "New Session"
+              }
+            ],
+            "total": 1
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats"
+        },
+        "status": 200
+      },
+      "noise": []
+    }
+  ]
+}

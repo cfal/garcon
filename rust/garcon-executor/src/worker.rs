@@ -12,6 +12,7 @@ use futures::future::join_all;
 use garcon_base::errors::{NamedError, SharedDiagnosticError, error_metadata};
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
+use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
 use garcon_contract::cli_runtime_paths::{cli_gateway_runtime_file, executor_data_directory};
@@ -435,6 +436,7 @@ impl Drop for Executor {
 }
 
 struct Serving {
+    _subscriptions: [Subscription; 3],
     connection: Rc<ExecutorRpcConnection>,
     server: Rc<ExecutorRpcServer>,
 }
@@ -568,7 +570,7 @@ impl Worker {
             },
         )?;
         let server = ExecutorRpcServer::new(api, &connection.primary, Rc::clone(&self.relay));
-        let _off_endpoint = connection.on_endpoint(Rc::new({
+        let endpoint = Subscription::new(connection.on_endpoint(Rc::new({
             let server = Rc::downgrade(&server);
             move |endpoint| {
                 if let Some(server) = server.upgrade() {
@@ -576,8 +578,8 @@ impl Worker {
                 }
                 Ok(())
             }
-        }))?;
-        let _off_failure = transport.on_failure(Rc::new({
+        }))?);
+        let failure = Subscription::new(transport.on_failure(Rc::new({
             let worker = Rc::downgrade(self);
             let connection = Rc::downgrade(&connection);
             move |_| {
@@ -592,8 +594,8 @@ impl Worker {
                     }
                 }
             }
-        }));
-        let _off_availability = transport.on_availability(Rc::new({
+        })));
+        let availability = Subscription::new(transport.on_availability(Rc::new({
             let executor_id = transport.executor_id.clone();
             let runtime_id = self.link.runtime_id.clone();
             move |available| {
@@ -607,8 +609,9 @@ impl Worker {
                     );
                 }
             }
-        }));
+        })));
         self.serving.replace(Some(Serving {
+            _subscriptions: [endpoint, failure, availability],
             connection: Rc::clone(&connection),
             server,
         }));
@@ -734,12 +737,12 @@ async fn serve_leased(
             None
         }
     };
-    let _off_error = link.on_error(Rc::new(|failure| {
+    let link_error = Subscription::new(link.on_error(Rc::new(|failure| {
         if should_log_link_failure(failure) {
             warn_frame("executor-unavailable", failure);
         }
-    }));
-    let _off_closure = link.on_closure(Rc::new({
+    })));
+    let link_closure = Subscription::new(link.on_closure(Rc::new({
         let worker = Rc::downgrade(&worker);
         move |closure| {
             let diagnostics = worker.upgrade().and_then(|worker| {
@@ -764,10 +767,10 @@ async fn serve_leased(
                 },
             );
         }
-    }));
+    })));
     let session = worker.on_session();
     let result = async {
-        let off_session = session.map_err(startup_link_error)?;
+        let _session = Subscription::new(session.map_err(startup_link_error)?);
         let signal = ShutdownSignal::new()?;
         match options.connection {
             WorkerConnection::Listen {
@@ -803,7 +806,6 @@ async fn serve_leased(
             () = stop.cancelled() => {}
             () = signal.wait() => {}
         }
-        off_session();
         Ok(())
     }
     .await;
@@ -813,6 +815,7 @@ async fn serve_leased(
         None => Ok(()),
     };
     link.dispose().await;
+    drop((link_error, link_closure));
     if let Some(serving) = worker.serving.take() {
         serving.server.dispose();
     }
@@ -1211,6 +1214,13 @@ mod tests {
                     .unwrap();
                 assert_eq!(discovery.as_value(), &json!({"success":true}));
                 assert!(connection.primary.active());
+                let retired = worker.serving.borrow_mut().take().unwrap();
+                let retained_connection = retired.connection.clone();
+                let registered = Rc::weak_count(&worker);
+                retired.server.dispose();
+                drop(retired);
+                assert!(Rc::weak_count(&worker) < registered);
+                drop(retained_connection);
                 controller.dispose().await;
                 listener.dispose().await;
             })

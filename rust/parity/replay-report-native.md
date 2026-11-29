@@ -2,13 +2,13 @@
 
 Build: `native`
 
-Passed: 9885/12625 cases
-Matched natively: 9885/12625 cases
-Matched via fallback: 0/12625 cases
-Unported: 2342/12625 cases
-Blocked by an unported step: 118/12625 cases
-After an unported write: 280/12625 cases
-Mismatching: 0/12625 cases
+Passed: 10000/12661 cases
+Matched natively: 10000/12661 cases
+Matched via fallback: 0/12661 cases
+Unported: 2267/12661 cases
+Blocked by an unported step: 118/12661 cases
+After an unported write: 276/12661 cases
+Mismatching: 0/12661 cases
 
 ## Scenarios
 
@@ -34,6 +34,7 @@ Mismatching: 0/12625 cases
 | auth-surrogate-register | 2/2 | 2/2 | 0 | 0 | 0 | 0 |
 | auth-surrogate-username | 2/2 | 2/2 | 0 | 0 | 0 | 0 |
 | auth-username | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
+| chat-archive | 19/19 | 19/19 | 0 | 0 | 0 | 0 |
 | chat-boards-count-limit | 43/43 | 43/43 | 0 | 0 | 0 | 0 |
 | chat-boards-seeded | 142/142 | 142/142 | 0 | 0 | 0 | 0 |
 | chat-boards | 365/365 | 365/365 | 0 | 0 | 0 | 0 |
@@ -56,12 +57,14 @@ Mismatching: 0/12625 cases
 | exhausted-revisions | 180/243 | 180/243 | 63 | 0 | 0 | 0 |
 | folders-seeded | 81/81 | 81/81 | 0 | 0 | 0 | 0 |
 | folders | 112/112 | 112/112 | 0 | 0 | 0 | 0 |
+| fork-handoff | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
 | generation-actions | 10/10 | 10/10 | 0 | 0 | 0 | 0 |
 | gh | 13/13 | 13/13 | 0 | 0 | 0 | 0 |
-| git-generation | 1/10 | 1/10 | 9 | 0 | 0 | 0 |
+| git-generation | 10/10 | 10/10 | 0 | 0 | 0 | 0 |
 | git-repository | 29/29 | 29/29 | 0 | 0 | 0 | 0 |
 | git-review | 11/11 | 11/11 | 0 | 0 | 0 | 0 |
 | handoff-artifact | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
+| handoff-continuation | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | models | 299/299 | 299/299 | 0 | 0 | 0 | 0 |
 | preambles-count-limit | 10/25 | 10/25 | 15 | 0 | 0 | 0 |
 | preambles-seeded | 46/102 | 46/102 | 45 | 0 | 11 | 0 |
@@ -96,6 +99,6 @@ Mismatching: 0/12625 cases
 | tickets | 925/979 | 925/979 | 54 | 0 | 0 | 0 |
 | usage | 282/282 | 282/282 | 0 | 0 | 0 | 0 |
 | websocket-session | 32/32 | 32/32 | 0 | 0 | 0 | 0 |
-| workspace-seeded | 27/64 | 27/64 | 33 | 0 | 4 | 0 |
-| workspace | 267/537 | 267/537 | 263 | 0 | 7 | 0 |
+| workspace-seeded | 64/64 | 64/64 | 0 | 0 | 0 | 0 |
+| workspace | 300/537 | 300/537 | 230 | 0 | 7 | 0 |
 

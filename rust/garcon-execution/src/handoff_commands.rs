@@ -5,9 +5,7 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_base::keyed_lock::LockAborted;
-use garcon_chats::{
-    agent_ownership_journal_format::AgentHandoffIntent, chat_list_projector::ChatListProjector,
-};
+use garcon_chats::agent_ownership_journal_format::AgentHandoffIntent;
 use garcon_contract::{
     chat_command_contracts::{
         AgentHandoffCommandRequest, AgentHandoffCommandResponse, AgentRunCommandRequest,
@@ -35,6 +33,7 @@ use crate::{
         AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
     },
     chat_execution_coordinator::ChatExecutionCoordinator,
+    command_chat_projection::CommandChatProjection,
     command_ledger::{
         CommandLedgerRecord, CommandLedgerStatus, LedgerAcceptInput,
         PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key, command_payload_hash,
@@ -43,7 +42,6 @@ use crate::{
         QuestionReplyInput, assert_content, assert_question_reply, idempotency_conflict,
         require_message_id, require_request_id, validation,
     },
-    fork_commands::project_command_chat,
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands, with_current_execution_control},
     session_types::RunAgentTurnOptions,
     turn_identity::TurnCommandType,
@@ -54,7 +52,7 @@ pub struct HandoffCommands {
     pub session: Rc<SessionCommands>,
     pub coordinator: Rc<ChatExecutionCoordinator>,
     pub service: Rc<AgentHandoffService>,
-    pub projector: Rc<ChatListProjector>,
+    pub projector: Rc<CommandChatProjection>,
 }
 
 impl HandoffCommands {
@@ -127,7 +125,7 @@ impl HandoffCommands {
             Ok(AgentHandoffCommandResponse {
                 success: true,
                 chat_id: chat.clone(),
-                chat: project_command_chat(&self.projector, chat)?,
+                chat: self.projector.require_chat(chat).await?.0,
             })
         }
         .await;
@@ -314,7 +312,7 @@ impl HandoffCommands {
         let reply = AgentTurnCommandResponse {
             accepted,
             relationships: Default::default(),
-            chat: OptionalNullable::some(project_command_chat(&self.projector, &request.chat_id)?),
+            chat: OptionalNullable::some(self.projector.require_chat(&request.chat_id).await?.0),
         };
         Ok(self.session.apply_post_admission_tags(reply, request).await)
     }

@@ -1,7 +1,8 @@
 //! Joins the two provider files to the controller's executor configuration.
 
-use std::{error::Error, path::Path, rc::Rc};
+use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
 
+use garcon_base::subscription::Subscription;
 use garcon_contract::{executors::LOCAL_EXECUTOR_ID, ws_events::ApiProvidersInvalidatedMessage};
 use garcon_execution::{
     model_catalog_cache::ModelCatalogResponseCache, reference_writes::RetainExecutorReferences,
@@ -27,6 +28,7 @@ pub(crate) use garcon_stores::api_providers::store::ApiProviderStore as Provider
 
 pub(crate) struct ProviderConfiguration {
     access: Rc<ApiProviderAccess>,
+    subscriptions: RefCell<Option<[Subscription; 2]>>,
 }
 
 impl ProviderConfiguration {
@@ -62,7 +64,10 @@ impl ProviderConfiguration {
             assignments,
             Rc::new(move |id| id == "local" || executors.get(id).is_some()),
         );
-        Ok(Self { access })
+        Ok(Self {
+            access,
+            subscriptions: RefCell::default(),
+        })
     }
 
     pub(crate) fn local_credentials(&self) -> Rc<dyn AgentApiProviderReader> {
@@ -99,9 +104,20 @@ impl ProviderConfiguration {
                 Ok(())
             }
         });
-        let _stop_profiles = self.access.store.on_changed(notify.clone());
-        let _stop_assignments = self.access.assignments.on_changed(notify);
+        self.observe_changes(notify);
         create_api_provider_routes(ApiProviderService::new(self.access.clone()))
+    }
+
+    fn observe_changes(&self, notify: Rc<dyn Fn() -> ExecutorResult<()>>) {
+        self.stop_observing();
+        self.subscriptions.replace(Some([
+            Subscription::new(self.access.store.on_changed(notify.clone())),
+            Subscription::new(self.access.assignments.on_changed(notify)),
+        ]));
+    }
+
+    pub(crate) fn stop_observing(&self) {
+        self.subscriptions.borrow_mut().take();
     }
 
     pub(crate) async fn drain(&self) {
@@ -130,5 +146,50 @@ impl AgentApiProviderReader for LocalCredentials {
             LOCAL_EXECUTOR_ID,
             &request.reference,
         )?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stopping_observation_releases_both_listeners_while_stores_survive() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let path = directory.path().to_str().unwrap();
+                ApiProviderAssignmentStore::initialize_fresh_workspace(directory.path())
+                    .await
+                    .unwrap();
+                let profiles = ProviderProfiles::open(path, Rc::new(garcon_js::SystemClock))
+                    .await
+                    .unwrap();
+                let executors = ExecutorConfigStore::open(path).await.unwrap();
+                let configuration =
+                    ProviderConfiguration::open(profiles, directory.path(), &executors)
+                        .await
+                        .unwrap();
+                let access = configuration.access();
+                for stop_explicitly in [true, false] {
+                    let retained = Rc::new(());
+                    let weak = Rc::downgrade(&retained);
+                    configuration.observe_changes(Rc::new(move || {
+                        let _retained = &retained;
+                        Ok(())
+                    }));
+                    assert!(weak.upgrade().is_some());
+                    if stop_explicitly {
+                        configuration.stop_observing();
+                    } else {
+                        drop(configuration);
+                        assert!(weak.upgrade().is_none());
+                        break;
+                    }
+                    assert!(weak.upgrade().is_none());
+                }
+                access.assignments.snapshot().unwrap();
+            })
+            .await;
     }
 }

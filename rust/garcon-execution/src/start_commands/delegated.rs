@@ -125,7 +125,9 @@ impl StartCommands {
             ordered_preamble_ids: Some(vec![]),
         };
         if let Some(record) = self.replay_start(&request, snapshot.as_ref()).await? {
-            let replay = self.response(request.chat_id, record, CommandStatus::Duplicate)?;
+            let replay = self
+                .response(request.chat_id, record, CommandStatus::Duplicate)
+                .await?;
             return Ok(AcceptedAgentStart {
                 turn_id: replay.turn_id,
                 start: Box::new(|| {}),

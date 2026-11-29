@@ -509,6 +509,9 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         .await
         .unwrap();
     let directory = config.path().to_str().unwrap();
+    let registry = garcon_chats::store::ChatRegistry::open(config.path())
+        .await
+        .unwrap();
     let settings = garcon_stores::settings::SettingsStore::open(directory, Default::default())
         .await
         .unwrap();
@@ -548,6 +551,12 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     let routes = compose_routes::compose_routes([
         &edge_routes,
         &routes::api_providers::create_api_provider_routes(providers),
+        &routes::chat_archive::create_chat_archive_routes(
+            &registry,
+            &settings,
+            &Rc::new(garcon_base::KeyedLock::new()),
+            &tokio_util::task::TaskTracker::new(),
+        ),
         &routes::chat_boards::create_chat_board_routes(&boards),
         &routes::chat_canvases::create_canvas_routes(&canvases),
         &routes::executors::create_executor_connection_routes(&executors, None, "/tools".into()),
@@ -608,6 +617,8 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/git/status",
             "POST /api/v1/git/initial-commit",
             "POST /api/v1/git/commit",
+            "POST /api/v1/git/generate-commit-message",
+            "POST /api/v1/git/generate-name",
             "GET /api/v1/git/branches",
             "GET /api/v1/git/refs",
             "POST /api/v1/git/checkout",
@@ -657,6 +668,10 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "PATCH /api/v1/terminals",
             "DELETE /api/v1/terminals",
             "POST /api/v1/chats/combined-messages",
+            "POST /api/v1/chats/fork",
+            "POST /api/v1/chats/fork-run",
+            "POST /api/v1/chats/handoff-run",
+            "POST /api/v1/chats/agent-handoff",
             "POST /api/v1/chats/rows",
             "POST /api/v1/chats/search",
             "POST /api/v1/chats/search/navigate",
@@ -666,6 +681,7 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "PATCH /api/v1/executors/:executorId",
             "POST /api/v1/executors",
             "POST /api/v1/files/directories",
+            "PUT /api/v1/app/session-name",
             "PUT /api/v1/chats/last-selected",
             "PUT /api/v1/files/text",
         ])

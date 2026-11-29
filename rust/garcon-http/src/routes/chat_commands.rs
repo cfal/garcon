@@ -2,6 +2,7 @@
 
 use std::{error::Error, rc::Rc};
 
+use bytes::Bytes;
 use garcon_base::{
     domain_error::DomainError,
     errors::ErrorInput,
@@ -29,7 +30,8 @@ use garcon_execution::{
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_ledger::clear::TranscriptClearService;
-use http::{HeaderValue, Method, StatusCode, header::LOCATION};
+use http::{HeaderValue, Method, Request, StatusCode, header::LOCATION};
+use hyper::body::Body;
 use serde::Serialize;
 use serde_json::Value;
 use url::Url;
@@ -38,12 +40,13 @@ use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult, UnportedRequest},
     json_route::json_response,
-    listener::HttpRequest,
 };
 
 mod attachments;
+mod fork_handoff;
 mod steer;
 use attachments::validate_attachments;
+pub use fork_handoff::{ForkHandoffRoutes, create_fork_handoff_routes};
 pub use steer::create_chat_steer_routes;
 
 pub fn create_chat_queue_routes(
@@ -318,7 +321,9 @@ pub fn create_chat_clear_routes(service: Rc<TranscriptClearService>) -> RouteMap
     RouteMap::from([("/api/v1/chats/clear".into(), [(Method::POST, post)].into())])
 }
 
-async fn read_body(request: HttpRequest) -> Result<Value, Box<dyn Error>> {
+async fn read_body(
+    request: Request<impl Body<Data = Bytes, Error = Box<dyn Error + Send + Sync>>>,
+) -> Result<Value, Box<dyn Error>> {
     match parse_json_body(request).await {
         Ok(body) => Ok(body),
         Err(JsonBodyError::Malformed(error)) => Err(error.into()),

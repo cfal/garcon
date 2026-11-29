@@ -5,7 +5,6 @@ use garcon_base::log::create_logger;
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     carryover::{compaction::CarryOverCompaction, prepared_store::PreparedCarryoverStore},
-    chat_list_projector::ChatListProjector,
     chat_tag_mutation_service::{
         ChatTagMutationService, TagArchiveState, TagBoardCatalog, TagCatalogLease,
     },
@@ -16,6 +15,7 @@ use garcon_execution::{
     agent_handoff_service::{AgentHandoffOptions, AgentHandoffService, HandoffRuntimePorts},
     agent_handoff_target::AgentHandoffTargetResolver,
     agent_registry::AgentRegistry,
+    command_chat_projection::CommandChatProjection,
     command_support::CommandSupport,
     preamble_selection::StoredPreambleSelection,
     queue_commands::QueueCommands,
@@ -41,6 +41,7 @@ pub struct ExecutionHandles {
     pub start_commands: Rc<StartCommands>,
     pub chat_tags: Rc<ChatTagMutationService>,
     pub handoffs: Rc<AgentHandoffService>,
+    pub command_chat_projection: Rc<CommandChatProjection>,
 }
 
 impl Deref for ExecutionHandles {
@@ -63,7 +64,7 @@ pub(crate) struct CommandSurface {
     pub transcripts: Rc<TranscriptLedgerStore>,
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
-    pub projector: Rc<ChatListProjector>,
+    pub projector: Rc<CommandChatProjection>,
     pub preambles: Rc<StoredPreambleSelection>,
     pub boards: Rc<ChatBoardService>,
     pub handoffs: HandoffSurface,
@@ -151,7 +152,7 @@ impl ExecutionRuntimeHandles {
             transcript_service: surface.ledger,
             settings: surface.settings,
             metadata: surface.metadata,
-            projector: surface.projector,
+            projector: surface.projector.clone(),
             manager: self.manager.clone(),
             directory: self.directory.clone(),
             catalog: self.catalog.clone(),
@@ -170,6 +171,7 @@ impl ExecutionRuntimeHandles {
             start_commands,
             chat_tags,
             handoffs,
+            command_chat_projection: surface.projector,
         }
     }
 }
