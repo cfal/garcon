@@ -1,4 +1,10 @@
-use std::{cell::RefCell, future::ready, path::Path, process::Command, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    future::ready,
+    path::Path,
+    process::Command,
+    rc::Rc,
+};
 
 use garcon_base::{errors::DiagnosticError, subscription::Subscription};
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
@@ -201,4 +207,23 @@ fn a_failing_close_listener_leaves_the_retired_sink_closed() {
             .unwrap_err()
             .is::<TranscriptSinkClosedError>()
     );
+}
+
+#[test]
+fn retains_binding_cleanup_until_close_and_releases_it_exactly_once() {
+    let lease = ProducerLease::new(|_, _| Ok(()), |_| Ok(()));
+    let releases = Rc::new(Cell::new(0));
+    lease.retain_close_subscription(Subscription::new({
+        let releases = releases.clone();
+        move || releases.set(releases.get() + 1)
+    }));
+    assert_eq!(releases.get(), 0);
+    lease.close().unwrap();
+    lease.close().unwrap();
+    assert_eq!(releases.get(), 1);
+    lease.retain_close_subscription(Subscription::new({
+        let releases = releases.clone();
+        move || releases.set(releases.get() + 1)
+    }));
+    assert_eq!(releases.get(), 2);
 }

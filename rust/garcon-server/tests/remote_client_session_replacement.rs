@@ -779,10 +779,11 @@ async fn output_beyond_the_session_queue_replays_in_order_without_replacing_the_
 
 async fn replay_backlog(bounded_retention: bool) {
     let limits = FixtureLimits {
+        // The original gives the unbounded replay twice its ordinary test budget.
         timeout: if bounded_retention {
             remote_faults::LIMIT
         } else {
-            Duration::from_secs(60)
+            remote_faults::LIMIT * 2
         },
         relay: WorkerFixtureRelayOptions {
             retained_bytes: bounded_retention.then_some(4096),
