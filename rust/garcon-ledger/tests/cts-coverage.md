@@ -20,7 +20,7 @@ not Rust unit tests. A manifest covers captured calls, not the full source file.
 The catalog defines 170 atomic requirements, 15 accepted-loss requirements,
 and 10 test-quality requirements. Its 15 stabilization risks are aliases, not
 additional obligations. The baseline had 37 covered, 121 partial, and 37
-missing requirements. The current map has 57 covered, 113 partial, and 25 missing.
+missing requirements. The current map has 58 covered, 112 partial, and 25 missing.
 
 The original ledger service file has 39 test declarations, seven with a
 `TLV5-` case ID (47 effective cases after expanding its three `it.each`
@@ -151,7 +151,7 @@ are not promoted by adding a ledger unit test.
 | Requirement | Status | Native evidence | Scope or gap |
 | --- | --- | --- | --- |
 | [`TLV5-CHAT-ROW.01`](../../../docs/transcript-ledger-v5-cts.md#L457) | covered | [`matches_bun_on_raw_chat_row_json`](../../garcon-contract/tests/chat_row_json_cases.rs#L27); [`chat-transcript-seeded`](../../parity/golden/chat-transcript-seeded.json) | Valid exact content, preset/custom presentation, normalization and malformed UTF-16 rejection. |
-| [`TLV5-CHAT-ROW.02`](../../../docs/transcript-ledger-v5-cts.md#L458) | partial | [`notifies_once_for_a_fresh_chat_row_and_not_for_its_exact_retry`](../../garcon-ledger/tests/storage/service.rs#L286); [`chat-transcript-seeded`](../../parity/golden/chat-transcript-seeded.json) (`reject-changed-retry`) | Identical and changed retries; no explicit native cross-kind, no-write/no-fence assertion found. |
+| [`TLV5-CHAT-ROW.02`](../../../docs/transcript-ledger-v5-cts.md#L458) | covered | [`tlv5_chat_row_02_appends_and_deduplicates_chat_rows_without_fencing`](storage/store_behavior.rs); [`rejects_a_chat_row_collision_with_an_existing_user_input_without_fencing`](storage/store_behavior.rs); [`notifies_once_for_a_fresh_chat_row_and_not_for_its_exact_retry`](storage/service.rs) | Exact retries return the existing address, changes to each fingerprint component conflict, and both directions of cross-kind reuse leave the original row and permit a later write. |
 | [`TLV5-CHAT-ROW.03`](../../../docs/transcript-ledger-v5-cts.md#L459) | partial | [`read_folds_match_bun_on_ledgers_from_both_writers`](../../garcon-ledger/tests/storage/presentation_views.rs#L183); [`presentation_and_folds_match_recorded_bun_values_and_wire_bytes`](../../garcon-ledger/tests/presentation_cases.rs#L115) | Selected CLI/error rows in the fold corpus, not every style and downstream fork seed. |
 | [`TLV5-CHAT-ROW.04`](../../../docs/transcript-ledger-v5-cts.md#L460) | partial | [`notifies_once_for_a_fresh_chat_row_and_not_for_its_exact_retry`](../../garcon-ledger/tests/storage/service.rs#L286); [`chat-transcript-seeded`](../../parity/golden/chat-transcript-seeded.json) (`reject-stale-write`); [`tlv5_chat_row_04_reload_interleaving_core_unit_01_holds_the_shared_mutation_lock_through_reload_cleanup`](storage/reload.rs) | View checks and a held Reload that retains the shared lock through reservation release. The competing mutation is a direct lock probe, not a mounted chat-row route. |
 | [`TLV5-CHAT-ROW.05`](../../../docs/transcript-ledger-v5-cts.md#L461) | covered | [`garcon-cli-add-row.test.ts:153`](../../../integration-tests/tests/server/garcon-cli-add-row.test.ts#L153); [`chat-transcript-seeded`](../../parity/golden/chat-transcript-seeded.json) | Black-box command plus exact addressed HTTP and replay data. |
