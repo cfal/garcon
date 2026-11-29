@@ -1,43 +1,137 @@
-//! Provider management reads are independent of executor readiness.
+//! Provider profile and assignment management, independent of executor readiness.
 
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::DomainError,
     errors::ErrorInput,
-    http_error::json_error_from_unknown,
+    http_body::{JsonBodyError, parse_json_body},
+    http_error::{json_error, json_error_from_unknown},
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
 };
-use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::{
+    api_providers::is_api_provider_id, error_codes::ErrorCode, executors::effective_executor_id,
+};
 use garcon_stores::api_providers::{renamed_write, service::ApiProviderService};
 use http::{Method, StatusCode};
+use serde::Serialize;
+use serde_json::Value;
+use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
+    http_route::malformed_json_response,
     http_route_types::{Route, RouteMetadata, RouteResult},
     json_route::json_response,
 };
 
+use super::executor_target::{query_value, requested_executor};
+
+#[derive(Clone, Copy)]
+enum ProfileMutation {
+    Create,
+    Update,
+}
+
 pub fn create_api_provider_routes(service: Rc<ApiProviderService>) -> RouteMap<Route> {
-    let management = Route::new(RouteMetadata::default(), move |_, _, _| {
+    let profiles = |operation| {
         let service = service.clone();
-        async move {
-            match service.management() {
-                Ok(snapshot) => Ok(json_response(StatusCode::OK, &snapshot)?),
-                Err(error) => provider_error(error.as_ref()),
+        Route::new(RouteMetadata::default(), move |request, url, _| {
+            let service = service.clone();
+            async move {
+                let body = match parse_json_body(request).await {
+                    Ok(body) => body,
+                    Err(JsonBodyError::Malformed(_)) => return Ok(malformed_json_response()),
+                    Err(JsonBodyError::Read(error)) => return Err::<_, Box<dyn Error>>(error),
+                };
+                match operation {
+                    ProfileMutation::Create => match target(&url) {
+                        Ok(executor) => {
+                            respond(service.create(body, &executor).await, StatusCode::CREATED)
+                        }
+                        Err(error) => provider_error(&error),
+                    },
+                    ProfileMutation::Update => {
+                        let Some(id) = query_value(&url, "id").filter(|id| !id.is_empty()) else {
+                            return Ok(json_error(
+                                "id query parameter is required",
+                                400.0,
+                                None,
+                                None,
+                                None,
+                            )?
+                            .map(Some));
+                        };
+                        respond(service.update(id.into_owned(), body).await, StatusCode::OK)
+                    }
+                }
             }
+        })
+    };
+    let assignment = |assign| {
+        let service = service.clone();
+        Route::new(RouteMetadata::default(), move |_, url, context| {
+            let service = service.clone();
+            async move {
+                let result = async {
+                    let id = query_value(&url, "apiProviderId")
+                        .map_or(Value::Null, |id| Value::String(id.into_owned()));
+                    if !is_api_provider_id(&id) {
+                        return Err(DomainError::new_validation("Invalid provider ID").into());
+                    }
+                    let id = id.as_str().expect("validated provider ID").to_owned();
+                    let executor = target(&url)?;
+                    let assert_current: garcon_stores::api_providers::assignments::AssertAssignmentCurrent =
+                        Box::new(move || Ok(context.assert_current()?));
+                    if assign {
+                        service.assign(executor, id, Some(assert_current)).await
+                    } else {
+                        service.unassign(executor, id, Some(assert_current)).await
+                    }
+                }
+                .await;
+                respond(result, StatusCode::OK)
+            }
+        })
+    };
+    let management = Route::new(RouteMetadata::default(), {
+        let service = service.clone();
+        move |_, _, _| {
+            let service = service.clone();
+            async move { respond(service.management(), StatusCode::OK) }
         }
     });
     RouteMap::from([
         (
             "/api/v1/api-providers".into(),
-            [(Method::GET, management.clone())].into(),
+            [
+                (Method::GET, management.clone()),
+                (Method::POST, profiles(ProfileMutation::Create)),
+                (Method::PUT, profiles(ProfileMutation::Update)),
+            ]
+            .into(),
         ),
         (
             "/api/v1/api-provider-assignments".into(),
-            [(Method::GET, management)].into(),
+            [
+                (Method::GET, management),
+                (Method::PUT, assignment(true)),
+                (Method::DELETE, assignment(false)),
+            ]
+            .into(),
         ),
     ])
+}
+
+fn target(url: &Url) -> Result<String, DomainError> {
+    Ok(effective_executor_id(requested_executor(url)?.as_deref()))
+}
+
+fn respond(result: Result<impl Serialize, Box<dyn Error>>, status: StatusCode) -> RouteResult {
+    match result {
+        Ok(body) => Ok(json_response(status, &body)?),
+        Err(error) => provider_error(error.as_ref()),
+    }
 }
 
 fn provider_error(error: &(dyn Error + 'static)) -> RouteResult {

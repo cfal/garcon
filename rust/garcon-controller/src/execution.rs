@@ -5,8 +5,8 @@
 mod commands;
 mod title;
 
-pub(crate) use commands::CommandSurface;
 pub use commands::ExecutionHandles;
+pub(crate) use commands::{CommandSurface, HandoffSurface};
 
 use std::{
     cell::OnceCell,

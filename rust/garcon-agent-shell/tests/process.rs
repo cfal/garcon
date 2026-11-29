@@ -7,6 +7,7 @@ use garcon_agent_shell::{
     catalog::ShellFamily,
     process::{ShellProcessOptions, ShellProcessResult, ShellWorkingDirectory, execute_shell},
 };
+use garcon_base::errors::{ErrorInput, has_node_error_code};
 use garcon_contract::{chat_types::CommandOutputChannel, command_output::CommandWorkingDirectory};
 use garcon_interface::resources::ExecutorResult;
 use indexmap::IndexMap;
@@ -16,6 +17,15 @@ use tokio_util::sync::CancellationToken;
 
 async fn run(
     directory: &Path,
+    source: &str,
+    signal: &CancellationToken,
+) -> ExecutorResult<(ShellProcessResult, String, String)> {
+    run_shell(directory, Path::new("/bin/sh"), source, signal).await
+}
+
+async fn run_shell(
+    directory: &Path,
+    executable: &Path,
     source: &str,
     signal: &CancellationToken,
 ) -> ExecutorResult<(ShellProcessResult, String, String)> {
@@ -29,7 +39,7 @@ async fn run(
     let mut stderr = String::new();
     let result = execute_shell(ShellProcessOptions {
         family: ShellFamily::Sh,
-        executable: Path::new("/bin/sh"),
+        executable,
         source,
         cwd: root,
         temporary_root: root,
@@ -90,6 +100,47 @@ async fn captured_streams_and_cwd_match_bun_on_the_same_source() {
     assert_eq!(
         serde_json::to_vec(&report(result, stdout, stderr)).unwrap(),
         original.stdout
+    );
+}
+
+#[tokio::test]
+async fn a_shell_that_cannot_be_started_is_reported_as_bun_reports_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).await.unwrap();
+    let shell = root.join("missing-shell");
+    let original = Command::new("bun")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/oracles/process.ts"
+        ))
+        .arg(&root)
+        .arg("true")
+        .arg(&shell)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        original.status.success(),
+        "{}",
+        String::from_utf8_lossy(&original.stderr)
+    );
+    let Err(failure) = run_shell(&root, &shell, "true", &CancellationToken::new()).await else {
+        panic!("a shell that cannot be started must fail");
+    };
+    assert_eq!(
+        serde_json::to_vec(&json!({ "failure": {
+            "code": has_node_error_code(ErrorInput::Error(failure.as_ref()), "ENOENT").then_some("ENOENT"),
+            "message": failure.to_string(),
+        } }))
+        .unwrap(),
+        original.stdout
+    );
+    assert_eq!(
+        failure.to_string(),
+        format!(
+            "ENOENT: no such file or directory, posix_spawn '{}'",
+            shell.display()
+        )
     );
 }
 

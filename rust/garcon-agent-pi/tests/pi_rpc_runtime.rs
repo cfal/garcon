@@ -6,6 +6,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use futures::FutureExt;
 use garcon_agent_pi::{
     config::create_pi_config,
     lazy_runtime::PiRuntime,
@@ -24,7 +25,7 @@ use garcon_interface::{
     host::AgentEnvironmentReader, producer::AgentFinalResponse, resources::ExecutorResult,
     services::AgentSteerResult,
 };
-use tokio::{fs, sync::oneshot, task::LocalSet, time::timeout};
+use tokio::{fs, process::Command, sync::oneshot, task::LocalSet, time::timeout};
 
 struct Environment(String);
 
@@ -277,6 +278,60 @@ async fn a_missing_handshake_model_does_not_match_the_literal_model_unknown() {
             );
             assert!(!activated.get());
             assert!(!running);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_cli_that_cannot_be_started_fails_the_start_before_a_session_exists() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let missing = "garcon-pi-missing-7c2f4a";
+            let original = Command::new("bun")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/oracles/missing-binary.ts"
+                ))
+                .arg(missing)
+                .arg(dir.path())
+                .output()
+                .await
+                .unwrap();
+            assert!(
+                original.status.success(),
+                "{}",
+                String::from_utf8_lossy(&original.stderr)
+            );
+            let original: serde_json::Value =
+                garcon_js::json::from_slice(&original.stdout).unwrap();
+            let host = conformance_host("pi", dir.path()).unwrap();
+            let config = Rc::new(create_pi_config(Rc::new(Environment(missing.to_owned()))));
+            let models = Rc::new(PiModelCatalogService::new(config.clone()));
+            let runtime = PiRpcRuntime::new(config, host.logger, models);
+
+            let (start, finished) = execution(dir.path(), "run-one", "not started");
+            let result = runtime
+                .start_session(PiStartRequest {
+                    execution: start,
+                    on_session_activated: None,
+                })
+                .await;
+            runtime.shutdown().await.unwrap();
+
+            let error = result.err().expect("a missing CLI must fail the start");
+            assert_eq!(error.to_string(), original["failure"].as_str().unwrap());
+            assert_eq!(
+                error.to_string(),
+                format!("Executable not found in $PATH: \"{missing}\"")
+            );
+            // A dropped sender ends the channel without a run outcome.
+            assert!(
+                finished
+                    .now_or_never()
+                    .and_then(|ended| ended.ok())
+                    .is_none()
+            );
         })
         .await;
 }

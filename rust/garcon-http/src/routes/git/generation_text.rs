@@ -38,14 +38,18 @@ pub(super) fn commit_prompt(files: &[String], diff: &str, custom_prompt: &str) -
 
 pub(super) fn normalize_commit_message(text: &str) -> String {
     static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+        // INFALLIBLE: the expression is a fixed literal.
         Regex::new(r"^#+[\t\x0B\x0C\r \p{Zs}\u{2028}\u{2029}\u{FEFF}]*")
             .expect("fixed heading expression")
     });
     static COMMIT: LazyLock<Regex> = LazyLock::new(|| {
+        // INFALLIBLE: the expression is a fixed literal.
         Regex::new(r"^(feat|fix|docs|style|refactor|perf|test|build|ci|chore)(\([^\r\n\u{2028}\u{2029}]+?\))?:").expect("fixed commit expression")
     });
-    static NEWLINES: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\n{3,}").expect("fixed newline expression"));
+    static NEWLINES: LazyLock<Regex> = LazyLock::new(|| {
+        // INFALLIBLE: the expression is a fixed literal.
+        Regex::new(r"\n{3,}").expect("fixed newline expression")
+    });
     let lines: Vec<_> = trim(text)
         .split('\n')
         .filter(|line| !line.starts_with("```"))

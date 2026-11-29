@@ -1,6 +1,6 @@
 //! Joins the two provider files to the controller's executor configuration.
 
-use std::{cell::OnceCell, error::Error, path::Path, rc::Rc};
+use std::{error::Error, path::Path, rc::Rc};
 
 use garcon_contract::{executors::LOCAL_EXECUTOR_ID, ws_events::ApiProvidersInvalidatedMessage};
 use garcon_execution::reference_writes::RetainExecutorReferences;
@@ -25,8 +25,6 @@ pub(crate) use garcon_stores::api_providers::store::ApiProviderStore as Provider
 
 pub(crate) struct ProviderConfiguration {
     access: Rc<ApiProviderAccess>,
-    // Assignment writes use this same guard when their routes are mounted.
-    executor_retention: OnceCell<RetainExecutorReferences>,
 }
 
 impl ProviderConfiguration {
@@ -38,9 +36,7 @@ impl ProviderConfiguration {
         &self,
         retain: RetainExecutorReferences,
     ) -> ExecutorResult<()> {
-        self.executor_retention
-            .set(retain)
-            .map_err(|_| "Provider executor retention is already bound".into())
+        self.access.assignments.bind_executor_retention(retain)
     }
 
     pub(crate) async fn open(
@@ -64,10 +60,7 @@ impl ProviderConfiguration {
             assignments,
             Rc::new(move |id| id == "local" || executors.get(id).is_some()),
         );
-        Ok(Self {
-            access,
-            executor_retention: OnceCell::new(),
-        })
+        Ok(Self { access })
     }
 
     pub(crate) fn local_credentials(&self) -> Rc<dyn AgentApiProviderReader> {

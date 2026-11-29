@@ -19,7 +19,8 @@ use garcon_contract::{
     error_codes::ErrorCode,
     self_handoff_contracts::SelfHandoffRunCommandRequest,
 };
-use garcon_ledger::store::TranscriptReadSignal;
+use garcon_js::OptionalNullable;
+use garcon_ledger::store::{TranscriptReadSignal, TranscriptWatermark};
 use garcon_stores::settings::SettingsStore;
 use serde_json::json;
 use uuid::Uuid;
@@ -237,29 +238,10 @@ impl DirectInputPreparation for ContinuationPreparation {
                 .new_ownership_epoch
                 .as_ref()
                 .map_or_else(|| Uuid::new_v4().to_string(), |new| new());
-            let boundary = create_preamble_boundary_binding(
-                LifecyclePreambleBoundaryKind::Continuation,
-                epoch,
-            );
             normalize_source_thinking(&self.directory, &mut entry)?;
-            entry.agent_session_id = None;
-            entry.native_session = None;
-            entry.native_seed_receipt = None;
-            entry.agent_ownership_epoch = boundary.agent_ownership_epoch;
-            entry.pending_preamble_boundary = Some(boundary.pending_preamble_boundary);
-            entry.carry_over_segments.clear();
-            entry.carry_over_migration_quarantine = None;
-            entry.preamble_selection.revision = 0;
-            entry.parent_chat_id = None;
-            entry.lineage = Some(ChatLineage {
-                source_chat_id: self.source_chat.clone(),
-                kind: ChatLineageKind::Handoff,
-                transcript_view_id: watermark.view_id.as_str().into(),
-                ordinal: watermark.ordinal,
-            });
             let added = self.registry.add_chat(NewChatRegistryEntry {
                 id: self.chat.clone(),
-                entry,
+                entry: continuation_entry(entry, epoch, self.source_chat.clone(), watermark),
             })?;
             if !added {
                 return Err(validation(
@@ -314,6 +296,33 @@ impl DirectInputPreparation for ContinuationPreparation {
     }
 }
 
+fn continuation_entry(
+    mut entry: ChatRegistryEntry,
+    epoch: String,
+    source_chat_id: ChatId,
+    watermark: TranscriptWatermark,
+) -> ChatRegistryEntry {
+    let boundary =
+        create_preamble_boundary_binding(LifecyclePreambleBoundaryKind::Continuation, epoch);
+    entry.agent_session_id = None;
+    entry.native_session = None;
+    entry.native_seed_receipt = None;
+    entry.agent_ownership_epoch = boundary.agent_ownership_epoch;
+    entry.pending_preamble_boundary = Some(boundary.pending_preamble_boundary);
+    entry.carry_over_segments.clear();
+    entry.carry_over_migration_quarantine = None;
+    entry.preamble_selection.revision = 0;
+    entry.parent_chat_id = None;
+    entry.last_read_at = OptionalNullable::ABSENT;
+    entry.lineage = Some(ChatLineage {
+        source_chat_id,
+        kind: ChatLineageKind::Handoff,
+        transcript_view_id: watermark.view_id.as_str().into(),
+        ordinal: watermark.ordinal,
+    });
+    entry
+}
+
 impl ContinuationPreparation {
     async fn best_effort<T>(
         &self,
@@ -330,5 +339,40 @@ impl ContinuationPreparation {
                 false
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_contract::{chat_id::parse_chat_id, preambles::ChatPreambleSelection};
+    use garcon_ledger::contracts::transcript_view_id;
+
+    use super::*;
+
+    #[test]
+    fn continuation_does_not_inherit_source_read_timestamp() {
+        let source_chat_id = parse_chat_id(&json!("1000000000000001")).unwrap();
+        let mut source = NewChatRegistryEntry::new(
+            source_chat_id.clone(),
+            "test".into(),
+            "model".into(),
+            "/fixture".into(),
+            ChatPreambleSelection {
+                revision: 0,
+                ordered_preamble_ids: vec![],
+            },
+        )
+        .entry;
+        source.last_read_at = OptionalNullable::some("2026-11-28T09:00:00.000Z".into());
+        let continuation = continuation_entry(
+            source,
+            "target-epoch".into(),
+            source_chat_id,
+            TranscriptWatermark {
+                view_id: transcript_view_id("source-view").unwrap(),
+                ordinal: 1,
+            },
+        );
+        assert!(continuation.last_read_at.is_absent());
     }
 }

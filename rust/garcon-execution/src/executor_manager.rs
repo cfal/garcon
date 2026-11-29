@@ -575,6 +575,8 @@ impl ExecutorManager {
         if self.disposed.replace(true) {
             return Ok(());
         }
+        // Controller route handlers can hold this manager.
+        self.cli_dispatcher.borrow_mut().take();
         for entry in self.remotes.borrow().values() {
             entry.cli_lease.borrow().cancel();
         }
