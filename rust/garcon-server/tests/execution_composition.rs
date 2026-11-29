@@ -16,9 +16,13 @@ use garcon_chats::{
         outcome::{CarryOverNotice, CarryOverOutcome},
     },
     registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
-    store::{ChatRegistry, ChatRegistryOptions},
+    store::{ChatRegistry, ChatRegistryOptions, NewChatRegistryEntry},
 };
-use garcon_contract::{chat_types::ChatMessage, preambles::Preamble};
+use garcon_contract::{
+    chat_id::parse_chat_id,
+    chat_types::ChatMessage,
+    preambles::{ChatPreambleSelection, Preamble},
+};
 use garcon_controller::execution::{
     ExecutionAdoption, ExecutionFoundation, ExecutionReadBindings, ExecutionRuntimeBindings,
     ExecutionStartup, start_execution, start_execution_reads,
@@ -30,13 +34,16 @@ use garcon_execution::{
     types::{ChatExecutionCommands, ExecutionOperationResult},
 };
 use garcon_executor::{Executor, ExecutorOptions};
-use garcon_interface::execution_runtime::{ExecutionRuntimeApi, ExecutorAvailability};
+use garcon_interface::{
+    execution_runtime::{ExecutionRuntimeApi, ExecutorAvailability},
+    producer::{AgentEstablishedSession, AgentProducerEvent},
+};
 use garcon_ledger::{
     adoption::{CarryoverQuarantine, TranscriptAdoptionOptions, TranscriptFrozenHistory},
     contracts::TranscriptViewId,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::TranscriptLedgerStore,
+    store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use garcon_stores::{
     api_providers::{
@@ -241,11 +248,24 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                 .await
                 .unwrap();
             let instance = local.get_info(None).await.unwrap().instance_id;
+            let mut provider_services = None;
+            let mut transcript_stores = None;
             let reads = start_execution_reads(
                 options(executor_config.clone(), local.clone(), root).await,
                 |foundation| {
                     assert!(Rc::ptr_eq(&foundation.manager.config, &executor_config));
-                    bind_stores(root, foundation)
+                    provider_services =
+                        Some((foundation.catalog.clone(), foundation.endpoints.clone()));
+                    let transcript_stores = &mut transcript_stores;
+                    async move {
+                        let bindings = bind_stores(root, foundation).await?;
+                        *transcript_stores = Some((
+                            bindings.chats.clone(),
+                            bindings.ledger_store.clone(),
+                            bindings.ledger.clone(),
+                        ));
+                        Ok(bindings)
+                    }
                 },
             )
             .await
@@ -261,8 +281,52 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
             assert_eq!(controls.server_instance_id, "process-instance");
             assert!(controls.entries.is_empty());
             let adoption = reads.adoption.clone();
-            let catalog = reads.catalog.clone();
-            let endpoints = reads.endpoints.clone();
+            let (catalog, endpoints) = provider_services.unwrap();
+            assert!(Rc::ptr_eq(&reads.catalog, &catalog));
+            assert!(Rc::ptr_eq(&reads.endpoints, &endpoints));
+            let (registry, store, ledger) = transcript_stores.unwrap();
+            let session_chat = parse_chat_id(&json!("1767225600000001")).unwrap();
+            registry
+                .add_chat(NewChatRegistryEntry::new(
+                    session_chat.clone(),
+                    "synthetic".into(),
+                    "synthetic-model".into(),
+                    root.to_str().unwrap().into(),
+                    ChatPreambleSelection {
+                        revision: 0,
+                        ordered_preamble_ids: vec![],
+                    },
+                ))
+                .unwrap();
+            store
+                .initialize_current_view(
+                    &session_chat,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .unwrap();
+            let producer = ledger.open_producer(&session_chat, "synthetic").unwrap();
+            producer
+                .sink()
+                .publish(AgentProducerEvent::Session {
+                    session: AgentEstablishedSession {
+                        agent_session_id: "synthetic-session".into(),
+                        native_session: None,
+                        native_seed_receipt: None,
+                    },
+                })
+                .unwrap();
+            assert_eq!(
+                registry
+                    .get_chat(&session_chat)
+                    .unwrap()
+                    .agent_session_id
+                    .as_deref(),
+                Some("synthetic-session")
+            );
             let mut handles = reads
                 .bind_runtime(Box::new({
                     let adoption = adoption.clone();

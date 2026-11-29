@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
 base64 = "0.23"
 garcon-contract.workspace = true
 garcon-js.workspace = true

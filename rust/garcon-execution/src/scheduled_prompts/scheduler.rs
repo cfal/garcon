@@ -14,10 +14,10 @@ use garcon_base::{
 };
 use garcon_contract::{
     agents::AgentExecutionPolicy,
-    executors::effective_executor_id,
+    executors::{ExecutorId, effective_executor_id},
     garcon_schedule::scheduled_prompt_label,
     preambles::{PreambleId, PreambleSelectionChoice},
-    project_resolution::{ProjectInspector, ProjectResolution, ProjectUnavailableReason},
+    project_resolution::{ProjectResolution, ProjectUnavailableReason},
     schedule_duration::{
         SCHEDULE_IN_MAX_DELAY_MINUTES, ScheduleDurationError, parse_schedule_duration,
         schedule_in_run_at,
@@ -36,7 +36,7 @@ use garcon_contract::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
-    Clock,
+    Clock, OptionalNullable,
     clock::{InvalidTimeValue, to_iso_string},
     date_parse::date_parse,
     is_safe_integer, trim,
@@ -271,6 +271,26 @@ pub trait ScheduledPromptValidation {
 }
 
 #[async_trait::async_trait(?Send)]
+pub trait ScheduledProjectInspector {
+    async fn inspect(
+        &self,
+        path: String,
+        executor: OptionalNullable<ExecutorId>,
+    ) -> ExecutorResult<ProjectResolution>;
+}
+
+#[async_trait::async_trait(?Send)]
+impl ScheduledProjectInspector for crate::executor_manager::ExecutorManager {
+    async fn inspect(
+        &self,
+        path: String,
+        executor: OptionalNullable<ExecutorId>,
+    ) -> ExecutorResult<ProjectResolution> {
+        self.inspect_project(path, executor.as_deref(), None).await
+    }
+}
+
+#[async_trait::async_trait(?Send)]
 pub trait ScheduledPromptDispatch {
     async fn dispatch(
         &self,
@@ -295,7 +315,7 @@ pub struct ScheduledPromptSchedulerDependencies {
     pub run_log: ScheduledPromptRunLog,
     pub dispatcher: Rc<dyn ScheduledPromptDispatch>,
     pub validation: Rc<dyn ScheduledPromptValidation>,
-    pub inspect_project: Rc<dyn ProjectInspector>,
+    pub inspect_project: Rc<dyn ScheduledProjectInspector>,
     pub cron: Rc<dyn CronRuntime>,
     pub clock: Rc<dyn Clock>,
 }
@@ -740,12 +760,8 @@ impl ScheduledPromptScheduler {
         let canonical = match self
             .deps
             .inspect_project
-            .inspect(
-                target.project_path.clone(),
-                target.executor_id.clone(),
-                None,
-            )
-            .await
+            .inspect(target.project_path.clone(), target.executor_id.clone())
+            .await?
         {
             ProjectResolution::Available {
                 effective_project_key,

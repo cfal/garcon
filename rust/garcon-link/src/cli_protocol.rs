@@ -336,7 +336,7 @@ fn exact(value: &Value, keys: &[&str]) -> bool {
     })
 }
 
-fn invalid() -> DomainError {
+pub(crate) fn invalid() -> DomainError {
     DomainError::new(
         ErrorCode::VALIDATION_FAILED,
         "Invalid CLI request",

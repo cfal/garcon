@@ -12,9 +12,14 @@ use garcon_contract::{
     error_codes::ErrorCode,
 };
 use garcon_execution::{
+    agent_run_command_input::agent_run_command_payload,
     catalog_service::{AgentCatalogService, CatalogEndpointResolver, ModelImageSupport},
-    command_ledger::{CommandLedger, LedgerAcceptInput},
+    command_ledger::{
+        CommandLedger, CommandLedgerChange, CommandLedgerStatus, LedgerAcceptInput,
+        LedgerAcceptResult,
+    },
     command_support::CommandSupport,
+    command_validation_error::CommandValidationError,
     directory::AgentDirectory,
     session_commands::{CommandExecutionControlError, ScheduleAcceptedHttpRun, SessionCommands},
     session_types::RunAgentTurnOptions,
@@ -147,6 +152,71 @@ async fn retries_unpublished_admission_failure_without_dispatching_a_duplicate()
                     .count(),
                 1
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn lock_held_http_admission_retains_the_original_scheduled_retry_policy() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (queue, ports) = fixture("receipt");
+            let commands = commands(root.path(), queue).await;
+            let input = parse_agent_run_command_request(&json!({
+                "chatId": CHAT, "transcriptViewId": "view-1", "command": "synthetic prompt",
+                "clientRequestId": "scheduled-request", "clientMessageId": "scheduled-input",
+            }))
+            .unwrap();
+            let LedgerAcceptResult::Accepted { record } = commands
+                .ledger
+                .accept(&LedgerAcceptInput {
+                    command_type: "agent-run".into(),
+                    chat_id: CHAT.into(),
+                    client_request_id: input.client_request_id.clone(),
+                    payload: agent_run_command_payload(&input, &input.client_message_id).unwrap(),
+                    turn_id: Some("rejected-turn".into()),
+                    entry_id: None,
+                })
+                .await
+                .unwrap()
+            else {
+                panic!("fresh acceptance expected");
+            };
+            commands
+                .ledger
+                .update(
+                    &record.key,
+                    [CommandLedgerChange::Status(CommandLedgerStatus::Rejected)],
+                )
+                .await
+                .unwrap();
+            let retry =
+                commands
+                    .support
+                    .with_chat_mutation_locks(std::slice::from_ref(&input.chat_id), {
+                        let (commands, input) = (commands.clone(), input.clone());
+                        move |deadline| async move {
+                            commands
+                                .submit_http_run_locked(&input, Some(deadline))
+                                .await
+                        }
+                    });
+            let accepted = tokio::time::timeout(std::time::Duration::from_secs(1), retry)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(accepted.status, CommandStatus::Duplicate);
+            assert_eq!(accepted.turn_id, "rejected-turn");
+            let browser_failure = commands.submit_direct_run(input).await.unwrap_err();
+            assert_eq!(
+                browser_failure
+                    .downcast_ref::<CommandValidationError>()
+                    .unwrap()
+                    .code,
+                ErrorCode::INTERNAL_ERROR,
+            );
+            assert!(ports.effects.borrow().is_empty());
         })
         .await;
 }
