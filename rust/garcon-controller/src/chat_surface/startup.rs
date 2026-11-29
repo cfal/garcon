@@ -416,6 +416,7 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
+    artifacts.bind_share_revocation(&chats, logger.clone());
     events.replace(Rc::downgrade(&wiring));
     let search = SearchSurface::start(SearchSurfaceOptions {
         workspace,
