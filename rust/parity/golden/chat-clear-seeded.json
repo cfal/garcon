@@ -1,0 +1,232 @@
+{
+  "scenario": "chat-clear-seeded",
+  "cases": [
+    {
+      "name": "reject-extra-target-field",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "A valid clear target is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/clear"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-unknown-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/clear"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "target",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "success": true,
+            "transcriptViewId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/rows?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "append",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "clientMessageId": "notice",
+            "clientRequestId": "notice",
+            "commandType": "chat-row-add",
+            "disclosure": "expanded",
+            "format": "plain",
+            "ordinal": 1,
+            "presentation": {
+              "style": "notice"
+            },
+            "status": "appended",
+            "success": true,
+            "timestamp": "{{timestamp}}",
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-old-watermark",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Chat history changed. Review it and confirm Clear again.",
+            "errorCode": "STALE_TRANSCRIPT_VIEW",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/clear"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "clear",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "success": true,
+            "transcriptViewId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/clear"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "new-view-empty",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "hasMore": false,
+            "historyState": {
+              "kind": "complete"
+            },
+            "lastOrdinal": 0,
+            "limit": 20,
+            "messages": [],
+            "nextBeforeOrdinal": null,
+            "pageNewestOrdinal": 0,
+            "pageOldestOrdinal": 0,
+            "resendCandidates": [],
+            "transcriptViewId": "{{clear.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{clear.body.transcriptViewId}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "old-view-stale",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Transcript view changed while paging",
+            "errorCode": "STALE_TRANSCRIPT_VIEW",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{target.body.transcriptViewId}}"
+        },
+        "status": 409
+      },
+      "noise": []
+    }
+  ]
+}

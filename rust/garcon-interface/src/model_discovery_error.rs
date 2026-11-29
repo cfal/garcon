@@ -1,0 +1,68 @@
+//! Carries stale catalog entries to a caller on the same executor process.
+
+use std::{error::Error, fmt};
+
+use garcon_contract::agents::AgentModelOption;
+
+/// A strict catalog read failed. These models are not a successful discovery.
+///
+/// The executor link treats this as an ordinary provider failure and sends only
+/// its message, as it does with the original integration's private error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelDiscoveryUnavailableError {
+    pub message: String,
+    pub stale_models: Vec<AgentModelOption>,
+}
+
+impl ModelDiscoveryUnavailableError {
+    pub fn new(message: impl Into<String>, stale_models: Vec<AgentModelOption>) -> Self {
+        Self {
+            message: message.into(),
+            stale_models,
+        }
+    }
+}
+
+impl fmt::Display for ModelDiscoveryUnavailableError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl Error for ModelDiscoveryUnavailableError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{errors::AgentIntegrationError, resources::ExecutorResult};
+
+    fn strict_discovery() -> ExecutorResult<()> {
+        Err(ModelDiscoveryUnavailableError::new(
+            "Synthetic discovery failure",
+            vec![AgentModelOption {
+                value: "stale-model".into(),
+                label: "Stale model".into(),
+                supports_images: None,
+                thinking_modes: None,
+                is_local: None,
+                api_provider_id: None,
+                endpoint_id: None,
+                raw_model: None,
+                protocol: None,
+            }],
+        )
+        .into())
+    }
+
+    #[test]
+    fn strict_discovery_keeps_stale_models_after_erasure_without_becoming_a_wire_error() {
+        let error = strict_discovery().unwrap_err();
+        assert_eq!(error.to_string(), "Synthetic discovery failure");
+        assert!(!error.is::<AgentIntegrationError>());
+        let error = error
+            .downcast_ref::<ModelDiscoveryUnavailableError>()
+            .unwrap();
+        assert_eq!(error.stale_models.len(), 1);
+        assert_eq!(error.stale_models[0].value, "stale-model");
+    }
+}
