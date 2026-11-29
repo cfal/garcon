@@ -878,6 +878,116 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn broadcasts_chat_added_and_pinned_settings_changes() {
+        LocalSet::new()
+            .run_until(async {
+                const CHAT: &str = "1787000000000001";
+                let root = tempfile::tempdir().unwrap();
+                let mut config = config(root.path());
+                config.auth_disabled = true;
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    let mut socket = TcpStream::connect(address).await.unwrap();
+                    socket.write_all(b"GET /fixture/ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").await.unwrap();
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        head.push(socket.read_u8().await.unwrap());
+                    }
+                    assert!(head.starts_with(b"HTTP/1.1 101 "));
+                    controller.chats.settings.ensure_in_normal(CHAT).await.unwrap();
+                    controller.chats.settings.toggle_pin(CHAT).await.unwrap();
+                    for reason in ["chat-added", "pinned-toggled"] {
+                        assert_eq!(socket.read_u8().await.unwrap(), 0x81);
+                        let size = socket.read_u8().await.unwrap();
+                        assert!(size < 126);
+                        let mut bytes = vec![0; usize::from(size)];
+                        socket.read_exact(&mut bytes).await.unwrap();
+                        let event: Value = garcon_js::json::from_slice(&bytes).unwrap();
+                        assert_eq!(event, serde_json::json!({
+                            "type": "chat-list-refresh-requested",
+                            "reason": reason,
+                            "chatId": CHAT,
+                        }));
+                    }
+                })
+                .await
+                .unwrap();
+                controller.shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_bounds_archive_toggles_waiting_for_a_chat_mutation() {
+        use tokio::sync::oneshot;
+        use tokio::time::timeout;
+
+        LocalSet::new()
+            .run_until(async {
+                const CHAT: &str = "1787000000000001";
+                let root = tempfile::tempdir().unwrap();
+                let mut config = config(root.path());
+                config.auth_disabled = true;
+                let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let lock = controller
+                    .chats
+                    .execution
+                    .session_commands
+                    .support
+                    .chat_mutation_lock
+                    .clone();
+                let pending = controller.chats.order_tasks().clone();
+                let (entered, held) = oneshot::channel();
+                let (release, released) = oneshot::channel();
+                let holder = tokio::task::spawn_local(async move {
+                    lock.run_exclusive(
+                        &format!("chat:{CHAT}"),
+                        || async {
+                            entered.send(()).unwrap();
+                            released.await.unwrap();
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                });
+                held.await.unwrap();
+
+                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+                let mut socket = TcpStream::connect(address).await.unwrap();
+                let body = format!(r#"{{"chatId":"{CHAT}"}}"#);
+                let request = format!(
+                    "POST /fixture/api/v1/chats/archive HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len(),
+                );
+                socket.write_all(request.as_bytes()).await.unwrap();
+                timeout(Duration::from_secs(2), async {
+                    while pending.is_empty() {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap();
+
+                let shutdown = timeout(Duration::from_secs(5), controller.shutdown()).await;
+                release.send(()).unwrap();
+                holder.await.unwrap();
+                pending.wait().await;
+                let error = shutdown.expect("archive toggle blocked shutdown").unwrap_err();
+                assert!(!workspace_lock.exists());
+                assert!(pending.is_closed());
+                assert_eq!(error.to_string(), "server: shutdown background phases timed out");
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn publishes_readiness_state_before_serving_and_removes_it_on_shutdown() {
         LocalSet::new().run_until(async {
             let root = tempfile::tempdir().unwrap();
