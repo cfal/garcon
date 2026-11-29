@@ -8,7 +8,7 @@ use garcon_contract::gh_identity::{gh_repository_identity, is_gh_actor_identity}
 use garcon_contract::git::{GitFileReviewCategory, GitReviewFilePatchBody, GitReviewFileSummary};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Number, collation::Collation, number_to_string, trim_end};
+use garcon_js::{Number, collation::Collation, json::is_truthy, number_to_string, trim_end};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::Value;
@@ -155,16 +155,6 @@ fn projected_pr_number(
     Ok(number)
 }
 
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(value) => value.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(value) => !value.is_empty(),
-        _ => true,
-    }
-}
-
 pub(super) fn array(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
@@ -179,7 +169,7 @@ pub fn map_summary(
     requested_numbers: &[f64],
 ) -> ExecutorResult<PullRequestSummary> {
     let login = &raw["author"]["login"];
-    let number = projected_pr_number(raw, "listPullRequests", truthy(login).then_some(login))?;
+    let number = projected_pr_number(raw, "listPullRequests", is_truthy(login).then_some(login))?;
     let author = nonempty(&raw["author"]["login"]).unwrap_or("unknown");
     let requested_directly = viewer_login.is_some_and(|viewer| {
         nodes(&raw["reviewRequests"]).any(|request| {
@@ -194,7 +184,7 @@ pub fn map_summary(
         number,
         title: text(raw, "title").into(),
         state: map_pr_state(raw["state"].as_str()),
-        is_draft: truthy(&raw["isDraft"]),
+        is_draft: is_truthy(&raw["isDraft"]),
         author: author.into(),
         head_ref_name: text(raw, "headRefName").into(),
         base_ref_name: text(raw, "baseRefName").into(),
@@ -207,7 +197,7 @@ pub fn map_summary(
         review_decision: map_review_decision(raw["reviewDecision"].as_str()),
         checks_state: map_rollup_state(checks.unwrap_or(&Value::Null)),
         head_ref_oid: text(raw, "headRefOid").into(),
-        is_cross_repository: truthy(&raw["isCrossRepository"]),
+        is_cross_repository: is_truthy(&raw["isCrossRepository"]),
         author_association: map_author_association(raw["authorAssociation"].as_str()),
         author_is_bot: raw["author"]["__typename"] == "Bot",
         authored_by_viewer: viewer_login == Some(author),
@@ -226,7 +216,7 @@ pub fn map_summary(
 
 pub fn build_pull_request_list(raw: &Value) -> ExecutorResult<PullRequestListResult> {
     let repo = &raw["data"]["repository"];
-    if !truthy(repo) {
+    if !is_truthy(repo) {
         return Err("gh api returned no repository for this project.".into());
     }
     let viewer_login = nonempty(&raw["data"]["viewer"]["login"]);
@@ -284,7 +274,7 @@ pub fn build_review_target(raw: &Value, marker_prefix: &str) -> Option<PullReque
                     url: text(comment, "url").into(),
                 },
                 marker: marker.into(),
-                is_minimized: truthy(&comment["isMinimized"]),
+                is_minimized: is_truthy(&comment["isMinimized"]),
                 author: actor(&comment["author"]),
             })
         })
@@ -422,11 +412,11 @@ pub fn build_detail(
 ) -> ExecutorResult<PullRequestDetail> {
     let PullRequestPatchFileSet { files, file_bodies } =
         build_patch_file_set(patches, &raw["files"]);
-    let is_draft = truthy(&raw["isDraft"]);
+    let is_draft = is_truthy(&raw["isDraft"]);
     let author = &raw["author"];
     let author = [&author["login"], &author["name"]]
         .into_iter()
-        .find(|value| truthy(value));
+        .find(|value| is_truthy(value));
     let number = projected_pr_number(raw, "getPullRequest", author)?;
     if !(raw["body"].is_null() || raw["body"].is_string()) {
         return Err(invalid_result("getPullRequest").into());

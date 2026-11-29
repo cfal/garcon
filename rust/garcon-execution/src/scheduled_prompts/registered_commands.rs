@@ -1,3 +1,5 @@
+//! The scheduled command port over the shared registry-backed commands.
+
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -5,8 +7,9 @@ use garcon_contract::chat_id::ChatId;
 use garcon_interface::resources::ExecutorResult;
 
 use crate::{
-    scheduled_send_commands::ScheduledSendCommands,
-    scheduled_start_commands::submit_scheduled_start, start_commands::StartCommands,
+    queue_commands::QueueCommands, scheduled_send_commands::ScheduledSendCommands,
+    scheduled_start_commands::submit_scheduled_start, session_commands::SessionCommands,
+    start_commands::StartCommands,
 };
 
 use super::dispatcher::{
@@ -15,8 +18,21 @@ use super::dispatcher::{
 };
 
 pub struct RegisteredScheduledPromptCommands {
-    pub start: Rc<StartCommands>,
-    pub send: Rc<ScheduledSendCommands>,
+    start: Rc<StartCommands>,
+    send: Rc<ScheduledSendCommands>,
+}
+
+impl RegisteredScheduledPromptCommands {
+    pub fn new(
+        start: Rc<StartCommands>,
+        queue: Rc<QueueCommands>,
+        session: Rc<SessionCommands>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            start,
+            send: Rc::new(ScheduledSendCommands { queue, session }),
+        })
+    }
 }
 
 #[async_trait(?Send)]

@@ -10,7 +10,10 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::{CatalogConfiguration, ProviderConfiguration, executor_routes};
-use crate::{chat_surface::StartedChatSurface, workspace_features::WorkspaceFeatures};
+use crate::{
+    chat_surface::StartedChatSurface, scheduled_prompts::ScheduledPrompts,
+    workspace_features::WorkspaceFeatures,
+};
 
 pub(super) struct RunningListener {
     pub task: JoinHandle<()>,
@@ -26,6 +29,7 @@ pub(super) struct ControllerResources {
     pub catalogs: Option<CatalogConfiguration>,
     pub canvases: Option<Rc<CanvasStore>>,
     pub chats: Option<StartedChatSurface>,
+    pub scheduled: Option<Rc<ScheduledPrompts>>,
     pub features: Option<WorkspaceFeatures>,
     pub executor_sockets: Option<Rc<ExecutorSockets>>,
     pub model_catalog_subscriptions: Option<[Subscription; 2]>,
@@ -56,6 +60,7 @@ impl ControllerResources {
             };
         }
 
+        close!(scheduled, |scheduled| scheduled.stop());
         if let Some(features) = &self.features {
             features.stop();
         }

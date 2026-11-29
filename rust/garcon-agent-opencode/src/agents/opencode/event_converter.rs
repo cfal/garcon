@@ -10,14 +10,17 @@ use garcon_interface::{
         NativeMessageSourceInput, NativeSourced, attach_native_message_source,
     },
 };
-use garcon_js::{Clock, json::Opaque};
+use garcon_js::{
+    Clock,
+    json::{Opaque, is_truthy},
+};
 use serde_json::{Value, json};
 
 use super::{
     sse_events::SseEvent, tool_result_converter::normalize_open_code_tool_result_content,
     tool_use_converter::convert_open_code_tool_use, turn_events::OpenCodeTurnContext,
 };
-use crate::js::{log_fields, prop, truthy};
+use crate::js::{log_fields, prop};
 
 pub fn convert_open_code_event_to_chat_messages(
     event: &SseEvent,
@@ -36,7 +39,7 @@ pub fn convert_open_code_event_to_chat_messages(
         prop(event.property("message"), "role"),
     ]
     .into_iter()
-    .find(|value| truthy(value));
+    .find(|value| is_truthy(value));
     let warn = |message| {
         logger.warn(
             message,
@@ -85,7 +88,7 @@ pub fn convert_open_code_event_to_chat_messages(
                     let is_error = status == Some("error");
                     let content = if is_error {
                         let failure = prop(state, "error");
-                        let failure = if truthy(failure) {
+                        let failure = if is_truthy(failure) {
                             failure.clone()
                         } else {
                             Value::from("Error")

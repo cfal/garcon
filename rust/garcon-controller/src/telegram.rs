@@ -4,11 +4,15 @@ use std::{cell::RefCell, error::Error, future::Future, pin::Pin, rc::Rc, time::D
 
 use async_trait::async_trait;
 use garcon_base::{
-    errors::{ErrorInput, NamedError, js_string},
+    errors::{ErrorInput, NamedError, js_string, timeout_error},
     log::{Logger, create_logger},
 };
 use garcon_http::routes::telegram::TelegramDelivery;
-use garcon_js::{Number, is_safe_integer, json::as_number, trim, trim_start};
+use garcon_js::{
+    Number, is_safe_integer,
+    json::{as_number, is_truthy},
+    trim, trim_start,
+};
 use garcon_outbound::provider_http::{self, Method};
 use garcon_stores::telegram_settings_store::{
     TelegramBotIdentity, TelegramLinkResolution as StoredLinkResolution,
@@ -101,7 +105,7 @@ async fn before_deadline<T>(
     match deadline {
         Some(deadline) => tokio::time::timeout_at(deadline, work)
             .await
-            .map_err(|_| error("TimeoutError", "The operation timed out."))?,
+            .map_err(|_| timeout_error())?,
         None => work.await,
     }
 }
@@ -309,7 +313,7 @@ impl TelegramNotifier {
         }
         let detail = body
             .get("description")
-            .filter(|value| truthy(value))
+            .filter(|value| is_truthy(value))
             .map_or_else(String::new, |value| {
                 format!(": {}", js_string(ErrorInput::Json(value)))
             });
@@ -437,7 +441,7 @@ fn display_name(info: &Value) -> Option<String> {
 
 // Matches /^\/start(?:@\w+)?(?:\s+(.+))?$/i after the original trims the message.
 fn start_payload_from_text(value: &Value) -> Result<Option<&str>> {
-    if !truthy(value) {
+    if !is_truthy(value) {
         return Ok(None);
     }
     let text = trim(value.as_str().ok_or_else(|| {
@@ -468,18 +472,6 @@ fn start_payload_from_text(value: &Value) -> Result<Option<&str>> {
         && !payload.is_empty()
         && !payload.contains(['\n', '\r', '\u{2028}', '\u{2029}']))
     .then_some(payload))
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(value) => !value.is_empty(),
-        Value::Number(_) => {
-            as_number(value).is_some_and(|number| number != 0.0 && !number.is_nan())
-        }
-        _ => true,
-    }
 }
 
 fn redact(message: String, token: &str) -> String {

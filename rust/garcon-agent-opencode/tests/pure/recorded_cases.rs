@@ -57,7 +57,6 @@ use garcon_agent_opencode::agents::opencode::turn_events::{
 use garcon_agent_opencode::agents::opencode::turn_failure::{
     latest_open_code_prompt_terminal, open_code_provider_failure_row,
 };
-use garcon_agent_opencode::js::truthy;
 use garcon_cases::{
     CaseError, javascript_number, markers, replay, round_tripped, text as string_argument,
 };
@@ -67,6 +66,7 @@ use garcon_contract::chat_command_contracts::{
 use garcon_contract::chat_message_coercion::as_ask_user_questions;
 use garcon_contract::chat_types::CompactionTrigger;
 use garcon_interface::native_message_source::get_native_message_source;
+use garcon_js::json::is_truthy;
 use garcon_js::{ManualClock, OptionalNullable};
 use serde_json::{Map, Value, json};
 
@@ -292,11 +292,11 @@ struct RecordedRuntime<'a>(&'a Value);
 
 impl OpenCodeAuthRuntime for RecordedRuntime<'_> {
     fn is_available(&self) -> Option<bool> {
-        self.0.get("isAvailable").map(truthy)
+        self.0.get("isAvailable").map(is_truthy)
     }
 
     fn is_temporarily_unavailable(&self) -> Option<bool> {
-        self.0.get("isTemporarilyUnavailable").map(truthy)
+        self.0.get("isTemporarilyUnavailable").map(is_truthy)
     }
 
     fn get_unavailable_retry_after_ms(&self) -> Option<f64> {

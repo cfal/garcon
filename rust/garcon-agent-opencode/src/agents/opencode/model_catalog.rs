@@ -1,11 +1,11 @@
 //! Ports `server-agents/opencode/src/agents/opencode/model-catalog.ts`.
 
 use garcon_contract::chat_modes::ThinkingMode;
-use garcon_js::{sort_object_keys, utf16};
+use garcon_js::{json::is_truthy, sort_object_keys, utf16};
 use serde_json::{Map, Value};
 
 use super::thinking_variant::thinking_modes_from_variants;
-use crate::js::{prop, same_value_zero, string_of, truthy};
+use crate::js::{prop, same_value_zero, string_of};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenCodeModelOption {
@@ -62,7 +62,7 @@ pub fn connected_providers_from_list_result(result: &Value) -> Vec<&Value> {
 // `provider.id || provider.name`.
 fn provider_identity(provider: &Value) -> &Value {
     let id = prop(provider, "id");
-    if truthy(id) {
+    if is_truthy(id) {
         id
     } else {
         prop(provider, "name")
@@ -74,9 +74,9 @@ pub fn models_from_providers(providers: &[&Value]) -> Vec<OpenCodeModelOption> {
     for provider in providers {
         let provider_id = provider_identity(provider);
         let name = prop(provider, "name");
-        let provider_name = if truthy(name) { name } else { provider_id };
+        let provider_name = if is_truthy(name) { name } else { provider_id };
         let declared = prop(provider, "models");
-        let entries = if truthy(declared) {
+        let entries = if is_truthy(declared) {
             object_entries(declared)
         } else {
             Vec::new()

@@ -21,8 +21,8 @@ use garcon_contract::{
         AgentRunFailedMessage, AgentRunFinishedMessage, AgentRunFinishedOutcome,
         ChatListInvalidationReason, ChatListRefreshRequestedMessage, ChatOperationalNoticeDetail,
         ChatOperationalNoticeMessage, ChatOperationalNoticeType, ChatProcessingUpdatedMessage,
-        ChatProjectPathUpdatedMessage, ChatSessionCreatedMessage, ChatSessionDeletedWsMessage,
-        ChatSessionStoppedMessage,
+        ChatProjectPathUpdatedMessage, ChatReadUpdatedV1Message, ChatSessionCreatedMessage,
+        ChatSessionDeletedWsMessage, ChatSessionStoppedMessage,
     },
 };
 use garcon_execution::{
@@ -110,9 +110,10 @@ impl ServerEventWiring {
         subscriptions.push(self.deps.registry.subscribe_scoped(Rc::new({
             let mark_search_catalog_dirty = mark_search_catalog_dirty.clone();
             move |event| {
-                if let RegistryEvent::ChatProjectPathUpdated(path) = event
-                    && let Some(wiring) = wiring.upgrade()
-                {
+                let Some(wiring) = wiring.upgrade() else {
+                    return Ok(());
+                };
+                if let RegistryEvent::ChatProjectPathUpdated(path) = event {
                     mark_search_catalog_dirty(&path.chat_id);
                     (wiring.deps.publish)(ServerWsMessage::ChatProjectPathUpdated(
                         ChatProjectPathUpdatedMessage::new(
@@ -121,6 +122,13 @@ impl ServerEventWiring {
                             path.effective_project_key.clone(),
                             path.previous_project_path.clone(),
                         ),
+                    ))?;
+                }
+                if let RegistryEvent::ChatReadUpdated(chat, last_read_at) = event
+                    && let Some(last_read_at) = last_read_at.as_deref()
+                {
+                    (wiring.deps.publish)(ServerWsMessage::ChatReadUpdatedV1(
+                        ChatReadUpdatedV1Message::new(chat.to_string(), last_read_at.to_owned()),
                     ))?;
                 }
                 Ok(())

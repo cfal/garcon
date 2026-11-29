@@ -10,7 +10,7 @@ use garcon_agents_common::shared::idle_session_purger::{
     purge_idle_sessions,
 };
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
-use garcon_js::Clock;
+use garcon_js::{Clock, timer_delay};
 use serde_json::json;
 use tokio::{
     task::{JoinHandle, spawn_local},
@@ -21,7 +21,7 @@ use super::{
     endpoint_coordinator::OpenCodeEndpointCoordinator,
     turn_events::{OpenCodeSession, SessionStatus},
 };
-use crate::js::{log_fields, timer_delay};
+use crate::js::log_fields;
 
 const DEFAULT_RETIREMENT_DELAY_MS: f64 = 30_000.0;
 const DEFAULT_RETIREMENT_CHECK_INTERVAL_MS: f64 = 5_000.0;

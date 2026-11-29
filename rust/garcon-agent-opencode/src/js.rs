@@ -1,7 +1,7 @@
 //! JavaScript semantics the integration relies on that `garcon-js` does not
-//! hold: truthiness, strict equality, the property reads the
-//! original writes with optional chaining, an `AbortController`'s reason, and
-//! one error object shared by several consumers.
+//! hold: strict equality, the property reads the original writes with optional
+//! chaining, an `AbortController`'s reason, and one error object shared by
+//! several consumers.
 
 use std::cell::{OnceCell, Ref, RefCell, RefMut};
 use std::error::Error;
@@ -10,9 +10,8 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::LazyLock;
-use std::time::Duration;
 
-use garcon_base::errors::NamedError;
+use garcon_base::errors::{NamedError, abort_error};
 use garcon_js::json::Opaque;
 use garcon_js::trim;
 use indexmap::IndexMap;
@@ -77,19 +76,6 @@ pub fn string_of(value: Option<&Value>) -> std::borrow::Cow<'_, str> {
     match value {
         Some(value) => garcon_base::errors::js_string(garcon_base::errors::ErrorInput::Json(value)),
         None => garcon_base::errors::js_string(garcon_base::errors::ErrorInput::Undefined),
-    }
-}
-
-/// Whether a JavaScript condition treats `value` as true.
-pub fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(value) => !value.is_empty(),
-        Value::Number(_) => {
-            garcon_js::json::as_number(value).is_some_and(|value| value != 0.0 && !value.is_nan())
-        }
-        Value::Array(_) | Value::Object(_) => true,
     }
 }
 
@@ -218,7 +204,7 @@ impl AbortSignal {
         self.reason
             .get()
             .cloned()
-            .unwrap_or_else(|| shared_error("AbortError", "The operation was aborted."))
+            .unwrap_or_else(|| abort_error().into())
     }
 
     /// `signal.throwIfAborted()`.
@@ -228,18 +214,6 @@ impl AbortSignal {
             None => Ok(()),
         }
     }
-}
-
-/// `setTimeout(fn, ms)`: a fractional delay loses its fraction, and a delay
-/// under one millisecond or past what the timer holds fires after one, as in
-/// `garcon_base::event_loop_stalls`.
-pub fn timer_delay(ms: f64) -> Duration {
-    const MAX_DELAY_MS: f64 = i32::MAX as f64;
-    let fallback = Duration::from_millis(1);
-    if !(1.0..=MAX_DELAY_MS).contains(&ms) {
-        return fallback;
-    }
-    Duration::try_from_secs_f64(ms.trunc() / 1000.0).unwrap_or(fallback)
 }
 
 /// A mutable object the original passes by reference: every holder sees the

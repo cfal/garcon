@@ -18,6 +18,7 @@ use garcon_base::{
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, create_logger},
     stored_json::parse_stored_json,
+    subscription::Subscription,
 };
 use garcon_contract::{
     chat_id::ChatId, executors::LOCAL_EXECUTOR_ID, ws_events::ChatProjectPathUpdatedPayload,
@@ -383,15 +384,12 @@ impl ChatRegistry {
                 .any(|stored| stored.entry.api_provider_id.as_deref() == Some(id))
     }
 
-    pub fn subscribe_scoped(
-        self: &Rc<Self>,
-        listener: RegistryListener,
-    ) -> garcon_base::subscription::Subscription {
+    pub fn subscribe_scoped(self: &Rc<Self>, listener: RegistryListener) -> Subscription {
         // A separate registration preserves the registry's duplicate-listener semantics.
         let listener: RegistryListener = Rc::new(move |event| listener(event));
         self.subscribe(listener.clone());
         let (owner, listener) = (Rc::downgrade(self), Rc::downgrade(&listener));
-        garcon_base::subscription::Subscription::new(move || {
+        Subscription::new(move || {
             if let (Some(owner), Some(listener)) = (owner.upgrade(), listener.upgrade()) {
                 owner
                     .listeners
