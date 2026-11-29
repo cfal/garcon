@@ -38,6 +38,7 @@ const COMMIT: &str = "/api/v1/git/generate-commit-message";
 const NAME: &str = "/api/v1/git/generate-name";
 
 mod commit_settings;
+mod name;
 
 #[derive(Default)]
 struct Discovery {

@@ -144,19 +144,15 @@ impl CommitGeneration for GitGenerationRoutes {
 
 pub fn create_git_generation_routes(deps: Rc<GitGenerationRoutes>) -> RouteMap<Route> {
     let commit = commit_route(deps.settings.clone(), deps.discovery.clone(), deps.clone());
-    let name = Route::new(Default::default(), move |request, url, _| {
-        let deps = deps.clone();
-        async move {
-            let signal = request.body().cancellation().clone();
-            let body = match body(request, &url).await {
-                Ok(body) => body,
-                Err(error) => return error.response(),
-            };
-            generate_name(&deps, &body, &signal)
-                .await
-                .or_else(|error| git_route_failure(error.as_ref()))
-        }
-    });
+    let name = name_route(
+        deps.settings.clone(),
+        deps.discovery.clone(),
+        {
+            let query = deps.query.clone();
+            move |agent, executor| query.runs_tools_without_permission(agent, executor)
+        },
+        async move |prompt, options| deps.query.run(prompt, options).await,
+    );
     RouteMap::from([
         (
             "/api/v1/git/generate-commit-message".into(),
@@ -167,6 +163,41 @@ pub fn create_git_generation_routes(deps: Rc<GitGenerationRoutes>) -> RouteMap<R
             [(Method::POST, name)].into(),
         ),
     ])
+}
+
+fn name_route(
+    settings: Rc<SettingsStore>,
+    discovery: Rc<dyn GenerationDiscoveryAgents>,
+    unrestricted: impl Fn(&str, &str) -> bool + 'static,
+    query: impl AsyncFn(&str, &SingleQueryOptions<'_>) -> ExecutionOperationResult<String> + 'static,
+) -> Route {
+    let unrestricted = Rc::new(unrestricted);
+    let query = Rc::new(query);
+    Route::new(Default::default(), move |request, url, _| {
+        let (settings, discovery, unrestricted, query) = (
+            settings.clone(),
+            discovery.clone(),
+            unrestricted.clone(),
+            query.clone(),
+        );
+        async move {
+            let signal = request.body().cancellation().clone();
+            let body = match body(request, &url).await {
+                Ok(body) => body,
+                Err(error) => return error.response(),
+            };
+            generate_name(
+                &settings,
+                discovery,
+                &*unrestricted,
+                &*query,
+                &body,
+                &signal,
+            )
+            .await
+            .or_else(|error| git_route_failure(error.as_ref()))
+        }
+    })
 }
 
 fn commit_route(
@@ -394,7 +425,10 @@ fn commit_error(message: &'static str, status: f64, code: &'static str) -> Route
 }
 
 async fn generate_name(
-    deps: &GitGenerationRoutes,
+    settings: &SettingsStore,
+    discovery: Rc<dyn GenerationDiscoveryAgents>,
+    unrestricted: impl Fn(&str, &str) -> bool,
+    run_query: impl AsyncFn(&str, &SingleQueryOptions<'_>) -> ExecutionOperationResult<String>,
     body: &Value,
     signal: &CancellationToken,
 ) -> RouteResult {
@@ -408,9 +442,9 @@ async fn generate_name(
         )?
         .map(Some));
     }
-    let ui = deps.settings.ui_settings();
+    let ui = settings.ui_settings();
     let Some(query) = resolve_title_model_query(
-        deps.discovery.clone(),
+        discovery,
         &ui.as_value()["chatTitle"],
         TitleModelUse::OnDemand,
         Some(signal),
@@ -427,10 +461,7 @@ async fn generate_name(
         .map(Some));
     };
     let selection = query.selection;
-    if deps
-        .query
-        .runs_tools_without_permission(&selection.agent_id, &selection.executor_id)
-    {
+    if unrestricted(&selection.agent_id, &selection.executor_id) {
         return commit_error(
             "This agent can run tools without permission and cannot suggest Git names.",
             422.0,
@@ -438,23 +469,21 @@ async fn generate_name(
         );
     }
     let prompt = git_name_prompt(body);
-    let answer = deps
-        .query
-        .run(
-            &prompt,
-            &SingleQueryOptions {
-                executor_id: Some(&selection.executor_id),
-                agent_id: &selection.agent_id,
-                model: Some(&selection.model),
-                api_provider_id: selection.api_provider_id.as_deref(),
-                model_endpoint_id: selection.model_endpoint_id.as_deref(),
-                thinking_mode: Some(selection.thinking_mode),
-                timeout_ms: Some(GENERATION_PROVIDER_TIMEOUT_MS as f64),
-                agent_settings: None,
-                signal: Some(query.signal.token()),
-            },
-        )
-        .await?;
+    let answer = run_query(
+        &prompt,
+        &SingleQueryOptions {
+            executor_id: Some(&selection.executor_id),
+            agent_id: &selection.agent_id,
+            model: Some(&selection.model),
+            api_provider_id: selection.api_provider_id.as_deref(),
+            model_endpoint_id: selection.model_endpoint_id.as_deref(),
+            thinking_mode: Some(selection.thinking_mode),
+            timeout_ms: Some(GENERATION_PROVIDER_TIMEOUT_MS as f64),
+            agent_settings: None,
+            signal: Some(query.signal.token()),
+        },
+    )
+    .await?;
     let Some(name) = suggested_name(&answer, body["previousName"].as_str().unwrap_or_default())
     else {
         return Ok(json_error(
