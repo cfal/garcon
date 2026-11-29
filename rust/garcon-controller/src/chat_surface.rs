@@ -1,5 +1,6 @@
 //! Controller composition for the ledger-backed chat read surface.
 
+mod agent_commands;
 mod artifacts;
 mod carryover;
 mod commands;

@@ -94,9 +94,6 @@ pub struct LocalExecutorContext<'a> {
     pub credentials: Rc<dyn AgentApiProviderReader>,
 }
 
-type StartLocal<'a> =
-    Box<dyn FnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>> + 'a>;
-
 pub(crate) const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub struct Controller {
@@ -114,18 +111,20 @@ pub struct Controller {
 
 /// Runs the native controller in the calling process.
 pub fn run_native(startup: NativeStartup, local: Rc<dyn ExecutionRuntimeApi>) -> ExitCode {
-    run_native_with_local(startup, |_| Ok(local))
+    run_native_with_local(startup, async move |_| Ok(local))
 }
 
 /// Builds Local on the controller's LocalSet after the workspace and provider
 /// policy are open and before the listener is bound.
 pub fn run_native_with_local(
     startup: NativeStartup,
-    start_local: impl FnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
+    start_local: impl AsyncFnOnce(
+        LocalExecutorContext<'_>,
+    ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
 ) -> ExitCode {
     let result = startup.0.and_then(|config| {
         if let Some(config) = config {
-            run_process(config, Box::new(start_local))
+            run_process(config, start_local)
         } else {
             print!("{HELP_TEXT}");
             Ok(())
@@ -140,7 +139,12 @@ pub fn run_native_with_local(
     }
 }
 
-fn run_process(config: ServerConfig, start_local: StartLocal<'_>) -> Result<(), Box<dyn Error>> {
+fn run_process(
+    config: ServerConfig,
+    start_local: impl AsyncFnOnce(
+        LocalExecutorContext<'_>,
+    ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
+) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -149,7 +153,9 @@ fn run_process(config: ServerConfig, start_local: StartLocal<'_>) -> Result<(), 
 
 async fn run_until_shutdown(
     config: ServerConfig,
-    start_local: StartLocal<'_>,
+    start_local: impl AsyncFnOnce(
+        LocalExecutorContext<'_>,
+    ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
 ) -> Result<(), Box<dyn Error>> {
     #[cfg(unix)]
     let shutdown_signal = {
@@ -185,12 +191,12 @@ impl Controller {
         config: ServerConfig,
         local: Rc<dyn ExecutionRuntimeApi>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_local(config, |_| Ok(local)).await
+        Self::start_with_local(config, async move |_| Ok(local)).await
     }
 
     pub async fn start_with_local(
         config: ServerConfig,
-        start_local: impl FnOnce(
+        start_local: impl AsyncFnOnce(
             LocalExecutorContext<'_>,
         ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
     ) -> Result<Self, Box<dyn Error>> {
@@ -199,7 +205,7 @@ impl Controller {
 
     async fn start_with_resources(
         config: ServerConfig,
-        start_local: impl FnOnce(
+        start_local: impl AsyncFnOnce(
             LocalExecutorContext<'_>,
         ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
         mut resources: ControllerResources,
@@ -313,6 +319,11 @@ impl Controller {
         self.resources.chats.as_ref().unwrap()
     }
 
+    #[cfg(test)]
+    fn scheduled(&self) -> &crate::scheduled_prompts::ScheduledPrompts {
+        self.resources.scheduled.as_ref().unwrap()
+    }
+
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
         let cleanup = self
@@ -342,7 +353,9 @@ async fn bind_controller(
     lease: &ControllerLease,
     shutting_down: Rc<Cell<bool>>,
     logger: &ScopedLogger,
-    start_local: impl FnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
+    start_local: impl AsyncFnOnce(
+        LocalExecutorContext<'_>,
+    ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
     resources: &mut ControllerResources,
 ) -> Result<BoundController, Box<dyn Error>> {
     let path = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
@@ -408,7 +421,8 @@ async fn bind_controller(
         config,
         workspace_dir: lease.workspace_dir(),
         credentials: providers.local_credentials(),
-    })?;
+    })
+    .await?;
     let chats = resources.chats.insert(
         start_chat_surface(ChatSurfaceOptions {
             workspace: lease.workspace_dir(),
@@ -474,7 +488,7 @@ async fn bind_controller(
                 workspace: lease.workspace_dir(),
                 execution: &chats.execution,
                 registry: chats.registry(),
-                chat_ids,
+                chat_ids: chat_ids.clone(),
                 settings: chats.settings.clone(),
                 metadata: chats.execution.start_commands.metadata.clone(),
                 sockets: chats.sockets.clone(),
@@ -498,7 +512,6 @@ async fn bind_controller(
             move |executor_id| manager.upgrade()?.inbound_link(executor_id)
         })?));
     let settings = chats.settings.clone();
-    scheduled.start().await?;
     let folder_routes = create_folder_routes(&settings, clock.clone());
     let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
     let session_name_routes = create_session_name_routes(&settings, chats.registry());
@@ -522,6 +535,24 @@ async fn bind_controller(
             Rc::new(logger.clone()),
         );
     resources.model_catalog_subscriptions = Some(model_catalog_subscriptions);
+    let provider_routes = providers.routes(
+        &browser_sockets,
+        &model_catalog_cache,
+        Rc::new({
+            let registry = chats.registry();
+            let ownership = chats.ownership.clone();
+            let scheduled = scheduled.clone();
+            let reviews = features.reviews();
+            let settings = settings.clone();
+            move |id| {
+                registry.references_api_provider(id)
+                    || ownership.references_api_provider(id)
+                    || scheduled.references_api_provider(id)
+                    || reviews.references_api_provider(id)
+                    || settings.references_api_provider(id)
+            }
+        }),
+    );
     let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
         &chats.execution,
         providers.access(),
@@ -562,9 +593,18 @@ async fn bind_controller(
                 sockets.publish(CHAT_TOPIC, &payload.into());
                 Ok(())
             })),
-            clock,
+            clock: clock.clone(),
         },
     )));
+    chats.bind_agent_commands(
+        clock,
+        chat_ids,
+        scheduled,
+        tickets.clone(),
+        garcon_stores::api_providers::service::ApiProviderService::new(providers.access()),
+    )?;
+    // A due schedule can start a turn as soon as the scheduler starts.
+    scheduled.start().await?;
     let idle = config.http_idle_timeout_seconds.0;
     let git_budget_ms = if idle > 0.0 {
         (idle * 1000.0 - 2000.0).max(1000.0)
@@ -600,7 +640,7 @@ async fn bind_controller(
         &create_terminal_routes(chats.terminals.clone()),
         &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
         &provider_catalog_routes,
-        &providers.routes(&browser_sockets, &model_catalog_cache),
+        &provider_routes,
         &generation_routes,
         &folder_routes,
         &saved_search_routes,
@@ -750,7 +790,7 @@ mod tests {
                         config.port = occupied.local_addr().unwrap().port();
                     }
                     let local = Rc::new(DisposeProbe::default());
-                    let result = Controller::start_with_local(config, |_| {
+                    let result = Controller::start_with_local(config, async |_| {
                         match stage {
                             FailedStage::Artifacts => {
                                 std::fs::write(workspace.join("shares"), "not a directory")
@@ -761,7 +801,7 @@ mod tests {
                             }
                             FailedStage::Listener => {}
                         }
-                        Ok(local.clone())
+                        Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>)
                     })
                     .await;
                     assert!(result.is_err());
@@ -819,11 +859,14 @@ mod tests {
                 let resources = ControllerResources::default();
                 let closed = resources.closed.clone();
                 let local = Rc::new(DisposeProbe::default());
-                let error =
-                    Controller::start_with_resources(config, |_| Ok(local.clone()), resources)
-                        .await
-                        .err()
-                        .expect("the occupied listener port must fail startup");
+                let error = Controller::start_with_resources(
+                    config,
+                    async |_| Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>),
+                    resources,
+                )
+                .await
+                .err()
+                .expect("the occupied listener port must fail startup");
                 assert_eq!(
                     error.downcast_ref::<std::io::Error>().unwrap().kind(),
                     std::io::ErrorKind::AddrInUse,
@@ -865,10 +908,13 @@ mod tests {
                 let resources = ControllerResources::default();
                 let closed = resources.closed.clone();
                 let local = Rc::new(DisposeProbe::default());
-                let controller =
-                    Controller::start_with_resources(config, |_| Ok(local.clone()), resources)
-                        .await
-                        .unwrap();
+                let controller = Controller::start_with_resources(
+                    config,
+                    async |_| Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>),
+                    resources,
+                )
+                .await
+                .unwrap();
                 let (release, hold) = tokio::sync::oneshot::channel();
                 let (entered, started) = tokio::sync::oneshot::channel();
                 controller
@@ -1079,6 +1125,74 @@ mod tests {
                     stored.get_chat(CHAT).unwrap().parent_chat_id,
                     Some(parse_chat_id(&serde_json::json!(PARENT)).unwrap())
                 );
+            })
+            .await;
+    }
+
+    fn parked_schedule_work(
+        scheduled: &crate::scheduled_prompts::ScheduledPrompts,
+    ) -> (
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    ) {
+        let (release, held) = tokio::sync::oneshot::channel();
+        let (entered, started) = tokio::sync::oneshot::channel();
+        scheduled.spawn_tracked(async move {
+            entered.send(()).unwrap();
+            held.await.unwrap();
+        });
+        (release, started)
+    }
+
+    #[tokio::test]
+    async fn shutdown_drains_accepted_schedule_work_before_releasing_the_lease() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let config = config(root.path());
+                let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let (release, started) = parked_schedule_work(controller.scheduled());
+                started.await.unwrap();
+
+                let mut shutdown = Box::pin(controller.shutdown());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(100), &mut shutdown)
+                        .await
+                        .is_err()
+                );
+                assert!(workspace_lock.exists());
+                release.send(()).unwrap();
+                shutdown.await.unwrap();
+                assert!(!workspace_lock.exists());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_bounds_a_schedule_write_that_never_settles() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let config = config(root.path());
+                let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let (_release, started) = parked_schedule_work(controller.scheduled());
+                started.await.unwrap();
+
+                let shutdown = tokio::time::timeout(Duration::from_secs(30), controller.shutdown())
+                    .await
+                    .expect("the bounded drain ends the wait")
+                    .unwrap_err();
+                assert_eq!(
+                    shutdown.to_string(),
+                    "server: scheduled prompt drain timed out"
+                );
+                assert!(!workspace_lock.exists());
             })
             .await;
     }

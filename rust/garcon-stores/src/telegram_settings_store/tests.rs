@@ -167,7 +167,7 @@ async fn creates_and_completes_a_one_time_recipient_link_and_clears_all_settings
         .await
         .unwrap();
     let changes = Rc::new(Cell::new(0));
-    store.on_changed(Rc::new({
+    let _subscription = store.subscribe_changes(Rc::new({
         let changes = changes.clone();
         move || {
             changes.set(changes.get() + 1);
@@ -297,7 +297,7 @@ async fn applies_offsets_monotonically_and_only_publishes_after_durability() {
     .await
     .unwrap();
     let changes = Rc::new(Cell::new(0));
-    store.on_changed(Rc::new({
+    let _subscription = store.subscribe_changes(Rc::new({
         let changes = changes.clone();
         move || {
             changes.set(changes.get() + 1);

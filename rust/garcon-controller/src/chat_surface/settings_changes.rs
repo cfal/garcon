@@ -17,7 +17,7 @@ pub(super) fn wire_settings_changes(
 ) -> Subscription {
     let sockets = Rc::downgrade(sockets);
     let logger = create_logger("server");
-    Subscription::new(settings.on_change(Rc::new(move |change| {
+    settings.on_change(Rc::new(move |change| {
         let event = match change {
             SettingsChange::List { reason, chat_id } => {
                 let Some(reason) =
@@ -42,5 +42,5 @@ pub(super) fn wire_settings_changes(
             sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
         }
         Ok(())
-    })))
+    }))
 }

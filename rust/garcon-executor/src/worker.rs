@@ -12,6 +12,7 @@ use futures::future::join_all;
 use garcon_base::errors::{SharedDiagnosticError, abort_error, error_metadata};
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
+use garcon_base::listener_set::ListenerSet;
 use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
@@ -25,7 +26,7 @@ use garcon_interface::execution_runtime::{
 use garcon_interface::files::ExecutionFilesService;
 use garcon_interface::git::{ExecutionGhService, ExecutionGitService};
 use garcon_interface::host::AgentResolvedCredential;
-use garcon_interface::integration::AgentIntegration;
+use garcon_interface::integration::{AgentIntegration, AgentIntegrationClass};
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_interface::terminals::ExecutionTerminalService;
 use garcon_js::{Number, json::Opaque};
@@ -101,12 +102,12 @@ pub struct ExecutorIntegrationOptions {
     pub resolve_credential: Rc<ResolveIntegrationCredential>,
 }
 
-type AvailabilityListener = Rc<dyn Fn(ExecutorAvailability)>;
+type AvailabilityListener = dyn Fn(ExecutorAvailability);
 
 #[derive(Default)]
 struct ExecutorLifetime {
     disposed: Cell<bool>,
-    listeners: RefCell<Vec<AvailabilityListener>>,
+    listeners: ListenerSet<AvailabilityListener>,
 }
 
 impl ExecutorLifetime {
@@ -167,19 +168,16 @@ impl ExecutorApi {
         self.git.dispose();
         self.terminals.dispose();
         self.terminal_runtime.shutdown();
-        let listeners = self.lifetime.listeners.borrow().clone();
-        for listener in listeners {
-            if self
-                .lifetime
-                .listeners
-                .borrow()
-                .iter()
-                .any(|registered| Rc::ptr_eq(registered, &listener))
+        let listeners = &self.lifetime.listeners;
+        for listener in listeners.snapshot() {
+            if listeners
+                .iter_live()
+                .any(|registered| Rc::ptr_eq(&registered, &listener))
             {
                 listener(ExecutorAvailability::Disposed);
             }
         }
-        self.lifetime.listeners.borrow_mut().clear();
+        listeners.clear();
         true
     }
 }
@@ -261,28 +259,11 @@ impl ExecutionRuntimeApi for ExecutorApi {
         Ok(self.terminals())
     }
 
-    fn on_availability_changed(&self, listener: AvailabilityListener) -> Box<dyn Fn()> {
-        if !self
-            .lifetime
+    fn on_availability_changed(&self, listener: Rc<AvailabilityListener>) -> Box<dyn Fn()> {
+        self.lifetime
             .listeners
-            .borrow()
-            .iter()
-            .any(|registered| Rc::ptr_eq(registered, &listener))
-        {
-            self.lifetime
-                .listeners
-                .borrow_mut()
-                .push(Rc::clone(&listener));
-        }
-        let lifetime = Rc::downgrade(&self.lifetime);
-        Box::new(move || {
-            if let Some(lifetime) = lifetime.upgrade() {
-                lifetime
-                    .listeners
-                    .borrow_mut()
-                    .retain(|registered| !Rc::ptr_eq(registered, &listener));
-            }
-        })
+            .subscribe_unique(listener)
+            .into_unsubscribe()
     }
 
     async fn dispose(&self) -> ExecutorResult<()> {
@@ -304,7 +285,24 @@ pub struct Executor {
 }
 
 impl Executor {
-    pub fn start(options: ExecutorOptions) -> ExecutorResult<Self> {
+    /// Starts Local, including each integration's migration and startup.
+    pub async fn start(options: ExecutorOptions) -> ExecutorResult<Self> {
+        Self::start_with_integrations(options, &default_agent_integrations()).await
+    }
+
+    async fn start_with_integrations(
+        options: ExecutorOptions,
+        classes: &[&dyn AgentIntegrationClass],
+    ) -> ExecutorResult<Self> {
+        let executor = Self::build_unstarted(options, classes)?;
+        executor.api.integrations.start().await?;
+        Ok(executor)
+    }
+
+    fn build_unstarted(
+        options: ExecutorOptions,
+        classes: &[&dyn AgentIntegrationClass],
+    ) -> ExecutorResult<Self> {
         let instance_id = Uuid::new_v4().to_string();
         let integrations = match options.integrations {
             Some(integrations) => {
@@ -320,7 +318,7 @@ impl Executor {
                     }),
                     logger_factory: None,
                 });
-                IntegrationRegistry::from_classes(&default_agent_integrations(), &host)?
+                IntegrationRegistry::from_classes(classes, &host)?
             }
             None => IntegrationRegistry::from_instances([])?,
         };
@@ -516,29 +514,33 @@ impl Worker {
             }
             api
         } else {
-            let executor = Executor::start(ExecutorOptions {
-                executor_id: transport.executor_id.clone(),
-                project_base_path: self.project_base_path.clone(),
-                terminal_runtime_id: Some(self.link.runtime_id.clone()),
-                user_shell: None,
-                child_environment: Some(Rc::clone(&self.child_environment)),
-                integrations: Some(ExecutorIntegrationOptions {
-                    workspace_dir: self.data_dir.clone(),
-                    resolve_credential: Rc::new({
-                        let worker = Rc::downgrade(self);
-                        move |request| {
-                            let connection = worker.upgrade().and_then(|worker| {
-                                worker
-                                    .serving
-                                    .borrow()
-                                    .as_ref()
-                                    .map(|serving| serving.connection.clone())
-                            });
-                            Box::pin(resolve_credential(connection, request))
-                        }
+            // The controller starts remote integrations through lifecycle RPCs.
+            let executor = Executor::build_unstarted(
+                ExecutorOptions {
+                    executor_id: transport.executor_id.clone(),
+                    project_base_path: self.project_base_path.clone(),
+                    terminal_runtime_id: Some(self.link.runtime_id.clone()),
+                    user_shell: None,
+                    child_environment: Some(Rc::clone(&self.child_environment)),
+                    integrations: Some(ExecutorIntegrationOptions {
+                        workspace_dir: self.data_dir.clone(),
+                        resolve_credential: Rc::new({
+                            let worker = Rc::downgrade(self);
+                            move |request| {
+                                let connection = worker.upgrade().and_then(|worker| {
+                                    worker
+                                        .serving
+                                        .borrow()
+                                        .as_ref()
+                                        .map(|serving| serving.connection.clone())
+                                });
+                                Box::pin(resolve_credential(connection, request))
+                            }
+                        }),
                     }),
-                }),
-            })
+                },
+                &default_agent_integrations(),
+            )
             .map_err(Rc::from)?;
             let api = Rc::clone(&executor.api);
             self.executor.replace(Some(executor));
@@ -917,12 +919,172 @@ mod tests {
     use garcon_base::executor_connection_url::create_executor_secret;
     use garcon_contract::error_codes::ErrorCode;
     use garcon_interface::errors::AgentIntegrationErrorCode;
+    use garcon_interface::{host::AgentHost, services::AgentLifecycle};
     use garcon_js::json::Opaque;
     use garcon_link::rpc::{RpcCallOptions, RpcTimeout};
     use serde_json::json;
     use tokio::{sync::mpsc, task::LocalSet, time::timeout};
 
     use super::*;
+
+    type LifecycleEvents = Rc<RefCell<Vec<(String, &'static str)>>>;
+
+    struct ObservedIntegration<'a> {
+        class: &'a dyn AgentIntegrationClass,
+        events: LifecycleEvents,
+        fail_start: bool,
+    }
+
+    impl AgentIntegrationClass for ObservedIntegration<'_> {
+        fn integration_id(&self) -> &str {
+            self.class.integration_id()
+        }
+
+        fn api_version(&self) -> u64 {
+            self.class.api_version()
+        }
+
+        fn create(&self, host: AgentHost) -> AgentIntegration {
+            let mut integration = self.class.create(host);
+            integration.lifecycle = Rc::new(ObservedLifecycle {
+                id: integration.descriptor.id.clone(),
+                delegate: integration.lifecycle,
+                events: self.events.clone(),
+                fail_start: self.fail_start,
+            });
+            integration
+        }
+    }
+
+    struct ObservedLifecycle {
+        id: String,
+        delegate: Rc<dyn AgentLifecycle>,
+        events: LifecycleEvents,
+        fail_start: bool,
+    }
+
+    #[async_trait(?Send)]
+    impl AgentLifecycle for ObservedLifecycle {
+        async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
+            self.events.borrow_mut().push((self.id.clone(), "migrate"));
+            self.delegate.migrate_owned_storage().await
+        }
+
+        async fn start(&self) -> ExecutorResult<()> {
+            tokio::task::yield_now().await;
+            self.events.borrow_mut().push((self.id.clone(), "start"));
+            if self.fail_start {
+                return Err("synthetic integration start failure".into());
+            }
+            self.delegate.start().await
+        }
+
+        async fn stop(&self) -> ExecutorResult<()> {
+            tokio::task::yield_now().await;
+            self.delegate.stop().await?;
+            self.events.borrow_mut().push((self.id.clone(), "stop"));
+            Ok(())
+        }
+    }
+
+    fn local_options(root: &str) -> ExecutorOptions {
+        ExecutorOptions {
+            executor_id: "local".into(),
+            project_base_path: root.into(),
+            terminal_runtime_id: None,
+            user_shell: None,
+            child_environment: None,
+            integrations: Some(ExecutorIntegrationOptions {
+                workspace_dir: root.into(),
+                resolve_credential: Rc::new(|_| Box::pin(async { Ok(None) })),
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn local_awaits_each_integration_start_and_stop_once() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let events: LifecycleEvents = Rc::default();
+                let classes = default_agent_integrations()
+                    .into_iter()
+                    .map(|class| ObservedIntegration {
+                        class,
+                        events: events.clone(),
+                        fail_start: false,
+                    })
+                    .collect::<Vec<_>>();
+                let roster: Vec<&dyn AgentIntegrationClass> = classes
+                    .iter()
+                    .map(|class| class as &dyn AgentIntegrationClass)
+                    .collect();
+                let executor = Executor::start_with_integrations(
+                    local_options(root.path().to_str().unwrap()),
+                    &roster,
+                )
+                .await
+                .unwrap();
+                let expected = roster
+                    .iter()
+                    .flat_map(|class| {
+                        ["migrate", "start"].map(|event| (class.integration_id().to_owned(), event))
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(*events.borrow(), expected);
+                let api = executor.api();
+                api.dispose().await.unwrap();
+                api.dispose().await.unwrap();
+                let mut stopped = events.borrow()[expected.len()..].to_vec();
+                let mut expected_stops = roster
+                    .iter()
+                    .map(|class| (class.integration_id().to_owned(), "stop"))
+                    .collect::<Vec<_>>();
+                stopped.sort();
+                expected_stops.sort();
+                assert_eq!(stopped, expected_stops);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn local_start_failure_rolls_back_started_integrations() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let events: LifecycleEvents = Rc::default();
+                let classes = default_agent_integrations();
+                let first = ObservedIntegration {
+                    class: classes[0],
+                    events: events.clone(),
+                    fail_start: false,
+                };
+                let second = ObservedIntegration {
+                    class: classes[1],
+                    events: events.clone(),
+                    fail_start: true,
+                };
+                let error = Executor::start_with_integrations(
+                    local_options(root.path().to_str().unwrap()),
+                    &[&first, &second],
+                )
+                .await
+                .err()
+                .expect("startup failed");
+                assert_eq!(error.to_string(), "synthetic integration start failure");
+                assert_eq!(
+                    *events.borrow(),
+                    [
+                        (first.integration_id().into(), "migrate"),
+                        (first.integration_id().into(), "start"),
+                        (second.integration_id().into(), "migrate"),
+                        (second.integration_id().into(), "start"),
+                        (first.integration_id().into(), "stop"),
+                    ]
+                );
+            })
+            .await;
+    }
 
     #[tokio::test]
     async fn shared_runtime_api_returns_stable_services_and_notifies_disposal_once() {
@@ -938,6 +1100,7 @@ mod tests {
                     child_environment: None,
                     integrations: None,
                 })
+                .await
                 .unwrap();
                 let api: Rc<dyn ExecutionRuntimeApi> = executor.api();
                 assert_eq!(api.id(), "local");

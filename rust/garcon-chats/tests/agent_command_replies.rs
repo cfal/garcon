@@ -83,6 +83,7 @@ impl Fixture {
             execution: self.clone(),
             chat_mutation_lock: Rc::default(),
             clock: Rc::new(ManualClock::new(0)),
+            tasks: Default::default(),
         }
     }
 
@@ -337,6 +338,7 @@ async fn records_interruption_once_and_rejects_late_phases() {
                 CHAT,
                 "synthetic-turn",
                 signal.clone(),
+                Default::default(),
             )
             .unwrap();
             progress

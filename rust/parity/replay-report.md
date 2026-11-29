@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12768/12768 cases
-Matched natively: 122/12768 cases
-Matched via fallback: 12646/12768 cases
-Unported: 0/12768 cases
-Blocked by an unported step: 0/12768 cases
-After an unported write: 0/12768 cases
-Mismatching: 0/12768 cases
+Passed: 12774/12774 cases
+Matched natively: 122/12774 cases
+Matched via fallback: 12652/12774 cases
+Unported: 0/12774 cases
+Blocked by an unported step: 0/12774 cases
+After an unported write: 0/12774 cases
+Mismatching: 0/12774 cases
 
 ## Scenarios
 
@@ -16,6 +16,7 @@ Mismatching: 0/12768 cases
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | agent-cli-updates | 51/51 | 0/51 | 0 | 0 | 0 | 0 |
 | agents | 351/351 | 0/351 | 0 | 0 | 0 | 0 |
+| api-provider-deletion-references | 6/6 | 0/6 | 0 | 0 | 0 | 0 |
 | api-provider-probes | 3/3 | 0/3 | 0 | 0 | 0 | 0 |
 | api-providers-management | 3/3 | 0/3 | 0 | 0 | 0 | 0 |
 | api-providers-seeded | 371/371 | 0/371 | 0 | 0 | 0 | 0 |

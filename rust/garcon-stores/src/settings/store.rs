@@ -8,6 +8,7 @@ use std::rc::Rc;
 use garcon_base::errors::NamedError;
 use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError};
 use garcon_base::keyed_lock::KeyedLock;
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::settings::{
     AGENT_COMMAND_SETTING_KEYS, DEFAULT_REMOTE_FEATURE_SETTINGS, GENERATION_UI_SETTING_KEYS,
     default_execution_defaults, normalize_remote_feature_settings,
@@ -32,7 +33,7 @@ type BoxError = Box<dyn Error>;
 type ReleaseReferences = Box<dyn FnOnce()>;
 pub type RetainSettingsReferences =
     Rc<dyn Fn(&[String], &[String]) -> Result<ReleaseReferences, BoxError>>;
-type ChangeListener = Rc<dyn Fn(&SettingsChange) -> Result<(), BoxError>>;
+type ChangeListener = dyn Fn(&SettingsChange) -> Result<(), BoxError>;
 
 const WRITE_LOCK: &str = "project-settings";
 const LEGACY_KEYS: [&str; 8] = [
@@ -102,7 +103,7 @@ pub struct SettingsStore {
     writer: Rc<dyn SettingsWriter>,
     options: SettingsStoreOptions,
     pending: RefCell<Option<PendingDurability>>,
-    listeners: RefCell<Vec<ChangeListener>>,
+    listeners: ListenerSet<ChangeListener>,
 }
 
 struct PendingDurability {
@@ -154,7 +155,7 @@ impl SettingsStore {
             writer,
             options,
             pending: RefCell::new(None),
-            listeners: RefCell::new(Vec::new()),
+            listeners: ListenerSet::default(),
         });
         if migrated {
             store.write_candidate(store.snapshot(), Vec::new()).await?;
@@ -166,17 +167,8 @@ impl SettingsStore {
         Rc::clone(&self.current.borrow())
     }
 
-    pub fn on_change(self: &Rc<Self>, listener: ChangeListener) -> impl FnOnce() + use<> {
-        self.listeners.borrow_mut().push(Rc::clone(&listener));
-        let store = Rc::downgrade(self);
-        move || {
-            if let Some(store) = store.upgrade() {
-                store
-                    .listeners
-                    .borrow_mut()
-                    .retain(|candidate| !Rc::ptr_eq(candidate, &listener));
-            }
-        }
+    pub fn on_change(&self, listener: Rc<ChangeListener>) -> Subscription {
+        self.listeners.subscribe(listener)
     }
 
     pub fn references_api_provider(&self, id: &str) -> bool {
@@ -356,7 +348,7 @@ impl SettingsStore {
             .map_or_else(Vec::new, |pending| pending.notifications);
         confirmed.extend(notifications);
         for notification in &confirmed {
-            let listeners = self.listeners.borrow().clone();
+            let listeners = self.listeners.snapshot();
             for listener in listeners {
                 listener(notification)?;
             }

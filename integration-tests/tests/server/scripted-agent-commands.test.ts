@@ -98,7 +98,9 @@ async function waitForCommandDeliveryCount(fixture: IntegrationFixture, expected
 describe('scripted provider agent commands', () => {
   for (const agent of ['pi', 'opencode'] as const) {
     (agent !== 'opencode' || process.platform === 'linux' ? test : test.skip)(`${agent} receives child acknowledgment and completion at active Bash boundaries`, async () => {
-      const environment = agent === 'pi' ? startScriptedPiTestEnvironment() : startScriptedOpenCodeTestEnvironment();
+      const pi = agent === 'pi' ? startScriptedPiTestEnvironment() : undefined;
+      if (pi) pi.serverEnvironment.GARCON_LOG_LEVEL = 'debug';
+      const environment = pi ?? startScriptedOpenCodeTestEnvironment();
       const paths: string[] = [];
       let command = '';
       const acknowledgment = Promise.withResolvers<string>();
@@ -131,6 +133,8 @@ describe('scripted provider agent commands', () => {
           };
           const accepted = await childOutcome(fixture, source, 'accepted', cursor);
           await child.received;
+          // The outcome notice precedes delivery, including the remote steer round trip.
+          if (pi) await waitForCommandDeliveryCount(fixture, 1);
           await nativePersistence(garconCommandResultContent(accepted));
           await writeFile(paths[0]!, 'release', 'utf8');
           expect(await acknowledgment.promise).toBe(garconCommandResultContent(accepted));
@@ -142,6 +146,7 @@ describe('scripted provider agent commands', () => {
           child.releaseText('Synthetic child answer with <text> & values.');
           const completed = await childOutcome(fixture, source, 'completed', cursor);
           expect(completed).toMatchObject({ output: { availability: 'available', text: 'Synthetic child answer with <text> & values.' } });
+          if (pi) await waitForCommandDeliveryCount(fixture, 2);
           await nativePersistence(garconCommandResultContent(completed));
           await writeFile(paths[1]!, 'release', 'utf8');
           expect((await terminal.requested).lastUserText).toBe(garconCommandResultContent(completed));

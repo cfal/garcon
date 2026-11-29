@@ -160,7 +160,7 @@ impl AgentChildTurnReplies {
             admission.detail.clone(),
             chat_id.clone(),
         );
-        Some(tokio::task::spawn_local(async move {
+        Some(self.context.replies.tasks.spawn_local(async move {
             let terminal: LedgerResult<AgentChildOutcomeNoticeDetail> = async {
                 let outcome = terminal_outcome(pending.await?, chat_id);
                 let base = match &mut detail {

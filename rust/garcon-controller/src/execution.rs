@@ -176,16 +176,14 @@ fn subscribe_availability(
             }
         }
     });
-    Subscription::new(wire_executor_availability_observers(
-        ExecutorAvailabilityObservers {
-            executors: manager.clone(),
-            sessions: registry.clone(),
-            ownership,
-            publish_processing,
-            on_ready,
-            logger,
-        },
-    ))
+    wire_executor_availability_observers(ExecutorAvailabilityObservers {
+        executors: manager.clone(),
+        sessions: registry.clone(),
+        ownership,
+        publish_processing,
+        on_ready,
+        logger,
+    })
 }
 
 impl ExecutionFoundation {
@@ -424,11 +422,11 @@ impl ExecutionFoundation {
             title_generator,
             session_settings,
             subscriptions: vec![
-                Subscription::new(unsubscribe_session_cache),
-                Subscription::new(unsubscribe_transcript),
+                unsubscribe_session_cache,
+                unsubscribe_transcript,
                 availability,
-                Subscription::new(unsubscribe_title),
-                Subscription::new(unsubscribe_run_ended),
+                unsubscribe_title,
+                unsubscribe_run_ended,
             ],
         })
     }
