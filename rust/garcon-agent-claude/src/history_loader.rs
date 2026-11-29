@@ -28,6 +28,7 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 use garcon_js::{
+    clock::InvalidTimeValue,
     date_parse::date_parse,
     json::{Opaque, is_truthy, stringify},
     trim,
@@ -194,7 +195,7 @@ impl<'a> CollectedClaudeEntries<'a> {
 
 pub fn convert_claude_entries(
     entries: &[NativeSourced<Opaque>],
-) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
+) -> Result<Vec<NativeSourced<ChatMessage>>, InvalidTimeValue> {
     let mut collected = CollectedClaudeEntries::default();
     for entry in entries {
         collected.add(entry);
@@ -232,7 +233,7 @@ impl ClaudeEntryConverter {
         }
     }
 
-    fn convert(&mut self, entry: &NativeSourced<Opaque>) -> ExecutorResult<()> {
+    fn convert(&mut self, entry: &NativeSourced<Opaque>) -> Result<(), InvalidTimeValue> {
         let source = get_native_message_source(entry);
         let value = &entry.value;
         let timestamp = if let Some(timestamp) = nonempty_string(&value["timestamp"]) {
@@ -582,6 +583,8 @@ mod tests {
     use tokio::fs;
 
     use super::*;
+
+    mod projection;
 
     #[test]
     fn recorded_native_entries_and_rendered_positions_match() {

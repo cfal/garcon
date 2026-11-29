@@ -1,4 +1,9 @@
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    path::Path,
+    rc::Rc,
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use garcon_base::json_file_store::JsonFileStore;
@@ -9,7 +14,7 @@ use garcon_chats::{
         OwnershipJournalWriter, OwnershipLedger,
     },
     agent_ownership_journal_format::AgentOwnershipJournalFileV5,
-    store::{ChatRemovalReason, RegistryWriteFailure},
+    store::{ChatRemovalReason, RegistryEvent, RegistryWriteFailure},
 };
 use garcon_contract::chat_command_contracts::parse_delete_chat_command_request;
 use garcon_execution::{
@@ -139,6 +144,69 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
         "name": settings.chat_name(CHAT), "publicTerminal": record.public_terminal_at(),
         "interruptionReason": record.interruption_reason(),
     }))
+}
+
+#[tokio::test]
+async fn aborts_the_running_session_before_removing_the_chat_from_the_registry() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (queue, ports) = fixture("delete-live");
+            ports.running.set(true);
+            let commands = commands(root.path(), queue).await;
+            let chats = commands.support.chats.clone();
+            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
+            let cleanups = Rc::new(OwnershipFixture {
+                mode: "delete-live".into(),
+                ledger: commands.ledger.clone(),
+            });
+            let ownership = AgentOwnershipJournal::open(
+                root.path(),
+                chats.clone(),
+                cleanups.clone(),
+                cleanups,
+                Rc::new(|_| true),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            let removed = Rc::new(Cell::new(false));
+            let _subscription = chats.subscribe(Rc::new({
+                let ports = ports.clone();
+                let removed = removed.clone();
+                move |event| {
+                    if let RegistryEvent::ChatRemoved(id, ChatRemovalReason::UserDeletion) = event {
+                        assert_eq!(id.as_str(), CHAT);
+                        assert!(
+                            !ports.running.get(),
+                            "registry removal preceded provider retirement"
+                        );
+                        removed.set(true);
+                    }
+                    Ok(())
+                }
+            }));
+            let input = parse_delete_chat_command_request(&json!({"chatId":CHAT})).unwrap();
+            let deletion = commands.delete_chat(input, ownership.clone(), settings, &|_| {});
+            let retire = async {
+                ports.aborting.notified().await;
+                assert!(chats.has_chat(CHAT));
+                assert!(!removed.get());
+                ports.abort.notify_one();
+            };
+            let (reply, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(deletion, retire)
+            })
+            .await
+            .unwrap();
+            assert!(reply.unwrap().success);
+            assert!(removed.get());
+            assert!(!chats.has_chat(CHAT));
+            ownership.wait_for_provider_cleanup().await;
+        })
+        .await;
 }
 
 #[test]

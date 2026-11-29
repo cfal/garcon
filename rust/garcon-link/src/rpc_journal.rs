@@ -471,6 +471,34 @@ mod tests {
     }
 
     #[test]
+    fn reconciliation_cannot_take_a_call_from_its_live_owner() {
+        let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
+        let first = owner("owner", RpcLane::Primary);
+        let replacement = owner("replacement", RpcLane::Primary);
+        journal.received(first.as_ref(), 1).unwrap();
+        let call = journal.begin(peer(&first), "running".to_owned());
+        let calls = [outstanding("running", "owner", 1)];
+        assert!(matches!(
+            journal.reconcile(&peer(&replacement), &calls),
+            Err(JournalError::ReconciliationOwnershipMismatch)
+        ));
+        assert_eq!(
+            journal.reconcile(&peer(&first), &calls).unwrap()[0].state,
+            Pending
+        );
+        assert!(!call.signal.is_cancelled());
+
+        journal.owner_lost(&peer(&first));
+        assert_eq!(
+            journal.reconcile(&peer(&replacement), &calls).unwrap()[0].state,
+            Pending
+        );
+        finish(&journal, &call, "reply");
+        assert!(first.offered.borrow().is_empty());
+        assert_eq!(*replacement.offered.borrow(), ["reply"]);
+    }
+
+    #[test]
     fn reconciles_running_completed_never_received_and_forgotten_calls_of_a_lost_session() {
         let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
         let first = owner("session-1", RpcLane::Primary);
@@ -507,6 +535,45 @@ mod tests {
         );
         assert_eq!(*first.offered.borrow(), ["completed-reply"]);
         assert!(!journal.has("abandoned"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_backpressured_reply_waits_for_the_delivery_retry_delay() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
+                let receiver = owner("receiver", RpcLane::Primary);
+                receiver.accepting.set(false);
+                let call = journal.begin(peer(&receiver), "call".to_owned());
+                finish(&journal, &call, "reply");
+                receiver.accepting.set(true);
+                tokio::time::sleep(Duration::from_millis(DELIVERY_RETRY_MS - 1)).await;
+                assert!(receiver.offered.borrow().is_empty());
+                tokio::time::sleep(Duration::from_millis(2)).await;
+                assert_eq!(*receiver.offered.borrow(), ["reply"]);
+                journal.dispose();
+            })
+            .await;
+    }
+
+    #[test]
+    fn a_bulk_reply_at_the_retention_limit_can_still_be_reconciled() {
+        let journal = RpcReplyJournal::new(RpcReplyJournalOptions {
+            retained_bytes: Some(100),
+            bulk_retained_bytes: Some(10),
+        });
+        let first = owner("first", RpcLane::Bulk);
+        let second = owner("second", RpcLane::Bulk);
+        journal.received(first.as_ref(), 1).unwrap();
+        let call = journal.begin(peer(&first), "call".into());
+        finish(&journal, &call, "0123456789");
+        journal.owner_lost(&peer(&first));
+        let states = journal
+            .reconcile(&peer(&second), &[outstanding("call", "first", 1)])
+            .unwrap();
+        assert_eq!(states[0].state, Pending);
+        journal.deliver();
+        assert_eq!(*second.offered.borrow(), ["0123456789"]);
     }
 
     #[tokio::test(start_paused = true)]

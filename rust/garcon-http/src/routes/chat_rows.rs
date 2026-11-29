@@ -10,10 +10,11 @@ use garcon_chats::chat_row_service::ChatRowService;
 use garcon_contract::{
     chat_id::ChatId,
     chat_row_contracts::{
-        AddChatRowRequest, ChatRowUnpairedSurrogates,
+        AddChatRowRequest, AddChatRowResponse, ChatRowTargetResponse, ChatRowUnpairedSurrogates,
         parse_add_chat_row_request_with_unpaired_surrogates,
     },
 };
+use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::parse_with_unpaired_surrogate_fields;
 use http::{
     HeaderValue, Method, StatusCode,
@@ -21,6 +22,7 @@ use http::{
 };
 use http_body_util::BodyExt;
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
@@ -30,9 +32,22 @@ use crate::{
 };
 
 pub fn create_chat_row_routes(service: &Rc<ChatRowService>) -> RouteMap<Route> {
-    let targets = Rc::clone(service);
+    let targets = service.clone();
+    let rows = service.clone();
+    chat_row_routes(
+        async move |chat, signal| targets.target(chat, signal).await,
+        async move |input, signal| rows.add(input, signal).await,
+    )
+}
+
+fn chat_row_routes(
+    target: impl AsyncFn(&str, &CancellationToken) -> ExecutorResult<ChatRowTargetResponse> + 'static,
+    add: impl AsyncFn(AddChatRowRequest, &CancellationToken) -> ExecutorResult<AddChatRowResponse>
+    + 'static,
+) -> RouteMap<Route> {
+    let target = Rc::new(target);
     let get = Route::new(Default::default(), move |request, url, _| {
-        let service = Rc::clone(&targets);
+        let target = target.clone();
         async move {
             let result = async {
                 let raw_id = url
@@ -44,18 +59,16 @@ pub fn create_chat_row_routes(service: &Rc<ChatRowService>) -> RouteMap<Route> {
                     })?;
                 let chat_id = ChatId::parse_str(&raw_id)
                     .map_err(|error| DomainError::new_validation(error.to_string()))?;
-                let response = service
-                    .target(chat_id.as_str(), request.body().cancellation())
-                    .await?;
+                let response = target(chat_id.as_str(), request.body().cancellation()).await?;
                 Ok(json_response(StatusCode::OK, &response)?)
             }
             .await;
             no_store(result)
         }
     });
-    let rows = Rc::clone(service);
+    let add = Rc::new(add);
     let post = Route::new(Default::default(), move |request, _, _| {
-        let service = Rc::clone(&rows);
+        let add = add.clone();
         async move {
             let signal = request.body().cancellation().clone();
             let input = match read_chat_row_request(request).await {
@@ -66,7 +79,7 @@ pub fn create_chat_row_routes(service: &Rc<ChatRowService>) -> RouteMap<Route> {
                 Err(error) => return Err(error),
             };
             let result = async {
-                let response = service.add(input, &signal).await?;
+                let response = add(input, &signal).await?;
                 Ok(json_response(StatusCode::OK, &response)?)
             }
             .await;
@@ -122,6 +135,7 @@ fn parse_chat_row_body(text: &str) -> Result<AddChatRowRequest, Box<dyn Error>> 
 
 #[cfg(test)]
 mod tests {
+    mod routes;
     use super::*;
 
     fn body(title: &str, content: &str) -> String {

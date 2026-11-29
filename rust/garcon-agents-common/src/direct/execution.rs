@@ -14,7 +14,7 @@ use garcon_interface::host::AgentApiProviderReader;
 use garcon_interface::producer::AgentEstablishedSession;
 use garcon_interface::resources::ExecutorResult;
 
-use crate::execution::resolve_endpoint::resolve_agent_endpoint;
+use crate::execution::resolve_endpoint::resolve_agent_endpoint_with_admission;
 use crate::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeExecution, AgentRuntimeExecutionContext, AgentRuntimePublisher,
     AgentRuntimeResumeRequest, AgentRuntimeStartRequest, runtime_operation,
@@ -36,18 +36,21 @@ impl<R: DirectCompatibleRuntime> DirectExecution<R> {
         &self,
         request: &mut AgentRuntimeExecutionContext,
     ) -> ExecutorResult<DirectEndpointRuntime> {
-        let signal = request.admission.signal();
-        resolve_agent_endpoint(self.api_providers.as_ref(), request.endpoint.take(), signal)
-            .await?
-            .ok_or_else(|| {
-                AgentIntegrationError::new(
-                    AgentIntegrationErrorCode::INVALID_ENDPOINT,
-                    "A compatible API provider endpoint is required",
-                    false,
-                    None,
-                )
-                .into()
-            })
+        resolve_agent_endpoint_with_admission(
+            self.api_providers.as_ref(),
+            request.endpoint.take(),
+            request.admission.as_ref(),
+        )
+        .await?
+        .ok_or_else(|| {
+            AgentIntegrationError::new(
+                AgentIntegrationErrorCode::INVALID_ENDPOINT,
+                "A compatible API provider endpoint is required",
+                false,
+                None,
+            )
+            .into()
+        })
     }
 
     pub fn is_running(&self, id: &str) -> bool {

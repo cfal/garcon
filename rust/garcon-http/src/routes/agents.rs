@@ -82,9 +82,10 @@ pub fn create_agent_routes(services: Rc<AgentCatalogRoutes>) -> RouteMap<Route> 
             let services = services.clone();
             async move {
                 let body = read_json_body(request).await?;
-                write_login(&services, &body, action)
-                    .await
-                    .or_else(|error| login_error(error.as_ref(), action))
+                write_login_response(&body, action, |agent, executor| {
+                    validate_agent(&services, agent, executor, action)
+                })
+                .await
             }
         });
         routes
@@ -164,17 +165,30 @@ async fn login_status(
         Ok(capabilities) => capabilities,
         Err(message) => return bad_request(&message),
     };
-    let instance = services.executors.ready_instance_id(executor)?;
-    let status = on_login_instance(
+    read_login_status(
+        capabilities,
         || services.executors.ready_instance_id(executor),
-        Some(&instance),
-        async {
-            match capabilities.login_status {
-                Some(login) => login.login_status(expected_session).await,
-                None => Ok(AgentAuthLoginStatus::Idle { running: false }),
-            }
-        },
+        expected_session,
+        &services.response_cache,
+        executor,
     )
+    .await
+}
+
+async fn read_login_status(
+    capabilities: AgentAuthLoginCapabilities,
+    current_instance: impl Fn() -> Result<String, DomainError>,
+    expected_session: Option<&str>,
+    cache: &ModelCatalogResponseCache,
+    executor: &str,
+) -> RouteResult {
+    let instance = current_instance()?;
+    let status = on_login_instance(current_instance, Some(&instance), async {
+        match capabilities.login_status {
+            Some(login) => login.login_status(expected_session).await,
+            None => Ok(AgentAuthLoginStatus::Idle { running: false }),
+        }
+    })
     .await?;
     match status {
         AgentAuthLoginStatus::Succeeded {
@@ -182,7 +196,7 @@ async fn login_status(
             session_id,
         } => {
             if expected_session == Some(session_id.as_str()) {
-                services.response_cache.clear(Some(executor));
+                cache.clear(Some(executor));
             }
             Ok(json_response(
                 StatusCode::OK,
@@ -197,12 +211,14 @@ async fn login_status(
     }
 }
 
+type LoginCapabilities = Result<Result<AgentAuthLoginCapabilities, String>, DomainError>;
+
 fn validate_agent(
     services: &AgentCatalogRoutes,
     agent: &str,
     executor: &str,
     action: Login,
-) -> Result<Result<AgentAuthLoginCapabilities, String>, DomainError> {
+) -> LoginCapabilities {
     services.agents.directory.require_ready(Some(executor))?;
     let Some(integration) = services.agents.directory.get(agent, Some(executor)) else {
         return Ok(Err(format!("Unknown agent: {agent}")));
@@ -223,7 +239,21 @@ fn validate_agent(
     }
 }
 
-async fn write_login(services: &AgentCatalogRoutes, body: &Value, action: Login) -> RouteResult {
+async fn write_login_response(
+    body: &Value,
+    action: Login,
+    validate: impl FnOnce(&str, &str) -> LoginCapabilities,
+) -> RouteResult {
+    write_login(body, action, validate)
+        .await
+        .or_else(|error| login_error(error.as_ref(), action))
+}
+
+async fn write_login(
+    body: &Value,
+    action: Login,
+    validate: impl FnOnce(&str, &str) -> LoginCapabilities,
+) -> RouteResult {
     let executor = parse_executor_id(&body["executorId"])
         .ok_or_else(|| DomainError::new_validation("Invalid executor ID"))?;
     let Some(agent) = body["agentId"].as_str().filter(|value| !value.is_empty()) else {
@@ -239,7 +269,7 @@ async fn write_login(services: &AgentCatalogRoutes, body: &Value, action: Login)
             return bad_request("sessionId is required");
         }
     }
-    let login = match validate_agent(services, agent, &executor, action)? {
+    let login = match validate(agent, &executor)? {
         Ok(login) => login,
         Err(message) => return bad_request(&message),
     };
@@ -319,6 +349,7 @@ fn login_error(error: &(dyn Error + 'static), action: Login) -> RouteResult {
 
 #[cfg(test)]
 mod tests {
+    mod login;
     use super::*;
     use std::cell::Cell;
 

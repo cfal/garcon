@@ -83,7 +83,7 @@ async function readFileEntry({ path, target, mode, copy, sideCars, normalize }: 
   // checkpoints nothing: a restart finds the directory as the server left it.
   for (const suffix of sideCars) await copyFile(`${target}${suffix}`, `${copy}${suffix}`);
   await copyFile(target, copy);
-  const beside = sideCars.map((suffix) => `${path}${suffix}`);
+  const beside = sideCars.map((suffix) => normalize(`${path}${suffix}`));
   return { kind: 'sqlite', mode, ...readDatabase(copy, normalize), ...(beside.length > 0 ? { sideCars: beside } : {}) };
 }
 
@@ -108,7 +108,7 @@ export async function diskSnapshot(dirs: Pick<ParityDirectories, 'root' | 'confi
       const info = await lstat(target);
       const name = normalize(path) as string;
       const mode = (info.mode & 0o777).toString(8).padStart(4, '0');
-      if (info.isSymbolicLink()) files[name] = { kind: 'symlink', target: await readlink(target) };
+      if (info.isSymbolicLink()) files[name] = { kind: 'symlink', target: normalize(await readlink(target)) };
       else if (info.isFile()) {
         files[name] = await readFileEntry({
           path, target, mode, copy: join(scratch, String(index)),

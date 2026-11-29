@@ -345,3 +345,128 @@ impl StagingViews {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
+        store::{InitializeViewInput, StageViewInput, TranscriptLedgerStoreOptions},
+    };
+    use rusqlite::Connection;
+    use serde_json::json;
+
+    fn notice(message: String) -> LedgerRowDraft {
+        LedgerRowDraft {
+            at: "2026-01-01T00:00:00.000Z".into(),
+            provider_meta: None,
+            data: LedgerRowData::Notice {
+                message,
+                detail: LedgerNoticeDetail::Other(json!({"type":"ordinary-notice"}).into()),
+            },
+        }
+    }
+
+    #[test]
+    fn seeds_through_the_atomic_path_up_to_the_single_batch_row_limit() {
+        let staging = StagingViews::default();
+        let rows = vec![notice("synthetic".into()); BULK_WRITE_ROWS + 1];
+        assert!(staging.fits_one_transaction(&rows[..BULK_WRITE_ROWS]));
+        assert!(!staging.fits_one_transaction(&rows));
+    }
+
+    #[tokio::test]
+    async fn staging_yields_before_the_next_row_at_the_exact_payload_budget() {
+        let workspace = tempfile::tempdir().unwrap();
+        let store = TranscriptLedgerStore::new(
+            workspace.path().to_str().unwrap(),
+            TranscriptLedgerStoreOptions::default(),
+        )
+        .unwrap();
+        store
+            .initialize_current_view(
+                "chat",
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+        let empty = notice(String::new());
+        let overhead = utf16::len(
+            &encode_draft(&empty, &mut HashSet::new())
+                .unwrap()
+                .encoded
+                .payload_json,
+        );
+        let half_budget = notice("x".repeat(BULK_WRITE_BYTES / 2 - overhead));
+        let rows = [half_budget.clone(), half_budget, notice("next".into())];
+        let view_id = transcript_view_id("staging").unwrap();
+        let mut staging = std::pin::pin!(store.stage_view(
+            "chat",
+            StageViewInput {
+                view_id,
+                content_start_ordinal: 1,
+                rows: &rows
+            }
+        ));
+        assert!(futures::poll!(&mut staging).is_pending());
+        let db = Connection::open(workspace.path().join("chat/ledger.sqlite")).unwrap();
+        let committed: i64 = db
+            .query_row(
+                "SELECT count(*) FROM transcript_rows WHERE view_id = 'staging'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(committed, 2);
+        staging.await.unwrap();
+    }
+
+    #[test]
+    fn a_stale_discard_cannot_release_retention_of_the_same_view_in_a_new_generation() {
+        let workspace = tempfile::tempdir().unwrap();
+        let store = TranscriptLedgerStore::new(
+            workspace.path().to_str().unwrap(),
+            TranscriptLedgerStoreOptions::default(),
+        )
+        .unwrap();
+        let staging = StagingViews::default();
+        let view_id = transcript_view_id("same-view").unwrap();
+        staging.retain("chat", &view_id);
+        let old = staging.generation("chat");
+        staging.abandon("chat");
+        staging.retain("chat", &view_id);
+
+        assert!(!staging.discard_step(&store, "chat", &view_id, old));
+        assert!(staging.retained("chat").contains(view_id.as_str()));
+        assert!(!staging.discard_step(&store, "chat", &view_id, staging.generation("chat")));
+        assert!(staging.retained("chat").is_empty());
+    }
+
+    #[test]
+    fn an_abandoned_staging_discard_does_not_warn_about_a_cleanup_failure() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                concat!(module_path!(), "::a_stale_discard_cannot_release_retention_of_the_same_view_in_a_new_generation")
+                    .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+                    .unwrap(),
+                "--nocapture",
+            ])
+            .env(garcon_base::log::LOG_LEVEL_VARIABLE, "warn")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("Transcript staging view cleanup failed"),
+            "{stderr}"
+        );
+    }
+}

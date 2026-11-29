@@ -487,6 +487,171 @@ async fn captures_output_before_later_result_retention_pressure_expires_it() {
 }
 
 #[tokio::test]
+async fn published_receipt_keeps_its_result_and_terminal_when_late_notifications_arrive() {
+    let ledger = ledger(CommandLedgerOptions::default());
+    let accepted = accept(&ledger, "first").await;
+    ledger
+        .settle_terminal(&accepted.key, CommandTerminalStatus::Failed, [])
+        .await
+        .unwrap();
+    let public = ledger
+        .mark_public_terminal("chat", "first", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(public.status, CommandLedgerStatus::Failed);
+    assert!(public.run_terminal_observed().is_none());
+    set_text(&ledger, "first", "Synthetic late result").await;
+    let late_terminal = ledger
+        .mark_public_terminal("chat", "first", Some(InterruptionReason::UserStop))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(late_terminal, public);
+    assert_eq!(ledger.get_turn_record("chat", "first").await, Some(public));
+}
+
+#[tokio::test]
+async fn result_retention_pressure_keeps_unpublished_and_empty_finals() {
+    let ledger = ledger(CommandLedgerOptions {
+        total_turn_result_byte_limit: Some(4.0),
+        ..Default::default()
+    });
+    let empty = accept(&ledger, "empty").await;
+    set_text(&ledger, "empty", "").await;
+    ledger
+        .settle_terminal(&empty.key, CommandTerminalStatus::Finished, [])
+        .await
+        .unwrap();
+    let empty = ledger
+        .mark_public_terminal("chat", "empty", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        empty.turn_result(),
+        Some(&CommandTurnResult::Available {
+            text: String::new(),
+            bytes: 0,
+        })
+    );
+    let held = accept(&ledger, "held").await;
+    set_text(&ledger, "held", "1234").await;
+    ledger
+        .settle_terminal(&held.key, CommandTerminalStatus::Finished, [])
+        .await
+        .unwrap();
+    accept(&ledger, "next").await;
+    set_text(&ledger, "next", "5678").await;
+
+    assert_eq!(ledger.get_turn_record("chat", "empty").await, Some(empty));
+    let held = ledger.get_turn_record("chat", "held").await.unwrap();
+    assert!(held.public_terminal_at().is_none());
+    assert_eq!(
+        held.turn_result(),
+        Some(&CommandTurnResult::Available {
+            text: "1234".into(),
+            bytes: 4,
+        })
+    );
+    assert_eq!(
+        ledger
+            .get_turn_record("chat", "next")
+            .await
+            .unwrap()
+            .turn_result(),
+        Some(&CommandTurnResult::Unavailable {
+            reason: UnavailableTurnResultReason::RetentionPressure,
+        })
+    );
+}
+
+#[tokio::test]
+async fn rolling_back_a_deletion_only_changes_its_unpublished_receipts() {
+    let ledger = ledger(CommandLedgerOptions::default());
+    accept(&ledger, "published").await;
+    let published = ledger
+        .mark_public_terminal("chat", "published", Some(InterruptionReason::ChatDeleted))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut other_input = input("agent-run", "other", Some("other"));
+    other_input.chat_id = "other-chat".into();
+    ledger.accept(&other_input).await.unwrap();
+    accept(&ledger, "pending").await;
+    ledger.begin_chat_deletion("chat");
+    ledger.begin_chat_deletion("other-chat");
+    let other = ledger
+        .mark_public_terminal("other-chat", "other", Some(InterruptionReason::ChatDeleted))
+        .await
+        .unwrap()
+        .unwrap();
+    let pending = ledger
+        .mark_public_terminal("chat", "pending", Some(InterruptionReason::ChatDeleted))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(pending.public_terminal_at().is_none());
+
+    ledger.cancel_chat_deletion("chat").await.unwrap();
+
+    let resumed = ledger.get_turn_record("chat", "pending").await.unwrap();
+    assert_eq!(
+        resumed.interruption_reason(),
+        Some(&InterruptionReason::UserStop)
+    );
+    assert!(resumed.public_terminal_at().is_some());
+    assert_eq!(
+        ledger.get_turn_record("chat", "published").await,
+        Some(published)
+    );
+    assert_eq!(
+        ledger.get_turn_record("other-chat", "other").await,
+        Some(other)
+    );
+}
+
+#[test]
+fn only_image_arrays_compact_attachment_data_in_command_identity() {
+    let image = json!({"mimeType": "image/png", "data": "synthetic"});
+    let metadata = json!({"data": "opaque", "kind": "synthetic"});
+    let payload = Opaque::from_value(json!({
+        "images": [image],
+        "settings": {"entries": [metadata]},
+    }));
+    let compacted = compact_command_payload(&payload);
+    assert_eq!(
+        compacted.as_value()["settings"],
+        payload.as_value()["settings"]
+    );
+    assert_eq!(
+        compacted.as_value()["images"][0]["dataLength"].as_f64(),
+        Some(9.0)
+    );
+    assert!(compacted.as_value()["images"][0].get("data").is_none());
+}
+
+#[tokio::test]
+async fn a_clock_outside_the_date_range_reports_a_range_error() {
+    let ledger = CommandLedger::new(
+        CommandLedgerOptions::default(),
+        Rc::new(ManualClock::new(i64::MAX)),
+    )
+    .unwrap();
+    let error: Box<dyn std::error::Error> = Box::new(
+        ledger
+            .accept(&input("agent-run", "first", None))
+            .await
+            .unwrap_err(),
+    );
+    let ErrorInput::Diagnostic(diagnostic) = execution_error_input(error.as_ref()) else {
+        panic!("ledger error metadata was erased");
+    };
+    assert_eq!(diagnostic.diagnostic_metadata().name, "RangeError");
+    assert_eq!(error.to_string(), "Invalid Date");
+}
+
+#[tokio::test]
 async fn bounds_retained_steering_identities_and_gets_the_error_through_erasure() {
     let ledger = ledger(CommandLedgerOptions {
         record_limit: Some(0.0),

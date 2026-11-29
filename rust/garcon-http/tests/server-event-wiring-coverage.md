@@ -35,7 +35,7 @@ References in the table:
 | forgets activity for failed starts that never registered a chat | Wiring contract: `forgets_activity_for_failed_starts_that_never_registered_a_chat`. |
 | retains pre-adoption run authority when an existing chat settles | Wiring contract: `retains_pre_adoption_run_authority_when_an_existing_chat_settles`. |
 | keeps Stop behind transcript fanout with multiple synchronous observers | Wiring contract: `keeps_stop_behind_transcript_fanout_with_multiple_synchronous_observers` drives the coordinator and both registry listeners against held fanout. |
-| retains %s cwd failure after ${outcome} and publishes its notice before terminal UI | Missing: adapter coverage alone does not assert notice order for the six outcome/failure combinations. |
+| retains %s cwd failure after ${outcome} and publishes its notice before terminal UI | Ordering: `publishes_working_directory_notice_and_idle_phase_before_reporting_failure` holds the committed notice before fanout. Missing: the full provider outcome and persistence failure matrix. |
 | startup does not drain empty queues or read transcripts for Telegram: enabled=%p | Availability covers no startup queue wake. Missing: transcript read assertion with and without Telegram. |
 | notifies once after a direct turn and its queued follow-up using committed live context | Missing: attention unit traces are not an end-to-end direct/queued fanout assertion. |
 | notifies after a %s dispatch fails before a ledger run begins | Missing. |
@@ -51,9 +51,9 @@ References in the table:
 | broadcasts the selection-change notice before its per-chat invalidation | Lifecycle: `preamble_invalidation_waits_for_chat_messages_and_skips_deleted_chats`. |
 | [TLV5-L03.02-CORE-UNIT-01] broadcasts committed rows before terminal-driven lifecycle state | Lifecycle: `committed_message_fanout_precedes_terminal_processing_and_finished_event`. |
 | publishes working, actionable permission, resumed work and settled results in the queued fanout | Missing: permission service and final fanout have separate tests, not this sequence. |
-| fails a successful process receipt when cwd settlement fails without publishing success | Missing. |
+| fails a successful process receipt when cwd settlement fails without publishing success | Ordering: `publishes_working_directory_notice_and_idle_phase_before_reporting_failure`. |
 | removes a validated permission through the production registry listener chain without a terminal fact | Missing: runtime router tests claim settlement; browser mutation without a terminal is not pinned. |
-| preserves interrupted completion outcomes in the browser contract | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, interrupted variant. |
+| preserves interrupted completion outcomes in the browser contract | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, interrupted variant. Ordering: `provider_interruption_retires_running_before_publishing` and `terminal_during_stop_retires_stopping_before_abort_returns`. |
 | captures only the committed final response before terminal settlement | Lifecycle: `committed_message_fanout_precedes_terminal_processing_and_finished_event` asserts the committed response. Missing: rejection of an uncommitted response. |
 | broadcasts committed output before a failed run transition | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, failed variant. |
 | publishes a dispatch failure once when %s reports first | Lifecycle: `deduplicates_agent_and_queue_failure_by_turn_and_settles_the_command` (queue first); wiring contract: `publishes_a_dispatch_failure_once_when_the_agent_reports_first`. |

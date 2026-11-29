@@ -49,7 +49,7 @@ pub fn create_api_provider_routes(
                         Ok(executor) => {
                             respond(service.create(body, &executor).await, StatusCode::CREATED)
                         }
-                        Err(error) => provider_error(&error),
+                        Err(error) => provider_storage_error(&error),
                     },
                     ProfileMutation::Update => {
                         let Some(id) = query_value(&url, "id").filter(|id| !id.is_empty()) else {
@@ -154,7 +154,7 @@ fn delete_profile(
                 );
             };
             if query_value(&url, "acknowledgeSharedImpact").as_deref() != Some("true") {
-                return provider_error(&DomainError::new_validation(
+                return provider_storage_error(&DomainError::new_validation(
                     "Deleting a shared profile requires acknowledgement of its impact on other workspaces.",
                 ));
             }
@@ -166,7 +166,7 @@ fn delete_profile(
                     clear_catalog();
                     Ok(json_response(StatusCode::OK, &Deleted { success: true })?)
                 }
-                Err(error) => provider_error(error.as_ref()),
+                Err(error) => provider_storage_error(error.as_ref()),
             }
         }
     })
@@ -175,11 +175,11 @@ fn delete_profile(
 fn respond(result: Result<impl Serialize, Box<dyn Error>>, status: StatusCode) -> RouteResult {
     match result {
         Ok(body) => Ok(json_response(status, &body)?),
-        Err(error) => provider_error(error.as_ref()),
+        Err(error) => provider_storage_error(error.as_ref()),
     }
 }
 
-fn provider_error(error: &(dyn Error + 'static)) -> RouteResult {
+pub(super) fn provider_storage_error(error: &(dyn Error + 'static)) -> RouteResult {
     if renamed_write(error) {
         let unavailable = DomainError::new(
             ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE,
@@ -189,6 +189,10 @@ fn provider_error(error: &(dyn Error + 'static)) -> RouteResult {
         );
         return unknown_error_response(&unavailable);
     }
+    provider_error(error)
+}
+
+pub(super) fn provider_error(error: &(dyn Error + 'static)) -> RouteResult {
     let corrupt = error.is::<CorruptStateFileError>()
         || matches!(
             error.downcast_ref::<ReadJsonStateError>(),
@@ -199,3 +203,6 @@ fn provider_error(error: &(dyn Error + 'static)) -> RouteResult {
     }
     Ok(json_error_from_unknown(ErrorInput::Error(error), Some(400.0), None, None)?.map(Some))
 }
+
+#[cfg(test)]
+mod tests;

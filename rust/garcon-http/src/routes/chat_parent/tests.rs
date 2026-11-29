@@ -1,0 +1,213 @@
+use std::{cell::Cell, path::Path};
+
+use garcon_base::{
+    json_file_store::{JsonFileStore, testing::fail_directory_sync},
+    keyed_lock::KeyedLock,
+};
+use garcon_chats::{
+    registry_contracts::ChatRegistrySnapshot,
+    store::{ChatRegistry, ChatRegistryOptions, RegistryWriteFailure, RegistryWriter},
+};
+use http::Request;
+use serde_json::{Value, json};
+use tokio::task::LocalSet;
+use url::Url;
+
+use crate::{
+    http_route::invoke_raw_route,
+    http_route_types::{HttpRouteContext, RouteBody},
+    listener::RequestBody,
+};
+
+use super::*;
+
+const PATH: &str = "/api/v1/chats/parent";
+const CHILD: &str = "1783725900000200";
+const PARENT: &str = "1783725900000201";
+const OTHER: &str = "1783725900000202";
+
+struct Writer {
+    writes: Cell<usize>,
+    refuse: bool,
+}
+
+#[async_trait::async_trait(?Send)]
+impl RegistryWriter for Writer {
+    async fn write(
+        &self,
+        path: &Path,
+        snapshot: &ChatRegistrySnapshot,
+    ) -> Result<(), RegistryWriteFailure> {
+        self.writes.set(self.writes.get() + 1);
+        if self.refuse {
+            return Err(RegistryWriteFailure {
+                renamed: false,
+                cause: std::io::Error::other("synthetic private destination").into(),
+            });
+        }
+        RegistryWriter::write(&JsonFileStore::default(), path, snapshot).await
+    }
+}
+
+async fn fixture(root: &Path, writer: Rc<Writer>) -> Rc<ChatParentMutationService> {
+    let chat = |parent: Option<&str>| {
+        json!({"agentId":"shell", "projectPath":"/synthetic",
+        "agentOwnershipEpoch":"fixture-epoch", "agentSettingsById":{}, "carryOverSegments":[],
+        "parentChatId":parent, "lineage":null, "nativeSeedReceipt": null,
+        "carryOverMigrationQuarantine": null})
+    };
+    tokio::fs::write(
+        root.join("chats.json"),
+        json!({"version":6,"sessions":{
+            (CHILD):chat(Some(PARENT)), (PARENT):chat(None),
+        }})
+        .to_string(),
+    )
+    .await
+    .unwrap();
+    let registry = ChatRegistry::open_with_options(
+        root,
+        ChatRegistryOptions {
+            writer,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    Rc::new(ChatParentMutationService::new(
+        registry,
+        Rc::new(KeyedLock::new()),
+    ))
+}
+
+async fn put(routes: &RouteMap<Route>, body: Value) -> (u16, Value) {
+    let url = Url::parse(&format!("http://localhost{PATH}")).unwrap();
+    let request = Request::put(url.as_str())
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(RequestBody::buffered(
+            serde_json::to_vec(&body).unwrap().into(),
+            Default::default(),
+        ))
+        .unwrap();
+    let reply = invoke_raw_route(
+        &routes[PATH][&Method::PUT],
+        request,
+        url,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    )
+    .await
+    .unwrap();
+    let RouteBody::Buffered(Some(body)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    (
+        reply.status().as_u16(),
+        garcon_js::json::from_slice(body).unwrap(),
+    )
+}
+
+async fn saved_parent(root: &Path) -> Value {
+    let disk: Value =
+        garcon_js::json::from_slice(&tokio::fs::read(root.join("chats.json")).await.unwrap())
+            .unwrap();
+    disk["sessions"][CHILD]["parentChatId"].clone()
+}
+
+#[tokio::test]
+async fn passes_only_validated_desired_state_to_the_service() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let writer = Rc::new(Writer {
+                writes: Cell::new(0),
+                refuse: false,
+            });
+            let service = fixture(root.path(), writer.clone()).await;
+            let routes = create_chat_parent_routes(service.clone());
+            for body in [
+                json!({"chatId":CHILD}),
+                json!({"chatId":CHILD,"parentChatId":"title"}),
+                json!({"chatId":CHILD,"parentChatId":PARENT,"relation":"fork"}),
+            ] {
+                assert_eq!(put(&routes, body).await.0, 400);
+            }
+            assert_eq!(writer.writes.get(), 0);
+            assert_eq!(saved_parent(root.path()).await, PARENT);
+            assert_eq!(
+                put(&routes, json!({"chatId":CHILD,"parentChatId":null})).await,
+                (
+                    200,
+                    json!({"success":true,"chatId":CHILD,"parentChatId":null,"changed":true})
+                )
+            );
+            assert_eq!(writer.writes.get(), 1);
+            assert!(saved_parent(root.path()).await.is_null());
+            service.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn preserves_s_errors() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let writer = Rc::new(Writer {
+                writes: Cell::new(0),
+                refuse: false,
+            });
+            let service = fixture(root.path(), writer.clone()).await;
+            let routes = create_chat_parent_routes(service.clone());
+            for (child, parent, status, code) in [
+                (OTHER, PARENT, 404, "SESSION_NOT_FOUND"),
+                (CHILD, OTHER, 404, "PARENT_CHAT_NOT_FOUND"),
+                (PARENT, CHILD, 409, "CHAT_PARENT_CYCLE"),
+            ] {
+                let (actual, body) =
+                    put(&routes, json!({"chatId":child,"parentChatId":parent})).await;
+                assert_eq!(actual, status, "{body}");
+                assert_eq!(body["success"], false);
+                assert_eq!(body["errorCode"], code);
+            }
+            assert_eq!(writer.writes.get(), 0);
+            service.drain().await;
+            for (fail_before, status, code, retryable) in [
+                (true, 503, "CHAT_PARENT_SAVE_FAILED", true),
+                (false, 503, "CHAT_PARENT_SAVE_UNKNOWN", false),
+            ] {
+                let service = fixture(
+                    root.path(),
+                    Rc::new(Writer {
+                        writes: Cell::new(0),
+                        refuse: fail_before,
+                    }),
+                )
+                .await;
+                let routes = create_chat_parent_routes(service.clone());
+                let failure = (!fail_before).then(|| fail_directory_sync(root.path()));
+                let (actual, body) =
+                    put(&routes, json!({"chatId":CHILD,"parentChatId":null})).await;
+                drop(failure);
+                assert_eq!(actual, status, "{body}");
+                assert_eq!(body["success"], false);
+                assert_eq!(body["errorCode"], code);
+                assert_eq!(body["retryable"], retryable);
+                assert!(
+                    !body["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("private destination")
+                );
+                assert_eq!(
+                    saved_parent(root.path()).await,
+                    if fail_before {
+                        json!(PARENT)
+                    } else {
+                        Value::Null
+                    }
+                );
+                service.drain().await;
+            }
+        })
+        .await;
+}

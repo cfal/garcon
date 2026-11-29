@@ -280,6 +280,99 @@ impl SearchFrameSource for HeldFailure {
     }
 }
 
+#[tokio::test]
+async fn duplicate_jobs_fail_and_a_source_failure_does_not_stop_later_jobs() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let service = service(dir.path(), Rc::new(Logs::default()));
+            service.enable(&CancellationToken::new()).await.unwrap();
+
+            let (entered, entry) = oneshot::channel();
+            let (release, hold) = oneshot::channel();
+            let mut failing = sync_request(CHAT, 1, vec![]);
+            let source = RefCell::new(Some(HeldFailure {
+                entered: Some(entered),
+                release: Some(hold),
+            }));
+            failing.source = Rc::new(move |_| Box::new(source.borrow_mut().take().unwrap()));
+            let owner = service.clone();
+            let first = tokio::task::spawn_local(async move { owner.sync_chat(failing).await });
+            timeout(Duration::from_secs(3), entry)
+                .await
+                .unwrap()
+                .unwrap();
+
+            assert!(matches!(
+                timeout(
+                    Duration::from_secs(3),
+                    service.sync_chat(sync_request(CHAT, 1, vec![]))
+                )
+                .await
+                .expect("a duplicate is rejected without waiting for the active job"),
+                Err(SearchServiceError::JobConflict)
+            ));
+            release.send(()).unwrap();
+            assert_eq!(
+                first.await.unwrap().unwrap_err().to_string(),
+                "SYNTHETIC_SOURCE_FAILED"
+            );
+            service
+                .sync_chat(sync_request(
+                    OTHER,
+                    1,
+                    vec![TranscriptSearchSyncFrame {
+                        rows: vec![row(1, "Synthetic")],
+                        advance_to: 1,
+                    }],
+                ))
+                .await
+                .unwrap();
+            let states = service.chat_states().await.unwrap();
+            assert_eq!(states[0].chat_id, CHAT);
+            assert_eq!(states[0].status, SearchChatStatus::Failed);
+            assert_eq!(states[1].chat_id, OTHER);
+            assert_eq!(states[1].status, SearchChatStatus::Indexed);
+            eventually(|| service.status().chats.failed == 1).await;
+            assert_eq!(service.status().last_error_code, None);
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn restart_plans_a_covered_chat_without_requesting_its_source() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let signal = CancellationToken::new();
+            let first = service(dir.path(), Rc::new(Logs::default()));
+            first.enable(&signal).await.unwrap();
+            first
+                .sync_chat(sync_request(
+                    CHAT,
+                    1,
+                    vec![TranscriptSearchSyncFrame {
+                        rows: vec![row(1, "Synthetic")],
+                        advance_to: 1,
+                    }],
+                ))
+                .await
+                .unwrap();
+            let before = first.chat_states().await.unwrap();
+            first.close().await;
+
+            let restarted = service(dir.path(), Rc::new(Logs::default()));
+            restarted.enable(&signal).await.unwrap();
+            let mut covered = sync_request(CHAT, 1, vec![]);
+            covered.source = Rc::new(|_| panic!("restart requested the covered source"));
+            restarted.sync_chat(covered).await.unwrap();
+            assert_eq!(restarted.chat_states().await.unwrap(), before);
+            restarted.close().await;
+        })
+        .await;
+}
+
 struct VerifyDeletion {
     service: Rc<TranscriptSearchService>,
     finished: bool,
