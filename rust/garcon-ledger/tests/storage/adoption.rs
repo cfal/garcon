@@ -8,7 +8,10 @@ use std::{
 };
 
 use futures::{future::LocalBoxFuture, stream};
-use garcon_base::errors::{NamedError, error_metadata};
+use garcon_base::{
+    errors::{NamedError, error_metadata},
+    event_loop::EventLoopSteps,
+};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     chat_types::{ChatMessage, parse_chat_message},
@@ -30,8 +33,9 @@ use garcon_ledger::{
         TranscriptAdoptionIntegrations, TranscriptAdoptionOptions, TranscriptAdoptionRegistry,
         TranscriptAdoptionService, TranscriptFrozenHistory, TranscriptSessionCache,
     },
-    contracts::transcript_view_id,
+    contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
     errors::{LedgerError, safe_fence_diagnostic},
+    imported_drafts::{ImportedRow, imported_drafts},
     sqlite_operations::LedgerResult,
     store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions},
     view_reader::{TranscriptHistoryUnavailableError, TranscriptViewReader},
@@ -44,6 +48,64 @@ use tokio_util::sync::CancellationToken;
 const CHAT: &str = "1795856400000000";
 const VIEW: &str = "adoption-view";
 const AT: &str = "2026-11-28T09:00:00.000Z";
+
+#[tokio::test]
+async fn converts_a_long_history_in_bounded_steps_and_still_parses_its_garcon_elements() {
+    const HISTORY_ROWS: usize = 4_096;
+    let consumed = Rc::new(Cell::new(0));
+    let clock = consumed.clone();
+    let mut steps =
+        EventLoopSteps::with_clock("test:legacy-import", move || clock.get() as f64 * 2.0);
+    let rows = (0..=HISTORY_ROWS).map(|i| {
+        consumed.set(i + 1);
+        let (kind, content) = if i == HISTORY_ROWS {
+            ("assistant-message", "<garcon-get-chat-id />".into())
+        } else if i % 2 == 0 {
+            (
+                "user-message",
+                format!("<garcon-message from=\"1\">Request {i}</garcon-message> Synthetic text."),
+            )
+        } else {
+            (
+                "assistant-message",
+                format!("Reply {i}. <garcon-note>x</garcon-note> Synthetic text."),
+            )
+        };
+        ImportedRow {
+            message: message(json!({"type":kind, "timestamp":AT, "content":content})),
+            provider_meta: None,
+            preamble_application: None,
+        }
+    });
+    let now = || Ok(AT.into());
+    let mut conversion = std::pin::pin!(imported_drafts(rows, &now, &mut steps, None));
+    let drafts = poll_fn(|cx| {
+        let before = consumed.get();
+        let result = conversion.as_mut().poll(cx);
+        assert!(
+            consumed.get() - before <= 5,
+            "import exceeded one 10 ms step"
+        );
+        result
+    })
+    .await
+    .unwrap();
+    assert_eq!(drafts.len(), HISTORY_ROWS + 1);
+    for (i, row) in drafts[..HISTORY_ROWS].iter().enumerate() {
+        assert_eq!(row.at, AT);
+        if i % 2 == 0 {
+            assert!(matches!(&row.data, LedgerRowData::UserInput { detail }
+                if detail.message.content == format!("<garcon-message from=\"1\">Request {i}</garcon-message> Synthetic text.")));
+        } else {
+            assert!(
+                matches!(&row.data, LedgerRowData::ProviderRow { message: ChatMessage::Assistant(reply) }
+                if reply.content == format!("Reply {i}. <garcon-note>x</garcon-note> Synthetic text."))
+            );
+        }
+    }
+    assert!(matches!(&drafts[HISTORY_ROWS].data,
+        LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(detail), .. } if detail["type"] == "chat-id-request"));
+}
 
 #[derive(Default)]
 struct AdoptionWarnings(RefCell<Vec<Value>>);
