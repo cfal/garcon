@@ -102,10 +102,17 @@ impl ExecutionRuntimeApi for UnavailableLocalExecutor {
 #[cfg(test)]
 pub(super) mod rollback_fixture {
     use super::*;
+    use garcon_interface::execution_runtime::ExecutorServices;
     use std::cell::Cell;
 
     #[derive(Default)]
-    pub(in crate::server) struct DisposeProbe(pub Cell<usize>);
+    pub(in crate::server) struct DisposeProbe(pub Cell<usize>, Option<String>);
+
+    impl DisposeProbe {
+        pub(in crate::server) fn with_project_base_path(path: &str) -> Self {
+            Self(Cell::new(0), Some(path.to_owned()))
+        }
+    }
 
     #[async_trait::async_trait(?Send)]
     impl ExecutionRuntimeApi for DisposeProbe {
@@ -113,10 +120,27 @@ pub(super) mod rollback_fixture {
             LOCAL_EXECUTOR_ID
         }
         fn availability(&self) -> ExecutorAvailability {
-            ExecutorAvailability::Offline
+            if self.1.is_some() {
+                ExecutorAvailability::Ready
+            } else {
+                ExecutorAvailability::Offline
+            }
         }
         async fn get_info(&self, _: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
-            Err(unavailable())
+            let project_base_path = self.1.clone().ok_or_else(unavailable)?;
+            Ok(ExecutorInfo {
+                executor_id: LOCAL_EXECUTOR_ID.into(),
+                instance_id: "fixture-local".into(),
+                project_base_path,
+                integration_ids: vec![],
+                services: ExecutorServices {
+                    files: false,
+                    git: false,
+                    gh: false,
+                    terminals: false,
+                    directory_creation: false,
+                },
+            })
         }
         async fn get_agent_integration(
             &self,
