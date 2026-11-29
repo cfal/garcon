@@ -66,6 +66,39 @@ mod tests {
     }
 
     #[test]
+    fn only_clears_the_compaction_override_when_the_model_supplies_a_cap() {
+        const WINDOW: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+        let parent = pairs(&[(WINDOW, "500000"), ("CLAUDECODE", "nested")]);
+        let overrides = pairs(&[
+            (WINDOW, "600000"),
+            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+            ("ANTHROPIC_AUTH_TOKEN", "synthetic-credential"),
+        ]);
+        let get = |model, overrides| {
+            build_claude_cli_environment(model, parent.clone(), overrides).unwrap()
+        };
+        let capped = get("custom[922k]", overrides.clone());
+        assert!(!capped.contains_key(OsStr::new(WINDOW)));
+        assert!(!capped.contains_key(OsStr::new("CLAUDECODE")));
+        assert_eq!(
+            capped[OsStr::new("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")],
+            "1"
+        );
+        assert_eq!(
+            capped[OsStr::new("ANTHROPIC_AUTH_TOKEN")],
+            "synthetic-credential"
+        );
+        assert!(!get("custom[922k]", vec![]).contains_key(OsStr::new(WINDOW)));
+        assert_eq!(
+            get("custom[1m]", overrides.clone())[OsStr::new(WINDOW)],
+            "600000"
+        );
+        assert_eq!(get("custom", vec![])[OsStr::new(WINDOW)], "500000");
+        assert_eq!(parent[0].1, "500000");
+        assert_eq!(overrides[0].1, "600000");
+    }
+
+    #[test]
     fn recorded_cli_environments_match() {
         replay(
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/cli-environment"),

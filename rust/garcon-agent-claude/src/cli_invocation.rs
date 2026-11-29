@@ -198,15 +198,14 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn single_query_matches_the_original_binary_arguments_environment_and_output() {
-        use std::os::unix::fs::PermissionsExt;
-
         use garcon_agents_common::direct::conformance_host::conformance_host;
-        use tokio::{fs, process::Command, task::LocalSet};
+        use garcon_cases::fixtures::write_executable;
+        use tokio::{process::Command, task::LocalSet};
 
         LocalSet::new().run_until(async {
             let root = tempfile::tempdir().unwrap();
             let executable = root.path().join("fake-claude-query");
-            fs::write(&executable, r#"#!/bin/sh
+            write_executable(&executable, r#"#!/bin/sh
 if [ "$1" = --version ]; then
   printf '%s\n' '2.1.238 (Claude Code)'
   exit 0
@@ -214,8 +213,7 @@ fi
 [ "$GARCON_SYNTHETIC_QUERY" = expected ] || exit 2
 [ "$*" = '--print --no-session-persistence --model haiku --permission-mode default --effort high -p synthetic prompt' ] || exit 3
 printf ' synthetic answer \n'
-"#).await.unwrap();
-            fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).await.unwrap();
+"#, 0o700).unwrap();
             let host = conformance_host("claude", root.path()).unwrap();
             let actual = run_single_query(
                 "synthetic prompt".into(),
@@ -242,6 +240,43 @@ printf ' synthetic answer \n'
             assert!(original.status.success(), "{}", String::from_utf8_lossy(&original.stderr));
             assert_eq!(actual.as_bytes(), original.stdout);
             assert_eq!(actual, " synthetic answer \n");
+        }).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn uses_the_same_argument_and_environment_policy_for_a_one_shot_query() {
+        use garcon_agents_common::direct::conformance_host::conformance_host;
+        use garcon_cases::fixtures::write_executable;
+        use tokio::task::LocalSet;
+
+        LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let executable = root.path().join("fake-claude-query");
+            write_executable(&executable, r#"#!/bin/sh
+if [ "$1" = --version ]; then
+  printf '%s\n' '2.1.238 (Claude Code)'
+  exit 0
+fi
+[ "${CLAUDE_CODE_AUTO_COMPACT_WINDOW+present}" != present ] || exit 2
+[ "$*" = '--print --no-session-persistence --model custom[1m] --autocompact 922k --permission-mode default -p Synthetic prompt' ] || exit 3
+printf '%s' 'one-shot reply'
+"#, 0o700).unwrap();
+            let host = conformance_host("claude", root.path()).unwrap();
+            let options = ClaudeSingleQueryOptions {
+                model: Some("custom[922k]".into()),
+                env_overrides: IndexMap::from([("CLAUDE_CODE_AUTO_COMPACT_WINDOW".into(), "600000".into())]),
+                timeout_ms: Some(&json!(3_000)),
+                ..Default::default()
+            };
+            let actual = run_single_query(
+                "Synthetic prompt".into(),
+                options,
+                Rc::new(move || Ok(executable.clone().into_os_string())),
+                host.logger,
+                Rc::new(ClaudeCliVersionProbe::default()),
+            ).await.unwrap();
+            assert_eq!(actual, "one-shot reply");
         }).await;
     }
 }
