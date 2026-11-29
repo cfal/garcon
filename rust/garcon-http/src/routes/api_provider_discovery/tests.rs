@@ -1,6 +1,6 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
-use garcon_base::domain_error::DomainError;
+use garcon_base::{domain_error::DomainError, json_file_store::JsonFileStore};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use http::Request;
@@ -15,6 +15,7 @@ use crate::{
 };
 
 const REMOTE: &str = "22222222-2222-4222-8222-222222222222";
+const MODELS: &str = "/api/v1/api-providers/models";
 
 async fn post(routes: &RouteMap<Route>, path: &str, executor: &str) -> (StatusCode, Value) {
     let url = Url::parse(&format!("http://localhost{path}?executorId={executor}")).unwrap();
@@ -40,6 +41,58 @@ async fn post(routes: &RouteMap<Route>, path: &str, executor: &str) -> (StatusCo
         response.status(),
         garcon_js::json::from_slice(body).unwrap(),
     )
+}
+
+#[tokio::test]
+async fn codes_existing_provider_input_failures_at_s() {
+    let routes = discovery_routes(async |action, body, executor| {
+        assert_eq!(action, DiscoveryAction::Models);
+        assert_eq!(executor, LOCAL_EXECUTOR_ID);
+        assert_eq!(*body, json!({"synthetic": true}));
+        Err("endpoint.baseUrl is required".into())
+    });
+    assert_eq!(
+        post(&routes, MODELS, LOCAL_EXECUTOR_ID).await,
+        (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "success": false, "error": "endpoint.baseUrl is required",
+                "errorCode": "VALIDATION_FAILED", "retryable": false,
+            }),
+        )
+    );
+}
+
+#[tokio::test]
+async fn reports_corrupt_provider_state_as_an_opaque_server_error_at_s() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("api-providers.json");
+    tokio::fs::write(&file, "{broken").await.unwrap();
+    let read_error = || async {
+        JsonFileStore::default()
+            .read_json_state_file(file.to_str().unwrap(), || (), |_| Ok(()))
+            .await
+            .unwrap_err()
+    };
+    let expected = json!({
+        "success": false, "error": "Internal server error",
+        "errorCode": "INTERNAL_ERROR", "retryable": true,
+    });
+    let profile_reply = provider_storage_error(&read_error().await).unwrap();
+    assert_eq!(profile_reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let profile_body: Value =
+        garcon_js::json::from_slice(profile_reply.body().as_deref().unwrap()).unwrap();
+    assert_eq!(profile_body, expected);
+
+    let error = RefCell::new(Some(read_error().await));
+    let routes = discovery_routes(async move |action, _, _| {
+        assert_eq!(action, DiscoveryAction::Models);
+        Err(error.borrow_mut().take().unwrap().into())
+    });
+    assert_eq!(
+        post(&routes, MODELS, LOCAL_EXECUTOR_ID).await,
+        (StatusCode::INTERNAL_SERVER_ERROR, expected)
+    );
 }
 
 #[tokio::test]

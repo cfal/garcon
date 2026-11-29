@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use garcon_base::{errors::ErrorInput, http_error::json_error_from_unknown};
 use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse, executors::LOCAL_EXECUTOR_ID,
 };
@@ -18,7 +17,10 @@ use crate::{
     json_route::{json_response, read_json_body},
 };
 
-use super::executor_target::requested_executor;
+use super::{
+    api_providers::{provider_error, provider_storage_error},
+    executor_target::requested_executor,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DiscoveryAction {
@@ -62,16 +64,10 @@ fn discovery_routes(
                     Ok(json_response(StatusCode::OK, &answer)?)
                 }
                 .await;
-                match result {
-                    Ok(response) => Ok(response),
-                    Err(error) => Ok(json_error_from_unknown(
-                        ErrorInput::Error(error.as_ref()),
-                        Some(400.0),
-                        None,
-                        None,
-                    )?
-                    .map(Some)),
-                }
+                result.or_else(|error| match action {
+                    DiscoveryAction::Test => provider_storage_error(error.as_ref()),
+                    DiscoveryAction::Models => provider_error(error.as_ref()),
+                })
             }
         });
         (path.into(), [(Method::POST, route)].into())

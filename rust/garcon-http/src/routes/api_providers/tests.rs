@@ -117,6 +117,30 @@ fn provider(label: &str) -> Value {
 }
 
 #[tokio::test]
+async fn codes_existing_provider_input_failures_at_s() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let mut input = provider("Invalid");
+            input["endpoint"].as_object_mut().unwrap().remove("baseUrl");
+            let (status, body) = fixture.request(Method::POST, "", input).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                body,
+                json!({
+                    "success": false, "error": "endpoint.baseUrl is required",
+                    "errorCode": "VALIDATION_FAILED", "retryable": false,
+                })
+            );
+            let (status, state) = fixture.request(Method::GET, "", Value::Null).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(state["providers"], json!([]));
+            fixture.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn creates_api_providers_through_the_api_provider_route() {
     LocalSet::new()
         .run_until(async {
