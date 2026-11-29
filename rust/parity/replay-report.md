@@ -2,19 +2,21 @@
 
 Build: `garcon-server`
 
-Passed: 12547/12547 cases
-Matched natively: 122/12547 cases
-Matched via fallback: 12425/12547 cases
-Unported: 0/12547 cases
-Blocked by an unported step: 0/12547 cases
-After an unported write: 0/12547 cases
-Mismatching: 0/12547 cases
+Passed: 12611/12611 cases
+Matched natively: 122/12611 cases
+Matched via fallback: 12489/12611 cases
+Unported: 0/12611 cases
+Blocked by an unported step: 0/12611 cases
+After an unported write: 0/12611 cases
+Mismatching: 0/12611 cases
 
 ## Scenarios
 
 | scenario | passed | matched natively | unported | blocked | after an unported write | mismatching |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| agent-cli-updates | 51/51 | 0/51 | 0 | 0 | 0 | 0 |
 | agents | 351/351 | 0/351 | 0 | 0 | 0 | 0 |
+| api-provider-probes | 3/3 | 0/3 | 0 | 0 | 0 | 0 |
 | api-providers-management | 3/3 | 0/3 | 0 | 0 | 0 | 0 |
 | api-providers-seeded | 371/371 | 0/371 | 0 | 0 | 0 | 0 |
 | api-providers | 458/458 | 0/458 | 0 | 0 | 0 | 0 |
@@ -54,6 +56,7 @@ Mismatching: 0/12547 cases
 | exhausted-revisions | 243/243 | 0/243 | 0 | 0 | 0 | 0 |
 | folders-seeded | 81/81 | 0/81 | 0 | 0 | 0 | 0 |
 | folders | 112/112 | 0/112 | 0 | 0 | 0 | 0 |
+| generation-actions | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
 | gh | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
 | git-generation | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
 | git-repository | 29/29 | 0/29 | 0 | 0 | 0 | 0 |

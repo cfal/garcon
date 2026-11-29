@@ -1,0 +1,80 @@
+{
+  "scenario": "api-provider-probes",
+  "cases": [
+    {
+      "name": "test-on-local",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/api-providers/test?executorId=local"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "test-on-unknown-executor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Executor not found",
+            "errorCode": "EXECUTOR_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/api-providers/test?executorId={{uuid}}"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "discover-on-unknown-executor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Executor not found",
+            "errorCode": "EXECUTOR_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/api-providers/models?executorId={{uuid}}"
+        },
+        "status": 404
+      },
+      "noise": []
+    }
+  ]
+}

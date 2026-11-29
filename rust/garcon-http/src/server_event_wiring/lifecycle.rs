@@ -9,15 +9,19 @@ use garcon_base::{
     domain_error::DomainErrorKind,
     log::{Logger, create_logger},
 };
-use garcon_chats::chat_activity_outcomes::ActivityOutcomeAttempt;
+use garcon_chats::{
+    chat_activity_outcomes::ActivityOutcomeAttempt,
+    store::{ChatRemovalReason, RegistryEvent},
+};
 use garcon_contract::{
     chat_stop::{ChatStopIntent, ChatStopOutcome},
     error_codes::{ErrorCode, is_error_code},
     executors::effective_executor_id,
     ws_events::{
         AgentRunFailedMessage, AgentRunFinishedMessage, AgentRunFinishedOutcome,
-        ChatOperationalNoticeDetail, ChatOperationalNoticeMessage, ChatOperationalNoticeType,
-        ChatProcessingUpdatedMessage, ChatSessionCreatedMessage, ChatSessionStoppedMessage,
+        ChatListInvalidationReason, ChatListRefreshRequestedMessage, ChatOperationalNoticeDetail,
+        ChatOperationalNoticeMessage, ChatOperationalNoticeType, ChatProcessingUpdatedMessage,
+        ChatSessionCreatedMessage, ChatSessionDeletedWsMessage, ChatSessionStoppedMessage,
     },
 };
 use garcon_execution::{
@@ -67,8 +71,39 @@ impl ServerEventWiring {
     ) -> ExecutorResult<()> {
         self.lifecycle
             .commands
-            .set(commands)
+            .set(commands.clone())
             .map_err(|_| "Execution events are already wired")?;
+        let wiring = Rc::downgrade(self);
+        let registry = Rc::downgrade(agents);
+        self.deps.registry.subscribe(Rc::new(move |event| {
+            if let RegistryEvent::ChatRemoved(chat, reason) = event
+                && let Some(wiring) = wiring.upgrade()
+            {
+                if let Some(registry) = registry.upgrade() {
+                    registry.events().clear_turn(chat);
+                }
+                wiring.deps.feeds.delete_chat(chat);
+                let (chat, reason, commands) = (chat.clone(), *reason, commands.clone());
+                drop(
+                    wiring
+                        .queue
+                        .clone()
+                        .schedule(chat.as_str(), "chat removal settlement", {
+                            let chat = chat.clone();
+                            async move {
+                                (wiring.deps.publish)(ServerWsMessage::ChatSessionDeleted(
+                                    ChatSessionDeletedWsMessage::new(chat.to_string()),
+                                ))?;
+                                if reason == ChatRemovalReason::UserDeletion {
+                                    commands.mark_chat_interrupted(&chat).await?;
+                                }
+                                Ok(())
+                            }
+                        }),
+                );
+            }
+            Ok(())
+        }));
         let wiring = Rc::downgrade(self);
         coordinator.on_execution_control_updated(move |chat, state| {
             if let Some(wiring) = wiring.upgrade() {
@@ -261,6 +296,31 @@ impl ServerEventWiring {
             )
         }));
         Ok(())
+    }
+
+    pub fn notify_chat_settings_updated(
+        self: &Rc<Self>,
+        chat_id: &ChatId,
+        mark_search_catalog_dirty: Rc<dyn Fn(&str)>,
+    ) {
+        let wiring = self.clone();
+        let chat = chat_id.clone();
+        drop(
+            self.queue
+                .clone()
+                .schedule(chat_id, "chat settings invalidation", async move {
+                    if wiring.deps.registry.has_chat(&chat) {
+                        mark_search_catalog_dirty(&chat);
+                        (wiring.deps.publish)(ServerWsMessage::ChatListRefreshRequested(
+                            ChatListRefreshRequestedMessage::new(
+                                ChatListInvalidationReason::ExecutionSettingsUpdated,
+                                Some(chat.to_string()),
+                            ),
+                        ))?;
+                    }
+                    Ok(())
+                }),
+        );
     }
 
     pub fn notify_operational_notice(
