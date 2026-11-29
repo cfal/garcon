@@ -8,7 +8,6 @@ mod snapshot_wire;
 
 pub use snapshot_wire::ExecutorSnapshotWire;
 
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -20,7 +19,10 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared, join_all, try_join_all},
 };
-use garcon_base::{domain_error::DomainError, log::Logger};
+use garcon_base::{
+    domain_error::DomainError, listener_set::ListenerSet, log::Logger,
+    reference_retention::RetainReferences, subscription::Subscription,
+};
 use garcon_contract::{
     error_codes::ErrorCode,
     executors::{
@@ -55,7 +57,7 @@ use crate::{
     executor_manager_ports::{
         ManagedRemoteExecutor, RemoteExecutorFactory, RemoteExecutorInventory,
     },
-    reference_writes::{ExecutorReferenceWrites, RetainExecutorReferences},
+    reference_writes::ExecutorReferenceWrites,
     remote_client::cli_dispatcher::ControllerCliDispatcher,
     types::ExecutionOperationResult,
 };
@@ -225,7 +227,7 @@ impl ExecutorManager {
         self.cli_dispatcher.replace(Some(dispatcher));
     }
 
-    pub fn retain_references(&self) -> RetainExecutorReferences {
+    pub fn retain_references(&self) -> RetainReferences {
         self.reference_writes.retention_callback()
     }
 

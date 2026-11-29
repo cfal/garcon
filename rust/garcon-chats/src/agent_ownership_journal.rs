@@ -1,6 +1,7 @@
 //! Durable cross-provider ownership and deletion decisions. The journal does
 //! not persist execution or recover process-only input queues.
 
+use garcon_base::reference_retention::RetainReferences;
 use std::{
     cell::RefCell,
     collections::HashSet,
@@ -53,7 +54,6 @@ use crate::{
     registry_contracts::ChatRegistryEntry,
     store::{
         ChatRegistry, ChatRegistryPatch, ChatRemovalReason, RegistryWriteFailure, ResolvedChat,
-        RetainReferences,
     },
 };
 

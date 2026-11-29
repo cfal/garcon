@@ -14,13 +14,14 @@ use async_trait::async_trait;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
+    reference_retention::RetainReferences,
     subscription::Subscription,
     unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     registry_contracts::CarryOverSegmentRef,
-    store::{ChatRegistry, ChatRegistryPatch, ReferenceLease, RetainReferences},
+    store::{ChatRegistry, ChatRegistryPatch},
 };
 use garcon_contract::{agents::AgentExecutionPolicy, executors::effective_executor_id};
 use garcon_execution::{
@@ -43,7 +44,6 @@ use garcon_execution::{
     executor_manager::{ExecutorManager, ExecutorManagerOptions, ResolveExecutorCredential},
     project_admission::ProjectAdmission,
     queued_steer_delivery::QueuedSteerContent,
-    reference_writes::RetainExecutorReferences,
     registered_execution_commands::{append_control_receipt, chat_execution_policy},
     registered_input::{InputPreambleSelection, RegisteredInputTranscript},
     registered_working_directory::RegisteredWorkingDirectory,
@@ -91,18 +91,7 @@ pub struct ExecutionFoundation {
     pub directory: Rc<AgentDirectory>,
     pub catalog: Rc<AgentCatalogService>,
     pub endpoints: Rc<ApiProviderEndpointResolver>,
-    pub retain_executor_references: RetainExecutorReferences,
-}
-
-impl ExecutionFoundation {
-    pub fn retain_chat_executor_references(&self) -> RetainReferences {
-        let retain = self.retain_executor_references.clone();
-        Rc::new(move |next, current| {
-            let next: Vec<_> = next.iter().map(|id| Some(id.as_str())).collect();
-            let current: Vec<_> = current.iter().map(|id| Some(id.as_str())).collect();
-            Ok(ReferenceLease::new(retain(&next, &current)?))
-        })
-    }
+    pub retain_executor_references: RetainReferences,
 }
 
 pub type ExecutionAdoption = TranscriptAdoptionService<Vec<CarryOverSegmentRef>>;
@@ -135,7 +124,7 @@ pub struct ExecutionRuntimeHandles {
     pub registry: Rc<AgentRegistry>,
     pub queries: Rc<dyn ChatExecutionQueries>,
     pub adoption: Rc<ExecutionAdoption>,
-    pub retain_executor_references: RetainExecutorReferences,
+    pub retain_executor_references: RetainReferences,
     pub coordinator: Rc<ChatExecutionCoordinator>,
     pub command_ledger: Rc<CommandLedger>,
     pub turn_runner: Rc<RegisteredTurnRunner>,
@@ -144,15 +133,11 @@ pub struct ExecutionRuntimeHandles {
     subscriptions: Vec<Subscription>,
 }
 
-fn unsubscribe_all(subscriptions: &mut Vec<Subscription>) {
-    while let Some(subscription) = subscriptions.pop() {
-        drop(subscription);
-    }
-}
-
 impl ExecutionRuntimeHandles {
     pub fn unsubscribe(&mut self) {
-        unsubscribe_all(&mut self.subscriptions);
+        while let Some(subscription) = self.subscriptions.pop() {
+            drop(subscription);
+        }
     }
 }
 

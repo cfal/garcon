@@ -10,8 +10,10 @@ use garcon_base::{
     domain_error::DomainError,
     json_file_store::{JsonFileStore, sync_directory},
     keyed_lock::KeyedLock,
+    listener_set::ListenerSet,
+    reference_retention::RetainReferences,
+    subscription::Subscription,
 };
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::{
     api_providers::{ApiProviderAssignments, is_api_provider_id},
     error_codes::ErrorCode,
@@ -33,8 +35,6 @@ const MAX_ASSIGNMENT_EXECUTORS: usize = 1024;
 const MAX_PROVIDERS_PER_EXECUTOR: usize = 1024;
 
 pub type AssertAssignmentCurrent = Box<dyn FnOnce() -> Result<()>>;
-pub type RetainExecutorReferences =
-    Rc<dyn Fn(&[Option<&str>], &[Option<&str>]) -> Result<Box<dyn FnOnce()>>>;
 
 #[derive(Clone, Serialize)]
 pub(super) struct AssignmentFile {
@@ -102,16 +102,6 @@ struct Publication {
     executors: Vec<String>,
 }
 
-struct Retention(Option<Box<dyn FnOnce()>>);
-
-impl Drop for Retention {
-    fn drop(&mut self) {
-        if let Some(release) = self.0.take() {
-            release();
-        }
-    }
-}
-
 pub struct ApiProviderAssignmentStore {
     path: String,
     state: RefCell<Option<AssignmentFile>>,
@@ -119,7 +109,7 @@ pub struct ApiProviderAssignmentStore {
     tasks: TaskTracker,
     listeners: ListenerSet<Listener>,
     writer: Rc<dyn SnapshotWriter<AssignmentFile>>,
-    retain: OnceCell<RetainExecutorReferences>,
+    retain: OnceCell<RetainReferences>,
 }
 
 impl ApiProviderAssignmentStore {
@@ -185,7 +175,7 @@ impl ApiProviderAssignmentStore {
         }))
     }
 
-    pub fn bind_executor_retention(&self, retain: RetainExecutorReferences) -> Result<()> {
+    pub fn bind_executor_retention(&self, retain: RetainReferences) -> Result<()> {
         self.retain
             .set(retain)
             .map_err(|_| "Provider executor retention is already bound".into())
@@ -330,12 +320,10 @@ impl ApiProviderAssignmentStore {
                                 if let Some(assert_current) = assert_current {
                                     assert_current()?;
                                 }
-                                let next: Vec<_> =
-                                    executors.iter().map(|id| Some(id.as_str())).collect();
                                 let retain = store.retain.get().ok_or_else(storage_unavailable)?;
-                                Retention(Some(retain(&next, &[])?))
+                                Some(retain(&executors, &[])?)
                             } else {
-                                Retention(None)
+                                None
                             };
                             let before = store.snapshot()?;
                             let mut state = before.clone();

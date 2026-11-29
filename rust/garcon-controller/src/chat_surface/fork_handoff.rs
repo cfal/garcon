@@ -33,8 +33,8 @@ pub(super) fn bind_fork_handoff(opts: ForkHandoffOptions<'_>) -> ForkHandoffRout
             ledger: session.transcripts.clone(),
             ownership: opts.ownership.clone(),
             sessions: Rc::new(ScopedForkSessions {
-                directory: opts.execution.directory.clone(),
-                endpoints: opts.execution.endpoints.clone(),
+                directory: opts.execution.runtime.directory.clone(),
+                endpoints: opts.execution.runtime.endpoints.clone(),
                 clock: opts.clock.clone(),
             }),
             clock: opts.clock,
@@ -52,7 +52,7 @@ pub(super) fn bind_fork_handoff(opts: ForkHandoffOptions<'_>) -> ForkHandoffRout
     });
     let handoff = Rc::new(HandoffCommands {
         session,
-        coordinator: opts.execution.coordinator.clone(),
+        coordinator: opts.execution.runtime.coordinator.clone(),
         service: handoffs,
         projector,
     });

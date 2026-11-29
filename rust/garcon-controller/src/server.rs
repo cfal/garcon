@@ -467,8 +467,8 @@ async fn bind_controller(
         .insert(Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
             workspace: lease.workspace_dir(),
             chats: chats.registry(),
-            directory: chats.execution.directory.clone(),
-            inspect_project: chats.execution.manager.clone(),
+            directory: chats.execution.runtime.directory.clone(),
+            inspect_project: chats.execution.runtime.manager.clone(),
             preambles: catalogs.stores.preambles.clone(),
             commands: RegisteredScheduledPromptCommands::new(
                 chats.execution.start_commands.clone(),
@@ -476,7 +476,7 @@ async fn bind_controller(
                 chats.execution.session_commands.clone(),
             ),
             chat_ids: chat_ids.clone(),
-            retain_executor_references: chats.execution.retain_executor_references.clone(),
+            retain_executor_references: chats.execution.runtime.retain_executor_references.clone(),
             retain_provider_references: providers.settings_options().retain_provider_references,
             clock: clock.clone(),
         })));
@@ -497,6 +497,7 @@ async fn bind_controller(
                 clock: clock.clone(),
                 project_base_path: chats
                     .execution
+                    .runtime
                     .manager
                     .local_project_base_path()
                     .map_or_else(
@@ -508,7 +509,7 @@ async fn bind_controller(
     let executor_sockets = resources
         .executor_sockets
         .insert(Rc::new(ExecutorSockets::new({
-            let manager = Rc::downgrade(&chats.execution.manager);
+            let manager = Rc::downgrade(&chats.execution.runtime.manager);
             move |executor_id| manager.upgrade()?.inbound_link(executor_id)
         })?));
     let settings = chats.settings.clone();
@@ -525,12 +526,12 @@ async fn bind_controller(
     let generation_routes = generation_routes::create_generation_routes(
         settings.clone(),
         chats.registry(),
-        chats.execution.title_generator.clone(),
+        chats.execution.runtime.title_generator.clone(),
         config.trust_proxy_enabled,
     )?;
     let (model_catalog_cache, model_catalog_subscriptions) =
         provider_catalog_routes::create_model_catalog_cache(
-            &chats.execution.manager,
+            &chats.execution.runtime.manager,
             clock.clone(),
             Rc::new(logger.clone()),
         );
@@ -619,13 +620,13 @@ async fn bind_controller(
             config.base_path.clone(),
         ),
         &create_executor_management_routes(
-            &chats.execution.manager,
+            &chats.execution.runtime.manager,
             config.public_url.clone(),
             config.base_path.clone(),
         ),
         &provider_utility_routes,
         &create_ticket_routes(tickets),
-        &create_ticket_project_routes(chats.execution.manager.clone()),
+        &create_ticket_project_routes(chats.execution.runtime.manager.clone()),
         &create_chat_ticket_source_routes(chats.registry(), chats.transcript_reader()),
         &chats.routes,
         &chats.command_routes()?,
@@ -633,12 +634,15 @@ async fn bind_controller(
         &create_chat_parent_routes(chats.parents.clone()),
         &create_fork_handoff_routes(chats.fork_handoff.clone()),
         &chats.search_routes,
-        &create_files_routes(chats.registry(), chats.execution.manager.clone()),
-        &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),
-        &create_git_routes(chats.execution.manager.clone(), git_budget_ms),
+        &create_files_routes(chats.registry(), chats.execution.runtime.manager.clone()),
+        &create_gh_routes(chats.execution.runtime.manager.clone(), git_budget_ms),
+        &create_git_routes(chats.execution.runtime.manager.clone(), git_budget_ms),
         &generation_routes::create_git_generation_routes(&chats.execution, chats.settings.clone()),
         &create_terminal_routes(chats.terminals.clone()),
-        &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
+        &create_project_resolution_routes(
+            chats.registry(),
+            chats.execution.runtime.manager.clone(),
+        ),
         &provider_catalog_routes,
         &provider_routes,
         &generation_routes,
@@ -673,6 +677,7 @@ async fn bind_controller(
     // dialing and must not find the controller CLI still initializing.
     chats
         .execution
+        .runtime
         .manager
         .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
             cli_routes,
@@ -684,7 +689,7 @@ async fn bind_controller(
     features.start()?;
     let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
     resources.executor_changes = Some(executor_routes::ExecutorChanges::observe(
-        &chats.execution.manager,
+        &chats.execution.runtime.manager,
         &browser_sockets,
         chats.settings.clone(),
         providers.access().assignments.clone(),
@@ -1347,7 +1352,7 @@ mod tests {
                     Controller::start(config(dir.path()), Rc::new(UnavailableLocalExecutor))
                         .await
                         .unwrap();
-                let manager = controller.chats().execution.manager.clone();
+                let manager = controller.chats().execution.runtime.manager.clone();
                 let (cache, subscriptions) = provider_catalog_routes::create_model_catalog_cache(
                     &manager,
                     Rc::new(garcon_js::SystemClock),
@@ -1375,15 +1380,15 @@ mod tests {
                 let execution = &controller.chats().execution;
                 assert!(Rc::ptr_eq(
                     &execution.session_commands.ledger,
-                    &execution.command_ledger
+                    &execution.runtime.command_ledger
                 ));
                 assert!(Rc::ptr_eq(
                     &execution.queue_commands.ledger,
-                    &execution.command_ledger
+                    &execution.runtime.command_ledger
                 ));
                 assert!(Rc::ptr_eq(
                     &execution.start_commands.ledger,
-                    &execution.command_ledger
+                    &execution.runtime.command_ledger
                 ));
                 assert!(Rc::ptr_eq(
                     &execution.start_commands.settings,
@@ -1399,16 +1404,18 @@ mod tests {
                 ));
                 let chat_id = "1787000000000000";
                 let reservation = execution
+                    .runtime
                     .coordinator
                     .reserve_transcript_snapshot(chat_id)
                     .unwrap();
-                assert!(execution.queries.owns_execution(chat_id));
+                assert!(execution.runtime.queries.owns_execution(chat_id));
                 execution
+                    .runtime
                     .coordinator
                     .release_transcript_snapshot(&reservation)
                     .await
                     .unwrap();
-                assert!(!execution.queries.owns_execution(chat_id));
+                assert!(!execution.runtime.queries.owns_execution(chat_id));
                 controller
                     .chats()
                     .settings
@@ -1416,7 +1423,11 @@ mod tests {
                     .await
                     .unwrap();
                 assert_eq!(
-                    execution.title_generator.recent_icons.recent_icons(),
+                    execution
+                        .runtime
+                        .title_generator
+                        .recent_icons
+                        .recent_icons(),
                     ["1\u{fe0f}\u{20e3}"],
                 );
                 controller.shutdown().await.unwrap();
@@ -1481,7 +1492,7 @@ mod tests {
                     Controller::start(config(root.path()), Rc::new(UnavailableLocalExecutor))
                         .await
                         .unwrap();
-                let start = controller.chats().execution.title_generator.clone();
+                let start = controller.chats().execution.runtime.title_generator.clone();
                 let raw = serde_json::json!({
                     "agentId": "codex", "agentOwnershipEpoch": "fixture-epoch",
                     "projectPath": "/fixture", "model": "fixture-model",

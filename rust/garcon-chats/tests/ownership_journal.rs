@@ -10,6 +10,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use garcon_base::reference_retention::ReferenceLease;
 use garcon_base::{domain_error::as_domain_error, json_file_store::JsonFileStore};
 use garcon_chats::{
     agent_ownership_journal::{
@@ -20,7 +21,7 @@ use garcon_chats::{
         AgentOwnershipJournalFileV5, HandoffPhase, HandoffSource, ResolvedAgentHandoffTarget,
         TranscriptWatermark,
     },
-    store::{ChatRegistry, NewChatRegistryEntry, ReferenceLease, RegistryWriteFailure},
+    store::{ChatRegistry, NewChatRegistryEntry, RegistryWriteFailure},
 };
 use garcon_contract::{
     agent_integration::{AgentSettingDescriptor, AgentSettingsEnvelope},

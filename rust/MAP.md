@@ -315,6 +315,21 @@ by the server suites, which already drive them deterministically with the
 scripted providers; the parity replay covers the HTTP and WebSocket edge those
 suites do not enumerate.
 
+Some server suite files inject their faults inside the TypeScript process
+(patched methods, Bun preloads, in-process construction) and so cannot drive a
+Rust binary. They stay untouched as the original's coverage, and each has a
+named Rust counterpart with the same barrier and the same asserted outcome,
+compiled only for tests:
+
+| Original suite file | Rust counterpart |
+| --- | --- |
+| `executor-git-prefetch-cancellation`, `executor-history-cancellation`, `executor-launch-cancellation`, `executor-launch-reconnect`, `executor-permission-reconnect`, `executor-project-cancellation`, `executor-resource-retention`, `executor-scheduler-isolation`, `executor-session-setup` | `garcon-server/tests/remote_client_<name>.rs` |
+| `executor-terminal-pressure` | `garcon-executor/src/terminal_rpc_server/terminal_pressure.rs` |
+| `executor-cli-response-limits` | `garcon-execution/tests/remote_client_cli_dispatcher.rs` and the gateway tests |
+| `chat-activity-recovery` (delayed launch rejection, startup contention, held replacement) | foundation 26204d896 |
+| `chat-canvases-durability` (directory sync fault on POST, PUT, DELETE retries) | foundation fce79e288 |
+| `delegated-start-interleavings`, `garcon-agent-command-reload` | in progress (agent-pi) |
+
 ## End-to-end verification
 
 Last run 2026-11-26 on the front door, following ADR-009: every suite runs
