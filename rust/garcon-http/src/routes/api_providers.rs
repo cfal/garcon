@@ -199,3 +199,6 @@ fn provider_error(error: &(dyn Error + 'static)) -> RouteResult {
     }
     Ok(json_error_from_unknown(ErrorInput::Error(error), Some(400.0), None, None)?.map(Some))
 }
+
+#[cfg(test)]
+mod tests;
