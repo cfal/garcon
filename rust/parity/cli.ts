@@ -13,6 +13,7 @@ import { readKnownDifferences, scenarioKnownDifferencesForBuild } from './src/kn
 import { compareScenario, renderReport, replayPassed, replaySummary, type ScenarioResult } from './src/report.js';
 import { runScenario } from './src/runner.js';
 import { loadScenarios } from './src/scenario.js';
+import { suitesCli, SUITES_USAGE } from './src/suites-cli.js';
 import { unitCli, UNIT_USAGE } from './src/unit/cli.js';
 import { tracesCli, TRACES_USAGE } from './src/traces-cli.js';
 
@@ -34,6 +35,9 @@ replay   Runs a build (default: the original) against the recordings, writes
 
 Suite traces (ADR-020):
 ${TRACES_USAGE}
+
+Suite outcome comparison:
+${SUITES_USAGE}
 
 Unit cases (ADR-020):
 ${UNIT_USAGE.split('\n').slice(1).join('\n')}`;
@@ -75,6 +79,7 @@ async function replay(build: ServerBuild, label: string, scenarioName: string | 
 const args = Bun.argv.slice(2);
 if (args[0] === 'unit') process.exit(await unitCli(args.slice(1), repoRoot));
 if (args[0] === 'traces') process.exit(await tracesCli(args.slice(1), repoRoot));
+if (args[0] === 'suites') process.exit(await suitesCli(args.slice(1), repoRoot));
 
 const { positionals, values } = parseArgs({
   args,
