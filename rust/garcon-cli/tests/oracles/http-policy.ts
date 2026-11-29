@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { cliRuntimeFile } from '../../../../common/cli-runtime-paths.ts';
@@ -79,13 +79,17 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       const challenge = url.searchParams.get('challenge') ?? '';
       const replaced = (mode === 'wait-restarted' && targetRequests.some((entry) => (entry as { path: string }).path === '/api/v1/chats/turn-receipt'))
         || (mode === 'consult-restarted' && submissionCount > 0);
-      const endpointId = mode.startsWith('gateway-') ? gatewayInstanceId : instanceId;
+      const executorGateway = mode.startsWith('gateway-') || mode.startsWith('selection-executor');
+      const endpointId = executorGateway ? gatewayInstanceId : instanceId;
+      if (mode === 'selection-executor-busy') return new Response('', { status: 503 });
       return Response.json({ schemaVersion: 1, instanceId: endpointId, proof: createHmac('sha256', capability)
-        .update(runtimeProofPayload(endpointId, mode === 'stale-proof' || replaced ? 'stale' : challenge)).digest('base64url') });
+        .update(runtimeProofPayload(endpointId, mode === 'stale-proof' || mode === 'selection-executor-proof' || replaced ? 'stale' : challenge)).digest('base64url') });
     }
     case '/api/v1/cli/context':
       if (mode === 'gateway-denied') return Response.json({ error: 'Synthetic access denied' }, { status: 403 });
-      return Response.json({ serverInstanceId: instanceId, defaultExecutorId: mode.startsWith('gateway-') ? executorId : 'local', workspaceName: 'synthetic' });
+      if (mode === 'selection-executor-context') return new Response('', { status: 503 });
+      return Response.json({ serverInstanceId: instanceId,
+        defaultExecutorId: mode.startsWith('gateway-') || mode.startsWith('selection-executor') ? executorId : 'local', workspaceName: 'synthetic' });
     case '/api/v1/models':
       if (mode === 'consult-handoff') return Response.json({ catalog: { ...catalog.catalog,
         agents: [...catalog.catalog.agents, { ...catalog.catalog.agents[0], id: 'synthetic-agent',
@@ -405,6 +409,60 @@ try {
       }
     }
   }
+  const autoRoot = join(root, 'selection');
+  const autoController = cliRuntimeFile(autoRoot, 'controller');
+  const autoExecutor = cliRuntimeFile(autoRoot, 'executor');
+  const autoDescriptor = { ...gatewayDescriptor, kind: 'executor-cli', instanceId: gatewayInstanceId };
+  await mkdir(join(autoRoot, 'executor'), { recursive: true });
+  const selectionCases = [
+    'selection-none', 'selection-controller-sole', 'selection-executor-sole', 'selection-controller-tie',
+    'selection-controller-newer', 'selection-executor-newer', 'selection-controller-explicit',
+    'selection-executor-explicit', 'selection-executor-explicit-missing', 'selection-executor-busy',
+    'selection-executor-proof', 'selection-executor-context', 'selection-assertion',
+    'selection-invalid-schema', 'selection-invalid-mode', 'selection-invalid-json', 'selection-invalid-started',
+    'selection-invalid-kind', 'selection-invalid-symlink',
+  ];
+  for (mode of selectionCases) {
+    if (process.platform === 'win32' && ['selection-invalid-mode', 'selection-invalid-symlink'].includes(mode)) continue;
+    await rm(autoController, { force: true });
+    await rm(autoExecutor, { force: true });
+    const explicit = mode.includes('-explicit');
+    const selection = explicit ? mode.startsWith('selection-controller') ? 'controller' : 'executor' : 'auto';
+    if (!['selection-none', 'selection-executor-sole'].includes(mode)) {
+      const controllerStarted = mode === 'selection-controller-newer' ? '2026-03-01T00:00:00.000Z' : startedAt;
+      await writeFile(autoController, mode === 'selection-executor-explicit' ? 'invalid' : JSON.stringify({ ...descriptor, startedAt: controllerStarted }), { mode: 0o600 });
+    }
+    if (!['selection-none', 'selection-controller-sole', 'selection-executor-explicit-missing'].includes(mode)) {
+      const executorStarted = mode === 'selection-controller-tie' ? startedAt : '2026-02-01T00:00:00.000Z';
+      const selected = { ...autoDescriptor, startedAt: executorStarted,
+        ...(mode === 'selection-invalid-schema' ? { schemaVersion: 2 } : {}),
+        ...(mode === 'selection-invalid-started' ? { startedAt: 'invalid' } : {}),
+        ...(mode === 'selection-invalid-kind' ? { kind: undefined, workspaceDir: '/synthetic' } : {}) };
+      await writeFile(autoExecutor, ['selection-invalid-json', 'selection-controller-explicit'].includes(mode)
+        ? `{"${capability}` : JSON.stringify(selected), { mode: 0o600 });
+      if (mode === 'selection-invalid-mode') await chmod(autoExecutor, 0o644);
+      if (mode === 'selection-invalid-symlink') {
+        await rm(autoExecutor);
+        await symlink(cliRuntimeFile(gatewayRoot, 'executor'), autoExecutor);
+      }
+      if (mode === 'selection-executor-newer') await utimes(autoExecutor, new Date(0), new Date(0));
+    }
+    const assertion = mode === 'selection-assertion' ? ['--server', proxy.url.origin] : [];
+    const args = ['--config-dir', autoRoot, '--runtime', selection, ...assertion, 'list', 'agents', '--json'];
+    const expected = await run([process.execPath, 'cli/main.ts', ...args]);
+    if (expected.stderr.includes(capability) || expected.targetRequests.some((request) =>
+      (request as { path: string; bearer: string | null }).path === '/api/v1/runtime'
+      && (request as { bearer: string | null }).bearer !== null)) {
+      throw new Error(`Runtime selection leaked a capability in ${mode}`);
+    }
+    output.push(expected);
+    if (rustBinary) {
+      const actual = await run([rustBinary, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw new Error(`Runtime selection mismatch: ${JSON.stringify({ expected, actual })}`);
+      }
+    }
+  }
   const definition = JSON.stringify(scheduleDefinition);
   const scheduleCases = [
     ['schedule-list', 'list'], ['schedule-list-json', 'list', '--json'],
@@ -665,7 +723,7 @@ async function run(args: string[]) {
   const [stdout, stderr, status] = await Promise.all([
     new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
   ]);
-  let clean = (text: string) => text.replaceAll(root, '<root>');
+  let clean = (text: string) => text.replaceAll(root, '<root>').replaceAll(proxy.url.origin, '<other-runtime-url>');
   if (mode.startsWith('ticket-')) {
     for (const entry of targetRequests as { path: string; body: string }[]) {
       if (entry.path === '/api/v1/tickets/mutate') {
