@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use garcon_contract::{
     agents::is_agent_id,
     chat_export_contracts::TranscriptExportFormat,
-    chat_id::{ChatId, parse_chat_id},
+    chat_id::ChatId,
     chat_search::{
         CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_OFFSET, CHAT_SEARCH_MAX_PAGE_SIZE,
         CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
@@ -687,7 +687,7 @@ fn integer(
 }
 
 fn control_chat_id(value: &str, verb: &str) -> Result<ChatId, CliError> {
-    parse_chat_id(&json!(value)).map_err(|error| {
+    ChatId::parse_str(value).map_err(|error| {
         argument_error(format!("{verb} requires a valid Garcon chat ID")).with_cause(error)
     })
 }

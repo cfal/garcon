@@ -4,9 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use garcon_js::{trim, utf16};
 use serde::Serialize;
-use serde_json::Value;
 
-use crate::chat_id::{ChatId, parse_chat_id};
+use crate::chat_id::ChatId;
 use crate::chat_types::{AssistantMessage, ChatMessage};
 use crate::garcon_command_envelope::{
     GarconEnvelopeCommand, GarconEnvelopeScanner, GarconEnvelopeSpan, ascii_starts_at,
@@ -192,7 +191,7 @@ pub fn parse_garcon_message(content: &str) -> Option<GarconReceivedMessage> {
         if from.contains('"') {
             return None;
         }
-        Some(parse_chat_id(&Value::String(from.to_owned())).ok()?)
+        Some(ChatId::parse_str(from).ok()?)
     };
     let raw_body = utf16::slice(
         value,
@@ -407,7 +406,7 @@ fn parse_recipients(value: &str) -> Option<Vec<ChatId>> {
     let mut seen = HashSet::new();
     for candidate in value.split(',') {
         let trimmed = trim(candidate);
-        let chat_id = parse_chat_id(&Value::String(trimmed.to_owned())).ok()?;
+        let chat_id = ChatId::parse_str(trimmed).ok()?;
         if seen.insert(chat_id.clone()) {
             recipients.push(chat_id);
             if recipients.len() > MAX_GARCON_MESSAGE_RECIPIENTS {

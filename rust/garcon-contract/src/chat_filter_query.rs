@@ -5,9 +5,8 @@ use std::{collections::HashSet, sync::LazyLock};
 use garcon_js::{clock::to_iso_string, date_parse::date_parse, trim};
 use regex::Regex;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
-use serde_json::Value;
 
-use crate::chat_id::parse_chat_id;
+use crate::chat_id::ChatId;
 use crate::chat_order_contracts::{PERSISTED_CHAT_ORDER_GROUPS, PersistedChatOrderGroup};
 
 pub type ChatFilterOrGroup = Vec<String>;
@@ -553,11 +552,7 @@ fn parse_pipe_value(raw: &str) -> Option<Vec<String>> {
 fn parse_chat_id_group(raw: &str) -> Option<ChatFilterOrGroup> {
     parse_pipe_value(raw)?
         .iter()
-        .map(|id| {
-            parse_chat_id(&Value::String(id.clone()))
-                .ok()
-                .map(|id| id.to_string())
-        })
+        .map(|id| ChatId::parse_str(id).ok().map(|id| id.to_string()))
         .collect()
 }
 

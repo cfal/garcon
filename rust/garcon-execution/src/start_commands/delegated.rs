@@ -3,7 +3,7 @@ use std::{error::Error, rc::Rc};
 use super::{
     ChatStartInput, ChatStartOrigin, CommandRoutingOverrides, CommandStatus,
     CommandValidationError, ErrorCode, ExecutionOperationResult, StartCommands,
-    StartSessionOptions, TranscriptLedgerStore, Value, validation,
+    StartSessionOptions, TranscriptLedgerStore, validation,
 };
 use crate::{
     accepted_input_handler::ExecutionAggregateError,
@@ -27,7 +27,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     agent_start_progress::AgentStartProgressPhase,
-    chat_id::{ChatId, parse_chat_id},
+    chat_id::ChatId,
     chat_parentage::{ChatLineage, ChatLineageKind},
     garcon_agent_result::AgentPreambleRejectionReason,
     start_selection::StartSelectionError,
@@ -153,7 +153,7 @@ impl StartCommands {
 }
 
 fn parse_start_id(id: &str, field: &str) -> Result<ChatId, CommandValidationError> {
-    parse_chat_id(&Value::String(id.into())).map_err(|_| {
+    ChatId::parse_str(id).map_err(|_| {
         validation(
             ErrorCode::VALIDATION_FAILED,
             format!("Invalid {field}"),

@@ -1,4 +1,5 @@
 mod catalog_configuration;
+mod cleanup;
 mod executor_routes;
 mod generation_routes;
 mod provider_catalog_routes;
@@ -20,7 +21,6 @@ use garcon_base::server_runtime::{
     ServerListener, ServerRuntimeState, advertised_server_url, create_server_runtime_state,
     log_server_ready, publish_server_runtime, remove_server_runtime,
 };
-use garcon_base::subscription::Subscription;
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
@@ -40,6 +40,7 @@ use garcon_http::routes::{
     chat_commands::create_fork_handoff_routes,
     chat_parent::create_chat_parent_routes,
     chat_tags::create_chat_tag_routes,
+    chat_ticket_source::create_chat_ticket_source_routes,
     create_edge_routes,
     executors::{create_executor_connection_routes, create_executor_management_routes},
     files::create_files_routes,
@@ -51,9 +52,12 @@ use garcon_http::routes::{
     session_name::create_session_name_routes,
     r#static::StaticRoutes,
     terminals::create_terminal_routes,
+    ticket_projects::create_ticket_project_routes,
     tickets::create_ticket_routes,
 };
-use garcon_http::ws::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, ExecutorSockets};
+use garcon_http::ws::{
+    BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,
+};
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_interface::host::AgentApiProviderReader;
 use garcon_interface::resources::ExecutorResult;
@@ -62,27 +66,21 @@ use garcon_stores::auth::passwords::BunPasswords;
 use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
-use garcon_stores::chat_boards::service::ChatBoardService;
 use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use garcon_stores::telegram_settings_store::TelegramSettingsStore;
-use garcon_stores::tickets::{
-    service::TicketServiceOptions,
-    setup::{TicketRuntime, initialize_tickets},
-};
+use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
 use tokio::fs;
-use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use self::catalog_configuration::CatalogConfiguration;
-use super::chat_surface::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
+use self::cleanup::{ControllerResources, RunningListener};
+use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
 use super::config::{HELP_TEXT, ServerConfig};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::pull_request_reviews::setup::PullRequestReviewHandle;
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
-use super::workspace_features::{
-    WorkspaceFeatures, WorkspaceFeaturesOptions, compose_workspace_features,
-};
+use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_features};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
 
@@ -104,23 +102,9 @@ pub struct Controller {
     pub instance_id: String,
     local: Rc<dyn ExecutionRuntimeApi>,
     lease: ControllerLease,
-    listener: JoinHandle<()>,
-    auth_routes: Rc<AuthRoutes>,
-    browser_sockets: Rc<BrowserSockets>,
-    executor_sockets: Rc<ExecutorSockets>,
-    chats: StartedChatSurface,
-    scheduled: Rc<ScheduledPrompts>,
-    features: WorkspaceFeatures,
+    listener: RunningListener,
+    resources: ControllerResources,
     review_handle: PullRequestReviewHandle,
-    providers: ProviderConfiguration,
-    executors: Rc<ExecutorConfigStore>,
-    executor_changes: executor_routes::ExecutorChanges,
-    model_catalog_subscriptions: [Subscription; 2],
-    tickets: Rc<TicketRuntime>,
-    boards: Rc<ChatBoardService>,
-    canvases: Rc<CanvasStore>,
-    catalogs: CatalogConfiguration,
-    listener_shutdown: CancellationToken,
     lease_lost: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
     logger: ScopedLogger,
@@ -208,6 +192,16 @@ impl Controller {
             LocalExecutorContext<'_>,
         ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
     ) -> Result<Self, Box<dyn Error>> {
+        Self::start_with_resources(config, start_local, ControllerResources::default()).await
+    }
+
+    async fn start_with_resources(
+        config: ServerConfig,
+        start_local: impl FnOnce(
+            LocalExecutorContext<'_>,
+        ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
+        mut resources: ControllerResources,
+    ) -> Result<Self, Box<dyn Error>> {
         if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
             return Err("GARCON_AGENT_EXECUTOR_CONFIG is no longer supported. Add executors in the app and use a fresh workspace for experimental remote-only chats.".into());
         }
@@ -234,6 +228,7 @@ impl Controller {
             Rc::clone(&shutting_down),
             &logger,
             start_local,
+            &mut resources,
         )
         .await;
         let BoundController {
@@ -243,24 +238,14 @@ impl Controller {
             address,
             runtime_file,
             instance_id,
-            auth_routes,
-            browser_sockets,
-            executor_sockets,
-            chats,
-            scheduled,
-            features,
             review_handle,
-            providers,
-            executors,
-            executor_changes,
-            model_catalog_subscriptions,
-            tickets,
-            boards,
-            canvases,
-            catalogs,
         } = match result {
             Ok(values) => values,
             Err(error) => {
+                shutting_down.set(true);
+                if let Err(cleanup) = resources.close(None, &logger).await {
+                    logger.warn(&format!("Failed to clean up controller startup: {cleanup}"));
+                }
                 if let Err(release) = lease.release().await {
                     logger.warn(&format!("Failed to release workspace lease: {release}"));
                 }
@@ -285,32 +270,25 @@ impl Controller {
                 base_path: Some(&config.base_path),
             },
         );
-        chats.repair_metadata();
+        if let Some(chats) = &resources.chats {
+            chats.repair_metadata();
+        }
         // Review chats start only now that the controller's terminal consumers are installed.
-        let _ = features.start();
+        if let Some(features) = &resources.features {
+            let _ = features.start();
+        }
         Ok(Self {
             address,
             runtime_file,
             instance_id,
             local,
             lease,
-            listener,
-            auth_routes,
-            browser_sockets,
-            executor_sockets,
-            chats,
-            scheduled,
-            features,
+            listener: RunningListener {
+                task: listener,
+                stop: listener_shutdown,
+            },
+            resources,
             review_handle,
-            providers,
-            executors,
-            executor_changes,
-            model_catalog_subscriptions,
-            tickets,
-            boards,
-            canvases,
-            catalogs,
-            listener_shutdown,
             lease_lost,
             shutting_down,
             logger,
@@ -331,33 +309,20 @@ impl Controller {
         self.lease_lost.cancelled().await;
     }
 
+    #[cfg(test)]
+    fn chats(&self) -> &crate::chat_surface::StartedChatSurface {
+        self.resources.chats.as_ref().unwrap()
+    }
+
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
-        self.scheduled.stop();
-        self.features.stop();
-        let reserved = self.chats.quiesce_execution();
-        self.providers.stop_observing();
-        drop(self.model_catalog_subscriptions);
-        self.logger.info("server: shutting down...");
-        self.listener_shutdown.cancel();
-        self.browser_sockets.shutdown().await;
-        let listener = self.listener.await;
-        self.auth_routes.drain().await;
-        self.chats.settings.drain_catalog_mutations().await;
-        self.providers.drain().await;
-        self.executors.drain().await;
-        self.catalogs.drain().await;
-        let chats = self.chats.dispose(reserved).await;
-        self.features.close();
-        self.executor_sockets.close();
-        self.executor_changes.stop().await;
-        self.boards.drain().await;
-        self.canvases.drain().await;
-        self.tickets.close();
+        let cleanup = self
+            .resources
+            .close(Some(self.listener), &self.logger)
+            .await;
         let runtime = remove_server_runtime(self.runtime_file, &self.instance_id).await;
         let lease = self.lease.release().await;
-        listener?;
-        chats?;
+        cleanup?;
         runtime?;
         lease?;
         Ok(())
@@ -371,21 +336,7 @@ struct BoundController {
     address: SocketAddr,
     runtime_file: String,
     instance_id: String,
-    auth_routes: Rc<AuthRoutes>,
-    browser_sockets: Rc<BrowserSockets>,
-    executor_sockets: Rc<ExecutorSockets>,
-    chats: StartedChatSurface,
-    scheduled: Rc<ScheduledPrompts>,
-    features: WorkspaceFeatures,
     review_handle: PullRequestReviewHandle,
-    providers: ProviderConfiguration,
-    executors: Rc<ExecutorConfigStore>,
-    executor_changes: executor_routes::ExecutorChanges,
-    model_catalog_subscriptions: [Subscription; 2],
-    tickets: Rc<TicketRuntime>,
-    boards: Rc<ChatBoardService>,
-    canvases: Rc<CanvasStore>,
-    catalogs: CatalogConfiguration,
 }
 
 async fn bind_controller(
@@ -394,6 +345,7 @@ async fn bind_controller(
     shutting_down: Rc<Cell<bool>>,
     logger: &ScopedLogger,
     start_local: impl FnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
+    resources: &mut ControllerResources,
 ) -> Result<BoundController, Box<dyn Error>> {
     let path = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
     match fs::remove_file(path).await {
@@ -414,20 +366,27 @@ async fn bind_controller(
         Rc::new(BunPasswords),
         clock.clone(),
     ));
-    let auth_routes = AuthRoutes::new(
+    let auth_routes = resources.auth_routes.insert(AuthRoutes::new(
         auth.clone(),
         config.auth_disabled,
         config.trust_proxy_enabled,
-    )?;
+    )?);
     let profiles = ProviderProfiles::open(&config.config_dir, clock.clone()).await?;
-    let executors = ExecutorConfigStore::open(&lease.workspace_dir().to_string_lossy()).await?;
-    let providers =
-        ProviderConfiguration::open(profiles, lease.workspace_dir(), &executors).await?;
+    let executors = resources
+        .executors
+        .insert(ExecutorConfigStore::open(&lease.workspace_dir().to_string_lossy()).await?);
+    let providers = resources
+        .providers
+        .insert(ProviderConfiguration::open(profiles, lease.workspace_dir(), executors).await?);
     let telegram = Rc::new(TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?);
-    let canvases = CanvasStore::new(&lease.workspace_dir().to_string_lossy(), clock.clone());
-    let catalogs =
+    let canvases = resources.canvases.insert(CanvasStore::new(
+        &lease.workspace_dir().to_string_lossy(),
+        clock.clone(),
+    ));
+    let catalogs = resources.catalogs.insert(
         CatalogConfiguration::open(&lease.workspace_dir().to_string_lossy(), clock.as_ref())
-            .await?;
+            .await?,
+    );
     let unported_log = std::env::var_os("GARCON_RS_UNPORTED_LOG")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
@@ -452,267 +411,238 @@ async fn bind_controller(
         workspace_dir: lease.workspace_dir(),
         credentials: providers.local_credentials(),
     })?;
-    let chats = start_chat_surface(ChatSurfaceOptions {
-        workspace: lease.workspace_dir(),
-        base_path: config.base_path.clone(),
-        trust_proxy: config.trust_proxy_enabled,
-        shared_page: garcon_http::routes::shares::SharedPageOptions {
-            web_build_dir: PathBuf::from(&config.web_build_dir),
-            public_url: config.public_url.clone(),
-        },
-        instance_id: runtime.identity.instance_id.clone(),
-        local: local.clone(),
-        config: executors.clone(),
-        preambles: catalogs.stores.preambles.clone(),
-        max_sessions: config.max_sessions.0,
-        providers: &providers,
-        logger: Rc::new(logger.clone()),
-        clock: clock.clone(),
-        bind_browser: Box::new({
-            let instance_id = runtime.identity.instance_id.clone();
-            let (auth, clock, unported_log) = (auth.clone(), clock.clone(), unported_log.clone());
-            move |chat, terminals| {
-                BrowserSockets::new_with_chat_services(
-                    socket_options,
-                    auth,
-                    instance_id,
-                    clock,
-                    unported_log,
-                    chat,
-                    terminals,
-                )
-            }
-        }),
-    })
-    .await?;
+    let chats = resources.chats.insert(
+        start_chat_surface(ChatSurfaceOptions {
+            workspace: lease.workspace_dir(),
+            base_path: config.base_path.clone(),
+            trust_proxy: config.trust_proxy_enabled,
+            shared_page: garcon_http::routes::shares::SharedPageOptions {
+                web_build_dir: PathBuf::from(&config.web_build_dir),
+                public_url: config.public_url.clone(),
+            },
+            instance_id: runtime.identity.instance_id.clone(),
+            local: local.clone(),
+            config: executors.clone(),
+            preambles: catalogs.stores.preambles.clone(),
+            max_sessions: config.max_sessions.0,
+            providers,
+            logger: Rc::new(logger.clone()),
+            clock: clock.clone(),
+            bind_browser: Box::new({
+                let instance_id = runtime.identity.instance_id.clone();
+                let (auth, clock, unported_log) =
+                    (auth.clone(), clock.clone(), unported_log.clone());
+                move |chat, terminals| {
+                    BrowserSockets::new_with_chat_services(
+                        socket_options,
+                        auth,
+                        instance_id,
+                        clock,
+                        unported_log,
+                        chat,
+                        terminals,
+                    )
+                }
+            }),
+        })
+        .await?,
+    );
     let browser_sockets = chats.sockets.clone();
     let boards = chats.boards.clone();
     let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));
-    let scheduled = Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
-        workspace: lease.workspace_dir(),
-        chats: chats.registry(),
-        directory: chats.execution.directory.clone(),
-        inspect_project: chats.execution.manager.clone(),
-        preambles: catalogs.stores.preambles.clone(),
-        commands: RegisteredScheduledPromptCommands::new(
-            chats.execution.start_commands.clone(),
-            chats.execution.queue_commands.clone(),
-            chats.execution.session_commands.clone(),
-        ),
-        chat_ids: chat_ids.clone(),
-        retain_executor_references: chats.execution.retain_executor_references.clone(),
-        retain_provider_references: providers.settings_options().retain_provider_references,
-        clock: clock.clone(),
-    }));
+    let scheduled = resources
+        .scheduled
+        .insert(Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
+            workspace: lease.workspace_dir(),
+            chats: chats.registry(),
+            directory: chats.execution.directory.clone(),
+            inspect_project: chats.execution.manager.clone(),
+            preambles: catalogs.stores.preambles.clone(),
+            commands: RegisteredScheduledPromptCommands::new(
+                chats.execution.start_commands.clone(),
+                chats.execution.queue_commands.clone(),
+                chats.execution.session_commands.clone(),
+            ),
+            chat_ids: chat_ids.clone(),
+            retain_executor_references: chats.execution.retain_executor_references.clone(),
+            retain_provider_references: providers.settings_options().retain_provider_references,
+            clock: clock.clone(),
+        })));
     scheduled.on_invalidated(&browser_sockets);
     let review_handle = PullRequestReviewHandle::default();
-    let features = match compose_workspace_features(WorkspaceFeaturesOptions {
-        workspace: lease.workspace_dir(),
-        execution: &chats.execution,
-        registry: chats.registry(),
-        chat_ids,
-        settings: chats.settings.clone(),
-        metadata: chats.execution.start_commands.metadata.clone(),
-        sockets: chats.sockets.clone(),
-        telegram,
-        providers: providers.access().store.clone(),
-        clock: clock.clone(),
-        review_handle: review_handle.clone(),
-        project_base_path: config.project_base_path.clone(),
-        search_settings: chats.search_settings(),
-    }) {
-        Ok(features) => features,
-        Err(error) => {
-            let reserved = chats.quiesce_execution();
-            if let Err(dispose) = chats.dispose(reserved).await {
-                logger.warn(&format!("Failed to dispose chat surface: {dispose}"));
-            }
-            return Err(error);
-        }
-    };
-    let bound = async {
-        let executor_sockets = Rc::new(ExecutorSockets::new({
+    let features =
+        resources
+            .features
+            .insert(compose_workspace_features(WorkspaceFeaturesOptions {
+                workspace: lease.workspace_dir(),
+                execution: &chats.execution,
+                registry: chats.registry(),
+                chat_ids,
+                settings: chats.settings.clone(),
+                metadata: chats.execution.start_commands.metadata.clone(),
+                sockets: chats.sockets.clone(),
+                telegram,
+                providers: providers.access().store.clone(),
+                clock: clock.clone(),
+                review_handle: review_handle.clone(),
+                project_base_path: config.project_base_path.clone(),
+                search_settings: chats.search_settings(),
+            })?);
+    let executor_sockets = resources
+        .executor_sockets
+        .insert(Rc::new(ExecutorSockets::new({
             let manager = Rc::downgrade(&chats.execution.manager);
             move |executor_id| manager.upgrade()?.inbound_link(executor_id)
-        })?);
-        let settings = chats.settings.clone();
-        scheduled.start().await?;
-        let folder_routes = create_folder_routes(&settings, clock.clone());
-        let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
-        let session_name_routes = create_session_name_routes(&settings, chats.registry());
-        let catalog_routes = catalogs.routes(&chats, clock.clone())?;
-        let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
-            &chats.execution,
-            providers.access(),
+        })?));
+    let settings = chats.settings.clone();
+    scheduled.start().await?;
+    let folder_routes = create_folder_routes(&settings, clock.clone());
+    let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
+    let session_name_routes = create_session_name_routes(&settings, chats.registry());
+    let catalog_routes = catalogs.routes(chats, clock.clone())?;
+    let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
+        &chats.execution,
+        providers.access(),
+        clock.clone(),
+        config.http_idle_timeout_seconds.0,
+    )?;
+    let generation_routes = generation_routes::create_generation_routes(
+        settings.clone(),
+        chats.registry(),
+        chats.execution.title_generator.clone(),
+        config.trust_proxy_enabled,
+    )?;
+    let (model_catalog_cache, model_catalog_subscriptions) =
+        provider_catalog_routes::create_model_catalog_cache(
+            &chats.execution.manager,
             clock.clone(),
-            config.http_idle_timeout_seconds.0,
-        )?;
-        let generation_routes = generation_routes::create_generation_routes(
-            settings.clone(),
-            chats.registry(),
-            chats.execution.title_generator.clone(),
-            config.trust_proxy_enabled,
-        )?;
-        let (model_catalog_cache, model_catalog_subscriptions) =
-            provider_catalog_routes::create_model_catalog_cache(
-                &chats.execution.manager,
-                clock.clone(),
-                Rc::new(logger.clone()),
-            );
-        let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
-            &chats.execution,
-            providers.access(),
-            model_catalog_cache.clone(),
-            clock.clone(),
-        )?;
-        let title_settings = settings.clone();
-        let edge_routes = create_edge_routes(
-            Rc::clone(&runtime),
-            config.workspace_name.clone(),
-            StaticRoutes {
-                web_build_dir: PathBuf::from(&config.web_build_dir),
-                base_path: config.base_path.clone(),
-                app_title: Rc::new(move || {
-                    let current = title_settings.snapshot();
-                    resolve_public_app_title(&current.ui, current.remote_settings_version)
-                }),
-            },
-            &auth_routes,
-        )?;
-        let ticket_sockets = browser_sockets.clone();
-        let tickets = Rc::new(initialize_tickets(
-            lease.workspace_dir(),
-            TicketServiceOptions {
-                chat_exists: None,
-                commands_enabled: Rc::new(move || {
-                    let commands = settings.feature_settings().agent_commands;
-                    commands.enabled && commands.tickets
-                }),
-                on_invalidated: Some(Rc::new(move |revision| {
-                    let payload = serde_json::to_vec(&TicketsInvalidatedMessage::new(revision))?;
-                    ticket_sockets.publish("chat", &payload.into());
-                    Ok(())
-                })),
-                clock,
-            },
-        ));
-        let idle = config.http_idle_timeout_seconds.0;
-        let git_budget_ms = if idle > 0.0 {
-            (idle * 1000.0 - 2000.0).max(1000.0)
-        } else {
-            GH_DETAIL_TIMEOUT_MS as f64
-        };
-        let routes = compose_routes([
-            &edge_routes,
-            &create_executor_connection_routes(
-                &executors,
-                config.public_url.clone(),
-                config.base_path.clone(),
-            ),
-            &create_executor_management_routes(
-                &chats.execution.manager,
-                config.public_url.clone(),
-                config.base_path.clone(),
-            ),
-            &provider_utility_routes,
-            &create_ticket_routes(&tickets),
-            &chats.routes,
-            &chats.command_routes()?,
-            &create_chat_tag_routes(&chats.execution.chat_tags),
-            &create_chat_parent_routes(chats.parents.clone()),
-            &create_fork_handoff_routes(chats.fork_handoff.clone()),
-            &chats.search_routes,
-            &create_files_routes(chats.registry(), chats.execution.manager.clone()),
-            &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),
-            &create_git_routes(chats.execution.manager.clone(), git_budget_ms),
-            &generation_routes::create_git_generation_routes(
-                &chats.execution,
-                chats.settings.clone(),
-            ),
-            &create_terminal_routes(chats.terminals.clone()),
-            &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
-            &provider_catalog_routes,
-            &providers.routes(&browser_sockets, &model_catalog_cache),
-            &generation_routes,
-            &folder_routes,
-            &saved_search_routes,
-            &session_name_routes,
-            &scheduled.routes(),
-            &catalog_routes,
-            &create_chat_board_routes(&boards),
-            &create_canvas_routes(&canvases),
-            features.routes(),
-        ])?;
-        let cli_routes = Rc::new(HttpControllerCliRoutes::new(&routes, unported_log.clone()));
-        let router = HttpRouter::new(
-            routes,
-            HttpRouteOptions {
-                base_path: config.base_path.clone(),
-                auth_disabled: config.auth_disabled,
-                compression_enabled: config.http_compression_enabled,
-                server_instance_id: Some(runtime.identity.instance_id.clone()),
-                shutting_down: shutting_down.clone(),
-                unported_log,
-            },
-            Rc::new(HttpAuthentication::new(
-                auth,
-                runtime.local_capability.clone(),
-            )),
-        )?
-        .with_browser_sockets(browser_sockets.clone())
-        .with_executor_sockets(executor_sockets.clone());
-        // Installed before the listener binds, as in the original: remote executors are already
-        // dialing and must not find the controller CLI still initializing.
-        chats
-            .execution
-            .manager
-            .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
-                cli_routes,
-                runtime.identity.instance_id.clone(),
-                config.workspace_name.clone(),
-                Rc::new(move || shutting_down.get()),
-                chats.activities.clone(),
-            )));
-        let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
-        Ok::<_, Box<dyn Error>>((
-            router,
-            listener,
-            address,
-            runtime_file,
-            tickets,
-            executor_sockets,
-            model_catalog_subscriptions,
-        ))
-    }
-    .await;
-    let (
-        router,
-        listener,
-        address,
-        runtime_file,
-        tickets,
-        executor_sockets,
-        model_catalog_subscriptions,
-    ) = match bound {
-        Ok(bound) => bound,
-        Err(error) => {
-            scheduled.stop();
-            features.close();
-            let reserved = chats.quiesce_execution();
-            if let Err(dispose) = chats.dispose(reserved).await {
-                logger.warn(&format!("Failed to dispose chat surface: {dispose}"));
-            }
-            boards.drain().await;
-            return Err(error);
-        }
+            Rc::new(logger.clone()),
+        );
+    resources.model_catalog_subscriptions = Some(model_catalog_subscriptions);
+    let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
+        &chats.execution,
+        providers.access(),
+        model_catalog_cache.clone(),
+        clock.clone(),
+    )?;
+    let title_settings = settings.clone();
+    let edge_routes = create_edge_routes(
+        Rc::clone(&runtime),
+        config.workspace_name.clone(),
+        StaticRoutes {
+            web_build_dir: PathBuf::from(&config.web_build_dir),
+            base_path: config.base_path.clone(),
+            app_title: Rc::new(move || {
+                let current = title_settings.snapshot();
+                resolve_public_app_title(&current.ui, current.remote_settings_version)
+            }),
+        },
+        auth_routes,
+    )?;
+    let ticket_sockets = browser_sockets.clone();
+    let tickets = resources.tickets.insert(Rc::new(initialize_tickets(
+        lease.workspace_dir(),
+        TicketServiceOptions {
+            chat_exists: Some(Rc::new({
+                let registry = chats.registry();
+                move |chat_id| registry.has_chat(chat_id)
+            })),
+            commands_enabled: Rc::new(move || {
+                let commands = settings.feature_settings().agent_commands;
+                commands.enabled && commands.tickets
+            }),
+            on_invalidated: Some(Rc::new(move |revision| {
+                let payload = serde_json::to_vec(&TicketsInvalidatedMessage::new(revision))?;
+                ticket_sockets.publish(CHAT_TOPIC, &payload.into());
+                Ok(())
+            })),
+            clock,
+        },
+    )));
+    let idle = config.http_idle_timeout_seconds.0;
+    let git_budget_ms = if idle > 0.0 {
+        (idle * 1000.0 - 2000.0).max(1000.0)
+    } else {
+        GH_DETAIL_TIMEOUT_MS as f64
     };
-    let executor_changes = executor_routes::ExecutorChanges::observe(
+    let routes = compose_routes([
+        &edge_routes,
+        &create_executor_connection_routes(
+            executors,
+            config.public_url.clone(),
+            config.base_path.clone(),
+        ),
+        &create_executor_management_routes(
+            &chats.execution.manager,
+            config.public_url.clone(),
+            config.base_path.clone(),
+        ),
+        &provider_utility_routes,
+        &create_ticket_routes(tickets),
+        &create_ticket_project_routes(chats.execution.manager.clone()),
+        &create_chat_ticket_source_routes(chats.registry(), chats.transcript_reader()),
+        &chats.routes,
+        &chats.command_routes()?,
+        &create_chat_tag_routes(&chats.execution.chat_tags),
+        &create_chat_parent_routes(chats.parents.clone()),
+        &create_fork_handoff_routes(chats.fork_handoff.clone()),
+        &chats.search_routes,
+        &create_files_routes(chats.registry(), chats.execution.manager.clone()),
+        &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),
+        &create_git_routes(chats.execution.manager.clone(), git_budget_ms),
+        &generation_routes::create_git_generation_routes(&chats.execution, chats.settings.clone()),
+        &create_terminal_routes(chats.terminals.clone()),
+        &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
+        &provider_catalog_routes,
+        &providers.routes(&browser_sockets, &model_catalog_cache),
+        &generation_routes,
+        &folder_routes,
+        &saved_search_routes,
+        &session_name_routes,
+        &scheduled.routes(),
+        &catalog_routes,
+        &create_chat_board_routes(&boards),
+        &create_canvas_routes(canvases),
+        features.routes(),
+    ])?;
+    let cli_routes = Rc::new(HttpControllerCliRoutes::new(&routes, unported_log.clone()));
+    let router = HttpRouter::new(
+        routes,
+        HttpRouteOptions {
+            base_path: config.base_path.clone(),
+            auth_disabled: config.auth_disabled,
+            compression_enabled: config.http_compression_enabled,
+            server_instance_id: Some(runtime.identity.instance_id.clone()),
+            shutting_down: shutting_down.clone(),
+            unported_log,
+        },
+        Rc::new(HttpAuthentication::new(
+            auth,
+            runtime.local_capability.clone(),
+        )),
+    )?
+    .with_browser_sockets(browser_sockets.clone())
+    .with_executor_sockets(executor_sockets.clone());
+    // Installed before the listener binds, as in the original: remote executors are already
+    // dialing and must not find the controller CLI still initializing.
+    chats
+        .execution
+        .manager
+        .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
+            cli_routes,
+            runtime.identity.instance_id.clone(),
+            config.workspace_name.clone(),
+            Rc::new(move || shutting_down.get()),
+            chats.activities.clone(),
+        )));
+    let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
+    resources.executor_changes = Some(executor_routes::ExecutorChanges::observe(
         &chats.execution.manager,
         &browser_sockets,
         chats.settings.clone(),
         providers.access().assignments.clone(),
         chats.ownership.clone(),
-    );
+    ));
     Ok(BoundController {
         local,
         listener,
@@ -720,21 +650,7 @@ async fn bind_controller(
         address,
         runtime_file,
         instance_id: runtime.identity.instance_id.clone(),
-        auth_routes,
-        browser_sockets,
-        executor_sockets,
-        chats,
-        scheduled,
-        features,
         review_handle,
-        providers,
-        executors,
-        executor_changes,
-        model_catalog_subscriptions,
-        tickets,
-        boards,
-        canvases,
-        catalogs,
     })
 }
 
@@ -850,6 +766,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_listener_bind_closes_every_open_resource() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let mut config = config(root.path());
+                let occupied = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+                config.port = occupied.local_addr().unwrap().port();
+                let workspace_lock = Path::new(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+                let resources = ControllerResources::default();
+                let closed = resources.closed.clone();
+                let local = Rc::new(DisposeProbe::default());
+                let error =
+                    Controller::start_with_resources(config, |_| Ok(local.clone()), resources)
+                        .await
+                        .err()
+                        .expect("the occupied listener port must fail startup");
+                assert_eq!(
+                    error.downcast_ref::<std::io::Error>().unwrap().kind(),
+                    std::io::ErrorKind::AddrInUse,
+                );
+                assert_eq!(
+                    closed.borrow().as_slice(),
+                    [
+                        "scheduled",
+                        "provider observers",
+                        "model_catalog_subscriptions",
+                        "browser sockets",
+                        "auth_routes",
+                        "chat settings",
+                        "providers",
+                        "executors",
+                        "catalogs",
+                        "chats",
+                        "features",
+                        "executor_sockets",
+                        "boards",
+                        "canvases",
+                        "tickets",
+                    ]
+                );
+                assert_eq!(local.0.get(), 1);
+                assert!(!workspace_lock.exists());
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn shutdown_waits_for_tracked_startup_work_before_disposing_local() {
         use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
 
@@ -862,7 +827,7 @@ mod tests {
                     .unwrap();
                 let (release, held) = tokio::sync::oneshot::channel();
                 let (entered, started) = tokio::sync::oneshot::channel();
-                controller.chats.startup_tasks().spawn_local(async move {
+                controller.chats().startup_tasks().spawn_local(async move {
                     entered.send(()).unwrap();
                     held.await.unwrap();
                 });
@@ -901,8 +866,8 @@ mod tests {
                         head.push(socket.read_u8().await.unwrap());
                     }
                     assert!(head.starts_with(b"HTTP/1.1 101 "));
-                    controller.chats.settings.ensure_in_normal(CHAT).await.unwrap();
-                    controller.chats.settings.toggle_pin(CHAT).await.unwrap();
+                    controller.chats().settings.ensure_in_normal(CHAT).await.unwrap();
+                    controller.chats().settings.toggle_pin(CHAT).await.unwrap();
                     for reason in ["chat-added", "pinned-toggled"] {
                         assert_eq!(socket.read_u8().await.unwrap(), 0x81);
                         let size = socket.read_u8().await.unwrap();
@@ -940,13 +905,13 @@ mod tests {
                     .await
                     .unwrap();
                 let lock = controller
-                    .chats
+                    .chats()
                     .execution
                     .session_commands
                     .support
                     .chat_mutation_lock
                     .clone();
-                let pending = controller.chats.order_tasks().clone();
+                let pending = controller.chats().order_tasks().clone();
                 let (entered, held) = oneshot::channel();
                 let (release, released) = oneshot::channel();
                 let holder = tokio::task::spawn_local(async move {
@@ -1031,7 +996,7 @@ mod tests {
                     Controller::start(config(dir.path()), Rc::new(UnavailableLocalExecutor))
                         .await
                         .unwrap();
-                let manager = controller.chats.execution.manager.clone();
+                let manager = controller.chats().execution.manager.clone();
                 let (cache, subscriptions) = provider_catalog_routes::create_model_catalog_cache(
                     &manager,
                     Rc::new(garcon_js::SystemClock),
@@ -1056,7 +1021,7 @@ mod tests {
                     Controller::start(config(dir.path()), Rc::new(UnavailableLocalExecutor))
                         .await
                         .unwrap();
-                let execution = &controller.chats.execution;
+                let execution = &controller.chats().execution;
                 assert!(Rc::ptr_eq(
                     &execution.session_commands.ledger,
                     &execution.command_ledger
@@ -1071,7 +1036,7 @@ mod tests {
                 ));
                 assert!(Rc::ptr_eq(
                     &execution.start_commands.settings,
-                    &controller.chats.settings
+                    &controller.chats().settings
                 ));
                 assert!(Rc::ptr_eq(
                     &execution.start_commands.support.chat_mutation_lock,
@@ -1094,7 +1059,7 @@ mod tests {
                     .unwrap();
                 assert!(!execution.queries.owns_execution(chat_id));
                 controller
-                    .chats
+                    .chats()
                     .settings
                     .set_session_name(chat_id, "1\u{fe0f}\u{20e3} Synthetic title")
                     .await
@@ -1165,7 +1130,7 @@ mod tests {
                     Controller::start(config(root.path()), Rc::new(UnavailableLocalExecutor))
                         .await
                         .unwrap();
-                let start = controller.chats.execution.title_generator.clone();
+                let start = controller.chats().execution.title_generator.clone();
                 let raw = serde_json::json!({
                     "agentId": "codex", "agentOwnershipEpoch": "fixture-epoch",
                     "projectPath": "/fixture", "model": "fixture-model",
@@ -1175,7 +1140,7 @@ mod tests {
                     "carryOverSegments": [],
                 });
                 controller
-                    .chats
+                    .chats()
                     .registry()
                     .add_chat(NewChatRegistryEntry {
                         id: garcon_contract::chat_id::parse_chat_id(&Value::String(CHAT.into()))
@@ -1184,7 +1149,7 @@ mod tests {
                             .unwrap(),
                     })
                     .unwrap();
-                let settings = controller.chats.settings.clone();
+                let settings = controller.chats().settings.clone();
                 settings.set_session_name(CHAT, EXISTING).await.unwrap();
                 let mut patch = serde_json::Map::new();
                 patch.insert(
@@ -1196,7 +1161,7 @@ mod tests {
                 let probe = Rc::new(Probe(RefCell::default()));
                 let routes = generation_routes::create_generation_routes(
                     settings,
-                    controller.chats.registry().clone(),
+                    controller.chats().registry().clone(),
                     Rc::new(TitleGenerator {
                         discovery: start.discovery.clone(),
                         query: probe.clone(),
@@ -1480,25 +1445,43 @@ mod tests {
             .await;
     }
 
-    #[tokio::test]
-    async fn publishes_ticket_invalidation_after_commit_and_marks_missing_chat_authority() {
-        async fn exchange(address: SocketAddr, method: &str, path: &str, body: &str) -> String {
-            let mut stream = TcpStream::connect(address).await.unwrap();
-            let wire = format!(
-                "{method} /fixture/api/v1/tickets{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(wire.as_bytes()).await.unwrap();
-            let mut reply = String::new();
-            stream.read_to_string(&mut reply).await.unwrap();
-            reply
+    async fn seed_ticket_chat(workspace: &Path) {
+        fs::create_dir(workspace).await.unwrap();
+        let scenario =
+            garcon_js::json::parse(include_str!("../../parity/scenarios/ticket-source.json"))
+                .unwrap();
+        for name in [
+            "workspace-version.json",
+            "chats.json",
+            "api-provider-assignments.json",
+        ] {
+            let contents = scenario["server"]["files"][format!("workspace/{name}")]
+                .as_str()
+                .unwrap();
+            fs::write(workspace.join(name), contents).await.unwrap();
         }
+    }
 
+    async fn ticket_exchange(address: SocketAddr, method: &str, path: &str, body: &str) -> String {
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let wire = format!(
+            "{method} /fixture/api/v1{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(wire.as_bytes()).await.unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await.unwrap();
+        reply
+    }
+
+    #[tokio::test]
+    async fn publishes_ticket_invalidation_after_committing_a_valid_chat_assignment() {
         LocalSet::new().run_until(async {
             let root = tempfile::tempdir().unwrap();
             let mut config = config(root.path());
             config.auth_disabled = true;
             let workspace = PathBuf::from(&config.workspace_dir);
+            seed_ticket_chat(&workspace).await;
             let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor)).await.unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             tokio::time::timeout(Duration::from_secs(3), async {
@@ -1508,7 +1491,7 @@ mod tests {
                 while !head.ends_with(b"\r\n\r\n") { head.push(ws.read_u8().await.unwrap()); }
                 assert!(head.starts_with(b"HTTP/1.1 101 "));
 
-                let boot = exchange(address, "GET", "/bootstrap", "").await;
+                let boot = ticket_exchange(address, "GET", "/tickets/bootstrap", "").await;
                 assert!(boot.starts_with("HTTP/1.1 200 "), "{boot}");
                 let boot = garcon_js::json::parse(boot.split_once("\r\n\r\n").unwrap().1).unwrap();
                 let path = workspace.join("tickets.sqlite");
@@ -1516,26 +1499,92 @@ mod tests {
                 let before = (fs::read(&path).await.unwrap(), fs::read(&wal).await.unwrap());
                 let mut value = serde_json::json!({"requestId":"00000000-0000-4000-8000-000000000001",
                     "expectedStoreId":boot["storeId"],"payload":{"action":"create","input":{"title":"Fixture","project":"sample",
-                    "assignee":{"kind":"chat","chatId":"1000000000000001"}}}});
-                let marked = exchange(address, "POST", "/mutate", &value.to_string()).await;
-                assert!(marked.starts_with("HTTP/1.1 501 "), "{marked}");
-                assert!(marked.contains("\r\nx-garcon-rs-unported: 1\r\n"));
-                assert!(marked.ends_with(r#"{"error":"not ported"}"#));
+                    "assignee":{"kind":"chat","chatId":"1999999999999999"}}}});
+                let missing = ticket_exchange(address, "POST", "/tickets/mutate", &value.to_string()).await;
+                assert!(missing.starts_with("HTTP/1.1 404 "), "{missing}");
+                let missing = garcon_js::json::parse(missing.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(missing["errorCode"], "TICKET_CHAT_NOT_FOUND");
                 assert_eq!((fs::read(path).await.unwrap(), fs::read(wal).await.unwrap()), before);
-                value["payload"]["input"].as_object_mut().unwrap().shift_remove("assignee");
-                let created = exchange(address, "POST", "/mutate", &value.to_string()).await;
+                value["payload"]["input"]["assignee"]["chatId"] = "1000000000000001".into();
+                let created = ticket_exchange(address, "POST", "/tickets/mutate", &value.to_string()).await;
                 assert!(created.starts_with("HTTP/1.1 201 "), "{created}");
                 let created = garcon_js::json::parse(created.split_once("\r\n\r\n").unwrap().1).unwrap();
                 assert_eq!(created["ticket"]["id"], "G-1");
-                assert_eq!(ws.read_u8().await.unwrap(), 0x81);
-                let size = ws.read_u8().await.unwrap() as usize;
-                assert!(size < 126);
-                let mut event = vec![0; size];
-                ws.read_exact(&mut event).await.unwrap();
-                let event: Value = garcon_js::json::from_slice(&event).unwrap();
-                assert_eq!(event["type"], "tickets-invalidated");
+                assert_eq!(created["ticket"]["assignee"]["chatId"], "1000000000000001");
+                let event = loop {
+                    assert_eq!(ws.read_u8().await.unwrap(), 0x81);
+                    let size = match ws.read_u8().await.unwrap() {
+                        126 => usize::from(ws.read_u16().await.unwrap()),
+                        size => usize::from(size),
+                    };
+                    let mut bytes = vec![0; size];
+                    ws.read_exact(&mut bytes).await.unwrap();
+                    let event: Value = garcon_js::json::from_slice(&bytes).unwrap();
+                    if event["type"] == "tickets-invalidated" {
+                        break event;
+                    }
+                };
                 assert_eq!(event["revision"].as_u64(), Some(1));
+                let detail = ticket_exchange(address, "GET", "/tickets/detail?ticketId=G-1", "").await;
+                assert!(detail.starts_with("HTTP/1.1 200 "), "{detail}");
+                let detail = garcon_js::json::parse(detail.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(detail["ticket"]["assignee"], created["ticket"]["assignee"]);
             }).await.unwrap();
+            controller.shutdown().await.unwrap();
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn finds_the_correlated_ticket_outcome_through_the_mounted_reader() {
+        use garcon_ledger::{
+            contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
+            store::{InitializeViewInput, TranscriptLedgerStore},
+        };
+
+        LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut config = config(root.path());
+            config.auth_disabled = true;
+            let workspace = Path::new(&config.workspace_dir);
+            seed_ticket_chat(workspace).await;
+            let chat = "1000000000000001";
+            let view = "11111111-1111-4111-8111-111111111111";
+            let store = TranscriptLedgerStore::new(
+                &workspace.join("transcript-ledgers").to_string_lossy(),
+                Default::default(),
+            ).unwrap();
+            let notice = |message: &str, detail| LedgerRowDraft {
+                at: "2026-01-01T00:00:00.000Z".into(),
+                provider_meta: None,
+                data: LedgerRowData::Notice {
+                    message: message.into(),
+                    detail: LedgerNoticeDetail::Other(detail),
+                },
+            };
+            store.initialize_current_view(chat, InitializeViewInput {
+                view_id: Some(transcript_view_id(view).unwrap()),
+                content_start_ordinal: 1,
+                rows: &[
+                    notice("Synthetic request", garcon_js::json::Opaque::parse(r#"{"type":"other"}"#).unwrap()),
+                    notice("Synthetic outcome", garcon_js::json::Opaque::from_value(serde_json::json!({
+                        "type":"ticket-command-outcome", "command":"create", "ticketId":"G-1",
+                        "requestViewId":view, "requestOrdinal":1, "status":"ok", "revision":1,
+                    }))),
+                ],
+            }).unwrap();
+            store.close().unwrap();
+
+            let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor)).await.unwrap();
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let reply = tokio::time::timeout(Duration::from_secs(3), ticket_exchange(address, "GET", &format!(
+                "/chats/ticket-source?chatId={chat}&transcriptViewId={view}&ordinal=1"
+            ), "")).await.unwrap();
+            assert!(reply.starts_with("HTTP/1.1 200 "), "{reply}");
+            assert!(reply.contains("\r\ncache-control: no-store\r\n"), "{reply}");
+            let (_, body) = reply.split_once("\r\n\r\n").unwrap();
+            assert_eq!(garcon_js::json::parse(body).unwrap(), serde_json::json!({
+                "kind":"found", "target":{"chatId":chat, "transcriptViewId":view, "ordinal":2.0},
+            }));
             controller.shutdown().await.unwrap();
         }).await;
     }

@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::ops::Deref;
+use std::str::FromStr;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -33,8 +34,22 @@ const MAX_DATE_MS: f64 = 8_640_000_000_000_000.0;
 pub struct ChatId(String);
 
 impl ChatId {
+    /// Reads a canonical chat ID from a string.
+    pub fn parse_str(text: &str) -> Result<Self, InvalidChatIdError> {
+        microseconds_of(text)?;
+        Ok(Self(text.to_owned()))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl FromStr for ChatId {
+    type Err = InvalidChatIdError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::parse_str(text)
     }
 }
 
@@ -63,7 +78,8 @@ impl fmt::Display for ChatId {
 impl<'de> Deserialize<'de> for ChatId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ChatId, D::Error> {
         let text = String::deserialize(deserializer)?;
-        parse_chat_id(&Value::String(text)).map_err(serde::de::Error::custom)
+        microseconds_of(&text).map_err(serde::de::Error::custom)?;
+        Ok(ChatId(text))
     }
 }
 
@@ -103,33 +119,34 @@ impl InvalidChatIdError {
     }
 }
 
-/// Reads a string that the pattern of 16 digits accepts, as microseconds.
-fn microseconds_of(value: &Value) -> Result<u64, InvalidChatIdError> {
-    let text = value.as_str().filter(|text| CHAT_ID_PATTERN.is_match(text));
-    let Some(text) = text else {
-        return Err(InvalidChatIdError::from_json(Some(value)));
+fn microseconds_of(text: &str) -> Result<u64, InvalidChatIdError> {
+    let invalid = || {
+        InvalidChatIdError::new(InvalidChatIdValue::Json(Opaque::from_value(Value::String(
+            text.to_owned(),
+        ))))
     };
+    if !CHAT_ID_PATTERN.is_match(text) {
+        return Err(invalid());
+    }
     // INFALLIBLE: the pattern admits 16 ASCII digits, which a `u64` holds.
     let epoch_micros = text.parse().expect("16 digits parse as u64");
     if epoch_micros > MAX_SAFE_CHAT_ID {
-        return Err(InvalidChatIdError::from_json(Some(value)));
+        return Err(invalid());
+    }
+    let epoch_ms = (epoch_micros / MICROSECONDS_PER_MILLISECOND) as f64;
+    // `Number.isFinite(new Date(epochMs).getTime())`: a Date holds ±8.64e15 ms.
+    if !is_safe_integer(epoch_ms) || epoch_ms <= 0.0 || epoch_ms.abs() > MAX_DATE_MS {
+        return Err(invalid());
     }
     Ok(epoch_micros)
 }
 
 /// Reads a canonical chat ID.
 pub fn parse_chat_id(value: &Value) -> Result<ChatId, InvalidChatIdError> {
-    let epoch_micros = microseconds_of(value)?;
-    let epoch_ms = (epoch_micros / MICROSECONDS_PER_MILLISECOND) as f64;
-    // `Number.isFinite(new Date(epochMs).getTime())`: a Date holds ±8.64e15 ms.
-    if !is_safe_integer(epoch_ms) || epoch_ms <= 0.0 || epoch_ms.abs() > MAX_DATE_MS {
-        return Err(InvalidChatIdError::from_json(Some(value)));
-    }
-    // INFALLIBLE: the pattern accepted a string, which the checks kept.
     let text = value
         .as_str()
-        .expect("a chat ID is the string that was checked");
-    Ok(ChatId(text.to_owned()))
+        .ok_or_else(|| InvalidChatIdError::from_json(Some(value)))?;
+    ChatId::parse_str(text)
 }
 
 /// Reads a canonical chat ID from an input that may be absent.
@@ -139,7 +156,7 @@ pub fn parse_chat_id_input(value: Option<&Value>) -> Result<ChatId, InvalidChatI
 
 /// Reads the microseconds of a canonical chat ID.
 pub fn chat_id_from_epoch_microseconds(epoch_micros: u64) -> Result<ChatId, InvalidChatIdError> {
-    parse_chat_id(&Value::String(epoch_micros.to_string()))
+    ChatId::parse_str(&epoch_micros.to_string())
 }
 
 /// Reads the chat ID of a millisecond timestamp and the microseconds within
@@ -166,9 +183,7 @@ pub fn chat_id_from_timestamp(
 /// The time of the `Date` a chat ID was created at, in milliseconds since the
 /// epoch.
 pub fn chat_id_created_at(chat_id: &str) -> Result<i64, InvalidChatIdError> {
-    let parsed = parse_chat_id(&Value::String(chat_id.to_owned()))?;
-    // INFALLIBLE: a chat ID is 16 ASCII digits no larger than 2^53.
-    let epoch_micros: u64 = parsed.as_str().parse().expect("a chat ID is a number");
+    let epoch_micros = microseconds_of(chat_id)?;
     Ok((epoch_micros / MICROSECONDS_PER_MILLISECOND) as i64)
 }
 
@@ -187,7 +202,7 @@ pub fn legacy_chat_id_to_canonical(value: &Value) -> Result<Option<ChatId>, Inva
         return Ok(None);
     }
     let padded = utf16::pad_end(text, CHAT_ID_LENGTH, "0");
-    parse_chat_id(&Value::String(padded.into_owned())).map(Some)
+    ChatId::parse_str(&padded).map(Some)
 }
 
 #[cfg(test)]

@@ -4,10 +4,7 @@ use garcon_base::{http_body::MalformedJsonError, http_error::json_error};
 use garcon_contract::chat_command_contracts::{
     PartialChatRelationships, parse_start_chat_command_request,
 };
-use garcon_execution::{
-    command_project_path::StartProjectUnavailableError,
-    start_commands::{StartChatResponse, StartCommands},
-};
+use garcon_execution::start_commands::{StartChatResponse, StartCommands};
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionError;
 use http::{Method, StatusCode};
 use serde::Serialize;
@@ -71,13 +68,7 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
                 Err(error) if error.is::<ModelSelectionError>() => {
                     Ok(json_error(error.to_string(), 422.0, None, None, None)?.map(Some))
                 }
-                Err(error) => {
-                    if let Some(project) = error.downcast_ref::<StartProjectUnavailableError>() {
-                        command_error(&project.validation)
-                    } else {
-                        command_error(error.as_ref())
-                    }
-                }
+                Err(error) => command_error(error.as_ref()),
             }
         }
     });

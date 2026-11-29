@@ -4,7 +4,7 @@ use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     api_providers::ApiProtocol,
-    chat_id::{ChatId, parse_chat_id},
+    chat_id::ChatId,
     chat_modes::{PermissionMode, ThinkingMode},
     error_codes::ErrorCode,
     executors::{LOCAL_EXECUTOR_ID, is_executor_id},
@@ -816,8 +816,7 @@ impl ChatRegistry {
         id: &str,
         parent: Option<ChatId>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
-        parse_chat_id(&Value::String(id.into()))
-            .map_err(crate::registry_entry_codec::RegistryCodecError::from)?;
+        ChatId::parse_str(id).map_err(crate::registry_entry_codec::RegistryCodecError::from)?;
         self.update_phased(
             id,
             Update {
