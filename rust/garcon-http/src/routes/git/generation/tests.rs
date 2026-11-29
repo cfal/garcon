@@ -1,7 +1,8 @@
-use std::time::Duration;
+use std::{cell::RefCell, time::Duration};
 
 use garcon_contract::{
-    agents::AgentCatalogEntry, executors::LOCAL_EXECUTOR_ID, git_name::GIT_NAME_DESCRIPTION_LIMIT,
+    agents::AgentCatalogEntry, executors::LOCAL_EXECUTOR_ID, git_execution::GitExecutorScope,
+    git_name::GIT_NAME_DESCRIPTION_LIMIT,
 };
 use garcon_execution::{
     directory::AgentDirectory,
@@ -35,6 +36,8 @@ use crate::{
 
 const COMMIT: &str = "/api/v1/git/generate-commit-message";
 const NAME: &str = "/api/v1/git/generate-name";
+
+mod commit_settings;
 
 #[derive(Default)]
 struct Discovery {
@@ -141,30 +144,39 @@ impl Fixture {
         payload: Value,
         signal: CancellationToken,
     ) -> (StatusCode, Value) {
-        let url = Url::parse(&format!("http://localhost{path}")).unwrap();
-        let request = Request::post(url.as_str())
-            .header(http::header::CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(
-                payload.to_string().into_bytes().into(),
-                signal,
-            ))
-            .unwrap();
-        let response = invoke_raw_route(
-            &self.routes[path][&Method::POST],
-            request,
-            url,
-            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
-        )
-        .await
-        .unwrap();
-        let RouteBody::Buffered(Some(body)) = response.body() else {
-            panic!("expected a JSON response");
-        };
-        (
-            response.status(),
-            garcon_js::json::from_slice(body).unwrap(),
-        )
+        post_route(&self.routes[path][&Method::POST], path, payload, signal).await
     }
+}
+
+async fn post_route(
+    route: &Route,
+    path: &str,
+    payload: Value,
+    signal: CancellationToken,
+) -> (StatusCode, Value) {
+    let url = Url::parse(&format!("http://localhost{path}")).unwrap();
+    let request = Request::post(url.as_str())
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(RequestBody::buffered(
+            payload.to_string().into_bytes().into(),
+            signal,
+        ))
+        .unwrap();
+    let response = invoke_raw_route(
+        route,
+        request,
+        url,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    )
+    .await
+    .unwrap();
+    let RouteBody::Buffered(Some(body)) = response.body() else {
+        panic!("expected a JSON response");
+    };
+    (
+        response.status(),
+        garcon_js::json::from_slice(body).unwrap(),
+    )
 }
 
 #[tokio::test]

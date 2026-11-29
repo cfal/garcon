@@ -12,10 +12,15 @@ use garcon_base::{
     log::{Logger, create_logger},
 };
 use garcon_contract::{
+    chat_modes::ThinkingMode,
     error_codes::ErrorCode,
     execution_defaults::{is_thinking_mode_supported, normalize_supported_thinking_mode},
-    git::{CommitMessageContextOptions, CommitMessageGenerationResult, GitMethod},
+    git::{
+        CommitMessageContextOptions, CommitMessageGenerationResult, GitCommitMessageContextResult,
+        GitMethod,
+    },
     git_error::{GitServiceError, GitServiceErrorCode},
+    git_execution::ExecutionGitResult,
     git_name::{GenerateGitNameResponse, is_generate_git_name_request},
     git_request_validation::validate_git_request,
 };
@@ -28,6 +33,7 @@ use garcon_execution::{
     generation_limits::{GENERATION_PROVIDER_TIMEOUT_MS, create_generation_request_signal},
     runtime_router::{SingleQueryOptions, SingleQueryService},
     title_model::{TitleModelUse, resolve_title_model_query},
+    types::ExecutionOperationResult,
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
@@ -63,21 +69,81 @@ pub struct GitGenerationRoutes {
     pub query: Rc<SingleQueryService>,
 }
 
+#[async_trait::async_trait(?Send)]
+trait CommitGeneration {
+    fn supported_effort(
+        &self,
+        executor: &str,
+        agent: &str,
+    ) -> ExecutionOperationResult<Vec<ThinkingMode>>;
+    async fn collect_context(
+        &self,
+        executor: &str,
+        request: CommitMessageContextOptions,
+        signal: &CancellationToken,
+    ) -> ExecutionOperationResult<ExecutionGitResult<GitCommitMessageContextResult>>;
+    async fn query(
+        &self,
+        prompt: &str,
+        options: &SingleQueryOptions<'_>,
+    ) -> ExecutionOperationResult<String>;
+}
+
+#[async_trait::async_trait(?Send)]
+impl CommitGeneration for GitGenerationRoutes {
+    fn supported_effort(
+        &self,
+        executor: &str,
+        agent: &str,
+    ) -> ExecutionOperationResult<Vec<ThinkingMode>> {
+        let integration = self
+            .query
+            .directory
+            .list(Some(executor))?
+            .into_iter()
+            .find(|integration| integration.descriptor.id == agent)
+            .ok_or_else(|| {
+                DomainError::new(
+                    ErrorCode::UNSUPPORTED_AGENT,
+                    format!("Unsupported agent: {agent}"),
+                    422,
+                    false,
+                )
+            })?;
+        Ok(integration.descriptor.supported_thinking_modes.clone())
+    }
+
+    async fn collect_context(
+        &self,
+        executor: &str,
+        request: CommitMessageContextOptions,
+        signal: &CancellationToken,
+    ) -> ExecutionOperationResult<ExecutionGitResult<GitCommitMessageContextResult>> {
+        self.executors
+            .require_executor(executor)?
+            .get_git_service(None)
+            .await?
+            .collect_commit_message_context(
+                request,
+                Some(ExecutorCallOptions {
+                    signal: Some(signal.clone()),
+                    ..Default::default()
+                }),
+            )
+            .await
+    }
+
+    async fn query(
+        &self,
+        prompt: &str,
+        options: &SingleQueryOptions<'_>,
+    ) -> ExecutionOperationResult<String> {
+        self.query.run(prompt, options).await
+    }
+}
+
 pub fn create_git_generation_routes(deps: Rc<GitGenerationRoutes>) -> RouteMap<Route> {
-    let commit = deps.clone();
-    let commit = Route::new(Default::default(), move |request, url, _| {
-        let deps = commit.clone();
-        async move {
-            let signal = request.body().cancellation().clone();
-            let body = match body(request, &url).await {
-                Ok(body) => body,
-                Err(error) => return error.response(),
-            };
-            generate_commit(&deps, &body, &signal)
-                .await
-                .or_else(|error| git_route_failure(error.as_ref()))
-        }
-    });
+    let commit = commit_route(deps.settings.clone(), deps.discovery.clone(), deps.clone());
     let name = Route::new(Default::default(), move |request, url, _| {
         let deps = deps.clone();
         async move {
@@ -103,6 +169,27 @@ pub fn create_git_generation_routes(deps: Rc<GitGenerationRoutes>) -> RouteMap<R
     ])
 }
 
+fn commit_route(
+    settings: Rc<SettingsStore>,
+    discovery: Rc<dyn GenerationDiscoveryAgents>,
+    execution: Rc<dyn CommitGeneration>,
+) -> Route {
+    Route::new(Default::default(), move |request, url, _| {
+        let (settings, discovery, execution) =
+            (settings.clone(), discovery.clone(), execution.clone());
+        async move {
+            let signal = request.body().cancellation().clone();
+            let body = match body(request, &url).await {
+                Ok(body) => body,
+                Err(error) => return error.response(),
+            };
+            generate_commit(&settings, discovery, execution.as_ref(), &body, &signal)
+                .await
+                .or_else(|error| git_route_failure(error.as_ref()))
+        }
+    })
+}
+
 async fn body(request: HttpRequest, url: &Url) -> Result<Value, GitInputError> {
     let body = read_json_body(request)
         .await
@@ -118,7 +205,9 @@ async fn body(request: HttpRequest, url: &Url) -> Result<Value, GitInputError> {
 }
 
 async fn generate_commit(
-    deps: &GitGenerationRoutes,
+    settings: &SettingsStore,
+    discovery: Rc<dyn GenerationDiscoveryAgents>,
+    execution: &dyn CommitGeneration,
     body: &Value,
     external: &CancellationToken,
 ) -> RouteResult {
@@ -154,11 +243,10 @@ async fn generate_commit(
     }
 
     let signal = create_generation_request_signal(Some(external), GENERATION_PROVIDER_TIMEOUT_MS);
-    let ui = deps.settings.ui_settings();
+    let ui = settings.ui_settings();
     let persisted = &ui.as_value()["commitMessage"];
     let context =
-        resolve_generation_context_for_selection(deps.discovery.clone(), persisted, Some(&signal))
-            .await?;
+        resolve_generation_context_for_selection(discovery, persisted, Some(&signal)).await?;
     let selection = resolve_effective_generation_config(persisted, &context)?;
     let mut model = match generation_selection::resolve(persisted, selection, fields) {
         Ok(model) => model,
@@ -166,23 +254,9 @@ async fn generate_commit(
     };
     if !model.agent_id.is_empty() {
         let descriptor = (|| {
-            let integration = deps
-                .query
-                .directory
-                .list(Some(&model.executor_id))?
-                .into_iter()
-                .find(|integration| integration.descriptor.id == model.agent_id)
-                .ok_or_else(|| {
-                    DomainError::new(
-                        ErrorCode::UNSUPPORTED_AGENT,
-                        format!("Unsupported agent: {}", model.agent_id),
-                        422,
-                        false,
-                    )
-                })?;
-            let modes = &integration.descriptor.supported_thinking_modes;
+            let modes = execution.supported_effort(&model.executor_id, &model.agent_id)?;
             if model.explicit_thinking_mode
-                && !is_thinking_mode_supported(model.thinking_mode, modes)
+                && !is_thinking_mode_supported(model.thinking_mode, &modes)
             {
                 return Err(DomainError::new(
                     ErrorCode::VALIDATION_FAILED,
@@ -198,7 +272,7 @@ async fn generate_commit(
             }
             Ok::<_, Box<dyn Error>>(normalize_supported_thinking_mode(
                 &Value::String(model.thinking_mode.as_str().into()),
-                modes,
+                &modes,
             ))
         })();
         match descriptor {
@@ -209,21 +283,14 @@ async fn generate_commit(
         }
     }
 
-    let git = deps
-        .executors
-        .require_executor(&repository)?
-        .get_git_service(None)
-        .await?;
-    let result = git
-        .collect_commit_message_context(
+    let result = execution
+        .collect_context(
+            &repository,
             CommitMessageContextOptions {
                 project_path: project.into(),
                 files: files.clone(),
             },
-            Some(ExecutorCallOptions {
-                signal: Some(signal.token().clone()),
-                ..Default::default()
-            }),
+            signal.token(),
         )
         .await?;
     if result.scope.executor_id != repository {
@@ -242,9 +309,8 @@ async fn generate_commit(
         );
     }
     let prompt = commit_prompt(&files, &diff, &model.custom_prompt);
-    let message = match deps
-        .query
-        .run(
+    let message = match execution
+        .query(
             &prompt,
             &SingleQueryOptions {
                 executor_id: Some(&model.executor_id),
