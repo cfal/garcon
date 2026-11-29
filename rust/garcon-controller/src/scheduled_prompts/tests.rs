@@ -38,7 +38,10 @@ use garcon_stores::{
     scheduled_prompts::store::{ScheduledPromptDomainError, next_run_at},
 };
 use serde_json::{Value, json};
-use tokio::{sync::oneshot, task::LocalSet};
+use tokio::{
+    sync::{Notify, oneshot},
+    task::LocalSet,
+};
 
 use super::*;
 
@@ -89,6 +92,8 @@ impl ScheduledProjectInspector for Inspector {
 struct Commands {
     calls: RefCell<Vec<Value>>,
     received: RefCell<Option<oneshot::Sender<()>>>,
+    hold: Cell<bool>,
+    proceed: Notify,
 }
 
 #[async_trait(?Send)]
@@ -100,6 +105,9 @@ impl ScheduledPromptCommands for Commands {
         self.calls.borrow_mut().push(json!({ "existing": input }));
         if let Some(received) = self.received.borrow_mut().take() {
             let _ = received.send(());
+        }
+        if self.hold.get() {
+            self.proceed.notified().await;
         }
         Ok(ScheduledExistingChatOutcome::Queued {
             chat_id: input.chat_id,
@@ -149,6 +157,7 @@ async fn fixture() -> Fixture {
     let commands = Rc::new(Commands {
         calls: RefCell::default(),
         received: RefCell::new(Some(sent)),
+        ..Default::default()
     });
     let inspector = Rc::new(Inspector(Cell::new(0)));
     let scheduled = Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
@@ -336,6 +345,65 @@ async fn new_chat_schedules_reject_an_unknown_agent_before_project_inspection() 
             assert_eq!(fixture.scheduled.store.revision(), 0);
             assert!(fixture.commands.calls.borrow().is_empty());
             fixture.scheduled.stop();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn drain_awaits_a_dispatch_the_composed_cron_left_running() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let fixture = fixture().await;
+                fixture.commands.hold.set(true);
+                let request = ScheduleForChatRequest {
+                    chat_id: CHAT.into(),
+                    first_run: ScheduleForChatFirstRun::At {
+                        at_utc: FIRST.into(),
+                    },
+                    interval_minutes: Some(60),
+                    end_at_utc: None,
+                    busy_behavior: ScheduledPromptBusyBehavior::Queue,
+                    prompt: PROMPT.into(),
+                };
+                match fixture
+                    .scheduled
+                    .agent_scheduler()
+                    .schedule_for_chat(request)
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(AgentScheduleError::OutcomeUnknown { schedule_id, .. }) => {
+                        panic!("outcome unknown for {schedule_id}")
+                    }
+                    Err(AgentScheduleError::Failed(error)) => panic!("{error}"),
+                }
+                fixture.clock.set(date_parse(FIRST).unwrap());
+                fixture.received.await.unwrap();
+
+                // The callback holds the dispatch when the timers stop.
+                fixture.scheduled.stop();
+                let mut drain = Box::pin(fixture.scheduled.drain());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(100), &mut drain)
+                        .await
+                        .is_err()
+                );
+
+                fixture.commands.proceed.notify_one();
+                drain.await;
+                let state = fixture
+                    .scheduled
+                    .scheduler
+                    .snapshot_after_reconciliation()
+                    .await
+                    .unwrap();
+                assert_eq!(state.run_log.len(), 1);
+                assert_eq!(state.run_log[0].outcome, ScheduledPromptRunOutcome::Queued);
+                assert_eq!(fixture.commands.calls.borrow().len(), 1);
+            })
+            .await
+            .unwrap();
         })
         .await;
 }

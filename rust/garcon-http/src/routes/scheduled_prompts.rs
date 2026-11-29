@@ -121,13 +121,15 @@ pub fn create_scheduled_prompt_routes(
         Route::new(Default::default(), move |_, _, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
-                tokio::task::spawn_local(async move {
-                    match scheduler.snapshot_after_reconciliation().await {
-                        Ok(snapshot) => Ok(json_response(StatusCode::OK, &snapshot)?),
-                        Err(error) => scheduled_prompt_error(error.as_ref()),
-                    }
-                })
-                .await?
+                let reconciling = Rc::clone(&scheduler);
+                scheduler
+                    .spawn_tracked(async move {
+                        match reconciling.snapshot_after_reconciliation().await {
+                            Ok(snapshot) => Ok(json_response(StatusCode::OK, &snapshot)?),
+                            Err(error) => scheduled_prompt_error(error.as_ref()),
+                        }
+                    })
+                    .await?
             }
         })
     };
@@ -159,12 +161,14 @@ pub fn create_scheduled_prompt_routes(
             async move {
                 let body = read_json_body(request).await?;
                 // The original lets an admitted write settle after a client disconnects.
-                tokio::task::spawn_local(async move {
-                    mutate(&scheduler, action, &body)
-                        .await
-                        .or_else(|error| scheduled_prompt_error(error.as_ref()))
-                })
-                .await?
+                let writing = Rc::clone(&scheduler);
+                scheduler
+                    .spawn_tracked(async move {
+                        mutate(&writing, action, &body)
+                            .await
+                            .or_else(|error| scheduled_prompt_error(error.as_ref()))
+                    })
+                    .await?
             }
         });
         routes.entry(path.into()).or_default().insert(method, route);
@@ -268,7 +272,10 @@ fn mutation_response(snapshot: ScheduledPromptsSnapshot) -> RouteResult {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use bytes::Bytes;
     use garcon_contract::{
         agents::AgentExecutionPolicy,
         project_resolution::{ProjectResolution, ProjectUnavailableReason},
@@ -288,7 +295,18 @@ mod tests {
     use garcon_js::OptionalNullable;
     use garcon_js::{clock::ManualClock, date_parse::date_parse};
     use garcon_stores::scheduled_prompts::store::ScheduledPromptStore;
+    use http::{Request, Response};
     use serde_json::json;
+    use tokio::{sync::Notify, task::LocalSet};
+    use tokio_util::sync::CancellationToken;
+
+    use crate::{
+        http_request::request_url,
+        http_route_types::{
+            FileRouteResult, HttpRouteContext, RouteBody, RouteFuture, ServerPrincipal,
+        },
+        listener::RequestBody,
+    };
 
     #[test]
     fn renders_with_the_controller_clock_without_reconciling_schedules() {
@@ -480,6 +498,135 @@ mod tests {
                     assert_eq!(reply_json(&conflict)["retryable"], true);
                     assert_eq!(store.revision(), 1);
                     scheduler.stop();
+                })
+                .await
+                .unwrap();
+            })
+            .await;
+    }
+
+    #[derive(Default)]
+    struct ParkedInspection {
+        entered: Notify,
+        proceed: Notify,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl ScheduledProjectInspector for ParkedInspection {
+        async fn inspect(
+            &self,
+            path: String,
+            _: OptionalNullable<String>,
+        ) -> ExecutorResult<ProjectResolution> {
+            self.entered.notify_one();
+            self.proceed.notified().await;
+            Ok(ProjectResolution::Available {
+                effective_project_key: path,
+            })
+        }
+    }
+
+    // Builds a request the way the listener hands one to the route.
+    fn create_request(
+        routes: &RouteMap<Route>,
+        body: &Value,
+    ) -> RouteFuture<'static, FileRouteResult> {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/scheduled-prompts")
+            .header("host", "localhost")
+            .header("content-type", "application/json")
+            .body(RequestBody::buffered(
+                Bytes::from(garcon_js::json::stringify(body).into_bytes()),
+                CancellationToken::new(),
+            ))
+            .unwrap();
+        let url = request_url(&request).unwrap();
+        let Route::Ported { handler, .. } = &routes["/api/v1/scheduled-prompts"][&Method::POST]
+        else {
+            panic!("create is mounted");
+        };
+        handler.clone()(
+            request,
+            url,
+            HttpRouteContext::new(Some(ServerPrincipal::Local), "127.0.0.1:1".parse().unwrap()),
+        )
+    }
+
+    fn json_body(response: Response<RouteBody>) -> (StatusCode, Value) {
+        let status = response.status();
+        let RouteBody::Buffered(Some(bytes)) = response.into_body() else {
+            panic!("the route answers with JSON");
+        };
+        (status, garcon_js::json::from_slice(bytes.as_ref()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn drain_awaits_an_admitted_write_that_has_not_landed_yet() {
+        LocalSet::new()
+            .run_until(async {
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    let root = tempfile::tempdir().unwrap();
+                    let clock = Rc::new(ManualClock::new(
+                        date_parse("2030-01-01T08:00:00.000Z").unwrap(),
+                    ));
+                    let store = Rc::new(ScheduledPromptStore::new(
+                        root.path().to_str().unwrap(),
+                        Default::default(),
+                        clock.clone(),
+                    ));
+                    let inspection = Rc::new(ParkedInspection::default());
+                    let scheduler =
+                        ScheduledPromptScheduler::new(ScheduledPromptSchedulerDependencies {
+                            store: store.clone(),
+                            run_log: ScheduledPromptRunLog::default(),
+                            dispatcher: Rc::new(ExistingChat),
+                            validation: Rc::new(ExistingChat),
+                            inspect_project: inspection.clone(),
+                            cron: Rc::new(TokioCronRuntime(clock.clone())),
+                            clock: clock.clone(),
+                        });
+                    scheduler.start(clock.now_ms()).await.unwrap();
+                    let routes = create_scheduled_prompt_routes(&scheduler);
+                    // The create is admitted, then parks inside its project inspection.
+                    let writing = tokio::task::spawn_local(create_request(
+                        &routes,
+                        &json!({
+                            "expectedRevision": 0,
+                            "scheduledPrompt": {
+                                "schedule": {"type":"once","runAtUtc":"2030-01-01T09:00:00.000Z"},
+                                "target": {
+                                    "type":"new-chat", "executorId": null, "agentId": "synthetic-agent",
+                                    "projectPath":"/synthetic/project", "model":"synthetic",
+                                    "apiProviderId":null, "modelEndpointId":null, "modelProtocol":null,
+                                    "thinkingMode":"none", "permissionMode":"default", "agentSettingsById":{},
+                                    "preambleChoice":{"mode":"defaults"},
+                                },
+                                "prompt": "Synthetic scheduled input",
+                            },
+                        }),
+                    ));
+                    inspection.entered.notified().await;
+
+                    scheduler.stop();
+                    let mut drain = Box::pin(scheduler.drain());
+                    assert!(
+                        tokio::time::timeout(Duration::from_millis(100), &mut drain)
+                            .await
+                            .is_err()
+                    );
+                    assert_eq!(store.revision(), 0);
+
+                    inspection.proceed.notify_one();
+                    drain.await;
+                    let (status, created) = json_body(writing.await.unwrap().unwrap());
+                    assert_eq!(status, StatusCode::CREATED);
+                    let stored: Value = garcon_js::json::from_slice(
+                        &std::fs::read(root.path().join("scheduled-prompts.json")).unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(stored["revision"], 1);
+                    assert_eq!(stored["prompts"][0]["id"], created["scheduledPrompt"]["id"]);
                 })
                 .await
                 .unwrap();
