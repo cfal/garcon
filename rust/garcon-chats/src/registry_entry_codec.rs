@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use garcon_contract::{
     agent_integration::parse_agent_settings_by_id,
     api_providers::ApiProtocol,
-    chat_id::{ChatId, InvalidChatIdError, parse_chat_id, parse_chat_id_input},
+    chat_id::{ChatId, InvalidChatIdError, parse_chat_id_input},
     chat_modes::{
         DEFAULT_PERMISSION_MODE, PermissionMode, ThinkingMode, normalize_permission_mode,
         normalize_thinking_mode,
@@ -95,7 +95,7 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
         .ok_or_else(|| invalid("Invalid chats.json: sessions must be an object"))?;
     let mut parsed = create_empty_registry();
     for (id, raw) in sessions {
-        let id = parse_chat_id(&Value::String(id.clone()))?;
+        let id = ChatId::parse_str(id)?;
         let raw = raw
             .as_object()
             .ok_or_else(|| invalid(format!("Invalid chat registry entry for {id}")))?;

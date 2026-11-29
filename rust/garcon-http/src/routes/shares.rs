@@ -12,7 +12,7 @@ use garcon_base::{
 };
 use garcon_chats::{metadata_store::MetadataIndex, store::ChatRegistry};
 use garcon_contract::{
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     share_types::{
         RevokeShareResponse, ShareChatResponse, ShareStatusResponse, SharedChatMessagePage,
         SharedChatOrigin,
@@ -184,7 +184,7 @@ async fn post_share(
     let Some(session) = deps.registry.get_chat(chat) else {
         return Ok(route_error("Session not found", 404.0, None, None));
     };
-    let chat_id = parse_chat_id(&Value::String(chat.into()))?;
+    let chat_id = ChatId::parse_str(chat)?;
     let entry = deps
         .transcripts
         .with_stored_snapshot(

@@ -12,13 +12,12 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_command_contracts::{AgentRunCommandRequest, CommandRoutingOverrides},
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     error_codes::ErrorCode,
     garcon_agent_result::AgentPreambleRejectionReason,
 };
 use garcon_js::OptionalNullable;
 use garcon_ledger::store::{TranscriptLedgerStore, TranscriptReadSignal};
-use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -108,7 +107,7 @@ async fn prepare_resume(
         return Err(LockAborted.into());
     }
     Ok(AgentRunCommandRequest {
-        chat_id: parse_chat_id(&Value::String(input.chat_id.to_owned()))?,
+        chat_id: ChatId::parse_str(input.chat_id)?,
         transcript_view_id: view.view_id.to_string(),
         command: input.command.to_owned(),
         images: Some(Vec::new()),

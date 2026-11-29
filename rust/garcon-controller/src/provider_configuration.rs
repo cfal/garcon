@@ -8,8 +8,10 @@ use garcon_execution::{
     model_catalog_cache::ModelCatalogResponseCache, reference_writes::RetainExecutorReferences,
 };
 use garcon_http::{
-    compose_routes::RouteMap, http_route_types::Route,
-    routes::api_providers::create_api_provider_routes, ws::BrowserSockets,
+    compose_routes::RouteMap,
+    http_route_types::Route,
+    routes::api_providers::create_api_provider_routes,
+    ws::{BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::{
     host::{AgentApiProviderReader, AgentResolveCredentialRequest, AgentResolvedCredential},
@@ -99,7 +101,7 @@ impl ProviderConfiguration {
                 }
                 if let Some(sockets) = sockets.upgrade() {
                     let payload = serde_json::to_vec(&ApiProvidersInvalidatedMessage::new())?;
-                    sockets.publish("chat", &payload.into());
+                    sockets.publish(CHAT_TOPIC, &payload.into());
                 }
                 Ok(())
             }

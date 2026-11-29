@@ -22,7 +22,7 @@ use garcon_http::{
         ChatSearchDep, ChatSearchRouteDeps, NormalizedChatSearchRequest, SearchRebuildError,
         TranscriptSearchMaintenanceDep, create_chat_search_routes,
     },
-    ws::BrowserSockets,
+    ws::{BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::{
     execution_runtime::ExecutorAvailability, host::AgentLogger, resources::ExecutorResult,
@@ -169,7 +169,7 @@ impl SearchSurface {
             };
             match serde_json::to_vec(&TranscriptSearchStatusMessage::new(status.clone())) {
                 Ok(payload) => {
-                    sockets.publish("chat", &payload.into());
+                    sockets.publish(CHAT_TOPIC, &payload.into());
                 }
                 Err(error) => create_logger("server-events").warn(&format!(
                     "Transcript search status publication failed: {error}"

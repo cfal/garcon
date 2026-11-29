@@ -4,7 +4,7 @@ use garcon_js::{OptionalNullable, trim};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use crate::chat_id::{ChatId, parse_chat_id};
+use crate::chat_id::ChatId;
 
 pub const COMMAND_CORRELATION_ID_MAX_BYTES: usize = 256;
 pub const QUEUE_ENTRY_ID_MAX_BYTES: usize = 128;
@@ -75,7 +75,7 @@ pub fn required_chat_id(
     field: &str,
 ) -> Result<ChatId, CommandRequestValidationError> {
     let value = required_string(body, field)?;
-    parse_chat_id(&Value::String(value.to_owned())).map_err(|_| {
+    ChatId::parse_str(value).map_err(|_| {
         CommandRequestValidationError::new(format!(
             "{field} must be a valid 16-digit Unix-microsecond timestamp"
         ))

@@ -21,7 +21,7 @@ use garcon_contract::chat_search::{
     compile_chat_search_query,
 };
 use garcon_contract::{
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     chat_order_sort::{ChatOrderTimestamps, chat_activity_time_ms, chat_creation_time_ms},
     error_codes::ErrorCode,
 };
@@ -404,9 +404,7 @@ impl ChatSearchRouteDeps {
                 .filter(|id| seen.insert(id.as_str()))
                 .filter_map(|id| {
                     let session = self.registry.get_chat(id)?;
-                    parse_chat_id(&Value::String(id.clone()))
-                        .ok()
-                        .map(|id| (id, session))
+                    ChatId::parse_str(id).ok().map(|id| (id, session))
                 })
                 .collect()
         } else {

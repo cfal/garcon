@@ -4,7 +4,7 @@ use garcon_base::log::{Logger, create_logger};
 use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
 use garcon_contract::ws_events::ExecutorsChangedMessage;
 use garcon_execution::executor_manager::ExecutorManager;
-use garcon_http::ws::BrowserSockets;
+use garcon_http::ws::{BrowserSockets, CHAT_TOPIC};
 use garcon_stores::{
     api_providers::assignments::ApiProviderAssignmentStore, settings::SettingsStore,
 };
@@ -86,7 +86,7 @@ impl ExecutorChanges {
                 if let Some(sockets) = sockets.upgrade() {
                     match serde_json::to_vec(&ExecutorsChangedMessage::new(manager.list_wire())) {
                         Ok(payload) => {
-                            sockets.publish("chat", &payload.into());
+                            sockets.publish(CHAT_TOPIC, &payload.into());
                         }
                         Err(error) => {
                             logger.error(&format!("Could not serialize executor changes: {error}"))
