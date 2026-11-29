@@ -661,19 +661,13 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
 }
 
 #[tokio::test]
-async fn an_unbound_review_handle_keeps_every_provider_referenced() {
+async fn review_runtime_keeps_every_provider_referenced_when_storage_is_closed() {
     LocalSet::new().run_until(async {
-        let handle = PullRequestReviewHandle::default();
-        assert!(handle.get().is_none());
-        assert!(handle.references_api_provider("provider"));
         let root = tempfile::tempdir().unwrap();
-        let (first, _, _) = fixture(root.path(), false);
-        let first = Rc::new(first);
-        assert!(handle.bind(first.clone()));
-        assert!(Rc::ptr_eq(&handle.get().unwrap(), &first));
-        assert!(!handle.references_api_provider("provider"));
+        let (reviews, _, _) = fixture(root.path(), false);
+        assert!(!reviews.references_api_provider("provider"));
         let settings = serde_json::to_value(DEFAULT_PULL_REQUEST_REVIEW_SETTINGS).unwrap();
-        first
+        reviews
             .connect(&serde_json::json!({
                 "target": {
                     "type": "new-chat", "agentId": "claude", "projectPath": "/work/app", "model": "model",
@@ -685,12 +679,10 @@ async fn an_unbound_review_handle_keeps_every_provider_referenced() {
             }))
             .await
             .unwrap();
-        assert!(handle.references_api_provider("provider"));
-        assert!(!handle.references_api_provider("other"));
-        let (second, _, _) = fixture(tempfile::tempdir().unwrap().path(), false);
-        assert!(!handle.bind(Rc::new(second)));
-        assert!(Rc::ptr_eq(&handle.get().unwrap(), &first));
-        first.close();
-        assert!(handle.references_api_provider("provider"));
+        assert!(reviews.references_api_provider("provider"));
+        assert!(!reviews.references_api_provider("other"));
+        reviews.close();
+        assert!(reviews.references_api_provider("provider"));
+        assert!(reviews.references_api_provider("other"));
     }).await;
 }

@@ -242,6 +242,13 @@ impl ExecutorManager {
         })
     }
 
+    pub fn local_project_base_path(&self) -> Option<&str> {
+        self.local_info
+            .as_ref()
+            .filter(|_| self.is_ready(LOCAL_EXECUTOR_ID))
+            .map(|info| info.project_base_path.as_str())
+    }
+
     pub fn is_reconnecting(&self, executor_id: &str) -> bool {
         !self.disposed.get()
             && self

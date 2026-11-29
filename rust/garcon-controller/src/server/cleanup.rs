@@ -61,7 +61,7 @@ impl ControllerResources {
         }
 
         close!(scheduled, |scheduled| scheduled.stop());
-        if let Some(features) = &self.features {
+        if let Some(features) = &mut self.features {
             features.stop();
         }
         let reserved = self
