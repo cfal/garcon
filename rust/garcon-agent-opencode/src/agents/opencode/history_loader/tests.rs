@@ -19,6 +19,8 @@ use super::{
     *,
 };
 
+mod long;
+
 struct Silent;
 
 impl AgentLogger for Silent {
@@ -99,7 +101,7 @@ async fn validates_the_directory_before_reading_native_messages() {
         Some("session"),
         &client,
         &options(&signal),
-        &ManualClock::new(0),
+        ManualClock::new(0),
     )
     .await
     .unwrap_err();
@@ -176,9 +178,9 @@ async fn import_rejects_invalid_parts_before_retry(legacy: bool) {
         let options = options(&signal);
         let clock = ManualClock::new(0);
         if legacy {
-            load_legacy_open_code_chat_messages(Some("session"), &client, &options, &clock).await
+            load_legacy_open_code_chat_messages(Some("session"), &client, &options, clock).await
         } else {
-            load_required_open_code_chat_messages(Some("session"), &client, &options, &clock).await
+            load_required_open_code_chat_messages(Some("session"), &client, &options, clock).await
         }
     };
     for (role, part) in &invalid {
@@ -226,7 +228,7 @@ async fn scoped_get_cancellation(response: ExecutorResult<OpenCodeSdkResult>) {
         Some("session-1"),
         &client,
         &options,
-        &clock,
+        clock,
     ));
     assert!(matches!(futures::poll!(load.as_mut()), Poll::Pending));
     signal.abort(crate::js::shared_error("Error", "fork admission cancelled"));
@@ -492,8 +494,7 @@ async fn fails_legacy_import_for_a_recorded_session_the_provider_cannot_return()
     ]);
     let signal = AbortSignal::new();
     let options = options(&signal);
-    let clock = ManualClock::new(0);
-    let load = |id| load_legacy_open_code_chat_messages(id, &client, &options, &clock);
+    let load = |id| load_legacy_open_code_chat_messages(id, &client, &options, ManualClock::new(0));
     for _ in 0..2 {
         assert!(
             load(Some("session-1"))

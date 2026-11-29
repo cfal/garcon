@@ -145,7 +145,7 @@ another name is named, and still needs the original's name.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| convert every stored message without holding the event loop for the whole session | Missing. |
+| convert every stored message without holding the event loop for the whole session | `src/agents/opencode/history_loader/tests/long.rs`: `convert_every_stored_message_without_holding_the_event_loop_for_the_whole_session`. |
 ## history-loader.test.js
 
 All counterparts are in `src/agents/opencode/history_loader/tests.rs`.
