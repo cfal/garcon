@@ -11,14 +11,16 @@ use garcon_agent_antigravity::{
     config::{AntigravityConfig, child_environment},
 };
 use garcon_agents_common::direct::conformance_host::conformance_host;
+use garcon_base::errors::error_metadata;
 use garcon_contract::{agent_auth::AgentAuthLoginStatus, agent_execution::AgentAuthSource};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     host::AgentLogger,
     services::{AgentCatalogRequest, RequireNativeDiscovery},
 };
+use serde_json::{Value, json};
 use support::{bounded, environment, executable};
-use tokio::{fs, time::sleep};
+use tokio::{fs, process::Command, time::sleep};
 use tokio_util::sync::CancellationToken;
 
 fn logger(root: &Path) -> Rc<dyn AgentLogger> {
@@ -48,6 +50,22 @@ async fn does_not_offer_default_for_an_unlaunchable_cli_or_invalid_auth_method()
             &binary,
             &format!("#!{}\n", root.path().join("missing-interpreter").display()),
         );
+        let original = Command::new("bun")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/oracles/unlaunchable-account.ts"
+            ))
+            .arg(&binary)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            original.status.success(),
+            "{}",
+            String::from_utf8_lossy(&original.stderr)
+        );
+        let original: Value = garcon_js::json::from_slice(&original.stdout).unwrap();
+        let mut reports = Vec::new();
         for (method, expected) in [
             ("oauth-personal", Code::BINARY_NOT_FOUND),
             ("gemini-api-key", Code::BINARY_NOT_FOUND),
@@ -76,16 +94,22 @@ async fn does_not_offer_default_for_an_unlaunchable_cli_or_invalid_auth_method()
                 expected
             );
             let status = account.auth.status(CancellationToken::new()).await.unwrap();
-            assert!(!status.authenticated && !status.can_reauth);
-            if method == "oauth-personal" {
+            let login = if method == "oauth-personal" {
                 let login = account.auth.login_capabilities().launch_login.unwrap();
-                assert_eq!(
-                    error_code(login.launch_login().await.unwrap_err()),
-                    Code::BINARY_NOT_FOUND
-                );
-            }
+                let error = login.launch_login().await.unwrap_err();
+                json!({ "code": error_metadata(error.as_ref()).code, "message": error.to_string() })
+            } else {
+                Value::Null
+            };
+            reports.push(json!({
+                "authenticated": status.authenticated,
+                "canReauth": status.can_reauth,
+                "detail": status.detail,
+                "login": login,
+            }));
             account.stop();
         }
+        assert_eq!(json!(reports), original);
     })
     .await;
 }

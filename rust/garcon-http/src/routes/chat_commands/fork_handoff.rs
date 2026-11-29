@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
 use garcon_chats::chat_list_projector::ProjectedChatListEntry;
 use garcon_contract::{
@@ -13,7 +13,6 @@ use garcon_contract::{
 use garcon_execution::{
     command_project_path::StartProjectUnavailableError, fork_commands::ForkCommands,
     handoff_commands::HandoffCommands, self_handoff_commands::SelfHandoffCommands,
-    session_commands::CommandExecutionControlError,
 };
 use http::{Method, Request, StatusCode};
 use serde::Serialize;
@@ -24,7 +23,9 @@ use crate::{
     json_route::json_response,
 };
 
-use super::{command_error, control_error, read_body, validate_attachments, validation};
+use super::{
+    command_error, command_error_with_control, read_body, validate_attachments, validation,
+};
 
 #[derive(Clone)]
 pub struct ForkHandoffRoutes {
@@ -106,34 +107,24 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                     }
                 }
                 .await;
-                match result {
-                    Ok(reply) => Ok(reply),
-                    Err(error) => match (
-                        command,
-                        error.downcast_ref::<CommandExecutionControlError>(),
-                    ) {
-                        (Command::Handoff, Some(error)) => control_error(
-                            &error.validation.message,
-                            error.validation.code,
-                            error.validation.status,
-                            error.validation.retryable,
-                            &error.control,
-                        ),
-                        _ => {
-                            if let Some(path) = error.downcast_ref::<StartProjectUnavailableError>()
-                            {
-                                command_error(&path.validation)
-                            } else {
-                                command_error(error.as_ref())
-                            }
-                        }
-                    },
-                }
+                result.or_else(|error: Box<dyn Error>| {
+                    command_error_response(command, error.as_ref())
+                })
             }
         });
         (path.into(), [(Method::POST, route)].into())
     })
     .collect()
+}
+
+fn command_error_response(command: Command, error: &(dyn Error + 'static)) -> RouteResult {
+    let error = error
+        .downcast_ref::<StartProjectUnavailableError>()
+        .map_or(error, |path| &path.validation);
+    match command {
+        Command::Handoff => command_error_with_control(error),
+        _ => command_error(error),
+    }
 }
 
 #[derive(Serialize)]
@@ -165,4 +156,56 @@ fn accepted(result: ForkRunCommandResponse) -> RouteResult {
             chat: ProjectedChatListEntry(result.chat),
         },
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_cases::{CaseError, replay, text};
+    use garcon_contract::error_codes::ErrorCode;
+    use garcon_execution::{
+        command_validation_error::CommandValidationError,
+        control_state::empty_stored_chat_execution_control,
+        session_commands::CommandExecutionControlError,
+    };
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[test]
+    fn busy_fork_and_handoff_routes_match_bun() {
+        replay(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/fork-handoff-busy"),
+            |function, args| {
+                if function != "busyCommandResponse" {
+                    return Err(CaseError::unhandled(function));
+                }
+                let (command, code, message) = match text(function, args.first())? {
+                    Some("fork-run") => (
+                        Command::ForkRun,
+                        ErrorCode::SESSION_BUSY,
+                        "Another chat turn already owns execution",
+                    ),
+                    Some("handoff-run") => (
+                        Command::Continue,
+                        ErrorCode::SESSION_BUSY,
+                        "Another chat turn already owns execution",
+                    ),
+                    Some("agent-handoff") => (
+                        Command::Handoff,
+                        ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE,
+                        "Agent handoff requires an idle chat with an empty queue.",
+                    ),
+                    _ => return Err(CaseError::undeliverable("Invalid busy fixture command")),
+                };
+                let error: Box<dyn Error> = Box::new(CommandExecutionControlError {
+                    validation: CommandValidationError::new(code, message, 409, true),
+                    control: Box::new(empty_stored_chat_execution_control("fixture-instance")),
+                });
+                let response = command_error_response(command, error.as_ref()).unwrap();
+                let body: Value =
+                    garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap();
+                Ok(json!({ "status": response.status().as_u16(), "body": body }))
+            },
+        );
+    }
 }

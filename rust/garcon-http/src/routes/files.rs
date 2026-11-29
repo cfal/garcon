@@ -10,7 +10,7 @@ use garcon_base::{
     errors::ErrorInput,
     http_body::{JsonBodyError, MalformedJsonError, parse_json_body},
     http_error::{json_error, json_error_from_unknown},
-    path_boundary::{PROJECT_BOUNDARY_ERROR_CODE, PROJECT_BOUNDARY_ERROR_MESSAGE},
+    path_boundary::PROJECT_BOUNDARY_ERROR_CODE,
 };
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
@@ -20,7 +20,7 @@ use garcon_contract::{
         FILE_REVISION_HEADER, ReadTextResponse, parse_create_directory_request,
         parse_save_text_request,
     },
-    project_resolution::{ProjectResolution, ProjectUnavailableReason},
+    project_resolution::ProjectResolution,
 };
 use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::{
@@ -44,7 +44,10 @@ use crate::{
     listener::HttpRequest,
 };
 
-use super::executor_target::{CapturedExecutor, capture_executor, query_value};
+use super::{
+    executor_target::{CapturedExecutor, capture_executor, query_value},
+    project_path_resolver::{UnavailableProject, check_binding, project_path},
+};
 
 const FILE_LIST_TRUNCATED: &str = "x-garcon-file-list-truncated";
 
@@ -149,38 +152,6 @@ impl ProjectFiles {
     }
 }
 
-struct UnavailableProject {
-    path: String,
-    reason: ProjectUnavailableReason,
-}
-
-impl UnavailableProject {
-    fn response(self) -> RouteResult {
-        let path = self.path;
-        let (message, status, code) = match self.reason {
-            ProjectUnavailableReason::NotFound => {
-                (format!("Project path not found: {path}"), 404.0, None)
-            }
-            ProjectUnavailableReason::OutsideBase => (
-                PROJECT_BOUNDARY_ERROR_MESSAGE.to_owned(),
-                403.0,
-                Some(PROJECT_BOUNDARY_ERROR_CODE),
-            ),
-            ProjectUnavailableReason::NotADirectory => (
-                format!("Project path is not a directory: {path}"),
-                400.0,
-                Some("PROJECT_PATH_NOT_DIRECTORY"),
-            ),
-            ProjectUnavailableReason::PermissionDenied => (
-                format!("Project folder cannot be accessed: {path}"),
-                403.0,
-                Some("VALIDATION_FAILED"),
-            ),
-        };
-        Ok(json_error(message, status, code, Some(false), None)?.map(Some))
-    }
-}
-
 impl FilesRoutes {
     async fn service(&self, executor: &str) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
         self.executors
@@ -195,22 +166,7 @@ impl FilesRoutes {
         url: &Url,
         signal: &CancellationToken,
     ) -> ExecutorResult<Result<ProjectFiles, UnavailableProject>> {
-        let path = match &target.chat {
-            Some(chat) if chat.project_path.is_empty() => {
-                return Err(DomainError::new(
-                    ErrorCode::VALIDATION_FAILED,
-                    "Chat not found or missing projectPath",
-                    404,
-                    false,
-                )
-                .into());
-            }
-            Some(chat) => chat.project_path.clone(),
-            None => query_value(url, "projectPath")
-                .filter(|path| !path.is_empty())
-                .ok_or_else(|| DomainError::new_validation("chatId or projectPath is required"))?
-                .into_owned(),
-        };
+        let path = project_path(target, url)?;
         let executor = self.executors.require_executor(&target.executor_id)?;
         let resolution = executor
             .get_project_service(None)
@@ -227,7 +183,7 @@ impl FilesRoutes {
             )
             .await?
             .resolution;
-        self.check_binding(target)?;
+        check_binding(&self.registry, target)?;
         let effective_project_key = match resolution {
             ProjectResolution::Available {
                 effective_project_key,
@@ -237,32 +193,11 @@ impl FilesRoutes {
             }
         };
         let service = executor.get_files_service(None).await?;
-        self.check_binding(target)?;
+        check_binding(&self.registry, target)?;
         Ok(Ok(ProjectFiles {
             service,
             path: effective_project_key,
         }))
-    }
-
-    fn check_binding(&self, target: &CapturedExecutor) -> Result<(), DomainError> {
-        if let Some(captured) = &target.chat
-            && !self
-                .registry
-                .get_chat(&captured.chat_id)
-                .is_some_and(|current| {
-                    current.project_path == captured.project_path
-                        && effective_executor_id(current.executor_id.as_deref())
-                            == target.executor_id
-                })
-        {
-            return Err(DomainError::new(
-                ErrorCode::PROJECT_PATH_CHANGED,
-                "Project target changed during inspection",
-                409,
-                true,
-            ));
-        }
-        Ok(())
     }
 
     async fn handle(
