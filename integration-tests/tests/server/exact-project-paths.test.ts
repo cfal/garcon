@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { spawnCli } from '../../support/cli-fixture.js';
 import { discoverRuntime } from '../../../cli/discovery.js';
 import { GarconClient } from '../../../cli/garcon-client.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
@@ -84,8 +84,7 @@ test('exact project paths survive validation, prompt context, folder changes and
     });
     await client.waitForTurnTerminal(chatId, moved.turnId);
     expect((await client.getChatSnapshot(chatId)).chat.projectPath).toBe(project);
-    const child = Bun.spawn([process.execPath, fileURLToPath(new URL('../../../cli/main.ts', import.meta.url)),
-      'resume', chatId, 'Synthetic CLI continuation'], {
+    const child = spawnCli(['resume', chatId, 'Synthetic CLI continuation'], {
       cwd: project,
       env: cliEnvironment({ GARCON_CONFIG_DIR: fixture.executionDirs.config, GARCON_RUNTIME: runtime }),
       stdout: 'pipe', stderr: 'pipe',

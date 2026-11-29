@@ -83,6 +83,7 @@ export class ClientTrace {
     const test = currentTraceTest();
     if (!test || test.finished) return send(init);
     const order = test.next++;
+    const socket = this.#socketId(test);
     const now = new Date();
     let bodyToRead = init.body;
     if (init.body instanceof ReadableStream) {
@@ -109,6 +110,7 @@ export class ClientTrace {
         write(this.directory, test, {
           order,
           stream: 'http',
+          socket,
           value: { ...normalizeValue(payload, extra) as Record<string, Json>, requestBody: normalizeBody(requestBody, extra), body: normalizeBody(body, extra) },
         });
       };

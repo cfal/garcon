@@ -7,7 +7,7 @@ import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   withCliFixture,
   cliConnectionArguments,
-  cliCommand,
+  spawnCli,
   type IntegrationFixture,
 } from '../../support/cli-fixture.js';
 
@@ -37,19 +37,17 @@ async function runAddRow(
     readonly json?: boolean;
   } = {},
 ): Promise<AddRowCliResult> {
-  const child = Bun.spawn({
-    cmd: [
-      ...cliCommand(),
-      ...cliConnectionArguments(fixture),
-      'add-row', chatId,
-      '--type', type,
-      '--title', title,
-      ...(options.color ? ['--color', options.color] : []),
-      ...(options.markdown ? ['--markdown'] : []),
-      ...(options.collapsible ? ['--collapsible'] : []),
-      ...(options.json ? ['--json'] : []),
-      content,
-    ],
+  const child = spawnCli([
+    ...cliConnectionArguments(fixture),
+    'add-row', chatId,
+    '--type', type,
+    '--title', title,
+    ...(options.color ? ['--color', options.color] : []),
+    ...(options.markdown ? ['--markdown'] : []),
+    ...(options.collapsible ? ['--collapsible'] : []),
+    ...(options.json ? ['--json'] : []),
+    content,
+  ], {
     cwd: REPO_ROOT,
     env: cliEnvironment(),
     stdout: 'pipe',
@@ -104,13 +102,7 @@ async function runAddRow(
 }
 
 async function runStatus(fixture: IntegrationFixture, chatId: string): Promise<string> {
-  const child = Bun.spawn({
-    cmd: [
-      ...cliCommand(),
-      ...cliConnectionArguments(fixture),
-      'status', chatId,
-      '--messages', '200',
-    ],
+  const child = spawnCli([...cliConnectionArguments(fixture), 'status', chatId, '--messages', '200'], {
     cwd: REPO_ROOT,
     env: cliEnvironment(),
     stdout: 'pipe',

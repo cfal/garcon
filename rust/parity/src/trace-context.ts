@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { relative } from 'node:path';
-import { format } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 export interface TraceTest {
@@ -39,7 +38,33 @@ function registrationFile(): string {
 type Call = (...args: any[]) => any;
 
 function parameterizedName(label: string, index: number, args: unknown[]): string {
-  return format(label.replaceAll('%#', String(index)), ...args);
+  // Bun formats placeholders in one pass and doesn't append unconsumed arguments.
+  let next = 0;
+  return label.replace(/\$([\w$]+(?:\.[\w$]+)*)|%([sidfjop#%])/g, (token, path?: string, specifier?: string) => {
+    if (path !== undefined) {
+      if (/^\d/.test(path) || args[0] === null || typeof args[0] !== 'object') return token;
+      let value: unknown = args[0];
+      for (const key of path.split('.')) {
+        if (value === null || typeof value !== 'object' || !Object.hasOwn(value, key)) return token;
+        value = Reflect.get(value, key);
+      }
+      return value == null ? token : typeof value === 'string' ? value : Bun.inspect(value);
+    }
+    if (next >= args.length) return token;
+    if (specifier === '#') return String(index);
+    if (specifier === '%') return '%';
+    const value = args[next++];
+    switch (specifier) {
+      case 's': return typeof value === 'string' ? value : token;
+      case 'i': return Number.isInteger(value) ? String(value) : token;
+      case 'd':
+      case 'f': return typeof value === 'number' ? String(value) : token;
+      case 'j':
+      case 'o': return JSON.stringify(value) ?? 'undefined';
+      case 'p': return Bun.inspect(value);
+      default: return token;
+    }
+  });
 }
 
 function wrapDescribe(original: Call, parameterized = false): Call {

@@ -1,4 +1,4 @@
-import { cliConnectionArguments } from '../../support/cli-fixture.js';
+import { cliConnectionArguments, spawnCli } from '../../support/cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import type { ChatMessagesMessage, ServerWsMessage } from '../../../common/ws-events.js';
@@ -40,7 +40,7 @@ for (const creation of ['markup', 'cli'] as const) for (const remove of [false, 
       const heldChild = model.holdNext({ lastUserText: 'Synthetic child task.' });
       let child: string;
       if (creation === 'cli') {
-        const processRun = Bun.spawn([process.execPath, 'cli/main.ts', ...cliConnectionArguments(fixture), 'start-async', '--cwd', fixture.executionDirs.project, '--agent', agent.agentId,
+        const processRun = spawnCli([...cliConnectionArguments(fixture), 'start-async', '--cwd', fixture.executionDirs.project, '--agent', agent.agentId,
           '--provider', agent.provider.providerId, '--endpoint', agent.provider.endpointId,
           '--model', agent.provider.model, '--parent', parent, 'Synthetic child task.'], {
           cwd: fileURLToPath(new URL('../../..', import.meta.url)),

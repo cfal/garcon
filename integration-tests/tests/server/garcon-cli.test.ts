@@ -14,7 +14,7 @@ import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   withCliFixture,
   cliConnectionArguments,
-  cliCommand,
+  spawnCli,
   cliRuntime,
   type IntegrationFixture,
 } from '../../support/cli-fixture.js';
@@ -23,9 +23,8 @@ import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const WORKSPACE = 'cli-integration';
 
-function spawnCli(arguments_: string[]) {
-  return Bun.spawn({
-    cmd: [...cliCommand(), ...arguments_],
+function startCliChild(arguments_: string[]) {
+  return spawnCli(arguments_, {
     cwd: REPO_ROOT,
     env: cliEnvironment(),
     stdout: 'pipe',
@@ -38,7 +37,7 @@ function startCli(arguments_: string[]): Promise<{
   stdout: string;
   stderr: string;
 }> {
-  const child = spawnCli(arguments_);
+  const child = startCliChild(arguments_);
   return Promise.all([
     child.exited,
     new Response(child.stdout).text(),
@@ -52,7 +51,7 @@ function startObservedCli(arguments_: string[]): {
   interrupt(): void;
   result: ReturnType<typeof startCli>;
 } {
-  const child = spawnCli(arguments_);
+  const child = startCliChild(arguments_);
   let resolveHandle!: (handle: { chatId: string; turnId: string }) => void;
   let rejectHandle!: (error: Error) => void;
   const acceptedHandle = new Promise<{ chatId: string; turnId: string }>((resolve, reject) => {

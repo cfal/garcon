@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compareSuiteTrace, loadSuiteTraces, traceContext, trackTraceRegressions } from '../suite-trace-check.js';
+import { parseKnownDifferences } from '../known-differences.js';
+import { compareNamedTrace, compareSuiteTrace, loadSuiteTraces, traceContext, trackTraceRegressions } from '../suite-trace-check.js';
 import type { TraceRecord } from '../trace-sink.js';
 import { groupTrace, mergeTraces, writeTraces } from '../traces.js';
 
@@ -76,4 +77,22 @@ test('keeps each socket order while ignoring their relative arrival order', () =
   const fixtures = { goldens: original, known: [], exclusions: [] };
   expect(compareSuiteTrace(suite, fixtures, interleaved, 'rust').problems).toEqual([]);
   expect(compareSuiteTrace(suite, fixtures, reversed, 'rust').problems[0]?.difference.path).toContain('broadcastOrder["2"]');
+});
+
+test('a named replay accepts the suite known differences and reports stale ones', () => {
+  const suite = 'integration-tests/tests/server/scenario.test.ts';
+  const testName = 'lifecycle';
+  const path = '$.broadcastOrder["{{chatId1}}"][0].type';
+  const trace = (first: string) => new Map([[suite, {
+    [testName]: { broadcasts: {}, broadcastOrder: { '{{chatId1}}': [{ type: first }, { type: 'agent-run-finished' }] } },
+  }]]);
+  const golden = trace('chat-messages');
+  const native = trace('chat-processing-updated');
+  const known = parseKnownDifferences([{ suite, case: testName, path, result: 'chat-processing-updated', reason: 'Synthetic known difference.' }]);
+  const fixtures = { goldens: golden, known, exclusions: [] };
+  const original = golden.get(suite)![testName]!;
+  const candidate = native.get(suite)![testName]!;
+  expect(compareNamedTrace({ ...fixtures, known: [] }, suite, testName, original, candidate)?.difference.path).toBe(path);
+  expect(compareNamedTrace(fixtures, suite, testName, original, candidate)).toBeUndefined();
+  expect(compareNamedTrace(fixtures, suite, testName, original, original)?.difference.actual).toBe('matches the original recording');
 });

@@ -7,7 +7,7 @@ import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   type IntegrationFixture,
   cliConnectionArguments,
-  cliCommand,
+  spawnCli,
   withCliFixture,
 } from '../../support/cli-fixture.js';
 
@@ -22,12 +22,7 @@ async function runCli(
   fixture: IntegrationFixture,
   arguments_: readonly string[],
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const child = Bun.spawn({
-    cmd: [
-      ...cliCommand(),
-      ...cliConnectionArguments(fixture),
-      ...arguments_,
-    ],
+  const child = spawnCli([...cliConnectionArguments(fixture), ...arguments_], {
     cwd: REPO_ROOT,
     env: cliEnvironment({ HOME: fixture.dirs.home }),
     stdin: 'ignore',

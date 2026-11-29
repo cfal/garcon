@@ -43,6 +43,7 @@ use garcon_contract::{
     agent_settings::create_empty_agent_settings,
     agents::AgentCatalog,
     chat_id::{ChatId, parse_chat_id},
+    chat_parentage::{ChatLineage, ChatLineageKind},
     error_codes::ErrorCode,
     garcon_command_results::parse_garcon_command_result,
     garcon_commands::GarconEdgeCommand,
@@ -67,7 +68,7 @@ use garcon_ledger::{
 };
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet};
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 const SOURCE: &str = "1000000000000001";
 const TARGET: &str = "1000000000000002";
@@ -687,6 +688,307 @@ async fn rejects_non_delegated_resume_and_only_stops_a_direct_child() {
                 fixture.events.borrow()[0]["detail"]["reason"],
                 "not-delegated"
             );
+        })
+        .await;
+}
+
+fn stop_chat(chat: &str, parent: Option<&str>) -> NewChatRegistryEntry {
+    let mut new = NewChatRegistryEntry::new(
+        id(chat),
+        "codex".into(),
+        "fixture-model".into(),
+        "/fixture".into(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: Vec::new(),
+        },
+    );
+    new.entry.parent_chat_id = parent.map(id);
+    new
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct StopCall {
+    source: String,
+    view: TranscriptViewId,
+    target: String,
+    remove: bool,
+    locked: [bool; 2],
+}
+
+impl StopCall {
+    fn expected(remove: bool) -> Self {
+        Self {
+            source: SOURCE.into(),
+            view: transcript_view_id(VIEW).unwrap(),
+            target: TARGET.into(),
+            remove,
+            locked: [true, true],
+        }
+    }
+}
+
+type StopHold = (oneshot::Sender<CancellationToken>, oneshot::Receiver<()>);
+
+#[derive(Default)]
+struct StopProbe {
+    lock: Rc<KeyedLock>,
+    calls: RefCell<Vec<StopCall>>,
+    hold: RefCell<Option<StopHold>>,
+    completed: Cell<usize>,
+}
+
+async fn chat_lock_is_held(lock: &KeyedLock, chat: &str) -> bool {
+    let key = format!("chat:{chat}");
+    let mut probe = std::pin::pin!(lock.run_exclusive(&key, || async {}, None));
+    futures::poll!(&mut probe).is_pending()
+}
+
+#[async_trait(?Send)]
+impl AgentStopCommands for StopProbe {
+    async fn submit_agent_command_stop_locked(
+        &self,
+        input: AgentStopRequest<'_>,
+        signal: &CancellationToken,
+    ) -> LedgerResult<()> {
+        let locked = [
+            chat_lock_is_held(&self.lock, input.source_chat_id).await,
+            chat_lock_is_held(&self.lock, input.chat_id).await,
+        ];
+        self.calls.borrow_mut().push(StopCall {
+            source: input.source_chat_id.into(),
+            view: input.source_view_id.clone(),
+            target: input.chat_id.into(),
+            remove: input.remove,
+            locked,
+        });
+        let hold = self.hold.borrow_mut().take();
+        if let Some((entered, finish)) = hold {
+            entered.send(signal.clone()).unwrap();
+            finish.await.unwrap();
+        }
+        self.completed.set(self.completed.get() + 1);
+        Ok(())
+    }
+}
+
+struct StopHarness {
+    fixture: Rc<Fixture>,
+    registry: Rc<ChatRegistry>,
+    source_exists: Rc<Cell<bool>>,
+    enabled: Rc<Cell<bool>>,
+    tasks: TaskTracker,
+    commands: Rc<StopProbe>,
+    controller: AgentStopController,
+    _root: tempfile::TempDir,
+}
+
+impl StopHarness {
+    async fn new(target: Option<NewChatRegistryEntry>) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        assert!(registry.add_chat(stop_chat(SOURCE, None)).unwrap());
+        assert!(registry.add_chat(stop_chat(OTHER, None)).unwrap());
+        if let Some(entry) = target {
+            assert!(registry.add_chat(entry).unwrap());
+        }
+        registry.flush().await.unwrap();
+        let fixture = Rc::new(Fixture::default());
+        let source_exists = Rc::new(Cell::new(true));
+        let enabled = Rc::new(Cell::new(true));
+        let mut context = fixture.context();
+        let live_source = source_exists.clone();
+        context.replies.chat_exists = Rc::new(move |chat| chat == SOURCE && live_source.get());
+        let feature = enabled.clone();
+        context.is_enabled = Rc::new(move || feature.get());
+        let tasks = context.replies.tasks.clone();
+        let commands = Rc::new(StopProbe {
+            lock: fixture.lock.clone(),
+            ..Default::default()
+        });
+        let controller = AgentStopController::new(context, registry.clone(), commands.clone());
+        Self {
+            fixture,
+            registry,
+            source_exists,
+            enabled,
+            tasks,
+            commands,
+            controller,
+            _root: root,
+        }
+    }
+
+    fn request(&self, chat: &str, remove: bool) {
+        self.controller.request(
+            source(),
+            parse_garcon_stop_agent(&format!(
+                "<garcon-stop-agent chat-id=\"{chat}\" remove=\"{remove}\" />"
+            ))
+            .unwrap(),
+        );
+    }
+
+    async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
+    }
+
+    fn assert_no_reply(&self) {
+        assert!(self.fixture.events.borrow().is_empty());
+        assert!(self.fixture.control.borrow().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn stops_with_remove_under_both_locks_without_a_reply() {
+    LocalSet::new()
+        .run_until(async {
+            for remove in [false, true] {
+                let h = StopHarness::new(Some(stop_chat(TARGET, Some(SOURCE)))).await;
+                h.request(TARGET, remove);
+                h.drain().await;
+                assert_eq!(*h.commands.calls.borrow(), [StopCall::expected(remove)]);
+                assert_eq!(h.commands.completed.get(), 1);
+                h.assert_no_reply();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_an_unauthorized_target_before_acquiring_a_foreign_lock() {
+    LocalSet::new()
+        .run_until(async {
+            for (target, lineage) in [
+                (None, None),
+                (Some(stop_chat(TARGET, None)), None),
+                (Some(stop_chat(TARGET, Some(OTHER))), None),
+                (Some(stop_chat(TARGET, None)), Some(ChatLineageKind::Fork)),
+                (
+                    Some(stop_chat(TARGET, None)),
+                    Some(ChatLineageKind::Handoff),
+                ),
+            ] {
+                let h = StopHarness::new(target.map(|mut entry| {
+                    entry.entry.lineage = lineage.map(|kind| ChatLineage {
+                        source_chat_id: id(SOURCE),
+                        kind,
+                        transcript_view_id: VIEW.into(),
+                        ordinal: 3,
+                    });
+                    entry
+                }))
+                .await;
+                h.fixture
+                    .lock
+                    .run_exclusive(
+                        &format!("chat:{TARGET}"),
+                        || async {
+                            h.request(TARGET, true);
+                            assert_eq!(h.tasks.len(), 1);
+                            tokio::time::timeout(Duration::from_secs(5), h.drain())
+                                .await
+                                .expect(
+                                    "unauthorized stop must settle while the foreign lock is held",
+                                );
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                assert!(h.commands.calls.borrow().is_empty());
+                h.assert_no_reply();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn revalidates_after_waiting_for_locks() {
+    LocalSet::new()
+        .run_until(async {
+            for change in [
+                "relationship",
+                "source",
+                "view",
+                "disabled",
+                "discard",
+                "shutdown",
+            ] {
+                let h = StopHarness::new(Some(stop_chat(TARGET, Some(SOURCE)))).await;
+                h.fixture
+                    .lock
+                    .run_exclusive(
+                        &format!("chat:{TARGET}"),
+                        || async {
+                            h.request(TARGET, true);
+                            // The ordered lock acquires the source before waiting for the held target.
+                            tokio::time::timeout(Duration::from_secs(5), async {
+                                while !chat_lock_is_held(&h.fixture.lock, SOURCE).await {
+                                    tokio::task::yield_now().await;
+                                }
+                            })
+                            .await
+                            .expect("stop reached the target lock");
+                            assert!(h.commands.calls.borrow().is_empty());
+                            match change {
+                                "relationship" => {
+                                    h.registry
+                                        .set_delegation_parent_phased(TARGET, None)
+                                        .await
+                                        .unwrap()
+                                        .unwrap();
+                                }
+                                "source" => h.source_exists.set(false),
+                                "view" => h.fixture.next_view.set(true),
+                                "disabled" => h.enabled.set(false),
+                                "discard" => h.controller.discard_source(SOURCE),
+                                "shutdown" => h.controller.shutdown(),
+                                _ => unreachable!(),
+                            }
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                h.drain().await;
+                assert!(
+                    h.commands.calls.borrow().is_empty(),
+                    "invalid after {change}"
+                );
+                h.assert_no_reply();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_self_delegation_and_continues_admitted_deletion_despite_source_cancellation() {
+    LocalSet::new()
+        .run_until(async {
+            let h = StopHarness::new(Some(stop_chat(TARGET, Some(SOURCE)))).await;
+            h.request(SOURCE, true);
+            h.drain().await;
+            assert!(h.commands.calls.borrow().is_empty());
+            h.tasks.reopen();
+
+            let (entered, admitted) = oneshot::channel();
+            let (finish, hold) = oneshot::channel();
+            h.commands.hold.replace(Some((entered, hold)));
+            h.request(TARGET, true);
+            let signal = tokio::time::timeout(Duration::from_secs(5), admitted)
+                .await
+                .unwrap()
+                .unwrap();
+            h.controller.discard_source(SOURCE);
+            assert!(signal.is_cancelled());
+            assert_eq!(h.commands.completed.get(), 0);
+            assert_eq!(*h.commands.calls.borrow(), [StopCall::expected(true)]);
+            finish.send(()).unwrap();
+            h.drain().await;
+            assert_eq!(h.commands.completed.get(), 1);
+            h.assert_no_reply();
         })
         .await;
 }
