@@ -5,6 +5,7 @@ use garcon_contract::{
     cli_presentation::{CliBodyDisclosure, CliRowFormat},
     preambles::{PREAMBLE_COMBINED_MAX_LENGTH, PendingPreambleBoundary, Preamble},
 };
+use garcon_interface::producer::AgentRunFailureDetail;
 use garcon_js::json::from_slice;
 use garcon_ledger::{
     contracts::{
@@ -59,6 +60,21 @@ fn assistant(text: &str) -> LedgerRowDraft {
                 timestamp: AT.into(),
                 content: text.into(),
                 questions: None,
+            }),
+        },
+    }
+}
+
+fn run_ended(outcome: RunOutcome) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::RunEnded {
+            outcome,
+            origin: RunOrigin::Core,
+            error: (outcome == RunOutcome::Failed).then(|| AgentRunFailureDetail {
+                code: "SYNTHETIC_FAILURE".into(),
+                message: Some("Synthetic failed run".into()),
             }),
         },
     }
@@ -362,15 +378,7 @@ fn composes_unanswered_inputs_through_interruptions_and_stops_at_provider_engage
         .append(
             "ledger",
             &view.view_id,
-            &[LedgerRowDraft {
-                at: AT.into(),
-                provider_meta: None,
-                data: LedgerRowData::RunEnded {
-                    outcome: RunOutcome::Interrupted,
-                    origin: RunOrigin::Provider,
-                    error: None,
-                },
-            }],
+            &[run_ended(RunOutcome::Interrupted)],
         )
         .unwrap();
     let second = store
@@ -392,6 +400,72 @@ fn composes_unanswered_inputs_through_interruptions_and_stops_at_provider_engage
         .append_input_and_compose("ledger", request(&view, &steer))
         .unwrap();
     assert_eq!(steered.prompt, std::slice::from_ref(&steered.input));
+}
+
+fn assert_resend_stops_at(outcome: RunOutcome) {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let view = initialize(&store, "ledger", &[]);
+    let first = store
+        .append_input_and_compose("ledger", request(&view, &input("a", "A")))
+        .unwrap();
+    assert_eq!(store.resend_candidates("ledger").unwrap(), [first.input]);
+    store
+        .append("ledger", &view.view_id, &[run_ended(outcome)])
+        .unwrap();
+    assert!(store.resend_candidates("ledger").unwrap().is_empty());
+    let next = store
+        .append_input_and_compose("ledger", request(&view, &input("b", "B")))
+        .unwrap();
+    assert_eq!(next.prompt, std::slice::from_ref(&next.input));
+}
+
+#[test]
+fn stops_the_resend_scan_at_a_finished_run() {
+    assert_resend_stops_at(RunOutcome::Finished);
+}
+
+#[test]
+fn stops_the_resend_scan_at_a_failed_run() {
+    assert_resend_stops_at(RunOutcome::Failed);
+}
+
+#[test]
+fn collects_a_prior_steer_in_the_next_turn_after_sending_it_alone() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let view = initialize(&store, "ledger", &[assistant("earlier answer")]);
+    let mut detail = input("steer", "steer");
+    detail.steer = true;
+    let steer = store
+        .append_input_and_compose("ledger", request(&view, &detail))
+        .unwrap();
+    assert_eq!(steer.prompt, std::slice::from_ref(&steer.input));
+    let next = store
+        .append_input_and_compose("ledger", request(&view, &input("next", "next")))
+        .unwrap();
+    assert_eq!(next.prompt, [steer.input, next.input.clone()]);
+}
+
+#[test]
+fn in_flight_provider_output_after_a_steer_stops_the_next_resend_scan() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let view = initialize(&store, "ledger", &[assistant("earlier answer")]);
+    let mut detail = input("steer", "steer");
+    detail.steer = true;
+    let steer = store
+        .append_input_and_compose("ledger", request(&view, &detail))
+        .unwrap();
+    assert_eq!(store.resend_candidates("ledger").unwrap(), [steer.input]);
+    store
+        .append("ledger", &view.view_id, &[assistant("in-flight output")])
+        .unwrap();
+    assert!(store.resend_candidates("ledger").unwrap().is_empty());
+    let next = store
+        .append_input_and_compose("ledger", request(&view, &input("next", "next")))
+        .unwrap();
+    assert_eq!(next.prompt, std::slice::from_ref(&next.input));
 }
 
 #[test]
