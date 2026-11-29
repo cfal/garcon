@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { runtimeProofPayload } from '../../../../common/server-runtime.ts';
@@ -14,6 +14,18 @@ const capability = `garcon_local_${'a'.repeat(43)}`;
 const startedAt = '2026-01-01T00:00:00.000Z';
 const descriptorPath = join(root, 'runtime.json');
 const executorId = '11111111-1111-4111-8111-111111111111';
+const chatId = '1785337200123456';
+const document = 'Synthetic transcript.\n\n';
+const messages = [
+  { ordinal: 1, message: { type: 'user-message', timestamp: startedAt, content: 'Synthetic request' } },
+  { ordinal: 2, message: { type: 'thinking-message', timestamp: startedAt, content: 'Synthetic reasoning' } },
+  { ordinal: 3, message: { type: 'assistant-message', timestamp: startedAt, content: 'Synthetic response' } },
+];
+const paginatedMessages = Array.from({ length: 405 }, (_, index) => ({
+  ordinal: index + 1,
+  message: { type: [1, 201, 405].includes(index + 1) ? 'assistant-message' : 'thinking-message',
+    timestamp: startedAt, content: `Synthetic message ${index + 1}` },
+}));
 const connection = { connectionUrl: `wss://synthetic.invalid/executor#secret=${'A'.repeat(43)}`, noTls: false, allowUnverifiedTls: false };
 const executor = { id: executorId, label: 'Synthetic', enabled: true, kind: 'remote', direction: 'executor-connects',
   allowExecutorManagement: false, allowControllerCli: false, instanceId: 'synthetic-worker', availability: 'ready',
@@ -78,6 +90,27 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       return Response.json({ providers: [{ id: 'synthetic', label: 'Synthetic' }], assignments: {
         revision: 1, assignments: request.method === 'DELETE' ? {} : { [executorId]: ['synthetic'] },
       } });
+    case '/api/v1/chats/messages': {
+      if (mode === 'read-stale') return Response.json({ error: 'Synthetic stale view', errorCode: 'STALE_TRANSCRIPT_VIEW' }, { status: 409 });
+      if (mode === 'read-degraded') return Response.json({ historyState: { kind: 'degraded', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true }, chatId, messages: [] });
+      const rows = mode === 'read-paginated' ? paginatedMessages : messages;
+      const limit = Number(url.searchParams.get('limit'));
+      const before = Number(url.searchParams.get('beforeOrdinal') ?? rows.length + 1);
+      const page = rows.filter((entry) => entry.ordinal < before).slice(-limit);
+      const oldest = page[0]?.ordinal ?? 0;
+      return Response.json({ historyState: { kind: 'complete' }, chatId, messages: page, resendCandidates: [], transcriptViewId: 'synthetic-view',
+        lastOrdinal: rows.length, pageOldestOrdinal: oldest, pageNewestOrdinal: page.at(-1)?.ordinal ?? 0,
+        nextBeforeOrdinal: oldest > 1 ? oldest : null, hasMore: oldest > 1, limit });
+    }
+    case '/api/v1/chats/export':
+      return Response.json({ success: true, chatId: mode === 'export-uncorrelated' ? '1785337200123457' : chatId,
+        format: 'markdown', transcriptViewId: 'synthetic-view', lastOrdinal: 3, generatedAt: startedAt, entryCount: 1,
+        totalEntryCount: 2, exclusions: ['tool-calls'], omitted: [{ category: 'tool-calls', count: 1 }], document });
+    case '/api/v1/chats/handoff-artifact':
+      return Response.json({ success: true, chatId, transcriptViewId: 'synthetic-view', lastOrdinal: 8, generatedAt: startedAt,
+        contextWindowTokens: 131_072, usableTokenBudget: 98_304, estimatedTokens: 20, fold: 'handoff-v1', gapUnit: 'eligible-entry',
+        sourceEntryCount: 8, eligibleEntryCount: 5, excludedEntryCounts: [{ category: 'diagnostics', count: 3 }], includedEntryCount: 2,
+        budgetOmittedEntryCount: 3, abridgedEntryCount: 1, gapCount: 2, projectionTruncated: true, documentCodeUnits: document.length, document });
     default:
       return new Response(null, { status: 404 });
   }
@@ -151,6 +184,40 @@ try {
       }
     }
   }
+  const target = join(root, 'artifact.txt');
+  const documentCases = [
+    ['export-stdout', ['export', chatId, '--exclude', 'tool-calls']],
+    ['export-file', ['export', chatId, '--exclude', 'tool-calls', '--output', target]],
+    ['export-uncorrelated', ['export', chatId, '--exclude', 'tool-calls']],
+    ['handoff-stdout', ['handoff', chatId, '--context-window-size', '131072']],
+    ['handoff-file', ['handoff', chatId, '--output', target, '--context-window-size', '131072']],
+    ['handoff-refuse-existing', ['handoff', chatId, '--output', target, '--context-window-size', '131072']],
+    ['read-json', ['read', chatId, '1', '--json']], ['read-human', ['read', chatId, '1']],
+    ['read-paginated', ['read', chatId, '201', '--json']],
+    ['read-filtered-anchor', ['read', chatId, '2']], ['read-retained-anchor', ['read', chatId, '2', '--include', 'reasoning']],
+    ['read-stale', ['read', chatId, '1', '--transcript-view-id', 'old']], ['read-degraded', ['read', chatId, '1']],
+  ] as const;
+  for (const [which, args] of documentCases) {
+    mode = which;
+    const withFile = args.some((argument) => argument === target);
+    const observe = async (argv: string[]) => {
+      if (withFile) {
+        await rm(target, { force: true });
+        if (mode === 'handoff-refuse-existing') await writeFile(target, 'Existing bytes', { mode: 0o600 });
+      }
+      const result = await run(argv);
+      if (!withFile) return result;
+      return { ...result, file: (await readFile(target)).toString('base64'), permissions: (await stat(target)).mode & 0o777 };
+    };
+    const original = await observe([...base, ...args]);
+    output.push(original);
+    if (rustHarness) {
+      const actual = await observe([rustHarness, '--http-policy', root, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Read or document mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+  }
   console.log(JSON.stringify(output));
 } finally {
   endpoint.stop(true);
@@ -172,5 +239,5 @@ async function run(args: string[]) {
   const [stdout, stderr, status] = await Promise.all([
     new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
   ]);
-  return { mode, stdout, stderr: stderr.replaceAll(root, '<root>'), status, targetRequests, redirected, proxyRequests };
+  return { mode, stdout: stdout.replaceAll(root, '<root>'), stderr: stderr.replaceAll(root, '<root>'), status, targetRequests, redirected, proxyRequests };
 }
