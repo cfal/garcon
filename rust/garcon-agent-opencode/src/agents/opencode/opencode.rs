@@ -301,7 +301,7 @@ impl OpenCodeRuntime {
                     let weak = weak.clone();
                     move |failure| {
                         if let Some(runtime) = weak.upgrade() {
-                            runtime.fail_running_turns(failure, RetiredSource::EventStream);
+                            runtime.fail_running_turns_for_stream_error(failure);
                         }
                     }
                 }),
@@ -612,6 +612,19 @@ impl OpenCodeRuntime {
         );
         self.close_instance();
         self.mark_available(None);
+    }
+
+    fn fail_running_turns_for_stream_error(&self, failure: SharedError) {
+        let termination = self
+            .instance
+            .borrow()
+            .as_ref()
+            .and_then(|instance| instance.server.as_ref())
+            .and_then(|server| server.termination.clone());
+        // The termination watcher owns the failure when both sources are ready.
+        if termination.and_then(FutureExt::now_or_never).is_none() {
+            self.fail_running_turns(failure, RetiredSource::EventStream);
+        }
     }
 
     fn fail_running_turns(&self, failure: SharedError, source: RetiredSource) {
