@@ -167,6 +167,7 @@ mod tests {
         registry_contracts::ChatRegistryEntry,
     };
     use garcon_contract::chat_id::ChatId;
+    use garcon_stores::settings::SettingsStore;
     use serde_json::json;
 
     const A: &str = "1000000000000001";
@@ -193,6 +194,26 @@ mod tests {
         }
     }
 
+    struct StoredSettings(Rc<SettingsStore>);
+
+    impl ChatListSettings for StoredSettings {
+        fn pinned_chat_ids(&self) -> Vec<String> {
+            self.0.snapshot().pinned_chat_ids.clone()
+        }
+
+        fn normal_chat_ids(&self) -> Vec<String> {
+            self.0.snapshot().normal_chat_ids.clone()
+        }
+
+        fn archived_chat_ids(&self) -> Vec<String> {
+            self.0.snapshot().archived_chat_ids.clone()
+        }
+
+        fn chat_name(&self, chat: &ChatId) -> Option<String> {
+            self.0.chat_name(chat.as_str())
+        }
+    }
+
     struct NoTranscript;
 
     impl MetadataTranscriptSource for NoTranscript {
@@ -210,30 +231,49 @@ mod tests {
     }
 
     async fn test_routes(dir: &std::path::Path) -> ChatListRoutes {
-        let entry = json!({
-            "agentId": "shell",
-            "agentOwnershipEpoch": "fixture-epoch",
-            "agentSettingsById": {},
-            "projectPath": "/srv/seeded-project",
-            "carryOverSegments": [],
-            "nativeSeedReceipt": null,
-            "carryOverMigrationQuarantine": null,
-            "parentChatId": null,
-            "lineage": null
-        });
+        configure(dir, Rc::new(Settings), &[]).await
+    }
+
+    async fn configure(
+        dir: &std::path::Path,
+        settings: Rc<dyn ChatListSettings>,
+        first_messages: &[(&str, &str)],
+    ) -> ChatListRoutes {
+        let entry = |path| {
+            json!({
+                "agentId": "shell",
+                "agentOwnershipEpoch": "fixture-epoch",
+                "agentSettingsById": {},
+                "projectPath": path,
+                "carryOverSegments": [],
+                "nativeSeedReceipt": null,
+                "carryOverMigrationQuarantine": null,
+                "parentChatId": null,
+                "lineage": null
+            })
+        };
         std::fs::write(
             dir.join("chats.json"),
-            json!({"version": 6, "sessions": {(A): &entry, (B): &entry, (C): &entry}}).to_string(),
+            json!({"version": 6, "sessions": {
+                (A): entry("/fixture/path-does-not-exist-a"),
+                (B): entry("/fixture/path-does-not-exist-b"),
+                (C): entry("/fixture/path-does-not-exist-c"),
+            }})
+            .to_string(),
         )
         .unwrap();
         let registry = ChatRegistry::open(dir).await.unwrap();
-        let settings: Rc<dyn ChatListSettings> = Rc::new(Settings);
         let metadata = MetadataIndex::open(
             registry.clone(),
             Rc::new(NoTranscript),
             MetadataIndexOptions::default(),
         )
         .await;
+        for (chat, first) in first_messages {
+            metadata
+                .add_new_chat_metadata(&ChatId::parse_str(chat).unwrap(), first)
+                .unwrap();
+        }
         let projector = Rc::new(ChatListProjector::new(ChatListProjectorDeps {
             registry: registry.clone(),
             settings: settings.clone(),
@@ -247,6 +287,126 @@ mod tests {
             settings,
             projector,
             last_selected: Rc::default(),
+        }
+    }
+
+    async fn request(routes: ChatListRoutes) -> Value {
+        use crate::{
+            http_route::invoke_raw_route,
+            http_route_types::{HttpRouteContext, RouteBody},
+            listener::RequestBody,
+        };
+        let path = "/api/v1/chats";
+        let url = url::Url::parse(&format!("http://localhost{path}")).unwrap();
+        let request = http::Request::get(url.as_str())
+            .body(RequestBody::buffered(
+                Default::default(),
+                Default::default(),
+            ))
+            .unwrap();
+        let reply = invoke_raw_route(
+            &create_chat_list_routes(&Rc::new(routes))[path][&Method::GET],
+            request,
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await
+        .unwrap();
+        let RouteBody::Buffered(Some(body)) = reply.body() else {
+            panic!("expected JSON");
+        };
+        assert_eq!(reply.status(), StatusCode::OK);
+        garcon_js::json::from_slice(body).unwrap()
+    }
+
+    async fn seeded_settings(dir: &std::path::Path) -> Rc<SettingsStore> {
+        SettingsStore::open(dir.to_str().unwrap(), Default::default())
+            .await
+            .unwrap()
+    }
+
+    fn for_chat<'a>(reply: &'a Value, id: &str) -> &'a Value {
+        reply["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == id)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn uses_override_title_when_session_name_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = seeded_settings(dir.path()).await;
+        settings.set_session_name(A, "Custom title").await.unwrap();
+        let routes = configure(
+            dir.path(),
+            Rc::new(StoredSettings(settings)),
+            &[(A, "First message")],
+        )
+        .await;
+        let reply = request(routes).await;
+        let chat = for_chat(&reply, A);
+        assert_eq!(chat["title"], "Custom title");
+        assert_eq!(chat["preview"]["firstMessage"], "First message");
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_first_message_when_no_override_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let routes = configure(dir.path(), Rc::new(Settings), &[(B, "Hello world")]).await;
+        let reply = request(routes).await;
+        let chat = for_chat(&reply, B);
+        assert_eq!(chat["title"], "Hello world");
+        assert_eq!(chat["preview"]["lastMessage"], "Hello world");
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_new_session_when_no_override_or_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let reply = request(test_routes(dir.path()).await).await;
+        let chat = for_chat(&reply, C);
+        assert_eq!(chat["title"], "New Session");
+        assert_eq!(chat["preview"]["lastMessage"], "New Session");
+    }
+
+    #[tokio::test]
+    async fn returns_orphaned_chats_without_repairing_order_lists_during_a_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = seeded_settings(dir.path()).await;
+        settings.ensure_in_normal(A).await.unwrap();
+        let routes = configure(dir.path(), Rc::new(StoredSettings(settings.clone())), &[]).await;
+        let reply = request(routes).await;
+        assert_eq!(for_chat(&reply, A)["orderGroup"], "normal");
+        assert_eq!(for_chat(&reply, B)["orderGroup"], "orphan");
+        assert_eq!(for_chat(&reply, C)["orderGroup"], "orphan");
+        let order = settings.snapshot();
+        assert_eq!(order.normal_chat_ids, [A]);
+        assert!(order.pinned_chat_ids.is_empty());
+        assert!(order.archived_chat_ids.is_empty());
+    }
+
+    #[tokio::test]
+    async fn lists_chats_without_resolving_project_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = seeded_settings(dir.path()).await;
+        settings.ensure_in_normal(A).await.unwrap();
+        settings.ensure_in_normal(B).await.unwrap();
+        let routes = configure(dir.path(), Rc::new(StoredSettings(settings.clone())), &[]).await;
+        let reply = request(routes).await;
+        let normal: Vec<_> = reply["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["orderGroup"] == "normal")
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(normal, settings.snapshot().normal_chat_ids);
+        for (id, path) in [
+            (A, "/fixture/path-does-not-exist-a"),
+            (B, "/fixture/path-does-not-exist-b"),
+        ] {
+            assert_eq!(for_chat(&reply, id)["projectPath"], path);
         }
     }
 

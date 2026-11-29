@@ -24,6 +24,8 @@ use tokio::{
     time::timeout,
 };
 
+#[path = "catalog_routes/chat_deletion.rs"]
+mod chat_deletion;
 #[path = "catalog_routes/providers.rs"]
 mod providers;
 
@@ -74,9 +76,13 @@ async fn request_with_headers(
     extra: &str,
 ) -> (u16, String, Value) {
     let mut connection = TcpStream::connect(address).await.unwrap();
-    let body = payload.to_string();
+    let (content_type, body) = if payload.is_null() {
+        ("", String::new())
+    } else {
+        ("Content-Type: application/json\r\n", payload.to_string())
+    };
     connection.write_all(format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\n\r\n{body}", body.len(),
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n{content_type}{extra}Content-Length: {}\r\n\r\n{body}", body.len(),
     ).as_bytes()).await.unwrap();
     let mut wire = String::new();
     connection.read_to_string(&mut wire).await.unwrap();

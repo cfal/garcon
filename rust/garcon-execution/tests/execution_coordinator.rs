@@ -183,6 +183,11 @@ impl AgentTurnRunnerPort for Ports {
         if self.scenario == "delete-abort-error" {
             return Err("synthetic abort failure".into());
         }
+        if self.scenario == "delete-live" {
+            self.abort.notified().await;
+            self.running.set(false);
+            return Ok(true);
+        }
         if matches!(self.scenario.as_str(), "coalesced" | "suppressed-drain") {
             self.abort.notified().await;
         }
