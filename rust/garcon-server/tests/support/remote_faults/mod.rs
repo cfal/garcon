@@ -1,0 +1,379 @@
+#![allow(dead_code)] // Each counterpart uses a different subset of the fixture.
+
+mod native_provider;
+mod provider;
+
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+
+use garcon_base::{
+    executor_connection_url::create_executor_secret, log::create_logger, subscription::Subscription,
+};
+use garcon_contract::executors::ExecutorBulkAvailability;
+use garcon_execution::{
+    executor_manager_ports::{CreateRemoteExecutor, ManagedRemoteExecutor, RemoteExecutorFactory},
+    remote_client::{RemoteExecutorClientFactory, test_client_with_grace},
+};
+use garcon_executor::testing::WorkerFixture;
+use garcon_interface::{
+    execution_runtime::ExecutorAvailability, integration::AgentIntegration,
+    resources::AgentResourceScope,
+};
+use garcon_js::json::parse;
+use garcon_link::{
+    link_handshake::LinkRole,
+    session_transport::SessionTransport,
+    websocket_link::{WebSocketLink, WebSocketLinkOptions},
+};
+use serde_json::Value;
+use tokio::{
+    sync::{Notify, mpsc},
+    task::LocalSet,
+    time::timeout,
+};
+
+#[allow(unused_imports)]
+pub use native_provider::{NativeProvider, StartPause, assistant_row};
+#[allow(unused_imports)]
+pub use provider::{
+    AGENT, Provider, assert_unknown, cancelled, chat, context, context_for_chat, resume, start,
+};
+
+const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+pub const LIMIT: Duration = Duration::from_secs(30);
+
+pub struct Fixture {
+    pub client: Rc<dyn ManagedRemoteExecutor>,
+    pub controller: Rc<WebSocketLink>,
+    pub worker_link: Rc<WebSocketLink>,
+    pub provider: Rc<Provider>,
+    pub project: String,
+    pub from_worker: Wire,
+    pub from_controller: Wire,
+    worker: WorkerFixture,
+    _project: tempfile::TempDir,
+}
+
+impl Fixture {
+    async fn start<T>(
+        controller_dials: bool,
+        grace_ms: Option<u64>,
+        customize: impl FnOnce(AgentResourceScope, &mut AgentIntegration) -> T,
+    ) -> (Self, T) {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp
+            .path()
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let secret = create_executor_secret().unwrap();
+        let mut options = WebSocketLinkOptions::new(LinkRole::Controller, secret.clone());
+        options.executor_id = Some(ID.into());
+        options.no_tls = true;
+        options.redial_delays_ms = Some(vec![25]);
+        let controller = WebSocketLink::new(options).unwrap();
+        let from_controller = Wire::new(&controller);
+        let client_options = CreateRemoteExecutor {
+            executor_id: ID.into(),
+            link: controller.clone(),
+            previous_inventory: None,
+            report_setup_error: Rc::new(|error| eprintln!("fixture setup: {error}")),
+            bind_reverse_requests: Rc::new(|_| {}),
+            logger: Rc::new(create_logger("remote-fault-test")),
+        };
+        let client = match grace_ms {
+            Some(ms) => test_client_with_grace(client_options, ms),
+            None => RemoteExecutorClientFactory.create(client_options),
+        }
+        .unwrap();
+        let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret);
+        options.no_tls = true;
+        options.redial_delays_ms = Some(vec![25]);
+        let worker_link = WebSocketLink::new(options).unwrap();
+        let from_worker = Wire::new(&worker_link);
+        let mut provider = None;
+        let mut data = None;
+        let environment: Vec<_> = ["PATH", "SystemRoot"]
+            .into_iter()
+            .filter_map(|name| std::env::var_os(name).map(|value| (name.into(), value)))
+            .collect();
+        let worker = WorkerFixture::start(
+            worker_link.clone(),
+            ID,
+            &project,
+            environment.into(),
+            AGENT,
+            grace_ms,
+            |scope| {
+                let native = Rc::new(Provider::new(scope.clone()));
+                provider = Some(native.clone());
+                let mut integration = native.integration();
+                data = Some(customize(scope, &mut integration));
+                integration
+            },
+        )
+        .unwrap();
+        let (listener, dialer) = if controller_dials {
+            (&worker_link, &controller)
+        } else {
+            (&controller, &worker_link)
+        };
+        let address = listener.listen(0, "0.0.0.0", None).await.unwrap();
+        dialer.dial(&address).unwrap();
+        let fixture = Self {
+            client,
+            controller,
+            worker_link,
+            provider: provider.unwrap(),
+            project,
+            from_worker,
+            from_controller,
+            worker,
+            _project: temp,
+        };
+        fixture.ready_after(None).await;
+        (fixture, data.unwrap())
+    }
+
+    pub async fn ready_after(&self, prior: Option<&str>) {
+        let changed = Rc::new(Notify::new());
+        let _availability = Subscription::new(self.client.on_availability_changed(Rc::new({
+            let changed = changed.clone();
+            move |_| changed.notify_one()
+        })));
+        let _bulk = self.client.on_bulk_changed(Rc::new({
+            let changed = changed.clone();
+            move |_| changed.notify_one()
+        }));
+        while self.client.availability() != ExecutorAvailability::Ready
+            || self.client.bulk_status().availability != ExecutorBulkAvailability::Ready
+            || !self
+                .controller
+                .current()
+                .is_some_and(|transport| Some(transport.id.as_str()) != prior)
+        {
+            changed.notified().await;
+        }
+    }
+
+    pub async fn integration(&self) -> Rc<AgentIntegration> {
+        self.client
+            .get_agent_integration(AGENT, None)
+            .await
+            .unwrap()
+    }
+
+    pub async fn round_trip(&self) {
+        self.integration()
+            .await
+            .execution
+            .running_sessions(None)
+            .await
+            .unwrap();
+    }
+
+    async fn dispose(self) {
+        self.client.dispose().await.unwrap();
+        self.worker.dispose().await;
+    }
+}
+
+pub async fn in_both_directions(mut test: impl AsyncFnMut(&Fixture)) {
+    in_both_directions_with_provider(|_, _| (), async |fixture, ()| test(fixture).await).await;
+}
+
+pub async fn in_both_directions_with_provider<T>(
+    configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
+    test: impl AsyncFnMut(&Fixture, T),
+) {
+    in_both_directions_with_grace(None, configure, test).await;
+}
+
+pub async fn in_both_directions_with_grace<T>(
+    grace_ms: Option<u64>,
+    mut configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
+    mut test: impl AsyncFnMut(&Fixture, T),
+) {
+    LocalSet::new()
+        .run_until(async {
+            for controller_dials in [true, false] {
+                timeout(LIMIT, async {
+                    let (fixture, data) =
+                        Fixture::start(controller_dials, grace_ms, &mut configure).await;
+                    test(&fixture, data).await;
+                    fixture.dispose().await;
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    panic!("remote fault test timed out (controller dials: {controller_dials})")
+                });
+            }
+        })
+        .await;
+}
+
+type Rule = Box<dyn Fn(&Frame) -> Option<Action>>;
+
+#[derive(Clone, Copy)]
+enum Action {
+    Hold,
+    Disconnect,
+}
+
+pub struct Frame {
+    pub session: Rc<SessionTransport>,
+    pub body: Value,
+    pub method: String,
+    encoded: String,
+}
+
+impl Frame {
+    pub fn release(self) {
+        self.session.channel.send_test_held(self.encoded).unwrap();
+    }
+
+    pub fn replay_on(self, replacement: &SessionTransport) {
+        replacement.channel.send_test_held(self.encoded).unwrap();
+    }
+
+    pub fn release_edited(self, edit: impl FnOnce(&mut Value)) {
+        let mut body = self.body;
+        edit(&mut body);
+        self.session
+            .channel
+            .send_test_held(serde_json::to_string(&body).unwrap())
+            .unwrap();
+    }
+}
+
+pub struct Wire {
+    rules: Rc<RefCell<Vec<Rule>>>,
+    _links: [Subscription; 2],
+    _sessions: Rc<RefCell<Vec<Subscription>>>,
+}
+
+impl Wire {
+    fn new(link: &WebSocketLink) -> Self {
+        let rules = Rc::new(RefCell::new(Vec::<Rule>::new()));
+        let sessions = Rc::new(RefCell::new(Vec::new()));
+        let setup = Rc::new({
+            let rules = rules.clone();
+            let sessions = sessions.clone();
+            move |session: Rc<SessionTransport>| {
+                let methods = Rc::new(RefCell::new(HashMap::<String, String>::new()));
+                sessions.borrow_mut().push(session.on_message(Rc::new({
+                    let methods = methods.clone();
+                    move |body| {
+                        let frame = parse(body).unwrap();
+                        if frame["type"] == "request" {
+                            methods.borrow_mut().insert(
+                                frame["id"].as_str().unwrap().into(),
+                                frame["method"].as_str().unwrap().into(),
+                            );
+                        }
+                        Ok(())
+                    }
+                })));
+                let weak = Rc::downgrade(&session);
+                let rules = rules.clone();
+                session.channel.set_test_send_hook(Rc::new(move |body| {
+                    let Some(session) = weak.upgrade() else {
+                        return false;
+                    };
+                    let value = parse(body).unwrap();
+                    let method = match value["type"].as_str() {
+                        Some("request") => value["method"].as_str().unwrap().into(),
+                        Some("result" | "error") => methods
+                            .borrow_mut()
+                            .remove(value["id"].as_str().unwrap())
+                            .unwrap_or_default(),
+                        Some("producer") => value["notification"]["event"]["type"]
+                            .as_str()
+                            .unwrap()
+                            .into(),
+                        _ => String::new(),
+                    };
+                    let frame = Frame {
+                        session,
+                        body: value,
+                        method,
+                        encoded: body.into(),
+                    };
+                    match rules.borrow().iter().find_map(|rule| rule(&frame)) {
+                        Some(Action::Hold) => true,
+                        Some(Action::Disconnect) => {
+                            tokio::task::spawn_local(async move { frame.session.close(None) });
+                            true
+                        }
+                        None => false,
+                    }
+                }));
+                Ok(())
+            }
+        });
+        Self {
+            rules,
+            _links: [
+                link.on_session(setup.clone()).unwrap(),
+                link.on_bulk_session(setup).unwrap(),
+            ],
+            _sessions: sessions,
+        }
+    }
+
+    pub fn observe(
+        &self,
+        kind: &'static str,
+        method: &'static str,
+    ) -> mpsc::UnboundedReceiver<Frame> {
+        self.watch(None, kind, method, usize::MAX)
+    }
+
+    pub fn hold(&self, kind: &'static str, method: &'static str) -> mpsc::UnboundedReceiver<Frame> {
+        self.watch(Some(Action::Hold), kind, method, usize::MAX)
+    }
+
+    pub fn disconnect_once(
+        &self,
+        kind: &'static str,
+        method: &'static str,
+    ) -> mpsc::UnboundedReceiver<Frame> {
+        self.disconnect(kind, method, 1)
+    }
+
+    pub fn disconnect(
+        &self,
+        kind: &'static str,
+        method: &'static str,
+        times: usize,
+    ) -> mpsc::UnboundedReceiver<Frame> {
+        self.watch(Some(Action::Disconnect), kind, method, times)
+    }
+
+    fn watch(
+        &self,
+        action: Option<Action>,
+        kind: &'static str,
+        method: &'static str,
+        times: usize,
+    ) -> mpsc::UnboundedReceiver<Frame> {
+        let (send, receive) = mpsc::unbounded_channel();
+        let remaining = std::cell::Cell::new(times);
+        self.rules.borrow_mut().push(Box::new(move |frame| {
+            if frame.body["type"] != kind || frame.method != method || remaining.get() == 0 {
+                return None;
+            }
+            send.send(Frame {
+                session: frame.session.clone(),
+                body: frame.body.clone(),
+                method: frame.method.clone(),
+                encoded: frame.encoded.clone(),
+            })
+            .ok()?;
+            remaining.set(remaining.get() - 1);
+            action
+        }));
+        receive
+    }
+}

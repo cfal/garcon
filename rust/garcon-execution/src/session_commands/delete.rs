@@ -40,7 +40,8 @@ impl SessionCommands {
             .await
     }
 
-    async fn delete_chat_locked(
+    /// The caller holds the target chat's mutation lock.
+    pub async fn delete_chat_locked(
         &self,
         chat_id: ChatId,
         ownership: &Rc<AgentOwnershipJournal>,

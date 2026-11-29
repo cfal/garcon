@@ -26,7 +26,7 @@ use garcon_ledger::{
 };
 use indexmap::IndexMap;
 use serde::Serialize;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,6 +154,7 @@ pub struct AgentCommandReplyContext {
     pub execution: Rc<dyn AgentCommandControl>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub clock: Rc<dyn Clock>,
+    pub tasks: TaskTracker,
 }
 
 #[derive(Clone)]
@@ -199,7 +200,7 @@ impl AgentCommandReplies {
             .or_default()
             .push(attempt.clone());
         let replies = self.clone();
-        tokio::task::spawn_local(async move {
+        self.context.tasks.spawn_local(async move {
             if let Err(error) = operation(attempt.as_ref().clone()).await
                 && !attempt.is_cancelled()
             {

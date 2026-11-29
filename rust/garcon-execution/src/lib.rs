@@ -2,6 +2,7 @@
 
 pub mod accepted_input_handler;
 pub mod accepted_input_transcript;
+pub mod agent_command_ports;
 pub mod agent_handoff_command;
 pub mod agent_handoff_service;
 pub mod agent_handoff_target;
@@ -84,6 +85,7 @@ pub mod steer_commands;
 pub mod steer_file_context;
 pub mod steer_input_delivery;
 pub mod steering_errors;
+pub mod ticket_project;
 pub mod title_generator;
 pub mod title_model;
 pub mod transcript_mutation;
