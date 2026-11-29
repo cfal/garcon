@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ProjectFixture } from './environment.js';
+import type { ModelFixture, ProjectFixture } from './environment.js';
 import type { Json } from './wildcard.js';
 
 // `auth` selects the credential a request carries: the parity session token
@@ -19,6 +19,7 @@ export interface HttpStep {
   json?: Json;
   body?: string;
   auth?: RequestAuth;
+  waitForTurnReceipt?: true;
 }
 
 export interface WebSocketStep {
@@ -49,6 +50,7 @@ export interface Scenario {
     files?: Record<string, string>;
     projectFixture?: ProjectFixture;
     terminalFixture?: 'quiet-shell';
+    modelFixture?: ModelFixture;
     // `none` starts the server without a provisioned account.
     account?: 'provisioned' | 'none';
     // `disabled` starts the server with authentication disabled.
@@ -79,6 +81,10 @@ function assertScenario(value: unknown, file: string): asserts value is Scenario
   if (scenario.server?.terminalFixture !== undefined && scenario.server.terminalFixture !== 'quiet-shell') {
     throw new Error(`${file}: server.terminalFixture is "quiet-shell"`);
   }
+  const modelFixture = scenario.server?.modelFixture;
+  if (modelFixture !== undefined && modelFixture !== 'openai-sse' && modelFixture !== 'openai-sse-git') {
+    throw new Error(`${file}: server.modelFixture is "openai-sse" or "openai-sse-git"`);
+  }
   const names = new Set<string>();
   for (const step of scenario.steps) {
     if (typeof step?.name !== 'string' || (!step.http === !step.ws)) {
@@ -88,6 +94,10 @@ function assertScenario(value: unknown, file: string): asserts value is Scenario
     if (rawHeaders !== undefined && (!Array.isArray(rawHeaders)
       || rawHeaders.some((pair) => !Array.isArray(pair) || pair.length !== 2 || pair.some((item) => typeof item !== 'string')))) {
       throw new Error(`${file}: ${step.name}: rawHeaders must be an array of [name, value] string pairs`);
+    }
+    if (step.http?.waitForTurnReceipt !== undefined && (step.http.waitForTurnReceipt !== true
+      || step.http.method !== 'GET' || step.http.path?.split('?')[0] !== '/api/v1/chats/turn-receipt')) {
+      throw new Error(`${file}: ${step.name}: waitForTurnReceipt applies only to GET /api/v1/chats/turn-receipt`);
     }
     if (names.has(step.name)) throw new Error(`${file}: duplicate step ${step.name}`);
     names.add(step.name);

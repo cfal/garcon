@@ -1,0 +1,289 @@
+{
+  "scenario": "search-transcript-disabled",
+  "cases": [
+    {
+      "name": "status-disabled",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "activeChat": null,
+            "backlogRows": 0,
+            "chats": {
+              "failed": 0,
+              "indexed": 0,
+              "pending": 0,
+              "total": 0,
+              "unindexed": 0
+            },
+            "lastErrorCode": null,
+            "phase": "disabled",
+            "queryStats": {
+              "admissionMaxMs": 0,
+              "admissionP50Ms": 0,
+              "admissionP95Ms": 0,
+              "maxMs": 0,
+              "p50Ms": 0,
+              "p95Ms": 0,
+              "rejectedBusy": 0,
+              "served": 0,
+              "timedOut": 0,
+              "totalMaxMs": 0,
+              "totalP50Ms": 0,
+              "totalP95Ms": 0
+            },
+            "queuedJobs": 0,
+            "resync": null,
+            "updatedAt": "{{timestamp}}",
+            "version": 1
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/search/status"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "search-empty",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "query is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/search"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "search-prefix-invalid",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "prefix mode requires offset 0 and snippetLimit 1",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/search"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "search-disabled",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Transcript search is disabled",
+            "errorCode": "TRANSCRIPT_SEARCH_DISABLED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/search"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "navigate-invalid",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid search navigation request",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/search/navigate"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "navigate-missing",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/search/navigate"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "navigate-stale",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "The search result no longer matches the chat",
+            "errorCode": "SEARCH_RESULT_STALE",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/search/navigate"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "rebuild-disabled",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Transcript search must be enabled before rebuilding the index",
+            "errorCode": "TRANSCRIPT_SEARCH_DISABLED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/search/rebuild"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "status-unchanged",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "activeChat": null,
+            "backlogRows": 0,
+            "chats": {
+              "failed": 0,
+              "indexed": 0,
+              "pending": 0,
+              "total": 0,
+              "unindexed": 0
+            },
+            "lastErrorCode": null,
+            "phase": "disabled",
+            "queryStats": {
+              "admissionMaxMs": 0,
+              "admissionP50Ms": 0,
+              "admissionP95Ms": 0,
+              "maxMs": 0,
+              "p50Ms": 0,
+              "p95Ms": 0,
+              "rejectedBusy": 0,
+              "served": 0,
+              "timedOut": 0,
+              "totalMaxMs": 0,
+              "totalP50Ms": 0,
+              "totalP95Ms": 0
+            },
+            "queuedJobs": 0,
+            "resync": null,
+            "updatedAt": "{{timestamp}}",
+            "version": 1
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/search/status"
+        },
+        "status": 200
+      },
+      "noise": []
+    }
+  ]
+}

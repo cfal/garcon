@@ -1,0 +1,22 @@
+{
+  "name": "chat-clear-seeded",
+  "description": "Clear validates its target and fences a changed transcript before replacing the view.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"shell\",\"model\":\"shell\",\"agentOwnershipEpoch\":\"fixture-epoch\",\"agentSettingsById\":{},\"projectPath\":\"/\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    { "name": "reject-extra-target-field", "http": { "method": "POST", "path": "/api/v1/chats/clear", "json": { "chatId": "1000000000000001", "transcriptViewId": "view", "lastOrdinal": 0, "target": { "kind": "all", "ordinal": 1 } } } },
+    { "name": "reject-unknown-chat", "http": { "method": "POST", "path": "/api/v1/chats/clear", "json": { "chatId": "1000000000000002", "transcriptViewId": "view", "lastOrdinal": 0, "target": { "kind": "all" } } } },
+    { "name": "target", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "append", "http": { "method": "POST", "path": "/api/v1/chats/rows", "json": { "clientRequestId": "notice", "clientMessageId": "notice", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "content": "Synthetic history" } } },
+    { "name": "reject-old-watermark", "http": { "method": "POST", "path": "/api/v1/chats/clear", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "lastOrdinal": 0, "target": { "kind": "all" } } } },
+    { "name": "clear", "http": { "method": "POST", "path": "/api/v1/chats/clear", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "lastOrdinal": "{{append.body.ordinal}}", "target": { "kind": "all" } } } },
+    { "name": "new-view-empty", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{clear.body.transcriptViewId}}" } },
+    { "name": "old-view-stale", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{target.body.transcriptViewId}}" } }
+  ]
+}

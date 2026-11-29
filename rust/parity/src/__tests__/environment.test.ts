@@ -20,6 +20,29 @@ afterEach(async () => {
 });
 
 describe('startServer', () => {
+  test('seeds the model fixture with a loopback-only endpoint and no provider credential', async () => {
+    const server = await start({ account: 'none', modelFixture: 'openai-sse' });
+    const stored = JSON.parse(await readFile(join(server.dirs.configDir, 'api-providers.json'), 'utf8')) as {
+      apiProviders: [{ endpoints: [{ baseUrl: string; apiKey: string }] }];
+    };
+    const endpoint = stored.apiProviders[0].endpoints[0];
+    expect(endpoint.apiKey).toBe('');
+    expect(new URL(endpoint.baseUrl).hostname).toBe('127.0.0.1');
+    expect(server.releaseModelResponse).toBeDefined();
+    server.releaseModelResponse?.();
+    const reply = await fetch(`${endpoint.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'synthetic', stream: true,
+        messages: [{ role: 'user', content: 'Synthetic prompt' }],
+      }),
+      signal: AbortSignal.timeout(1_000),
+    });
+    expect(reply.status).toBe(200);
+    expect(await reply.text()).toContain('Synthetic assistant reply');
+  });
+
   test('seeds the same Git objects, with fake gh only in the GH fixture', async () => {
     const git = await start({ account: 'none', projectFixture: 'git' });
     const gh = await start({ account: 'none', projectFixture: 'gh' });

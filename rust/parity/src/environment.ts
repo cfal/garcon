@@ -2,6 +2,7 @@ import { chmod, copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } fro
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Deferred, withTimeout } from '../../../integration-tests/support/deferred.js';
+import { FakeChatCompletionsModel, chatCompletionsText } from '../../../integration-tests/support/fake-chat-completions-model.js';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../integration-tests/support/fixture-auth.js';
 import { frontDoorEnvironment, isolatedEnvironment, pumpLines } from '../../../integration-tests/support/garcon-process.js';
 import { runFixtureGit, runFixtureGitAt } from '../../../integration-tests/support/git-fixture.js';
@@ -16,6 +17,7 @@ const SERVER_TOOLS = ['sh', 'bash', 'git'];
 const SYSTEM_PATH = '/usr/bin:/bin';
 const FIXTURE_COMMIT_DATE = '2026-01-03T12:00:00Z';
 export type ProjectFixture = 'git' | 'gh';
+export type ModelFixture = 'openai-sse' | 'openai-sse-git';
 
 export interface ParityDirectories {
   root: string;
@@ -47,6 +49,7 @@ export interface StartedServer {
   pid: number;
   // From spawn until the server announced its URL.
   startupMs: number;
+  releaseModelResponse?(): void;
   logs(): string;
   stop(): Promise<void>;
 }
@@ -56,6 +59,7 @@ export interface ServerOptions {
   files?: Record<string, string>;
   projectFixture?: ProjectFixture;
   terminalFixture?: 'quiet-shell';
+  modelFixture?: ModelFixture;
   // Defaults to the fixture build; benchmarks serve a real production build.
   webBuildDir?: string;
   // Extra environment for this server, such as a unit kill switch.
@@ -155,9 +159,67 @@ async function seedProjectFixture(repoRoot: string, dirs: ParityDirectories, bin
   }
 }
 
+async function seedModelFixture(dirs: ParityDirectories, model: FakeChatCompletionsModel,
+  fixture: ModelFixture): Promise<(() => void) | undefined> {
+  const git = fixture === 'openai-sse-git';
+  const turn = git ? undefined : model.scriptHeldTurn([chatCompletionsText('Synthetic assistant reply', {
+    usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
+  })]);
+  if (git) {
+    model.scriptTurn([chatCompletionsText('Proposed message:\n```\n# fix(repo): record the staged change\n\nSynthetic detail.\n```')]);
+    model.scriptTurn([chatCompletionsText('"Fixture-Branch".')]);
+  }
+  const provider = 'parity_openai';
+  const endpoint = 'parity_openai_endpoint';
+  const at = '2026-01-03T12:00:00.000Z';
+  const generation = {
+    executorId: 'local', agentId: 'direct-openai-compatible', model: 'synthetic',
+    apiProviderId: provider, modelEndpointId: endpoint, modelProtocol: 'openai-compatible',
+    thinkingMode: 'none',
+  };
+  await seedFiles(dirs, {
+    'config/api-providers.json': JSON.stringify({
+      version: 2, legacyProviderIds: [],
+      apiProviders: [{
+        id: provider, revision: 1, label: 'Parity Fixture', createdAt: at, updatedAt: at,
+        endpoints: [{
+          id: endpoint, protocol: 'openai-compatible', baseUrl: `${model.baseUrl}/v1`,
+          apiKey: '', defaultModel: 'synthetic', models: [{ value: 'synthetic', label: 'Synthetic' }],
+          capabilities: { chatCompletions: true, responses: false },
+        }],
+      }],
+    }),
+    'workspace/api-provider-assignments.json': JSON.stringify({
+      version: 1, revision: 1, assignments: { local: [provider] },
+    }),
+    ...(git ? {
+      'workspace/project-settings.json': JSON.stringify({
+        features: { transcriptSearch: { enabled: false } },
+        ui: { chatTitle: generation, commitMessage: { ...generation, useCommonDirPrefix: true } },
+      }),
+    } : { 'workspace/chats.json': JSON.stringify({
+      version: 6, sessions: {
+        '1000000000000001': {
+          agentId: 'direct-openai-compatible', agentOwnershipEpoch: 'fixture-epoch',
+          agentSettingsById: {
+            'direct-openai-compatible': { ownerId: 'direct-openai-compatible', schemaVersion: 1, values: {} },
+          },
+          projectPath: dirs.projectDir, model: 'synthetic',
+          apiProviderId: provider, modelEndpointId: endpoint, modelProtocol: 'openai-compatible',
+          permissionMode: 'default', thinkingMode: 'none', carryOverSegments: [],
+          nativeSeedReceipt: null, carryOverMigrationQuarantine: null, parentChatId: null, lineage: null,
+        },
+      },
+    }) }),
+  });
+  return turn?.release;
+}
+
 export async function startServer(repoRoot: string, build: ServerBuild, options: ServerOptions = {}): Promise<StartedServer> {
   const dirs = await createDirectories();
   const unprovisioned = options.account === 'none';
+  let model: FakeChatCompletionsModel | undefined;
+  let releaseModelResponse: (() => void) | undefined;
   const { path, credentials, fallbackLogPath } = await (async () => {
     const path = await createToolPath(dirs.root);
     // A fixed username keeps recorded responses that echo it comparable.
@@ -170,10 +232,15 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       await chmod(join(path, 'quiet-terminal'), 0o700);
     }
     await seedFiles(dirs, options.files ?? {});
+    if (options.modelFixture) {
+      model = FakeChatCompletionsModel.start();
+      releaseModelResponse = await seedModelFixture(dirs, model, options.modelFixture);
+    }
     const fallbackLogPath = join(dirs.root, 'fallback.log');
     await writeFile(fallbackLogPath, '');
     return { path, credentials, fallbackLogPath };
   })().catch(async (error: unknown) => {
+    model?.stop();
     await rm(dirs.root, { recursive: true, force: true });
     throw error;
   });
@@ -228,6 +295,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     const exited = await Promise.race([child.exited.then(() => true), Bun.sleep(10_000).then(() => false)]);
     if (!exited) child.kill('SIGKILL');
     await child.exited;
+    model?.stop();
     await rm(dirs.root, { recursive: true, force: true });
   };
 
@@ -248,6 +316,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       fallbackLogPath,
       pid: child.pid,
       startupMs,
+      ...(releaseModelResponse ? { releaseModelResponse } : {}),
       logs: () => output,
       stop,
     };

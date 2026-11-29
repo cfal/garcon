@@ -32,6 +32,8 @@ pub mod executor_config_guards;
 pub mod executor_manager;
 pub mod executor_manager_ports;
 pub mod file_mentions_port;
+pub mod fork_chat;
+pub mod fork_native_history_reader;
 pub mod generation_config_source;
 pub mod generation_effective;
 pub mod generation_limits;

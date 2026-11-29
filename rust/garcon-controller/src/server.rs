@@ -496,6 +496,7 @@ async fn bind_controller(
             ),
             &create_ticket_routes(&tickets),
             &chats.routes,
+            &chats.search_routes,
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
             &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),
             &create_git_routes(chats.execution.manager.clone(), git_budget_ms),

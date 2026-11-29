@@ -114,6 +114,32 @@
       "noise": []
     },
     {
+      "name": "invalid-executor-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid executor ID",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/git/status?project={{projectDir}}&executorId=not-an-executor"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
       "name": "duplicate-project",
       "expected": {
         "body": {
