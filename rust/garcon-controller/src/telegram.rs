@@ -7,6 +7,7 @@ use garcon_base::{
     errors::{ErrorInput, NamedError, js_string},
     log::{Logger, create_logger},
 };
+use garcon_http::routes::telegram::TelegramDelivery;
 use garcon_js::{Number, is_safe_integer, json::as_number, trim, trim_start};
 use garcon_outbound::provider_http::{self, Method};
 use garcon_stores::telegram_settings_store::{
@@ -333,6 +334,39 @@ impl TelegramNotifier {
                 deadline,
             )
             .await
+    }
+}
+
+// The Telegram routes read the notifier through this trait, because the HTTP
+// crate sits below the controller.
+#[async_trait(?Send)]
+impl TelegramDelivery for TelegramNotifier {
+    fn is_configured(&self) -> bool {
+        TelegramNotifier::is_configured(self)
+    }
+
+    fn set_bot_token(&self, bot_token: &str) {
+        TelegramNotifier::set_bot_token(self, bot_token.to_owned());
+    }
+
+    async fn send_text(&self, chat_id: &str, message: &str) -> bool {
+        TelegramNotifier::send(self, chat_id, message, false).await
+    }
+
+    async fn bot_identity(&self, bot_token: Option<&str>) -> Result<TelegramBotIdentity> {
+        TelegramNotifier::get_bot_identity(self, bot_token).await
+    }
+
+    async fn resolve_link(
+        &self,
+        link_code: &str,
+        offset: Option<Number>,
+        timeout_seconds: Number,
+    ) -> Result<StoredLinkResolution> {
+        Ok(StoredLinkResolution::from(
+            self.resolve_recipient_link(link_code, offset, timeout_seconds)
+                .await?,
+        ))
     }
 }
 

@@ -456,3 +456,132 @@ async fn bun_and_rust_mutate_each_others_settings_without_losing_owned_fields() 
         assert_eq!(mode & 0o777, 0o600);
     }
 }
+
+// `setArchived` with a writer that fails after the rename. The plain cases are
+// in `chat_order_state_tests.rs`.
+mod desired_archive_state {
+    use garcon_contract::chat_order_contracts::{
+        PersistedChatOrderGroup, PersistedChatOrderGroup::*,
+    };
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::settings::{ChatOrderStateMutationResult, SettingsChange};
+
+    const KNOWN: [&str; 3] = ["a", "b", "c"];
+
+    fn order(normal: &[&str]) -> Value {
+        json!({
+            "ui": {}, "paths": {}, "chatNames": {},
+            "pinnedChatIds": [], "normalChatIds": normal, "archivedChatIds": [],
+        })
+    }
+
+    fn state(result: &ChatOrderStateMutationResult) -> (PersistedChatOrderGroup, bool) {
+        let ChatOrderStateMutationResult::Saved(response) = result else {
+            panic!("the mutation is saved: {result:?}");
+        };
+        (response.order_group, response.changed)
+    }
+
+    async fn uncertain_store(workspace: &str, writer: Rc<FaultWriter>) -> Rc<SettingsStore> {
+        let store = SettingsStore::open_with_writer(
+            workspace,
+            SettingsStoreOptions::default(),
+            writer.clone(),
+        )
+        .await
+        .unwrap();
+        store.save_settings(&order(&["a"])).await.unwrap();
+        store
+    }
+
+    fn list_events(store: &Rc<SettingsStore>) -> (Rc<RefCell<Vec<String>>>, impl FnOnce() + use<>) {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let stop = store.on_change({
+            let events = events.clone();
+            Rc::new(move |change| {
+                events.borrow_mut().push(match change {
+                    SettingsChange::List { reason, chat_id } => format!("{reason}:{chat_id}"),
+                    SettingsChange::RemoteSettings => "remote".to_owned(),
+                    other => format!("{other:?}"),
+                });
+                Ok(())
+            })
+        });
+        (events, stop)
+    }
+
+    #[tokio::test]
+    async fn reconciles_a_post_rename_archive_failure_before_evaluating_a_later_setter() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let writer = Rc::new(FaultWriter::default());
+                let store = uncertain_store(workspace, writer.clone()).await;
+                let (events, _stop) = list_events(&store);
+
+                writer.failure.set(Some(true));
+                assert!(
+                    store
+                        .set_archived("a".to_owned(), true, |id| KNOWN.contains(&id))
+                        .await
+                        .is_err()
+                );
+                assert!(events.borrow().is_empty());
+                writer.failure.set(None);
+                assert_eq!(
+                    state(
+                        &store
+                            .set_archived("a".to_owned(), false, |id| KNOWN.contains(&id))
+                            .await
+                            .unwrap(),
+                    ),
+                    (Normal, true)
+                );
+
+                store.drain_catalog_mutations().await;
+                drop(store);
+                drop(_stop);
+                let reopened = SettingsStore::open(workspace, SettingsStoreOptions::default())
+                    .await
+                    .unwrap();
+                assert!(!reopened.is_archived("a"));
+                assert_eq!(reopened.snapshot().normal_chat_ids, ["a"]);
+                assert_eq!(
+                    &*events.borrow(),
+                    &["archive-toggled:a", "archive-toggled:a"]
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn publishes_a_recovered_legacy_archive_mutation_before_a_desired_state_no_op() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let writer = Rc::new(FaultWriter::default());
+                let store = uncertain_store(root.path().to_str().unwrap(), writer.clone()).await;
+                let (events, _stop) = list_events(&store);
+
+                writer.failure.set(Some(true));
+                assert!(store.toggle_archive("a").await.is_err());
+                assert!(events.borrow().is_empty());
+                writer.failure.set(None);
+                assert_eq!(
+                    state(
+                        &store
+                            .set_archived("a".to_owned(), true, |id| KNOWN.contains(&id))
+                            .await
+                            .unwrap(),
+                    ),
+                    (Archived, false)
+                );
+                assert_eq!(&*events.borrow(), &["archive-toggled:a"]);
+                store.drain_catalog_mutations().await;
+            })
+            .await;
+    }
+}

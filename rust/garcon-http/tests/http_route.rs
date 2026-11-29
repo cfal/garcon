@@ -551,6 +551,7 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         &routes::chat_boards::create_chat_board_routes(&boards),
         &routes::chat_canvases::create_canvas_routes(&canvases),
         &routes::executors::create_executor_connection_routes(&executors, None, "/tools".into()),
+        &routes::folders::create_folder_routes(&settings, Rc::new(garcon_js::SystemClock)),
         &routes::preambles::create_preamble_routes(&catalogs.preambles),
         &routes::saved_searches::create_saved_search_routes(
             &settings,
@@ -568,8 +569,15 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         }))
         // The controller mounts these with live execution state and chat stores.
         .args([
+            "GET /api/v1/agents",
+            "GET /api/v1/agents/auth",
+            "GET /api/v1/agents/auth/login",
             "GET /api/v1/agents/cli-updates",
+            "GET /api/v1/agents/readiness",
+            "GET /api/v1/models",
             "GET /api/v1/usage",
+            "POST /api/v1/agents/auth/login",
+            "POST /api/v1/agents/auth/login/complete",
             "POST /api/v1/agents/cli-updates",
             "POST /api/v1/api-providers/models",
             "POST /api/v1/api-providers/test",
