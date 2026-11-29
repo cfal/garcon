@@ -1,0 +1,15 @@
+{
+  "tests/server/delegated-start-interleavings.test.ts": "rust/garcon-controller/src/server/tests/agent_command_faults.rs",
+  "tests/server/executor-cli-response-limits.test.ts": "rust/garcon-execution/tests/remote_client_cli_dispatcher.rs",
+  "tests/server/executor-git-prefetch-cancellation.test.ts": "rust/garcon-server/tests/remote_client_git_prefetch_cancellation.rs",
+  "tests/server/executor-history-cancellation.test.ts": "rust/garcon-server/tests/remote_client_history_cancellation.rs",
+  "tests/server/executor-launch-cancellation.test.ts": "rust/garcon-server/tests/remote_client_launch_cancellation.rs",
+  "tests/server/executor-launch-reconnect.test.ts": "rust/garcon-server/tests/remote_client_launch_reconnect.rs",
+  "tests/server/executor-permission-reconnect.test.ts": "rust/garcon-server/tests/remote_client_permission_reconnect.rs",
+  "tests/server/executor-project-cancellation.test.ts": "rust/garcon-server/tests/remote_client_project_cancellation.rs",
+  "tests/server/executor-resource-retention.test.ts": "rust/garcon-server/tests/remote_client_resource_retention.rs",
+  "tests/server/executor-scheduler-isolation.test.ts": "rust/garcon-server/tests/remote_client_scheduler_isolation.rs",
+  "tests/server/executor-session-setup.test.ts": "rust/garcon-server/tests/remote_client_session_setup.rs",
+  "tests/server/executor-terminal-pressure.test.ts": "rust/garcon-executor/src/terminal_rpc_server/terminal_pressure.rs",
+  "tests/server/garcon-agent-command-reload.test.js": "rust/garcon-controller/src/server/tests/agent_command_faults.rs"
+}

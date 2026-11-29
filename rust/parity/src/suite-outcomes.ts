@@ -11,7 +11,18 @@ export interface OriginalOnlyTest {
 
 export interface SuiteRun {
   outcomes: JunitReport;
+  launches?: ReadonlySet<string>;
   error?: string;
+}
+
+const roles = ['controller', 'worker', 'cli'] as const;
+
+export function hasStackEvidence(left: SuiteRun, right: SuiteRun, leftStack: readonly string[], rightStack: readonly string[]): boolean {
+  const changed = roles.filter((_, index) => leftStack[index] !== rightStack[index]);
+  return (changed.length > 0 ? changed : roles).some((role) => {
+    const index = roles.indexOf(role);
+    return left.launches?.has(`${role}:${leftStack[index]}`) && right.launches?.has(`${role}:${rightStack[index]}`);
+  });
 }
 
 export function originalOnlyKey(test: OriginalOnlyTest): string {
@@ -27,6 +38,7 @@ export function compareSuite(
   left: SuiteRun,
   right: SuiteRun,
   originalController?: { side: 'left' | 'right'; tests: readonly OriginalOnlyTest[] },
+  exercised = true,
 ) {
   const leftOutcomes = new Map(left.outcomes);
   const rightOutcomes = new Map(right.outcomes);
@@ -56,10 +68,16 @@ export function compareSuite(
     }
   }
   const compared = compareOutcomes(leftOutcomes, rightOutcomes, nameOf);
-  if (compared.same === 0 && compared.differences.length === 0 && originalOnly.length === 0 && errors.length === 0) {
+  if (compared.passedBoth === 0 && !compared.failedBoth.length && !compared.skippedBoth.length
+    && !compared.differences.length && !originalOnly.length && !errors.length) {
     errors.push('Neither run reported any tests.');
   }
-  const status: 'equal' | 'differing' | 'original-only' = errors.length > 0 || compared.differences.length > 0 ? 'differing'
-    : compared.same > 0 ? 'equal' : 'original-only';
-  return { status, errors, originalOnly, ...compared };
+  const inProcess = !exercised && (compared.passedBoth > 0 || compared.failedBoth.length > 0 || compared.differences.length > 0);
+  const status = errors.length || compared.differences.length ? 'differing' as const
+    : compared.failedBoth.length ? 'failed-in-both' as const
+    : inProcess ? 'in-process' as const
+    : compared.skippedBoth.length ? 'skipped-in-both' as const
+    : compared.passedBoth > 0 ? 'equal' as const
+    : 'original-only' as const;
+  return { status, errors, originalOnly, inProcess, ...compared };
 }
