@@ -8,18 +8,13 @@ mod title;
 pub use commands::ExecutionHandles;
 pub(crate) use commands::{CommandSurface, HandoffSurface};
 
-use std::{
-    cell::OnceCell,
-    collections::HashSet,
-    future::Future,
-    ops::Deref,
-    rc::{Rc, Weak},
-};
+use std::{collections::HashSet, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
+    subscription::Subscription,
     unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_chats::{
@@ -85,15 +80,12 @@ pub struct ExecutionStartup {
     /// The shell opens this once for provider authority and the connection route.
     pub executor_config: Rc<ExecutorConfigStore>,
     pub provider_access: Rc<ApiProviderAccess>,
-    pub server_instance_id: String,
     pub local: Rc<dyn ExecutionRuntimeApi>,
     pub resolve_credential: ResolveExecutorCredential,
-    pub unhandled_rejections: Rc<UnhandledRejectionPolicy>,
 }
 
 /// Allows the other stores to open with the manager's real executor reference
 /// guard, before constructing the registry and coordinator that need those stores.
-#[derive(Clone)]
 pub struct ExecutionFoundation {
     pub manager: Rc<ExecutorManager>,
     pub directory: Rc<AgentDirectory>,
@@ -113,20 +105,9 @@ impl ExecutionFoundation {
     }
 }
 
-pub type BindExecutionRuntime = dyn FnOnce(
-    Rc<AgentRegistry>,
-    Rc<CommandLedger>,
-    Rc<ExecutionAdoption>,
-) -> ExecutionOperationResult<ExecutionRuntimeBindings>;
-
 pub type ExecutionAdoption = TranscriptAdoptionService<Vec<CarryOverSegmentRef>>;
 
-pub struct ExecutionBindings {
-    pub reads: ExecutionReadBindings,
-    pub bind_runtime: Box<BindExecutionRuntime>,
-}
-
-pub struct ExecutionReadBindings {
+pub struct ExecutionStores {
     pub chats: Rc<ChatRegistry>,
     pub ownership: Rc<AgentOwnershipJournal>,
     pub ledger_store: Rc<TranscriptLedgerStore>,
@@ -146,92 +127,181 @@ pub struct ExecutionRuntimeBindings {
     pub max_sessions: f64,
 }
 
-/// Startup's read phase. Neither a coordinator nor a command facet is
-/// exposed until the required runtime bindings have been installed.
-pub struct ExecutionReadHandles {
+pub struct ExecutionRuntimeHandles {
     pub manager: Rc<ExecutorManager>,
     pub directory: Rc<AgentDirectory>,
     pub catalog: Rc<AgentCatalogService>,
     pub endpoints: Rc<ApiProviderEndpointResolver>,
     pub registry: Rc<AgentRegistry>,
     pub queries: Rc<dyn ChatExecutionQueries>,
-    command_ledger: Rc<CommandLedger>,
     pub adoption: Rc<ExecutionAdoption>,
     pub retain_executor_references: RetainExecutorReferences,
-    subscriptions: Vec<Box<dyn FnOnce()>>,
-    dispatch: Option<PendingDispatch>,
-}
-
-struct PendingDispatch {
-    startup: ChatExecutionStartup,
-    chats: Rc<ChatRegistry>,
-    ownership: Rc<AgentOwnershipJournal>,
-    ledger: Rc<TranscriptLedgerService>,
-    ledger_store: Rc<TranscriptLedgerStore>,
-    selection_admission_lock: Rc<KeyedLock>,
-    unhandled_rejections: Rc<UnhandledRejectionPolicy>,
-    queue: Rc<OnceCell<Weak<ChatExecutionCoordinator>>>,
-}
-
-pub struct ExecutionRuntimeHandles {
-    pub reads: ExecutionReadHandles,
     pub coordinator: Rc<ChatExecutionCoordinator>,
     pub command_ledger: Rc<CommandLedger>,
     pub turn_runner: Rc<RegisteredTurnRunner>,
     pub title_generator: Rc<TitleGenerator>,
     pub session_settings: Rc<AgentSessionSettingsService>,
+    subscriptions: Vec<Subscription>,
 }
 
-impl Deref for ExecutionRuntimeHandles {
-    type Target = ExecutionReadHandles;
-
-    fn deref(&self) -> &Self::Target {
-        &self.reads
+fn unsubscribe_all(subscriptions: &mut Vec<Subscription>) {
+    while let Some(subscription) = subscriptions.pop() {
+        drop(subscription);
     }
 }
 
 impl ExecutionRuntimeHandles {
     pub fn unsubscribe(&mut self) {
-        self.reads.unsubscribe();
+        unsubscribe_all(&mut self.subscriptions);
     }
 }
 
-impl ExecutionReadHandles {
-    /// Stops event delivery before the caller tears down execution and stores.
-    pub fn unsubscribe(&mut self) {
-        for unsubscribe in self.subscriptions.drain(..).rev() {
-            unsubscribe();
+fn subscribe_availability(
+    manager: &Rc<ExecutorManager>,
+    registry: &Rc<AgentRegistry>,
+    coordinator: &Rc<ChatExecutionCoordinator>,
+    chats: Rc<ChatRegistry>,
+    ownership: Rc<AgentOwnershipJournal>,
+    publish_processing: Rc<dyn Fn(&str)>,
+) -> Subscription {
+    let logger: Rc<dyn Logger> = Rc::new(create_logger("server-events"));
+    let queue = Rc::downgrade(coordinator);
+    let on_ready = Rc::new({
+        let logger = logger.clone();
+        let chats: Rc<dyn ExecutorAvailabilityChats> = chats;
+        move |id: &str| {
+            if let Some(coordinator) = queue.upgrade() {
+                let coordinator: Rc<dyn ExecutorAvailabilityQueue> = coordinator;
+                recover_executor_queue(id, &chats, &coordinator, &logger);
+            }
+        }
+    });
+    Subscription::new(wire_executor_availability_observers(
+        ExecutorAvailabilityObservers {
+            executors: manager.clone(),
+            sessions: registry.clone(),
+            ownership,
+            publish_processing,
+            on_ready,
+            logger,
+        },
+    ))
+}
+
+impl ExecutionFoundation {
+    pub async fn start(options: ExecutionStartup) -> ExecutionOperationResult<Self> {
+        let manager = ExecutorManager::start(ExecutorManagerOptions {
+            local: options.local,
+            config: options.executor_config,
+            remote_factory: Rc::new(RemoteExecutorClientFactory),
+            resolve_credential: options.resolve_credential,
+            logger: Rc::new(create_logger("executors")),
+        })
+        .await?;
+        let directory = Rc::new(AgentDirectory::new(manager.clone()));
+        let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+            options.provider_access,
+            Rc::new({
+                let directory = directory.clone();
+                move |agent_id, executor_id| {
+                    directory
+                        .get(agent_id, Some(executor_id))
+                        .map(|agent| agent.descriptor.supported_endpoint_protocols.clone())
+                        .unwrap_or_default()
+                }
+            }),
+        ));
+        let catalog = Rc::new(AgentCatalogService::new(
+            directory.clone(),
+            endpoints.clone(),
+        ));
+        Ok(Self {
+            manager: manager.clone(),
+            directory,
+            catalog,
+            endpoints,
+            retain_executor_references: manager.retain_references(),
+        })
+    }
+
+    pub async fn dispose_after_failed_start(&self) {
+        if let Err(error) = self.manager.dispose().await {
+            create_logger("executors")
+                .warn(&format!("Executor disposal after startup failed: {error}"));
         }
     }
 
-    pub async fn bind_runtime(
-        mut self,
-        bind: Box<BindExecutionRuntime>,
+    pub fn build_execution(
+        &self,
+        server_instance_id: String,
+        unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+        stores: ExecutionStores,
+        runtime: ExecutionRuntimeBindings,
     ) -> ExecutionOperationResult<ExecutionRuntimeHandles> {
-        let runtime = match bind(
-            self.registry.clone(),
-            self.command_ledger.clone(),
-            self.adoption.clone(),
-        ) {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                self.unsubscribe();
-                dispose_after_failed_start(&self.manager).await;
-                return Err(error);
-            }
-        };
-        // INFALLIBLE: only this consuming method takes the startup state.
-        let dispatch = self.dispatch.take().expect("unbound execution startup");
-        let (title_generator, unsubscribe_title) = title::title_generator(&self, runtime.settings);
-        self.subscriptions.push(Box::new(unsubscribe_title));
-        let turn_runner = Rc::new(RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
-            chats: dispatch.chats.clone(),
+        let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
+            runtime: AgentRuntimeRouterOptions {
+                registry: Rc::new(RouterChats(stores.chats.clone())),
+                directory: self.directory.clone(),
+                ledger: Rc::new(RuntimeTranscriptLedger(stores.ledger.clone())),
+                unhandled_rejections: unhandled_rejections.clone(),
+            },
             directory: self.directory.clone(),
-            registry: self.registry.clone(),
-            ledger: dispatch.ledger.clone(),
-            store: dispatch.ledger_store.clone(),
+            get_carry_over_revision: stores.get_carry_over_revision,
+            ownership_transfer_pending: Rc::new({
+                let ownership = stores.ownership.clone();
+                move |chat_id| ownership.has_pending(chat_id)
+            }),
+            logger: Rc::new(create_logger("agents")),
+        }));
+        let command_ledger = Rc::new(CommandLedger::new(
+            CommandLedgerOptions::default(),
+            Rc::new(SystemClock),
+        )?);
+        let unsubscribe_session_cache = stores.ledger.subscribe_session_committed(Rc::new({
+            let chats = stores.chats.clone();
+            move |event| {
+                let LedgerRowData::Session { detail } = &event.row.data else {
+                    return Err("Session commit notification does not contain a session row".into());
+                };
+                chats.update_chat(
+                    event.chat_id,
+                    ChatRegistryPatch {
+                        agent_session_id: Some(Some(detail.agent_session_id.clone())),
+                        native_session: Some(detail.native_session.clone()),
+                        native_seed_receipt: Some(detail.native_seed_receipt.clone()),
+                        ..Default::default()
+                    },
+                )?;
+                Ok(())
+            }
+        }));
+        let unsubscribe_transcript =
+            registry.bind_transcript_commits(&stores.ledger, command_ledger.clone());
+        let startup = ChatExecutionStartup::new(
+            Rc::new(InMemoryChatExecutionControlRepository::new(
+                server_instance_id,
+            )),
+            {
+                let ledger = stores.ledger.clone();
+                move |chat_id| ledger.is_run_active(chat_id, None)
+            },
+            || uuid::Uuid::new_v4().to_string(),
+        );
+        let queries = startup.queries();
+        self.manager.set_guards(executor_config_guards(
+            stores.chats.clone(),
+            queries.clone(),
+            stores.ownership.clone(),
+        ));
+        let (title_generator, unsubscribe_title) = title::title_generator(self, runtime.settings);
+        let turn_runner = Rc::new(RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
+            chats: stores.chats.clone(),
+            directory: self.directory.clone(),
+            registry: registry.clone(),
+            ledger: stores.ledger.clone(),
+            store: stores.ledger_store.clone(),
             file_mentions: self.manager.clone(),
-            adoption: self.adoption.clone(),
+            adoption: stores.adoption.clone(),
             endpoints: self.endpoints.clone(),
             context: runtime.launch_context.clone(),
             max_sessions: runtime.max_sessions,
@@ -239,22 +309,22 @@ impl ExecutionReadHandles {
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
         }));
         let chat_mutation_lock = runtime.chat_mutation_lock;
-        let selection_admission_lock = dispatch.selection_admission_lock;
-        let unhandled_rejections = dispatch.unhandled_rejections;
-        let chats = dispatch.chats;
-        let coordinator = dispatch.startup.bind(
+        let selection_admission_lock = stores.selection_admission_lock;
+        let chats = stores.chats;
+        let coordinator = startup.bind(
             ChatExecutionDispatchDeps {
                 turn_runner: turn_runner.clone(),
                 input_transcript: Rc::new(RegisteredInputTranscript {
                     chats: chats.clone(),
                     directory: self.directory.clone(),
-                    registry: self.registry.clone(),
-                    ownership_pending: Rc::new(move |chat_id| {
-                        dispatch.ownership.has_pending(chat_id)
+                    registry: registry.clone(),
+                    ownership_pending: Rc::new({
+                        let ownership = stores.ownership.clone();
+                        move |chat_id| ownership.has_pending(chat_id)
                     }),
-                    service: dispatch.ledger.clone(),
-                    store: dispatch.ledger_store.clone(),
-                    adoption: self.adoption.clone(),
+                    service: stores.ledger.clone(),
+                    store: stores.ledger_store.clone(),
+                    adoption: stores.adoption.clone(),
                     preambles: runtime.preamble_selection,
                     selection_admission_lock: selection_admission_lock.clone(),
                 }),
@@ -276,8 +346,8 @@ impl ExecutionReadHandles {
                         Rc::new(RegisteredWorkingDirectory {
                             chats: chats.clone(),
                             executors: self.manager.clone(),
-                            ledger: dispatch.ledger_store.clone(),
-                            notices: dispatch.ledger.clone(),
+                            ledger: stores.ledger_store.clone(),
+                            notices: stores.ledger.clone(),
                         }),
                         chat_mutation_lock.clone(),
                     ))),
@@ -292,9 +362,9 @@ impl ExecutionReadHandles {
                         chats: chats.clone(),
                         directory: self.directory.clone(),
                         manager: self.manager.clone(),
-                        ledger: dispatch.ledger_store,
-                        command_ledger: self.command_ledger.clone(),
-                        notices: dispatch.ledger.clone(),
+                        ledger: stores.ledger_store,
+                        command_ledger: command_ledger.clone(),
+                        notices: stores.ledger.clone(),
                     }),
                     selection_admission_lock: selection_admission_lock.clone(),
                     unhandled_rejections: unhandled_rejections.clone(),
@@ -303,21 +373,18 @@ impl ExecutionReadHandles {
             Rc::new(SystemClock),
             performance_now_ms,
         );
-        self.subscriptions
-            .push(dispatch.ledger.subscribe_run_ended_committed(Rc::new({
-                let coordinator = Rc::downgrade(&coordinator);
-                move |run| {
-                    if let Some(coordinator) = coordinator.upgrade() {
-                        coordinator.mark_run_terminal_committed(&run.chat_id, &run.run_id);
-                    }
-                    Ok(())
+        let unsubscribe_run_ended = stores.ledger.subscribe_run_ended_committed(Rc::new({
+            let coordinator = Rc::downgrade(&coordinator);
+            move |run| {
+                if let Some(coordinator) = coordinator.upgrade() {
+                    coordinator.mark_run_terminal_committed(&run.chat_id, &run.run_id);
                 }
-            })));
-        // INFALLIBLE: the queue slot is new and only this consuming bind writes it.
-        assert!(dispatch.queue.set(Rc::downgrade(&coordinator)).is_ok());
+                Ok(())
+            }
+        }));
         let session_settings = Rc::new(AgentSessionSettingsService::new(
             AgentSessionSettingsServiceOptions {
-                registry: chats,
+                registry: chats.clone(),
                 directory: self.directory.clone(),
                 endpoint_resolver: self.endpoints.clone(),
                 get_execution: Rc::new({
@@ -334,228 +401,37 @@ impl ExecutionReadHandles {
                 unhandled_rejections,
             },
         ));
+        let availability = subscribe_availability(
+            &self.manager,
+            &registry,
+            &coordinator,
+            chats,
+            stores.ownership,
+            stores.publish_executor_processing,
+        );
         Ok(ExecutionRuntimeHandles {
-            command_ledger: self.command_ledger.clone(),
-            reads: self,
+            manager: self.manager.clone(),
+            directory: self.directory.clone(),
+            catalog: self.catalog.clone(),
+            endpoints: self.endpoints.clone(),
+            registry,
+            queries,
+            adoption: stores.adoption,
+            retain_executor_references: self.retain_executor_references.clone(),
+            command_ledger,
             coordinator,
             turn_runner,
             title_generator,
             session_settings,
+            subscriptions: vec![
+                Subscription::new(unsubscribe_session_cache),
+                Subscription::new(unsubscribe_transcript),
+                availability,
+                Subscription::new(unsubscribe_title),
+                Subscription::new(unsubscribe_run_ended),
+            ],
         })
     }
-}
-
-impl Drop for ExecutionReadHandles {
-    fn drop(&mut self) {
-        self.unsubscribe();
-    }
-}
-
-pub async fn start_execution<Fut>(
-    options: ExecutionStartup,
-    bind: impl FnOnce(ExecutionFoundation) -> Fut,
-) -> ExecutionOperationResult<ExecutionRuntimeHandles>
-where
-    Fut: Future<Output = ExecutionOperationResult<ExecutionBindings>>,
-{
-    let (reads, runtime) = start_reads(options, |foundation| async {
-        let bindings = bind(foundation).await?;
-        Ok((bindings.reads, bindings.bind_runtime))
-    })
-    .await?;
-    reads.bind_runtime(runtime).await
-}
-
-pub async fn start_execution_reads<Fut>(
-    options: ExecutionStartup,
-    bind: impl FnOnce(ExecutionFoundation) -> Fut,
-) -> ExecutionOperationResult<ExecutionReadHandles>
-where
-    Fut: Future<Output = ExecutionOperationResult<ExecutionReadBindings>>,
-{
-    let (reads, ()) = start_reads(options, |foundation| async {
-        Ok((bind(foundation).await?, ()))
-    })
-    .await?;
-    Ok(reads)
-}
-
-async fn start_reads<T, Fut>(
-    options: ExecutionStartup,
-    bind: impl FnOnce(ExecutionFoundation) -> Fut,
-) -> ExecutionOperationResult<(ExecutionReadHandles, T)>
-where
-    Fut: Future<Output = ExecutionOperationResult<(ExecutionReadBindings, T)>>,
-{
-    let manager = ExecutorManager::start(ExecutorManagerOptions {
-        local: options.local,
-        config: options.executor_config,
-        remote_factory: Rc::new(RemoteExecutorClientFactory),
-        resolve_credential: options.resolve_credential,
-        logger: Rc::new(create_logger("executors")),
-    })
-    .await?;
-    let directory = Rc::new(AgentDirectory::new(manager.clone()));
-    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
-        options.provider_access,
-        Rc::new({
-            let directory = directory.clone();
-            move |agent_id, executor_id| {
-                directory
-                    .get(agent_id, Some(executor_id))
-                    .map(|agent| agent.descriptor.supported_endpoint_protocols.clone())
-                    .unwrap_or_default()
-            }
-        }),
-    ));
-    let catalog = Rc::new(AgentCatalogService::new(
-        directory.clone(),
-        endpoints.clone(),
-    ));
-    let foundation = ExecutionFoundation {
-        manager: manager.clone(),
-        directory,
-        catalog,
-        endpoints,
-        retain_executor_references: manager.retain_references(),
-    };
-    let bindings = bind(foundation.clone()).await;
-    let result = bindings.and_then(|(bindings, runtime)| {
-        let handles = finish_reads(
-            options.server_instance_id,
-            options.unhandled_rejections,
-            foundation,
-            bindings,
-        )?;
-        Ok((handles, runtime))
-    });
-    if result.is_err() {
-        dispose_after_failed_start(&manager).await;
-    }
-    result
-}
-
-async fn dispose_after_failed_start(manager: &Rc<ExecutorManager>) {
-    if let Err(error) = manager.dispose().await {
-        create_logger("executors")
-            .warn(&format!("Executor disposal after startup failed: {error}"));
-    }
-}
-
-fn finish_reads(
-    server_instance_id: String,
-    unhandled_rejections: Rc<UnhandledRejectionPolicy>,
-    foundation: ExecutionFoundation,
-    bindings: ExecutionReadBindings,
-) -> ExecutionOperationResult<ExecutionReadHandles> {
-    let ExecutionFoundation {
-        manager,
-        directory,
-        catalog,
-        endpoints,
-        retain_executor_references,
-    } = foundation;
-    let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
-        runtime: AgentRuntimeRouterOptions {
-            registry: Rc::new(RouterChats(bindings.chats.clone())),
-            directory: directory.clone(),
-            ledger: Rc::new(RuntimeTranscriptLedger(bindings.ledger.clone())),
-            unhandled_rejections: unhandled_rejections.clone(),
-        },
-        directory: directory.clone(),
-        get_carry_over_revision: bindings.get_carry_over_revision,
-        ownership_transfer_pending: Rc::new({
-            let ownership = bindings.ownership.clone();
-            move |chat_id| ownership.has_pending(chat_id)
-        }),
-        logger: Rc::new(create_logger("agents")),
-    }));
-    let command_ledger = Rc::new(CommandLedger::new(
-        CommandLedgerOptions::default(),
-        Rc::new(SystemClock),
-    )?);
-    let unsubscribe_session_cache = bindings.ledger.subscribe_session_committed(Rc::new({
-        let chats = bindings.chats.clone();
-        move |event| {
-            let LedgerRowData::Session { detail } = &event.row.data else {
-                return Err("Session commit notification does not contain a session row".into());
-            };
-            chats.update_chat(
-                event.chat_id,
-                ChatRegistryPatch {
-                    agent_session_id: Some(Some(detail.agent_session_id.clone())),
-                    native_session: Some(detail.native_session.clone()),
-                    native_seed_receipt: Some(detail.native_seed_receipt.clone()),
-                    ..Default::default()
-                },
-            )?;
-            Ok(())
-        }
-    }));
-    let unsubscribe_transcript =
-        registry.bind_transcript_commits(&bindings.ledger, command_ledger.clone());
-    let startup = ChatExecutionStartup::new(
-        Rc::new(InMemoryChatExecutionControlRepository::new(
-            server_instance_id,
-        )),
-        {
-            let ledger = bindings.ledger.clone();
-            move |chat_id| ledger.is_run_active(chat_id, None)
-        },
-        || uuid::Uuid::new_v4().to_string(),
-    );
-    let queries = startup.queries();
-    manager.set_guards(executor_config_guards(
-        bindings.chats.clone(),
-        queries.clone(),
-        bindings.ownership.clone(),
-    ));
-    let logger: Rc<dyn Logger> = Rc::new(create_logger("server-events"));
-    let queue = Rc::new(OnceCell::<Weak<ChatExecutionCoordinator>>::new());
-    let unsubscribe_availability =
-        wire_executor_availability_observers(ExecutorAvailabilityObservers {
-            executors: manager.clone(),
-            sessions: registry.clone(),
-            ownership: bindings.ownership.clone(),
-            publish_processing: bindings.publish_executor_processing,
-            on_ready: Rc::new({
-                let (queue, logger) = (queue.clone(), logger.clone());
-                let chats: Rc<dyn ExecutorAvailabilityChats> = bindings.chats.clone();
-                move |id| {
-                    if let Some(coordinator) = queue.get().and_then(Weak::upgrade) {
-                        let coordinator: Rc<dyn ExecutorAvailabilityQueue> = coordinator;
-                        recover_executor_queue(id, &chats, &coordinator, &logger);
-                    }
-                }
-            }),
-            logger,
-        });
-    Ok(ExecutionReadHandles {
-        manager,
-        directory,
-        catalog,
-        endpoints,
-        registry,
-        queries,
-        command_ledger,
-        adoption: bindings.adoption,
-        retain_executor_references,
-        subscriptions: vec![
-            unsubscribe_session_cache,
-            unsubscribe_transcript,
-            unsubscribe_availability,
-        ],
-        dispatch: Some(PendingDispatch {
-            startup,
-            chats: bindings.chats,
-            ownership: bindings.ownership,
-            ledger: bindings.ledger,
-            ledger_store: bindings.ledger_store,
-            selection_admission_lock: bindings.selection_admission_lock,
-            unhandled_rejections,
-            queue,
-        }),
-    })
 }
 
 struct RouterChats(Rc<ChatRegistry>);

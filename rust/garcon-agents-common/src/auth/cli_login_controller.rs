@@ -29,6 +29,8 @@ use tokio::{
     task::AbortHandle,
 };
 
+use crate::spawn_failure::spawn_failure;
+
 const INITIAL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const TERMINAL_STATUS_TTL: Duration = Duration::from_secs(15 * 60);
@@ -693,9 +695,9 @@ fn default_login_environment() -> IndexMap<OsString, OsString> {
 fn spawn_login_process(
     command: CliLoginCommand,
     options: CliLoginProcessOptions,
-) -> io::Result<CliLoginProcess> {
+) -> ExecutorResult<CliLoginProcess> {
     use std::process::Stdio;
-    let mut process = Command::new(command.executable)
+    let mut process = Command::new(&command.executable)
         .args(command.args)
         .current_dir(options.cwd)
         .env_clear()
@@ -703,7 +705,8 @@ fn spawn_login_process(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .spawn()
+        .map_err(|error| spawn_failure(&command.executable, error))?;
     let stdin = process
         .stdin
         .take()

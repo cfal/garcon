@@ -17,7 +17,7 @@ use garcon_http::{
 use garcon_js::SystemClock;
 use garcon_stores::settings::SettingsStore;
 
-use crate::execution::ExecutionReadHandles;
+use crate::execution::ExecutionHandles;
 
 /// Takes the execution's title generator: on-demand titles and chat start
 /// share its recent-icon store and settings listener.
@@ -43,7 +43,7 @@ pub(super) fn create_generation_routes(
 /// directory, so it builds that service from the shared handles instead of
 /// taking the title generator's.
 pub(super) fn create_git_generation_routes(
-    execution: &ExecutionReadHandles,
+    execution: &ExecutionHandles,
     settings: Rc<SettingsStore>,
 ) -> RouteMap<Route> {
     git::create_git_generation_routes(Rc::new(git::GitGenerationRoutes {

@@ -34,7 +34,7 @@ use garcon_interface::{
 };
 use garcon_js::{clock::ManualClock, json::Opaque};
 use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
 use tokio::{
     task::LocalSet,
@@ -78,7 +78,7 @@ impl Fixture {
         let root = tempdir().unwrap();
         let tools = root.path().join("tools");
         fs::create_dir(&tools).unwrap();
-        for command in ["cat", "seq", "sleep", "touch"] {
+        for command in ["cat", "rm", "seq", "sleep", "touch"] {
             symlink(Path::new("/usr/bin").join(command), tools.join(command)).unwrap();
         }
         let prefix = root.path().join("npm-prefix");
@@ -122,6 +122,13 @@ impl Fixture {
             "echo 'added 1 package'; printf '%s\\n' '{after} (Synthetic CLI)' > {}",
             quoted(&self.version)
         )
+    }
+
+    // Installs the npm of `fixtures/vanishing-npm.sh`, shared with the oracle.
+    fn vanishing_npm(&self) {
+        let npm = self.at("tools/npm");
+        fs::write(&npm, include_str!("fixtures/vanishing-npm.sh")).unwrap();
+        fs::set_permissions(&npm, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     fn calls(&self) -> Vec<String> {
@@ -810,6 +817,52 @@ async fn rust_and_bun_report_the_same_status_bytes_for_the_same_installation() {
             }
             let actual = serde_json::to_string(&Transition { before, after }).unwrap();
             assert_eq!(actual, String::from_utf8(oracle.stdout).unwrap());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_an_installer_that_cannot_be_started_as_the_original_reports_it() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let oracle = tokio::process::Command::new("bun")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/oracles/cli-update-launch-failure.ts"
+                ))
+                .arg(fixture.root.path())
+                .output()
+                .await
+                .unwrap();
+            assert!(
+                oracle.status.success(),
+                "{}",
+                String::from_utf8_lossy(&oracle.stderr)
+            );
+            // The oracle's own run leaves its log and its marker behind.
+            fs::remove_file(fixture.at("npm.log")).unwrap();
+            fs::remove_file(fixture.at("vanish")).unwrap();
+
+            fixture.vanishing_npm();
+            let service = fixture.service();
+            status(&service, false).await;
+            fs::write(fixture.at("vanish"), "").unwrap();
+            service.start_update().await.unwrap();
+            let terminal = settled(&service).await;
+            let original: Value = garcon_js::json::from_slice(&oracle.stdout).unwrap();
+            assert_eq!(serde_json::to_value(&terminal.run).unwrap(), original);
+            assert_eq!(terminal.run.state, State::Failed);
+            assert_eq!(
+                terminal.run.message.as_deref(),
+                Some(
+                    format!(
+                        "ENOENT: no such file or directory, posix_spawn '{}'",
+                        fixture.at("tools/npm").display()
+                    )
+                    .as_str()
+                )
+            );
         })
         .await;
 }

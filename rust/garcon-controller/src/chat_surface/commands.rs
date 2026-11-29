@@ -6,6 +6,9 @@ use garcon_chats::{
     store::ChatRegistry,
 };
 use garcon_execution::{
+    agent_registry::AgentRegistry,
+    chat_execution_coordinator::ChatExecutionCoordinator,
+    directory::AgentDirectory,
     handoff_commands::HandoffCommands,
     transcript_mutation::{TranscriptMutationCoordinator, TranscriptMutationRegistry},
 };
@@ -26,10 +29,10 @@ use garcon_ledger::{
     adoption::TranscriptFrozenHistory,
     reload::{TranscriptReloadService, TranscriptReloadServiceOptions},
     service::TranscriptLedgerService,
-    view_reader::TranscriptViewReader,
+    view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
 
-use crate::execution::{ExecutionHandles, ExecutionRuntimeHandles};
+use crate::execution::ExecutionHandles;
 
 pub(super) fn chat_command_routes(
     chats: &Rc<ChatRegistry>,
@@ -58,28 +61,24 @@ pub(super) struct ChatReloadOptions {
     pub ledger: Rc<TranscriptLedgerService>,
     pub reader: Rc<TranscriptViewReader>,
     pub carryover: Rc<CarryOverTranscriptStore>,
+    pub adoption: Rc<dyn TranscriptViewAdoption>,
+    pub directory: Rc<AgentDirectory>,
+    pub registry: Rc<AgentRegistry>,
+    pub coordinator: Rc<ChatExecutionCoordinator>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub unhandled_rejections: Rc<UnhandledRejectionPolicy>,
     pub clock: Rc<dyn Clock>,
 }
 
-pub(super) fn chat_reload_handler(
-    execution: &ExecutionRuntimeHandles,
-    options: ChatReloadOptions,
-) -> Rc<ChatReloadHandler> {
+pub(super) fn chat_reload_handler(options: ChatReloadOptions) -> Rc<ChatReloadHandler> {
     let reload =
         TranscriptReloadService::<Vec<CarryOverSegmentRef>>::new(TranscriptReloadServiceOptions {
             ledger: options.ledger,
-            adoption: execution.adoption.clone(),
+            adoption: options.adoption,
             registry: Rc::new(TranscriptMutationRegistry::new(options.chats.clone())),
-            integrations: execution.directory.clone(),
-            execution: Rc::new(TranscriptMutationCoordinator::new(
-                execution.coordinator.clone(),
-            )),
-            reopen_producer: Rc::new({
-                let registry = execution.registry.clone();
-                move |chat| registry.reopen_transcript_producer(chat)
-            }),
+            integrations: options.directory,
+            execution: Rc::new(TranscriptMutationCoordinator::new(options.coordinator)),
+            reopen_producer: Rc::new(move |chat| options.registry.reopen_transcript_producer(chat)),
             carryover_revision: Rc::new(move |segments, quarantine| {
                 TranscriptFrozenHistory::revision(options.carryover.as_ref(), segments, quarantine)
             }),

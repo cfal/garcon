@@ -169,7 +169,7 @@ fn replay(cases: &Path) {
                         label: case.label.clone(),
                         started: false,
                         reply: Some(Reply {
-                            code: has_node_error_code(ErrorInput::Error(error.as_ref()), "ENOENT")
+                            code: has_node_error_code(ErrorInput::Error(&error), "ENOENT")
                                 .then(|| "ENOENT".to_owned()),
                             message: error.to_string(),
                         }),
