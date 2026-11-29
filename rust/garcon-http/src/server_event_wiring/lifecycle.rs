@@ -19,9 +19,9 @@ use garcon_contract::{
     executors::effective_executor_id,
     ws_events::{
         AgentRunFailedMessage, AgentRunFinishedMessage, AgentRunFinishedOutcome,
-        ChatOperationalNoticeDetail, ChatOperationalNoticeMessage, ChatOperationalNoticeType,
-        ChatProcessingUpdatedMessage, ChatSessionCreatedMessage, ChatSessionDeletedWsMessage,
-        ChatSessionStoppedMessage,
+        ChatListInvalidationReason, ChatListRefreshRequestedMessage, ChatOperationalNoticeDetail,
+        ChatOperationalNoticeMessage, ChatOperationalNoticeType, ChatProcessingUpdatedMessage,
+        ChatSessionCreatedMessage, ChatSessionDeletedWsMessage, ChatSessionStoppedMessage,
     },
 };
 use garcon_execution::{
@@ -296,6 +296,31 @@ impl ServerEventWiring {
             )
         }));
         Ok(())
+    }
+
+    pub fn notify_chat_settings_updated(
+        self: &Rc<Self>,
+        chat_id: &ChatId,
+        mark_search_catalog_dirty: Rc<dyn Fn(&str)>,
+    ) {
+        let wiring = self.clone();
+        let chat = chat_id.clone();
+        drop(
+            self.queue
+                .clone()
+                .schedule(chat_id, "chat settings invalidation", async move {
+                    if wiring.deps.registry.has_chat(&chat) {
+                        mark_search_catalog_dirty(&chat);
+                        (wiring.deps.publish)(ServerWsMessage::ChatListRefreshRequested(
+                            ChatListRefreshRequestedMessage::new(
+                                ChatListInvalidationReason::ExecutionSettingsUpdated,
+                                Some(chat.to_string()),
+                            ),
+                        ))?;
+                    }
+                    Ok(())
+                }),
+        );
     }
 
     pub fn notify_operational_notice(
