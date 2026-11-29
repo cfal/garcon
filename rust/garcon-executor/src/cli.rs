@@ -407,7 +407,7 @@ mod tests {
     async fn rejects_controller_only_flags_and_consumes_credentials_before_validation() {
         let url = format!(
             "wss://worker.example/executor#secret={}",
-            create_executor_secret()
+            create_executor_secret().unwrap()
         );
         for (flags, failure) in [
             (
