@@ -15,7 +15,7 @@ use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use garcon_http::asset_cache::{AssetCache, compress_off_runtime};
+use garcon_http::asset_cache::{ASSET_CACHE_BUDGET, AssetCache};
 use garcon_http::compression::{self, NativeResponse};
 use garcon_http::static_assets;
 use hyper::body::Incoming;
@@ -36,7 +36,6 @@ use crate::shadow::Shadow;
 
 /// Memory for cached web build files and their encodings. A production build is
 /// about 30 MB uncompressed; files beyond the budget are served uncached.
-const ASSET_CACHE_BUDGET: usize = 128 * 1024 * 1024;
 
 struct FrontDoor {
     config: FrontDoorConfig,
@@ -98,11 +97,9 @@ impl FrontDoor {
                 request.headers(),
                 response,
                 self.config.http_compression,
-                |encoding, body| match &version {
-                    Some(version) => self.assets.encode(version, encoding, body),
-                    None => compress_off_runtime(encoding, body),
-                },
+                version.as_ref().map(|version| (&self.assets, version)),
             )
+            .await
             .framed();
             if let Some(shadow) = &self.shadow {
                 shadow
