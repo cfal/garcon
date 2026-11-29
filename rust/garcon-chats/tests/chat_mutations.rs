@@ -593,7 +593,7 @@ async fn parent_updates_report_durability_then_recover_and_emit_only_retained_ch
             fixture.registry.flush().await.unwrap();
             let events = Rc::new(RefCell::new(Vec::new()));
             let listener = events.clone();
-            fixture.registry.subscribe(Rc::new(move |event| {
+            let _subscription = fixture.registry.subscribe(Rc::new(move |event| {
                 if let RegistryEvent::ChatParentUpdated(id) = event {
                     listener.borrow_mut().push(id.clone());
                 }
@@ -709,7 +709,7 @@ async fn service_errors_preserve_domain_subclasses_thrown_by_a_registry_listener
             add(&fixture.registry, B, None, &[]);
             let next = Rc::new(RefCell::new(None::<BoxError>));
             let listener = next.clone();
-            fixture.registry.subscribe(Rc::new(move |event| {
+            let _subscription = fixture.registry.subscribe(Rc::new(move |event| {
                 if matches!(
                     event,
                     RegistryEvent::ChatParentUpdated(_) | RegistryEvent::ChatTagsUpdated(_)

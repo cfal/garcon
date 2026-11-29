@@ -1,5 +1,6 @@
 //! Ports `server/remote/client/executor-client.ts`.
 
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -55,7 +56,6 @@ use crate::executor_manager_ports::{
 };
 
 use super::{
-    listeners::Listeners,
     remote_agent_integration::RemoteAgentIntegration,
     remote_files::RemoteFilesService,
     remote_git::RemoteGitServices,
@@ -110,9 +110,9 @@ struct RemoteExecutorClient {
     bulk_reconnect: RefCell<Option<CancellationToken>>,
     bulk_activated: Cell<bool>,
     bulk_status: RefCell<ExecutorBulkStatus>,
-    availability_listeners: Rc<Listeners<dyn Fn(ExecutorAvailability)>>,
-    bulk_listeners: Rc<Listeners<dyn Fn(ExecutorBulkStatus)>>,
-    unsubscribe: RefCell<Option<Box<dyn Fn()>>>,
+    availability_listeners: ListenerSet<dyn Fn(ExecutorAvailability)>,
+    bulk_listeners: ListenerSet<dyn Fn(ExecutorBulkStatus)>,
+    unsubscribe: RefCell<Option<Subscription>>,
     projects: Rc<RemoteProjects>,
     files: Rc<RemoteFilesService>,
     git: Rc<RemoteGitServices>,
@@ -147,8 +147,8 @@ impl RemoteExecutorClient {
                 availability: ExecutorBulkAvailability::Offline,
                 last_error: None,
             }),
-            availability_listeners: Rc::default(),
-            bulk_listeners: Rc::default(),
+            availability_listeners: ListenerSet::default(),
+            bulk_listeners: ListenerSet::default(),
             unsubscribe: RefCell::default(),
         });
         let weak = Rc::downgrade(&client);
@@ -161,7 +161,7 @@ impl RemoteExecutorClient {
                 Ok(())
             }))
             .map_err(own_rpc_error)?;
-        client.unsubscribe.replace(Some(Box::new(unsubscribe)));
+        client.unsubscribe.replace(Some(unsubscribe));
         Ok(client)
     }
 
@@ -195,7 +195,7 @@ impl RemoteExecutorClient {
         self.connection.replace(Some(connection.clone()));
         let weak = Rc::downgrade(self);
         let candidate = Rc::downgrade(&connection);
-        let _off_failure = transport.on_failure(Rc::new(move |_| {
+        let failure = transport.on_failure(Rc::new(move |_| {
             if let Some((client, candidate)) = weak.upgrade().zip(candidate.upgrade())
                 && client.owns_connection(&candidate)
             {
@@ -216,18 +216,21 @@ impl RemoteExecutorClient {
             Ok(())
         }));
         let setup = self.options.setup_rpc.clone();
-        let _off_endpoint = connection.on_endpoint(Rc::new(move |endpoint| {
+        let endpoint = connection.on_endpoint(Rc::new(move |endpoint| {
             setup(endpoint);
             Ok(())
         }))?;
         let (weak, candidate) = (Rc::downgrade(self), Rc::downgrade(&connection));
-        let _off_bulk = connection.on_bulk_changed(Rc::new(move |status| {
+        let bulk = connection.on_bulk_changed(Rc::new(move |status| {
             if let Some((client, candidate)) = weak.upgrade().zip(candidate.upgrade())
                 && client.owns_connection(&candidate)
             {
                 client.change_bulk(&candidate, status);
             }
         }));
+        for subscription in [failure, endpoint, bulk] {
+            connection.retain_subscription(subscription);
+        }
         let client = self.clone();
         // Each installing candidate owns its work; a superseded candidate may
         // close only its own transport and cannot publish availability.
@@ -547,6 +550,7 @@ impl RemoteExecutorClient {
         };
         if self.bulk_status.replace(next.clone()) != next {
             self.bulk_listeners
+                .iter_live()
                 .for_each(|listener| listener(next.clone()));
         }
     }
@@ -571,6 +575,7 @@ impl RemoteExecutorClient {
     fn set_availability(&self, value: ExecutorAvailability) {
         if self.sessions.set_availability(value) {
             self.availability_listeners
+                .iter_live()
                 .for_each(|listener| listener(value));
         }
     }
@@ -615,8 +620,8 @@ impl ManagedRemoteExecutor for RemoteExecutorClient {
             .map(|connection| connection.diagnostics())
     }
 
-    fn on_bulk_changed(&self, listener: RemoteBulkListener) -> Box<dyn Fn()> {
-        self.bulk_listeners.subscribe(listener)
+    fn on_bulk_changed(&self, listener: RemoteBulkListener) -> Subscription {
+        self.bulk_listeners.subscribe_unique(listener)
     }
 }
 
@@ -710,7 +715,9 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
     }
 
     fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        self.availability_listeners.subscribe(listener)
+        self.availability_listeners
+            .subscribe_unique(listener)
+            .into_unsubscribe()
     }
 
     async fn dispose(&self) -> ExecutorResult<()> {
@@ -719,9 +726,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
         }
         cancel_timer(&self.primary_reconnect);
         self.set_availability(ExecutorAvailability::Disposed);
-        if let Some(unsubscribe) = self.unsubscribe.take() {
-            unsubscribe();
-        }
+        drop(self.unsubscribe.take());
         self.terminals.disconnect();
         self.sessions.set_backing(RpcLane::Primary, None);
         self.sessions.set_backing(RpcLane::Bulk, None);

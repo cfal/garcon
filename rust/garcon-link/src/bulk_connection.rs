@@ -1,5 +1,6 @@
 //! Ports `server/remote/transport/bulk-connection.ts`.
 
+use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::pending;
@@ -132,7 +133,7 @@ type BulkReady = Result<Rc<ExecutorRpc>, SessionError>;
 
 #[derive(Default)]
 struct State {
-    off: Vec<Box<dyn Fn()>>,
+    off: Vec<Subscription>,
     outbox: VecDeque<PendingControl>,
     waiters: IndexMap<u64, oneshot::Sender<BulkReady>>,
     next_waiter: u64,
@@ -196,12 +197,10 @@ impl BulkConnection {
                 bulk.quiesce();
             }
         }));
-        bulk.state.borrow_mut().off = vec![
-            Box::new(capacity),
-            Box::new(primary),
-            Box::new(bulk_session),
-            Box::new(quiesce),
-        ];
+        bulk.state.borrow_mut().off = capacity
+            .into_iter()
+            .chain([primary, bulk_session, quiesce])
+            .collect();
         Ok(bulk)
     }
 
@@ -271,9 +270,7 @@ impl BulkConnection {
             state.disposed = true;
             std::mem::take(&mut state.off)
         };
-        for off in off {
-            off();
-        }
+        drop(off);
         self.quiesce();
         self.clear_attempt();
         self.publish(BulkPhase::Offline);
@@ -434,11 +431,12 @@ impl BulkConnection {
             }
         }));
         let (bulk, active) = (Rc::downgrade(self), Rc::downgrade(&attempt));
-        let _unsubscribe = transport.on_failure(Rc::new(move |error| {
+        let failure = transport.on_failure(Rc::new(move |error| {
             if let Some((bulk, attempt)) = bulk.upgrade().zip(active.upgrade()) {
                 bulk.fail(&attempt, error);
             }
         }));
+        rpc.retain_subscription(failure);
         let weak = Rc::downgrade(self);
         spawn_local(async move {
             let ready = transport.ready().await;

@@ -48,7 +48,7 @@ pub struct AgentRegistry {
     get_carry_over_revision: Rc<RegistryCarryOverRevision>,
     logger: Rc<dyn Logger>,
     events: AgentEventBus,
-    transcript_listeners: crate::listener_dispatch::LiveListeners<RegistryTranscriptListener>,
+    transcript_listeners: garcon_base::listener_set::ListenerSet<RegistryTranscriptListener>,
 }
 
 impl AgentRegistry {

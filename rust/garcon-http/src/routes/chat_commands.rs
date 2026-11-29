@@ -2,13 +2,7 @@
 
 use std::{error::Error, rc::Rc};
 
-use bytes::Bytes;
-use garcon_base::{
-    domain_error::DomainError,
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
-};
+use garcon_base::{domain_error::DomainError, http_error::json_error};
 use garcon_chats::{chat_list_projector::ProjectedChatListEntry, store::ChatRegistry};
 use garcon_contract::{
     chat_clear::parse_clear_chat_request,
@@ -35,7 +29,6 @@ use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode}
 use garcon_js::OptionalNullable;
 use garcon_ledger::clear::TranscriptClearService;
 use http::{HeaderValue, Method, Request, StatusCode, header::LOCATION};
-use hyper::body::Body;
 use serde::Serialize;
 use serde_json::Value;
 use url::Url;
@@ -43,7 +36,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteResult},
-    json_route::{json_response, unknown_error_response},
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 mod attachments;
@@ -79,7 +72,7 @@ pub fn create_chat_queue_routes(
         Route::new(Default::default(), move |request, _, context| {
             let commands = commands.clone();
             async move {
-                let body = read_body(request).await?;
+                let body = read_json_body(request).await?;
                 if let Err(error) = context.assert_current() {
                     return command_error(&error);
                 }
@@ -256,7 +249,7 @@ pub fn create_chat_run_routes(
             // Routing stripped the mount prefix, but Location is relative to the browser request.
             url.set_path(request.uri().path());
             let (parts, mut body) = request.into_parts();
-            let value = read_body(Request::from_parts(parts, &mut body)).await?;
+            let value = read_json_body(Request::from_parts(parts, &mut body)).await?;
             let result = async {
                 let mut input = parse_agent_run_command_request(&value).map_err(validation)?;
                 validate_attachments(&mut input.images)?;
@@ -369,7 +362,7 @@ pub fn create_chat_clear_routes(service: Rc<TranscriptClearService>) -> RouteMap
         let service = service.clone();
         async move {
             let signal = request.body().cancellation().clone();
-            let body = read_body(request).await?;
+            let body = read_json_body(request).await?;
             let outcome = async {
                 let input = parse_clear_chat_request(&body).map_err(validation)?;
                 Ok(json_response(
@@ -378,25 +371,10 @@ pub fn create_chat_clear_routes(service: Rc<TranscriptClearService>) -> RouteMap
                 )?)
             }
             .await;
-            outcome.or_else(|error: Box<dyn Error>| {
-                Ok(
-                    json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?
-                        .map(Some),
-                )
-            })
+            outcome.or_else(|error: Box<dyn Error>| unknown_error_response(error.as_ref()))
         }
     });
     RouteMap::from([("/api/v1/chats/clear".into(), [(Method::POST, post)].into())])
-}
-
-async fn read_body(
-    request: Request<impl Body<Data = Bytes, Error = Box<dyn Error + Send + Sync>>>,
-) -> Result<Value, Box<dyn Error>> {
-    match parse_json_body(request).await {
-        Ok(body) => Ok(body),
-        Err(JsonBodyError::Malformed(error)) => Err(error.into()),
-        Err(JsonBodyError::Read(error)) => Err(error as Box<dyn Error>),
-    }
 }
 
 fn validation(

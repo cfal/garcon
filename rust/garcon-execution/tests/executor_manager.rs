@@ -5,6 +5,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use garcon_base::subscription::Subscription;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     event_loop_stalls::ActivityTracker,
@@ -74,6 +75,7 @@ struct Runtime {
     hold_info: RefCell<Option<oneshot::Receiver<()>>>,
     rpc: RefCell<Option<Rc<ExecutorRpc>>>,
     link: Option<Rc<WebSocketLink>>,
+    subscription: RefCell<Option<Subscription>>,
 }
 
 impl Runtime {
@@ -98,6 +100,7 @@ impl Runtime {
             hold_info: RefCell::default(),
             rpc: RefCell::default(),
             link: None,
+            subscription: RefCell::default(),
         }
     }
 
@@ -198,8 +201,8 @@ impl ManagedRemoteExecutor for Runtime {
             last_error: None,
         }
     }
-    fn on_bulk_changed(&self, _: RemoteBulkListener) -> Box<dyn Fn()> {
-        Box::new(|| ())
+    fn on_bulk_changed(&self, _: RemoteBulkListener) -> Subscription {
+        Subscription::new(|| ())
     }
     fn diagnostics(&self) -> Option<RpcConnectionDiagnostics> {
         None
@@ -219,7 +222,7 @@ impl RemoteExecutorFactory for Factory {
             ..Runtime::new(&options.executor_id, ExecutorAvailability::Offline)
         });
         let weak = Rc::downgrade(&runtime);
-        let _off = options
+        let subscription = options
             .link
             .on_session(Rc::new(move |transport| {
                 if let Some(runtime) = weak.upgrade() {
@@ -231,6 +234,7 @@ impl RemoteExecutorFactory for Factory {
                 Ok(())
             }))
             .map_err(|error| error.to_string())?;
+        runtime.subscription.replace(Some(subscription));
         self.0.replace(Some(runtime.clone()));
         Ok(runtime)
     }
@@ -467,8 +471,7 @@ async fn trace(scenario: &str) -> Value {
         "reconnecting":manager.is_reconnecting(ID),"known":manager.known_integration(&AgentExecutionTarget {agent_id:"test".into(),executor_id:ID.into()}).is_some(),
         "retainedLink":manager.inbound_link(ID).is_some_and(|link| Rc::ptr_eq(&link,&initial_link)),
     });
-    off();
-    off_availability();
+    drop((off, off_availability));
     manager.dispose().await.unwrap();
     result
 }
@@ -603,7 +606,7 @@ async fn reverse_cli_dispatch_checks_initialization_grant_revocation_and_quiesce
                 worker.dial(&address).unwrap();
                 let rpc = await_rpc.await.unwrap();
                 ready.notified().await;
-                off_ready();
+                drop(off_ready);
                 let describe = || {
                     rpc.call(
                         "",

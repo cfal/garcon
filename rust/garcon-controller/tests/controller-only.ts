@@ -68,6 +68,38 @@ try {
     assert.equal((await response.json()).errorCode, 'EXECUTOR_UNAVAILABLE');
   }
 
+  for (const executor of [undefined, 'local']) {
+    const models = await get(`/api/v1/models${executor ? '?executorId=local' : ''}`);
+    assert.equal(models.status, 503);
+    assert.equal((await models.json()).errorCode, 'EXECUTOR_UNAVAILABLE');
+
+    const start = await fetch(`${runtime.baseUrl}/api/v1/chats/start`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${runtime.localCapability}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(4000),
+      body: JSON.stringify({
+        origin: 'interactive',
+        executorId: executor,
+        chatId: '1787000000000000',
+        clientRequestId: crypto.randomUUID(),
+        clientMessageId: crypto.randomUUID(),
+        agentId: 'direct-openai-compatible',
+        projectPath: root,
+        model: 'synthetic',
+        permissionMode: 'default',
+        thinkingMode: 'none',
+        agentSettings: { ownerId: 'direct-openai-compatible', schemaVersion: 1, values: {} },
+        command: 'Synthetic prompt',
+      }),
+    });
+    assert.equal(start.status, 503);
+    assert.equal((await start.json()).errorCode, 'EXECUTOR_UNAVAILABLE');
+  }
+
+  const chats = await get('/api/v1/chats');
+  assert.equal(chats.status, 200);
+  assert.deepEqual((await chats.json()).sessions, []);
+
   for (const path of ['/', '/chat/1787000000000000']) {
     const response = await get(path, false);
     assert.equal(response.status, 200);

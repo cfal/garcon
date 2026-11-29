@@ -297,8 +297,8 @@ async fn dropping_a_scoped_listener_removes_only_its_registration() {
                     Ok(())
                 }
             });
-            let first = registry.subscribe_scoped(listener.clone());
-            let second = registry.subscribe_scoped(listener);
+            let first = registry.subscribe(listener.clone());
+            let second = registry.subscribe(listener);
             add(&registry, LOCAL);
             assert_eq!(calls.get(), 2);
             drop(first);
@@ -323,7 +323,7 @@ async fn phased_faults_separate_rejected_intents_from_renamed_uncertain_candidat
         registry.flush().await.unwrap();
         let events = Rc::new(RefCell::new(Vec::new()));
         let sink = events.clone();
-        registry.subscribe(Rc::new(move |event| { sink.borrow_mut().push(event.clone()); Ok(()) }));
+        let _subscription = registry.subscribe(Rc::new(move |event| { sink.borrow_mut().push(event.clone()); Ok(()) }));
         let patch = || ChatRegistryPatch { tags: Some(vec!["new-tag".into()]), api_provider_id: Some(Some("candidate-provider".into())), ..Default::default() };
         writer.0.set(Fault::BeforeRename);
         assert!(matches!(registry.update_chat_phased(REMOTE, patch()).await, Err(RegistryError::Write(error)) if !error.renamed));

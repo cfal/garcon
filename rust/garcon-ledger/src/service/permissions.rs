@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use garcon_base::errors::NamedError;
+use garcon_base::{errors::NamedError, subscription::Subscription};
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload,
     chat_transient_feed::ChatTransientControlAction,
@@ -364,15 +364,15 @@ impl TranscriptLedgerService {
     pub fn subscribe_permission_retired(
         &self,
         listener: Rc<LedgerSyncListener<RetiredPermissionControl>>,
-    ) -> Box<dyn Fn()> {
-        self.producers.retired.subscribe(listener)
+    ) -> Subscription {
+        self.producers.retired.subscribe_unique(listener)
     }
 
     pub fn subscribe_permission_actionability_changed(
         &self,
         listener: Rc<LedgerSyncListener<PermissionActionabilityChange>>,
-    ) -> Box<dyn Fn()> {
-        self.producers.actionability.subscribe(listener)
+    ) -> Subscription {
+        self.producers.actionability.subscribe_unique(listener)
     }
 
     pub fn claim_permission_resolution(
@@ -449,7 +449,7 @@ impl TranscriptLedgerService {
             let retired = self.producers.retired.clone();
             let notifications = self.notifications.clone();
             tokio::task::spawn_local(async move {
-                for listener in retired.iter() {
+                for listener in retired.iter_live() {
                     if let Err(error) = listener(&control) {
                         notifications.report_error(error);
                     }
@@ -467,7 +467,7 @@ impl TranscriptLedgerService {
             control: claim.control(),
             actionability,
         };
-        for listener in self.producers.actionability.iter() {
+        for listener in self.producers.actionability.iter_live() {
             if let Err(error) = listener(&event) {
                 self.notifications.report_error(error);
             }

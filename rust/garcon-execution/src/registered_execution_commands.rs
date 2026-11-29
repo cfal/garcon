@@ -158,7 +158,7 @@ mod tests {
             assert_eq!(rows[0].at, "2026-11-28T12:34:56.000Z");
             tokio::task::yield_now().await;
             assert!(matches!(&*seen.borrow()[0], TranscriptCommitEvent::Rows { rows: published, .. } if published == &rows));
-            stop();
+            drop(stop);
             service.close().unwrap();
         }).await;
     }

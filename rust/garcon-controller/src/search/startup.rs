@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use garcon_base::{
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_logger},
+    subscription::Subscription,
 };
 use garcon_chats::{
     chat_list_projector::ChatListProjector,
@@ -30,7 +31,7 @@ use garcon_interface::{
 use garcon_js::json::Opaque;
 use garcon_ledger::{service::TranscriptLedgerService, store::TranscriptLedgerStore};
 use garcon_search::transcript_search_service::{
-    SearchStatusSubscription, TranscriptSearchService, TranscriptSearchServiceOptions,
+    TranscriptSearchService, TranscriptSearchServiceOptions,
 };
 use garcon_stores::settings::SettingsStore;
 use tokio_util::sync::CancellationToken;
@@ -59,8 +60,9 @@ pub(crate) struct SearchSurfaceOptions<'a> {
 pub(crate) struct SearchSurface {
     pub index: Rc<TranscriptSearchController>,
     settings: Rc<TranscriptSearchSettingsCoordinator>,
-    status_subscription: SearchStatusSubscription,
-    off_availability: Box<dyn Fn()>,
+    status_subscription: Subscription,
+    registry_subscription: Subscription,
+    off_availability: Subscription,
 }
 
 impl SearchSurface {
@@ -127,7 +129,7 @@ impl SearchSurface {
             );
         }
         let weak = Rc::downgrade(&index);
-        registry.subscribe(Rc::new(move |event| {
+        let registry_subscription = registry.subscribe(Rc::new(move |event| {
             let Some(index) = weak.upgrade() else {
                 return Ok(());
             };
@@ -184,6 +186,7 @@ impl SearchSurface {
             index,
             settings,
             status_subscription,
+            registry_subscription,
             off_availability,
         }
     }
@@ -202,8 +205,9 @@ impl SearchSurface {
     }
 
     pub(crate) async fn close(self) {
-        (self.off_availability)();
+        drop(self.off_availability);
         drop(self.status_subscription);
+        drop(self.registry_subscription);
         self.index.close().await;
     }
 }

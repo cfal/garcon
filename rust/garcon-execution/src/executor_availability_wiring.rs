@@ -1,6 +1,8 @@
 //! Restarts the existing execution and cleanup work when an executor returns.
 //! Browser lifecycle publications still go through server event wiring.
 
+use garcon_base::subscription::Subscription;
+
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -96,7 +98,7 @@ pub struct ExecutorAvailabilityWiring {
     pub logger: Rc<dyn Logger>,
 }
 
-pub fn wire_executor_availability(options: ExecutorAvailabilityWiring) -> Box<dyn Fn()> {
+pub fn wire_executor_availability(options: ExecutorAvailabilityWiring) -> Subscription {
     let ExecutorAvailabilityWiring {
         executors,
         sessions,
@@ -130,7 +132,7 @@ pub struct ExecutorAvailabilityObservers {
 
 pub fn wire_executor_availability_observers(
     options: ExecutorAvailabilityObservers,
-) -> Box<dyn Fn()> {
+) -> Subscription {
     let ExecutorAvailabilityObservers {
         executors,
         sessions,

@@ -4,9 +4,8 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::DomainError,
-    errors::ErrorInput,
     http_body::{MalformedJsonError, fetch_header_value},
-    http_error::{json_error, json_error_from_unknown},
+    http_error::json_error,
 };
 use garcon_contract::{
     chat_id::ChatId,
@@ -40,7 +39,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route::malformed_json_response,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, unknown_error_response},
     listener::HttpRequest,
 };
 
@@ -236,8 +235,7 @@ fn no_store(result: RouteResult) -> RouteResult {
                 };
                 json_error(&partial.0.message, 503.0, Some(code), Some(false), None)?.map(Some)
             } else {
-                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?
-                    .map(Some)
+                unknown_error_response(error.as_ref())?
             }
         }
     };

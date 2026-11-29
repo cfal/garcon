@@ -1,5 +1,6 @@
 //! Ports `server/remote/transport/rpc-connection.ts`.
 
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::cell::RefCell;
 use std::convert::Infallible;
 use std::rc::Rc;
@@ -20,7 +21,7 @@ use crate::rpc::{ExecutorRpc, ExecutorRpcContinuity, ParkedRpcCalls};
 use crate::rpc_admission::{RpcAdmissionBudgets, RpcAdmissionBudgetsSnapshot, RpcAdmissionLease};
 use crate::rpc_journal::RpcReplyJournal;
 use crate::rpc_lane::RpcLane;
-use crate::session_transport::{Listeners, SessionTransport};
+use crate::session_transport::SessionTransport;
 use crate::websocket_link::WebSocketLink;
 
 pub struct ParkedRpcLanes {
@@ -58,13 +59,14 @@ pub struct RpcConnectionDiagnostics {
 }
 
 struct Events {
-    endpoints: Rc<Listeners<Endpoint>>,
-    changes: Rc<Listeners<Changed>>,
+    endpoints: ListenerSet<Endpoint>,
+    changes: ListenerSet<Changed>,
     latest_bulk: RefCell<Option<Rc<ExecutorRpc>>>,
     status: RefCell<BulkConnectionStatus>,
 }
 
 pub struct ExecutorRpcConnection {
+    owned_subscriptions: RefCell<Vec<Subscription>>,
     pub primary: Rc<ExecutorRpc>,
     pub bulk: Rc<BulkConnection>,
     events: Rc<Events>,
@@ -78,8 +80,8 @@ impl ExecutorRpcConnection {
         options: RpcConnectionOptions,
     ) -> Result<Rc<Self>, SessionError> {
         let events = Rc::new(Events {
-            endpoints: Listeners::new(),
-            changes: Listeners::new(),
+            endpoints: ListenerSet::default(),
+            changes: ListenerSet::default(),
             latest_bulk: RefCell::default(),
             status: RefCell::default(),
         });
@@ -114,7 +116,7 @@ impl ExecutorRpcConnection {
                         );
                         *events.latest_bulk.borrow_mut() = Some(Rc::clone(&rpc));
                         let (events_weak, rpc_weak) = (Rc::downgrade(&events), Rc::downgrade(&rpc));
-                        let _unsubscribe = session.on_failure(Rc::new(move |_| {
+                        let endpoint_failure = session.on_failure(Rc::new(move |_| {
                             if let Some((events, rpc)) =
                                 events_weak.upgrade().zip(rpc_weak.upgrade())
                             {
@@ -127,9 +129,11 @@ impl ExecutorRpcConnection {
                                 }
                             }
                         }));
+                        rpc.retain_subscription(endpoint_failure);
                         events
                             .endpoints
-                            .notify(|listener| listener(Rc::clone(&rpc)))?;
+                            .iter_live()
+                            .try_for_each(|listener| listener(Rc::clone(&rpc)))?;
                         Ok(rpc)
                     }
                 }),
@@ -137,27 +141,33 @@ impl ExecutorRpcConnection {
                     let events = Rc::clone(&events);
                     move |status| {
                         *events.status.borrow_mut() = status.clone();
-                        let _: Result<_, Infallible> = events.changes.notify(|listener| {
-                            listener(&status);
-                            Ok(())
-                        });
+                        let _: Result<_, Infallible> =
+                            events.changes.iter_live().try_for_each(|listener| {
+                                listener(&status);
+                                Ok(())
+                            });
                     }
                 }),
             },
         )?;
         let weak = Rc::downgrade(&events);
-        let _unsubscribe = transport.on_failure(Rc::new(move |_| {
+        let primary_failure = transport.on_failure(Rc::new(move |_| {
             if let Some(events) = weak.upgrade() {
                 events.endpoints.clear();
                 events.changes.clear();
             }
         }));
         Ok(Rc::new(Self {
+            owned_subscriptions: RefCell::new(vec![primary_failure]),
             primary,
             bulk,
             events,
             admission,
         }))
+    }
+
+    pub fn retain_subscription(&self, subscription: Subscription) {
+        self.owned_subscriptions.borrow_mut().push(subscription);
     }
 
     pub fn status(&self) -> BulkConnectionStatus {
@@ -224,8 +234,8 @@ impl ExecutorRpcConnection {
                     .is_some_and(|latest| Rc::ptr_eq(latest, rpc)))
     }
 
-    pub fn on_endpoint(&self, listener: Rc<Endpoint>) -> Result<impl Fn() + use<>, SessionError> {
-        let unsubscribe = self.events.endpoints.subscribe(Rc::clone(&listener));
+    pub fn on_endpoint(&self, listener: Rc<Endpoint>) -> Result<Subscription, SessionError> {
+        let unsubscribe = self.events.endpoints.subscribe_unique(Rc::clone(&listener));
         listener(Rc::clone(&self.primary))?;
         let bulk = self.events.latest_bulk.borrow().clone();
         if let Some(bulk) = bulk {
@@ -234,8 +244,8 @@ impl ExecutorRpcConnection {
         Ok(unsubscribe)
     }
 
-    pub fn on_bulk_changed(&self, listener: Rc<Changed>) -> impl Fn() + use<> {
-        self.events.changes.subscribe(listener)
+    pub fn on_bulk_changed(&self, listener: Rc<Changed>) -> Subscription {
+        self.events.changes.subscribe_unique(listener)
     }
 
     pub fn activate(&self) -> Result<(), SessionError> {

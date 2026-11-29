@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12767/12767 cases
-Matched natively: 122/12767 cases
-Matched via fallback: 12645/12767 cases
-Unported: 0/12767 cases
-Blocked by an unported step: 0/12767 cases
-After an unported write: 0/12767 cases
-Mismatching: 0/12767 cases
+Passed: 12774/12774 cases
+Matched natively: 122/12774 cases
+Matched via fallback: 12652/12774 cases
+Unported: 0/12774 cases
+Blocked by an unported step: 0/12774 cases
+After an unported write: 0/12774 cases
+Mismatching: 0/12774 cases
 
 ## Scenarios
 
@@ -16,6 +16,7 @@ Mismatching: 0/12767 cases
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | agent-cli-updates | 51/51 | 0/51 | 0 | 0 | 0 | 0 |
 | agents | 351/351 | 0/351 | 0 | 0 | 0 | 0 |
+| api-provider-deletion-references | 6/6 | 0/6 | 0 | 0 | 0 | 0 |
 | api-provider-probes | 3/3 | 0/3 | 0 | 0 | 0 | 0 |
 | api-providers-management | 3/3 | 0/3 | 0 | 0 | 0 | 0 |
 | api-providers-seeded | 371/371 | 0/371 | 0 | 0 | 0 | 0 |
@@ -43,7 +44,7 @@ Mismatching: 0/12767 cases
 | chat-canvases-size-limits | 18/18 | 0/18 | 0 | 0 | 0 | 0 |
 | chat-canvases | 525/525 | 0/525 | 0 | 0 | 0 | 0 |
 | chat-clear-seeded | 8/8 | 0/8 | 0 | 0 | 0 | 0 |
-| chat-controls-seeded | 25/25 | 0/25 | 0 | 0 | 0 | 0 |
+| chat-controls-seeded | 26/26 | 0/26 | 0 | 0 | 0 | 0 |
 | chat-order | 31/31 | 0/31 | 0 | 0 | 0 | 0 |
 | chat-parent | 8/8 | 0/8 | 0 | 0 | 0 | 0 |
 | chat-queue-seeded | 27/27 | 0/27 | 0 | 0 | 0 | 0 |

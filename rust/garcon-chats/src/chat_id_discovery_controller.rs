@@ -17,7 +17,7 @@ use garcon_contract::{
 };
 use garcon_ledger::{contracts::TranscriptViewId, sqlite_operations::LedgerResult};
 use indexmap::IndexMap;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::agent_command_replies::{AgentCommandNotice, AgentCommandNotices};
 
@@ -46,6 +46,7 @@ pub struct ChatIdDiscoveryControllerOptions {
     pub notices: Rc<dyn AgentCommandNotices>,
     pub is_enabled: Rc<dyn Fn() -> bool>,
     pub on_error: Option<Rc<OnChatIdDiscoveryError>>,
+    pub tasks: TaskTracker,
 }
 
 struct Attempt {
@@ -125,7 +126,7 @@ impl ChatIdDiscoveryController {
             }
         };
         let controller = self.clone();
-        tokio::task::spawn_local(async move {
+        self.options.tasks.spawn_local(async move {
             match delivery.await {
                 Ok(()) => controller.record_success(&input, &attempt, &chat_id),
                 Err(error) if !attempt.cancellation.is_cancelled() => {
@@ -141,6 +142,13 @@ impl ChatIdDiscoveryController {
             attempt.cancellation.cancel();
         }
         self.control_run_ids.borrow_mut().shift_remove(chat_id);
+    }
+
+    pub(crate) fn shutdown(&self) {
+        for (_, attempt) in std::mem::take(&mut *self.attempts.borrow_mut()) {
+            attempt.cancellation.cancel();
+        }
+        self.control_run_ids.borrow_mut().clear();
     }
 
     fn delivery_failed(

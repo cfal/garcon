@@ -4,8 +4,7 @@ use std::error::Error;
 
 use garcon_base::{
     domain_error::as_domain_error,
-    errors::ErrorInput,
-    http_error::{json_error, json_error_from_unknown},
+    http_error::json_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -19,7 +18,11 @@ use garcon_ledger::{
 use http::StatusCode;
 use tokio_util::sync::CancellationToken;
 
-use crate::{http_route::response, http_route_types::RouteResult, json_route::json_response};
+use crate::{
+    http_route::response,
+    http_route_types::RouteResult,
+    json_route::{json_response, unknown_error_response},
+};
 
 pub(super) fn stale_transcript_view() -> RouteResult {
     Ok(json_error(
@@ -81,7 +84,7 @@ pub(super) fn transcript_history_error(
     if let Some(unavailable) = unavailable {
         return history_unavailable(chat_id, unavailable.history_state.clone());
     }
-    Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None)?.map(Some))
+    unknown_error_response(error)
 }
 
 fn history_unavailable(chat_id: &str, history_state: ChatHistoryState) -> RouteResult {

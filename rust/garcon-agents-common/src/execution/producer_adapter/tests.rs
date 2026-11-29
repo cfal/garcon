@@ -82,6 +82,7 @@ struct Fixture {
     events: Rc<RefCell<Vec<AgentProducerNotification>>>,
     abortions: Rc<RefCell<Vec<String>>>,
     closed_sink: Rc<Cell<bool>>,
+    _subscription: Box<dyn Fn()>,
 }
 
 impl Fixture {
@@ -114,7 +115,7 @@ impl Fixture {
         );
         let closed_sink = Rc::new(Cell::new(false));
         let events = Rc::new(RefCell::new(Vec::new()));
-        let _off = adapter.subscribe(Rc::new({
+        let subscription = adapter.subscribe(Rc::new({
             let (events, closed_sink) = (events.clone(), closed_sink.clone());
             move |notification| {
                 if closed_sink.get() {
@@ -142,6 +143,7 @@ impl Fixture {
             events,
             abortions,
             closed_sink,
+            _subscription: subscription,
         }
     }
 
@@ -521,7 +523,8 @@ async fn synchronous_delivery_observes_added_and_removed_subscriptions() {
     let fixture = Fixture::new().await;
     let calls = Rc::new(RefCell::new(Vec::new()));
     let second_off = Rc::new(RefCell::new(None::<Box<dyn Fn()>>));
-    let new: Listener = Rc::new({
+    let added = Rc::new(RefCell::new(None));
+    let new: Rc<Listener> = Rc::new({
         let calls = calls.clone();
         move |_| {
             calls.borrow_mut().push("added");
@@ -532,12 +535,13 @@ async fn synchronous_delivery_observes_added_and_removed_subscriptions() {
         let adapter = Rc::downgrade(&fixture.adapter);
         let calls = calls.clone();
         let second_off = second_off.clone();
+        let added = added.clone();
         move |_| {
             calls.borrow_mut().push("first");
             if let Some(remove) = second_off.take() {
                 remove();
             }
-            let _added = adapter.upgrade().unwrap().subscribe(new.clone());
+            added.replace(Some(adapter.upgrade().unwrap().subscribe(new.clone())));
             Ok(())
         }
     }));

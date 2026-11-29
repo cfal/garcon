@@ -1,6 +1,6 @@
-use std::{path::Path, rc::Rc};
+use std::{cell::RefCell, path::Path, rc::Rc};
 
-use garcon_base::log::Logger;
+use garcon_base::{log::Logger, subscription::Subscription};
 use garcon_chats::{
     chat_list_projector::ChatListProjector,
     handoff_artifact::HandoffArtifactService,
@@ -37,6 +37,7 @@ pub(super) struct TranscriptArtifactRoutes {
     shares: Rc<ShareStore>,
     limiter: Rc<RateLimiter<ShareClock>>,
     writes: TaskTracker,
+    revocation: RefCell<Option<Subscription>>,
     base_path: String,
     page: SharedPageOptions,
     clock: Rc<dyn Clock>,
@@ -65,6 +66,7 @@ impl TranscriptArtifactRoutes {
             shares,
             limiter,
             writes: TaskTracker::new(),
+            revocation: RefCell::default(),
             base_path,
             page,
             clock,
@@ -117,7 +119,7 @@ impl TranscriptArtifactRoutes {
         logger: Rc<dyn Logger>,
     ) {
         let artifacts = Rc::downgrade(self);
-        registry.subscribe(Rc::new(move |event| {
+        let subscription = registry.subscribe(Rc::new(move |event| {
             if let RegistryEvent::ChatRemoved(chat, _) = event
                 && let Some(artifacts) = artifacts.upgrade()
             {
@@ -134,12 +136,19 @@ impl TranscriptArtifactRoutes {
             }
             Ok(())
         }));
+        self.revocation.replace(Some(subscription));
     }
 
     pub(super) async fn close(&self) {
+        drop(self.revocation.borrow_mut().take());
         self.writes.close();
         self.limiter.dispose();
         self.rendering.close();
         self.writes.wait().await;
+    }
+
+    #[cfg(test)]
+    pub(super) fn share_test_handles(&self) -> (Rc<ShareStore>, TaskTracker) {
+        (self.shares.clone(), self.writes.clone())
     }
 }

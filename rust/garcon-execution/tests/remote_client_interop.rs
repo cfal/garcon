@@ -192,7 +192,7 @@ async fn wait_ready(client: &dyn ManagedRemoteExecutor) {
         )
     });
     _off_available();
-    _off_bulk();
+    drop(_off_bulk);
 }
 
 async fn real_worker(worker: &Worker, controller_dials: bool) {
@@ -221,7 +221,7 @@ async fn real_worker(worker: &Worker, controller_dials: bool) {
         });
         (client, link, child)
     } else {
-        let secret = create_executor_secret();
+        let secret = create_executor_secret().unwrap();
         let (client, link) = controller(secret.clone());
         let address = link.listen(0, "0.0.0.0", None).await.unwrap();
         let address = executor_connection_url(&address, &secret).unwrap();
@@ -404,7 +404,7 @@ async fn real_worker(worker: &Worker, controller_dials: bool) {
     })
     .await
     .unwrap();
-    off_bulk();
+    drop(off_bulk);
     assert!(recovering.get());
     assert_eq!(link.current().unwrap().id, first_session);
     assert_eq!(client.availability(), ExecutorAvailability::Ready);

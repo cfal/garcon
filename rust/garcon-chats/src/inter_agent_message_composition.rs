@@ -32,6 +32,12 @@ impl InterAgentMessageComposition {
         }
     }
 
+    pub(crate) fn shutdown(&self) {
+        if let Some(controller) = self.controller.get() {
+            controller.shutdown();
+        }
+    }
+
     pub fn initialize(&self, mut options: InterAgentMessageControllerOptions) -> LedgerResult<()> {
         options.on_disposition = Some(Rc::new(|source, result| {
             let result = serde_json::to_value(result).unwrap_or_default();

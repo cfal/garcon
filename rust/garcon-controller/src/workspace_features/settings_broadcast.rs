@@ -61,7 +61,7 @@ impl SettingsBroadcast {
             }
         }));
         Self {
-            _subscriptions: [Subscription::new(off_settings), off_telegram],
+            _subscriptions: [off_settings, off_telegram],
             _callback: callback,
         }
     }

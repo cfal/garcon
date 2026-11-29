@@ -1,12 +1,8 @@
 //! Ports `server/controller/routes/prompt-refinement.ts`.
 
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_base::{
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
-};
+use garcon_base::http_error::json_error;
 use garcon_execution::{
     generation_services::GenerationServices,
     refine_prompt::{PromptRefinementError, refine_prompt},
@@ -17,7 +13,7 @@ use http::{Method, StatusCode};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
     rate_limit::{InvalidRateLimits, RateLimiter, RateLimits},
 };
 
@@ -46,22 +42,17 @@ pub fn create_prompt_refinement_routes<C: Clock + 'static>(
                 .map(Some));
             }
             let signal = request.body().cancellation().clone();
-            let body = match parse_json_body(request).await {
-                Ok(body) => body,
-                Err(JsonBodyError::Malformed(_)) => {
-                    return Ok(json_error("Malformed JSON", 400.0, None, None, None)?.map(Some));
-                }
-                Err(JsonBodyError::Read(error)) => return Err(error as Box<dyn Error>),
-            };
+            let body = read_json_body(request).await?;
             match refine_prompt(&body, &services, Some(&signal)).await {
                 Ok(value) => Ok(json_response(StatusCode::OK, &value)?),
                 Err(error) => {
-                    let error = if let Some(error) = error.downcast_ref::<PromptRefinementError>() {
-                        ErrorInput::Error(&error.0)
-                    } else {
-                        ErrorInput::Error(error.as_ref())
-                    };
-                    Ok(json_error_from_unknown(error, None, None, None)?.map(Some))
+                    let error: &dyn std::error::Error =
+                        if let Some(error) = error.downcast_ref::<PromptRefinementError>() {
+                            &error.0
+                        } else {
+                            error.as_ref()
+                        };
+                    unknown_error_response(error)
                 }
             }
         }

@@ -8,6 +8,7 @@ mod snapshot_wire;
 
 pub use snapshot_wire::ExecutorSnapshotWire;
 
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -55,7 +56,7 @@ use crate::{
         ManagedRemoteExecutor, RemoteExecutorFactory, RemoteExecutorInventory,
     },
     reference_writes::{ExecutorReferenceWrites, RetainExecutorReferences},
-    remote_client::{cli_dispatcher::ControllerCliDispatcher, listeners::Listeners},
+    remote_client::cli_dispatcher::ControllerCliDispatcher,
     types::ExecutionOperationResult,
 };
 
@@ -100,6 +101,7 @@ struct ManagedRemote {
     config: RefCell<RemoteExecutorConfig>,
     executor: RefCell<Option<Rc<dyn ManagedRemoteExecutor>>>,
     link: RefCell<Option<Rc<WebSocketLink>>>,
+    subscriptions: RefCell<Vec<Subscription>>,
     integrations: RefCell<Option<Integrations>>,
     known_integrations: RefCell<Option<Integrations>>,
     inventory: RefCell<Option<RemoteExecutorInventory>>,
@@ -116,6 +118,7 @@ impl ManagedRemote {
             config: RefCell::new(config),
             executor: RefCell::default(),
             link: RefCell::default(),
+            subscriptions: RefCell::default(),
             integrations: RefCell::default(),
             known_integrations: RefCell::new(
                 known.and_then(|entry| entry.known_integrations.borrow().clone()),
@@ -143,8 +146,8 @@ pub struct ExecutorManager {
     local_info: Option<ExecutorInfo>,
     remotes: RefCell<IndexMap<String, Rc<ManagedRemote>>>,
     socket_admission: Rc<ExecutorSocketAdmission>,
-    changes: Rc<Listeners<ChangedListener>>,
-    availability: Rc<Listeners<AvailabilityListener>>,
+    changes: ListenerSet<ChangedListener>,
+    availability: ListenerSet<AvailabilityListener>,
     changing: RefCell<HashSet<String>>,
     reference_writes: Rc<ExecutorReferenceWrites>,
     mutations: RefCell<Option<MutationTail>>,
@@ -187,8 +190,8 @@ impl ExecutorManager {
                 local_integrations,
                 remotes: RefCell::default(),
                 socket_admission: Rc::default(),
-                changes: Rc::default(),
-                availability: Rc::default(),
+                changes: ListenerSet::default(),
+                availability: ListenerSet::default(),
                 changing: RefCell::default(),
                 reference_writes: Rc::new(ExecutorReferenceWrites::new(move |id| {
                     let manager = owner.upgrade().ok_or_else(reference_unavailable)?;
@@ -453,12 +456,12 @@ impl ExecutorManager {
             .filter(|link| link.accepts_socket())
     }
 
-    pub fn on_changed(&self, listener: Rc<ChangedListener>) -> Box<dyn Fn()> {
-        self.changes.subscribe(listener)
+    pub fn on_changed(&self, listener: Rc<ChangedListener>) -> Subscription {
+        self.changes.subscribe_unique(listener)
     }
 
-    pub fn on_availability_changed(&self, listener: Rc<AvailabilityListener>) -> Box<dyn Fn()> {
-        self.availability.subscribe(listener)
+    pub fn on_availability_changed(&self, listener: Rc<AvailabilityListener>) -> Subscription {
+        self.availability.subscribe_unique(listener)
     }
 
     pub fn create(
@@ -657,13 +660,15 @@ impl ExecutorManager {
 
     fn changed(&self) {
         if !self.disposed.get() {
-            self.changes.for_each(|listener| listener());
+            self.changes.iter_live().for_each(|listener| listener());
         }
     }
 
     fn publish_availability(&self, id: &str, value: ExecutorAvailability) {
         if !self.disposed.get() && !self.quiescing.get() {
-            self.availability.for_each(|listener| listener(id, value));
+            self.availability
+                .iter_live()
+                .for_each(|listener| listener(id, value));
         }
     }
 

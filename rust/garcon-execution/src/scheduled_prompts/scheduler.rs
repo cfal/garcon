@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    future::Future,
     rc::Rc,
     time::Duration,
 };
@@ -10,7 +11,9 @@ use futures::future::LocalBoxFuture;
 use garcon_base::{
     domain_error::as_domain_error,
     keyed_lock::KeyedLock,
+    listener_set::ListenerSet,
     log::{Logger, create_logger},
+    subscription::Subscription,
 };
 use garcon_contract::{
     agents::AgentExecutionPolicy,
@@ -47,7 +50,8 @@ use garcon_stores::scheduled_prompts::store::{
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
+use tokio::task::JoinHandle;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
 use super::{
@@ -122,6 +126,7 @@ impl CronRuntime for TokioCronRuntime {
                     }
                     continue;
                 }
+                // A stopped timer lets the callback it is running finish; the scheduler drains it.
                 callback().await;
                 if schedule != CronSchedule::Hourly {
                     break;
@@ -320,7 +325,7 @@ pub struct ScheduledPromptSchedulerDependencies {
     pub clock: Rc<dyn Clock>,
 }
 
-type InvalidationListener = Rc<dyn Fn(ScheduledPromptsInvalidationReason)>;
+type InvalidationListener = dyn Fn(ScheduledPromptsInvalidationReason);
 
 struct RegisteredJob {
     id: Rc<()>,
@@ -333,7 +338,8 @@ pub struct ScheduledPromptScheduler {
     lock: KeyedLock,
     reconciliation_job: RefCell<Option<Box<dyn CronJob>>>,
     stopped: Cell<bool>,
-    listeners: RefCell<Vec<InvalidationListener>>,
+    listeners: ListenerSet<InvalidationListener>,
+    tasks: TaskTracker,
 }
 
 impl ScheduledPromptScheduler {
@@ -344,12 +350,13 @@ impl ScheduledPromptScheduler {
             lock: KeyedLock::default(),
             reconciliation_job: RefCell::default(),
             stopped: Cell::new(false),
-            listeners: RefCell::default(),
+            listeners: ListenerSet::default(),
+            tasks: TaskTracker::new(),
         })
     }
 
-    pub fn on_invalidated(&self, callback: InvalidationListener) {
-        self.listeners.borrow_mut().push(callback);
+    pub fn on_invalidated(&self, callback: Rc<InvalidationListener>) -> Subscription {
+        self.listeners.subscribe(callback)
     }
 
     pub async fn start(self: &Rc<Self>, now_ms: i64) -> ExecutorResult<()> {
@@ -362,15 +369,16 @@ impl ScheduledPromptScheduler {
                     self.reconcile_missed(now_ms, true).await?;
                     self.rebuild_jobs()?;
                     let scheduler = Rc::downgrade(self);
+                    let tasks = self.tasks.clone();
                     let job = self.deps.cron.schedule(
                         CronSchedule::Hourly,
                         Rc::new(move || {
                             let scheduler = scheduler.upgrade();
-                            Box::pin(async move {
+                            Box::pin(tasks.track_future(async move {
                                 if let Some(scheduler) = scheduler {
                                     scheduler.reconcile_hourly().await;
                                 }
-                            })
+                            }))
                         }),
                     )?;
                     self.reconciliation_job.replace(Some(job));
@@ -392,6 +400,22 @@ impl ScheduledPromptScheduler {
             job.stop();
         }
         self.stop_jobs();
+    }
+
+    /// Runs route work where `drain` awaits it. Dropping the returned handle leaves the
+    /// work running, because an admitted write outlives a disconnected client.
+    pub fn spawn_tracked<T: 'static>(
+        &self,
+        work: impl Future<Output = T> + 'static,
+    ) -> JoinHandle<T> {
+        tokio::task::spawn_local(self.tasks.track_future(work))
+    }
+
+    /// Awaits the callbacks and route work still in flight. The caller stops the timers
+    /// and the listener first, so nothing adds work while it waits.
+    pub async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
     }
 
     pub async fn snapshot_after_reconciliation(
@@ -889,6 +913,7 @@ impl ScheduledPromptScheduler {
         let callback_id = Rc::clone(&id);
         let scheduler = Rc::downgrade(self);
         let scheduled = prompt.clone();
+        let tasks = self.tasks.clone();
         let job = self.deps.cron.schedule(
             CronSchedule::UtcInstant(expected_ms),
             Rc::new(move || {
@@ -896,7 +921,7 @@ impl ScheduledPromptScheduler {
                 let scheduled = scheduled.clone();
                 let id = Rc::clone(&callback_id);
                 let expected_at = expected_at.clone();
-                Box::pin(async move {
+                Box::pin(tasks.track_future(async move {
                     if let Some(scheduler) = scheduler
                         && let Err(error) = scheduler
                             .fire(&scheduled.id, &id, &expected_at, expected_ms)
@@ -916,7 +941,7 @@ impl ScheduledPromptScheduler {
                             true,
                         );
                     }
-                })
+                }))
             }),
         )?;
         self.jobs
@@ -1095,8 +1120,7 @@ impl ScheduledPromptScheduler {
     }
 
     fn emit_invalidated(&self, reason: ScheduledPromptsInvalidationReason) {
-        let listeners = self.listeners.borrow().clone();
-        for listener in listeners {
+        for listener in self.listeners.snapshot() {
             listener(reason);
         }
     }

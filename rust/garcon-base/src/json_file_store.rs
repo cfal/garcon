@@ -258,6 +258,8 @@ async fn write_candidate(
 
 pub async fn sync_directory(dir: impl AsRef<Path>) -> io::Result<()> {
     let result = async {
+        #[cfg(feature = "test-support")]
+        testing::check_directory_sync(dir.as_ref())?;
         let directory = fs::File::open(dir).await?;
         directory.sync_all().await
     }
@@ -265,6 +267,39 @@ pub async fn sync_directory(dir: impl AsRef<Path>) -> io::Result<()> {
     match result {
         Err(error) if is_unsupported_directory_sync_error(&error) => Ok(()),
         result => result,
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub mod testing {
+    use std::{
+        cell::RefCell,
+        collections::HashSet,
+        io,
+        path::{Path, PathBuf},
+    };
+
+    use crate::subscription::Subscription;
+
+    thread_local! {
+        static FAILED_SYNCS: RefCell<HashSet<PathBuf>> = RefCell::default();
+    }
+
+    /// Fails directory syncs at this path on the current test runtime until dropped.
+    pub fn fail_directory_sync(directory: &Path) -> Subscription {
+        let path = directory.to_owned();
+        assert!(FAILED_SYNCS.with_borrow_mut(|paths| paths.insert(path.clone())));
+        Subscription::new(move || {
+            FAILED_SYNCS.with_borrow_mut(|paths| paths.remove(&path));
+        })
+    }
+
+    pub(super) fn check_directory_sync(directory: &Path) -> io::Result<()> {
+        if FAILED_SYNCS.with_borrow(|paths| paths.contains(directory)) {
+            Err(io::Error::other("Injected directory sync failure"))
+        } else {
+            Ok(())
+        }
     }
 }
 

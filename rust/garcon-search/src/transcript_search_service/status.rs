@@ -1,10 +1,9 @@
 use std::{
-    collections::BTreeMap,
-    ops::Bound::{Excluded, Unbounded},
     rc::{Rc, Weak},
     time::Duration,
 };
 
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::chat_search::{
     TranscriptSearchChatCounts, TranscriptSearchPhase, TranscriptSearchResync,
     TranscriptSearchStatusV1,
@@ -27,20 +26,8 @@ const COUNTS_RETRY_DELAY: Duration = Duration::from_secs(1);
 #[cfg(test)]
 mod tests;
 
-pub type SearchStatusListener = Rc<dyn Fn(&TranscriptSearchStatusV1)>;
-
-pub struct SearchStatusSubscription {
-    service: Weak<TranscriptSearchService>,
-    id: u64,
-}
-
-impl Drop for SearchStatusSubscription {
-    fn drop(&mut self) {
-        if let Some(service) = self.service.upgrade() {
-            service.status.borrow_mut().listeners.remove(&self.id);
-        }
-    }
-}
+type StatusListener = dyn Fn(&TranscriptSearchStatusV1);
+pub type SearchStatusListener = Rc<StatusListener>;
 
 pub struct TranscriptSearchResyncScope {
     service: Weak<TranscriptSearchService>,
@@ -53,8 +40,7 @@ struct ActiveResync {
 }
 
 pub(super) struct Status {
-    listeners: BTreeMap<u64, SearchStatusListener>,
-    next_listener: u64,
+    listeners: Rc<ListenerSet<StatusListener>>,
     next_resync: u64,
     resync: Option<ActiveResync>,
     catalog_total: u64,
@@ -75,8 +61,7 @@ pub(super) struct Status {
 impl Default for Status {
     fn default() -> Self {
         Self {
-            listeners: BTreeMap::new(),
-            next_listener: 0,
+            listeners: Rc::default(),
             next_resync: 0,
             resync: None,
             catalog_total: 0,
@@ -126,26 +111,8 @@ impl TranscriptSearchService {
         self.status.borrow().last.clone()
     }
 
-    #[must_use]
-    pub fn on_status_changed(
-        self: &Rc<Self>,
-        listener: SearchStatusListener,
-    ) -> SearchStatusSubscription {
-        let mut status = self.status.borrow_mut();
-        let existing = status
-            .listeners
-            .iter()
-            .find_map(|(id, registered)| Rc::ptr_eq(registered, &listener).then_some(*id));
-        let id = existing.unwrap_or_else(|| {
-            status.next_listener += 1;
-            let id = status.next_listener;
-            status.listeners.insert(id, listener);
-            id
-        });
-        SearchStatusSubscription {
-            service: Rc::downgrade(self),
-            id,
-        }
+    pub fn on_status_changed(&self, listener: SearchStatusListener) -> Subscription {
+        self.status.borrow().listeners.subscribe_unique(listener)
     }
 
     pub fn begin_resync(
@@ -499,17 +466,8 @@ impl TranscriptSearchService {
                 )),
             );
         }
-        let mut last = 0;
-        loop {
-            let next = self
-                .status
-                .borrow()
-                .listeners
-                .range((Excluded(last), Unbounded))
-                .next()
-                .map(|(&id, listener)| (id, listener.clone()));
-            let Some((id, listener)) = next else { break };
-            last = id;
+        let listeners = self.status.borrow().listeners.clone();
+        for listener in listeners.iter_live() {
             listener(&snapshot);
         }
     }

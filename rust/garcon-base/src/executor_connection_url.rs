@@ -1,5 +1,7 @@
 //! Ports `server/remote/transport/connection-url.ts`.
 
+use std::io;
+
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Serialize;
 use serde_json::Value;
@@ -22,10 +24,10 @@ pub struct ExecutorSocketUrlOptions {
     pub allow_placeholder: bool,
 }
 
-pub fn create_executor_secret() -> String {
+pub fn create_executor_secret() -> io::Result<String> {
     let mut bytes = [0; 32];
-    getrandom::fill(&mut bytes).expect("operating system entropy");
-    URL_SAFE_NO_PAD.encode(bytes)
+    getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
 pub fn parse_connection_url(value: &str) -> Result<ConnectionUrl, DomainError> {

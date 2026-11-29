@@ -53,6 +53,8 @@ use tokio::sync::{Notify, oneshot};
 
 use super::{super::ServerEventWiringDeps, *};
 
+mod activity_recovery;
+
 const CHAT: &str = "1000000000000001";
 const TURN: &str = "turn-1";
 const REQUEST: &str = "request-1";
@@ -189,12 +191,13 @@ impl AcceptedInputTranscriptPort for IdleExecution {
     }
 }
 
-fn coordinator(clock: Rc<dyn Clock>) -> Rc<ChatExecutionCoordinator> {
+fn coordinator(clock: Rc<dyn Clock>, ports: FixturePorts) -> Rc<ChatExecutionCoordinator> {
     let idle = Rc::new(IdleExecution);
+    let next_id = Cell::new(0);
     ChatExecutionCoordinator::new(
         ChatExecutionCoordinatorDeps {
             turn_runner: idle.clone(),
-            input_transcript: idle.clone(),
+            input_transcript: ports.input_transcript.unwrap_or_else(|| idle.clone()),
             get_drain_options: Rc::new(|_| Ok(RunAgentTurnOptions::default())),
             controls: Rc::new(InMemoryChatExecutionControlRepository::new(
                 "fixture-instance".into(),
@@ -211,7 +214,15 @@ fn coordinator(clock: Rc<dyn Clock>) -> Rc<ChatExecutionCoordinator> {
             },
         },
         clock,
-        || "fixture-id".into(),
+        move || {
+            let id = next_id.get();
+            next_id.set(id + 1);
+            if id == 0 {
+                "fixture-id".into()
+            } else {
+                format!("fixture-id-{id}")
+            }
+        },
         || 0.0,
     )
 }
@@ -282,8 +293,21 @@ struct Fixture {
     subscriptions: [Subscription; 3],
 }
 
+#[derive(Default)]
+struct FixturePorts {
+    input_transcript: Option<Rc<dyn AcceptedInputTranscriptPort>>,
+    outcome_reader: Option<Rc<dyn garcon_chats::metadata_store::MetadataOutcomeReader>>,
+}
+
 impl Fixture {
     async fn open(workspace: &Path) -> Self {
+        Self::open_with(workspace, |_, _| FixturePorts::default()).await
+    }
+
+    async fn open_with(
+        workspace: &Path,
+        ports: impl FnOnce(&Rc<TranscriptLedgerStore>, &Rc<TranscriptLedgerService>) -> FixturePorts,
+    ) -> Self {
         std::fs::write(workspace.join("chats.json"), json!({
             "version":6,"sessions":{CHAT:{
                 "agentId":"shell","agentOwnershipEpoch":"fixture-epoch","agentSettingsById":{},
@@ -307,13 +331,18 @@ impl Fixture {
                 ..Default::default()
             },
         ));
+        let agents = agents(ledger.clone());
+        let mut ports = ports(&store, &ledger);
         let processing = Rc::new(Processing::default());
         let events = Rc::new(RefCell::new(Vec::new()));
         let control_events = Rc::new(RefCell::new(Vec::new()));
         let metadata = MetadataIndex::open(
             registry.clone(),
             Rc::new(PreviewSource(store.clone())),
-            Default::default(),
+            garcon_chats::metadata_store::MetadataIndexOptions {
+                outcome_reader: ports.outcome_reader.take(),
+                ..Default::default()
+            },
         )
         .await;
         let wiring = ServerEventWiring::new(ServerEventWiringDeps {
@@ -345,8 +374,7 @@ impl Fixture {
                 })
             },
         });
-        let agents = agents(ledger.clone());
-        let coordinator = coordinator(clock.clone());
+        let coordinator = coordinator(clock.clone(), ports);
         let commands = Rc::new(CommandLedger::new(Default::default(), clock.clone()).unwrap());
         let execution_events = wiring
             .wire_execution(
@@ -360,7 +388,7 @@ impl Fixture {
         let subscriptions = [
             wiring.wire_transcript(&agents, &ledger),
             execution_events,
-            Subscription::new(agents.bind_transcript_commits(&ledger, commands.clone())),
+            agents.bind_transcript_commits(&ledger, commands.clone()),
         ];
         Self {
             events,
@@ -426,7 +454,7 @@ impl Fixture {
             .await
             .unwrap()
             .unwrap();
-        unsubscribe();
+        drop(unsubscribe);
         release
     }
 
@@ -575,7 +603,7 @@ async fn command_projection_waits_for_prior_commit_fanout_but_not_later_commits(
             let mut before_projection = fixture.wiring.capture_commit_fanout(&fixture.ledger, CHAT);
             assert!(futures::poll!(&mut before_projection).is_pending());
             dispatch.await.unwrap();
-            off();
+            drop(off);
             let later = hold_fanout();
             append("after-projection");
             first.send(()).unwrap();
@@ -744,7 +772,7 @@ async fn committed_message_fanout_precedes_terminal_processing_and_finished_even
         }).unwrap();
         let release = fixture.commit_row().await;
         let dispatch = Rc::new(Notify::new());
-        agents.on_transcript_committed(Rc::new({
+        let _transcript = agents.subscribe_transcript_commits(Rc::new({
             let dispatch = dispatch.clone();
             move |event| {
                 if matches!(event.as_ref(), TranscriptCommitEvent::RunEnded { .. }) {

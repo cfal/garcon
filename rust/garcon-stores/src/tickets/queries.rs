@@ -32,19 +32,35 @@ fn oversized() -> Box<dyn std::error::Error> {
     )
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum TicketReadBudget<'a> {
+    Http,
+    Markup(&'a dyn Fn(serde_json::Value) -> usize),
+}
+
+impl TicketReadBudget<'_> {
+    fn fits(self, page: &impl Serialize) -> Result<bool> {
+        Ok(match self {
+            Self::Http => serde_json::to_vec(page)?.len() <= TICKET_LIMITS.http_bytes,
+            Self::Markup(measure) => {
+                measure(serde_json::to_value(page)?) <= TICKET_LIMITS.markup_bytes
+            }
+        })
+    }
+}
+
 fn pack_ticket_items<T, R: Serialize>(
     candidates: &[T],
     limit: usize,
     build: impl Fn(&[T], bool) -> R,
-    budget: usize,
+    budget: TicketReadBudget<'_>,
 ) -> Result<R> {
-    if serde_json::to_vec(&build(&[], false))?.len() > budget {
+    if !budget.fits(&build(&[], false))? {
         return Err(oversized());
     }
     let mut count = 0;
     for next in 1..=limit.min(candidates.len()) {
-        if serde_json::to_vec(&build(&candidates[..next], candidates.len() > next))?.len() > budget
-        {
+        if !budget.fits(&build(&candidates[..next], candidates.len() > next))? {
             if count == 0 {
                 return Err(oversized());
             }
@@ -150,7 +166,7 @@ pub(super) fn list_tickets(
     database: &Connection,
     store_id: &str,
     query: &TicketListQuery,
-    budget: usize,
+    budget: TicketReadBudget<'_>,
 ) -> Result<TicketPage> {
     let version = version(
         store_id,
@@ -275,7 +291,7 @@ pub(super) fn read_ticket_comments(
     store_id: &str,
     query: &TicketCommentsQuery,
     authority: &TicketAuthority,
-    budget: usize,
+    budget: TicketReadBudget<'_>,
 ) -> Result<TicketSequencePage<TicketCommentView>> {
     let version = version(
         store_id,
@@ -295,7 +311,7 @@ pub(super) fn read_ticket_detail(
     store_id: &str,
     query: &TicketReadQuery,
     authority: &TicketAuthority,
-    budget: usize,
+    budget: TicketReadBudget<'_>,
 ) -> Result<TicketDetail> {
     let version = version(
         store_id,
@@ -361,7 +377,7 @@ pub(super) fn read_ticket_history(
     database: &Connection,
     store_id: &str,
     query: &TicketHistoryQuery,
-    budget: usize,
+    budget: TicketReadBudget<'_>,
 ) -> Result<TicketSequencePage<TicketActivity>> {
     require_ticket(database, &query.ticket_id)?;
     let version = version(store_id, collection_revision(database)?);

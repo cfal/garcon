@@ -28,22 +28,18 @@ impl AgentRegistry {
         &self.events
     }
 
-    pub fn on_transcript_committed(&self, listener: Rc<RegistryTranscriptListener>) {
-        self.transcript_listeners.add_unscoped(listener);
-    }
-
     pub fn subscribe_transcript_commits(
         &self,
         listener: Rc<RegistryTranscriptListener>,
     ) -> Subscription {
-        self.transcript_listeners.add(listener)
+        self.transcript_listeners.subscribe_unique(listener)
     }
 
     pub fn bind_transcript_commits(
         self: &Rc<Self>,
         ledger: &TranscriptLedgerService,
         command_ledger: Rc<CommandLedger>,
-    ) -> Box<dyn Fn()> {
+    ) -> Subscription {
         let owner = Rc::downgrade(self);
         let off_abandoned = ledger.subscribe_run_abandoned(Rc::new({
             let owner = owner.clone();
@@ -127,9 +123,9 @@ impl AgentRegistry {
                 Ok(())
             }))
         }));
-        Box::new(move || {
-            off_transcript();
-            off_abandoned();
+        Subscription::new(move || {
+            drop(off_transcript);
+            drop(off_abandoned);
         })
     }
 
@@ -142,7 +138,7 @@ impl AgentRegistry {
             | TranscriptCommitEvent::ViewReplaced { chat_id, .. } => chat_id,
         };
         dispatch_listeners_sequentially(
-            self.transcript_listeners.iter(),
+            self.transcript_listeners.iter_live(),
             |listener| listener(event),
             |error| {
                 self.logger
