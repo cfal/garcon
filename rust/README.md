@@ -77,10 +77,10 @@ container command to run that role instead. The Rust image does not supply
 the TypeScript CLI in place of a missing Rust CLI. The Docker Compose files
 and publication workflow continue to select the TypeScript image.
 
-The Linux **Rust Parity** workflow has a manual `native` input. Enable it to
-add a release workspace build and native replay to the existing Cargo test,
-original replay, and front-door replay lane. While the port is incomplete,
-the native replay reports unported cases separately and fails on mismatches.
+The Linux **Rust Parity** job always tests and builds the release workspace,
+including the native-worker interop in both dial directions. It replays the
+original, front door, and native controller. Native replay permits no unported
+cases and checks the complete generated `parity/replay-report-native.md`.
 
 ## The verification loop
 
