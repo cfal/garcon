@@ -8,8 +8,8 @@ cover each variant to count as complete.
 References in the table:
 
 - [Lifecycle](../src/server_event_wiring/lifecycle/tests.rs) and its
-  [ordering](../src/server_event_wiring/lifecycle/tests/ordering.rs) and
-  [wiring contract](../src/server_event_wiring/lifecycle/tests/wiring_contract.rs) and
+  [ordering](../src/server_event_wiring/lifecycle/tests/ordering.rs),
+  [wiring contract](../src/server_event_wiring/lifecycle/tests/wiring_contract.rs), and
   [activity recovery](../src/server_event_wiring/lifecycle/tests/activity_recovery.rs) modules.
 - [Availability](../../garcon-execution/tests/executor_manager/availability.rs),
   [executor routes](../../garcon-controller/tests/executor_routes.rs),
@@ -21,14 +21,14 @@ References in the table:
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| isolates executor loss and queue wake-up, and publishes complete executor snapshots | Availability: `settles_executor_loss_and_drains_only_when_ready` (three chat owners); executor routes: `executor_mutations_and_broadcast_share_the_managers_wire_snapshot` (complete snapshot). Missing: owner-qualified search wake in the same test. |
+| isolates executor loss and queue wake-up, and publishes complete executor snapshots | Availability: `settles_executor_loss_and_drains_only_when_ready` (three chat owners); executor routes: `executor_mutations_and_broadcast_share_the_managers_wire_snapshot` (complete snapshot); search controller: `readiness_retries_failed_adoption_after_the_outstanding_attempt_settles` (owner-qualified search wake). |
 | keeps runs through a reconnect and resumes deferred work when ready | Availability: `settles_executor_loss_and_drains_only_when_ready` (no retirement on reconnect; resume and drain on ready). |
 | republishes the processing phase of running chats whose executor starts reconnecting | Ordering: `republishes_the_processing_phase_of_running_chats_whose_executor_starts_reconnecting`. |
 | settles executor loss and drains only when ready | Availability: `settles_executor_loss_and_drains_only_when_ready`. |
 | drains queues even when ready-executor native cleanup fails | Availability: `settles_executor_loss_and_drains_only_when_ready`, cleanup-error case. |
 | retries native cleanup for executors that became ready before event wiring | Availability: `settles_executor_loss_and_drains_only_when_ready`, startup cleanup bound to ready Local; no queue read before readiness. |
 | readiness wakes only pending inputs: %s | Availability: `settles_executor_loss_and_drains_only_when_ready`, empty, pending, and control cases. |
-| observes genuine source readiness before the rest of the server is wired | Missing: search controller `readiness_retries_failed_adoption_after_the_outstanding_attempt_settles` exercises recovery but not observer setup before the rest of startup. |
+| observes genuine source readiness before the rest of the server is wired | Search controller: `readiness_retries_failed_adoption_after_the_outstanding_attempt_settles` registers the startup observer before initialization and holds initial adoption across the ready transition. |
 | queues recovered activity behind replacement transcript fanout | Missing: activity recovery exercises stale repair while newer work proceeds, not the ordering of a successful repair behind blocked replacement fanout. |
 | settles a %s turn while replacement activity recovery is held | Activity recovery: `held_replacement_recovery_cannot_block_terminal_settlement_or_successor_admission` covers finished. Missing: failed variant while recovery is held. |
 | forgets activity for failed starts that never registered a chat | Missing. |
