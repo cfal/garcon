@@ -56,6 +56,8 @@ use serde_json::json;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
 
+#[path = "execution_composition/claude_admission.rs"]
+mod claude_admission;
 #[cfg(unix)]
 #[path = "support/provider_admission_receipts.rs"]
 mod provider_admission_receipts;

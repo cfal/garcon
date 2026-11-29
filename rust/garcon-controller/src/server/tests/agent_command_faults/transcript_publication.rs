@@ -8,10 +8,10 @@ use tokio::{
 use super::*;
 use crate::chat_surface::StartedChatSurface;
 
-struct Browser(TcpStream);
+pub(super) struct Browser(TcpStream);
 
 impl Browser {
-    async fn connect(controller: &Controller) -> Self {
+    pub(super) async fn connect(controller: &Controller) -> Self {
         let socket = TcpStream::connect((Ipv4Addr::LOCALHOST, controller.address.port()))
             .await
             .unwrap();
@@ -37,7 +37,7 @@ impl Browser {
         browser
     }
 
-    async fn send(&mut self, value: Value) {
+    pub(super) async fn send(&mut self, value: Value) {
         let payload = serde_json::to_vec(&value).unwrap();
         let len = u8::try_from(payload.len()).unwrap();
         assert!(len < 126);
@@ -65,7 +65,7 @@ impl Browser {
         garcon_js::json::from_slice(&payload).unwrap()
     }
 
-    async fn next_matching(&mut self, types: &[&str]) -> Value {
+    pub(super) async fn next_matching(&mut self, types: &[&str]) -> Value {
         loop {
             let event = self.receive().await;
             if types.contains(&event["type"].as_str().unwrap()) {

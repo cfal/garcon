@@ -163,11 +163,12 @@ fn parse_username_write(text: &str) -> serde_json::Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::io;
     use std::pin::Pin;
     use std::rc::Rc;
-    use std::task::{Context, Poll};
+    use std::task::{Context, Poll, Waker};
 
     use http_body_util::Full;
     use hyper::body::Frame;
@@ -206,6 +207,60 @@ mod tests {
     }
 
     impl Drop for Stream {
+        fn drop(&mut self) {
+            self.dropped.set(true);
+        }
+    }
+
+    // A body the test feeds while a read is waiting on it.
+    #[derive(Default)]
+    struct Source {
+        chunks: RefCell<VecDeque<Result<Bytes, io::Error>>>,
+        closed: Cell<bool>,
+        waker: RefCell<Option<Waker>>,
+    }
+
+    impl Source {
+        fn wake(&self) {
+            if let Some(waker) = self.waker.borrow().as_ref() {
+                waker.wake_by_ref();
+            }
+        }
+
+        fn enqueue(&self, chunk: Result<Bytes, io::Error>) {
+            self.chunks.borrow_mut().push_back(chunk);
+            self.wake();
+        }
+
+        fn close(&self) {
+            self.closed.set(true);
+            self.wake();
+        }
+    }
+
+    struct Channel {
+        source: Rc<Source>,
+        dropped: Rc<Cell<bool>>,
+    }
+
+    impl Body for Channel {
+        type Data = Bytes;
+        type Error = io::Error;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+            *self.source.waker.borrow_mut() = Some(context.waker().clone());
+            match self.source.chunks.borrow_mut().pop_front() {
+                Some(chunk) => Poll::Ready(Some(chunk.map(Frame::data))),
+                None if self.source.closed.get() => Poll::Ready(None),
+                None => Poll::Pending,
+            }
+        }
+    }
+
+    impl Drop for Channel {
         fn drop(&mut self) {
             self.dropped.set(true);
         }
@@ -352,13 +407,31 @@ mod tests {
             let error = readers.read(input, &signal).await.unwrap_err();
             assert_eq!(error.to_string(), "A JSON body is required.");
         }
-        let stream = Stream {
-            chunks: [Err(io::Error::other("Synthetic source failure"))].into(),
-            stalled: false,
-            dropped: Rc::default(),
-        };
-        let failure = readers.read(request(stream), &signal).await.unwrap_err();
+        assert_eq!(readers.0.get(), 0);
+    }
+
+    #[tokio::test]
+    async fn source_failures_release_the_reader_and_do_not_poison_subsequent_requests() {
+        let readers = AuthBodyReaders::default();
+        let signal = CancellationToken::new();
+        let source = Rc::new(Source::default());
+        source.enqueue(Err(io::Error::other("Synthetic source failure")));
+        let dropped = Rc::new(Cell::new(false));
+
+        let failure = readers
+            .read(
+                request(Channel {
+                    source,
+                    dropped: dropped.clone(),
+                }),
+                &signal,
+            )
+            .await
+            .unwrap_err();
+
         assert_eq!(failure.to_string(), "Synthetic source failure");
+        assert!(dropped.get());
+        assert_eq!(readers.0.get(), 0);
         assert_eq!(
             readers
                 .read(request(Full::new(Bytes::from_static(b"{}"))), &signal)
@@ -427,47 +500,109 @@ mod tests {
         );
     }
 
+    async fn held_read(
+        readers: Rc<AuthBodyReaders>,
+        source: Rc<Source>,
+        dropped: Rc<Cell<bool>>,
+        signal: CancellationToken,
+    ) -> Result<Value, Box<dyn Error>> {
+        readers
+            .read(request(Channel { source, dropped }), &signal)
+            .await
+    }
+
+    #[tokio::test]
+    async fn bounds_concurrent_readers_and_recovers_capacity_after_a_caller_aborts() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let readers = Rc::new(AuthBodyReaders::default());
+                let first_signal = CancellationToken::new();
+                let second_signal = CancellationToken::new();
+                let first_source = Rc::new(Source::default());
+                let second_source = Rc::new(Source::default());
+                let first_dropped = Rc::new(Cell::new(false));
+                let second_dropped = Rc::new(Cell::new(false));
+                let first = tokio::task::spawn_local(held_read(
+                    readers.clone(),
+                    first_source.clone(),
+                    first_dropped.clone(),
+                    first_signal.clone(),
+                ));
+                let second = tokio::task::spawn_local(held_read(
+                    readers.clone(),
+                    second_source.clone(),
+                    second_dropped.clone(),
+                    second_signal.clone(),
+                ));
+                tokio::task::yield_now().await;
+                let fresh = || request(Full::new(Bytes::from_static(b"{}")));
+
+                let blocked = readers
+                    .read(fresh(), &CancellationToken::new())
+                    .await
+                    .unwrap_err();
+                let blocked = blocked.downcast_ref::<DomainError>().unwrap();
+                assert_eq!((blocked.code, blocked.status), (ErrorCode::AUTH_BUSY, 429));
+
+                first_signal.cancel();
+                assert!(
+                    first
+                        .await
+                        .unwrap()
+                        .unwrap_err()
+                        .is::<AuthValidationError>()
+                );
+                assert!(first_dropped.get());
+                assert_eq!(
+                    readers.read(fresh(), &second_signal).await.unwrap(),
+                    json!({})
+                );
+
+                assert!(!second_dropped.get());
+                second_source.enqueue(Ok(Bytes::from_static(b"{\"remaining\":true}")));
+                second_source.close();
+                assert_eq!(second.await.unwrap().unwrap(), json!({"remaining": true}));
+                assert!(second_dropped.get());
+                assert_eq!(readers.0.get(), 0);
+            })
+            .await;
+    }
+
     #[tokio::test(start_paused = true)]
-    async fn bounds_concurrent_readers_and_recovers_capacity_after_abort_and_deadline() {
+    async fn the_read_deadline_cancels_a_stalled_body_and_restores_capacity() {
         let readers = AuthBodyReaders::default();
         let signal = CancellationToken::new();
-        let second_signal = CancellationToken::new();
-        let stalled = || Stream {
-            stalled: true,
-            chunks: VecDeque::new(),
-            dropped: Rc::default(),
-        };
-        let first = stalled();
-        let second = stalled();
-        let first_dropped = first.dropped.clone();
-        let second_dropped = second.dropped.clone();
-        let mut first = std::pin::pin!(readers.read(request(first), &signal));
-        let mut second = std::pin::pin!(readers.read(request(second), &second_signal));
-        tokio::select! {
-            biased;
-            _ = &mut first => panic!("first stream should still be pending"),
-            _ = &mut second => panic!("second stream should still be pending"),
-            () = std::future::ready(()) => {},
-        }
-        let request_bytes = || request(Full::new(Bytes::from_static(b"{}")));
-        let error = readers
-            .read(request_bytes(), &second_signal)
-            .await
-            .unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<DomainError>().unwrap().code,
-            ErrorCode::AUTH_BUSY
+        let dropped = Rc::new(Cell::new(false));
+        let pending = readers.read(
+            request(Channel {
+                source: Rc::new(Source::default()),
+                dropped: dropped.clone(),
+            }),
+            &signal,
         );
-        signal.cancel();
-        assert!(first.await.unwrap_err().is::<AuthValidationError>());
-        assert!(first_dropped.get());
+        tokio::pin!(pending);
+
+        assert!(
+            tokio::time::timeout(DEADLINE - Duration::from_millis(1), pending.as_mut())
+                .await
+                .is_err()
+        );
+        assert!(!dropped.get());
+
+        let error = tokio::time::timeout(Duration::from_millis(2), pending.as_mut())
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(error.is::<AuthValidationError>());
+        assert!(dropped.get());
+        assert!(!signal.is_cancelled());
+        assert_eq!(readers.0.get(), 0);
         assert_eq!(
-            readers.read(request_bytes(), &second_signal).await.unwrap(),
+            readers
+                .read(request(Full::new(Bytes::from_static(b"{}"))), &signal)
+                .await
+                .unwrap(),
             json!({})
         );
-        assert!(second.await.unwrap_err().is::<AuthValidationError>());
-        assert!(second_dropped.get());
-        assert!(!second_signal.is_cancelled());
-        assert_eq!(readers.0.get(), 0);
     }
 }

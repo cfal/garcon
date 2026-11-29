@@ -1,4 +1,4 @@
-import { cliConnectionArguments } from '../../support/cli-fixture.js';
+import { cliConnectionArguments, spawnCli } from '../../support/cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import { parseAgentTurnReceipt } from '../../../common/agent-turn-receipt.js';
@@ -82,7 +82,7 @@ for (const agent of ['claude', 'codex', 'pi', 'opencode']) {
           expect(transcript).toContain(commentary);
           expect(transcript).toContain(final);
           for (const json of [false, true]) {
-            const child = Bun.spawn(['bun', 'cli/main.ts', ...cliConnectionArguments(fixture),
+            const child = spawnCli([...cliConnectionArguments(fixture),
               'wait', chatId, '--turn', accepted.turnId, ...(json ? ['--json'] : [])], {
               cwd: fileURLToPath(new URL('../../..', import.meta.url)), stdout: 'pipe', stderr: 'pipe',
               env: cliEnvironment(),

@@ -1,7 +1,10 @@
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use garcon_base::ticket_error::TicketDomainError;
 use garcon_contract::{
@@ -23,14 +26,17 @@ use garcon_stores::{
         Facet,
         contracts::{
             TicketAuthority, TicketCaller, TicketPrincipal, derive_ticket_caller,
-            ticket_fingerprint,
+            ticket_authority_key, ticket_fingerprint,
         },
         errors::MissingChatAuthority,
         service::{TicketService, TicketServiceOptions},
         store::{TicketStore, TicketStoreOptions},
     },
 };
-use rusqlite::Connection;
+#[path = "support/ticket_records.rs"]
+mod ticket_records;
+
+use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -205,6 +211,166 @@ fn fingerprints_retain_the_exact_original_parser_preimage_across_renames() {
         ticket_fingerprint(&payload, &author("owner-before", Some("1000000000000001"))).unwrap(),
         expected
     );
+}
+
+#[test]
+fn old_ownership_cached_results_history_and_comment_authority_survive_repeated_rename_without_writes_on_read()
+ {
+    const TABLES: [(&str, &str); 3] = [
+        ("tickets", "payload_json"),
+        ("ticket_activity", "payload_json"),
+        ("ticket_operations", "result_json"),
+    ];
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let owner = |username| {
+        derive_ticket_caller(
+            TicketPrincipal::Authenticated {
+                key: "owner-before",
+                username,
+            },
+            None,
+        )
+        .unwrap()
+    };
+    let before = owner("owner-before");
+    let send = |tickets: &TicketService, request, author: &TicketCaller| {
+        tickets.execute_http(request, author.clone(), &CancellationToken::new())
+    };
+    let create_payload = json!({"action":"create","input":{"title":"Synthetic ticket","project":"Project",
+        "assignee":before.owner}});
+    let create = request(tickets.store_id(), 1, create_payload.clone(), None);
+    let original = send(&tickets, create.clone(), &before).unwrap();
+    let id = &original.ticket.id;
+    let comment = send(
+        &tickets,
+        request(
+            tickets.store_id(),
+            2,
+            json!({
+                "action":"comment","ticketId":id,"body":"Synthetic comment"
+            }),
+            None,
+        ),
+        &before,
+    )
+    .unwrap()
+    .comment
+    .unwrap();
+    let other = send(&tickets, request(tickets.store_id(), 3, json!({
+        "action":"create","input":{"title":"Related","project":"Project","assignee":before.owner}
+    }), None), &before).unwrap();
+    let link = request(
+        tickets.store_id(),
+        4,
+        json!({"action":"link","ticketId":id,"expectedRevision":1,
+        "targetId":other.ticket.id,"targetRevision":1,"kind":"related"}),
+        None,
+    );
+    let linked = send(&tickets, link.clone(), &before).unwrap();
+    edit_stored_payloads(root.path(), &TABLES, |payload| {
+        payload.replace(r#""ownerKey":"#, r#""username":"#)
+    });
+    let snapshot = || {
+        TicketStore::open(root.path(), TicketStoreOptions::default())
+            .unwrap()
+            .read(|database| {
+                let mut payloads = Vec::new();
+                for (table, column) in TABLES {
+                    payloads.push(
+                        database
+                            .prepare(&format!("SELECT {column} FROM {table} ORDER BY rowid"))?
+                            .query_map([], |row| row.get::<_, String>(0))?
+                            .collect::<rusqlite::Result<Vec<_>>>()?,
+                    );
+                }
+                Ok(payloads)
+            })
+            .unwrap()
+    };
+    let stored = snapshot();
+    tickets.close();
+    let tickets = service(root.path());
+
+    let mut legacy = json!({"requestId":create.request_id,"expectedStoreId":tickets.store_id(),"payload":create_payload});
+    legacy["payload"]["input"]["assignee"] = json!({"kind":"user","username":"owner-before"});
+    let normalized =
+        garcon_contract::ticket_stored::normalize_stored_ticket_request(&legacy).unwrap();
+    let replay = parse_http_ticket_mutation_request(normalized.as_value()).unwrap();
+    for username in ["owner-middle", "owner-after"] {
+        let after = owner(username);
+        assert_eq!(send(&tickets, replay.clone(), &after).unwrap(), original);
+        assert_eq!(send(&tickets, link.clone(), &after).unwrap(), linked);
+        let detail = tickets
+            .read(&json!({"ticketId":id}), &after.authority)
+            .unwrap();
+        assert_eq!(detail.ticket.assignee, Some(before.owner.clone()));
+        assert!(detail.comments.items[0].can_edit);
+        assert_eq!(
+            serde_json::to_value(&detail.comments.items[0].comment.author).unwrap()["username"],
+            "owner-before"
+        );
+        let first = tickets
+            .history(&json!({"ticketId":id}))
+            .unwrap()
+            .items
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(first).unwrap()["ticket"]["assignee"],
+            json!(before.owner)
+        );
+        assert_eq!(
+            tickets
+                .list(&json!({"assignee":before.owner}))
+                .unwrap()
+                .items
+                .len(),
+            2
+        );
+        assert_eq!(snapshot(), stored);
+    }
+
+    let after = owner("owner-after");
+    let edited = send(
+        &tickets,
+        request(
+            tickets.store_id(),
+            5,
+            json!({"action":"comment-edit","ticketId":id,
+        "commentId":comment.id,"expectedRevision":1,"body":"Edited"}),
+            None,
+        ),
+        &after,
+    )
+    .unwrap()
+    .comment
+    .unwrap();
+    assert_eq!(edited.author, comment.author);
+    let mut changed_payload = legacy["payload"].clone();
+    changed_payload["input"]["title"] = json!("Changed");
+    changed_payload["input"]["assignee"] = json!(before.owner);
+    let conflict = send(
+        &tickets,
+        request(tickets.store_id(), 1, changed_payload, None),
+        &after,
+    )
+    .unwrap_err();
+    assert!(conflict.to_string().contains("already used"));
+    let refusal = send(
+        &tickets,
+        request(
+            tickets.store_id(),
+            6,
+            json!({"action":"update","ticketId":id,
+        "expectedRevision":2,"patch":{"assignee":{"kind":"user","ownerKey":"owner-after"}}}),
+            None,
+        ),
+        &after,
+    )
+    .unwrap_err();
+    assert!(refusal.to_string().contains("current authenticated user"));
 }
 
 #[test]
@@ -636,7 +802,7 @@ fn reaches_missing_authority_after_admission_and_operation_lookup_without_consum
 }
 
 #[test]
-fn failed_commit_rolls_back_ticket_comment_activity_and_retry_record_and_fences_the_connection() {
+fn rolls_back_domain_history_and_retry_record_together_and_fences_unknown_commit_failures() {
     let root = tempfile::tempdir().unwrap();
     let fail = Rc::new(Cell::new(false));
     let store = TicketStore::open(
@@ -656,12 +822,21 @@ fn failed_commit_rolls_back_ticket_comment_activity_and_retry_record_and_fences_
         },
     )
     .unwrap();
-    let tickets = TicketService::new(store, options());
+    let invalidations = Rc::new(RefCell::new(Vec::new()));
+    let mut options = options();
+    options.on_invalidated = Some(Rc::new({
+        let invalidations = invalidations.clone();
+        move |revision| {
+            invalidations.borrow_mut().push(revision);
+            Ok(())
+        }
+    }));
+    let tickets = TicketService::new(store, options);
     let first = write(&tickets, 1, create_payload());
     let close = request(
         tickets.store_id(),
         2,
-        json!({"action":"close","ticketId":"G-1","expectedRevision":1,"comment":"Atomic close"}),
+        json!({"action":"close","ticketId":"G-1","expectedRevision":1,"comment":"Atomic close."}),
         None,
     );
     let signal = CancellationToken::new();
@@ -678,12 +853,18 @@ fn failed_commit_rolls_back_ticket_comment_activity_and_retry_record_and_fences_
         code(tickets.list(&json!({})).unwrap_err()),
         ErrorCode::TICKET_STORAGE_UNAVAILABLE
     );
+    assert_eq!(*invalidations.borrow(), [1]);
 
     let reopened = service(root.path());
     let detail = reopened
         .read(&json!({"ticketId":"G-1"}), &caller(None).authority)
         .unwrap();
-    assert_eq!(detail.ticket.revision, first.ticket.revision);
+    assert!(
+        ticket_records::same_ticket(&detail.ticket, &first.ticket),
+        "{:?} differs from {:?}",
+        detail.ticket,
+        first.ticket
+    );
     assert!(detail.comments.items.is_empty());
     assert_eq!(
         reopened
@@ -693,13 +874,8 @@ fn failed_commit_rolls_back_ticket_comment_activity_and_retry_record_and_fences_
             .len(),
         1
     );
-    assert!(
-        reopened
-            .execute_http(close, caller(None), &signal)
-            .unwrap()
-            .comment
-            .is_some()
-    );
+    let retried = reopened.execute_http(close, caller(None), &signal).unwrap();
+    assert_eq!(retried.ticket.status, TicketStatus::Closed);
     assert_eq!(
         reopened
             .history(&json!({"ticketId":"G-1"}))
@@ -725,11 +901,21 @@ fn verify_version_and_journal(database: &Connection, version: i64, journal: &str
     );
 }
 
+fn ticket_meta_tables(database: &Connection) -> i64 {
+    database
+        .query_row(
+            "SELECT count(*) AS count FROM sqlite_schema WHERE name='ticket_meta'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
 #[test]
-fn exhausted_collection_counter_rolls_back_all_secondary_writes() {
+fn counter_exhaustion_rejects_before_partial_effects() {
     let root = tempfile::tempdir().unwrap();
     let original = service(root.path());
-    write(&original, 1, create_payload());
+    let first = write(&original, 1, create_payload());
     original.close();
     Connection::open(root.path().join("tickets.sqlite"))
         .unwrap()
@@ -739,7 +925,8 @@ fn exhausted_collection_counter_rolls_back_all_secondary_writes() {
     let request = request(
         tickets.store_id(),
         2,
-        json!({"action":"close","ticketId":"G-1","expectedRevision":1,"comment":"Must not survive"}),
+        json!({"action":"comment","ticketId":first.ticket.id,
+            "body":"Must roll back."}),
         None,
     );
     let error = tickets
@@ -747,13 +934,16 @@ fn exhausted_collection_counter_rolls_back_all_secondary_writes() {
         .unwrap_err();
     assert_eq!(code(error), ErrorCode::TICKET_LIMIT_REACHED);
     let detail = tickets
-        .read(&json!({"ticketId":"G-1"}), &caller(None).authority)
+        .read(
+            &json!({"ticketId":first.ticket.id}),
+            &caller(None).authority,
+        )
         .unwrap();
-    assert_eq!(detail.ticket.revision, 1);
+    assert_eq!(detail.ticket.revision, first.ticket.revision);
     assert!(detail.comments.items.is_empty());
     assert_eq!(
         tickets
-            .history(&json!({"ticketId":"G-1"}))
+            .history(&json!({"ticketId":first.ticket.id}))
             .unwrap()
             .items
             .len(),
@@ -762,7 +952,7 @@ fn exhausted_collection_counter_rolls_back_all_secondary_writes() {
 }
 
 #[test]
-fn fences_a_missing_or_extra_canonical_label_without_repairing_the_database() {
+fn fences_a_normalized_label_without_repairing_canonical_records() {
     for sql in [
         "DELETE FROM ticket_labels",
         "INSERT INTO ticket_labels VALUES (1, 'Unexpected')",
@@ -827,7 +1017,52 @@ fn rejects_parent_and_blocking_cycles_without_consuming_revisions() {
 }
 
 #[test]
-fn rejects_unrecognized_storage_without_altering_the_original_journal_or_tables() {
+fn creates_only_the_ticket_database_and_ticket_owned_schema() {
+    let root = tempfile::tempdir().unwrap();
+    service(root.path());
+    assert!(root.path().join("tickets.sqlite").exists());
+    assert!(!root.path().join("issues.sqlite").exists());
+    let names: Vec<String> = TicketStore::open(root.path(), TicketStoreOptions::default())
+        .unwrap()
+        .read(|database| {
+            let names = database
+                .prepare("SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(names)
+        })
+        .unwrap();
+    assert!(names.contains(&"tickets".to_owned()));
+    assert!(names.contains(&"ticket_operations".to_owned()));
+    assert!(names.iter().all(|name| name.starts_with("ticket")));
+}
+
+#[test]
+fn verifies_requested_durability_settings_and_refuses_a_vfs_that_cannot_provide_wal() {
+    let root = tempfile::tempdir().unwrap();
+    TicketStore::open(root.path(), TicketStoreOptions::default())
+        .unwrap()
+        .read(|database| {
+            let journal: String =
+                database.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+            let foreign_keys: i64 =
+                database.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
+            let synchronous: i64 =
+                database.pragma_query_value(None, "synchronous", |row| row.get(0))?;
+            assert_eq!((journal.as_str(), foreign_keys, synchronous), ("wal", 1, 2));
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        configure_durable_sqlite(&Connection::open_in_memory().unwrap())
+            .unwrap_err()
+            .to_string()
+            .contains("Unsupported SQLite durability configuration")
+    );
+}
+
+#[test]
+fn does_not_alter_the_journal_or_contents_of_an_unrecognized_sqlite_database_at_version() {
     for version in [0, 1, 99] {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("tickets.sqlite");
@@ -851,25 +1086,29 @@ fn rejects_unrecognized_storage_without_altering_the_original_journal_or_tables(
             "Synthetic"
         );
     }
-    assert!(
-        configure_durable_sqlite(&Connection::open_in_memory().unwrap())
-            .unwrap_err()
-            .to_string()
-            .contains("Unsupported SQLite durability configuration.")
-    );
 }
 
-#[cfg(unix)]
+fn replace_with_unrelated_database(
+    path: &Path,
+    moved: &Path,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fs::rename(path, moved)?;
+    Connection::open(path)?.execute_batch(
+        "CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES ('Synthetic replacement');",
+    )?;
+    Ok(())
+}
+
 #[test]
-fn secures_database_and_sidecars_and_fences_replaced_or_symlinked_files() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+fn fences_a_regular_file_replacement_between_sqlite_open_and_pathname_validation_before_journal_changes()
+ {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("tickets.sqlite");
-    let moved = root.path().join("moved.sqlite");
+    let (path, moved) = (
+        root.path().join("tickets.sqlite"),
+        root.path().join("original.sqlite"),
+    );
     let actual_error = garcon_stores::private_sqlite::open_private_sqlite_database(&path, || {
-        fs::rename(&path, &moved)?;
-        Connection::open(&path)?.execute_batch("CREATE TABLE unrelated(value TEXT);")?;
-        Ok(())
+        replace_with_unrelated_database(&path, &moved)
     })
     .err()
     .unwrap();
@@ -877,42 +1116,247 @@ fn secures_database_and_sidecars_and_fences_replaced_or_symlinked_files() {
         actual_error.to_string(),
         "SQLite database was replaced while opening."
     );
-    verify_version_and_journal(&Connection::open(path).unwrap(), 0, "delete");
-    verify_version_and_journal(&Connection::open(moved).unwrap(), 0, "delete");
 
-    let trusted = tempfile::tempdir().unwrap();
-    let store = TicketStore::open(trusted.path(), TicketStoreOptions::default()).unwrap();
-    for suffix in ["", "-wal", "-shm"] {
-        let source = trusted.path().join(format!("tickets.sqlite{suffix}"));
+    let other = tempfile::tempdir().unwrap();
+    let (path, moved) = (
+        other.path().join("tickets.sqlite"),
+        other.path().join("original.sqlite"),
+    );
+    let candidates = [
+        path.clone(),
+        moved.clone(),
+        root.path().join("tickets.sqlite"),
+        root.path().join("original.sqlite"),
+    ];
+    assert_eq!(
+        code(
+            TicketStore::open(
+                other.path(),
+                TicketStoreOptions {
+                    after_database_open: Some(Box::new(move || {
+                        replace_with_unrelated_database(&path, &moved)
+                    })),
+                    ..Default::default()
+                },
+            )
+            .err()
+            .unwrap()
+        ),
+        ErrorCode::TICKET_STORAGE_UNAVAILABLE
+    );
+
+    for candidate in candidates {
+        let database = Connection::open(candidate).unwrap();
+        verify_version_and_journal(&database, 0, "delete");
+        assert_eq!(ticket_meta_tables(&database), 0);
+    }
+}
+
+#[test]
+fn rejects_an_incomplete_ticket_schema_and_invalid_sentinel_before_persistent_journal_conversion() {
+    for sql in [
+        "DROP TABLE ticket_activity",
+        "UPDATE ticket_meta SET store_id='invalid'",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("tickets.sqlite");
+        TicketStore::open(root.path(), TicketStoreOptions::default())
+            .unwrap()
+            .close();
+        let damaged = Connection::open(&path).unwrap();
+        damaged.execute_batch("PRAGMA journal_mode=DELETE").unwrap();
+        damaged.execute_batch(sql).unwrap();
+        drop(damaged);
         assert_eq!(
-            fs::metadata(&source).unwrap().permissions().mode() & 0o777,
-            0o600
+            code(
+                TicketStore::open(root.path(), TicketStoreOptions::default())
+                    .err()
+                    .unwrap()
+            ),
+            ErrorCode::TICKET_STORAGE_UNAVAILABLE
         );
-        fs::set_permissions(&source, fs::Permissions::from_mode(0o666)).unwrap();
-        let other = tempfile::tempdir().unwrap();
-        symlink(
-            &source,
-            other.path().join(format!("tickets.sqlite{suffix}")),
+        verify_version_and_journal(&Connection::open(path).unwrap(), 1, "delete");
+    }
+}
+
+#[test]
+fn continues_monotonically_allocated_ticket_numbers_after_closing_and_reopening() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let first = write(&tickets, 1, create_payload()).ticket;
+    write(
+        &tickets,
+        2,
+        json!({"action":"close","ticketId":first.id,"expectedRevision":first.revision}),
+    );
+    tickets.close();
+    let tickets = service(root.path());
+    assert_eq!(
+        write(&tickets, 3, create_payload()).ticket.number,
+        first.number + 1
+    );
+}
+
+#[cfg(unix)]
+fn ticket_file_modes(root: &Path) -> [u32; 3] {
+    use std::os::unix::fs::PermissionsExt;
+    ["", "-wal", "-shm"].map(|suffix| {
+        fs::metadata(root.join(format!("tickets.sqlite{suffix}")))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn reopen_preserves_immutable_identity_and_creates_or_repairs_private_file_modes() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let initial = tickets.bootstrap(&caller(None).authority).unwrap();
+    write(&tickets, 1, create_payload());
+    assert_eq!(ticket_file_modes(root.path()), [0o600; 3]);
+    for suffix in ["", "-wal", "-shm"] {
+        fs::set_permissions(
+            root.path().join(format!("tickets.sqlite{suffix}")),
+            fs::Permissions::from_mode(0o666),
         )
         .unwrap();
-        assert!(TicketStore::open(other.path(), TicketStoreOptions::default()).is_err());
+    }
+
+    let repair = TicketStore::open(root.path(), TicketStoreOptions::default()).unwrap();
+    assert_eq!(ticket_file_modes(root.path()), [0o600; 3]);
+    drop(repair);
+    tickets.close();
+    let reopened = service(root.path());
+    let bootstrap = reopened.bootstrap(&caller(None).authority).unwrap();
+    assert_eq!(bootstrap.version.store_id, initial.version.store_id);
+    assert_eq!(bootstrap.version.collection_revision, 1);
+    assert_eq!(bootstrap.viewer_key, initial.viewer_key);
+    assert_eq!(ticket_file_modes(root.path()), [0o600; 3]);
+}
+
+// A umask belongs to the process, so the permissive one is set in a child that runs this test.
+#[cfg(unix)]
+#[test]
+fn permissive_umask_child() {
+    let Ok(directory) = std::env::var("GARCON_TICKET_PERMISSIVE_UMASK") else {
+        return;
+    };
+    // SAFETY: The umask changes only this isolated child process.
+    unsafe {
+        libc::umask(0);
+    }
+    let directory = Path::new(&directory);
+    let store = TicketStore::open(directory, TicketStoreOptions::default()).unwrap();
+    for mode in ticket_file_modes(directory) {
+        assert_eq!(mode, 0o600);
+    }
+    store.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_permissive_umask_in_an_isolated_process_cannot_expose_sqlite_sidecars() {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o777);
+    let root = tempfile::tempdir().unwrap();
+    let child = root.path().join("permissive");
+    builder.create(&child).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "permissive_umask_child", "--nocapture"])
+        .env("GARCON_TICKET_PERMISSIVE_UMASK", &child)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_symlinked_or_nonregular_databases_and_sidecars() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    for suffix in ["", "-wal", "-shm"] {
+        let source = root.path().join(format!("tickets.sqlite{suffix}"));
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o666)).unwrap();
+        let other = root.path().join(if suffix.is_empty() {
+            "case-main".to_owned()
+        } else {
+            format!("case{suffix}")
+        });
+        fs::create_dir(&other).unwrap();
+        symlink(&source, other.join(format!("tickets.sqlite{suffix}"))).unwrap();
+        assert_eq!(
+            code(
+                TicketStore::open(&other, TicketStoreOptions::default())
+                    .err()
+                    .unwrap()
+            ),
+            ErrorCode::TICKET_STORAGE_UNAVAILABLE
+        );
         assert_eq!(
             fs::metadata(&source).unwrap().permissions().mode() & 0o777,
             0o666
         );
     }
-    let reopened = TicketStore::open(trusted.path(), TicketStoreOptions::default()).unwrap();
-    assert_eq!(reopened.store_id(), store.store_id());
-    for suffix in ["", "-wal", "-shm"] {
-        assert_eq!(
-            fs::metadata(trusted.path().join(format!("tickets.sqlite{suffix}")))
+    tickets.close();
+
+    let nonregular = root.path().join("nonregular");
+    fs::create_dir(&nonregular).unwrap();
+    fs::create_dir(nonregular.join("tickets.sqlite")).unwrap();
+    assert_eq!(
+        code(
+            TicketStore::open(&nonregular, TicketStoreOptions::default())
+                .err()
                 .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
-    }
+        ),
+        ErrorCode::TICKET_STORAGE_UNAVAILABLE
+    );
+}
+
+#[test]
+fn rejects_unknown_schema_and_inconsistent_normalized_records_without_rebuilding() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let first = write(&tickets, 1, create_payload()).ticket;
+    TicketStore::open(root.path(), TicketStoreOptions::default())
+        .unwrap()
+        .read(|database| {
+            database.execute(
+                "UPDATE tickets SET status='in-progress' WHERE number=?",
+                [first.number as i64],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        code(tickets.list(&json!({})).unwrap_err()),
+        ErrorCode::TICKET_STORAGE_UNAVAILABLE
+    );
+    tickets.close();
+    Connection::open(root.path().join("tickets.sqlite"))
+        .unwrap()
+        .execute_batch("PRAGMA user_version=99")
+        .unwrap();
+    assert_eq!(
+        code(
+            TicketStore::open(root.path(), TicketStoreOptions::default())
+                .err()
+                .unwrap()
+        ),
+        ErrorCode::TICKET_STORAGE_UNAVAILABLE
+    );
 }
 
 fn attempt(
@@ -1064,4 +1508,256 @@ fn combined_link_cap_includes_related_and_incoming_blocking_edges() {
         .unwrap();
     assert_eq!(detail.links.len(), 100);
     assert_eq!(current(&tickets, &extra.id).revision, 1);
+}
+
+// Rewrites every stored "G-<number>" reference to the legacy "ISS-<number>" spelling.
+fn edit_stored_payloads(root: &Path, columns: &[(&str, &str)], edit: impl Fn(&str) -> String) {
+    let store = TicketStore::open(root, TicketStoreOptions::default()).unwrap();
+    store
+        .transaction(|database| {
+            for (table, column) in columns {
+                let rows: Vec<(i64, String)> = database
+                    .prepare(&format!("SELECT rowid, {column} AS payload FROM {table}"))?
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect::<rusqlite::Result<_>>()?;
+                let mut update =
+                    database.prepare(&format!("UPDATE {table} SET {column}=? WHERE rowid=?"))?;
+                for (rowid, payload) in rows {
+                    update.execute(params![edit(&payload), rowid])?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn relabel_stored_identifiers(root: &Path) {
+    let identifier = regex::Regex::new(r#""G-([0-9]+)""#).unwrap();
+    edit_stored_payloads(
+        root,
+        &[
+            ("tickets", "payload_json"),
+            ("ticket_comments", "payload_json"),
+            ("ticket_activity", "payload_json"),
+            ("ticket_operations", "result_json"),
+        ],
+        |payload| identifier.replace_all(payload, r#""ISS-$1""#).into_owned(),
+    );
+}
+
+#[test]
+fn reads_original_ticket_snapshots_comments_history_and_create_receipts_using_g_identifiers() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let create = json!({"action":"create","input":{"title":"Synthetic parent","project":"Release",
+        "description":"Literal ISS-1 remains authored text."}});
+    let original = write(&tickets, 1, create.clone());
+    let child = write(
+        &tickets,
+        2,
+        json!({"action":"create","input":{"title":"Synthetic child",
+        "project":"Release","parentId":original.ticket.id}}),
+    )
+    .ticket;
+    write(
+        &tickets,
+        3,
+        json!({"action":"comment","ticketId":child.id,
+        "body":"Literal ISS-2 remains authored text."}),
+    );
+    write(
+        &tickets,
+        4,
+        json!({"action":"link","ticketId":original.ticket.id,"expectedRevision":1,
+        "targetId":child.id,"targetRevision":child.revision,"kind":"related"}),
+    );
+    write(
+        &tickets,
+        5,
+        json!({"action":"update","ticketId":child.id,"expectedRevision":2,
+        "patch":{"parentId":null}}),
+    );
+    relabel_stored_identifiers(root.path());
+    tickets.close();
+    let tickets = service(root.path());
+    let authority = caller(None).authority;
+
+    let detail = tickets
+        .read(&json!({"ticketId":"G-2"}), &authority)
+        .unwrap();
+    assert_eq!(detail.ticket.id, "G-2");
+    assert_eq!(
+        serde_json::to_value(&detail.links[0]).unwrap(),
+        json!({"sourceId":"G-1","targetId":"G-2","kind":"related"})
+    );
+    let comment = &detail.comments.items[0].comment;
+    assert_eq!(
+        (comment.ticket_id.as_str(), comment.body.as_deref()),
+        ("G-2", Some("Literal ISS-2 remains authored text."))
+    );
+    let history = tickets.history(&json!({"ticketId":"G-2"})).unwrap().items;
+    let history: Vec<Value> = history
+        .iter()
+        .map(|event| serde_json::to_value(event).unwrap())
+        .collect();
+    assert!(history.iter().all(|event| event["ticketId"] == "G-2"));
+    let of_action = |action: &str| {
+        history
+            .iter()
+            .find(|event| event["action"] == action)
+            .unwrap()
+    };
+    assert_eq!(of_action("created")["ticket"]["parentId"], "G-1");
+    assert_eq!(
+        of_action("updated")["changes"][0],
+        json!({"field":"parentId","before":"G-1","after":null})
+    );
+    assert_eq!(attempt(&tickets, 1, create).unwrap(), original);
+    let page = tickets.list(&json!({"query":"G-2"})).unwrap();
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        ["G-2"]
+    );
+    assert_eq!(
+        tickets
+            .read(&json!({"ticketId":"G-1"}), &authority)
+            .unwrap()
+            .ticket
+            .description,
+        Some("Literal ISS-1 remains authored text.".into())
+    );
+    let updated = write(
+        &tickets,
+        6,
+        json!({"action":"update","ticketId":"G-2",
+        "expectedRevision":detail.ticket.revision,"patch":{"title":"Synthetic updated child"}}),
+    );
+    assert_eq!(updated.ticket.id, "G-2");
+    let stored = TicketStore::open(root.path(), TicketStoreOptions::default()).unwrap();
+    let payload = stored
+        .read(|database| {
+            Ok(database.query_row(
+                "SELECT payload_json FROM tickets WHERE number=2",
+                [],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(
+        garcon_js::json::from_str::<Value>(&payload).unwrap()["id"],
+        "G-2"
+    );
+}
+
+#[test]
+fn bounds_indexed_reads_on_a_synthetic_10k_ticket_50k_comment_workspace() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let seed = serde_json::to_value(write(&tickets, 1, create_payload()).ticket).unwrap();
+    let store = TicketStore::open(root.path(), TicketStoreOptions::default()).unwrap();
+    let authority_key = ticket_authority_key(&caller(None).authority);
+    store
+        .transaction(|database| {
+            let mut insert_ticket = database.prepare("INSERT INTO tickets
+    (number,revision,project,status,resolution,priority,payload_json) VALUES (?,1,?,?,NULL,2,?)")?;
+            let mut insert_comment =
+                database.prepare("INSERT INTO ticket_comments VALUES (?,?,?,1,?,NULL,?)")?;
+            for number in 1..=10_000u64 {
+                let mut ticket = seed.clone();
+                ticket["id"] = json!(format!("G-{number}"));
+                ticket["number"] = json!(number);
+                ticket["project"] = json!(format!("Project-{}", number % 10));
+                ticket["status"] =
+                    json!(if number % 3 == 0 { "in-progress" } else { "open" });
+                if number != 1 {
+                    insert_ticket.execute(params![
+                        number as i64,
+                        ticket["project"].as_str(),
+                        ticket["status"].as_str(),
+                        serde_json::to_string(&ticket)?
+                    ])?;
+                }
+                for sequence in 1..=5u64 {
+                    let id = format!("11111111-1111-4111-8111-{:012}", number * 5 + sequence);
+                    let comment = json!({"id": id, "ticketId": ticket["id"], "sequence": sequence,
+                        "revision": 1, "body": "Synthetic discussion.", "author": seed["createdBy"],
+                        "createdAt": seed["createdAt"], "updatedAt": seed["updatedAt"], "deletedAt": null});
+                    insert_comment.execute(params![
+                        id,
+                        number as i64,
+                        sequence as i64,
+                        authority_key,
+                        serde_json::to_string(&comment)?
+                    ])?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let explain = |database: &Connection, sql: &str, values: &[&dyn rusqlite::ToSql]| {
+        let mut statement = database.prepare(sql)?;
+        let mut rows = statement.query(values)?;
+        let mut plan = Vec::new();
+        while let Some(row) = rows.next()? {
+            plan.push(row.get::<_, String>(3)?);
+        }
+        Ok::<_, rusqlite::Error>(plan.join(" "))
+    };
+    let project: [&dyn rusqlite::ToSql; 2] = [&"Project-1", &"open"];
+    let assignee: [&dyn rusqlite::ToSql; 1] = [&"user:local"];
+    let plans = store
+        .read(|database| {
+            Ok([
+                explain(
+                    database,
+                    "EXPLAIN QUERY PLAN SELECT * FROM tickets WHERE project=? AND status=? ORDER BY number DESC LIMIT 50",
+                    &project,
+                )?,
+                explain(
+                    database,
+                    "EXPLAIN QUERY PLAN SELECT * FROM tickets WHERE assignee_key=? ORDER BY number DESC LIMIT 50",
+                    &assignee,
+                )?,
+            ])
+        })
+        .unwrap();
+    assert!(plans[0].contains("tickets_project_status"), "{}", plans[0]);
+    assert!(plans[1].contains("tickets_assignee"), "{}", plans[1]);
+
+    let authority = caller(None).authority;
+    let mut list_times = Vec::new();
+    let mut detail_times = Vec::new();
+    for iteration in 0..21 {
+        let started = Instant::now();
+        let page = tickets
+            .list(&json!({"project": "Project-1", "status": "open"}))
+            .unwrap();
+        let list_elapsed = started.elapsed();
+        assert_eq!(page.items.len(), 50);
+        assert!(page.next_before_number.is_some());
+        assert!(page.items.iter().all(|item| item.comment_count == 5));
+        let started = Instant::now();
+        let detail = tickets
+            .read(&json!({"ticketId": "G-10000"}), &authority)
+            .unwrap();
+        let detail_elapsed = started.elapsed();
+        assert_eq!(detail.comments.items.len(), 5);
+        if iteration > 0 {
+            list_times.push(list_elapsed);
+            detail_times.push(detail_elapsed);
+        }
+    }
+    let p95 = |times: &mut Vec<Duration>| {
+        times.sort();
+        times[18].as_millis()
+    };
+    println!(
+        "Tickets synthetic read p95: list {}ms; detail {}ms.",
+        p95(&mut list_times),
+        p95(&mut detail_times)
+    );
 }

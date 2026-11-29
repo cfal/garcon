@@ -221,7 +221,21 @@ impl AgentProducerAdapter {
     where
         F: Future<Output = ExecutorResult<R>>,
     {
-        let (prepared, request) = self.prepare_resume(request, options.as_ref(), None)?;
+        self.run_existing_with_admission(request, operation, options, None)
+            .await
+    }
+
+    pub async fn run_existing_with_admission<R, F>(
+        &self,
+        request: AgentResumeRequestV5,
+        operation: impl FnOnce(AgentRuntimeResumeRequest, AgentRuntimePublisher) -> F,
+        options: Option<ExecutorCallOptions>,
+        admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    ) -> ExecutorResult<(AgentExecutionHandle, R)>
+    where
+        F: Future<Output = ExecutorResult<R>>,
+    {
+        let (prepared, request) = self.prepare_resume(request, options.as_ref(), admission)?;
         match operation(request, prepared.publish).await {
             Ok(value) => Ok((prepared.operation.handle.clone(), value)),
             Err(error) => {

@@ -73,15 +73,32 @@ pub(super) async fn abort_execution_on_shutdown(
         .into_iter()
         .chain(runtime.registry.get_running_chat_ids_snapshot())
         .collect();
+    wait_for_session_aborts(chats, timeout, logger, |chat| {
+        let execution = runtime.coordinator.clone();
+        async move { execution.abort_for_shutdown(&chat).await }
+    })
+    .await
+}
+
+async fn wait_for_session_aborts<F>(
+    chats: IndexSet<String>,
+    timeout: Duration,
+    logger: &Rc<dyn Logger>,
+    abort: impl Fn(String) -> F,
+) -> ExecutorResult<()>
+where
+    F: Future<Output = ExecutorResult<bool>> + 'static,
+{
     if chats.is_empty() {
         return Ok(());
     }
     let count = chats.len();
     let mut tasks = tokio::task::JoinSet::new();
     for chat in chats {
-        let (execution, logger) = (runtime.coordinator.clone(), logger.clone());
+        let work = abort(chat.clone());
+        let logger = logger.clone();
         tasks.spawn_local(async move {
-            if let Err(error) = execution.abort_for_shutdown(&chat).await {
+            if let Err(error) = work.await {
                 logger.warn(&format!(
                     "server: abort during shutdown failed for {chat}: {error}"
                 ));
@@ -103,4 +120,111 @@ pub(super) async fn abort_execution_on_shutdown(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use tokio::{sync::Notify, task::LocalSet, time::Instant};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Warnings(RefCell<Vec<String>>);
+
+    impl Logger for Warnings {
+        fn debug(&self, _: &str) {}
+        fn info(&self, _: &str) {}
+        fn warn(&self, message: &str) {
+            self.0.borrow_mut().push(message.into());
+        }
+        fn error(&self, _: &str) {}
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn awaits_all_running_session_aborts_before_completing() {
+        LocalSet::new()
+            .run_until(async {
+                let log: Rc<dyn Logger> = Rc::new(Warnings::default());
+                let release = Rc::new(Notify::new());
+                let entered = Rc::new(Notify::new());
+                let completed = Rc::new(RefCell::new(IndexSet::new()));
+                let future = wait_for_session_aborts(
+                    ["chat-1".into(), "chat-2".into()].into(),
+                    Duration::from_secs(1),
+                    &log,
+                    |chat| {
+                        let (release, entered, completed) =
+                            (release.clone(), entered.clone(), completed.clone());
+                        async move {
+                            if chat == "chat-2" {
+                                entered.notify_one();
+                                release.notified().await;
+                            }
+                            completed.borrow_mut().insert(chat);
+                            Ok(true)
+                        }
+                    },
+                );
+                tokio::pin!(future);
+                tokio::select! {
+                    result = &mut future => panic!("returned before the second abort: {result:?}"),
+                    () = entered.notified() => {},
+                }
+                assert!(!completed.borrow().contains("chat-2"));
+                release.notify_one();
+                future.await.unwrap();
+                let expected: IndexSet<String> = ["chat-1".into(), "chat-2".into()].into();
+                assert_eq!(*completed.borrow(), expected);
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn returns_after_the_timeout_when_an_abort_does_not_settle() {
+        LocalSet::new()
+            .run_until(async {
+                let log: Rc<dyn Logger> = Rc::new(Warnings::default());
+                let timeout = Duration::from_millis(5);
+                let started = Instant::now();
+                let error = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    wait_for_session_aborts(["chat-1".into()].into(), timeout, &log, |_| {
+                        std::future::pending()
+                    }),
+                )
+                .await
+                .expect("one held abort must not block shutdown")
+                .unwrap_err();
+                assert!(started.elapsed() >= timeout);
+                assert_eq!(
+                    error.to_string(),
+                    "server: shutdown abort wait timed out after 1 session(s)"
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reports_individual_abort_errors_without_rejecting_the_shutdown_wait() {
+        LocalSet::new()
+            .run_until(async {
+                let warnings = Rc::new(Warnings::default());
+                let log: Rc<dyn Logger> = warnings.clone();
+                wait_for_session_aborts(
+                    ["chat-1".into()].into(),
+                    Duration::from_millis(50),
+                    &log,
+                    |_| async { Err("interrupt failed".into()) },
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    &*warnings.0.borrow(),
+                    &["server: abort during shutdown failed for chat-1: interrupt failed"]
+                );
+            })
+            .await;
+    }
 }

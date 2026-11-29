@@ -2,15 +2,16 @@
 
 use std::rc::Rc;
 
-use garcon_agents_common::execution::runtime_events::AgentRuntimeOperation;
+use garcon_agents_common::execution::{
+    admission::{assert_execution_open, mark_execution_started},
+    runtime_events::AgentRuntimeOperation,
+};
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_command_contracts::PermissionDecisionPayload,
     chat_modes::{PermissionMode, ThinkingMode},
 };
 use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
-
-use crate::js::AbortSignal;
 
 #[derive(Clone)]
 pub struct OpenCodeExecutionRequest {
@@ -48,7 +49,7 @@ pub type OpenCodePermissionDecision = PermissionDecisionPayload;
 
 pub fn assert_open_code_execution_open(request: &OpenCodeExecutionRequest) -> ExecutorResult<()> {
     if let Some(admission) = &request.execution_admission {
-        AbortSignal::from_token(admission.signal().clone()).throw_if_aborted()?;
+        assert_execution_open(admission.as_ref())?;
     }
     Ok(())
 }
@@ -56,9 +57,8 @@ pub fn assert_open_code_execution_open(request: &OpenCodeExecutionRequest) -> Ex
 pub async fn mark_open_code_execution_started(
     request: &OpenCodeExecutionRequest,
 ) -> ExecutorResult<()> {
-    assert_open_code_execution_open(request)?;
     if let Some(admission) = &request.execution_admission {
-        admission.mark_started().await?;
+        mark_execution_started(admission.as_ref()).await?;
     }
     Ok(())
 }

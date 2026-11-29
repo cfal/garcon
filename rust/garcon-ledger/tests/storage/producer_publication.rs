@@ -1,28 +1,42 @@
-use std::{future::ready, path::Path, process::Command, time::Instant};
+use std::{cell::Cell, future::ready, path::Path, process::Command, rc::Rc, time::Instant};
 
+use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
-    chat_types::{AssistantMessage, ChatMessage},
+    chat_types::{AssistantMessage, ChatMessage, TranscriptNoticeMessage, UserMessage},
     chat_view::TranscriptMessage,
+    garcon_command_results::{
+        agent_command_outcome_content, garcon_command_result_content, parse_agent_command_outcome,
+    },
+    transcript_notice_details::TranscriptNoticeDetail,
 };
-use garcon_interface::producer::AgentProducedRow;
+use garcon_interface::producer::{AgentProducedRow, AgentProducerEvent};
 use garcon_ledger::{
-    codec::StoredLedgerRow, contracts::transcript_view_id,
-    garcon_command_publication::canonicalize_garcon_producer_rows,
+    codec::StoredLedgerRow,
+    contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
+    garcon_command_publication::{GarconCommandDispatch, canonicalize_garcon_producer_rows},
+    imported_drafts::{ImportedRow, frozen_drafts, imported_drafts},
     presentation::ledger_rows_to_transcript_messages,
+    service::{TranscriptLedgerService, TranscriptLedgerServiceOptions, TranscriptNoticeInput},
+    store::{StageViewInput, TranscriptLedgerStore},
 };
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
+use tokio::task::LocalSet;
 
 use super::bulk_views::{initialize, store};
 
 const AT: &str = "2026-11-28T09:00:00.000Z";
-const VIEW: &str = "publication-view";
+const PUBLICATION_VIEW: &str = "publication-view";
+const VIEW: &str = "11111111-1111-4111-8111-111111111111";
 const CHAT: &str = "producer";
+const LATER: &str = "2026-11-28T10:00:00.000Z";
+const RESUME: &str = "<garcon-resume-agent ref=\"followup\" chat-id=\"2000000000000000\">Continue.</garcon-resume-agent>";
+const STOP: &str = "<garcon-stop-agent chat-id=\"2000000000000000\" remove=\"true\" />";
 
 async fn native(root: &Path, write: bool) -> String {
     let store = store(root);
     if write {
-        initialize(&store, CHAT, VIEW, &[]);
+        initialize(&store, CHAT, PUBLICATION_VIEW, &[]);
         let message = |content: &str| {
             ChatMessage::Assistant(AssistantMessage {
                 timestamp: AT.into(),
@@ -40,7 +54,7 @@ async fn native(root: &Path, write: bool) -> String {
         store
             .append(
                 CHAT,
-                &transcript_view_id(VIEW).unwrap(),
+                &transcript_view_id(PUBLICATION_VIEW).unwrap(),
                 &publication.drafts,
             )
             .unwrap();
@@ -109,4 +123,453 @@ async fn command_evidence_stays_private_on_ledgers_written_by_either_runtime() {
     let port = tempfile::tempdir().unwrap();
     assert_eq!(native(port.path(), true).await, expected);
     assert_eq!(bun(port.path(), "read"), expected);
+}
+
+struct CommandLedger {
+    store: Rc<TranscriptLedgerStore>,
+    service: Rc<TranscriptLedgerService>,
+    dispatched: Rc<Cell<usize>>,
+    _root: tempfile::TempDir,
+}
+
+impl CommandLedger {
+    fn new(rows: &[LedgerRowDraft]) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let store = store(root.path());
+        initialize(&store, CHAT, VIEW, rows);
+        let dispatched = Rc::new(Cell::new(0));
+        let observe = dispatched.clone();
+        let committed = store.clone();
+        let service = Rc::new(TranscriptLedgerService::new(
+            store.clone(),
+            TranscriptLedgerServiceOptions {
+                command_sink: Some(Rc::new(move |event| {
+                    let GarconCommandDispatch::Request { source, command } = event else {
+                        panic!("expected an addressed command request");
+                    };
+                    assert_eq!((source.chat_id, source.view_id.as_str()), (CHAT, VIEW));
+                    let rows = committed.current_rows(CHAT)?;
+                    let row = &rows[source.request_ordinal as usize - 1];
+                    assert_eq!(
+                        (row.view_id.as_str(), row.ordinal),
+                        (VIEW, source.request_ordinal)
+                    );
+                    let command =
+                        garcon_js::json::Opaque::from_value(serde_json::to_value(command)?);
+                    assert_eq!(&notice_detail(&row.data)["command"], command.as_value());
+                    observe.set(observe.get() + 1);
+                    Ok(())
+                })),
+                ..Default::default()
+            },
+        ));
+        Self {
+            store,
+            service,
+            dispatched,
+            _root: root,
+        }
+    }
+
+    fn append_outcome(&self, title: &str, detail: &Value) {
+        let typed = parse_agent_command_outcome(detail).unwrap();
+        let content = agent_command_outcome_content(&typed).unwrap();
+        self.service
+            .append_notice(
+                CHAT,
+                &transcript_view_id(VIEW).unwrap(),
+                TranscriptNoticeInput {
+                    title: Some(title),
+                    content: &content,
+                    detail: Some(&TranscriptNoticeDetail::AgentCommandOutcome(typed)),
+                    at: Some(AT),
+                },
+            )
+            .unwrap();
+    }
+
+    fn append_imported(&self, rows: &[LedgerRowDraft]) {
+        self.store
+            .append(CHAT, &transcript_view_id(VIEW).unwrap(), rows)
+            .unwrap();
+    }
+
+    fn publish(&self, message: ChatMessage) {
+        self.service
+            .open_producer(CHAT, "codex")
+            .unwrap()
+            .sink()
+            .publish(AgentProducerEvent::Rows {
+                rows: vec![AgentProducedRow {
+                    message,
+                    provider_meta: None,
+                }],
+            })
+            .unwrap();
+    }
+
+    async fn replace_with_imported(&self, rows: &[LedgerRowDraft]) {
+        let replacement = transcript_view_id("imported-view").unwrap();
+        self.store
+            .stage_view(
+                CHAT,
+                StageViewInput {
+                    view_id: replacement.clone(),
+                    content_start_ordinal: 1,
+                    rows,
+                },
+            )
+            .await
+            .unwrap();
+        self.service
+            .replace_current_view(CHAT, &transcript_view_id(VIEW).unwrap(), &replacement)
+            .unwrap();
+    }
+
+    fn project_after_reopen(&self) -> Vec<TranscriptMessage> {
+        self.store.close_chat(CHAT).unwrap();
+        ledger_rows_to_transcript_messages(CHAT, &self.store.current_rows(CHAT).unwrap())
+    }
+}
+
+fn command_assistant(content: &str) -> ChatMessage {
+    ChatMessage::Assistant(AssistantMessage {
+        timestamp: AT.into(),
+        content: content.into(),
+        questions: None,
+    })
+}
+
+fn command_user(content: String) -> ChatMessage {
+    ChatMessage::User(UserMessage {
+        timestamp: LATER.into(),
+        content,
+        images: None,
+        metadata: None,
+        presentation: None,
+    })
+}
+
+async fn import_commands(messages: impl IntoIterator<Item = ChatMessage>) -> Vec<LedgerRowDraft> {
+    imported_drafts(
+        messages.into_iter().map(|message| ImportedRow {
+            message,
+            provider_meta: None,
+            preamble_application: None,
+        }),
+        &|| Ok(AT.into()),
+        &mut EventLoopSteps::new("test:import-command-evidence"),
+        None,
+    )
+    .await
+    .unwrap()
+}
+
+fn result_input(detail: &Value) -> ChatMessage {
+    command_user(garcon_command_result_content(detail).unwrap())
+}
+
+fn outcome_cases() -> [(&'static str, Value); 3] {
+    [
+        (
+            "Start agent",
+            json!({"type":"agent-start-outcome", "ref":"task", "async":true,
+            "requestViewId":VIEW, "requestOrdinal":1, "status":"rejected", "reason":"action-failed"}),
+        ),
+        (
+            "Resume agent",
+            json!({"type":"agent-resume-outcome", "ref":"task", "async":true,
+            "requestViewId":VIEW, "requestOrdinal":1, "status":"rejected", "reason":"action-failed"}),
+        ),
+        (
+            "Schedule prompt",
+            json!({"type":"agent-schedule-outcome", "requestViewId":VIEW,
+            "requestOrdinal":1, "status":"failed", "reason":"action-failed"}),
+        ),
+    ]
+}
+
+fn completed(kind: &str, text: &str, reference: &str, ordinal: u64) -> Value {
+    json!({"type":kind, "ref":reference, "async":false, "requestViewId":VIEW,
+        "requestOrdinal":ordinal, "status":"completed", "chatId":"2000000000000000",
+        "output":{"availability":"available", "completeness":"complete", "text":text}})
+}
+
+fn assert_notice<'a>(
+    row: &'a TranscriptMessage,
+    title: &str,
+    expected: &Value,
+    at: &str,
+) -> &'a str {
+    let ChatMessage::Notice(TranscriptNoticeMessage {
+        title: actual,
+        detail,
+        timestamp,
+        content,
+        ..
+    }) = &row.message
+    else {
+        panic!("expected a public command outcome notice");
+    };
+    assert_eq!(actual.as_deref(), Some(title));
+    assert_eq!(timestamp, at);
+    assert_eq!(serde_json::to_value(detail).unwrap(), *expected);
+    content
+}
+
+fn notice_detail(data: &LedgerRowData) -> &Value {
+    let LedgerRowData::Notice {
+        detail: LedgerNoticeDetail::Other(detail),
+        ..
+    } = data
+    else {
+        panic!("expected stored notice detail");
+    };
+    detail
+}
+
+#[tokio::test]
+async fn preserves_omitted_start_selections_through_commit_and_native_import() {
+    LocalSet::new().run_until(async {
+        for (attrs, model, provider) in [
+            ("", Value::Null, Value::Null),
+            (r#"model="example""#, json!("example"), Value::Null),
+            (r#"provider="example" model="example""#, json!("example"), json!("example")),
+        ] {
+            let ledger = CommandLedger::new(&[]);
+            let message = command_assistant(&format!("<garcon-start-agent ref=\"inherited\" {attrs}>Synthetic child task.</garcon-start-agent>"));
+            ledger.publish(message.clone());
+            let committed = ledger.store.current_rows(CHAT).unwrap();
+            assert_eq!(committed.len(), 1);
+            let detail = notice_detail(&committed[0].data);
+            assert_eq!(detail["type"], "agent-start-request");
+            let command = detail["command"].as_object().unwrap();
+            assert_eq!(command.get("agentId"), Some(&Value::Null));
+            assert_eq!(command.get("model"), Some(&model));
+            assert_eq!(command.get("providerId"), Some(&provider));
+            assert_eq!(ledger.dispatched.get(), 1);
+
+            let drafts = import_commands([message]).await;
+            ledger.replace_with_imported(&drafts).await;
+            assert!(ledger.project_after_reopen().is_empty());
+            let imported = ledger.store.current_rows(CHAT).unwrap();
+            assert_eq!(imported.len(), 1);
+            assert_eq!(notice_detail(&imported[0].data), detail);
+            assert_eq!(ledger.dispatched.get(), 1);
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn commits_private_stop_evidence_before_dispatch_and_imports_it_without_dispatch_or_visible_outcomes()
+ {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = CommandLedger::new(&[]);
+            ledger.publish(command_assistant(&format!("Retained\n{STOP}")));
+            let committed = ledger.store.current_rows(CHAT).unwrap();
+            assert_eq!(committed.len(), 2);
+            let detail = notice_detail(&committed[1].data);
+            assert_eq!(
+                (committed[1].view_id.as_str(), committed[1].ordinal),
+                (VIEW, 2)
+            );
+            assert_eq!(
+                detail["command"],
+                json!({"type":"stop-agent", "chatId":"2000000000000000", "remove":true})
+            );
+            let public = ledger_rows_to_transcript_messages(CHAT, &committed);
+            assert_eq!(public.len(), 1);
+            assert_eq!(public[0].message, command_assistant("Retained"));
+            assert_eq!(ledger.dispatched.get(), 1);
+
+            let mut imported = command_assistant(STOP);
+            let ChatMessage::Assistant(assistant) = &mut imported else {
+                unreachable!()
+            };
+            assistant.timestamp = LATER.into();
+            ledger
+                .replace_with_imported(&import_commands([imported]).await)
+                .await;
+            assert!(ledger.project_after_reopen().is_empty());
+            let rows = ledger.store.current_rows(CHAT).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(notice_detail(&rows[0].data)["type"], "agent-stop-request");
+            let mark = ledger
+                .service
+                .native_activity_state(CHAT)
+                .unwrap()
+                .provider_watermark
+                .unwrap();
+            assert_eq!((mark.ordinal, mark.at.as_str()), (1, LATER));
+            assert_eq!(ledger.dispatched.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn preserves_the_heading_through_native_import_and_reopen() {
+    LocalSet::new()
+        .run_until(async {
+            for (title, detail) in outcome_cases() {
+                let ledger = CommandLedger::new(&[]);
+                ledger.append_outcome(title, &detail);
+                ledger.append_imported(&import_commands([result_input(&detail)]).await);
+                let public = ledger.project_after_reopen();
+                assert_eq!(public.len(), 2);
+                assert_notice(&public[0], title, &detail, AT);
+                assert_notice(&public[1], title, &detail, LATER);
+                assert_eq!(ledger.dispatched.get(), 0);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn preserves_trailing_carriage_returns_in_imported_output() {
+    let exact = "\nSynthetic answer.\r";
+    for (kind, title) in [
+        ("agent-start-outcome", "Start agent"),
+        ("agent-resume-outcome", "Resume agent"),
+    ] {
+        let ledger = CommandLedger::new(&[]);
+        let outcome = completed(kind, exact, "exact-output", 1);
+        ledger.append_imported(&import_commands([result_input(&outcome)]).await);
+        let public = ledger.project_after_reopen();
+        assert_eq!(public.len(), 1);
+        let content = assert_notice(&public[0], title, &outcome, LATER);
+        assert!(content.ends_with(exact));
+    }
+}
+
+#[tokio::test]
+async fn appends_a_48_kib_decoded_completion_notice_and_imports_paired_resume_results_without_executing()
+ {
+    LocalSet::new()
+        .run_until(async {
+            let ledger = CommandLedger::new(&[]);
+            let exact = "x".repeat(48 * 1024);
+            let detail = completed("agent-resume-outcome", &exact, "followup", 3);
+            ledger.append_outcome("Resume agent", &detail);
+            let before = ledger.project_after_reopen();
+            assert!(assert_notice(&before[0], "Resume agent", &detail, AT).ends_with(&exact));
+
+            let drafts = import_commands([command_assistant(RESUME), result_input(&detail)]).await;
+            assert_eq!(drafts.len(), 2);
+            let LedgerRowData::Notice {
+                detail: LedgerNoticeDetail::Other(request),
+                ..
+            } = &drafts[0].data
+            else {
+                panic!("expected a private resume request");
+            };
+            assert_eq!(request["type"], "agent-resume-request");
+            ledger.replace_with_imported(&drafts).await;
+            let after = ledger.project_after_reopen();
+            assert_eq!(after.len(), 1);
+            assert_eq!(after[0].ordinal.0, 2.0);
+            assert_eq!(
+                assert_notice(&after[0], "Resume agent", &detail, LATER),
+                assert_notice(&before[0], "Resume agent", &detail, AT)
+            );
+            let mark = ledger
+                .service
+                .native_activity_state(CHAT)
+                .unwrap()
+                .provider_watermark
+                .unwrap();
+            assert_eq!((mark.ordinal, mark.at.as_str()), (2, LATER));
+            assert_eq!(ledger.dispatched.get(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn imports_requests_without_actions_and_preserves_historical_correlation_when_ordinals_shift()
+{
+    LocalSet::new().run_until(async {
+        let ledger = CommandLedger::new(&[LedgerRowDraft {
+            at: AT.into(), provider_meta: None,
+            data: LedgerRowData::Notice {
+                message: "Synthetic local-only notice".into(), detail: LedgerNoticeDetail::Other(json!({}).into()),
+            },
+        }]);
+        let requests = command_assistant("<garcon-start-agent ref=\"task\" async=\"true\">Synthetic task.</garcon-start-agent>\n<garcon-schedule every=\"5m\" />");
+        ledger.publish(requests.clone());
+        assert_eq!(ledger.dispatched.get(), 2);
+        let start = json!({"type":"agent-start-outcome", "ref":"task", "async":true,
+            "requestViewId":VIEW, "requestOrdinal":2, "status":"accepted", "chatId":"2000000000000000"});
+        let schedule = json!({"type":"agent-schedule-outcome", "requestViewId":VIEW,
+            "requestOrdinal":3, "status":"failed", "reason":"limit-reached"});
+        let action = command_user("<garcon-schedule-action />".into());
+        let drafts = import_commands([requests, result_input(&start), result_input(&schedule), action.clone()]).await;
+        assert_eq!(drafts.len(), 5);
+        assert_eq!(drafts[2].at, LATER);
+        assert_eq!(notice_detail(&drafts[2].data)["nativeResultInput"], true);
+        ledger.replace_with_imported(&drafts).await;
+        let persisted = ledger.store.current_rows(CHAT).unwrap();
+        for (index, kind) in ["agent-start-request", "agent-schedule-request"].into_iter().enumerate() {
+            assert_eq!(persisted[index].ordinal, index as u64 + 1);
+            assert_eq!(notice_detail(&persisted[index].data)["type"], kind);
+        }
+        let public = ledger.project_after_reopen();
+        assert_eq!(public.len(), 3);
+        assert_notice(&public[0], "Start agent", &start, LATER);
+        assert_notice(&public[1], "Schedule prompt", &schedule, LATER);
+        assert_eq!(public[2].message, action);
+        let frozen = frozen_drafts(public.into_iter().take(2).map(|row| row.message), &|| Ok(AT.into()),
+            &mut EventLoopSteps::new("test:freeze-command-evidence"), None).await.unwrap();
+        assert!(frozen.is_empty());
+        assert_eq!(ledger.dispatched.get(), 2);
+    }).await;
+}
+
+#[tokio::test]
+async fn counts_only_imported_results_as_native_evidence() {
+    for (_, detail) in outcome_cases() {
+        let ledger = CommandLedger::new(&[LedgerRowDraft {
+            at: AT.into(),
+            data: LedgerRowData::ProviderRow {
+                message: command_assistant("Response"),
+            },
+            provider_meta: None,
+        }]);
+        let assert_mark = |ordinal, at| {
+            let mark = ledger
+                .service
+                .native_activity_state(CHAT)
+                .unwrap()
+                .provider_watermark
+                .unwrap();
+            assert_eq!((mark.ordinal, mark.at.as_str()), (ordinal, at));
+        };
+        let local_notice = |flag: Option<Value>, at: &str| {
+            let mut detail = detail.clone();
+            if let Some(flag) = flag {
+                detail["nativeResultInput"] = flag;
+            }
+            LedgerRowDraft {
+                at: at.into(),
+                provider_meta: None,
+                data: LedgerRowData::Notice {
+                    message: "Ordinary local outcome".into(),
+                    detail: LedgerNoticeDetail::Other(detail.into()),
+                },
+            }
+        };
+        for flag in [
+            None,
+            Some(json!(false)),
+            Some(json!("true")),
+            Some(json!(1)),
+        ] {
+            ledger.append_imported(&[local_notice(flag, LATER)]);
+            assert_mark(1, AT);
+        }
+        ledger.append_imported(&import_commands([result_input(&detail)]).await);
+        assert_mark(6, LATER);
+        ledger.append_imported(&[local_notice(None, "2026-11-28T11:00:00.000Z")]);
+        ledger.store.close_chat(CHAT).unwrap();
+        assert_mark(6, LATER);
+    }
 }

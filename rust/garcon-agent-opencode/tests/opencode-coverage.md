@@ -10,6 +10,12 @@ A title is **missing** when no Rust test, recording or suite covers it; a note
 then names the nearest partial evidence. A Rust test that carries a title under
 another name is named, and still needs the original's name.
 
+## opencode-supervisor.test.ts
+
+| Original title | Rust counterpart |
+| --- | --- |
+| stops the provider before shutdown diagnostics can block supervisor exit | `src/agents/opencode/server_instance.rs` `stops_the_provider_before_shutdown_diagnostics_can_block_supervisor_exit`: the Rust process observer stops the fixture's provider before escalating against its wrapper, whose diagnostic pipe cannot drain. The original suite still tests its own TypeScript fixture. |
+
 ## integration.test.js
 
 | Original title | Rust counterpart or missing assertion |

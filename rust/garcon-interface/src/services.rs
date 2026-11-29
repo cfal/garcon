@@ -19,6 +19,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+use crate::execution::AgentExecutionAdmission;
 use crate::execution_v5::{AgentExecutionHandle, AgentResumeRequestV5};
 use crate::resources::{
     AgentProducerBinding, AgentResourceRef, ExecutorCallOptions, ExecutorResult,
@@ -254,6 +255,16 @@ pub trait AgentCompaction {
         request: AgentResumeRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle>;
+
+    // Local compaction can read the caller's reason; the link forwards only cancellation.
+    async fn compact_with_admission(
+        &self,
+        request: AgentResumeRequestV5,
+        options: Option<ExecutorCallOptions>,
+        _admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        self.compact(request, options).await
+    }
 }
 
 #[async_trait(?Send)]

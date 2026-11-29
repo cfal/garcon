@@ -717,8 +717,8 @@ async fn workbench_reads_head_only_for_working_deletions_and_preserves_tab_confl
  {
     LocalSet::new().run_until(async {
         use std::ffi::OsString;
-        use std::os::unix::fs::PermissionsExt;
 
+        use garcon_cases::fixtures::write_executable;
         use garcon_contract::git::{GitReviewBodyState, GitReviewLimitReason};
         use crate::ChildEnvironment;
         use super::operation_context::with_git_operation_with_environment;
@@ -743,11 +743,11 @@ async fn workbench_reads_head_only_for_working_deletions_and_preserves_tab_confl
         let path = std::env::var_os("PATH").unwrap();
         let real_git = std::env::split_paths(&path).map(|dir| dir.join("git"))
             .find(|candidate| candidate.is_file()).unwrap();
-        tokio::fs::write(
+        write_executable(
             &script,
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$REVIEW_TEST_LOG\"\nexec \"$REVIEW_TEST_GIT\" \"$@\"\n",
-        ).await.unwrap();
-        tokio::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).await.unwrap();
+            0o755,
+        ).unwrap();
         let env: ChildEnvironment = std::env::vars_os().filter(|(key, _)| key != "PATH").chain([
             (OsString::from("PATH"), tools.path().as_os_str().into()), ("REVIEW_TEST_LOG".into(), log.as_os_str().into()),
             ("REVIEW_TEST_GIT".into(), real_git.into_os_string()),

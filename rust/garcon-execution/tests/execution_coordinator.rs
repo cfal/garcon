@@ -66,6 +66,8 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "support/admission_abort.rs"]
 mod admission_abort;
+#[path = "support/cwd_write_failure.rs"]
+mod cwd_write_failure;
 #[path = "support/delete_command.rs"]
 mod delete_command;
 #[path = "support/permission_commands.rs"]
@@ -368,6 +370,14 @@ fn fixture_with_ids(
     scenario: &str,
     new_id: impl Fn() -> String + 'static,
 ) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
+    fixture_with_settlement(scenario, new_id, None)
+}
+
+fn fixture_with_settlement(
+    scenario: &str,
+    new_id: impl Fn() -> String + 'static,
+    settlement: Option<Rc<dyn WorkingDirectorySettlementPort>>,
+) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
     let ports = Rc::new(Ports {
         stopped: RefCell::default(),
         scenario: scenario.into(),
@@ -416,7 +426,7 @@ fn fixture_with_ids(
             controls: repository,
             options: ChatExecutionCoordinatorOptions {
                 host: ports.clone(),
-                working_directory_settlement: Some(ports.clone()),
+                working_directory_settlement: settlement.or_else(|| Some(ports.clone())),
                 project_admission: ports.clone(),
                 attachment_admission: ports.clone(),
                 selection_admission_lock: Rc::new(KeyedLock::new()),
@@ -1650,7 +1660,7 @@ async fn pauses_waiting_literal_work_after_a_direct_terminal_failure() {
                         .await
                         .unwrap();
                     execution.check_chat_idle(CHAT).await.unwrap();
-                    assert_paused_literal_turn(&execution, &ports).await;
+                    assert_paused_literal_turn(&execution, &ports, CHAT).await;
                 })
                 .await
                 .unwrap();
@@ -1659,8 +1669,12 @@ async fn pauses_waiting_literal_work_after_a_direct_terminal_failure() {
         .await;
 }
 
-async fn assert_paused_literal_turn(execution: &ChatExecutionCoordinator, ports: &Ports) {
-    let control = execution.read_chat_execution_control(CHAT).await.unwrap();
+async fn assert_paused_literal_turn(
+    execution: &ChatExecutionCoordinator,
+    ports: &Ports,
+    chat: &str,
+) {
+    let control = execution.read_chat_execution_control(chat).await.unwrap();
     assert!(
         matches!(control.pause.unwrap().kind, QueuePauseKind::TurnFailed { turn_id, .. } if turn_id == "first")
     );
@@ -1674,7 +1688,7 @@ async fn assert_paused_literal_turn(execution: &ChatExecutionCoordinator, ports:
             .count(),
         1
     );
-    assert!(!execution.owns_execution(CHAT));
+    assert!(!execution.owns_execution(chat));
 }
 
 #[tokio::test]
@@ -1700,7 +1714,7 @@ async fn pauses_literal_work_when_direct_admission_fails_before_a_terminal_exist
             .await
             .unwrap();
             assert_eq!(result.unwrap_err().to_string(), "Unavailable executable");
-            assert_paused_literal_turn(&execution, &ports).await;
+            assert_paused_literal_turn(&execution, &ports, CHAT).await;
         })
         .await;
 }

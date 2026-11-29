@@ -10,6 +10,12 @@ import { join } from 'node:path';
 export type Outcome = 'pass' | 'fail' | 'skip';
 export type JunitReport = Map<string, Outcome[]>;
 
+export interface JunitFailure {
+  key: string;
+  index: number;
+  text: string;
+}
+
 interface PositionalPairing {
   test: string;
   paired: number;
@@ -17,8 +23,12 @@ interface PositionalPairing {
   candidate: number;
 }
 
-const decodeEntities = (text: string) => text
-  .replaceAll('&quot;', '"').replaceAll('&apos;', '\'').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+const entities: Readonly<Record<string, string>> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' };
+const decodeEntities = (text: string) => text.replace(/&(quot|apos|lt|gt|amp|#x[0-9a-fA-F]+|#\d+);/g, (entity, name: string) => {
+  if (!name.startsWith('#')) return entities[name]!;
+  const point = Number(name.startsWith('#x') ? `0${name.slice(1)}` : name.slice(1));
+  return point <= 0x10ffff ? String.fromCodePoint(point) : entity;
+});
 
 function attribute(tag: string, name: string): string {
   return decodeEntities(new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1] ?? '');
@@ -36,8 +46,12 @@ function testLabel(key: string): string {
   return junitTestIdentity(key).filter(Boolean).join(' > ');
 }
 
+export function occurrenceLabel(test: string, index: number, count: number): string {
+  return count > 1 ? `${test} (occurrence ${index + 1})` : test;
+}
+
 // Groups by file, describe path, and name, retaining XML order within a group.
-export function parseJunit(xml: string): JunitReport {
+export function parseJunit(xml: string, failures?: JunitFailure[]): JunitReport {
   const outcomes: JunitReport = new Map();
   const testcase = /<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g;
   for (const match of xml.matchAll(testcase)) {
@@ -46,6 +60,11 @@ export function parseJunit(xml: string): JunitReport {
     const key = junitTestKey(attribute(tag, 'file'), attribute(tag, 'classname'), attribute(tag, 'name'));
     const outcome: Outcome = /<(failure|error)\b/.test(body) ? 'fail' : /<skipped\b/.test(body) ? 'skip' : 'pass';
     const group = outcomes.get(key);
+    if (failures && outcome === 'fail') {
+      const match = /<(failure|error)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/.exec(body);
+      const text = decodeEntities(match?.[3] ?? '').trim() || attribute(match?.[2] ?? '', 'message');
+      failures.push({ key, index: group?.length ?? 0, text });
+    }
     if (group) group.push(outcome);
     else outcomes.set(key, [outcome]);
   }
@@ -90,7 +109,7 @@ export function compareOutcomes(
     for (let index = 0; index < count; index++) {
       const expected = left.at(index);
       const actual = right.at(index);
-      const occurrence = repeated ? `${test} (occurrence ${index + 1})` : test;
+      const occurrence = occurrenceLabel(test, index, count);
       if (expected !== actual) differences.push({
         test: occurrence,
         expected: expected ?? 'absent', actual: actual ?? 'absent',

@@ -2,6 +2,7 @@
 //!
 //! Ports `server/common/`, one module per TypeScript file.
 
+pub mod abort_signal;
 pub mod abortable_wait;
 pub mod bounded_text_stream;
 pub mod chat_board_error;

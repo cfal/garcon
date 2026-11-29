@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use garcon_agents_common::{
     execution::{
         admission::assert_execution_open,
-        resolve_endpoint::resolve_agent_endpoint,
+        resolve_endpoint::resolve_agent_endpoint_with_admission,
         runtime_events::{
             AgentRuntimeEvent, AgentRuntimeExecution, AgentRuntimeExecutionContext,
             AgentRuntimePublisher, AgentRuntimeResumeRequest, AgentRuntimeStartRequest,
@@ -222,10 +222,10 @@ impl ClaudeExecution {
         &self,
         context: &AgentRuntimeExecutionContext,
     ) -> ExecutorResult<Option<IndexMap<String, String>>> {
-        let endpoint = resolve_agent_endpoint(
+        let endpoint = resolve_agent_endpoint_with_admission(
             self.host.api_providers.as_ref(),
             context.endpoint.clone(),
-            context.admission.signal(),
+            context.admission.as_ref(),
         )
         .await?;
         let mut environment = build_claude_host_environment(&self.config)?;

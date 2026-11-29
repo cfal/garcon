@@ -8,6 +8,15 @@ if (mode === 'stubborn') process.on('SIGTERM', () => {});
 if (trace) appendFileSync(trace, JSON.stringify({ argv: process.argv.slice(2) }) + '\n');
 const input = createInterface({ input: process.stdin });
 const write = (value: unknown) => process.stdout.write(JSON.stringify(value) + '\n');
+function replyAfterRelease(release: string | undefined, frame: unknown) {
+  if (!release) { write(frame); return; }
+  const timer = setInterval(() => {
+    if (!existsSync(release)) return;
+    clearInterval(timer);
+    write(frame);
+  }, 5);
+  timer.unref();
+}
 let threadListAttempts = 0;
 let utilityRequestId: number | undefined;
 let utilityResponses = 0;
@@ -60,7 +69,8 @@ for await (const line of input) {
       } else if (mode === 'utility-overload' && params.cursor === null) {
         write({ id, result: { data: [], nextCursor: 'second-page' } });
       } else {
-        write({ id, result: { data, nextCursor: null } });
+        replyAfterRelease(process.env.SYNTHETIC_CODEX_DISCOVERY_RELEASE,
+          { id, result: { data, nextCursor: null } });
       }
       break;
     }
@@ -181,17 +191,7 @@ for await (const line of input) {
           },
         } });
       }
-      const release = process.env.SYNTHETIC_CODEX_SETTINGS_RELEASE;
-      if (release) {
-        const timer = setInterval(() => {
-          if (!existsSync(release)) return;
-          clearInterval(timer);
-          write({ id, result: {} });
-        }, 5);
-        timer.unref();
-        break;
-      }
-      write({ id, result: {} });
+      replyAfterRelease(process.env.SYNTHETIC_CODEX_SETTINGS_RELEASE, { id, result: {} });
       break;
     }
     case 'stall':
@@ -206,7 +206,7 @@ for await (const line of input) {
       if (mode === 'interrupt-reject' || mode === 'interrupt-terminal-reject') {
         write({ id, error: { code: -32603, message: 'Synthetic interruption failure' } });
       } else {
-        write({ id, result: {} });
+        replyAfterRelease(process.env.SYNTHETIC_CODEX_INTERRUPT_RELEASE, { id, result: {} });
       }
       break;
     case 'turn/steer':

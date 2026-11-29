@@ -49,6 +49,8 @@ async fn start_local(
 
 #[cfg(test)]
 mod tests {
+    mod validate_start;
+
     use std::{collections::BTreeMap, path::Path};
 
     use garcon_controller::{

@@ -30,3 +30,32 @@ pub(super) fn git_route_failure(error: &(dyn Error + 'static)) -> RouteResult {
         .map(Some))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use garcon_contract::git_error::{GIT_ERROR_STATUS, GitServiceError};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[test]
+    fn maps_each_git_service_error_to_the_status_and_code_of_its_row() {
+        for (code, status) in GIT_ERROR_STATUS {
+            let error = GitServiceError::new(*code, "Synthetic failure");
+            let response = git_route_failure(&error).unwrap();
+            assert_eq!(response.status().as_u16(), *status, "{code}");
+            let body: Value =
+                garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap();
+            assert_eq!(
+                body,
+                json!({
+                    "success": false,
+                    "error": "Synthetic failure",
+                    "errorCode": code.as_str(),
+                    "retryable": false,
+                }),
+                "{code}"
+            );
+        }
+    }
+}

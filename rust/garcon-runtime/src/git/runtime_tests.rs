@@ -374,7 +374,8 @@ async fn review_diagnostic_fields_follow_the_bun_runtime_order() {
 async fn worker_path_is_inherited_and_truncation_follows_diagnostics_for_commit_and_stage() {
     LocalSet::new().run_until(async {
         use std::ffi::OsString;
-        use std::os::unix::fs::PermissionsExt;
+
+        use garcon_cases::fixtures::write_executable;
         use garcon_contract::git::{CommitOptions, GitStageMode, StagePathsOptions};
 
         let repo = GitFixture::with_commit().await;
@@ -392,8 +393,7 @@ async fn worker_path_is_inherited_and_truncation_follows_diagnostics_for_commit_
         assert_eq!(missing.downcast_ref::<GitServiceError>().unwrap().code, Code::GIT_MISSING);
 
         let git = tools.path().join("git");
-        tokio::fs::write(&git, "#!/bin/sh\ncase \"$1\" in\n commit|add) /usr/bin/head -c 40000 /dev/zero | /usr/bin/tr '\\000' x ;;\n *) exec \"$RUNTIME_TEST_REAL_GIT\" \"$@\" ;;\nesac\n").await.unwrap();
-        tokio::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).await.unwrap();
+        write_executable(&git, "#!/bin/sh\ncase \"$1\" in\n commit|add) /usr/bin/head -c 40000 /dev/zero | /usr/bin/tr '\\000' x ;;\n *) exec \"$RUNTIME_TEST_REAL_GIT\" \"$@\" ;;\nesac\n", 0o755).unwrap();
         assert_eq!(runtime.get_status(request, None).await.unwrap().result.branch, "main");
         let head = repo.run(&["rev-parse", "HEAD"]).await;
         tokio::fs::write(repo.path().join(".git/MERGE_HEAD"), head).await.unwrap();

@@ -1,8 +1,13 @@
-use std::path::Path;
+use std::{cell::Cell, path::Path};
 use std::{net::SocketAddr, time::Duration};
 
+use bytes::Bytes;
 use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
-use http::{Request, header::CACHE_CONTROL};
+use http::{
+    Request,
+    header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH},
+};
+use serde_json::json;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpStream,
@@ -12,7 +17,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     file_response::buffered_body,
-    http_route::invoke_raw_route,
+    http_request::HttpAuthentication,
+    http_route::{HttpRouteOptions, HttpRouter, invoke_raw_route},
     http_route_types::RouteBody,
     listener::{Listener, RequestBody},
 };
@@ -29,6 +35,36 @@ fn runtime(path: &Path) -> Rc<TicketRuntime> {
             clock: Rc::new(garcon_js::ManualClock::new(1_735_776_000_000)),
         },
     ))
+}
+
+async fn call(
+    route: &Route,
+    method: Method,
+    path: &str,
+    body: Bytes,
+    principal: Option<ServerPrincipal>,
+    length_hint: Option<usize>,
+) -> (StatusCode, Bytes) {
+    let url = Url::parse(&format!("http://localhost{path}")).unwrap();
+    let mut request = Request::builder().method(method).uri(url.as_str());
+    if let Some(length) = length_hint {
+        request = request.header(CONTENT_LENGTH, length.to_string());
+    }
+    let reply = invoke_raw_route(
+        route,
+        request
+            .body(RequestBody::buffered(body, Default::default()))
+            .unwrap(),
+        url,
+        HttpRouteContext::new(principal, ([127, 0, 0, 1], 12345).into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+    let (parts, RouteBody::Buffered(Some(body))) = reply.into_parts() else {
+        panic!("expected ticket JSON");
+    };
+    (parts.status, body)
 }
 
 async fn post_chunks(runtime: &Rc<TicketRuntime>, chunks: &[&[u8]], end: bool) -> (u16, Value) {
@@ -112,12 +148,29 @@ async fn post_chunks(runtime: &Rc<TicketRuntime>, chunks: &[&[u8]], end: bool) -
 }
 
 #[tokio::test]
-async fn bounds_streamed_bodies_without_waiting_for_excess_input() {
+async fn bounds_streamed_bodies_without_trusting_content_length_and_cancels_excess_input() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let runtime = runtime(root.path());
             let limit = garcon_contract::tickets::TICKET_LIMITS.request_bytes;
+            let routes = create_ticket_routes(&runtime);
+            let path = "/api/v1/tickets/mutate";
+            let (status, bytes) = call(
+                &routes[path][&Method::POST],
+                Method::POST,
+                path,
+                Bytes::from(vec![b'x'; limit + 1]),
+                Some(ServerPrincipal::Local),
+                Some(1),
+            )
+            .await;
+            assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+            assert_eq!(
+                garcon_js::json::from_slice::<Value>(&bytes).unwrap()["errorCode"],
+                "TICKET_REQUEST_TOO_LARGE"
+            );
+
             let (status, body) = post_chunks(&runtime, &[&vec![b'x'; limit], b"x"], false).await;
             assert_eq!(status, 413);
             assert_eq!(body["errorCode"], "TICKET_REQUEST_TOO_LARGE");
@@ -132,6 +185,275 @@ async fn bounds_streamed_bodies_without_waiting_for_excess_input() {
             );
         })
         .await;
+}
+
+#[tokio::test]
+async fn authenticates_every_route_before_accessing_storage_or_request_bodies() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("missing");
+    let runtime = runtime(&missing);
+    let routes = create_ticket_routes(&runtime);
+    for (path, methods) in routes {
+        for (method, route) in methods {
+            let (status, body) = call(
+                &route,
+                method,
+                &path,
+                Bytes::from_static(b"\xff"),
+                None,
+                Some(usize::MAX),
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+            assert_eq!(
+                garcon_js::json::from_slice::<Value>(&body).unwrap()["errorCode"],
+                "TICKET_UNAUTHORIZED",
+                "{path}"
+            );
+        }
+    }
+    assert!(!missing.exists());
+}
+
+#[tokio::test]
+async fn keeps_no_store_on_production_wrapped_authentication_failures_for_every_ticket_endpoint() {
+    use garcon_stores::auth::{
+        passwords::BunPasswords, service::AuthService, store::AuthAccountStore, token::AuthTokens,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path());
+    let routes = create_ticket_routes(&runtime);
+    let requests: Vec<_> = routes
+        .iter()
+        .flat_map(|(path, methods)| {
+            methods
+                .keys()
+                .map(move |method| (path.clone(), method.clone()))
+        })
+        .collect();
+    let clock = Rc::new(garcon_js::ManualClock::new(1000));
+    let store = AuthAccountStore::open(root.path().to_str().unwrap(), clock.clone())
+        .await
+        .unwrap();
+    let auth = Rc::new(AuthService::new(
+        store,
+        AuthTokens::new("30d".into(), clock.clone()),
+        Rc::new(BunPasswords),
+        clock,
+    ));
+    let router = HttpRouter::new(
+        routes,
+        HttpRouteOptions {
+            base_path: String::new(),
+            auth_disabled: false,
+            compression_enabled: false,
+            server_instance_id: None,
+            shutting_down: Rc::new(Cell::new(false)),
+            unported_log: None,
+        },
+        Rc::new(HttpAuthentication::new(
+            auth,
+            "fixture-local-capability".into(),
+        )),
+    )
+    .unwrap();
+
+    for (path, method) in requests {
+        for authorization in [None, Some("Bearer synthetic-invalid-token")] {
+            let mut request = Request::builder()
+                .uri(format!("http://localhost{path}"))
+                .method(method.clone());
+            if let Some(value) = authorization {
+                request = request.header(AUTHORIZATION, value);
+            }
+            let reply = router
+                .handle(
+                    request
+                        .body(RequestBody::buffered(Bytes::new(), Default::default()))
+                        .unwrap(),
+                    ([127, 0, 0, 1], 12345).into(),
+                )
+                .await;
+            assert_eq!(reply.status(), StatusCode::UNAUTHORIZED, "{path}");
+            assert_eq!(reply.headers()[CACHE_CONTROL], "no-store", "{path}");
+        }
+    }
+    assert!(
+        runtime
+            .service()
+            .unwrap()
+            .list(&json!({}))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn rejects_duplicate_unknown_query_fields_invalid_body_bytes_and_over_budget_encoded_bodies()
+{
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path());
+    let routes = create_ticket_routes(&runtime);
+    for suffix in [
+        "?limit=1&limit=2",
+        "?beforeNumber=2",
+        "/counts?limit=1",
+        "/bootstrap?extra=1",
+        "/history?ticketId=G-1&expectedCollectionRevision=0",
+    ] {
+        let path = format!("/api/v1/tickets{suffix}");
+        let route = &routes[path.split('?').next().unwrap()][&Method::GET];
+        let (status, _) = call(
+            route,
+            Method::GET,
+            &path,
+            Bytes::new(),
+            Some(ServerPrincipal::Local),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+    }
+
+    let oversized = json!({"requestId":"00000000-0000-4000-8000-000000000001",
+        "expectedStoreId": runtime.service().unwrap().store_id(), "payload": {"action":"create",
+        "input":{"title":"Synthetic", "project":"Frozen", "description":"\n".repeat(48 * 1024)}}});
+    let path = "/api/v1/tickets/mutate";
+    for (payload, expected_status, code) in [
+        (
+            Bytes::from(oversized.to_string()),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "TICKET_REQUEST_TOO_LARGE",
+        ),
+        (
+            Bytes::from_static(b"{"),
+            StatusCode::BAD_REQUEST,
+            "TICKET_VALIDATION_FAILED",
+        ),
+        (
+            Bytes::from_static(b"\xff"),
+            StatusCode::BAD_REQUEST,
+            "TICKET_VALIDATION_FAILED",
+        ),
+    ] {
+        let (status, body) = call(
+            &routes[path][&Method::POST],
+            Method::POST,
+            path,
+            payload,
+            Some(ServerPrincipal::Local),
+            None,
+        )
+        .await;
+        assert_eq!(status, expected_status);
+        assert_eq!(
+            garcon_js::json::from_slice::<Value>(&body).unwrap()["errorCode"],
+            code
+        );
+    }
+    assert!(
+        runtime
+            .service()
+            .unwrap()
+            .list(&json!({}))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+}
+
+async fn mutate(
+    routes: &RouteMap<Route>,
+    store_id: &str,
+    sequence: u32,
+    payload: Value,
+) -> (StatusCode, Value) {
+    let path = "/api/v1/tickets/mutate";
+    let envelope = json!({"requestId": format!("00000000-0000-4000-8000-{sequence:012}"),
+        "expectedStoreId": store_id, "payload": payload});
+    let (status, body) = call(
+        &routes[path][&Method::POST],
+        Method::POST,
+        path,
+        Bytes::from(envelope.to_string()),
+        Some(ServerPrincipal::Local),
+        None,
+    )
+    .await;
+    (status, garcon_js::json::from_slice(&body).unwrap())
+}
+
+#[tokio::test]
+async fn keeps_immutable_history_continuation_valid_after_newer_events_append() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path());
+    let store_id = runtime.service().unwrap().store_id().to_owned();
+    let routes = create_ticket_routes(&runtime);
+    let (status, created) = mutate(
+        &routes,
+        &store_id,
+        1,
+        json!({"action":"create","input":{"title":"Synthetic","project":"Frozen"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let ticket_id = created["ticket"]["id"].as_str().unwrap();
+    for number in 2..=5 {
+        assert_eq!(
+            mutate(
+                &routes,
+                &store_id,
+                number,
+                json!({"action":"comment","ticketId":ticket_id,"body":format!("Comment {number}")})
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+    }
+
+    let path = "/api/v1/tickets/history";
+    let route = &routes[path][&Method::GET];
+    let history = |query: String| async move {
+        let (status, body) = call(
+            route,
+            Method::GET,
+            &query,
+            Bytes::new(),
+            Some(ServerPrincipal::Local),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        garcon_js::json::from_slice::<Value>(&body).unwrap()
+    };
+    let first = history(format!("{path}?ticketId={ticket_id}&limit=2")).await;
+    let before = first["nextBeforeSequence"].as_u64().unwrap();
+    assert_eq!(
+        mutate(
+            &routes,
+            &store_id,
+            6,
+            json!({"action":"comment","ticketId":ticket_id,"body":"Newer comment"})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let second = history(format!(
+        "{path}?ticketId={ticket_id}&limit=100&beforeSequence={before}"
+    ))
+    .await;
+    let sequences: Vec<_> = second["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(first["items"].as_array().unwrap())
+        .map(|item| item["sequence"].as_u64().unwrap())
+        .collect();
+    assert_eq!(sequences, [1, 2, 3, 4, 5]);
 }
 
 #[tokio::test]

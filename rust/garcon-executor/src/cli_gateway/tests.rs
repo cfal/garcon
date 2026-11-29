@@ -3,7 +3,17 @@ use std::future::Future;
 use garcon_base::executor_connection_url::create_executor_secret;
 use garcon_base::server_runtime::create_server_runtime_proof;
 use garcon_base::subscription::Subscription;
+use garcon_contract::ask_user_question_response::{
+    ASK_USER_QUESTION_TEXT_MAX_BYTES, normalize_ask_user_question_decision_response,
+};
+use garcon_contract::async_user_questions::{
+    async_question_reply_text, parse_async_question_reply,
+};
+use garcon_contract::chat_command_contracts::{
+    parse_agent_run_command_request, parse_steer_command_request,
+};
 use garcon_contract::server_runtime::{ServerRuntimeIdentity, parse_cli_runtime_descriptor};
+use garcon_link::cli_protocol::CLI_ENVELOPE_BYTES;
 use garcon_link::link_handshake::LinkRole;
 use garcon_link::rpc::RpcHandler;
 use garcon_link::websocket_link::{WebSocketLink, WebSocketLinkOptions};
@@ -446,6 +456,233 @@ async fn forwards_http_status_retry_metadata_and_bounded_envelopes() {
             assert!(reply.headers.contains("retry-after: 2"));
         }
         assert_eq!(calls.get(), 5);
+        f.close().await;
+    }).await;
+}
+
+#[tokio::test]
+async fn preserves_activity_status_in_list_and_snapshot_responses() {
+    test(async {
+        const CHAT: &str = "1000000000000001";
+        let activity = Rc::new(Cell::new(None));
+        let f = Fixture::new(Rc::new({
+            let activity = activity.clone();
+            move |call, _, _, _| {
+                let snapshot = match call.request["http"]["operation"].as_str() {
+                    Some("GET /api/v1/chats") => false,
+                    Some("GET /api/v1/chats/snapshot") => {
+                        assert_eq!(
+                            call.request["http"]["query"],
+                            json!([["chatId", CHAT], ["limit", "0"]])
+                        );
+                        true
+                    }
+                    _ => panic!("unexpected operation"),
+                };
+                let chat = json!({"id": CHAT, "activityStatus": activity.get()});
+                let body = if snapshot {
+                    json!({"chat": chat})
+                } else {
+                    json!({"sessions": [chat]})
+                };
+                Box::pin(async move { Ok(Some(reply(json!({"status": 200, "body": body})))) })
+            }
+        }))
+        .await;
+        let headers = format!("{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\n", f.auth());
+        for status in [
+            Some("working"),
+            Some("complete"),
+            Some("error"),
+            Some("pending-user-action"),
+            None,
+        ] {
+            activity.set(status);
+            let chat = json!({"id": CHAT, "activityStatus": status});
+            let list = f.request("GET /api/v1/chats", &headers, b"").await;
+            assert_eq!(list.status, 200);
+            assert_eq!(list.body, json!({"sessions": [chat]}));
+            let snapshot = f
+                .request(
+                    &format!("GET /api/v1/chats/snapshot?chatId={CHAT}&limit=0"),
+                    &headers,
+                    b"",
+                )
+                .await;
+            assert_eq!(snapshot.status, 200);
+            assert_eq!(snapshot.body, json!({"chat": chat}));
+        }
+        f.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn preserves_transcript_overload_responses_through_the_executor_gateway() {
+    test(async {
+        let envelope = json!({
+            "success": false, "errorCode": "TRANSCRIPT_WORK_BUSY",
+            "error": "Transcript capacity is full", "retryable": true,
+        });
+        let f = Fixture::new(Rc::new({
+            let envelope = envelope.clone();
+            move |call, _, _, _| {
+                assert_eq!(
+                    call.request["http"]["operation"],
+                    "GET /api/v1/chats/export"
+                );
+                assert_eq!(
+                    call.request["http"]["query"],
+                    json!([["chatId", "1234567890123456"], ["format", "xml"]])
+                );
+                let body = envelope.clone();
+                Box::pin(async move { Ok(Some(reply(json!({"status": 503, "body": body})))) })
+            }
+        }))
+        .await;
+        let headers = format!("{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\n", f.auth());
+        let response = f
+            .request(
+                "GET /api/v1/chats/export?chatId=1234567890123456&format=xml",
+                &headers,
+                b"",
+            )
+            .await;
+        assert_eq!(response.status, 503);
+        assert_eq!(response.body, envelope);
+        f.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn forwards_correlated_question_replies_unchanged_through_both_input_routes() {
+    test(async {
+        const STEER: &str = "POST /api/v1/chats/steer";
+        let f = Fixture::new(Rc::new(|call, _, _, _| {
+            Box::pin(async move {
+                let request = &call.request["http"]["body"];
+                let body = match call.request["http"]["operation"].as_str() {
+                    Some(RUN) => serde_json::to_value(parse_agent_run_command_request(request).unwrap()),
+                    Some(STEER) => serde_json::to_value(parse_steer_command_request(request).unwrap()),
+                    _ => panic!("unexpected operation"),
+                }
+                .unwrap();
+                Ok(Some(reply(json!({"status": 200, "body": body}))))
+            })
+        }))
+        .await;
+        let reply = json!({
+            "questionId": "question-1", "question": "Which environment?", "answer": "  Staging  ",
+            "source": {"chatId": "1000000000000001", "transcriptViewId": "view-1", "ordinal": 3},
+        });
+        let text = async_question_reply_text(&parse_async_question_reply(Some(&reply)).unwrap().unwrap());
+        let common = json!({
+            "chatId": "1000000000000001", "transcriptViewId": "view-1",
+            "expectedAgentId": "codex", "expectedAgentOwnershipEpoch": "owner-1",
+            "clientRequestId": "request-1", "clientMessageId": "message-1", "questionReply": reply,
+        });
+        for (route, field) in [(RUN, "command"), (STEER, "content")] {
+            let mut body = common.clone();
+            body[field] = text.clone().into();
+            if route == STEER {
+                body["whenTurnUnavailable"] = "reject".into();
+            }
+            let raw = serde_json::to_vec(&body).unwrap();
+            let headers = format!(
+                "{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+                f.auth(),
+                raw.len(),
+            );
+            let response = f.request(route, &headers, &raw).await;
+            assert_eq!(response.status, 200);
+            for (key, value) in body.as_object().unwrap() {
+                assert_eq!(&response.body[key], value, "{route}: {key}");
+            }
+        }
+        f.close().await;
+    }).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn existing_shared_readable_directories_retain_their_modes_while_runtime_files_stay_private()
+{
+    use std::os::unix::fs::PermissionsExt;
+
+    test(async {
+        let root = tempfile::tempdir().unwrap();
+        let data_dir = root.path().join("executor");
+        std::fs::create_dir(&data_dir).unwrap();
+        std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o775)).unwrap();
+        let gateway = CliGateway::start(data_dir.to_str().unwrap(), Rc::new(|| None))
+            .await
+            .unwrap();
+        assert_eq!(
+            std::path::Path::new(&gateway.runtime_file),
+            data_dir.join("runtime.json")
+        );
+        for (path, mode) in [
+            (data_dir.as_path(), 0o775),
+            (std::path::Path::new(&gateway.runtime_file), 0o600),
+        ] {
+            assert_eq!(
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                mode
+            );
+        }
+        gateway.dispose().await.unwrap();
+        assert!(!std::fs::exists(data_dir.join("runtime.json")).unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn question_answers_respect_gateway_envelope_overhead_and_preserve_smaller_notes() {
+    test(async {
+        const ROUTE: &str = "POST /api/v1/chats/permissions/decision";
+        const CHAT: &str = "1234567890123456";
+        let received = Rc::new(RefCell::new(Vec::new()));
+        let f = Fixture::new(Rc::new({
+            let received = received.clone();
+            move |call, _, _, _| {
+                assert_eq!(call.request["http"]["operation"], ROUTE);
+                received.borrow_mut().push(call.request["http"]["body"].clone());
+                Box::pin(async { Ok(Some(reply(json!({"status": 200, "body": {"success": true}})))) })
+            }
+        })).await;
+        let answers: Vec<_> = (0..4).map(|index| json!({
+            "questionId": format!("question-{index}"),
+            "selectedOptionIds": ["preset"],
+            "text": if index < 3 { "x".repeat(ASK_USER_QUESTION_TEXT_MAX_BYTES) } else { String::new() },
+        })).collect();
+        let mut body = json!({
+            "chatId": CHAT, "clientRequestId": "question-answer",
+            "permissionOccurrenceId": "question-occurrence", "allow": true, "alwaysAllow": false,
+            "control": {"serverInstanceId": "controller", "chatId": CHAT, "runId": "run-1",
+                "permissionOccurrenceId": "question-occurrence"},
+            "response": {"type": "ask-user-question-response", "outcome": "answered", "answers": answers},
+        });
+        let limit = cli_request_bytes(RpcLane::Primary);
+        let empty_size = serde_json::to_vec(&body).unwrap().len();
+        body["response"]["answers"][3]["text"] = "x".repeat(limit - 1 - empty_size).into();
+        let normalized = normalize_ask_user_question_decision_response(&body["response"]).unwrap();
+        assert_eq!(serde_json::to_value(normalized).unwrap(), body["response"]);
+        let raw = serde_json::to_vec(&body).unwrap();
+        assert_eq!(raw.len(), limit - 1);
+        let envelope = json!({"expectedServerInstanceId": "controller",
+            "http": {"operation": ROUTE, "query": [], "body": body}});
+        assert!(serde_json::to_vec(&envelope).unwrap().len() + CLI_ENVELOPE_BYTES > limit);
+        let headers = |len| format!(
+            "{}{CLI_SERVER_INSTANCE_HEADER}: controller\r\nContent-Type: application/json\r\nContent-Length: {len}\r\n",
+            f.auth(),
+        );
+        f.request(ROUTE, &headers(raw.len()), &raw).await.assert_error(413, "CLI_REQUEST_TOO_LARGE");
+        assert!(received.borrow().is_empty());
+        body["response"]["answers"][3]["text"] = "  Smaller note\nPreserve whitespace.  ".into();
+        let raw = serde_json::to_vec(&body).unwrap();
+        assert_eq!(f.request(ROUTE, &headers(raw.len()), &raw).await.status, 200);
+        assert_eq!(*received.borrow(), [body]);
         f.close().await;
     }).await;
 }

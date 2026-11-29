@@ -245,6 +245,59 @@ mod tests {
 
     use super::*;
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn disables_optional_git_locks_for_the_repository_probe() {
+        use garcon_cases::fixtures::write_executable;
+        use tokio::task::LocalSet;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let bin = root.path().join("bin");
+                let project = root.path().join("project");
+                fs::create_dir(&bin).await.unwrap();
+                fs::create_dir(&project).await.unwrap();
+                write_executable(
+                    &bin.join("git"),
+                    br#"#!/bin/sh
+printf '%s:%s:%s' "$1" "$2" "$GIT_OPTIONAL_LOCKS" > repo-probe
+printf 'true\n'
+"#,
+                    0o700,
+                )
+                .unwrap();
+                let service =
+                    ProjectService::new(root.path().to_str().unwrap(), Rc::new(|_| Ok(())))
+                        .unwrap()
+                        .with_child_environment(
+                            vec![
+                                ("PATH".into(), bin.into_os_string()),
+                                ("GIT_OPTIONAL_LOCKS".into(), "1".into()),
+                            ]
+                            .into(),
+                        );
+                let result = service
+                    .inspect(
+                        ExecutionProjectInspectRequest {
+                            project_path: project.to_str().unwrap().into(),
+                            include_git_repository: Some(true),
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(result.is_git_repository, Some(true));
+                assert_eq!(
+                    fs::read_to_string(project.join("repo-probe"))
+                        .await
+                        .unwrap(),
+                    "rev-parse:--is-inside-work-tree:0"
+                );
+            })
+            .await;
+    }
+
     #[tokio::test]
     async fn project_inspection_and_mentions_observe_the_executor_boundary_and_availability() {
         let root = tempfile::tempdir().unwrap();

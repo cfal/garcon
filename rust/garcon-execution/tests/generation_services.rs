@@ -4,13 +4,19 @@ use std::{
 };
 
 use async_trait::async_trait;
+use garcon_base::{errors::NamedError, keyed_lock::LockAborted};
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
     agents::AgentCatalogEntry,
     error_codes::ErrorCode,
+    generation_prompts::{
+        GENERATION_PROMPT_TEMPLATE_MAX_LENGTH, PROMPT_REFINEMENT_USER_PROMPT_TOKEN,
+    },
     generation_test_contracts::{
         GenerationModelTestRequest, GenerationTestTarget, generation_model_test_configuration_key,
     },
+    prompt_refinement::{PROMPT_REFINEMENT_DRAFT_MAX_LENGTH, PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH},
+    snippets::SNIPPET_TEMPLATE_MAX_LENGTH,
 };
 use garcon_execution::{
     generation_config_source::{AgentAuthMap, AgentReadinessMap, GenerationDiscoveryAgents},
@@ -22,7 +28,10 @@ use garcon_execution::{
     title_generator::{RecentTitleIconSource, TitleGenerationSettings, TitleGenerator},
     types::ExecutionOperationResult,
 };
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_interface::errors::{
+    AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+    agent_unsupported_single_query_thinking_mode,
+};
 use garcon_js::json::Opaque;
 use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet};
@@ -53,8 +62,10 @@ struct Fixture {
     title: RefCell<Option<String>>,
     prompt: RefCell<Option<String>>,
     response: RefCell<String>,
-    error: RefCell<Option<AgentIntegrationError>>,
+    error: RefCell<Option<Box<dyn std::error::Error>>>,
     unsafe_agent: Cell<bool>,
+    settings_reads: Cell<usize>,
+    holds_until_cancelled: Cell<bool>,
     discovery_gate: RefCell<Option<Gate>>,
     query_gate: RefCell<Option<Gate>>,
     target: RefCell<Option<QueryTarget>>,
@@ -82,6 +93,7 @@ impl Fixture {
 
 impl GenerationUiSettings for Fixture {
     fn ui_settings(&self) -> Opaque {
+        self.settings_reads.set(self.settings_reads.get() + 1);
         self.ui.borrow().clone()
     }
 }
@@ -125,12 +137,18 @@ impl GenerationQuery for Fixture {
             timeout_ms: options.timeout_ms,
         }));
         assert!(options.signal.is_some_and(|signal| !signal.is_cancelled()));
+        if self.holds_until_cancelled.get()
+            && let Some(signal) = options.signal
+        {
+            signal.cancelled().await;
+            return Err(LockAborted.into());
+        }
         let gate = self.query_gate.borrow_mut().take();
         if let Some(gate) = gate {
             gate.block().await;
         }
         if let Some(error) = self.error.borrow_mut().take() {
-            return Err(error.into());
+            return Err(error);
         }
         Ok(self.response.borrow().clone())
     }
@@ -222,12 +240,15 @@ async fn refinement_maps_auth_failure_and_refuses_an_expanding_template() {
             fixture
                 .ui
                 .replace(json!({"promptRefinement":{"agentId":"synthetic","model":"m"}}).into());
-            fixture.error.replace(Some(AgentIntegrationError::new(
-                AgentIntegrationErrorCode::AUTH_REQUIRED,
-                "synthetic failure",
-                false,
-                None,
-            )));
+            fixture.error.replace(Some(
+                AgentIntegrationError::new(
+                    AgentIntegrationErrorCode::AUTH_REQUIRED,
+                    "synthetic failure",
+                    false,
+                    None,
+                )
+                .into(),
+            ));
             let services = fixture.services();
             let input = json!({"draft":"draft","target":"prompt"});
             let error = refine_prompt(&input, &services, None).await.unwrap_err();
@@ -250,6 +271,306 @@ async fn refinement_maps_auth_failure_and_refuses_an_expanding_template() {
                 ErrorCode::PROMPT_REFINEMENT_TEMPLATE_INVALID
             );
             assert!(fixture.prompt.borrow().is_none());
+        })
+        .await;
+}
+
+/// The original refinement harness: a saved selection, with the given fields replaced.
+fn refinement(config: Value) -> Rc<Fixture> {
+    let fixture = Rc::new(Fixture::default());
+    let mut saved = json!({"agentId":"synthetic","model":"m"});
+    for (key, value) in config.as_object().into_iter().flatten() {
+        saved[key] = value.clone();
+    }
+    fixture
+        .ui
+        .replace(json!({"promptRefinement": saved}).into());
+    fixture
+}
+
+async fn refinement_failure(
+    fixture: &Rc<Fixture>,
+    draft: &str,
+    target: &str,
+) -> Box<PromptRefinementError> {
+    let services = fixture.services();
+    let request = json!({"draft": draft, "target": target});
+    let error = refine_prompt(&request, &services, None).await.unwrap_err();
+    error.downcast::<PromptRefinementError>().unwrap()
+}
+
+#[tokio::test]
+async fn rejects_snippet_outputs_that_alter_token_identity_order_count_or_escaping() {
+    LocalSet::new()
+        .run_until(async {
+            let draft = "{{arguments}} \\{{project_path}} {{chat_id}} {{arguments}}";
+            for output in [
+                "{{arguments}} \\{{project_path}} {{chat_id}}",
+                "{{chat_id}} \\{{project_path}} {{arguments}} {{arguments}}",
+                "{{arguments}} {{project_path}} {{chat_id}} {{arguments}}",
+                "{{arguments}} \\{{project_path}} {{chat_id}} {{arguments}} {{chat_id}}",
+            ] {
+                let fixture = refinement(json!({}));
+                fixture.response.replace(output.into());
+                let error = refinement_failure(&fixture, draft, "snippet-template").await;
+                assert_eq!(
+                    (error.0.code, error.0.status, error.0.retryable),
+                    (
+                        ErrorCode::PROMPT_REFINEMENT_TOKEN_SIGNATURE_CHANGED,
+                        502,
+                        true
+                    ),
+                    "{output}"
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_invalid_input_before_settings_or_model_discovery() {
+    LocalSet::new()
+        .run_until(async {
+            for (draft, target, expected) in [
+                (
+                    "   ".to_owned(),
+                    "prompt",
+                    ErrorCode::PROMPT_REFINEMENT_INVALID_REQUEST,
+                ),
+                (
+                    "x".repeat(PROMPT_REFINEMENT_DRAFT_MAX_LENGTH + 1),
+                    "prompt",
+                    ErrorCode::PROMPT_REFINEMENT_INPUT_TOO_LONG,
+                ),
+                (
+                    "x".repeat(SNIPPET_TEMPLATE_MAX_LENGTH + 1),
+                    "snippet-template",
+                    ErrorCode::PROMPT_REFINEMENT_INPUT_TOO_LONG,
+                ),
+            ] {
+                let fixture = refinement(json!({}));
+                let error = refinement_failure(&fixture, &draft, target).await;
+                assert_eq!(error.0.code, expected);
+                assert_eq!(fixture.settings_reads.get(), 0);
+                assert!(fixture.prompt.borrow().is_none());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_corrupt_and_over_expanded_saved_templates_before_provider_invocation() {
+    LocalSet::new()
+        .run_until(async {
+            let token = PROMPT_REFINEMENT_USER_PROMPT_TOKEN;
+            for (custom, draft) in [
+                (json!(42), "draft".to_owned()),
+                (json!("No user prompt token"), "draft".to_owned()),
+                (
+                    json!(token.repeat(9)),
+                    "x".repeat(PROMPT_REFINEMENT_DRAFT_MAX_LENGTH),
+                ),
+                (
+                    json!(token.repeat(GENERATION_PROMPT_TEMPLATE_MAX_LENGTH / token.len())),
+                    "x".repeat(1_024),
+                ),
+            ] {
+                let fixture = refinement(json!({"customPrompt": custom}));
+                let error = refinement_failure(&fixture, &draft, "prompt").await;
+                assert_eq!(
+                    (error.0.code, error.0.status, error.0.retryable),
+                    (ErrorCode::PROMPT_REFINEMENT_TEMPLATE_INVALID, 409, false),
+                    "{custom}"
+                );
+                assert!(fixture.prompt.borrow().is_none());
+            }
+        })
+        .await;
+}
+
+enum Reply {
+    Text(String),
+    Failure(Box<dyn std::error::Error>),
+}
+
+#[tokio::test]
+async fn classifies_empty_oversized_unsupported_effort_timeout_and_provider_failures() {
+    use AgentIntegrationErrorCode as Code;
+
+    LocalSet::new()
+        .run_until(async {
+            let cases: Vec<(Reply, ErrorCode, u16, bool)> = vec![
+                (
+                    Reply::Text(String::new()),
+                    ErrorCode::PROMPT_REFINEMENT_EMPTY_RESPONSE,
+                    502,
+                    true,
+                ),
+                (
+                    Reply::Text("x".repeat(PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH + 1)),
+                    ErrorCode::PROMPT_REFINEMENT_OUTPUT_TOO_LONG,
+                    502,
+                    true,
+                ),
+                (
+                    Reply::Failure(
+                        AgentIntegrationError::new(
+                            Code::OPERATION_UNSUPPORTED,
+                            "secret effort detail",
+                            false,
+                            Some(agent_unsupported_single_query_thinking_mode()),
+                        )
+                        .into(),
+                    ),
+                    ErrorCode::PROMPT_REFINEMENT_UNSUPPORTED_EFFORT,
+                    422,
+                    false,
+                ),
+                (
+                    Reply::Failure(
+                        AgentIntegrationError::new(
+                            Code::AUTH_REQUIRED,
+                            "secret auth detail",
+                            false,
+                            None,
+                        )
+                        .into(),
+                    ),
+                    ErrorCode::PROMPT_REFINEMENT_AUTH_REQUIRED,
+                    401,
+                    false,
+                ),
+                (
+                    Reply::Failure(
+                        AgentIntegrationError::new(
+                            Code::RATE_LIMITED,
+                            "secret rate detail",
+                            true,
+                            None,
+                        )
+                        .into(),
+                    ),
+                    ErrorCode::PROMPT_REFINEMENT_RATE_LIMITED,
+                    429,
+                    true,
+                ),
+                (
+                    Reply::Failure(
+                        AgentIntegrationError::new(
+                            Code::BINARY_NOT_FOUND,
+                            "secret binary detail",
+                            false,
+                            None,
+                        )
+                        .into(),
+                    ),
+                    ErrorCode::PROMPT_REFINEMENT_AGENT_UNAVAILABLE,
+                    503,
+                    false,
+                ),
+                (
+                    Reply::Failure(
+                        AgentIntegrationError::new(
+                            Code::UNAVAILABLE,
+                            "secret unavailable detail",
+                            true,
+                            None,
+                        )
+                        .into(),
+                    ),
+                    ErrorCode::PROMPT_REFINEMENT_AGENT_UNAVAILABLE,
+                    503,
+                    true,
+                ),
+                (
+                    Reply::Failure(
+                        AgentCallError::with_code(
+                            AgentDeliveryOutcome::NotDispatched,
+                            "Executor busy",
+                            Code::EXECUTOR_BUSY,
+                        )
+                        .into(),
+                    ),
+                    ErrorCode::PROMPT_REFINEMENT_AGENT_UNAVAILABLE,
+                    503,
+                    false,
+                ),
+                (
+                    Reply::Failure(
+                        AgentIntegrationError::new(
+                            Code::TIMEOUT,
+                            "secret provider timeout detail",
+                            true,
+                            None,
+                        )
+                        .into(),
+                    ),
+                    ErrorCode::PROMPT_REFINEMENT_TIMEOUT,
+                    504,
+                    true,
+                ),
+                (
+                    Reply::Failure(
+                        NamedError {
+                            name: "TimeoutError".into(),
+                            message: "secret timeout detail".into(),
+                            code: None,
+                        }
+                        .into(),
+                    ),
+                    ErrorCode::PROMPT_REFINEMENT_TIMEOUT,
+                    504,
+                    true,
+                ),
+                (
+                    Reply::Failure("secret provider detail".into()),
+                    ErrorCode::PROMPT_REFINEMENT_FAILED,
+                    502,
+                    true,
+                ),
+            ];
+            for (failure, code, status, retryable) in cases {
+                let fixture = refinement(json!({}));
+                match failure {
+                    Reply::Text(text) => {
+                        fixture.response.replace(text);
+                    }
+                    Reply::Failure(error) => {
+                        fixture.error.replace(Some(error));
+                    }
+                }
+                let error = refinement_failure(&fixture, "private sentinel", "prompt").await;
+                assert_eq!(
+                    (error.0.code, error.0.status, error.0.retryable),
+                    (code, status, retryable)
+                );
+                assert!(!error.0.message.contains("secret"), "{}", error.0.message);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn propagates_caller_cancellation() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = refinement(json!({"customPrompt": "private template {{USER_PROMPT}}"}));
+            fixture.holds_until_cancelled.set(true);
+            let services = fixture.services();
+            let caller = tokio_util::sync::CancellationToken::new();
+            let request = json!({"draft":"private draft sentinel","target":"prompt"});
+            let running = refine_prompt(&request, &services, Some(&caller));
+            tokio::pin!(running);
+            assert!(futures::poll!(running.as_mut()).is_pending());
+            assert!(fixture.prompt.borrow().is_some());
+
+            caller.cancel();
+
+            let error = running.await.unwrap_err();
+            assert_eq!(
+                garcon_base::errors::error_metadata(error.as_ref()).name,
+                "AbortError"
+            );
         })
         .await;
 }

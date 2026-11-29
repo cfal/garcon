@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { cliCommand } from '../../support/cli-fixture.js';
+import { cliCommand, spawnCli } from '../../support/cli-fixture.js';
 import { discoverRuntime } from '../../../cli/discovery.js';
 import { GarconClient } from '../../../cli/garcon-client.js';
 import { shellQuote } from '../../../cli/shell-quote.js';
@@ -34,16 +34,23 @@ async function runtimeFile(fixture: IntegrationFixture): Promise<string> {
   return file;
 }
 
-async function runCli(fixture: IntegrationFixture, args: string[], runtime: RuntimeSelection = 'auto') {
-  return runWorkerCommand(fixture, [...cliCommand(), ...args], runtime);
-}
-
-async function runWorkerCommand(fixture: IntegrationFixture, argv: string[], runtime: RuntimeSelection = 'auto') {
-  const child = Bun.spawn(argv, {
+function workerCommandOptions(fixture: IntegrationFixture, runtime: RuntimeSelection) {
+  return {
     cwd: fixture.executionDirs.project,
     env: cliEnvironment({ GARCON_RUNTIME: runtime, GARCON_CONFIG_DIR: fixture.executionDirs.config }),
     stdout: 'pipe', stderr: 'pipe',
-  });
+  } as const;
+}
+
+function runCli(fixture: IntegrationFixture, args: string[], runtime: RuntimeSelection = 'auto') {
+  return collectCommand(spawnCli(args, workerCommandOptions(fixture, runtime)));
+}
+
+function runWorkerCommand(fixture: IntegrationFixture, argv: string[], runtime: RuntimeSelection = 'auto') {
+  return collectCommand(Bun.spawn(argv, workerCommandOptions(fixture, runtime)));
+}
+
+async function collectCommand(child: Bun.Subprocess<'ignore', 'pipe', 'pipe'>) {
   const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { exitCode, stdout, stderr };
 }

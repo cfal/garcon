@@ -1,4 +1,4 @@
-use std::{os::unix::fs::PermissionsExt, rc::Rc};
+use std::rc::Rc;
 
 use futures::FutureExt;
 use garcon_agent_codex::app_server::{
@@ -6,6 +6,7 @@ use garcon_agent_codex::app_server::{
     client::{CodexAppServerClient, CodexAppServerClientOptions},
     paginated_history_source::PaginatedCodexHistorySource,
 };
+use garcon_cases::fixtures::write_executable;
 use garcon_interface::{
     errors::AgentIntegrationError, native_message_source::get_native_message_revision_source,
 };
@@ -22,8 +23,7 @@ async fn pagination_and_rollout_evidence_match_bun_for_order_and_failures() {
         let root = directory.path();
         let binary = root.join("fake-codex");
         let fixture = format!("{ORACLES}/paginated-history-fixture.ts").replace('\'', "'\\''");
-        fs::write(&binary, format!("#!/bin/sh\nexec bun '{fixture}' \"$@\"\n")).await.unwrap();
-        fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).await.unwrap();
+        write_executable(&binary, format!("#!/bin/sh\nexec bun '{fixture}' \"$@\"\n"), 0o755).unwrap();
         let rollout = root.join("rollout.jsonl");
         let evidence = [
             json!({"type":"AgentMessage","id":"first"}),

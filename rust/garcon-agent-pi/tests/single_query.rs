@@ -75,8 +75,14 @@ async fn echoes_stdin_and_preserves_the_real_exit_diagnostic_over_a_failed_write
 async fn forwards_supported_effort_clamps_larger_modes_and_maps_none_to_off() {
     let directory = tempfile::tempdir().unwrap();
     let binary = directory.path().join("fake-pi");
-    garcon_cases::fixtures::write_executable(&binary, b"#!/bin/sh\nprintf '%s\\n' \"$@\"\n", 0o700)
-        .unwrap();
+    // Drains the prompt first: a child that exits without reading it races the
+    // parent's write into a broken pipe, which the command reports as a failure.
+    garcon_cases::fixtures::write_executable(
+        &binary,
+        b"#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \"$@\"\n",
+        0o700,
+    )
+    .unwrap();
     let config = create_pi_config(Rc::new(Environment(binary.to_str().unwrap().into())));
     for (mode, effort) in [("high", "high"), ("ultra", "xhigh"), ("none", "off")] {
         let output = run_single_query(

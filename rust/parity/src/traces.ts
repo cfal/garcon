@@ -1,7 +1,7 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
-import { traceGroup, type TraceExclusion } from './trace-unstable.js';
+import { STARTUP_SEARCH_STATUS, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
 
@@ -12,27 +12,74 @@ type Order = Record<string, Array<{ type: string }>>;
 type BroadcastStreams = { broadcasts: Record<string, Record<string, Json[]>>; broadcastOrder: Record<string, Order> };
 const causalEvents = new Set(['chat-messages', 'chat-processing-updated', 'chat-session-stopped', 'agent-run-finished', 'agent-run-failed']);
 
-export function groupTrace(records: TraceRecord[], broadcastsOnly = false): Tests {
+export interface ExcludedFrames {
+  startupSearchStatus: number;
+}
+
+function disabledSearchStatus(frame: Json): boolean {
+  if (!isObject(frame) || frame.type !== 'transcript-search-status' || Object.keys(frame).length !== 2) return false;
+  const { status } = frame;
+  if (!isObject(status) || Object.keys(status).length !== 9 || status.version !== 1 || status.phase !== 'disabled') return false;
+  const { chats, updatedAt } = status;
+  return isObject(chats) && Object.keys(chats).length === 5
+    && ['total', 'indexed', 'pending', 'failed', 'unindexed'].every(key => chats[key] === 0)
+    && status.queuedJobs === 0 && status.backlogRows === 0 && status.resync === null
+    && status.activeChat === null && status.lastErrorCode === null
+    && typeof updatedAt === 'string'
+    && (updatedAt === '{{timestamp}}' || /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(updatedAt));
+}
+
+function changesTranscriptSearch(exchange: Json): boolean {
+  if (!isObject(exchange) || !isObject(exchange.request)) return false;
+  const { method, path } = exchange.request;
+  if (method === 'POST' && path === '/api/v1/chats/search/rebuild') return true;
+  if (method !== 'PUT' || path !== '/api/v1/app/settings') return false;
+  const body = exchange.requestBody;
+  const features = isObject(body) && isObject(body.value) ? body.value.features : undefined;
+  return isObject(features) && Object.hasOwn(features, 'transcriptSearch');
+}
+
+export function groupTrace(records: TraceRecord[], broadcastsOnly = false, excluded?: ExcludedFrames): Tests {
   const tests = new Map<string, Streams | BroadcastStreams>();
+  const searchSockets = new Map<string, { received: Set<string>; changed: Set<string> }>();
+  const socketsOf = (test: string) => {
+    const sockets = searchSockets.get(test) ?? { received: new Set<string>(), changed: new Set<string>() };
+    searchSockets.set(test, sockets);
+    return sockets;
+  };
   for (const { test, stream, group, socket, value } of records.sort((a, b) => a.order - b.order)) {
     const streams = tests.get(test) ?? (broadcastsOnly ? { broadcasts: {}, broadcastOrder: {} } : { http: [], replies: [], broadcasts: {} });
+    tests.set(test, streams);
+    const socketId = String(socket ?? 1);
+    if (stream === 'broadcasts' && group === STARTUP_SEARCH_STATUS.group) {
+      const sockets = socketsOf(test);
+      const first = !sockets.received.has(socketId);
+      sockets.received.add(socketId);
+      // The first status a socket receives is the startup frame unless that socket's client had
+      // already changed the search setting; a later disabled status answers that change.
+      if (first && disabledSearchStatus(value) && !sockets.changed.has(socketId)) {
+        if (excluded) excluded.startupSearchStatus += 1;
+        continue;
+      }
+    }
     if (stream === 'broadcasts') {
       if (group === undefined) throw new Error(`A broadcast for ${test} has no chat/type group`);
       if ('broadcastOrder' in streams) {
-        const socketId = String(socket ?? 1);
         ((streams.broadcasts[group] ??= {})[socketId] ??= []).push(value);
         const [chat, type] = JSON.parse(group) as [string | null, string];
         if (chat && causalEvents.has(type)) ((streams.broadcastOrder[socketId] ??= {})[chat] ??= []).push({ type });
       } else (streams.broadcasts[group] ??= []).push(value);
-    } else if ('http' in streams) {
-      streams[stream].push(value);
+    } else {
+      if (stream === 'http' && changesTranscriptSearch(value)) socketsOf(test).changed.add(socketId);
+      if ('http' in streams) streams[stream].push(value);
     }
-    tests.set(test, streams);
   }
   return Object.fromEntries(tests);
 }
 
-export async function readTraces(directory: string, ext: 'json' | 'jsonl', broadcastsOnly = false): Promise<Traces> {
+export async function readTraces(
+  directory: string, ext: 'json' | 'jsonl', broadcastsOnly = false, excluded?: ExcludedFrames,
+): Promise<Traces> {
   const traces: Traces = new Map();
   const exists = await stat(directory).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
@@ -42,7 +89,7 @@ export async function readTraces(directory: string, ext: 'json' | 'jsonl', broad
   for (const file of files) {
     const text = await readFile(join(directory, file), 'utf8');
     const tests = ext === 'json' ? JSON.parse(text) as Tests
-      : groupTrace(text.trimEnd().split('\n').map((line) => JSON.parse(line) as TraceRecord), broadcastsOnly);
+      : groupTrace(text.trimEnd().split('\n').map((line) => JSON.parse(line) as TraceRecord), broadcastsOnly, excluded);
     traces.set(file.slice(0, -ext.length - 1), tests);
   }
   return traces;

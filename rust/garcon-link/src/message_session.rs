@@ -95,7 +95,7 @@ pub struct MessageSession {
     test_offer_hook: RefCell<Option<TestSendHook>>,
     #[cfg(feature = "test-support")]
     test_refuse_hook: RefCell<Option<TestSendHook>>,
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     test_attach_failure: RefCell<Option<SessionError>>,
 }
 
@@ -122,7 +122,7 @@ impl MessageSession {
             test_offer_hook: RefCell::default(),
             #[cfg(feature = "test-support")]
             test_refuse_hook: RefCell::default(),
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             test_attach_failure: RefCell::default(),
         }))
     }
@@ -274,7 +274,7 @@ impl MessageSession {
         self.send_frame(body)
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn fail_test_attachment(&self, error: SessionError) {
         self.test_attach_failure.replace(Some(error));
     }
@@ -327,7 +327,7 @@ impl MessageSession {
             }
             state.socket = Some(Rc::clone(&socket));
         }
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(error) = self.test_attach_failure.take() {
             return Err(error);
         }

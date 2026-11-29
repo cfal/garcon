@@ -1,8 +1,9 @@
-use std::{path::Path, process::Command, time::Duration};
+use std::{collections::HashSet, path::Path, process::Command, time::Duration};
 
 use garcon_contract::chat_search::{
-    ChatSearchResultMode, ChatSearchSnippetRole as Role, TranscriptSearchAllowedChat,
-    compile_chat_search_query,
+    ChatSearchClauseV1, ChatSearchPage, ChatSearchQueryV1, ChatSearchResultMode,
+    ChatSearchSnippetRole as Role, ChatSearchTokenMatch, ChatSearchTokenV1,
+    TranscriptSearchAllowedChat, compile_chat_search_query,
 };
 use garcon_js::{
     Number,
@@ -12,7 +13,8 @@ use garcon_js::{
 use garcon_search::{
     indexer::spawn_indexer,
     query::{
-        SearchIndexOptions, SearchIndexResult, TranscriptSearchOrder, search_transcript_index_v1,
+        SEARCH_QUERY_MATCH_ROW_LIMIT, SearchIndexOptions, SearchIndexResult, TranscriptSearchOrder,
+        search_transcript_index_v1,
     },
     rows::{HistoricalSearchMessageRow, SearchMessageRowInput},
     schema::*,
@@ -641,6 +643,585 @@ fn build(
     };
     plan_chat_sync(db, plan, clock).unwrap();
     plan
+}
+
+fn search_options<'a>(
+    query: &'a ChatSearchQueryV1,
+    allowed_chats: &'a [TranscriptSearchAllowedChat],
+) -> SearchIndexOptions<'a> {
+    SearchIndexOptions {
+        query,
+        allowed_chats,
+        order: TranscriptSearchOrder::Relevance,
+        mode: ChatSearchResultMode::Page,
+        offset: None,
+        limit: None,
+        snippet_limit: None,
+    }
+}
+
+fn marker_query(markers: &[&str]) -> ChatSearchQueryV1 {
+    ChatSearchQueryV1 {
+        version: 1,
+        clauses: markers
+            .iter()
+            .map(|&marker| ChatSearchClauseV1::AllWords {
+                tokens: vec![ChatSearchTokenV1 {
+                    text: marker.into(),
+                    normalized: marker.into(),
+                    match_kind: ChatSearchTokenMatch::Exact,
+                }],
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn discards_prior_completion_search_hits_when_reopening_a_version_9_index() {
+    let directory = directory();
+    let path = directory.path().join("index.sqlite");
+    let prior = open_search_database(&path).unwrap().db;
+    let clock = ManualClock::new(CLOCK_MS);
+    let plan = build(&prior, 1, &clock);
+    insert_rows_batch(
+        &prior,
+        InsertRowsBatch {
+            chat_id: plan.chat_id,
+            transcript_view_id: plan.transcript_view_id,
+            rows: &[row(1, "Completed")],
+            advance_to: 1,
+        },
+        &clock,
+    )
+    .unwrap();
+    finish_chat_sync(&prior, plan.chat_id, plan.transcript_view_id, &clock).unwrap();
+    let query = compile_chat_search_query("completed", None);
+    let allowed = [TranscriptSearchAllowedChat {
+        chat_id: plan.chat_id.into(),
+        transcript_view_id: plan.transcript_view_id.into(),
+        through_ordinal: 1,
+    }];
+    let options = search_options(&query, &allowed);
+    assert_eq!(
+        search_transcript_index_v1(&prior, options)
+            .unwrap()
+            .results
+            .len(),
+        1
+    );
+    prior.pragma_update(None, "user_version", 9).unwrap();
+    close_search_database(prior).unwrap();
+
+    let reopened = open_search_database(&path).unwrap();
+    assert!(reopened.recreated);
+    assert!(list_chat_states(&reopened.db).unwrap().is_empty());
+    assert!(
+        search_transcript_index_v1(&reopened.db, options)
+            .unwrap()
+            .results
+            .is_empty()
+    );
+    close_search_database(reopened.db).unwrap();
+}
+
+#[test]
+fn returns_deterministic_bounded_failure_details_for_the_requested_allowlist() {
+    let directory = directory();
+    let db = open_search_database(&directory.path().join("index.sqlite"))
+        .unwrap()
+        .db;
+    let clock = ManualClock::new(CLOCK_MS);
+    let allowed: Vec<_> = (0..25)
+        .map(|index| TranscriptSearchAllowedChat {
+            chat_id: (1_785_337_200_000_000_u64 + index).to_string(),
+            transcript_view_id: format!("view-{index:02}"),
+            through_ordinal: 0,
+        })
+        .collect();
+    for chat in allowed.iter().rev() {
+        mark_chat_failed(
+            &db,
+            &chat.chat_id,
+            &chat.transcript_view_id,
+            "TRANSCRIPT_UNAVAILABLE",
+            &clock,
+        )
+        .unwrap();
+    }
+    let query = compile_chat_search_query("", None);
+    let result = search_transcript_index_v1(&db, search_options(&query, &allowed)).unwrap();
+    assert_eq!(result.index.failed_chat_count, 25);
+    assert_eq!(result.index.failed_chats_omitted_count, 5);
+    assert_eq!(
+        result
+            .index
+            .failed_chats
+            .iter()
+            .map(|chat| &chat.chat_id)
+            .collect::<Vec<_>>(),
+        allowed[..20]
+            .iter()
+            .map(|chat| &chat.chat_id)
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(
+        serde_json::to_value(&result.index.failed_chats[0]).unwrap(),
+        json!({
+            "chatId": allowed[0].chat_id,
+            "transcriptViewId": allowed[0].transcript_view_id,
+            "stage": "indexing",
+            "errorCode": "TRANSCRIPT_UNAVAILABLE",
+            "indexedThroughOrdinal": 0,
+            "targetThroughOrdinal": 0,
+            "recovery": "source-required"
+        })
+    );
+}
+
+#[test]
+fn returns_normalized_terminal_pages_for_empty_searches() {
+    let directory = directory();
+    let db = open_search_database(&directory.path().join("index.sqlite"))
+        .unwrap()
+        .db;
+    for (term, offset, requested, expected) in [("empty", 25, 500, 100), ("", 12, 25, 25)] {
+        let query = compile_chat_search_query(term, None);
+        let page = search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                offset: Some(Number::from(f64::from(offset))),
+                limit: Some(Number::from(f64::from(requested))),
+                ..search_options(&query, &[])
+            },
+        )
+        .unwrap()
+        .page;
+        assert_eq!(
+            page,
+            ChatSearchPage {
+                offset: u64::try_from(offset).unwrap(),
+                limit: expected,
+                total: 0,
+                has_more: false,
+                next_offset: None,
+            }
+        );
+    }
+}
+
+#[test]
+fn timestamp_bytes_are_bounded_in_code_and_storage() {
+    let directory = directory();
+    let db = open_search_database(&directory.path().join("index.sqlite"))
+        .unwrap()
+        .db;
+    let clock = ManualClock::new(CLOCK_MS);
+    let plan = build(&db, 1, &clock);
+    let mut first = row(1, "body");
+    let oversized = "\u{e9}".repeat(SEARCH_TIMESTAMP_MAX_BYTES / 2 + 1);
+    first.row.timestamp = Some(oversized.clone());
+    let insert = |first: &HistoricalSearchMessageRow| {
+        insert_rows_batch(
+            &db,
+            InsertRowsBatch {
+                chat_id: plan.chat_id,
+                transcript_view_id: plan.transcript_view_id,
+                rows: std::slice::from_ref(first),
+                advance_to: 1,
+            },
+            &clock,
+        )
+    };
+    let changes = db.total_changes();
+    assert!(matches!(insert(&first), Err(SearchSchemaError::InvalidRow)));
+    assert_eq!(db.total_changes(), changes);
+    assert!(db.execute(
+        "INSERT INTO search_chunks (chat_id, transcript_view_id, ordinal, role, timestamp, body)
+         VALUES (?, ?, 1, 0, ?, 'body')",
+        rusqlite::params![plan.chat_id, plan.transcript_view_id, oversized],
+    ).is_err());
+    first.row.timestamp = Some("\u{e9}".repeat(SEARCH_TIMESTAMP_MAX_BYTES / 2));
+    insert(&first).unwrap();
+    finish_chat_sync(&db, plan.chat_id, plan.transcript_view_id, &clock).unwrap();
+    for table in ["search_chunks", "search_chunks_fts"] {
+        assert!(
+            rows(
+                &db,
+                &format!(
+                    "SELECT name FROM pragma_table_xinfo('{table}') WHERE name = 'chat_scope'"
+                )
+            )
+            .is_empty()
+        );
+    }
+}
+
+#[test]
+fn every_query_path_stops_at_the_request_frontier() {
+    let directory = directory();
+    let db = open_search_database(&directory.path().join("index.sqlite"))
+        .unwrap()
+        .db;
+    let clock = ManualClock::new(CLOCK_MS);
+    let plan = build(&db, 2, &clock);
+    insert_rows_batch(
+        &db,
+        InsertRowsBatch {
+            chat_id: plan.chat_id,
+            transcript_view_id: plan.transcript_view_id,
+            rows: &[
+                row(1, "alphafrontier betafrontier"),
+                row(2, "alphafrontier betafrontier laterfrontier"),
+            ],
+            advance_to: 2,
+        },
+        &clock,
+    )
+    .unwrap();
+    finish_chat_sync(&db, plan.chat_id, plan.transcript_view_id, &clock).unwrap();
+    let allowed = [TranscriptSearchAllowedChat {
+        chat_id: plan.chat_id.into(),
+        transcript_view_id: plan.transcript_view_id.into(),
+        through_ordinal: 1,
+    }];
+    let marker = compile_chat_search_query("laterfrontier", None);
+    assert!(
+        search_transcript_index_v1(&db, search_options(&marker, &allowed))
+            .unwrap()
+            .results
+            .is_empty()
+    );
+
+    let query = marker_query(&["alphafrontier", "betafrontier"]);
+    let result = search_transcript_index_v1(&db, search_options(&query, &allowed)).unwrap();
+    assert_eq!(result.results.len(), 1);
+    assert_eq!(result.results[0].chat_id, plan.chat_id);
+    assert_eq!(result.results[0].matched_message_count, 1);
+    assert_eq!(
+        result.results[0]
+            .snippets
+            .iter()
+            .map(|snippet| snippet.ordinal)
+            .collect::<Vec<_>>(),
+        [1],
+    );
+    assert_eq!(result.index.indexed_chat_count, 1);
+    assert_eq!(result.index.pending_chat_count, 0);
+    assert_eq!(result.index.failed_chat_count, 0);
+    assert_eq!(result.index.unindexed_chat_count, 0);
+    assert_eq!(result.index.unsupported_chat_count, 0);
+    assert!(!result.index.results_truncated);
+}
+
+#[test]
+fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
+    let directory = directory();
+    let db = open_search_database(&directory.path().join("index.sqlite"))
+        .unwrap()
+        .db;
+    let clock = ManualClock::new(CLOCK_MS);
+    let count = SEARCH_QUERY_MATCH_ROW_LIMIT + 5;
+    let plan = build(&db, count as u64, &clock);
+    for offset in (0..count).step_by(SEARCH_INGEST_TXN_MAX_ROWS) {
+        let end = (offset + SEARCH_INGEST_TXN_MAX_ROWS).min(count);
+        let batch: Vec<_> = (offset + 1..=end)
+            .map(|ordinal| {
+                let body = match ordinal {
+                    1 => "broadmarker oldestexactmarker",
+                    even if even % 2 == 0 => "broadmarker intersectionmarker",
+                    _ => "broadmarker",
+                };
+                row(ordinal as u64, body)
+            })
+            .collect();
+        insert_rows_batch(
+            &db,
+            InsertRowsBatch {
+                chat_id: plan.chat_id,
+                transcript_view_id: plan.transcript_view_id,
+                rows: &batch,
+                advance_to: end as u64,
+            },
+            &clock,
+        )
+        .unwrap();
+    }
+    finish_chat_sync(&db, plan.chat_id, plan.transcript_view_id, &clock).unwrap();
+    let allowed = [TranscriptSearchAllowedChat {
+        chat_id: plan.chat_id.into(),
+        transcript_view_id: plan.transcript_view_id.into(),
+        through_ordinal: count as u64,
+    }];
+    let search = |markers: &[&str]| {
+        search_transcript_index_v1(&db, search_options(&marker_query(markers), &allowed)).unwrap()
+    };
+    let broad = search(&["broadmarker"]);
+    assert!(broad.index.results_truncated);
+    assert_eq!(broad.results.len(), 1);
+    assert_eq!(broad.results[0].chat_id, plan.chat_id);
+    assert_eq!(
+        broad.results[0].matched_message_count,
+        SEARCH_QUERY_MATCH_ROW_LIMIT as u64
+    );
+    assert!(
+        broad.results[0]
+            .snippets
+            .iter()
+            .all(|snippet| snippet.ordinal > 5)
+    );
+
+    let intersection = search(&["broadmarker", "intersectionmarker"]);
+    assert!(intersection.index.results_truncated);
+    assert_eq!(intersection.results.len(), 1);
+    assert_eq!(intersection.results[0].chat_id, plan.chat_id);
+
+    let exact = search(&["oldestexactmarker"]);
+    assert!(!exact.index.results_truncated);
+    assert_eq!(exact.results.len(), 1);
+    assert_eq!(exact.results[0].chat_id, plan.chat_id);
+    assert_eq!(exact.results[0].matched_message_count, 1);
+    assert_eq!(exact.results[0].snippets.len(), 1);
+    assert_eq!(exact.results[0].snippets[0].ordinal, 1);
+}
+
+#[test]
+fn pages_500_distinct_chats_and_honors_ordered_allowlist_priority() {
+    let directory = directory();
+    let db = open_search_database(&directory.path().join("index.sqlite"))
+        .unwrap()
+        .db;
+    let clock = ManualClock::new(CLOCK_MS);
+    let marker = "paginationmarker";
+    let allowed: Vec<_> = (0..525)
+        .map(|index| {
+            let chat_id = format!("chat-page-{index:04}");
+            let transcript_view_id = format!("view-page-{index:04}");
+            plan_chat_sync(
+                &db,
+                PlanChatSync {
+                    mode: SearchSyncMode::Replace,
+                    chat_id: &chat_id,
+                    transcript_view_id: &transcript_view_id,
+                    target_through: 1,
+                    expected_after_ordinal: 0,
+                },
+                &clock,
+            )
+            .unwrap();
+            insert_rows_batch(
+                &db,
+                InsertRowsBatch {
+                    chat_id: &chat_id,
+                    transcript_view_id: &transcript_view_id,
+                    rows: &[row(1, marker)],
+                    advance_to: 1,
+                },
+                &clock,
+            )
+            .unwrap();
+            finish_chat_sync(&db, &chat_id, &transcript_view_id, &clock).unwrap();
+            TranscriptSearchAllowedChat {
+                chat_id,
+                transcript_view_id,
+                through_ordinal: 1,
+            }
+        })
+        .collect();
+    let query = marker_query(&[marker]);
+    let paged = |allowed: &[TranscriptSearchAllowedChat], order, offset: u32| {
+        search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                order,
+                offset: Some(Number::from(f64::from(offset))),
+                limit: Some(Number::from(50.0)),
+                ..search_options(&query, allowed)
+            },
+        )
+        .unwrap()
+    };
+    let pages: Vec<_> = (0..500)
+        .step_by(50)
+        .map(|offset| paged(&allowed, TranscriptSearchOrder::Relevance, offset))
+        .collect();
+    let ids: Vec<_> = pages
+        .iter()
+        .flat_map(|page| page.results.iter().map(|entry| &entry.chat_id))
+        .collect();
+    assert_eq!(ids.len(), 500);
+    assert_eq!(ids.iter().collect::<HashSet<_>>().len(), 500);
+    assert_eq!(pages[0].mode, ChatSearchResultMode::Page);
+    assert_eq!(pages[0].snippet_limit, 3);
+    for index in [0, 9] {
+        let offset = index as u64 * 50;
+        assert_eq!(
+            pages[index].page,
+            ChatSearchPage {
+                offset,
+                limit: 50,
+                total: 525,
+                has_more: true,
+                next_offset: Some(offset + 50),
+            }
+        );
+    }
+    assert_eq!(pages[9].results[0].matched_message_count, 1);
+    assert_eq!(pages[9].results[0].snippets.len(), 1);
+    assert_eq!(pages[9].results[0].snippets[0].ordinal, 1);
+
+    let reversed: Vec<_> = allowed.iter().rev().cloned().collect();
+    let allowlist = paged(&reversed, TranscriptSearchOrder::Allowlist, 50);
+    assert_eq!(
+        allowlist
+            .results
+            .iter()
+            .map(|entry| &entry.chat_id)
+            .collect::<Vec<_>>(),
+        reversed[50..100]
+            .iter()
+            .map(|entry| &entry.chat_id)
+            .collect::<Vec<_>>(),
+    );
+    let prefix = search_transcript_index_v1(
+        &db,
+        SearchIndexOptions {
+            mode: ChatSearchResultMode::Prefix,
+            limit: Some(Number::from(500.0)),
+            snippet_limit: Some(Number::from(1.0)),
+            ..search_options(&query, &allowed)
+        },
+    )
+    .unwrap();
+    assert_eq!(prefix.mode, ChatSearchResultMode::Prefix);
+    assert_eq!(prefix.snippet_limit, 1);
+    assert_eq!(
+        prefix.page,
+        ChatSearchPage {
+            offset: 0,
+            limit: 500,
+            total: 525,
+            has_more: true,
+            next_offset: Some(500),
+        }
+    );
+    assert_eq!(
+        prefix
+            .results
+            .iter()
+            .map(|entry| &entry.chat_id)
+            .collect::<Vec<_>>(),
+        ids
+    );
+    assert!(prefix.results.iter().all(|entry| entry.snippets.len() == 1));
+    assert_eq!(prefix.results[0].score, pages[0].results[0].score);
+    assert_eq!(prefix.results[0].matched_message_count, 1);
+    assert_eq!(
+        prefix.results[0].snippets[0],
+        pages[0].results[0].snippets[0]
+    );
+
+    for (offset, len) in [(500, 25), (600, 0)] {
+        let page = paged(&allowed, TranscriptSearchOrder::Relevance, offset);
+        assert_eq!(page.results.len(), len);
+        assert_eq!(
+            page.page,
+            ChatSearchPage {
+                offset: u64::from(offset),
+                limit: 50,
+                total: 525,
+                has_more: false,
+                next_offset: None,
+            }
+        );
+    }
+}
+
+#[test]
+fn physical_deletion_settles_after_a_verified_checkpoint() {
+    let directory = directory();
+    let path = directory.path().join("index.sqlite");
+    let db = open_search_database(&path).unwrap().db;
+    let clock = ManualClock::new(CLOCK_MS);
+    let marker = "privacysettlementmarker";
+    let plan = build(&db, 32, &clock);
+    let indexed: Vec<_> = (1..=32).map(|ordinal| row(ordinal, marker)).collect();
+    insert_rows_batch(
+        &db,
+        InsertRowsBatch {
+            chat_id: plan.chat_id,
+            transcript_view_id: plan.transcript_view_id,
+            rows: &indexed,
+            advance_to: 32,
+        },
+        &clock,
+    )
+    .unwrap();
+    finish_chat_sync(&db, plan.chat_id, plan.transcript_view_id, &clock).unwrap();
+    let pinned = open_search_read_database(&path).unwrap();
+    pinned.execute_batch("BEGIN").unwrap();
+    assert_eq!(
+        rows(&pinned, "SELECT COUNT(*) FROM search_chunks"),
+        [[json!(32)]]
+    );
+    while !delete_chat_batch(&db, plan.chat_id, Some(8)).unwrap().done {}
+
+    let fresh = open_search_read_database(&path).unwrap();
+    let query = compile_chat_search_query(marker, None);
+    let allowed = [TranscriptSearchAllowedChat {
+        chat_id: plan.chat_id.into(),
+        transcript_view_id: plan.transcript_view_id.into(),
+        through_ordinal: 32,
+    }];
+    assert!(
+        search_transcript_index_v1(&fresh, search_options(&query, &allowed))
+            .unwrap()
+            .results
+            .is_empty()
+    );
+    fresh.close().unwrap();
+    assert_ne!(observe_wal_truncate(&db).unwrap().busy, 0);
+
+    pinned.execute_batch("COMMIT").unwrap();
+    pinned.close().unwrap();
+    assert_eq!(observe_wal_truncate(&db).unwrap().busy, 0);
+    close_search_database(db).unwrap();
+    for file in [path, directory.path().join("index.sqlite-wal")] {
+        match std::fs::read(file) {
+            Ok(bytes) => assert!(
+                !bytes
+                    .windows(marker.len())
+                    .any(|window| window == marker.as_bytes())
+            ),
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::NotFound),
+        }
+    }
+}
+
+#[test]
+fn sparse_source_pages_advance_without_chunks() {
+    let directory = directory();
+    let db = open_search_database(&directory.path().join("index.sqlite"))
+        .unwrap()
+        .db;
+    let clock = ManualClock::new(CLOCK_MS);
+    let plan = build(&db, 9, &clock);
+    insert_rows_batch(
+        &db,
+        InsertRowsBatch {
+            chat_id: plan.chat_id,
+            transcript_view_id: plan.transcript_view_id,
+            rows: &[],
+            advance_to: 9,
+        },
+        &clock,
+    )
+    .unwrap();
+    let state = finish_chat_sync(&db, plan.chat_id, plan.transcript_view_id, &clock).unwrap();
+    assert_eq!(state.status, SearchChatStatus::Indexed);
+    assert_eq!(state.indexed_through, 9);
+    assert_eq!(state.target_through, 9);
+    assert!(rows(&db, "SELECT id FROM search_chunks").is_empty());
+    run_idle_maintenance(&db).unwrap();
 }
 
 #[test]

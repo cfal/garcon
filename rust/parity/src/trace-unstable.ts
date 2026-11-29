@@ -8,6 +8,19 @@ export type TraceExclusion = { suite: string; reason: string } & (
 
 export const traceGroup = (chat: string | null, type: string): string => JSON.stringify([chat, type]);
 
+// The server publishes its first search status on a startup timer, so a socket receives that
+// frame only by attaching before the timer fires. No implementation can promise it to a test
+// socket: the projection leaves the frame out on every side, and these tests pin the publication.
+// The original-side check covers the wiring's broadcast of a status, not the startup timer.
+export const STARTUP_SEARCH_STATUS = {
+  group: traceGroup(null, 'transcript-search-status'),
+  reason: 'startup timer versus socket attach',
+  pinnedBy: [
+    'rust/garcon-controller/src/server/tests/search_status.rs: broadcasts_initial_disabled_transcript_search_status_to_browser_sockets',
+    'server/controller/__tests__/server-event-wiring.test.js: [TLV5-SEARCH.09-WS-03] broadcasts workspace transcript search status',
+  ],
+} as const;
+
 export function broadcastExclusions(entries: readonly TraceExclusion[]): TraceExclusion[] {
   return entries.filter(entry => !('test' in entry) || entry.path !== undefined && /^\$\.broadcast(?:s|Order)(?:\.|\[)/.test(entry.path));
 }

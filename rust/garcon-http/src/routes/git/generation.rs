@@ -56,7 +56,8 @@ use crate::{
 use super::{
     generation_selection::{self, OVERRIDE_FIELDS},
     generation_text::{
-        commit_prompt, common_dir_prefix, git_name_prompt, normalize_commit_message, suggested_name,
+        apply_dir_prefix, commit_prompt, common_dir_prefix, git_name_prompt,
+        normalize_commit_message, suggested_name,
     },
     git_route_failure,
     request_fields::{GitInputError, validate_fields},
@@ -372,7 +373,7 @@ async fn generate_commit(
             "commit_message_empty_response",
         );
     }
-    let mut message = normalize_commit_message(&message);
+    let message = normalize_commit_message(&message);
     if message.is_empty() {
         return commit_error(
             "Provider returned an invalid commit message format.",
@@ -381,13 +382,11 @@ async fn generate_commit(
         );
     }
     let directory_prefix = if model.use_common_dir_prefix {
-        common_dir_prefix(&files)
+        common_dir_prefix(&files, false)
     } else {
         String::new()
     };
-    if !directory_prefix.is_empty() {
-        message = format!("{directory_prefix}: {message}");
-    }
+    let message = apply_dir_prefix(&message, &directory_prefix);
     Ok(json_response(
         StatusCode::OK,
         &CommitMessageGenerationResult {

@@ -1,4 +1,4 @@
-import { compareOutcomes, junitTestIdentity, junitTestKey, type JunitReport, type Outcome } from '../compare-junit.js';
+import { compareOutcomes, junitTestIdentity, junitTestKey, occurrenceLabel, type JunitFailure, type JunitReport, type Outcome } from '../compare-junit.js';
 
 export interface OriginalOnlyTest {
   file: string;
@@ -13,6 +13,8 @@ export interface SuiteRun {
   outcomes: JunitReport;
   launches?: ReadonlySet<string>;
   error?: string;
+  failures?: readonly JunitFailure[];
+  stderr?: string;
 }
 
 const roles = ['controller', 'worker', 'cli'] as const;
@@ -32,6 +34,13 @@ export function originalOnlyKey(test: OriginalOnlyTest): string {
 function nameOf(key: string): string {
   const [, classname, name] = junitTestIdentity(key);
   return classname ? `${classname} > ${name}` : name;
+}
+
+export function suiteFailures(run: SuiteRun, other: SuiteRun) {
+  return (run.failures ?? []).map(({ key, index, text }) => ({
+    test: occurrenceLabel(nameOf(key), index, Math.max(run.outcomes.get(key)?.length ?? 0, other.outcomes.get(key)?.length ?? 0)),
+    text,
+  }));
 }
 
 export function compareSuite(
@@ -59,7 +68,7 @@ export function compareSuite(
         continue;
       }
       for (let index = 0; index < count; index++) {
-        const name = count > 1 ? `${nameOf(key)} (occurrence ${index + 1})` : nameOf(key);
+        const name = occurrenceLabel(nameOf(key), index, count);
         const outcome: Outcome | 'absent' = candidate.at(index) ?? 'absent';
         originalOnly.push({ name, outcome, reason: entry.reason, nativeCounterpart: entry.nativeCounterpart });
       }
