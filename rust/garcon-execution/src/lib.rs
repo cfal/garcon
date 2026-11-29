@@ -69,6 +69,8 @@ pub mod remote_client;
 pub mod runtime_router;
 pub mod runtime_router_errors;
 pub mod scheduled_prompts;
+pub mod scheduled_send_commands;
+pub mod scheduled_start_commands;
 pub mod self_handoff_commands;
 pub mod session_commands;
 pub mod session_loss_retry;
