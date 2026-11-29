@@ -7,7 +7,7 @@ use std::{
 
 use crate::execution::{
     CommandSurface, ExecutionBindings, ExecutionHandles, ExecutionReadBindings, ExecutionStartup,
-    start_execution,
+    HandoffSurface, start_execution,
 };
 use crate::provider_configuration::ProviderConfiguration;
 use crate::search::{
@@ -28,6 +28,7 @@ use garcon_chats::{
         OwnershipLedger,
     },
     carryover::{
+        compaction::CarryOverCompaction,
         segments::{archived_logical_count, carry_over_revision},
         transcript_store::{CarryOverTranscriptStore, CarryOverTranscriptStoreOptions},
     },
@@ -64,6 +65,7 @@ use garcon_stores::{
     settings::SettingsStore,
 };
 use indexmap::IndexMap;
+use tokio_util::task::TaskTracker;
 
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
@@ -96,6 +98,7 @@ struct OpenedChatStores {
     storage: ChatReadStorage,
     ownership: Rc<AgentOwnershipJournal>,
     carryover: Rc<CarryoverLifecycle>,
+    compaction: Rc<dyn CarryOverCompaction>,
     metadata: Rc<MetadataIndex>,
     metadata_source: Rc<LedgerMetadataSource>,
     chat_mutation_lock: Rc<KeyedLock>,
@@ -109,6 +112,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) terminals: Rc<TerminalController>,
     pub(crate) boards: Rc<ChatBoardService>,
     pub(crate) execution: ExecutionHandles,
+    pub(crate) activities: Rc<ActivityTracker>,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
@@ -119,6 +123,7 @@ pub(crate) struct StartedChatSurface {
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
     off_permissions: Box<dyn Fn()>,
+    startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
 }
 
@@ -140,16 +145,26 @@ pub(crate) async fn start_chat_surface(
         clock,
         bind_browser,
     } = options;
-    let artifacts = Rc::new(
-        TranscriptArtifactRoutes::open(
-            workspace,
-            base_path,
-            trust_proxy,
-            shared_page,
-            clock.clone(),
-        )
-        .await?,
-    );
+    let artifacts = match TranscriptArtifactRoutes::open(
+        workspace,
+        base_path,
+        trust_proxy,
+        shared_page,
+        clock.clone(),
+    )
+    .await
+    {
+        Ok(artifacts) => Rc::new(artifacts),
+        Err(error) => {
+            // The manager takes over Local disposal only after this stage.
+            if let Err(dispose) = local.dispose().await {
+                logger.warn(&format!(
+                    "Failed to dispose Local after startup failure: {dispose}"
+                ));
+            }
+            return Err(error);
+        }
+    };
     let provider_access = providers.access();
     let preambles = Rc::new(StoredPreambleSelection(preambles));
     let events = Rc::new(RefCell::new(Weak::<ServerEventWiring>::new()));
@@ -301,7 +316,7 @@ pub(crate) async fn start_chat_surface(
                 let (metadata, metadata_source) = storage.open_metadata(workspace, clock).await?;
                 let chat_mutation_lock = Rc::new(KeyedLock::new());
                 let selection_admission_lock = Rc::new(KeyedLock::new());
-                let runtime = runtime_bindings(
+                let (runtime, compaction) = runtime_bindings(
                     &foundation,
                     RuntimeBindingOptions {
                         storage: &storage,
@@ -337,6 +352,7 @@ pub(crate) async fn start_chat_surface(
                     storage,
                     ownership,
                     carryover: carryover_lifecycle,
+                    compaction,
                     metadata,
                     metadata_source,
                     chat_mutation_lock,
@@ -352,7 +368,9 @@ pub(crate) async fn start_chat_surface(
     let mut execution = match execution {
         Ok(execution) => execution,
         Err(error) => {
+            artifacts.close().await;
             if let Some(opened) = opened {
+                opened.carryover.close();
                 let mut cleanup_error = None;
                 record_error(
                     &mut cleanup_error,
@@ -372,6 +390,7 @@ pub(crate) async fn start_chat_surface(
     let store = opened.storage.transcript.store.clone();
     let surface = ChatReadStartup {
         artifacts: artifacts.clone(),
+        fitting: opened.carryover.fitting.clone(),
         registry: chats.clone(),
         settings: settings.clone(),
         transcript: opened.storage.transcript,
@@ -430,9 +449,10 @@ pub(crate) async fn start_chat_surface(
             &execution.registry,
             execution.command_ledger.clone(),
             clock.clone(),
-            mark_search_catalog_dirty,
+            mark_search_catalog_dirty.clone(),
         ) {
             off_permissions();
+            boards.drain().await;
             return Err(error);
         }
         Ok((surface, sockets, wiring, off_permissions, boards))
@@ -442,6 +462,8 @@ pub(crate) async fn start_chat_surface(
         Ok(bound) => bound,
         Err(error) => {
             execution.unsubscribe();
+            artifacts.close().await;
+            opened.carryover.close();
             let mut cleanup_error = None;
             record_error(
                 &mut cleanup_error,
@@ -467,10 +489,28 @@ pub(crate) async fn start_chat_surface(
         projector: surface.projector.clone(),
         preambles,
         boards: boards.clone(),
+        handoffs: HandoffSurface {
+            ownership: opened.ownership.clone(),
+            compaction: opened.compaction,
+            prepared: opened.carryover.prepared.clone(),
+            on_committed: Rc::new({
+                let wiring = Rc::downgrade(&wiring);
+                move |chat| {
+                    if let Some(wiring) = wiring.upgrade() {
+                        let chat = parse_chat_id(&serde_json::Value::String(chat.into()))?;
+                        wiring.notify_agent_handoff(&chat, mark_search_catalog_dirty.clone());
+                    }
+                    Ok(())
+                }
+            }),
+        },
     };
     let execution = execution.bind_commands(commands);
     artifacts.bind_share_revocation(&chats, logger.clone());
     events.replace(Rc::downgrade(&wiring));
+    let startup_tasks = TaskTracker::new();
+    let handoffs = execution.handoffs.clone();
+    startup_tasks.spawn_local(async move { handoffs.recover_pending_handoffs().await });
     let search = SearchSurface::start(SearchSurfaceOptions {
         workspace,
         registry: &chats,
@@ -481,7 +521,7 @@ pub(crate) async fn start_chat_surface(
         executors: &execution.manager,
         sockets: &sockets,
         logger: Rc::new(ControllerAgentLogger(create_logger("transcript-search"))),
-        activities,
+        activities: activities.clone(),
     })
     .await;
     search_index.replace(Rc::downgrade(&search.index));
@@ -493,6 +533,7 @@ pub(crate) async fn start_chat_surface(
         terminals,
         boards,
         execution,
+        activities,
         chats,
         ownership: opened.ownership,
         ledger,
@@ -503,15 +544,18 @@ pub(crate) async fn start_chat_surface(
         wiring,
         search,
         off_permissions,
+        startup_tasks,
         logger,
     })
 }
 
 impl StartedChatSurface {
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
+        self.startup_tasks.close();
         self.carryover.quiesce();
         let reserved = self.execution.coordinator.begin_shutdown();
         self.execution.manager.quiesce();
+        self.execution.handoffs.shutdown();
         reserved
     }
 
@@ -522,11 +566,16 @@ impl StartedChatSurface {
     pub(crate) fn repair_metadata(&self) {
         let wiring = self.wiring.clone();
         let logger = self.logger.clone();
-        tokio::task::spawn_local(async move {
+        self.startup_tasks.spawn_local(async move {
             if let Err(error) = wiring.repair_chat_metadata().await {
                 logger.warn(&format!("Metadata repair failed: {error}"));
             }
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn startup_tasks(&self) -> &TaskTracker {
+        &self.startup_tasks
     }
 
     pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
@@ -541,6 +590,8 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         );
         self.artifacts.close().await;
+        self.startup_tasks.wait().await;
+        self.execution.handoffs.wait_for_recovery().await;
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
             record_error(
                 &mut error,

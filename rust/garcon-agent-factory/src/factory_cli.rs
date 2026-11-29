@@ -37,6 +37,7 @@ use garcon_agents_common::{
         single_query_control::{SingleQueryControlOptions, with_single_query_control},
         single_query_input::capture_single_query_input_failure,
     },
+    spawn_failure::spawn_failure,
 };
 use garcon_contract::{
     agent_execution::AgentAttachment,
@@ -278,7 +279,8 @@ async fn run_factory_exec(
     config: &FactoryConfig,
     airgap: bool,
 ) -> ExecutorResult<String> {
-    let mut child = Command::new(config.binary()?)
+    let binary = config.binary()?;
+    let mut child = Command::new(&binary)
         .args(args)
         .env_clear()
         .envs(build_factory_environment(config, airgap)?)
@@ -286,7 +288,8 @@ async fn run_factory_exec(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .spawn()?;
+        .spawn()
+        .map_err(|error| spawn_failure(&binary, error))?;
     let mut stdin = child.stdin.take();
     let (output, failed) = tokio::join!(child.wait_with_output(), async move {
         capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory").await
@@ -658,7 +661,8 @@ impl FactoryCliRuntime {
         if turn.aborted.get() {
             return Err("Factory session was retired before launch".into());
         }
-        let mut child = Command::new(self.0.config.binary()?)
+        let binary = self.0.config.binary()?;
+        let mut child = Command::new(&binary)
             .args(args)
             .current_dir(&execution.project_path)
             .env_clear()
@@ -670,7 +674,8 @@ impl FactoryCliRuntime {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
-            .spawn()?;
+            .spawn()
+            .map_err(|error| spawn_failure(&binary, error))?;
         let mut stdin = child.stdin.take();
         let stdout = child
             .stdout

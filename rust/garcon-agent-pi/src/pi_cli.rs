@@ -6,6 +6,7 @@ use garcon_agents_common::shared::{
     single_query_control::{SingleQueryControlOptions, with_single_query_control},
     single_query_input::capture_single_query_input_failure,
 };
+use garcon_agents_common::spawn_failure::spawn_failure;
 use garcon_contract::chat_modes::{
     DEFAULT_THINKING_MODE, PermissionMode, ThinkingMode, normalize_thinking_mode,
 };
@@ -160,7 +161,8 @@ async fn run_pi_command(
     cwd: Option<&str>,
     input: Option<&str>,
 ) -> ExecutorResult<String> {
-    let mut command = Command::new(config.binary()?);
+    let binary = config.binary()?;
+    let mut command = Command::new(&binary);
     command
         .args(args)
         .env_clear()
@@ -176,7 +178,9 @@ async fn run_pi_command(
     if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
         command.current_dir(cwd);
     }
-    let mut process = command.spawn()?;
+    let mut process = command
+        .spawn()
+        .map_err(|error| spawn_failure(&binary, error))?;
     let mut stdin = process.stdin.take();
     let write =
         async move { capture_single_query_input_failure(stdin.as_mut(), input, "Pi").await };

@@ -509,6 +509,9 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         .await
         .unwrap();
     let directory = config.path().to_str().unwrap();
+    let settings = garcon_stores::settings::SettingsStore::open(directory, Default::default())
+        .await
+        .unwrap();
     let boards = initialize_chat_board_service(directory, None)
         .await
         .unwrap();
@@ -548,7 +551,12 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         &routes::chat_boards::create_chat_board_routes(&boards),
         &routes::chat_canvases::create_canvas_routes(&canvases),
         &routes::executors::create_executor_connection_routes(&executors, None, "/tools".into()),
+        &routes::folders::create_folder_routes(&settings, Rc::new(garcon_js::SystemClock)),
         &routes::preambles::create_preamble_routes(&catalogs.preambles),
+        &routes::saved_searches::create_saved_search_routes(
+            &settings,
+            Rc::new(garcon_js::SystemClock),
+        ),
         &routes::snippets::create_snippet_routes(&catalogs.snippets),
         &routes::tickets::create_ticket_routes(&tickets),
     ])
@@ -561,8 +569,15 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         }))
         // The controller mounts these with live execution state and chat stores.
         .args([
+            "GET /api/v1/agents",
+            "GET /api/v1/agents/auth",
+            "GET /api/v1/agents/auth/login",
             "GET /api/v1/agents/cli-updates",
+            "GET /api/v1/agents/readiness",
+            "GET /api/v1/models",
             "GET /api/v1/usage",
+            "POST /api/v1/agents/auth/login",
+            "POST /api/v1/agents/auth/login/complete",
             "POST /api/v1/agents/cli-updates",
             "POST /api/v1/api-providers/models",
             "POST /api/v1/api-providers/test",
@@ -573,6 +588,7 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/chats",
             "GET /api/v1/chats/details",
             "GET /api/v1/chats/export",
+            "GET /api/v1/chats/handoff-artifact",
             "GET /api/v1/chats/messages",
             "GET /api/v1/chats/rows",
             "GET /api/v1/chats/search/status",

@@ -173,6 +173,12 @@ impl AgentHandoffService {
         }
     }
 
+    /// After shutdown cancels recovery, waits for steps that had already entered.
+    pub async fn wait_for_recovery(&self) {
+        let running: Vec<_> = self.attempts.borrow().values().cloned().collect();
+        join_all(running).await;
+    }
+
     pub async fn seed_continuation_ledger(
         &self,
         source: &str,

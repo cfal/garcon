@@ -1,0 +1,434 @@
+{
+  "scenario": "handoff-artifact",
+  "cases": [
+    {
+      "name": "unauthenticated",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=131072"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-chat-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId query parameter is required exactly once",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-chat-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Chat ID must be a valid 16-digit Unix-microsecond timestamp",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact?chatId=bad"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "duplicate-chat-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId query parameter is required exactly once",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&chatId=1000000000000001&contextWindowTokens=1024"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-context-window",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "contextWindowTokens query parameter is required exactly once",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "duplicate-context-window",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "contextWindowTokens query parameter is required exactly once",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=131072&contextWindowTokens=1024"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-context-window",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "contextWindowTokens must be a base-10 integer",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=1e5"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "below-minimum",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "contextWindowTokens must be between 1024 and 10000000",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=1023"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "above-maximum",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "contextWindowTokens must be between 1024 and 10000000",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=10000001"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "unknown-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact?chatId=1999999999999999&contextWindowTokens=131072"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "view",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "success": true,
+            "transcriptViewId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/rows?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "render-empty",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "abridgedEntryCount": 0,
+            "budgetOmittedEntryCount": 0,
+            "chatId": "1000000000000001",
+            "contextWindowTokens": 131072,
+            "document": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<handoff-artifact version=\"1\" fold=\"handoff-v1\" gap-unit=\"eligible-entry\" chat-id=\"1000000000000001\" transcript-view-id=\"{{uuid}}\" last-ordinal=\"0\" context-window-tokens=\"131072\" usable-token-budget=\"98304\" estimated-tokens=\"[..digits:3]\" source-entries=\"0\" eligible-entries=\"0\" included-entries=\"0\" budget-omitted-entries=\"0\" abridged-entries=\"0\" gaps=\"0\" projection-truncated=\"false\">\n  <chat title=\"Fixture title &lt;&amp;&gt;\" agent=\"direct-openai-compatible\" model=\"fixture-model\"/>\n  <entries/>\n</handoff-artifact>\n",
+            "documentCodeUnits": 579,
+            "eligibleEntryCount": 0,
+            "estimatedTokens": "[..]",
+            "excludedEntryCounts": [],
+            "fold": "handoff-v1",
+            "gapCount": 0,
+            "gapUnit": "eligible-entry",
+            "generatedAt": "{{timestamp}}",
+            "includedEntryCount": 0,
+            "lastOrdinal": 0,
+            "projectionTruncated": false,
+            "sourceEntryCount": 0,
+            "success": true,
+            "transcriptViewId": "{{uuid}}",
+            "usableTokenBudget": 98304
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=131072"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.body.value.document",
+        "$.body.value.estimatedTokens"
+      ]
+    },
+    {
+      "name": "append-diagnostic",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "clientMessageId": "artifact-row",
+            "clientRequestId": "artifact-request",
+            "commandType": "chat-row-add",
+            "disclosure": "expanded",
+            "format": "plain",
+            "ordinal": 1,
+            "presentation": {
+              "style": "error"
+            },
+            "status": "appended",
+            "success": true,
+            "timestamp": "{{timestamp}}",
+            "transcriptViewId": "{{view.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/rows"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "render-with-gap",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "abridgedEntryCount": 0,
+            "budgetOmittedEntryCount": 0,
+            "chatId": "1000000000000001",
+            "contextWindowTokens": 1024,
+            "document": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<handoff-artifact version=\"1\" fold=\"handoff-v1\" gap-unit=\"eligible-entry\" chat-id=\"1000000000000001\" transcript-view-id=\"{{view.body.transcriptViewId}}\" last-ordinal=\"1\" context-window-tokens=\"1024\" usable-token-budget=\"768\" estimated-tokens=\"[..digits:3]\" source-entries=\"1\" eligible-entries=\"0\" included-entries=\"0\" budget-omitted-entries=\"0\" abridged-entries=\"0\" gaps=\"0\" projection-truncated=\"false\">\n  <chat title=\"Fixture title &lt;&amp;&gt;\" agent=\"direct-openai-compatible\" model=\"fixture-model\"/>\n  <fixed-fold-excluded diagnostics=\"1\"/>\n  <entries/>\n</handoff-artifact>\n",
+            "documentCodeUnits": 616,
+            "eligibleEntryCount": 0,
+            "estimatedTokens": "[..]",
+            "excludedEntryCounts": [
+              {
+                "category": "diagnostics",
+                "count": 1
+              }
+            ],
+            "fold": "handoff-v1",
+            "gapCount": 0,
+            "gapUnit": "eligible-entry",
+            "generatedAt": "{{timestamp}}",
+            "includedEntryCount": 0,
+            "lastOrdinal": 1,
+            "projectionTruncated": false,
+            "sourceEntryCount": 1,
+            "success": true,
+            "transcriptViewId": "{{view.body.transcriptViewId}}",
+            "usableTokenBudget": 768
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=000001024"
+        },
+        "status": 200
+      },
+      "noise": [
+        "$.body.value.document",
+        "$.body.value.estimatedTokens"
+      ]
+    }
+  ]
+}

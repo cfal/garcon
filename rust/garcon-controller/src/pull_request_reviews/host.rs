@@ -1,0 +1,108 @@
+//! The workspace's repository host: the agent registry checks and the provider
+//! reference retention that `service.ts` asks of its deps.
+
+use std::rc::Rc;
+
+use garcon_base::domain_error::DomainError;
+use garcon_chats::store::{ChatRegistry, ReferenceLease};
+use garcon_contract::{
+    agent_integration::AgentDescriptor,
+    agents::AgentExecutionPolicy,
+    error_codes::ErrorCode,
+    execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
+    scheduled_prompts::NewChatScheduledPromptTarget,
+};
+use garcon_execution::directory::AgentDirectory;
+use garcon_interface::resources::ExecutorResult;
+use garcon_stores::{
+    api_providers::store::ApiProviderStore, pull_request_reviews::errors::review_invalid,
+};
+
+use super::service::ReviewRepositoryHost;
+
+pub struct WorkspaceReviewHost {
+    pub directory: Rc<AgentDirectory>,
+    pub chats: Rc<ChatRegistry>,
+    pub providers: Option<Rc<ApiProviderStore>>,
+}
+
+impl ReviewRepositoryHost for WorkspaceReviewHost {
+    fn validate_target(&self, target: &NewChatScheduledPromptTarget) -> ExecutorResult<()> {
+        let executor = target.executor_id.as_deref();
+        self.directory.require_ready(executor)?;
+        let integration = self
+            .directory
+            .get(&target.agent_id, executor)
+            .ok_or_else(|| review_invalid(format!("Unsupported agent: {}", target.agent_id)))?;
+        assert_mode_selection_supported(&target.agent_id, target, &integration.descriptor)?;
+        Ok(())
+    }
+
+    fn execution_policy(
+        &self,
+        target: &NewChatScheduledPromptTarget,
+    ) -> ExecutorResult<AgentExecutionPolicy> {
+        let executor = target.executor_id.as_deref();
+        let integration = match self.directory.get(&target.agent_id, executor) {
+            Some(integration) => integration,
+            None => self.directory.require(&target.agent_id, executor)?,
+        };
+        Ok(if integration.literal_execution.is_some() {
+            AgentExecutionPolicy::Literal
+        } else {
+            AgentExecutionPolicy::Conversation
+        })
+    }
+
+    fn has_chat(&self, chat_id: &str) -> bool {
+        self.chats.has_chat(chat_id)
+    }
+
+    fn retain_provider_references(
+        &self,
+        next: &[String],
+        current: &[String],
+    ) -> ExecutorResult<Option<ReferenceLease>> {
+        self.providers.as_ref().map_or(Ok(None), |profiles| {
+            profiles
+                .retain_references(next, current)
+                .map(|release| Some(ReferenceLease::new(release)))
+        })
+    }
+}
+
+fn assert_mode_selection_supported(
+    agent_id: &str,
+    target: &NewChatScheduledPromptTarget,
+    descriptor: &AgentDescriptor,
+) -> Result<(), DomainError> {
+    if !is_permission_mode_supported(
+        target.permission_mode,
+        &descriptor.supported_permission_modes,
+    ) {
+        return Err(DomainError::new(
+            ErrorCode::VALIDATION_FAILED,
+            format!(
+                "Permission mode {} is not supported by {agent_id}",
+                target.permission_mode.as_str()
+            ),
+            422,
+            false,
+        ));
+    }
+    if !is_thinking_mode_supported(target.thinking_mode, &descriptor.supported_thinking_modes) {
+        return Err(DomainError::new(
+            ErrorCode::VALIDATION_FAILED,
+            format!(
+                "Thinking mode {} is not supported by {agent_id}",
+                target.thinking_mode.as_str()
+            ),
+            422,
+            false,
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
