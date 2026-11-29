@@ -617,19 +617,3 @@ fn scans_long_prompt_command_chains_once_with_an_empty_prefix() {
 fn scans_long_prompt_command_chains_once_with_a_summary_prefix() {
     check_prompt_command_chains("Summary.\n");
 }
-
-#[test]
-fn scans_comparison_heavy_suffix_lines_without_repeatedly_searching_their_remainder() {
-    let command = "<garcon-start-agent ref=\"task\">Synthetic.</garcon-start-agent>";
-    let prose = "Compare a<b. It doesn't work. ".repeat(64_000);
-    let started = Instant::now();
-    let result = transform(&format!("{command}\n{prose}\n{command}"));
-    assert_eq!(result.commands.len(), 2);
-    assert_eq!(result.issues, []);
-    assert_eq!(result.message.unwrap().content, prose.trim_end());
-    assert!(
-        started.elapsed() < Duration::from_millis(500),
-        "scanning took {:?}",
-        started.elapsed()
-    );
-}

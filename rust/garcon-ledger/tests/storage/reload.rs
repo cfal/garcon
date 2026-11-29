@@ -1,14 +1,16 @@
 use std::{
     cell::{Cell, RefCell},
-    future::ready,
     path::Path,
     process::Command,
     rc::Rc,
+    time::Duration,
 };
 
 use futures::{future::LocalBoxFuture, stream};
 use garcon_base::{
-    domain_error::as_domain_error, keyed_lock::KeyedLock, log::create_logger,
+    domain_error::as_domain_error,
+    keyed_lock::{KeyedLock, LockAborted},
+    log::create_logger,
     unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_contract::{
@@ -18,7 +20,7 @@ use garcon_contract::{
     preamble_prefix::create_preamble_prefix,
     preambles::PendingPreambleBoundary,
     transcript_seed::{NativeSeedPlacement, NativeSeedReceiptInput, create_native_seed_receipt},
-    ws_events::ChatReloadProgress,
+    ws_events::{ChatReloadPhase, ChatReloadProgress},
 };
 use garcon_interface::{
     native_history::{
@@ -47,7 +49,8 @@ use garcon_ledger::{
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use serde_json::{Value, json};
-use tokio::task::LocalSet;
+use tokio::{sync::oneshot, task::LocalSet, time::timeout};
+use tokio_util::sync::CancellationToken;
 
 use super::clear::{AdoptExisting, Execution, snapshot, store};
 
@@ -157,6 +160,7 @@ fn initial_rows() -> Vec<LedgerRowDraft> {
 struct Registry {
     pending: RefCell<Option<PendingPreambleBoundary>>,
     flushes: Cell<usize>,
+    next_flush: RefCell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 
 impl TranscriptReloadRegistry<()> for Registry {
@@ -190,7 +194,14 @@ impl TranscriptReloadRegistry<()> for Registry {
 
     fn flush(&self) -> LocalBoxFuture<'_, LedgerResult<()>> {
         self.flushes.set(self.flushes.get() + 1);
-        Box::pin(ready(Ok(())))
+        let barrier = self.next_flush.take();
+        Box::pin(async move {
+            if let Some((entered, release)) = barrier {
+                entered.send(()).unwrap();
+                release.await?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -204,7 +215,10 @@ enum NativeFixture {
 }
 
 #[derive(Default)]
-struct History(Cell<NativeFixture>);
+struct History {
+    mode: Cell<NativeFixture>,
+    loads: Cell<usize>,
+}
 
 impl AgentHistoryImport for History {
     fn load(
@@ -212,6 +226,7 @@ impl AgentHistoryImport for History {
         request: AgentHistoryImportRequest,
         _: Option<AgentInstanceCallOptions>,
     ) -> AgentHistoryStream<'_> {
+        self.loads.set(self.loads.get() + 1);
         assert_eq!(request.chat.agent_session_id.as_deref(), Some(SESSION));
         assert_eq!(request.chat.native_session, session().native_session);
         assert_eq!(
@@ -219,7 +234,7 @@ impl AgentHistoryImport for History {
             session().native_seed_receipt
         );
         assert_eq!(request.chat.carry_over_revision, "synthetic-revision");
-        let first = match self.0.get() {
+        let first = match self.mode.get() {
             NativeFixture::Complete => format!("{CARRIED}{}Visible question", preamble().prefix),
             NativeFixture::MissingTurn => return Box::pin(stream::empty()),
             NativeFixture::WrongPreamble => {
@@ -269,11 +284,22 @@ impl TranscriptReloadIntegrations for Integrations {
 
 struct Fixture {
     store: Rc<TranscriptLedgerStore>,
+    ledger: Rc<TranscriptLedgerService>,
     reload: Rc<TranscriptReloadService<()>>,
     registry: Rc<Registry>,
     history: Rc<History>,
     execution: Rc<Execution>,
     reopened: Rc<Cell<usize>>,
+    mutation_lock: Rc<KeyedLock>,
+}
+
+impl Fixture {
+    fn hold_next_flush(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered, flushing) = oneshot::channel();
+        let (release, hold) = oneshot::channel();
+        self.registry.next_flush.replace(Some((entered, hold)));
+        (flushing, release)
+    }
 }
 
 fn fixture(path: &Path, replacement: &str) -> Fixture {
@@ -295,9 +321,11 @@ fn fixture(path: &Path, replacement: &str) -> Fixture {
     let registry = Rc::new(Registry {
         pending: RefCell::new(Some(boundary())),
         flushes: Cell::new(0),
+        next_flush: RefCell::default(),
     });
     let history = Rc::new(History::default());
     let execution = Rc::new(Execution::default());
+    let mutation_lock = Rc::new(KeyedLock::new());
     let reopened = Rc::new(Cell::new(0));
     let count = reopened.clone();
     let reload = Rc::new(TranscriptReloadService::new(
@@ -307,13 +335,16 @@ fn fixture(path: &Path, replacement: &str) -> Fixture {
             registry: registry.clone(),
             integrations: Rc::new(Integrations(history.clone())),
             execution: execution.clone(),
-            reopen_producer: Rc::new(move |id| {
-                count.set(count.get() + 1);
-                let _ = ledger.open_producer(id, "shell")?;
-                Ok(())
+            reopen_producer: Rc::new({
+                let ledger = ledger.clone();
+                move |id| {
+                    count.set(count.get() + 1);
+                    let _ = ledger.open_producer(id, "shell")?;
+                    Ok(())
+                }
             }),
             carryover_revision: Rc::new(|_, _| "synthetic-revision".into()),
-            chat_mutation_lock: Rc::new(KeyedLock::new()),
+            chat_mutation_lock: mutation_lock.clone(),
             unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
                 create_logger("reload:test"),
             ))),
@@ -322,11 +353,13 @@ fn fixture(path: &Path, replacement: &str) -> Fixture {
     ));
     Fixture {
         store,
+        ledger,
         reload,
         registry,
         history,
         execution,
         reopened,
+        mutation_lock,
     }
 }
 
@@ -431,7 +464,7 @@ async fn reload_preserves_the_view_on_mismatched_envelopes_and_when_native_histo
                     false,
                 ),
             ] {
-                f.history.0.set(mode);
+                f.history.mode.set(mode);
                 let error = f
                     .reload
                     .reload(CHAT, TranscriptReloadOptions::default())
@@ -445,7 +478,7 @@ async fn reload_preserves_the_view_on_mismatched_envelopes_and_when_native_histo
                 let head = f.store.high_watermark(CHAT).unwrap();
                 assert_eq!((head.view_id.as_str(), head.ordinal), (SOURCE, 6));
             }
-            f.history.0.set(NativeFixture::Complete);
+            f.history.mode.set(NativeFixture::Complete);
             assert_eq!(
                 f.reload
                     .reload(CHAT, TranscriptReloadOptions::default())
@@ -456,6 +489,184 @@ async fn reload_preserves_the_view_on_mismatched_envelopes_and_when_native_histo
                 REPLACEMENT
             );
             assert_eq!((f.reopened.get(), f.execution.released.get()), (4, 4));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_queued_work_before_closing_the_current_producer() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let f = fixture(dir.path(), REPLACEMENT);
+            let producer = f.ledger.open_producer(CHAT, "shell").unwrap();
+            f.execution.pending.set(true);
+            let error = f
+                .reload
+                .reload(CHAT, TranscriptReloadOptions::default())
+                .await
+                .unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::CHAT_RUNNING
+            );
+            assert!(!producer.closed());
+            assert_eq!(
+                f.store
+                    .current_view(CHAT)
+                    .unwrap()
+                    .unwrap()
+                    .view_id
+                    .as_str(),
+                SOURCE
+            );
+            assert_eq!(
+                (
+                    f.history.loads.get(),
+                    f.reopened.get(),
+                    f.execution.released.get()
+                ),
+                (0, 0, 1)
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stops_reading_native_history_when_cancelled_and_keeps_the_current_view() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let f = fixture(dir.path(), REPLACEMENT);
+            let signal = CancellationToken::new();
+            let progress = Rc::new(RefCell::new(Vec::new()));
+            let error = f
+                .reload
+                .reload(
+                    CHAT,
+                    TranscriptReloadOptions {
+                        signal: signal.clone(),
+                        on_progress: Some(Rc::new({
+                            let progress = progress.clone();
+                            move |update| {
+                                if update.phase == ChatReloadPhase::Reading && update.rows == 1 {
+                                    signal.cancel();
+                                }
+                                progress.borrow_mut().push((update.phase, update.rows));
+                                Ok(())
+                            }
+                        })),
+                        on_cutover: Some(Box::new(|_| panic!("cancelled reload reached cutover"))),
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert!(error.is::<LockAborted>(), "{error}");
+            assert_eq!(
+                *progress.borrow(),
+                [(ChatReloadPhase::Reading, 0), (ChatReloadPhase::Reading, 1)]
+            );
+            let head = f.store.high_watermark(CHAT).unwrap();
+            assert_eq!((head.view_id.as_str(), head.ordinal), (SOURCE, 6));
+            assert_eq!((f.reopened.get(), f.execution.released.get()), (1, 1));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn flushes_an_already_cleared_boundary_state_before_native_cutover() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let f = fixture(dir.path(), REPLACEMENT);
+            f.registry.pending.take();
+            let (flushing, release) = f.hold_next_flush();
+            let reloading = tokio::task::spawn_local({
+                let reload = f.reload.clone();
+                async move {
+                    reload
+                        .reload(CHAT, TranscriptReloadOptions::default())
+                        .await
+                }
+            });
+            timeout(Duration::from_secs(5), flushing)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(f.history.loads.get(), 0);
+            assert_eq!(
+                f.store
+                    .current_view(CHAT)
+                    .unwrap()
+                    .unwrap()
+                    .view_id
+                    .as_str(),
+                SOURCE
+            );
+            release.send(()).unwrap();
+            assert_eq!(
+                reloading.await.unwrap().unwrap().view_id.as_str(),
+                REPLACEMENT
+            );
+            assert_eq!((f.registry.flushes.get(), f.history.loads.get()), (1, 1));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_chat_row_04_reload_interleaving_core_unit_01_holds_the_shared_mutation_lock_through_reload_cleanup()
+ {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let f = fixture(dir.path(), REPLACEMENT);
+            let (flushing, allow_flush) = f.hold_next_flush();
+            let (entered, releasing) = oneshot::channel();
+            let (allow_release, hold) = oneshot::channel();
+            f.execution.on_release.replace(Some(Box::new(move || {
+                Box::pin(async move {
+                    entered.send(()).unwrap();
+                    hold.await?;
+                    Ok(())
+                })
+            })));
+            let reloading = tokio::task::spawn_local({
+                let reload = f.reload.clone();
+                async move {
+                    reload
+                        .reload(CHAT, TranscriptReloadOptions::default())
+                        .await
+                }
+            });
+            timeout(Duration::from_secs(5), flushing)
+                .await
+                .unwrap()
+                .unwrap();
+            let key = format!("chat:{CHAT}");
+            let competing = f.mutation_lock.run_exclusive(&key, || async {}, None);
+            tokio::pin!(competing);
+            assert!(futures::poll!(&mut competing).is_pending());
+            allow_flush.send(()).unwrap();
+
+            timeout(Duration::from_secs(5), releasing)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                f.store
+                    .current_view(CHAT)
+                    .unwrap()
+                    .unwrap()
+                    .view_id
+                    .as_str(),
+                REPLACEMENT
+            );
+            assert!(futures::poll!(&mut competing).is_pending());
+            allow_release.send(()).unwrap();
+
+            reloading.await.unwrap().unwrap();
+            competing.await.unwrap();
+            assert_eq!(f.execution.released.get(), 1);
         })
         .await;
 }
