@@ -635,8 +635,20 @@ fn log_fault(reason: &str, error: &(dyn Error + 'static)) {
     ));
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static REVIEW_JSON_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "test-support")]
+pub fn take_review_json_bytes() -> usize {
+    REVIEW_JSON_BYTES.with(|bytes| bytes.replace(0))
+}
+
 fn json_column<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
     let text: String = row.get(index)?;
+    #[cfg(feature = "test-support")]
+    REVIEW_JSON_BYTES.with(|bytes| bytes.set(bytes.get().saturating_add(text.len())));
     garcon_js::json::from_str(&text).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
             index,
