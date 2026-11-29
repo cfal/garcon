@@ -22,6 +22,7 @@ mod fork;
 mod forking;
 mod idle_retirement;
 mod models;
+mod native_activity;
 mod operation_routing;
 mod server_death;
 mod session_activation;

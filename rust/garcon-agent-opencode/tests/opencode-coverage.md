@@ -213,7 +213,7 @@ All counterparts are in `src/agents/opencode/history_loader/tests.rs`.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| uses a bounded OpenCode message read and reports its newest visible creation time | Missing. |
+| uses a bounded OpenCode message read and reports its newest visible creation time | `src/agents/opencode/opencode/tests/native_activity.rs`: `uses_a_bounded_opencode_message_read_and_reports_its_newest_visible_creation_time`. |
 ## operation-routes.test.js
 
 | Original title | Rust counterpart or missing assertion |
