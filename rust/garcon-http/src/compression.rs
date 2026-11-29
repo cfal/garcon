@@ -527,7 +527,9 @@ pub(crate) async fn finish_native_file(
                     }
                 }
             }
-            None if parts.status == StatusCode::OK => stream_framing(&mut parts.headers),
+            None if parts.status == StatusCode::OK && (length >= 256 || method == Method::HEAD) => {
+                stream_framing(&mut parts.headers);
+            }
             None => {}
         }
     } else if !should_skip(method, parts.status, &parts.headers, enabled) {

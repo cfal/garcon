@@ -22,6 +22,8 @@ use garcon_http::compose_routes::compose_routes;
 use garcon_http::http_request::HttpAuthentication;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter};
 use garcon_http::listener::Listener;
+use garcon_http::routes::chat_boards::create_chat_board_routes;
+use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
     auth::AuthRoutes, create_edge_routes, executors::create_executor_connection_routes,
     files::create_files_routes, gh::create_gh_routes, git::create_git_routes,
@@ -37,6 +39,8 @@ use garcon_stores::auth::passwords::BunPasswords;
 use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
+use garcon_stores::chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service};
+use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use garcon_stores::telegram_settings_store::TelegramSettingsStore;
 use garcon_stores::tickets::{
@@ -77,6 +81,8 @@ pub struct Controller {
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     tickets: Rc<TicketRuntime>,
+    boards: Rc<ChatBoardService>,
+    canvases: Rc<CanvasStore>,
     listener_shutdown: CancellationToken,
     lease_lost: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
@@ -232,6 +238,8 @@ impl Controller {
             providers,
             executors,
             tickets,
+            boards,
+            canvases,
         } = match result {
             Ok(values) => values,
             Err(error) => {
@@ -273,6 +281,8 @@ impl Controller {
             providers,
             executors,
             tickets,
+            boards,
+            canvases,
             listener_shutdown,
             lease_lost,
             shutting_down,
@@ -298,6 +308,8 @@ impl Controller {
         self.providers.drain().await;
         self.executors.drain().await;
         let chats = self.chats.dispose().await;
+        self.boards.drain().await;
+        self.canvases.drain().await;
         self.tickets.close();
         let runtime = remove_server_runtime(self.runtime_file, &self.instance_id).await;
         let lease = self.lease.release().await;
@@ -322,6 +334,8 @@ struct BoundController {
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     tickets: Rc<TicketRuntime>,
+    boards: Rc<ChatBoardService>,
+    canvases: Rc<CanvasStore>,
 }
 
 async fn bind_controller(
@@ -360,6 +374,7 @@ async fn bind_controller(
     let providers =
         ProviderConfiguration::open(profiles, lease.workspace_dir(), &executors).await?;
     TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?;
+    let canvases = CanvasStore::new(&lease.workspace_dir().to_string_lossy(), clock.clone());
     let catalog_routes = catalog_configuration::initialize_catalog_routes(
         &lease.workspace_dir().to_string_lossy(),
         clock.as_ref(),
@@ -393,6 +408,10 @@ async fn bind_controller(
         workspace: lease.workspace_dir(),
         base_path: config.base_path.clone(),
         trust_proxy: config.trust_proxy_enabled,
+        shared_page: garcon_http::routes::shares::SharedPageOptions {
+            web_build_dir: PathBuf::from(&config.web_build_dir),
+            public_url: config.public_url.clone(),
+        },
         instance_id: runtime.identity.instance_id.clone(),
         local: local.clone(),
         config: executors.clone(),
@@ -419,6 +438,18 @@ async fn bind_controller(
     let browser_sockets = chats.sockets.clone();
     let bound = async {
         let settings = chats.settings.clone();
+        let board_sockets = Rc::downgrade(&browser_sockets);
+        let boards = initialize_chat_board_service(
+            &lease.workspace_dir().to_string_lossy(),
+            Some(Rc::new(move |event| {
+                if let Some(sockets) = board_sockets.upgrade() {
+                    let payload = serde_json::to_vec(&event)?;
+                    sockets.publish("chat", &payload.into());
+                }
+                Ok(())
+            })),
+        )
+        .await?;
         let title_settings = settings.clone();
         let edge_routes = create_edge_routes(
             Rc::clone(&runtime),
@@ -472,6 +503,8 @@ async fn bind_controller(
             &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
             &providers.routes(&browser_sockets),
             &catalog_routes,
+            &create_chat_board_routes(&boards),
+            &create_canvas_routes(&canvases),
         ])?;
         let router = HttpRouter::new(
             routes,
@@ -490,10 +523,10 @@ async fn bind_controller(
         )?
         .with_browser_sockets(browser_sockets.clone());
         let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
-        Ok::<_, Box<dyn Error>>((router, listener, address, runtime_file, tickets))
+        Ok::<_, Box<dyn Error>>((router, listener, address, runtime_file, tickets, boards))
     }
     .await;
-    let (router, listener, address, runtime_file, tickets) = match bound {
+    let (router, listener, address, runtime_file, tickets, boards) = match bound {
         Ok(bound) => bound,
         Err(error) => {
             if let Err(dispose) = chats.dispose().await {
@@ -515,6 +548,8 @@ async fn bind_controller(
         providers,
         executors,
         tickets,
+        boards,
+        canvases,
     })
 }
 
