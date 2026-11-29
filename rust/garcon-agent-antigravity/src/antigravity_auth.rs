@@ -321,12 +321,7 @@ pub fn validate_antigravity_login_code(code: &str) -> Option<&'static str> {
 
 pub(crate) fn check_signal(signal: &CancellationToken) -> ExecutorResult<()> {
     if signal.is_cancelled() {
-        return Err(garcon_base::errors::NamedError {
-            name: "AbortError".into(),
-            message: "The operation was aborted.".into(),
-            code: None,
-        }
-        .into());
+        return Err(garcon_base::errors::abort_error());
     }
     Ok(())
 }

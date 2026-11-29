@@ -13,7 +13,10 @@ use garcon_contract::{
     git_refs::is_git_ref_kind,
     git_request_validation::git_request_fields,
 };
-use garcon_js::{json::stringify, string_to_number};
+use garcon_js::{
+    json::{is_truthy, stringify},
+    string_to_number,
+};
 use serde_json::{Map, Value, json};
 use url::Url;
 
@@ -165,16 +168,6 @@ pub(super) fn number_in_range(value: &Value, default: u32, min: u32, max: u32) -
         .then_some(number as u32)
 }
 
-pub(super) fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 pub(super) fn worktree_mutation(
     method: GitMethod,
     fields: &Map<String, Value>,
@@ -212,7 +205,7 @@ pub(super) fn worktree_mutation(
             put("message", json!(message));
         }
         GitMethod::StagePaths => {
-            let mode = fields.get("mode").filter(|mode| truthy(mode));
+            let mode = fields.get("mode").filter(|mode| is_truthy(mode));
             let (Some(paths), Some(mode)) = (fields.get("paths"), mode) else {
                 return Err(GitInputError::Validation(
                     "Missing required parameters: project, paths, and mode.",

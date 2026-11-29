@@ -6,7 +6,7 @@ use std::future::Future;
 use std::io;
 use std::time::Duration;
 
-use garcon_base::errors::NamedError;
+use garcon_base::errors::abort_error;
 use garcon_base::tls_roots::verified_client_config;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
@@ -257,18 +257,10 @@ pub async fn until_done<T>(
     timeout: Duration,
     work: impl Future<Output = ExecutorResult<T>>,
 ) -> ExecutorResult<T> {
-    let aborted = || {
-        NamedError {
-            name: "AbortError".into(),
-            message: "The operation was aborted.".into(),
-            code: None,
-        }
-        .into()
-    };
     tokio::select! {
         biased;
-        () = signal.cancelled() => Err(aborted()),
-        () = tokio::time::sleep(timeout) => Err(aborted()),
+        () = signal.cancelled() => Err(abort_error()),
+        () = tokio::time::sleep(timeout) => Err(abort_error()),
         result = work => result,
     }
 }

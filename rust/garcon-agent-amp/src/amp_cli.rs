@@ -34,7 +34,7 @@ use garcon_agents_common::{
     },
     spawn_failure::spawn_failure,
 };
-use garcon_base::errors::NamedError;
+use garcon_base::errors::abort_error;
 use garcon_contract::chat_types::{ChatMessage, UserMessage};
 use garcon_interface::{
     execution::AgentRunningSession,
@@ -46,7 +46,7 @@ use garcon_interface::{
 };
 use garcon_js::{
     Clock,
-    json::{self as js_json, Opaque},
+    json::{self as js_json, Opaque, is_truthy},
     to_iso_string, trim,
 };
 use indexmap::IndexMap;
@@ -63,7 +63,6 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     amp_message::{
         convert_amp_message_to_chat_messages, get_assistant_content, get_user_text, tool_result,
-        truthy,
     },
     amp_stream_input::build_amp_user_input,
     config::AmpConfig,
@@ -118,17 +117,9 @@ pub fn parse_amp_thread_id(raw: &str) -> Option<&str> {
 
 pub(crate) fn check_abort(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
     if signal.is_some_and(CancellationToken::is_cancelled) {
-        return Err(abort_error().into());
+        return Err(abort_error());
     }
     Ok(())
-}
-
-fn abort_error() -> NamedError {
-    NamedError {
-        name: "AbortError".to_owned(),
-        message: "The operation was aborted.".to_owned(),
-        code: None,
-    }
 }
 
 async fn run_amp_command(
@@ -244,7 +235,7 @@ pub async fn export_thread(
     let output = match signal {
         Some(signal) => tokio::select! {
             biased;
-            () = signal.cancelled() => return Err(abort_error().into()),
+            () = signal.cancelled() => return Err(abort_error()),
             output = wait => output?,
         },
         None => wait.await?,
@@ -770,7 +761,7 @@ impl AmpCliRuntime {
                 }
             }
             Some("result") => {
-                if truthy(&message["is_error"]) {
+                if is_truthy(&message["is_error"]) {
                     self.fail_turn(
                         session,
                         turn,

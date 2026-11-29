@@ -5,15 +5,14 @@ use std::future::Future;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
 
-use garcon_base::errors::{ErrorInput, NamedError};
+use garcon_base::errors::{ErrorInput, abort_error};
 use garcon_base::executor_disconnect::as_agent_integration_error;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::AgentSingleQueryRequest;
 use garcon_js::json::{Opaque, as_number};
-use garcon_js::{math_round, number_to_string};
+use garcon_js::{math_round, number_to_string, timer_delay};
 use indexmap::IndexMap;
 use serde_json::Value;
 use tokio::time::sleep;
@@ -135,7 +134,7 @@ where
     let caller = options.signal;
     let timeout_ms = normalized_timeout_ms(options.timeout_ms);
     if caller.as_ref().is_some_and(CancellationToken::is_cancelled) {
-        return Err(aborted().into());
+        return Err(abort_error());
     }
 
     let caller_cancelled = async {
@@ -146,7 +145,7 @@ where
     };
     let timeout = async {
         match timeout_ms {
-            Some(timeout_ms) => sleep(sleep_duration(timeout_ms)).await,
+            Some(timeout_ms) => sleep(timer_delay(timeout_ms)).await,
             None => std::future::pending().await,
         }
     };
@@ -159,7 +158,7 @@ where
         biased;
         _ = &mut caller_cancelled => {
             controller.cancel();
-            Err(aborted().into())
+            Err(abort_error())
         }
         _ = &mut timeout => {
             controller.cancel();
@@ -181,31 +180,12 @@ fn normalized_timeout_ms(value: Option<&Value>) -> Option<f64> {
     (value.is_finite() && value > 0.0).then(|| math_round(value).max(1.0))
 }
 
-// A delay beyond a signed 32-bit integer of milliseconds fires after one
-// millisecond, as the original's timer does.
-fn sleep_duration(timeout_ms: f64) -> Duration {
-    let timeout_ms = if timeout_ms > 2_147_483_647.0 {
-        1.0
-    } else {
-        timeout_ms
-    };
-    Duration::try_from_secs_f64(timeout_ms / 1000.0).unwrap_or(Duration::MAX)
-}
-
-// The reason an aborted signal carries when nothing gave it one.
-fn aborted() -> NamedError {
-    NamedError {
-        name: "AbortError".to_owned(),
-        message: "The operation was aborted.".to_owned(),
-        code: None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
     use std::path::PathBuf;
 
+    use garcon_base::errors::NamedError;
     use garcon_base::executor_disconnect::{ExecutorSessionLostError, as_agent_call_error};
     use garcon_contract::agent_integration::AgentSettingsEnvelope;
     use garcon_contract::chat_modes::ThinkingMode;

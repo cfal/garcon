@@ -2,10 +2,10 @@
 
 use garcon_contract::chat_message_coercion::as_record;
 use garcon_contract::chat_types::ToolUseChatMessage;
-use garcon_js::json::Opaque;
+use garcon_js::json::{Opaque, is_truthy};
 use serde_json::{Map, Value};
 
-use crate::js::{own, prop, strip_name_separators, truthy};
+use crate::js::{own, prop, strip_name_separators};
 
 // Converts OpenCode permission.asked event payloads into canonical
 // ToolUseMessage subclasses. Unlike tool-use events, permission events
@@ -104,8 +104,8 @@ pub fn convert_opencode_permission_tool(
         },
         _ => {
             if canonical_name == "Unknown"
-                && !truthy(prop(provider_permission, "permission"))
-                && provider_tool.is_none_or(|tool| !truthy(prop(tool, "name")))
+                && !is_truthy(prop(provider_permission, "permission"))
+                && provider_tool.is_none_or(|tool| !is_truthy(prop(tool, "name")))
             {
                 return ToolUseChatMessage::Unknown {
                     timestamp: ts.to_owned(),

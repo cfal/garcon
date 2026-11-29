@@ -137,12 +137,7 @@ impl AgentApiProviderReader for LocalCredentials {
         request: AgentResolveCredentialRequest,
     ) -> ExecutorResult<Option<AgentResolvedCredential>> {
         if request.signal.is_cancelled() {
-            return Err(garcon_base::errors::NamedError {
-                name: "AbortError".into(),
-                message: "The operation was aborted.".into(),
-                code: None,
-            }
-            .into());
+            return Err(garcon_base::errors::abort_error());
         }
         Ok(Some(self.0.resolve_credential(
             LOCAL_EXECUTOR_ID,
