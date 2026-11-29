@@ -239,12 +239,14 @@ pub(super) struct Provider {
     pub(super) resumed: RefCell<Vec<String>>,
     pub(super) history: RefCell<Vec<AgentImportedTranscriptRow>>,
     pub(super) import_barrier: Cell<Option<Barrier>>,
+    pub(super) before_resume: Cell<Option<ResumeObserver>>,
     pub(super) resume_barrier: Cell<Option<Barrier>>,
     pub(super) native_at: Cell<Option<&'static str>>,
     pub(super) probed: Notify,
 }
 
 type Barrier = (oneshot::Sender<()>, oneshot::Receiver<()>);
+type ResumeObserver = Box<dyn FnOnce(&AgentResumeRequestV5)>;
 type Listener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 
 pub(super) struct Launch {
@@ -355,6 +357,9 @@ impl AgentExecutionV5 for Provider {
         request: AgentResumeRequestV5,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
+        if let Some(check) = self.before_resume.take() {
+            check(&request);
+        }
         self.resumed.borrow_mut().push(request.prompt);
         let context = request.context;
         self.started(&context)?;
