@@ -497,7 +497,8 @@ async fn bind_controller(
         providers: providers.access().store.clone(),
         clock: clock.clone(),
         review_handle: review_handle.clone(),
-        remote_settings: None,
+        project_base_path: config.project_base_path.clone(),
+        search_settings: chats.search_settings(),
     }) {
         Ok(features) => features,
         Err(error) => {

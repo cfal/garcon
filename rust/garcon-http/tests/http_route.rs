@@ -680,6 +680,15 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/pull-request-reviews/runs/recovery",
             "POST /api/v1/pull-request-reviews/runs/stop",
             "POST /api/v1/pull-request-reviews/runs/post",
+            "GET /api/v1/app/settings",
+            "PUT /api/v1/app/settings",
+            "POST /api/v1/app/telegram/test",
+            "POST /api/v1/app/telegram/token/test",
+            "PUT /api/v1/app/telegram/token",
+            "DELETE /api/v1/app/telegram/token",
+            "POST /api/v1/app/telegram/recipient/link",
+            "POST /api/v1/app/telegram/recipient/resolve",
+            "DELETE /api/v1/app/telegram/recipient",
         ])
         .current_dir(root)
         .output()

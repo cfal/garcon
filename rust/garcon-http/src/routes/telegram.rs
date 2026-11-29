@@ -9,7 +9,6 @@ use garcon_base::{
     http_error::{JsonErrorResponseError, json_error, json_error_from_unknown},
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
 };
-use garcon_contract::settings::RemoteSettingsSnapshot;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, trim};
 use garcon_stores::{
@@ -20,6 +19,7 @@ use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult},
@@ -42,12 +42,6 @@ pub trait TelegramDelivery {
         offset: Option<Number>,
         timeout_seconds: Number,
     ) -> ExecutorResult<TelegramLinkResolution>;
-}
-
-/// The remote settings snapshot that each successful change answers with.
-#[async_trait(?Send)]
-pub trait RemoteSettingsSource {
-    async fn remote_settings_snapshot(&self) -> ExecutorResult<RemoteSettingsSnapshot>;
 }
 
 #[derive(Clone)]
@@ -265,7 +259,7 @@ struct Changed<'a> {
     link_url: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a str>,
-    settings: &'a RemoteSettingsSnapshot,
+    settings: &'a AppSettingsSnapshot,
 }
 
 async fn put_token(

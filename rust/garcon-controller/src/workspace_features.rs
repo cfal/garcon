@@ -15,13 +15,16 @@ use garcon_chats::{
     store::{ChatRegistry, RegistryEvent},
 };
 use garcon_contract::ws_revision_invalidations::PullRequestReviewsInvalidatedMessage;
-use garcon_execution::listener_dispatch::ListenerWork;
+use garcon_execution::{
+    generation_config_source::AgentGenerationSource, listener_dispatch::ListenerWork,
+};
 use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
+        app_settings::create_app_settings_routes,
         pull_request_reviews::create_pull_request_review_routes,
-        telegram::{RemoteSettingsSource, TelegramRouteServices, create_telegram_routes},
+        telegram::{TelegramRouteServices, create_telegram_routes},
     },
     ws::BrowserSockets,
 };
@@ -41,8 +44,13 @@ use crate::{
         scanner::ArchiveReviewChat,
         setup::{PullRequestReviewHandle, PullRequestReviewsDeps, PullRequestReviewsRuntime},
     },
+    remote_settings::WorkspaceSettings,
+    search::settings_coordinator::TranscriptSearchSettingsCoordinator,
     telegram::TelegramNotifier,
 };
+
+mod settings_broadcast;
+use settings_broadcast::SettingsBroadcast;
 
 pub struct WorkspaceFeaturesOptions<'a> {
     pub workspace: &'a Path,
@@ -57,9 +65,8 @@ pub struct WorkspaceFeaturesOptions<'a> {
     pub providers: Rc<ApiProviderStore>,
     pub clock: Rc<dyn Clock>,
     pub review_handle: PullRequestReviewHandle,
-    /// Present once the remote settings snapshot is native: the Telegram
-    /// routes answer every successful change with it.
-    pub remote_settings: Option<Rc<dyn RemoteSettingsSource>>,
+    pub project_base_path: String,
+    pub search_settings: Rc<TranscriptSearchSettingsCoordinator>,
 }
 
 pub struct WorkspaceFeatures {
@@ -67,6 +74,7 @@ pub struct WorkspaceFeatures {
     notifier: Rc<TelegramNotifier>,
     // Held for the controller's lifetime: it owns the listeners it attached.
     _tracker: Rc<AttentionTracker>,
+    _settings_broadcast: Rc<SettingsBroadcast>,
     routes: RouteMap<Route>,
 }
 
@@ -84,7 +92,8 @@ pub fn compose_workspace_features(
         providers,
         clock,
         review_handle,
-        remote_settings,
+        project_base_path,
+        search_settings,
     } = options;
     let reviews = Rc::new(PullRequestReviewsRuntime::initialize(
         workspace,
@@ -141,13 +150,31 @@ pub fn compose_workspace_features(
         &execution.registry,
         &execution.coordinator,
     );
-    telegram.on_changed(Rc::new({
-        let (notifier, telegram) = (notifier.clone(), telegram.clone());
-        move || {
-            notifier.set_bot_token(telegram.bot_token());
-            Ok(())
-        }
-    }));
+    let remote_settings = Rc::new(WorkspaceSettings {
+        settings: settings.clone(),
+        telegram: telegram.clone(),
+        project_base_path,
+        discovery: Rc::new(AgentGenerationSource {
+            directory: execution.directory.clone(),
+            catalog: execution.catalog.clone(),
+        }),
+        directory: execution.directory.clone(),
+        search: search_settings,
+    });
+    let settings_broadcast = SettingsBroadcast::attach(
+        &settings,
+        &telegram,
+        &notifier,
+        remote_settings.clone(),
+        Rc::new({
+            let sockets = Rc::downgrade(&sockets);
+            move |payload| {
+                if let Some(sockets) = sockets.upgrade() {
+                    sockets.publish("chat", &payload.into());
+                }
+            }
+        }),
+    );
     // The original settles a review's chat removal in a background task, so a
     // failed read is logged and never fails the removal itself.
     registry.subscribe(Rc::new({
@@ -163,23 +190,21 @@ pub fn compose_workspace_features(
             Ok(())
         }
     }));
-    let review_routes = create_pull_request_review_routes(reviews.clone());
-    let routes = match remote_settings {
-        None => review_routes,
-        Some(remote_settings) => compose_routes([
-            &review_routes,
-            &create_telegram_routes(TelegramRouteServices {
-                delivery: notifier.clone(),
-                telegram: telegram.clone(),
-                settings: settings.clone(),
-                remote_settings,
-            }),
-        ])?,
-    };
+    let routes = compose_routes([
+        &create_pull_request_review_routes(reviews.clone()),
+        &create_app_settings_routes(settings.clone(), remote_settings.clone()),
+        &create_telegram_routes(TelegramRouteServices {
+            delivery: notifier.clone(),
+            telegram,
+            settings,
+            remote_settings,
+        }),
+    ])?;
     Ok(WorkspaceFeatures {
         reviews,
         notifier,
         _tracker: tracker,
+        _settings_broadcast: settings_broadcast,
         routes,
     })
 }

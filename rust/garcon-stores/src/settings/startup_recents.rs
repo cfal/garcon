@@ -37,7 +37,7 @@ fn values(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
-pub(super) fn sorted_pinned_project_paths(value: &Value) -> Vec<String> {
+pub fn sorted_pinned_project_paths(value: &Value) -> Vec<String> {
     let mut paths = dedupe_paths(values(value), usize::MAX);
     paths.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
     paths
