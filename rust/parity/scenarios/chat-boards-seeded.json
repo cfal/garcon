@@ -762,6 +762,10 @@
       }
     },
     {
+      "name": "restart",
+      "restart": true
+    },
+    {
       "name": "boards-after-update",
       "http": {
         "method": "GET",

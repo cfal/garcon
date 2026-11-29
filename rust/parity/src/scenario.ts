@@ -41,6 +41,9 @@ export interface ScenarioStep {
   name: string;
   http?: HttpStep;
   ws?: WebSocketStep;
+  // Stops the server and starts it again on the same directories. Its case
+  // holds what the stopped server left, and later steps read it back.
+  restart?: true;
 }
 
 // The case after a scenario's steps that holds what the stopped server left
@@ -92,8 +95,11 @@ export function assertScenario(value: unknown, file: string): asserts value is S
   }
   const names = new Set<string>();
   for (const step of scenario.steps) {
-    if (typeof step?.name !== 'string' || (!step.http === !step.ws)) {
-      throw new Error(`${file}: every step needs a name and exactly one of http or ws`);
+    if (typeof step?.name !== 'string' || [step.http, step.ws, step.restart].filter((part) => part !== undefined).length !== 1) {
+      throw new Error(`${file}: every step needs a name and exactly one of http, ws, or restart`);
+    }
+    if (step.restart !== undefined && step.restart !== true) {
+      throw new Error(`${file}: ${step.name}: restart is true or absent`);
     }
     const rawHeaders = step.http?.rawHeaders;
     if (rawHeaders !== undefined && (!Array.isArray(rawHeaders)

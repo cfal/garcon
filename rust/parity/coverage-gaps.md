@@ -187,6 +187,12 @@ outside the edge unit.
   tree that a Git or Files route changes; those need a readback route or a
   suite. It also does not see what a server broadcasts to other sockets,
   which the trace oracle records.
+- Nineteen scenarios restart the server between a write and a readback, with
+  the session the first start took: settings, chat order, archive and tags,
+  tickets, schedules, provider profiles and assignments, saved searches,
+  folders, boards, and canvases. No scenario restarts with a turn running, a
+  queue held, or a permission pending, which must come back empty; those
+  need the restart and crash suites under the Rust controller.
 
 ## Worker quadrant
 

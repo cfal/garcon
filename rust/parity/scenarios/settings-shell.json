@@ -25,6 +25,10 @@
       }
     },
     {
+      "name": "restart",
+      "restart": true
+    },
+    {
       "name": "shell-custom-title",
       "http": {
         "method": "GET",

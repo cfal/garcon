@@ -19,6 +19,7 @@
     { "name": "keep-pinned", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1000000000000001", "isArchived": false } } },
     { "name": "archive-pinned", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": " 1000000000000001 ", "isArchived": true } } },
     { "name": "already-archived", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1000000000000001", "isArchived": true } } },
+    { "name": "restart", "restart": true },
     { "name": "read-archived", "http": { "method": "GET", "path": "/api/v1/chats" } },
     { "name": "unarchive-to-normal", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1000000000000001", "isArchived": false } } },
     { "name": "already-normal", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1000000000000001", "isArchived": false } } },

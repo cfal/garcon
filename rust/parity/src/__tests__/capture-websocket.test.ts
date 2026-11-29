@@ -46,6 +46,9 @@ function standIn(): StartedServer {
     startupMs: 0,
     logs: () => '',
     shutdown: async () => true,
+      restart: async () => {
+        throw new Error('The stand-in is never restarted');
+      },
     dispose: async () => undefined,
     stop: async () => {
       listener.stop(true);

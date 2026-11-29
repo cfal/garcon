@@ -96,6 +96,22 @@ describe('startServer', () => {
     expect(stored.username).toBe('parity');
   });
 
+  test('restarts as a new process on the same directories, with the session it took', async () => {
+    const server = await start();
+    await fetch(`${server.baseUrl}/api/v1/things`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'kept' }),
+    });
+    const restarted = await server.restart();
+    started.push(restarted);
+    expect(restarted.dirs).toEqual(server.dirs);
+    expect(restarted.token).toBe(server.token);
+    expect(restarted.pid).not.toBe(server.pid);
+    // The first process saved what it held when it stopped, and the second one loaded it.
+    expect(await (await fetch(`${restarted.baseUrl}/api/v1/things`)).json()).toMatchObject({ items: [{ id: expect.any(String) }] });
+    // The first process is gone.
+    await expect(fetch(`${server.baseUrl}/api/v1/auth/status`, { signal: AbortSignal.timeout(2_000) })).rejects.toThrow();
+  });
+
   test('seeds files under config/ and workspace/ with the modes the original gives its own', async () => {
     const server = await start({
       account: 'none',

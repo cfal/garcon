@@ -221,6 +221,21 @@ A golden recorded before snapshots existed fails its replay until it is
 recorded again. The report's `Disk snapshots matched` line counts the
 scenarios whose snapshot matched.
 
+A step can restart the server instead of sending a request:
+
+```json
+{ "name": "restart", "restart": true }
+```
+
+It stops the server and starts it again on the same directories, and the
+steps after it run against the new process with the session the first start
+took. Its case holds what the stopped server left, as `disk-snapshot` does,
+so a restart between a write and a readback checks that the write reached the
+disk and was loaded again. The stop comes right after the previous step, so
+a deferred save has only the shutdown to flush it. Scenarios restart for
+settings, chat order, archive and tags, tickets, schedules, provider profiles
+and assignments, saved searches, folders, boards, and canvases.
+
 An HTTP step can append `rawHeaders`, an ordered array of `[name, value]` pairs,
 to its regular `headers`. Unlike Fetch, this writes each pair as a separate
 HTTP/1.1 field, including repeated names. For example:

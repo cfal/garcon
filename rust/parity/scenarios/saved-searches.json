@@ -116,6 +116,10 @@
       }
     },
     {
+      "name": "restart",
+      "restart": true
+    },
+    {
       "name": "saved-searches-after-create",
       "http": {
         "method": "GET",
