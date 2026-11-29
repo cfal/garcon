@@ -238,6 +238,15 @@ the user corrects how a port behaves, the correction is added under
   `garcon_base::unhandled_rejection_policy`; dropping its `JoinHandle`
   reports nothing and never turns a failure into process termination. A task
   whose owner awaits the result propagates as usual and is not reported twice.
+- A write that must outlive its request (the original keeps running after
+  the client disconnects) is spawned on a `TaskTracker` owned by its service,
+  never with a bare `spawn_local`. The service exposes `drain`, and the
+  controller's shared teardown closes and awaits it inside the bounded
+  shutdown phase, before the stores it writes are flushed and the workspace
+  lease is released. The same holds for timer and cron callbacks.
+- A listener registration returns `garcon_base::Subscription`, and whoever
+  registers holds it until teardown. Binding it to `_` or to an `_off` name
+  that is never run leaks the listener and whatever it captures.
 
 ## Files and SQLite
 
