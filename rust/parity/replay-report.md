@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12661/12661 cases
-Matched natively: 122/12661 cases
-Matched via fallback: 12539/12661 cases
-Unported: 0/12661 cases
-Blocked by an unported step: 0/12661 cases
-After an unported write: 0/12661 cases
-Mismatching: 0/12661 cases
+Passed: 12670/12670 cases
+Matched natively: 122/12670 cases
+Matched via fallback: 12548/12670 cases
+Unported: 0/12670 cases
+Blocked by an unported step: 0/12670 cases
+After an unported write: 0/12670 cases
+Mismatching: 0/12670 cases
 
 ## Scenarios
 
@@ -48,6 +48,7 @@ Mismatching: 0/12661 cases
 | chat-run-reload-seeded | 17/17 | 0/17 | 0 | 0 | 0 | 0 |
 | chat-tags | 547/547 | 0/547 | 0 | 0 | 0 | 0 |
 | chat-transcript-seeded | 31/31 | 0/31 | 0 | 0 | 0 | 0 |
+| commands | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
 | duplicate-http-headers | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
 | executor-files | 36/36 | 0/36 | 0 | 0 | 0 | 0 |
 | executor-terminals | 12/12 | 0/12 | 0 | 0 | 0 | 0 |

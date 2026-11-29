@@ -70,6 +70,7 @@ use tokio::fs;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use self::catalog_configuration::CatalogConfiguration;
 use super::chat_surface::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
 use super::config::{HELP_TEXT, ServerConfig};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
@@ -106,6 +107,7 @@ pub struct Controller {
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
+    catalogs: CatalogConfiguration,
     listener_shutdown: CancellationToken,
     lease_lost: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
@@ -240,6 +242,7 @@ impl Controller {
             tickets,
             boards,
             canvases,
+            catalogs,
         } = match result {
             Ok(values) => values,
             Err(error) => {
@@ -286,6 +289,7 @@ impl Controller {
             tickets,
             boards,
             canvases,
+            catalogs,
             listener_shutdown,
             lease_lost,
             shutting_down,
@@ -314,6 +318,7 @@ impl Controller {
         self.chats.settings.drain_catalog_mutations().await;
         self.providers.drain().await;
         self.executors.drain().await;
+        self.catalogs.drain().await;
         let chats = self.chats.dispose(reserved).await;
         self.executor_sockets.close();
         self.executor_changes.stop().await;
@@ -348,6 +353,7 @@ struct BoundController {
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
+    catalogs: CatalogConfiguration,
 }
 
 async fn bind_controller(
@@ -387,11 +393,9 @@ async fn bind_controller(
         ProviderConfiguration::open(profiles, lease.workspace_dir(), &executors).await?;
     TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?;
     let canvases = CanvasStore::new(&lease.workspace_dir().to_string_lossy(), clock.clone());
-    let (catalog_routes, preambles) = catalog_configuration::initialize_catalog_routes(
-        &lease.workspace_dir().to_string_lossy(),
-        clock.as_ref(),
-    )
-    .await?;
+    let catalogs =
+        CatalogConfiguration::open(&lease.workspace_dir().to_string_lossy(), clock.as_ref())
+            .await?;
     let unported_log = std::env::var_os("GARCON_RS_UNPORTED_LOG")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
@@ -427,7 +431,7 @@ async fn bind_controller(
         instance_id: runtime.identity.instance_id.clone(),
         local: local.clone(),
         config: executors.clone(),
-        preambles,
+        preambles: catalogs.stores.preambles.clone(),
         max_sessions: config.max_sessions.0,
         providers: &providers,
         logger: Rc::new(logger.clone()),
@@ -460,6 +464,7 @@ async fn bind_controller(
         let folder_routes = create_folder_routes(&settings, clock.clone());
         let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
         let session_name_routes = create_session_name_routes(&settings, chats.registry());
+        let catalog_routes = catalogs.routes(&chats, clock.clone())?;
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
             &chats.execution,
             providers.access(),
@@ -643,6 +648,7 @@ async fn bind_controller(
         tickets,
         boards,
         canvases,
+        catalogs,
     })
 }
 
@@ -676,6 +682,8 @@ async fn bind_listener(
 
 #[cfg(test)]
 mod tests {
+    mod stalled_handoff;
+
     use std::collections::BTreeMap;
     use std::time::Duration;
 
@@ -711,26 +719,44 @@ mod tests {
     async fn failed_start_awaits_local_disposal_before_and_after_manager_ownership() {
         use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
 
+        #[derive(Debug)]
+        enum FailedStage {
+            Artifacts,
+            Stores,
+            Listener,
+        }
+
         LocalSet::new()
             .run_until(async {
-                for fail_artifacts in [true, false] {
+                for stage in [
+                    FailedStage::Artifacts,
+                    FailedStage::Stores,
+                    FailedStage::Listener,
+                ] {
                     let root = tempfile::tempdir().unwrap();
                     let mut config = config(root.path());
                     let occupied = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
                     let workspace = PathBuf::from(&config.workspace_dir);
-                    if !fail_artifacts {
+                    if matches!(stage, FailedStage::Listener) {
                         config.port = occupied.local_addr().unwrap().port();
                     }
                     let local = Rc::new(DisposeProbe::default());
                     let result = Controller::start_with_local(config, |_| {
-                        if fail_artifacts {
-                            std::fs::write(workspace.join("shares"), "not a directory").unwrap();
+                        match stage {
+                            FailedStage::Artifacts => {
+                                std::fs::write(workspace.join("shares"), "not a directory")
+                                    .unwrap();
+                            }
+                            FailedStage::Stores => {
+                                std::fs::write(workspace.join("chats.json"), "not json").unwrap();
+                            }
+                            FailedStage::Listener => {}
                         }
                         Ok(local.clone())
                     })
                     .await;
                     assert!(result.is_err());
-                    assert_eq!(local.0.get(), 1, "failed before manager: {fail_artifacts}");
+                    assert_eq!(local.0.get(), 1, "failed stage: {stage:?}");
                     assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
                 }
             })
@@ -765,6 +791,116 @@ mod tests {
                 release.send(()).unwrap();
                 shutdown.await.unwrap();
                 assert_eq!(local.0.get(), 1);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn broadcasts_chat_added_and_pinned_settings_changes() {
+        LocalSet::new()
+            .run_until(async {
+                const CHAT: &str = "1787000000000001";
+                let root = tempfile::tempdir().unwrap();
+                let mut config = config(root.path());
+                config.auth_disabled = true;
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    let mut socket = TcpStream::connect(address).await.unwrap();
+                    socket.write_all(b"GET /fixture/ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").await.unwrap();
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        head.push(socket.read_u8().await.unwrap());
+                    }
+                    assert!(head.starts_with(b"HTTP/1.1 101 "));
+                    controller.chats.settings.ensure_in_normal(CHAT).await.unwrap();
+                    controller.chats.settings.toggle_pin(CHAT).await.unwrap();
+                    for reason in ["chat-added", "pinned-toggled"] {
+                        assert_eq!(socket.read_u8().await.unwrap(), 0x81);
+                        let size = socket.read_u8().await.unwrap();
+                        assert!(size < 126);
+                        let mut bytes = vec![0; usize::from(size)];
+                        socket.read_exact(&mut bytes).await.unwrap();
+                        let event: Value = garcon_js::json::from_slice(&bytes).unwrap();
+                        assert_eq!(event, serde_json::json!({
+                            "type": "chat-list-refresh-requested",
+                            "reason": reason,
+                            "chatId": CHAT,
+                        }));
+                    }
+                })
+                .await
+                .unwrap();
+                controller.shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_bounds_archive_toggles_waiting_for_a_chat_mutation() {
+        use tokio::sync::oneshot;
+        use tokio::time::timeout;
+
+        LocalSet::new()
+            .run_until(async {
+                const CHAT: &str = "1787000000000001";
+                let root = tempfile::tempdir().unwrap();
+                let mut config = config(root.path());
+                config.auth_disabled = true;
+                let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let lock = controller
+                    .chats
+                    .execution
+                    .session_commands
+                    .support
+                    .chat_mutation_lock
+                    .clone();
+                let pending = controller.chats.order_tasks().clone();
+                let (entered, held) = oneshot::channel();
+                let (release, released) = oneshot::channel();
+                let holder = tokio::task::spawn_local(async move {
+                    lock.run_exclusive(
+                        &format!("chat:{CHAT}"),
+                        || async {
+                            entered.send(()).unwrap();
+                            released.await.unwrap();
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                });
+                held.await.unwrap();
+
+                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+                let mut socket = TcpStream::connect(address).await.unwrap();
+                let body = format!(r#"{{"chatId":"{CHAT}"}}"#);
+                let request = format!(
+                    "POST /fixture/api/v1/chats/archive HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len(),
+                );
+                socket.write_all(request.as_bytes()).await.unwrap();
+                timeout(Duration::from_secs(2), async {
+                    while pending.is_empty() {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap();
+
+                let shutdown = timeout(Duration::from_secs(5), controller.shutdown()).await;
+                release.send(()).unwrap();
+                holder.await.unwrap();
+                pending.wait().await;
+                let error = shutdown.expect("archive toggle blocked shutdown").unwrap_err();
+                assert!(!workspace_lock.exists());
+                assert!(pending.is_closed());
+                assert_eq!(error.to_string(), "server: shutdown background phases timed out");
             })
             .await;
     }
