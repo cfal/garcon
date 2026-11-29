@@ -103,6 +103,8 @@ pub struct SessionTransport {
     pub channel: Rc<MessageSession>,
     events: Rc<Events>,
     ready: Shared<oneshot::Receiver<ReadyResult>>,
+    #[cfg(test)]
+    ready_gate: RefCell<Option<tokio_util::sync::CancellationToken>>,
 }
 
 impl SessionTransport {
@@ -152,6 +154,8 @@ impl SessionTransport {
             channel,
             events,
             ready: receiver.shared(),
+            #[cfg(test)]
+            ready_gate: RefCell::default(),
         }))
     }
 
@@ -161,12 +165,23 @@ impl SessionTransport {
 
     pub fn ready(&self) -> impl Future<Output = ReadyResult> + use<> {
         let ready = self.ready.clone();
+        #[cfg(test)]
+        let gate = self.ready_gate.borrow().clone();
         async move {
+            #[cfg(test)]
+            if let Some(gate) = gate {
+                gate.cancelled().await;
+            }
             match ready.await {
                 Ok(result) => result,
                 Err(_) => pending().await,
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_ready_for_test(&self, gate: tokio_util::sync::CancellationToken) {
+        self.ready_gate.replace(Some(gate));
     }
 
     pub fn attach(
