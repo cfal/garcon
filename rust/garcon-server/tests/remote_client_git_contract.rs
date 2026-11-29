@@ -1,4 +1,4 @@
-//! Native counterparts to git-rpc.test.ts and git-dispatch-deadline.test.ts.
+//! Native counterparts to git-rpc.test.ts, gh-rpc.test.ts and git-dispatch-deadline.test.ts.
 
 #[path = "support/remote_faults/mod.rs"]
 mod remote_faults;
@@ -992,6 +992,36 @@ async fn git_rejects_oversized_escaped_or_foreign_query_results_without_retiring
         assert_eq!(fixture.controller.bulk().unwrap().id, bulk.id);
     })
     .await;
+}
+}
+
+remote_fault_test! {
+async fn github_rejects_missing_or_mismatched_payload_scope_inside_a_valid_rpc_envelope() {
+    in_both_directions(async |fixture| {
+        let gh = fixture.client.get_gh_service(None).await.unwrap();
+        let bulk = fixture.controller.bulk().unwrap();
+        let mut replies = fixture.from_worker.hold("result", "gh.getStatus");
+        for field in ["executorId", "instanceId"] {
+            for missing in [false, true] {
+                let mut status = Box::pin(gh.get_status(None));
+                assert!(poll!(&mut status).is_pending());
+                let reply = replies.recv().await.unwrap();
+                assert_eq!(reply.session.id, bulk.id);
+                reply.release_edited(|frame| {
+                    let payload = frame["value"].as_object_mut().unwrap();
+                    if missing {
+                        assert!(payload.shift_remove(field).is_some());
+                    } else {
+                        assert!(payload.insert(field.into(), json!("wrong")).is_some());
+                    }
+                });
+                git_error(status.await.unwrap_err().as_ref(), Code::GIT_INVALID_RESULT);
+            }
+        }
+        drop(replies);
+        assert_eq!(gh.get_status(None).await.unwrap().scope.executor_id, fixture.client.id());
+        assert_eq!(fixture.controller.bulk().unwrap().id, bulk.id);
+    }).await;
 }
 }
 
