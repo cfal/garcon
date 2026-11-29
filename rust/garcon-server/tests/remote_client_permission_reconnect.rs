@@ -2,6 +2,9 @@
 
 #[path = "support/remote_faults/mod.rs"]
 mod remote_faults;
+#[allow(dead_code)]
+#[path = "support/remote_faults/turns.rs"]
+mod turns;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -461,6 +464,66 @@ async fn output_produced_during_a_short_disconnect_reaches_the_transcript_once()
 #[tokio::test]
 async fn unreadable_output_during_a_short_disconnect_reports_one_gap_without_another_reconnect() {
     replay_output(2).await;
+}
+
+#[tokio::test]
+async fn output_the_controller_cannot_decode_during_a_short_disconnect_becomes_one_notice_without_another_reconnect()
+ {
+    in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        let turns = turns::Turns::new(fixture).await;
+        turns.start(turns::start_options()).await.unwrap();
+        let mut setup = fixture.from_worker.hold("result", "executor.describe");
+        let old = fixture.controller.current().unwrap();
+        old.close(None);
+        let description = setup.recv().await.unwrap();
+        let replacement = description.session.id.clone();
+        let mut replay = fixture.from_worker.hold("producer", "rows");
+        for text in [
+            "Synthetic corrupt one",
+            "Synthetic corrupt two",
+            "Synthetic valid output",
+        ] {
+            native.publish(
+                0,
+                AgentRuntimeEvent::Rows {
+                    rows: vec![assistant_row(text)],
+                },
+            );
+        }
+        description.release();
+        for _ in 0..2 {
+            replay.recv().await.unwrap().release_edited(|body| {
+                body["notification"]["event"]["rows"][0]["message"]["type"] =
+                    json!("synthetic-unknown-message");
+            });
+        }
+        replay.recv().await.unwrap().release();
+        fixture.ready_after(Some(&old.id)).await;
+        fixture.round_trip().await;
+        let rows = turns.rows();
+        let messages: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                LedgerRowData::ProviderRow {
+                    message: ChatMessage::Assistant(message),
+                } => Some(message.content.as_str()),
+                _ => None,
+            })
+            .collect();
+        let notices: Vec<_> = rows
+            .iter()
+            .filter_map(|row| match row {
+                LedgerRowData::Notice { message, .. } => Some(message.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(messages, ["Synthetic valid output"]);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains("Reload from native history"));
+        assert_eq!(fixture.controller.current().unwrap().id, replacement);
+        assert!(turns.running());
+    })
+    .await;
 }
 
 #[tokio::test]

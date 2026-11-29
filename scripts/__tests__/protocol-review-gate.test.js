@@ -1,10 +1,71 @@
 import { expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
-import { protocolReviewProblem, protocolRevision, requiresProtocolReview, sharedWireFiles } from '../protocol-review-gate.ts';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { protocolReviewProblem, protocolRevision, requiresProtocolReview, rustWireFiles, sharedWireFiles } from '../protocol-review-gate.ts';
+
+const originalProtocol = 'server/remote/transport/rpc-protocol.ts';
+const rustProtocol = 'rust/garcon-link/src/rpc_protocol.rs';
 
 test('every curated wire source names an existing module', () => {
-  for (const file of sharedWireFiles) expect(existsSync(new URL(`../../${file}`, import.meta.url)), file).toBe(true);
+  for (const file of [...sharedWireFiles, ...rustWireFiles]) expect(existsSync(new URL(`../../${file}`, import.meta.url)), file).toBe(true);
   expect(requiresProtocolReview('common/transcript-seed.ts')).toBe(true);
+});
+
+test('the Rust and TypeScript peers identify the same protocol revision', async () => {
+  const read = async file => protocolRevision(await Bun.file(new URL(`../../${file}`, import.meta.url)).text());
+  expect(await read(rustProtocol)).toBe(await read(originalProtocol));
+});
+
+test('reviews Rust wire changes after adoption, including when Rust is the only peer source', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'garcon-wire-gate-'));
+  const gateFile = 'scripts/protocol-review-gate.ts';
+  const cliProtocol = 'rust/garcon-link/src/cli_protocol.rs';
+  function write(relative, source) {
+    const file = join(directory, relative);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, source);
+  }
+  function git(...args) {
+    const result = Bun.spawnSync(['git', ...args], { cwd: directory });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    return result.stdout.toString().trim();
+  }
+  function commit(message) {
+    git('add', '-A');
+    git('-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      '-c', 'core.hooksPath=/dev/null', 'commit', '-m', message);
+    return git('rev-parse', 'HEAD');
+  }
+  function review(base) {
+    return Bun.spawnSync([process.execPath, gateFile, base], { cwd: directory });
+  }
+  try {
+    git('init', '-q');
+    write(originalProtocol, 'export const EXECUTOR_PROTOCOL_REVISION = 71;\n');
+    write(rustProtocol, 'pub const EXECUTOR_PROTOCOL_REVISION: u32 = 71;\n');
+    const base = commit('Original protocol');
+    write(cliProtocol, 'const OLD_FIELD: &str = "old";\n');
+    commit('Port wire source before Rust review');
+    write(gateFile, await Bun.file(new URL('../protocol-review-gate.ts', import.meta.url)).text());
+    const activation = commit('Enable Rust protocol review');
+    expect(review(base).exitCode).toBe(0);
+    write(cliProtocol, 'const NEW_FIELD: &str = "new";\n');
+    commit('Change the Rust wire shape');
+    expect(review(base).stderr.toString()).toContain('Wire-defining files changed');
+    write(rustProtocol, 'pub const EXECUTOR_PROTOCOL_REVISION: u32 = 72;\n');
+    commit('Change Rust revision only');
+    expect(review('HEAD^').stderr.toString()).toContain('Rust protocol revision 72 differs from TypeScript revision 71');
+    git('reset', '--soft', activation);
+    rmSync(join(directory, originalProtocol));
+    commit('Lift and bump the protocol');
+    expect(review(base).exitCode).toBe(0);
+    write(cliProtocol, 'const NEW_FIELD: &str = "new"; // comment\n');
+    commit('Comment only\n\nProtocol-Unchanged: The wire representation is unchanged.');
+    expect(review(base).exitCode).toBe(0);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('wire review covers both historical missed protocol bumps', () => {

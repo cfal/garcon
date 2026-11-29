@@ -414,4 +414,49 @@ mod tests {
             Some(ChatRunOutcome::Failed)
         );
     }
+
+    #[tokio::test]
+    async fn bounds_activity_read_admission_and_reuses_a_dropped_slot() {
+        let root = tempfile::tempdir().unwrap();
+        let store = TranscriptLedgerStore::new(
+            root.path().to_str().unwrap(),
+            TranscriptLedgerStoreOptions::default(),
+        )
+        .unwrap();
+        let view = store
+            .initialize_current_view(
+                "chat",
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap()
+            .view_id;
+        let worker = store.activity_reads.worker.acquire().await.unwrap();
+        let mut pending = Vec::new();
+        for _ in 0..9 {
+            let mut read = Box::pin(store.last_run_outcome("chat", &view));
+            assert!(futures::poll!(read.as_mut()).is_pending());
+            pending.push(read);
+        }
+
+        let mut excess = std::pin::pin!(store.last_run_outcome("chat", &view));
+        let Poll::Ready(result) = futures::poll!(excess.as_mut()) else {
+            panic!("the tenth read must reject before joining the queue");
+        };
+        let rejected = result.unwrap_err();
+        let error = rejected.downcast::<DomainError>().unwrap();
+        assert_eq!(error.code, ErrorCode::TRANSCRIPT_WORK_BUSY);
+        assert_eq!(error.status, 503);
+        assert!(error.retryable);
+
+        drop(pending.pop().unwrap());
+        let mut replacement = std::pin::pin!(store.last_run_outcome("chat", &view));
+        assert!(futures::poll!(replacement.as_mut()).is_pending());
+        drop(pending);
+        drop(worker);
+        assert_eq!(replacement.await.unwrap(), None);
+    }
 }

@@ -326,36 +326,92 @@ async fn disabling_cancels_an_adoption_and_cleans_up_the_derived_index() {
 
 #[tokio::test]
 async fn readiness_retries_failed_adoption_after_the_outstanding_attempt_settles() {
+    use garcon_base::listener_set::ListenerSet;
+    use garcon_chats::store::{ChatRegistry, NewChatRegistryEntry};
+    use garcon_contract::{chat_id::ChatId, preambles::ChatPreambleSelection};
+    use garcon_interface::execution_runtime::ExecutorAvailability;
+    use garcon_js::optional_nullable::OptionalNullable;
+
+    use super::super::startup::observe_search_source_availability;
+
+    const TARGET: &str = "1000000000000001";
+    const LOCAL: &str = "1000000000000002";
+    const OTHER: &str = "1000000000000003";
+    const WORKER: &str = "22222222-2222-4222-8222-222222222222";
+    const OTHER_WORKER: &str = "33333333-3333-4333-8333-333333333333";
+
     LocalSet::new()
         .run_until(async {
             tokio::time::timeout(Duration::from_secs(15), async {
-                let f = Fixture::new(&["legacy"]);
+                let workspace = tempfile::tempdir().unwrap();
+                let registry = ChatRegistry::open(workspace.path()).await.unwrap();
+                for (chat, executor) in [
+                    (TARGET, Some(WORKER)),
+                    (LOCAL, None),
+                    (OTHER, Some(OTHER_WORKER)),
+                ] {
+                    let mut entry = NewChatRegistryEntry::new(
+                        ChatId::parse_str(chat).unwrap(),
+                        "shell".into(),
+                        "fixture-model".into(),
+                        "/fixture".into(),
+                        ChatPreambleSelection {
+                            revision: 0,
+                            ordered_preamble_ids: vec![],
+                        },
+                    );
+                    if let Some(executor) = executor {
+                        entry.entry.executor_id = OptionalNullable::some(executor.into());
+                    }
+                    registry.add_chat(entry).unwrap();
+                }
+                registry.flush().await.unwrap();
+                let f = Fixture::new(&[TARGET]);
+                let availability = ListenerSet::default();
+                let off =
+                    observe_search_source_availability(&registry, &f.controller, |listener| {
+                        availability.subscribe(listener)
+                    });
+                let publish = |state| {
+                    for listener in availability.iter_live() {
+                        listener(WORKER, state);
+                    }
+                };
                 f.adoption.unavailable.set(true);
                 f.controller.initialize(true).await.unwrap();
                 f.adoption.started.notified().await;
                 let pending = f.controller.tasks.len();
-                f.controller.schedule_source_available("legacy".into());
+                publish(ExecutorAvailability::Offline);
+                publish(ExecutorAvailability::Reconnecting);
+                assert_eq!(f.controller.tasks.len(), pending);
+                publish(ExecutorAvailability::Ready);
+                assert_eq!(
+                    f.controller.tasks.len(),
+                    pending + 1,
+                    "only the ready worker's chat wakes"
+                );
+                drop(off);
+                publish(ExecutorAvailability::Ready);
                 assert_eq!(f.controller.tasks.len(), pending + 1);
-                tokio::task::yield_now().await;
                 f.adoption.gate.notify_one();
                 f.adoption.started.notified().await;
-                let during = f.search(&["legacy"], None).await.unwrap();
+                let during = f.search(&[TARGET], None).await.unwrap();
                 assert_eq!(during.index.indexed_chat_count, 0);
                 assert_eq!(during.index.unindexed_chat_count, 1);
-                assert_eq!(f.adoption.calls.borrow().as_slice(), ["legacy", "legacy"]);
+                assert_eq!(f.adoption.calls.borrow().as_slice(), [TARGET, TARGET]);
                 let tail = f
                     .controller
                     .chat_tails
                     .borrow()
-                    .get("legacy")
+                    .get(TARGET)
                     .cloned()
                     .unwrap();
                 f.adoption.gate.notify_one();
                 tail.wait().await;
-                let result = f.search(&["legacy"], None).await.unwrap();
+                let result = f.search(&[TARGET], None).await.unwrap();
                 assert_eq!(result.index.failed_chat_count, 0);
-                assert_eq!(result.results[0].chat_id, "legacy");
-                f.controller.source_available("legacy").await;
+                assert_eq!(result.results[0].chat_id, TARGET);
+                f.controller.source_available(TARGET).await;
                 assert_eq!(f.adoption.calls.borrow().len(), 2);
                 f.controller.close(CLOSE_TIMEOUT).await.unwrap();
             })

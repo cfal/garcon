@@ -3,15 +3,19 @@
 One row per original unit test file owned by `garcon-agent-amp`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is
 `tests`, `recording`, `suite`, `not applicable` or `unreviewed`; see
-`rust/README.md`, "Unit coverage dispositions".
+`rust/README.md`, "Unit coverage dispositions". Rust paths are relative to this
+crate. A Rust test that ports an original title carries that title in snake case,
+with a parameterized title's placeholder removed. `Missing` lists the original
+titles that have no Rust test of that name; a file named with its test count
+stands for the original file without carrying every title by name.
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
-| server-agents/amp/src/__tests__/integration-contract.test.js | 1 | unreviewed |  |
-| server-agents/amp/src/__tests__/legacy-history-import.test.js | 3 | unreviewed |  |
-| server-agents/amp/src/agents/amp/__tests__/history-loader-long.test.js | 1 | unreviewed |  |
-| server-agents/amp/src/agents/amp/__tests__/history-loader.test.js | 1 | unreviewed |  |
-| server-agents/amp/src/agents/amp/__tests__/process-exit.test.ts | 2 | unreviewed |  |
-| server-agents/amp/src/agents/amp/__tests__/runtime.test.js | 13 | unreviewed |  |
-| server-agents/amp/src/agents/amp/__tests__/single-query-io.test.ts | 0 | unreviewed |  |
-| server-agents/amp/src/agents/amp/__tests__/tool-use-converter.test.js | 19 | unreviewed |  |
+| server-agents/amp/src/__tests__/integration-contract.test.js | 1 | tests | Missing: `exposes current Amp modes without a duplicate Mode setting`. |
+| server-agents/amp/src/__tests__/legacy-history-import.test.js | 3 | tests | Missing: `[TLV5-ADOPT.07-AMP-READ-FAILURE-UNIT-01] retries the same source after a provider read failure`, `[TLV5-ADOPT.07-AMP-UNIT-01] retries the same source after invalid content parts`, `[TLV5-ADOPT.08-AMP-NATIVE-UNIT-01] distinguishes valid empty native history from selected-thread failures`. |
+| server-agents/amp/src/agents/amp/__tests__/history-loader-long.test.js | 1 | tests | Missing: `convert every message without holding the event loop for the whole thread`. |
+| server-agents/amp/src/agents/amp/__tests__/history-loader.test.js | 1 | tests | `tests/runtime.rs` compares the loader with the original through `tests/oracles/history.ts`. Missing: `normalizes Amp export messages into chat messages`. |
+| server-agents/amp/src/agents/amp/__tests__/process-exit.test.ts | 2 | tests | It also runs `processExitConformance` from `server-agents/common/src/lifecycle/__tests__/process-exit-conformance.ts` against `AmpCliRuntime`. Missing: `admission cancellation rejects a real blocked pipe write after child exit`, `a pending %s write remains reachable by %s`, `%s fences another turn until exit, independent of stdout EOF`, `escalates, retains unconfirmed admission, and recovers on late exit`, `cancels a resume waiting for termination without spawning`, `claims one session when two resumes finish preparation together`, `a rejected stdin write fails launch and fences the child until exit`, `an exited child retains its exit diagnostic when the launch write rejects`, `a real child exiting before reading a large prompt reports its exit code`, `release during admission prevents a late spawn`, `admission cancellation terminates a child with a pending launch write`. |
+| server-agents/amp/src/agents/amp/__tests__/runtime.test.js | 13 | tests | `tests/runtime.rs` (4 tests) stand for the file. Missing: `releases %s session sources without killing a sibling`, `passes only the current mode to one-shot Amp execution`, `reports the run steerable once its Amp process is registered`, `publishes Amp web inputs, suppresses local echoes, and acknowledges steering`, `resolves startSession on thread init before the turn finishes`, `keeps malformed output and stderr content out of diagnostics`, `kills and rolls back a process whose prompt write fails synchronously`, `[TLV5-L07.07-AMP-UNIT-01] retires an established source only after a fresh session starts successfully`, `rejects a native thread collision without disturbing the original chat`, `marks aborted sessions safely and allows a later resume on the same thread`, `[TLV5-L07.06-AMP-UNIT-01] routes trailing output from a prior process through its original operation`, `[TLV5-L07.08-AMP-UNIT-01] contains a closed prior publisher without disturbing the current turn`, `names a thread export that is not JSON without echoing it`. |
+| server-agents/amp/src/agents/amp/__tests__/single-query-io.test.ts | 0 | tests | Declares no test of its own: it runs `singleQueryIoConformance` from `server-agents/common/src/shared/__tests__/single-query-io-conformance.ts` against `runSingleQuery`. Missing: `collects output before input and preserves process failure with exit %i`. |
+| server-agents/amp/src/agents/amp/__tests__/tool-use-converter.test.js | 19 | recording | Recording `tool-use-converter` (86 cases) of the Amp converter, replayed by `tests/cases.rs`: `recorded_amp_tool_uses_match`. Recording `stream-input` (3 cases) of the stream input builder, replayed by `tests/cases.rs`: `recorded_amp_input_matches`. |

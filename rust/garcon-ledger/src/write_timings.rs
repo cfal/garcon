@@ -208,12 +208,17 @@ fn process_cpu_us() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::{cell::Cell, io};
 
     use garcon_js::json::from_slice;
+    use rusqlite::{
+        Connection, ErrorCode,
+        hooks::{AuthAction, AuthContext, Authorization, TransactionOperation},
+    };
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::sqlite_operations::{TransactionFailure, run_timed_transaction};
 
     #[test]
     fn slow_write_reports_the_batch_and_accumulates_phase_wall_and_cpu_times() {
@@ -269,5 +274,88 @@ mod tests {
         let mut reported = false;
         timings.finish(&json!({}), |_| reported = true);
         assert!(!reported);
+    }
+
+    fn fail_after_reporting(timings: LedgerWriteTimings<'_>) {
+        let mut reported = false;
+        timings.finish(&json!({}), |_| {
+            reported = true;
+            panic!("synthetic warning failure");
+        });
+        assert!(reported);
+    }
+
+    #[test]
+    fn preserves_a_committed_result_when_diagnostic_output_throws() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE entries (value INTEGER)")
+            .unwrap();
+        let wall = Cell::new(0.0);
+        let wall_ms = || wall.get();
+        let mut timings = LedgerWriteTimings::new("ledger seed promotion", None, &wall_ms, &|| 0);
+
+        let result = run_timed_transaction(
+            &db,
+            || {
+                wall.set(60.0);
+                db.execute("INSERT INTO entries VALUES (42)", [])?;
+                Ok(42)
+            },
+            &mut timings,
+        );
+        fail_after_reporting(timings);
+
+        assert_eq!(result.unwrap(), 42);
+        assert_eq!(
+            db.query_row("SELECT value FROM entries", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            42
+        );
+    }
+
+    #[test]
+    fn preserves_storage_and_rollback_failure_identities_when_diagnostic_output_throws() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.authorizer(Some(|context: AuthContext<'_>| match context.action {
+            AuthAction::Transaction {
+                operation: TransactionOperation::Rollback,
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+        let wall = Cell::new(0.0);
+        let wall_ms = || wall.get();
+        let mut timings = LedgerWriteTimings::new("ledger seed promotion", None, &wall_ms, &|| 0);
+        let failure = Box::new(io::Error::other("synthetic storage failure"));
+        let original_cause = std::ptr::from_ref(failure.as_ref());
+
+        let result = run_timed_transaction::<()>(
+            &db,
+            || {
+                wall.set(60.0);
+                Err(failure)
+            },
+            &mut timings,
+        );
+        fail_after_reporting(timings);
+
+        let error = result
+            .unwrap_err()
+            .downcast::<TransactionFailure>()
+            .unwrap();
+        assert!(std::ptr::eq(
+            error.cause.downcast_ref::<io::Error>().unwrap(),
+            original_cause
+        ));
+        let rollback = error
+            .rollback_failure
+            .source()
+            .unwrap()
+            .downcast_ref::<rusqlite::Error>()
+            .unwrap();
+        assert_eq!(
+            rollback.sqlite_error_code(),
+            Some(ErrorCode::AuthorizationForStatementDenied)
+        );
     }
 }

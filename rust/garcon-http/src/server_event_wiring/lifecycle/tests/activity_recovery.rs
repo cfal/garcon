@@ -37,6 +37,25 @@ impl MetadataOutcomeReader for ActivityReader {
     }
 }
 
+#[async_trait(?Send)]
+impl MetadataOutcomeReader for RecoveredFailure {
+    async fn read_run_outcome(
+        &self,
+        chat_id: &ChatId,
+        view_id: &str,
+    ) -> ExecutorResult<Option<ChatRunOutcome>> {
+        assert_eq!(chat_id.as_str(), CHAT);
+        assert_eq!(view_id, "replacement");
+        self.read.notify_one();
+        Ok(Some(ChatRunOutcome::Failed))
+    }
+}
+
+#[derive(Default)]
+struct RecoveredFailure {
+    read: Notify,
+}
+
 struct Inputs {
     store: Rc<TranscriptLedgerStore>,
     ledger: Rc<TranscriptLedgerService>,
@@ -245,6 +264,39 @@ async fn finish(fixture: &Fixture, producer: &Rc<ProducerLease>, turn: &str) {
     assert!(!fixture.coordinator.owns_execution(CHAT));
 }
 
+async fn fail(fixture: &Fixture, producer: &Rc<ProducerLease>, turn: &str) {
+    let failed = Rc::new(Notify::new());
+    let _subscription = fixture.agents.events().on_failed(Rc::new({
+        let failed = failed.clone();
+        move |_, _, _, _| {
+            failed.notify_one();
+            ListenerWork::Synchronous(Ok(()))
+        }
+    }));
+    producer
+        .sink()
+        .publish(AgentProducerEvent::RunEnded {
+            run_id: turn.into(),
+            outcome: AgentRunOutcome::Failed {
+                error: Some(garcon_interface::producer::AgentRunFailureDetail {
+                    code: "INTERNAL_ERROR".into(),
+                    message: Some("Synthetic failure during recovery".into()),
+                }),
+            },
+            working_directory: None,
+        })
+        .unwrap();
+    timeout(WAIT, failed.notified()).await.unwrap();
+    let record = fixture.commands.get_turn_record(CHAT, turn).await.unwrap();
+    assert!(matches!(
+        project_agent_turn_receipt(&record),
+        AgentTurnReceiptProjection::Found {
+            receipt: AgentTurnReceipt::Failed(_)
+        }
+    ));
+    assert!(!fixture.coordinator.owns_execution(CHAT));
+}
+
 async fn complete_seed_turn(fixture: &Fixture) -> TranscriptViewId {
     let view = initialize(fixture);
     let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
@@ -325,47 +377,149 @@ async fn optional_worker_contention_at_restart_leaves_transcript_reads_and_execu
 async fn held_replacement_recovery_cannot_block_terminal_settlement_or_successor_admission() {
     LocalSet::new()
         .run_until(async {
-            let workspace = tempfile::tempdir().unwrap();
-            let fixture = open(workspace.path()).await;
-            let view = complete_seed_turn(&fixture).await;
-            let staged = fixture
-                .store
-                .stage_view(
-                    CHAT,
-                    StageViewInput {
-                        view_id: transcript_view_id("replacement").unwrap(),
-                        content_start_ordinal: 1,
-                        rows: &[],
-                    },
-                )
-                .await
-                .unwrap();
-            let (read, held) = oneshot::channel();
-            let (resume, release) = oneshot::channel();
-            fixture
-                .store
-                .fault_next_activity_read(ActivityReadFault::HoldAfterRead { read, release });
-            fixture
-                .ledger
-                .replace_current_view(CHAT, &view, &staged.view_id)
-                .unwrap();
-            timeout(WAIT, held).await.unwrap().unwrap();
-            let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
-
-            for (turn, content) in [
-                ("after-reload", "Synthetic after reload"),
-                ("successor", "Synthetic successor"),
-            ] {
-                schedule_turn(&fixture, turn, content, None).await;
-                finish(&fixture, &producer, turn).await;
+            for failed in [false, true] {
+                settle_turn_during_replacement_recovery(failed).await;
             }
-            assert_eq!(activity(&fixture), Some(ChatActivityStatus::Complete));
+        })
+        .await;
+}
+
+async fn settle_turn_during_replacement_recovery(failed: bool) {
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = open(workspace.path()).await;
+    let view = complete_seed_turn(&fixture).await;
+    let staged = fixture
+        .store
+        .stage_view(
+            CHAT,
+            StageViewInput {
+                view_id: transcript_view_id("replacement").unwrap(),
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .await
+        .unwrap();
+    let (read, held) = oneshot::channel();
+    let (resume, release) = oneshot::channel();
+    fixture
+        .store
+        .fault_next_activity_read(ActivityReadFault::HoldAfterRead { read, release });
+    fixture
+        .ledger
+        .replace_current_view(CHAT, &view, &staged.view_id)
+        .unwrap();
+    timeout(WAIT, held).await.unwrap().unwrap();
+    let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
+
+    let turn = "after-reload";
+    schedule_turn(&fixture, turn, "Synthetic after reload", None).await;
+    let expected = if failed {
+        fail(&fixture, &producer, turn).await;
+        ChatActivityStatus::Error
+    } else {
+        finish(&fixture, &producer, turn).await;
+        ChatActivityStatus::Complete
+    };
+    assert_eq!(activity(&fixture), Some(expected));
+    {
+        let events = fixture.events.borrow();
+        let replacement = events
+            .iter()
+            .position(|event| {
+                matches!(event, ServerWsMessage::ChatTranscriptReplaced(message)
+                if message.transcript_view_id == "replacement")
+            })
+            .unwrap();
+        let rows = events
+            .iter()
+            .position(|event| {
+                matches!(event, ServerWsMessage::ChatMessages(message)
+                if message.turn_id.as_deref() == Some(turn))
+            })
+            .unwrap();
+        let terminal = events
+            .iter()
+            .position(|event| match event {
+                ServerWsMessage::AgentRunFailed(message) if failed => {
+                    message.turn_id.as_deref() == Some(turn)
+                }
+                ServerWsMessage::AgentRunFinished(message) if !failed => {
+                    message.turn_id.as_deref() == Some(turn)
+                }
+                _ => false,
+            })
+            .unwrap();
+        assert!(replacement < rows && rows < terminal);
+    }
+    let successor = fixture
+        .coordinator
+        .reserve_direct_turn(
+            CHAT,
+            &TurnIdentity {
+                turn_id: Some("successor".into()),
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+    fixture
+        .coordinator
+        .release_direct_turn(&successor)
+        .await
+        .unwrap();
+    resume.send(()).unwrap();
+    timeout(WAIT, fixture.wiring.wait_for_idle())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(activity(&fixture), Some(expected));
+}
+
+#[tokio::test]
+async fn queues_recovered_activity_behind_replacement_transcript_fanout() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let outcome = Rc::new(RecoveredFailure::default());
+            let (entered, in_fanout) = oneshot::channel();
+            let (resume, held) = oneshot::channel::<()>();
+            let barrier = RefCell::new(Some((entered, held)));
+            let fixture = Fixture::open_with(workspace.path(), |_, _| FixturePorts {
+                outcome_reader: Some(outcome.clone()),
+                replace_metadata: Some(Rc::new(move |_, _| {
+                    let (entered, held) = barrier.take().expect("one replacement");
+                    async move {
+                        entered.send(()).unwrap();
+                        held.await?;
+                        Ok(())
+                    }.boxed_local()
+                })),
+                ..Default::default()
+            }).await;
+            let prior = initialize(&fixture);
+            let staged = fixture.store.stage_view(CHAT, StageViewInput {
+                view_id: transcript_view_id("replacement").unwrap(),
+                content_start_ordinal: 1,
+                rows: &[],
+            }).await.unwrap();
+            fixture.ledger.replace_current_view(CHAT, &prior, &staged.view_id).unwrap();
+            timeout(WAIT, async {
+                let (in_fanout, ()) = tokio::join!(in_fanout, outcome.read.notified());
+                in_fanout.unwrap();
+            }).await.unwrap();
+            assert_eq!(activity(&fixture), None);
+            assert!(fixture.events.borrow().is_empty());
             resume.send(()).unwrap();
-            timeout(WAIT, fixture.wiring.wait_for_idle())
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(activity(&fixture), Some(ChatActivityStatus::Complete));
+            timeout(WAIT, fixture.wiring.wait_for_idle()).await.unwrap().unwrap();
+            assert_eq!(activity(&fixture), Some(ChatActivityStatus::Error));
+            let events = fixture.events.borrow();
+            assert!(matches!(
+                events.first(),
+                Some(ServerWsMessage::ChatTranscriptReplaced(message))
+                    if message.transcript_view_id == "replacement"
+            ));
+            assert!(matches!(events.last(), Some(ServerWsMessage::ChatActivityUpdated(message))
+                if message.chat_id == CHAT && message.activity_status == Some(ChatActivityStatus::Error)));
         })
         .await;
 }
