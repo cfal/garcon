@@ -96,6 +96,8 @@ pub struct LocalExecutorContext<'a> {
 type StartLocal<'a> =
     Box<dyn FnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>> + 'a>;
 
+pub(crate) const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 pub struct Controller {
     pub address: SocketAddr,
     pub runtime_file: String,
@@ -799,9 +801,9 @@ mod tests {
                         "model_catalog_subscriptions",
                         "browser sockets",
                         "auth_routes",
+                        "executors",
                         "chat settings",
                         "providers",
-                        "executors",
                         "catalogs",
                         "chats",
                         "features",
@@ -813,6 +815,56 @@ mod tests {
                 );
                 assert_eq!(local.0.get(), 1);
                 assert!(!workspace_lock.exists());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_drains_executor_changes_before_their_stores_and_local() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let config = config(root.path());
+                let resources = ControllerResources::default();
+                let closed = resources.closed.clone();
+                let local = Rc::new(DisposeProbe::default());
+                let controller =
+                    Controller::start_with_resources(config, |_| Ok(local.clone()), resources)
+                        .await
+                        .unwrap();
+                let (release, hold) = tokio::sync::oneshot::channel();
+                let (entered, started) = tokio::sync::oneshot::channel();
+                controller
+                    .resources
+                    .executor_changes
+                    .as_ref()
+                    .unwrap()
+                    .tasks()
+                    .spawn_local(async move {
+                        entered.send(()).unwrap();
+                        hold.await.unwrap();
+                    });
+                started.await.unwrap();
+
+                let mut shutdown = Box::pin(controller.shutdown());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(100), &mut shutdown)
+                        .await
+                        .is_err()
+                );
+                assert_eq!(local.0.get(), 0);
+                release.send(()).unwrap();
+                shutdown.await.unwrap();
+
+                let closed = closed.borrow();
+                let at = |name| closed.iter().position(|stage| *stage == name).unwrap();
+                assert!(at("executors") < at("executor_changes"));
+                assert!(at("executor_changes") < at("chat settings"));
+                assert!(at("executor_changes") < at("providers"));
+                assert!(at("executor_changes") < at("chats"));
+                assert_eq!(local.0.get(), 1);
             })
             .await;
     }

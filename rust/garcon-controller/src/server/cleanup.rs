@@ -9,7 +9,7 @@ use garcon_stores::{
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::{CatalogConfiguration, ProviderConfiguration, executor_routes};
+use super::{CatalogConfiguration, ProviderConfiguration, SHUTDOWN_TIMEOUT, executor_routes};
 use crate::{
     chat_surface::StartedChatSurface, scheduled_prompts::ScheduledPrompts,
     workspace_features::WorkspaceFeatures,
@@ -89,12 +89,25 @@ impl ControllerResources {
             None => Ok(()),
         };
         close!(auth_routes, |auth| auth.drain().await);
+        close!(executors, |executors| executors.drain().await);
+        // The original quiesces executors, drains background work, then disposes
+        // executors and flushes stores (server/controller/server.ts:903,930-957).
+        let executor_cleanup = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            if let Some(chats) = &self.chats {
+                chats.execution.manager.drain_mutations().await;
+            }
+            close!(executor_changes, |changes| changes.stop().await);
+        })
+        .await;
+        if executor_cleanup.is_err() {
+            drop(self.executor_changes.take());
+            logger.warn("server: executor change cleanup timed out");
+        }
         if let Some(chats) = &self.chats {
             chats.settings.drain_catalog_mutations().await;
             closed!("chat settings");
         }
         close!(providers, |providers| providers.drain().await);
-        close!(executors, |executors| executors.drain().await);
         close!(catalogs, |catalogs| catalogs.drain().await);
         let (chats_result, boards) = match self.chats.take() {
             Some(chats) => {
@@ -107,7 +120,6 @@ impl ControllerResources {
         };
         close!(features, |features| features.close());
         close!(executor_sockets, |sockets| sockets.close());
-        close!(executor_changes, |changes| changes.stop().await);
         if let Some(boards) = boards {
             boards.drain().await;
             closed!("boards");
@@ -115,6 +127,7 @@ impl ControllerResources {
         close!(canvases, |canvases| canvases.drain().await);
         close!(tickets, |tickets| tickets.close());
         listener_result?;
+        executor_cleanup.map_err(|_| "server: executor change cleanup timed out")?;
         chats_result
     }
 }

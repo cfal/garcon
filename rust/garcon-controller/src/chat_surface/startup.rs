@@ -1,4 +1,4 @@
-use std::{path::Path, rc::Rc, time::Duration};
+use std::{path::Path, rc::Rc};
 
 use crate::execution::{
     CommandSurface, ExecutionAdoption, ExecutionFoundation, ExecutionHandles, ExecutionStartup,
@@ -6,6 +6,7 @@ use crate::execution::{
 };
 use crate::provider_configuration::ProviderConfiguration;
 use crate::search::startup::{SearchSurface, SearchSurfaceOptions};
+use crate::server::SHUTDOWN_TIMEOUT;
 use async_trait::async_trait;
 use garcon_base::{
     KeyedLock,
@@ -81,8 +82,6 @@ use super::{
     runtime_binding::{RuntimeBindingOptions, abort_execution_on_shutdown, runtime_bindings},
     startup_events::{ChatSurfaceEvent, ChatSurfaceEvents},
 };
-
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
 type BindBrowser =
     dyn FnOnce(BrowserChatServices, Rc<TerminalController>) -> ExecutorResult<Rc<BrowserSockets>>;
