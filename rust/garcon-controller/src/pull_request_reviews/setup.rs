@@ -20,7 +20,8 @@ use garcon_stores::pull_request_reviews::{
     store::{PullRequestReviewStore, ReviewRunCursor},
 };
 use serde_json::Value;
-use tokio::task::spawn_local;
+
+use crate::workspace_tasks::WorkspaceTasks;
 
 use super::{
     GhServiceSource,
@@ -45,6 +46,7 @@ pub struct PullRequestReviewsDeps {
 
 pub struct PullRequestReviewsRuntime {
     service: Option<PullRequestReviews>,
+    tasks: WorkspaceTasks,
 }
 
 struct PullRequestReviews {
@@ -58,8 +60,9 @@ struct PullRequestReviews {
 
 impl PullRequestReviewsRuntime {
     pub fn initialize(workspace: &Path, deps: PullRequestReviewsDeps) -> Self {
+        let tasks = WorkspaceTasks::default();
         let service = PullRequestReviewStore::open(workspace)
-            .and_then(|store| PullRequestReviews::new(Rc::new(store), deps));
+            .and_then(|store| PullRequestReviews::new(Rc::new(store), deps, &tasks));
         let service = match service {
             Ok(service) => Some(service),
             Err(_) => {
@@ -67,7 +70,7 @@ impl PullRequestReviewsRuntime {
                 None
             }
         };
-        Self { service }
+        Self { service, tasks }
     }
 
     fn service(&self) -> ExecutorResult<&PullRequestReviews> {
@@ -89,6 +92,15 @@ impl PullRequestReviewsRuntime {
             service.scanner.stop();
             service.runner.stop();
         }
+    }
+
+    pub async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
+    }
+
+    pub(crate) fn cancel_pending(&self) {
+        self.tasks.cancel();
     }
 
     pub fn close(&self) {
@@ -129,14 +141,16 @@ impl PullRequestReviews {
     fn new(
         store: Rc<PullRequestReviewStore>,
         deps: PullRequestReviewsDeps,
+        tasks: &WorkspaceTasks,
     ) -> ExecutorResult<Self> {
         store.interrupt_active_runs(&to_iso_string(deps.clock.now_ms())?)?;
-        let changed = invalidation(&store, deps.on_invalidated);
+        let changed = invalidation(&store, deps.on_invalidated, tasks.clone());
         let poster = Rc::new(PullRequestReviewPoster::new(
             store.clone(),
             deps.executors.clone(),
             changed.clone(),
             deps.clock.clone(),
+            tasks.clone(),
         ));
         let runner = Rc::new(PullRequestReviewRunner::new(PullRequestReviewRunnerDeps {
             store: store.clone(),
@@ -145,6 +159,7 @@ impl PullRequestReviews {
             turns: deps.turns,
             changed: changed.clone(),
             clock: deps.clock.clone(),
+            tasks: tasks.clone(),
         }));
         let scanner = Rc::new(PullRequestReviewScanner::new(
             PullRequestReviewScannerDeps {
@@ -154,6 +169,7 @@ impl PullRequestReviews {
                 archive: deps.archive,
                 changed: changed.clone(),
                 clock: deps.clock.clone(),
+                tasks: tasks.clone(),
             },
         ));
         let repositories = PullRequestReviewRepositories::new(PullRequestReviewRepositoriesDeps {
@@ -180,7 +196,11 @@ impl PullRequestReviews {
 
 type Invalidate = dyn Fn(u64) -> ExecutorResult<()>;
 
-fn invalidation(store: &Rc<PullRequestReviewStore>, invalidate: Rc<Invalidate>) -> Rc<dyn Fn()> {
+fn invalidation(
+    store: &Rc<PullRequestReviewStore>,
+    invalidate: Rc<Invalidate>,
+    tasks: WorkspaceTasks,
+) -> Rc<dyn Fn()> {
     let store = Rc::downgrade(store);
     let scheduled = Rc::new(Cell::new(false));
     Rc::new(move || {
@@ -188,7 +208,7 @@ fn invalidation(store: &Rc<PullRequestReviewStore>, invalidate: Rc<Invalidate>) 
             return;
         }
         let (scheduled, store, invalidate) = (scheduled.clone(), store.clone(), invalidate.clone());
-        spawn_local(async move {
+        tasks.spawn_local(async move {
             scheduled.set(false);
             if let Some(store) = store.upgrade()
                 && store.available()

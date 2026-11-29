@@ -31,11 +31,10 @@ use garcon_stores::pull_request_reviews::store::{
     PullRequestReviewStore, REVIEW_HISTORY_BATCH_SIZE, StoredRepository,
 };
 use indexmap::IndexMap;
-use tokio::{
-    task::spawn_local,
-    time::{self, Instant, MissedTickBehavior},
-};
+use tokio::time::{self, Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
+
+use crate::workspace_tasks::WorkspaceTasks;
 
 use super::{
     GhServiceSource,
@@ -69,6 +68,7 @@ pub struct PullRequestReviewScannerDeps {
     pub archive: Rc<dyn ArchiveReviewChat>,
     pub changed: Rc<dyn Fn()>,
     pub clock: Rc<dyn Clock>,
+    pub(crate) tasks: WorkspaceTasks,
 }
 
 #[derive(Default)]
@@ -102,7 +102,7 @@ impl PullRequestReviewScanner {
             previous.cancel();
         }
         let scanner = Rc::downgrade(self);
-        spawn_local(async move {
+        self.deps.tasks.spawn_local(async move {
             let mut ticks = time::interval_at(Instant::now() + TICK, TICK);
             ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
             loop {
@@ -201,7 +201,7 @@ impl PullRequestReviewScanner {
                 .last_attempt
                 .insert(repository.id.clone(), self.deps.clock.now_ms());
             let scanner = self.clone();
-            spawn_local(async move {
+            self.deps.tasks.spawn_local(async move {
                 if let Err(error) = scanner.scan(&repository).await {
                     warn("Pull request review scan stopped.", error.as_ref());
                 }
@@ -443,7 +443,7 @@ impl PullRequestReviewScanner {
             return;
         }
         let (scanner, id) = (self.clone(), id.to_owned());
-        spawn_local(async move {
+        self.deps.tasks.spawn_local(async move {
             while scanner.running() {
                 let before = scanner.state.borrow_mut().maintenance_requested.remove(&id);
                 let Some(before) = before else {

@@ -78,14 +78,14 @@ pub struct WorkspaceFeaturesOptions<'a> {
 pub struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
     notifier: Rc<TelegramNotifier>,
-    observers: Option<Observers>,
+    observers: Observers,
     routes: RouteMap<Route>,
 }
 
 struct Observers {
-    _reviews: [Subscription; 2],
-    _tracker: Rc<AttentionTracker>,
-    _settings_broadcast: SettingsBroadcast,
+    reviews: Option<[Subscription; 2]>,
+    tracker: Rc<AttentionTracker>,
+    settings_broadcast: SettingsBroadcast,
 }
 
 pub fn compose_workspace_features(
@@ -203,9 +203,9 @@ pub fn compose_workspace_features(
         }
     }));
     let observers = Observers {
-        _reviews: [off_transcript, off_chat_removed],
-        _tracker: tracker,
-        _settings_broadcast: settings_broadcast,
+        reviews: Some([off_transcript, off_chat_removed]),
+        tracker,
+        settings_broadcast,
     };
     let routes = compose_routes([
         &create_pull_request_review_routes(reviews.clone()),
@@ -220,7 +220,7 @@ pub fn compose_workspace_features(
     Ok(WorkspaceFeatures {
         reviews,
         notifier,
-        observers: Some(observers),
+        observers,
         routes,
     })
 }
@@ -279,8 +279,24 @@ impl WorkspaceFeatures {
     }
 
     pub fn stop(&mut self) {
-        self.observers.take();
+        self.observers.reviews.take();
+        self.observers.tracker.stop();
+        self.observers.settings_broadcast.stop();
         self.reviews.stop();
+    }
+
+    pub async fn drain(&self) {
+        tokio::join!(
+            self.reviews.drain(),
+            self.observers.tracker.drain(),
+            self.observers.settings_broadcast.drain(),
+        );
+    }
+
+    pub(crate) fn cancel_pending(&self) {
+        self.reviews.cancel_pending();
+        self.observers.tracker.cancel_pending();
+        self.observers.settings_broadcast.cancel_pending();
     }
 
     pub fn close(&self) {

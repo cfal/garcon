@@ -19,4 +19,5 @@ pub mod telegram;
 mod ticket_commands;
 pub mod workspace_features;
 pub mod workspace_lease;
+mod workspace_tasks;
 pub mod workspace_version;
