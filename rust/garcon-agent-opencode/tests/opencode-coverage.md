@@ -384,19 +384,19 @@ another name is named, and still needs the original's name.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| uses promptAsync as literal same-turn steering and waits for its exact provider part | `src/agents/opencode/steering/tests.rs`: `uses_prompt_async_as_literal_same_turn_steering_and_waits_for_its_exact_provider_part`. |
-| defers idle settlement while delivery preparation is in flight | Missing. |
-| keeps accepted-steering specificity and quiesces before recovery | Missing. |
-| quiesces an unconfirmed steering delivery before the next turn | `src/agents/opencode/steering/tests.rs`: `quiesces_an_unconfirmed_steering_delivery_before_the_next_turn`. |
-| retires the provider process after an unconfirmed steer on a finished turn | Missing. |
-| fences %s cleanup when the replacement starts %s quiescence settles | Missing. |
-| preserves an accepted steering revert across provider process retirement | Missing. |
-| reports a provider rejection after delivery preparation without accepting it | Missing. |
-| rejects a target captured for a previous turn | `src/agents/opencode/steering/tests.rs`: `rejects_a_target_captured_for_a_previous_turn`. |
-| reverts accepted but unconsumed steering before a post-stop turn | Missing. |
-| quiesces a stopped turn before its delayed abort handle reaches the runtime | Missing. |
-| re-arms quiescence when a late steering acknowledgement remains unconsumed | Missing. |
-| does not re-arm quiescence after an acknowledged Stop | Missing. |
+| uses promptAsync as literal same-turn steering and waits for its exact provider part | `src/agents/opencode/opencode/tests/steering.rs` `uses_prompt_async_as_literal_same_turn_steering_and_waits_for_its_exact_provider_part`. |
+| defers idle settlement while delivery preparation is in flight | `src/agents/opencode/opencode/tests/steering.rs` `defers_idle_settlement_while_delivery_preparation_is_in_flight`. |
+| keeps accepted-steering specificity and quiesces before recovery | `src/agents/opencode/opencode/tests/steering.rs` `keeps_accepted_steering_specificity_and_quiesces_before_recovery`. |
+| quiesces an unconfirmed steering delivery before the next turn | `src/agents/opencode/opencode/tests/steering.rs` `quiesces_an_unconfirmed_steering_delivery_before_the_next_turn`. |
+| retires the provider process after an unconfirmed steer on a finished turn | `src/agents/opencode/opencode/tests/steering.rs` `retires_the_provider_process_after_an_unconfirmed_steer_on_a_finished_turn`. |
+| fences %s cleanup when the replacement starts %s quiescence settles | `src/agents/opencode/opencode/tests/steering.rs` `fences_cleanup_when_the_replacement_starts_quiescence_settles` (resume and compact admission, each with the replacement starting before and after quiescence settles). |
+| preserves an accepted steering revert across provider process retirement | `src/agents/opencode/opencode/tests/steering.rs` `preserves_an_accepted_steering_revert_across_provider_process_retirement`. |
+| reports a provider rejection after delivery preparation without accepting it | `src/agents/opencode/opencode/tests/steering.rs` `reports_a_provider_rejection_after_delivery_preparation_without_accepting_it`. |
+| rejects a target captured for a previous turn | `src/agents/opencode/opencode/tests/steering.rs` `rejects_a_target_captured_for_a_previous_turn`. |
+| reverts accepted but unconsumed steering before a post-stop turn | `src/agents/opencode/opencode/tests/steering.rs` `reverts_accepted_but_unconsumed_steering_before_a_post_stop_turn`. |
+| quiesces a stopped turn before its delayed abort handle reaches the runtime | `src/agents/opencode/opencode/tests/steering.rs` `quiesces_a_stopped_turn_before_its_delayed_abort_handle_reaches_the_runtime`. |
+| re-arms quiescence when a late steering acknowledgement remains unconsumed | `src/agents/opencode/steering/tests.rs` `re_arms_quiescence_when_a_late_steering_acknowledgement_remains_unconsumed`. |
+| does not re-arm quiescence after an acknowledged Stop | `src/agents/opencode/steering/tests.rs` `does_not_re_arm_quiescence_after_an_acknowledged_stop`. |
 ## thinking-variant.test.js
 
 | Original title | Rust counterpart or missing assertion |

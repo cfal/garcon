@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use async_trait::async_trait;
 use futures::{StreamExt, stream};
 use garcon_contract::chat_modes::PermissionMode;
@@ -8,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     super::{
-        instance_lifecycle::OpenCodeServer,
+        instance_lifecycle::{OpenCodeServer, OpenCodeServerTermination},
         runtime_types::{OpenCodeExecutionRequest, OpenCodeResumeRequest, OpenCodeStartRequest},
         sdk_client::OpenCodeEnvelopes,
     },
@@ -20,8 +22,16 @@ mod fork;
 mod forking;
 mod idle_retirement;
 mod server_death;
+mod steering;
 
 type Reply = (ExecutorResult<OpenCodeSdkResult>, oneshot::Sender<()>);
+type Call = (OpenCodeRequest, Map<String, Value>);
+
+/// What a `session.promptAsync` call answers when no reply is held for it.
+enum PromptAsync {
+    Failure(OpenCodeSdkResult),
+    Reject(String),
+}
 
 struct ObservedRequest {
     operation: OpenCodeRequest,
@@ -56,6 +66,10 @@ struct Client {
     subscriptions: RefCell<Vec<AbortSignal>>,
     next_subscription: Cell<Option<oneshot::Sender<()>>>,
     scripted: RefCell<Option<mpsc::UnboundedSender<ObservedRequest>>>,
+    // Every request in call order, for assertions about which call precedes which.
+    calls: RefCell<Vec<Call>>,
+    prompt_async: RefCell<VecDeque<PromptAsync>>,
+    prompt_async_reply: Cell<Option<oneshot::Receiver<Reply>>>,
 }
 
 #[async_trait(?Send)]
@@ -82,12 +96,16 @@ impl OpenCodeClient for Client {
             );
             return receive.await?;
         }
+        self.calls
+            .borrow_mut()
+            .push((operation, parameters.clone()));
         let _ = self.requests.send(operation);
         if operation == OpenCodeRequest::SessionPrompt {
             self.prompt_parameters.replace(Some(parameters));
         }
         let pending = match operation {
             OpenCodeRequest::SessionPrompt => self.prompt_reply.take(),
+            OpenCodeRequest::SessionPromptAsync => self.prompt_async_reply.take(),
             OpenCodeRequest::SessionAbort => self.abort_reply.take(),
             OpenCodeRequest::SessionSummarize => self.summarize_reply.take(),
             _ => None,
@@ -96,6 +114,13 @@ impl OpenCodeClient for Client {
             let (result, consumed) = reply.await?;
             let _ = consumed.send(());
             return result;
+        }
+        if operation == OpenCodeRequest::SessionPromptAsync {
+            return match self.prompt_async.borrow_mut().pop_front() {
+                Some(PromptAsync::Failure(result)) => Ok(result),
+                Some(PromptAsync::Reject(message)) => Err(error("Error", &message)),
+                None => Ok(OpenCodeSdkResult::success(json!({}), 200)),
+            };
         }
         if operation == OpenCodeRequest::SessionPrompt {
             if let Some(response) = self.prompt.take() {
@@ -155,6 +180,7 @@ struct InstanceFixture {
     exited: Rc<Cell<bool>>,
     closed: Rc<Cell<u32>>,
     requests: mpsc::UnboundedReceiver<OpenCodeRequest>,
+    termination: Rc<RefCell<OpenCodeServerTermination>>,
 }
 
 impl InstanceFixture {
@@ -173,21 +199,26 @@ impl InstanceFixture {
             subscriptions: RefCell::new(Vec::new()),
             next_subscription: Cell::new(None),
             scripted: RefCell::new(None),
+            calls: RefCell::default(),
+            prompt_async: RefCell::default(),
+            prompt_async_reply: Cell::new(None),
         });
         let (terminate, receive) = oneshot::channel();
         let (observed, wait_observed) = oneshot::channel();
         let exited = Rc::new(Cell::new(false));
         let closed = Rc::new(Cell::new(0));
+        let outcome = Rc::new(RefCell::new(OpenCodeServerTermination::Exit {
+            code: Some(17),
+            signal: None,
+        }));
         let termination = {
             let exited = exited.clone();
+            let outcome = outcome.clone();
             async move {
                 let _ = receive.await;
                 exited.set(true);
                 let _ = observed.send(());
-                OpenCodeServerTermination::Exit {
-                    code: Some(17),
-                    signal: None,
-                }
+                outcome.borrow().clone()
             }
             .boxed_local()
             .shared()
@@ -220,6 +251,7 @@ impl InstanceFixture {
             exited,
             closed,
             requests: receive_requests,
+            termination: outcome,
         }
     }
 

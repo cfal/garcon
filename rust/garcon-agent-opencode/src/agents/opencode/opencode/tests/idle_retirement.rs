@@ -11,21 +11,29 @@ const SESSION: &str = "new-session";
 const ABORTED: Option<(&str, &str)> = Some(("MessageAbortedError", "Aborted"));
 const INTERRUPTED: &str = "OpenCode interrupted the turn";
 
-struct IdleRuntime {
-    runtime: Rc<OpenCodeRuntime>,
+pub(super) struct IdleRuntime {
+    pub(super) runtime: Rc<OpenCodeRuntime>,
     clock: Rc<ManualClock>,
     interval_ms: u64,
 }
 
 impl IdleRuntime {
     fn start(endpoints: &[&ScriptedEndpoint], grace_ms: Option<f64>, interval_ms: u64) -> Self {
-        let clock = Rc::new(ManualClock::new(0));
         let fixtures = endpoints
             .iter()
             .map(|endpoint| &endpoint.instance)
             .collect::<Vec<_>>();
+        Self::start_instances(&fixtures, grace_ms, interval_ms)
+    }
+
+    pub(super) fn start_instances(
+        fixtures: &[&InstanceFixture],
+        grace_ms: Option<f64>,
+        interval_ms: u64,
+    ) -> Self {
+        let clock = Rc::new(ManualClock::new(0));
         let runtime = runtime_with_options(
-            &fixtures,
+            fixtures,
             OpenCodeRuntimeOptions {
                 clock: Some(clock.clone()),
                 sse_heartbeat_timeout_ms: Some(10_000_000.0),
@@ -42,7 +50,7 @@ impl IdleRuntime {
         }
     }
 
-    async fn check_at(&self, now_ms: i64) {
+    pub(super) async fn check_at(&self, now_ms: i64) {
         self.clock.set(now_ms);
         advance(Duration::from_millis(self.interval_ms)).await;
         tokio::task::yield_now().await;

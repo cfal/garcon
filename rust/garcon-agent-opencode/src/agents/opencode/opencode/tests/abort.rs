@@ -42,6 +42,50 @@ impl Published {
         assert!(!self.0.borrow().iter().any(is_terminal));
     }
 
+    pub(super) fn assert_contains_error(&self, content: &str) {
+        use garcon_contract::chat_types::ChatMessage;
+
+        assert!(self.0.borrow().iter().any(|event| match event {
+            AgentRuntimeEvent::Rows { rows } => rows.iter().any(|row| {
+                matches!(&row.message, ChatMessage::Error(message) if message.content == content)
+            }),
+            _ => false,
+        }));
+    }
+
+    pub(super) fn terminal_count(&self) -> usize {
+        self.0
+            .borrow()
+            .iter()
+            .filter(|event| is_terminal(event))
+            .count()
+    }
+
+    pub(super) fn assert_finished_without_final_response(&self, run: &str) {
+        let events = self.0.borrow();
+        let terminals = events
+            .iter()
+            .filter(|event| is_terminal(event))
+            .collect::<Vec<_>>();
+        let [
+            AgentRuntimeEvent::RunEnded {
+                run_id,
+                outcome:
+                    ProviderRunOutcome::Finished {
+                        final_response: None,
+                    },
+                ..
+            },
+        ] = terminals.as_slice()
+        else {
+            panic!(
+                "expected one finished terminal without a response, got {}",
+                terminals.len()
+            );
+        };
+        assert_eq!(run_id, run);
+    }
+
     pub(super) fn assert_terminal(&self, run: &str, failure: Option<&str>) {
         let events = self.0.borrow();
         let terminals = events
@@ -112,16 +156,16 @@ fn is_terminal(event: &AgentRuntimeEvent) -> bool {
     matches!(event, AgentRuntimeEvent::RunEnded { .. })
 }
 
-struct HeldReply(oneshot::Sender<Reply>);
+pub(super) struct HeldReply(oneshot::Sender<Reply>);
 
 impl HeldReply {
-    fn install(slot: &Cell<Option<oneshot::Receiver<Reply>>>) -> Self {
+    pub(super) fn install(slot: &Cell<Option<oneshot::Receiver<Reply>>>) -> Self {
         let (send, receive) = oneshot::channel();
         assert!(slot.replace(Some(receive)).is_none());
         Self(send)
     }
 
-    async fn send(self, result: ExecutorResult<OpenCodeSdkResult>) {
+    pub(super) async fn send(self, result: ExecutorResult<OpenCodeSdkResult>) {
         let (consumed, wait) = oneshot::channel();
         assert!(
             self.0.send((result, consumed)).is_ok(),
@@ -130,7 +174,7 @@ impl HeldReply {
         wait.await.expect("provider reply consumed");
     }
 
-    async fn success(self, data: Value) {
+    pub(super) async fn success(self, data: Value) {
         self.send(Ok(OpenCodeSdkResult::success(data, 200))).await;
     }
 
@@ -149,7 +193,7 @@ pub(super) fn stream_for(instance: &InstanceFixture) -> mpsc::UnboundedSender<Va
     send
 }
 
-fn envelope(kind: &str, id: &str, properties: Value) -> Value {
+pub(super) fn envelope(kind: &str, id: &str, properties: Value) -> Value {
     json!({"directory":"/project", "payload":{"type":kind,"id":id,"properties":properties}})
 }
 
@@ -159,7 +203,7 @@ pub(super) fn connect(provider: &mpsc::UnboundedSender<Value>) {
         .unwrap();
 }
 
-async fn next_request(instance: &mut InstanceFixture, expected: OpenCodeRequest) {
+pub(super) async fn next_request(instance: &mut InstanceFixture, expected: OpenCodeRequest) {
     assert_eq!(
         timeout(Duration::from_secs(2), instance.requests.recv())
             .await
@@ -168,7 +212,7 @@ async fn next_request(instance: &mut InstanceFixture, expected: OpenCodeRequest)
     );
 }
 
-async fn next_prompt(instance: &mut InstanceFixture) -> Map<String, Value> {
+pub(super) async fn next_prompt(instance: &mut InstanceFixture) -> Map<String, Value> {
     next_request(instance, OpenCodeRequest::SessionPrompt).await;
     instance.client.prompt_parameters.take().unwrap()
 }
@@ -222,7 +266,7 @@ fn assistant_text(assistant: &str, parent: &str, event_id: &str, text: &str) -> 
     ]
 }
 
-fn idle() -> Value {
+pub(super) fn idle() -> Value {
     envelope(
         "session.status",
         "idle",
@@ -230,7 +274,10 @@ fn idle() -> Value {
     )
 }
 
-async fn flush_events(runtime: &Rc<OpenCodeRuntime>, provider: &mpsc::UnboundedSender<Value>) {
+pub(super) async fn flush_events(
+    runtime: &Rc<OpenCodeRuntime>,
+    provider: &mpsc::UnboundedSender<Value>,
+) {
     let delivered = runtime
         .listener
         .wait_for_event(Rc::new(|event| event.kind == "test.barrier"), None);
