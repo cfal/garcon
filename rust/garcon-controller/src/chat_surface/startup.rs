@@ -755,6 +755,21 @@ impl StartedChatSurface {
         self.chats.clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn agent_command_request_count(&self) -> usize {
+        self.agent_commands.requests.get()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn agent_command_terminal_waits(&self) -> Rc<std::cell::Cell<usize>> {
+        self.agent_commands.terminal_waits.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture_agent_command_requests(&self) {
+        self.agent_commands.capture_requests.set(true);
+    }
+
     pub(crate) fn transcript_reader(&self) -> Rc<TranscriptViewReader> {
         self.reader.clone()
     }

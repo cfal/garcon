@@ -1351,6 +1351,7 @@ name = "garcon-controller"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "futures",
  "garcon-base",
  "garcon-cases",
  "garcon-chats",
@@ -1365,6 +1366,7 @@ dependencies = [
  "garcon-search",
  "garcon-stores",
  "indexmap",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
