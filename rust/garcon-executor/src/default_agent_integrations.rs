@@ -30,6 +30,8 @@ pub(crate) fn default_agent_integrations() -> Vec<&'static dyn AgentIntegrationC
         // Pi
         &garcon_agent_pi::PiAgentIntegration,
         // Shell (Linux and macOS only)
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        &garcon_agent_shell::ShellIntegration,
     ]
 }
 

@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-execution/tests/oracles/scheduled-start-commands.ts",
+  "tests": [],
+  "inputs": "rust/garcon-execution/tests/inputs/scheduled-start-commands.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 6,
+  "sha256": "807aef51bb467449fdc31b2beb3340afc60c7a09243001967b98b0b39e3cbcd3"
+}

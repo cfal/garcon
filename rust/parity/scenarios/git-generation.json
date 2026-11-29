@@ -1,7 +1,11 @@
 {
   "name": "git-generation",
   "description": "Commit messages use staged data from the repository executor; Git names use the saved title model.",
-  "server": { "projectFixture": "git", "modelFixture": "openai-sse-git" },
+  "server": {
+    "projectFixture": "git",
+    "modelFixture": "openai-sse-git",
+    "files": { "workspace/workspace-version.json": "{\"version\":10}" }
+  },
   "steps": [
     { "name": "invalid-name", "http": { "method": "POST", "path": "/api/v1/git/generate-name", "json": { "previousName": "old" } } },
     { "name": "invalid-query", "http": { "method": "POST", "path": "/api/v1/git/generate-name?executorId=local", "json": { "description": "Synthetic", "previousName": "old" } } },

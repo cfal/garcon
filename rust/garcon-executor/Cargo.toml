@@ -25,6 +25,7 @@ garcon-agent-direct-openai-responses-compatible = { path = "../garcon-agent-dire
 garcon-agent-factory = { path = "../garcon-agent-factory" }
 garcon-agent-opencode = { path = "../garcon-agent-opencode" }
 garcon-agent-pi = { path = "../garcon-agent-pi" }
+garcon-agent-shell = { path = "../garcon-agent-shell" }
 garcon-base.workspace = true
 garcon-contract.workspace = true
 garcon-interface.workspace = true

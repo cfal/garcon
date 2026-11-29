@@ -32,6 +32,7 @@ use garcon_agents_common::{
         single_query_control::{SingleQueryControlOptions, with_single_query_control},
         single_query_input::capture_single_query_input_failure,
     },
+    spawn_failure::spawn_failure,
 };
 use garcon_base::errors::NamedError;
 use garcon_contract::chat_types::{ChatMessage, UserMessage};
@@ -136,7 +137,8 @@ async fn run_amp_command(
     input: Option<&str>,
     config: &AmpConfig,
 ) -> ExecutorResult<String> {
-    let mut command = Command::new(config.binary()?);
+    let binary = config.binary()?;
+    let mut command = Command::new(&binary);
     command
         .args(args)
         .stdin(if input.is_some() {
@@ -150,7 +152,9 @@ async fn run_amp_command(
     if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
         command.current_dir(cwd);
     }
-    let mut child = command.spawn()?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| spawn_failure(&binary, error))?;
     let mut stdin = child.stdin.take();
     let (output, input_failure) = tokio::join!(child.wait_with_output(), async move {
         capture_single_query_input_failure(stdin.as_mut(), input, "Amp").await
@@ -222,7 +226,8 @@ pub async fn export_thread(
     let directory = builder.tempdir_in(std::env::temp_dir())?;
     let path = directory.path().join("stdout.json");
     let file = fs::File::create(&path).await?.into_std().await;
-    let mut command = Command::new(config.binary()?);
+    let binary = config.binary()?;
+    let mut command = Command::new(&binary);
     command
         .args(args)
         .stdin(Stdio::null())
@@ -232,7 +237,9 @@ pub async fn export_thread(
     if !cwd.is_empty() {
         command.current_dir(cwd);
     }
-    let child = command.spawn()?;
+    let child = command
+        .spawn()
+        .map_err(|error| spawn_failure(&binary, error))?;
     let wait = child.wait_with_output();
     let output = match signal {
         Some(signal) => tokio::select! {
@@ -553,7 +560,7 @@ impl AmpCliRuntime {
                 ("arguments", json!(args)),
             ])),
         );
-        let mut command = Command::new(binary);
+        let mut command = Command::new(&binary);
         command
             .args(args)
             .stdin(Stdio::piped())
@@ -563,7 +570,9 @@ impl AmpCliRuntime {
         if !request.execution.project_path.is_empty() {
             command.current_dir(&request.execution.project_path);
         }
-        let mut child = command.spawn()?;
+        let mut child = command
+            .spawn()
+            .map_err(|error| spawn_failure(&binary, error))?;
         *turn.stdin.lock().await = child.stdin.take();
         let stdout = child
             .stdout

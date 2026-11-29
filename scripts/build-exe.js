@@ -207,7 +207,14 @@ async function buildCliExecutable(targetId) {
 }
 
 async function run() {
-  const targetIds = parseRequestedTargets(Bun.argv.slice(2));
+  const args = Bun.argv.slice(2);
+  if (args.includes('--rust')) {
+    if (args.length !== 1) throw new Error('--rust builds for the Cargo host; do not combine it with --target.');
+    const { packageRust } = await import('./rust-packaging.js');
+    await packageRust();
+    return;
+  }
+  const targetIds = parseRequestedTargets(args);
   const embeddedFiles = await collectEmbeddedAssetInputs();
   const contributions = await collectAgentBuildContributions({ repoRoot });
   const embeddedWorkers = await bundleEmbeddedWorkers();

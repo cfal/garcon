@@ -48,7 +48,7 @@ use garcon_stores::auth::passwords::BunPasswords;
 use garcon_stores::auth::service::AuthService;
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
-use garcon_stores::chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service};
+use garcon_stores::chat_boards::service::ChatBoardService;
 use garcon_stores::chat_canvas::store::CanvasStore;
 use garcon_stores::executors::config_store::ExecutorConfigStore;
 use garcon_stores::telegram_settings_store::TelegramSettingsStore;
@@ -453,6 +453,7 @@ async fn bind_controller(
     })
     .await?;
     let browser_sockets = chats.sockets.clone();
+    let boards = chats.boards.clone();
     let bound = async {
         let settings = chats.settings.clone();
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
@@ -467,18 +468,6 @@ async fn bind_controller(
             chats.execution.title_generator.clone(),
             config.trust_proxy_enabled,
         )?;
-        let board_sockets = Rc::downgrade(&browser_sockets);
-        let boards = initialize_chat_board_service(
-            &lease.workspace_dir().to_string_lossy(),
-            Some(Rc::new(move |event| {
-                if let Some(sockets) = board_sockets.upgrade() {
-                    let payload = serde_json::to_vec(&event)?;
-                    sockets.publish("chat", &payload.into());
-                }
-                Ok(())
-            })),
-        )
-        .await?;
         let title_settings = settings.clone();
         let edge_routes = create_edge_routes(
             Rc::clone(&runtime),
@@ -560,10 +549,10 @@ async fn bind_controller(
         )?
         .with_browser_sockets(browser_sockets.clone());
         let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
-        Ok::<_, Box<dyn Error>>((router, listener, address, runtime_file, tickets, boards))
+        Ok::<_, Box<dyn Error>>((router, listener, address, runtime_file, tickets))
     }
     .await;
-    let (router, listener, address, runtime_file, tickets, boards) = match bound {
+    let (router, listener, address, runtime_file, tickets) = match bound {
         Ok(bound) => bound,
         Err(error) => {
             let reserved = chats.quiesce_execution();
@@ -701,6 +690,30 @@ mod tests {
                         .await
                         .unwrap();
                 let execution = &controller.chats.execution;
+                assert!(Rc::ptr_eq(
+                    &execution.session_commands.ledger,
+                    &execution.command_ledger
+                ));
+                assert!(Rc::ptr_eq(
+                    &execution.queue_commands.ledger,
+                    &execution.command_ledger
+                ));
+                assert!(Rc::ptr_eq(
+                    &execution.start_commands.ledger,
+                    &execution.command_ledger
+                ));
+                assert!(Rc::ptr_eq(
+                    &execution.start_commands.settings,
+                    &controller.chats.settings
+                ));
+                assert!(Rc::ptr_eq(
+                    &execution.start_commands.support.chat_mutation_lock,
+                    &execution.session_commands.support.chat_mutation_lock,
+                ));
+                assert!(Rc::ptr_eq(
+                    &execution.chat_tags,
+                    &execution.session_commands.tags
+                ));
                 let chat_id = "1787000000000000";
                 let reservation = execution
                     .coordinator
