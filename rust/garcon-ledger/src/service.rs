@@ -46,6 +46,7 @@ pub enum TranscriptCommitEvent {
         chat_id: String,
         view_id: TranscriptViewId,
         rows: Vec<LedgerRow>,
+        queued_input: bool,
     },
     Session {
         chat_id: String,
@@ -188,6 +189,7 @@ impl TranscriptLedgerService {
                 chat_id: chat_id.into(),
                 view_id: input.view_id.clone(),
                 rows: vec![result.row.clone()],
+                queued_input: false,
             });
         }
         Ok(result)
@@ -242,6 +244,7 @@ impl TranscriptLedgerService {
             chat_id: chat_id.into(),
             view_id: view_id.clone(),
             rows: vec![row.clone()],
+            queued_input: false,
         });
         Ok(row)
     }

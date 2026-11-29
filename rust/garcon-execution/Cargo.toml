@@ -37,6 +37,7 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 garcon-cases.workspace = true
+garcon-stores = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

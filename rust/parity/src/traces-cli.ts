@@ -43,7 +43,7 @@ function recordArgs(args: string[]): { suites: string[]; output: string; runs: n
   return { suites, output: resolve(output), runs };
 }
 
-async function runSuite(repoRoot: string, file: string, directory: string): Promise<void> {
+async function runSuite(repoRoot: string, file: string, directory: string, broadcastsOnly: boolean): Promise<void> {
   const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', '--timeout=30000', file], {
     cwd: join(repoRoot, 'integration-tests'),
     env: {
@@ -51,6 +51,7 @@ async function runSuite(repoRoot: string, file: string, directory: string): Prom
       GARCON_TEST_CONTROLLER: 'original',
       GARCON_TEST_WORKER: 'original',
       GARCON_TEST_TRACE_DIR: directory,
+      ...(broadcastsOnly ? { GARCON_TEST_TRACE_STABLE_BROADCASTS: '1' } : {}),
     },
     stdin: 'ignore',
     stdout: 'inherit',
@@ -77,7 +78,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
       const samples: Traces[] = [];
       for (let index = 0; index < runs; index++) {
         const sample = join(directory, String(index));
-        await runSuite(repoRoot, file, sample);
+        await runSuite(repoRoot, file, sample, broadcastsOnly);
         const trace = await readTraces(sample, 'jsonl', broadcastsOnly);
         if (!trace.has(name)) throw new Error(`The client captured no traces in run ${index + 1}`);
         samples.push(trace);

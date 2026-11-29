@@ -48,6 +48,7 @@ pub(super) struct Status {
     counts: SearchStatusCounts,
     last_error: Option<String>,
     last: TranscriptSearchStatusV1,
+    has_status_content: bool,
     dirty: bool,
     counts_dirty: bool,
     counts_revision: u64,
@@ -68,6 +69,7 @@ impl Default for Status {
             catalog_current: false,
             counts: empty_counts(),
             last_error: None,
+            has_status_content: false,
             last: TranscriptSearchStatusV1 {
                 version: 1,
                 phase: TranscriptSearchPhase::Disabled,
@@ -339,7 +341,8 @@ impl TranscriptSearchService {
                 last_error_code: status.last_error.clone(),
                 updated_at: status.last.updated_at.clone(),
             };
-            if content == status.last {
+            // The initial disabled snapshot has not been queued for publication.
+            if status.has_status_content && content == status.last {
                 return;
             }
             let immediate = content.phase != status.last.phase;
@@ -354,6 +357,7 @@ impl TranscriptSearchService {
                 }
             };
             status.last = content;
+            status.has_status_content = true;
             status.emit_pending = true;
             immediate
         };

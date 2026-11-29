@@ -8,20 +8,22 @@ import type { TraceRecord } from './trace-sink.js';
 type Tests = Record<string, Json>;
 export type Traces = Map<string, Tests>;
 type Streams = { http: Json[]; replies: Json[]; broadcasts: Record<string, Json[]> };
-type BroadcastStreams = Pick<Streams, 'broadcasts'> & { broadcastOrder: Record<string, Array<{ type: string }>> };
+type Order = Record<string, Array<{ type: string }>>;
+type BroadcastStreams = { broadcasts: Record<string, Record<string, Json[]>>; broadcastOrder: Record<string, Order> };
 const causalEvents = new Set(['chat-messages', 'chat-processing-updated', 'chat-session-stopped', 'agent-run-finished', 'agent-run-failed']);
 
 export function groupTrace(records: TraceRecord[], broadcastsOnly = false): Tests {
   const tests = new Map<string, Streams | BroadcastStreams>();
-  for (const { test, stream, group, value } of records.sort((a, b) => a.order - b.order)) {
+  for (const { test, stream, group, socket, value } of records.sort((a, b) => a.order - b.order)) {
     const streams = tests.get(test) ?? (broadcastsOnly ? { broadcasts: {}, broadcastOrder: {} } : { http: [], replies: [], broadcasts: {} });
     if (stream === 'broadcasts') {
       if (group === undefined) throw new Error(`A broadcast for ${test} has no chat/type group`);
-      (streams.broadcasts[group] ??= []).push(value);
       if ('broadcastOrder' in streams) {
+        const socketId = String(socket ?? 1);
+        ((streams.broadcasts[group] ??= {})[socketId] ??= []).push(value);
         const [chat, type] = JSON.parse(group) as [string | null, string];
-        if (chat && causalEvents.has(type)) (streams.broadcastOrder[chat] ??= []).push({ type });
-      }
+        if (chat && causalEvents.has(type)) ((streams.broadcastOrder[socketId] ??= {})[chat] ??= []).push({ type });
+      } else (streams.broadcasts[group] ??= []).push(value);
     } else if ('http' in streams) {
       streams[stream].push(value);
     }
@@ -111,10 +113,14 @@ function withoutGroups(sample: Json | undefined, groups: ReadonlySet<string>): J
   if (!isObject(sample) || !isObject(sample.broadcasts) || !groups.size) return sample;
   const projected = { ...sample, broadcasts: Object.fromEntries(Object.entries(sample.broadcasts).filter(([key]) => !groups.has(key))) };
   if (!isObject(sample.broadcastOrder)) return projected;
-  const broadcastOrder = Object.fromEntries(Object.entries(sample.broadcastOrder).flatMap<[string, Json]>(([chat, order]) => {
-    if (!Array.isArray(order)) return [[chat, order]];
-    const retained = order.filter(event => !isObject(event) || typeof event.type !== 'string' || !groups.has(traceGroup(chat, event.type)));
-    return retained.length ? [[chat, retained]] : [];
+  const broadcastOrder = Object.fromEntries(Object.entries(sample.broadcastOrder).flatMap<[string, Json]>(([socket, chats]) => {
+    if (!isObject(chats)) return [[socket, chats]];
+    const kept = Object.entries(chats).flatMap<[string, Json]>(([chat, order]) => {
+      if (!Array.isArray(order)) return [[chat, order]];
+      const retained = order.filter(event => !isObject(event) || typeof event.type !== 'string' || !groups.has(traceGroup(chat, event.type)));
+      return retained.length ? [[chat, retained]] : [];
+    });
+    return kept.length ? [[socket, Object.fromEntries(kept)]] : [];
   }));
   return { ...projected, broadcastOrder };
 }

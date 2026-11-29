@@ -1,5 +1,23 @@
 [
   {
+    "suite": "integration-tests/tests/server/fork-run.test.ts",
+    "test": "fork-run lifecycle > atomically forks provider context, runs once, and survives restart",
+    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
+    "reason": "Across three Bun 1.4.3 per-socket recordings on 90669c3ff, the replacement socket received one metadata-repaired refresh in one sample and no refresh in another. Startup repair races socket attachment."
+  },
+  {
+    "suite": "integration-tests/tests/server/claude-scripted-permissions.test.ts",
+    "test": "scripted Claude permissions > [TLV5-PERM.07-CLAUDE-SCRIPTED-01] keeps permission history inert after a server restart",
+    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
+    "reason": "Original recordings before holding the search timer showed the metadata-repaired refresh racing replacement socket attachment."
+  },
+  {
+    "suite": "integration-tests/tests/server/claude-scripted-permissions.test.ts",
+    "test": "scripted Claude permissions > keeps bypass after a restart and explains the removal check Claude Code still raises",
+    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
+    "reason": "Original recordings before holding the search timer showed the metadata-repaired refresh racing replacement socket attachment."
+  },
+  {
     "suite": "integration-tests/tests/server/reconnect-transcript.test.ts",
     "test": "reconnect and transcript stability > [TLV5-REPLAY.03-SERVER-01] replays fifty thousand mixed rows in bounded fixed-watermark pages",
     "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
@@ -10,12 +28,6 @@
     "chat": null,
     "type": "chat-list-refresh-requested",
     "reason": "The metadata-repaired refresh from server-event-wiring.ts races socket attachment because server.ts starts repairChatMetadata without awaiting it."
-  },
-  {
-    "suite": "integration-tests/tests/server/chat-boards.test.ts",
-    "chat": "{{chatId1}}",
-    "type": "chat-messages",
-    "reason": "The original reordered transcript broadcasts around ordinals 3 and 4; cause not yet identified."
   },
   {
     "suite": "integration-tests/tests/server/chat-boards.test.ts",

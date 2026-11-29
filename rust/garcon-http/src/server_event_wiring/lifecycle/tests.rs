@@ -62,7 +62,10 @@ const CHAT: &str = "1000000000000001";
 const TURN: &str = "turn-1";
 const REQUEST: &str = "request-1";
 
-struct IdleExecution;
+#[derive(Default)]
+struct IdleExecution {
+    abort_commits_terminal: Option<(Rc<AgentRegistry>, Rc<TranscriptLedgerService>)>,
+}
 
 impl ExecutionIntegrationDirectory for IdleExecution {
     fn require_integration(
@@ -90,7 +93,7 @@ impl RuntimeRouterChats for IdleExecution {
 
 fn agents(ledger: Rc<TranscriptLedgerService>) -> Rc<AgentRegistry> {
     let logger = Rc::new(create_logger("test"));
-    let idle = Rc::new(IdleExecution);
+    let idle = Rc::new(IdleExecution::default());
     let directory = Rc::new(AgentDirectory::new(idle.clone()));
     Rc::new(AgentRegistry::new(AgentRegistryOptions {
         runtime: AgentRuntimeRouterOptions {
@@ -129,7 +132,13 @@ impl AgentTurnRunnerPort for IdleExecution {
     ) -> ExecutorResult<AgentSteerResult> {
         panic!("an idle chat has no steer target");
     }
-    async fn abort_session(&self, _: &str) -> ExecutorResult<bool> {
+    async fn abort_session(&self, chat: &str) -> ExecutorResult<bool> {
+        if let Some((_, ledger)) = &self.abort_commits_terminal
+            && ledger.is_run_active(chat, None)
+        {
+            ledger.interrupt_run(chat)?;
+            return Ok(true);
+        }
         Ok(false)
     }
     fn is_chat_running(&self, _: &str) -> bool {
@@ -139,6 +148,14 @@ impl AgentTurnRunnerPort for IdleExecution {
 
 #[async_trait(?Send)]
 impl ChatExecutionCoordinatorHost for IdleExecution {
+    async fn wait_for_interrupted_terminal_enqueue(&self, chat: &str, run: &str) {
+        if let Some((agents, ledger)) = &self.abort_commits_terminal {
+            agents
+                .wait_for_interrupted_terminal_enqueue(ledger, chat, run)
+                .await;
+        }
+    }
+
     fn chat_exists(&self, chat: &str) -> bool {
         chat == CHAT
     }
@@ -194,8 +211,17 @@ impl AcceptedInputTranscriptPort for IdleExecution {
     }
 }
 
-fn coordinator(clock: Rc<dyn Clock>, ports: FixturePorts) -> Rc<ChatExecutionCoordinator> {
-    let idle = Rc::new(IdleExecution);
+fn coordinator(
+    clock: Rc<dyn Clock>,
+    ports: FixturePorts,
+    agents: &Rc<AgentRegistry>,
+    ledger: &Rc<TranscriptLedgerService>,
+) -> Rc<ChatExecutionCoordinator> {
+    let idle = Rc::new(IdleExecution {
+        abort_commits_terminal: ports
+            .abort_commits_terminal
+            .then(|| (agents.clone(), ledger.clone())),
+    });
     let next_id = Cell::new(0);
     ChatExecutionCoordinator::new(
         ChatExecutionCoordinatorDeps {
@@ -315,6 +341,7 @@ struct Fixture {
 
 #[derive(Default)]
 struct FixturePorts {
+    abort_commits_terminal: bool,
     input_transcript: Option<Rc<dyn AcceptedInputTranscriptPort>>,
     outcome_reader: Option<Rc<dyn garcon_chats::metadata_store::MetadataOutcomeReader>>,
     replace_metadata: Option<Rc<super::super::ReplaceChatMetadata>>,
@@ -339,6 +366,18 @@ impl Fixture {
         Self::build(
             workspace,
             |_, _| FixturePorts::default(),
+            |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
+        )
+        .await
+    }
+
+    async fn open_with_ledger_interrupts(workspace: &Path) -> Self {
+        Self::build(
+            workspace,
+            |_, _| FixturePorts {
+                abort_commits_terminal: true,
+                ..Default::default()
+            },
             |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
         )
         .await
@@ -382,7 +421,7 @@ impl Fixture {
         let reconnecting_chat = ports.reconnecting_chat.take();
         let command_clock = ports.command_clock.take();
         let resend_candidates = ports.resend_candidates.take();
-        let coordinator = coordinator(clock.clone(), ports);
+        let coordinator = coordinator(clock.clone(), ports, &agents, &ledger);
         let processing = Rc::new(Processing::default());
         let reservations = reservations(&coordinator, &processing);
         let events = Rc::new(RefCell::new(Vec::new()));
@@ -414,6 +453,27 @@ impl Fixture {
             replace_metadata: replace_metadata
                 .unwrap_or_else(|| Rc::new(|_, _| async { Ok(()) }.boxed_local())),
             resend_candidates: resend_candidates.unwrap_or_else(|| Rc::new(|_| Ok(vec![]))),
+            queued_resend_candidates: Rc::new({
+                let store = store.clone();
+                move |chat, mark| {
+                    Ok(store
+                        .resend_candidates_through(chat, mark)?
+                        .into_iter()
+                        .map(|row| {
+                            let garcon_ledger::contracts::LedgerRowData::UserInput { detail } =
+                                row.data
+                            else {
+                                panic!("resend must be user input");
+                            };
+                            garcon_contract::chat_view::ResendCandidate {
+                                ordinal: garcon_js::Number(row.ordinal as f64),
+                                content: detail.message.content,
+                                attachment_names: Vec::new(),
+                            }
+                        })
+                        .collect())
+                }
+            }),
             publish: {
                 let events = events.clone();
                 Rc::new(move |event| {

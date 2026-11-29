@@ -89,6 +89,12 @@ use super::{
 type BindBrowser =
     dyn FnOnce(BrowserChatServices, Rc<TerminalController>) -> ExecutorResult<Rc<BrowserSockets>>;
 
+#[cfg(test)]
+thread_local! {
+    static STARTUP_REPAIR_GATE: std::cell::Cell<Option<tokio::sync::oneshot::Receiver<()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) workspace: &'a Path,
     pub(crate) base_path: String,
@@ -392,6 +398,7 @@ pub(crate) async fn start_chat_surface(
             &sockets,
             activities.clone(),
         );
+        reload.bind_event_wiring(wiring.clone());
         let execution_events = match wiring.wire_execution(
             &execution.coordinator,
             &execution.registry,
@@ -834,11 +841,22 @@ impl StartedChatSurface {
     pub(crate) fn repair_metadata(&self) {
         let wiring = self.wiring.clone();
         let logger = self.logger.clone();
+        #[cfg(test)]
+        let gate = STARTUP_REPAIR_GATE.take();
         self.startup_tasks.spawn_local(async move {
+            #[cfg(test)]
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
             if let Err(error) = wiring.repair_chat_metadata().await {
                 logger.warn(&format!("Metadata repair failed: {error}"));
             }
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_next_startup_repair(release: tokio::sync::oneshot::Receiver<()>) {
+        assert!(STARTUP_REPAIR_GATE.replace(Some(release)).is_none());
     }
 
     #[cfg(test)]

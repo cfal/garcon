@@ -18,6 +18,7 @@ References in the table:
 - [Metadata](../../garcon-chats/tests/metadata.rs),
   [attention](../../garcon-controller/src/attention_tracker/tests.rs), and
   [share shutdown](../../garcon-controller/src/server/tests/share_shutdown.rs).
+- [Transcript socket publication](../../garcon-controller/src/server/tests/agent_command_faults/transcript_publication.rs).
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
@@ -66,13 +67,13 @@ References in the table:
 | fences queued %s terminal publication after newer input acceptance | Missing. |
 | preserves a successful ledger terminal when working-directory settlement fails | Missing. |
 | offers queued steers to a run once it can take steering input | Missing: execution delivery has steerable-target tests, but not the run-steerable event bridge. |
-| invalidates the browser list once after paced startup metadata repair completes | Missing. |
+| invalidates the browser list once after paced startup metadata repair completes | Transcript socket publication: `invalidates_the_browser_list_once_after_paced_startup_metadata_repair_completes` holds the startup repair until the socket is attached and checks the list preview before and after the broadcast. |
 | updates preview without scheduling a duplicate search rebuild for transcript commits | Missing. |
-| suppresses resend candidates in commit broadcasts while processing | Wiring contract: `suppresses_resend_candidates_in_commit_broadcasts_while_processing`. |
+| suppresses resend candidates in commit broadcasts while processing | Wiring contract: `suppresses_resend_candidates_in_commit_broadcasts_while_processing`; `queued_user_row_uses_its_resend_frontier_before_provider_activation` pins the preceding idle dequeue. |
 | rebuilds preview metadata from the complete replacement view | Missing: metadata's complete replacement fold is tested, not the wiring argument and browser publication. |
 | broadcasts a view replacement before rows from the replacement producer | Ordering: `broadcasts_a_view_replacement_before_rows_from_the_replacement_producer`. |
 | broadcasts session facts through the same per-chat task queue | Wiring contract: `broadcasts_session_facts_through_the_same_per_chat_task_queue`. |
-| publishes a Stop outcome before the resulting processing phase | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`; the Bun byte oracle pins Stop, stopping, and activity in that order. |
+| publishes a Stop outcome before the resulting processing phase | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`; the Bun byte oracle pins Stop, stopping, and activity in that order. Ordering: `stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_terminal_enqueue` covers the final phase across consecutive Stops. |
 | settles the captured reservation-only turn after transcript rows and before Stop publication | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`. |
 | repairs an idle processing phase before publishing an already-idle Stop | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`; the byte oracle pins the idle phase and activity ahead of Stop. |
 | broadcasts view-qualified execution control updates | Lifecycle: `control_update_with_a_queued_entry_matches_bun_bytes_and_the_shared_parser`. |

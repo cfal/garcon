@@ -11,6 +11,7 @@ use crate::catalog::ShellFamily;
 
 pub const OUTPUT_BATCH_BYTES: usize = 32 * 1024;
 
+#[derive(Debug, Clone, PartialEq)]
 pub enum ShellWorkingDirectory {
     Outcome(CommandWorkingDirectory),
     Invalid { reason: String },
