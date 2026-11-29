@@ -1,4 +1,6 @@
 mod catalog_configuration;
+mod generation_routes;
+mod provider_utility_routes;
 mod runtime_environment;
 mod unavailable_local_executor;
 
@@ -438,6 +440,18 @@ async fn bind_controller(
     let browser_sockets = chats.sockets.clone();
     let bound = async {
         let settings = chats.settings.clone();
+        let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
+            &chats.execution,
+            providers.access(),
+            clock.clone(),
+            config.http_idle_timeout_seconds.0,
+        )?;
+        let generation_routes = generation_routes::create_generation_routes(
+            &chats.execution,
+            settings.clone(),
+            chats.registry(),
+            config.trust_proxy_enabled,
+        )?;
         let board_sockets = Rc::downgrade(&browser_sockets);
         let boards = initialize_chat_board_service(
             &lease.workspace_dir().to_string_lossy(),
@@ -494,6 +508,7 @@ async fn bind_controller(
                 config.public_url.clone(),
                 config.base_path.clone(),
             ),
+            &provider_utility_routes,
             &create_ticket_routes(&tickets),
             &chats.routes,
             &chats.search_routes,
@@ -503,6 +518,7 @@ async fn bind_controller(
             &create_terminal_routes(chats.terminals.clone()),
             &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
             &providers.routes(&browser_sockets),
+            &generation_routes,
             &catalog_routes,
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),

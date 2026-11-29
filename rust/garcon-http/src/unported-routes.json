@@ -3,9 +3,6 @@
   {"method":"POST","path":"/api/v1/executors"},
   {"method":"PATCH","path":"/api/v1/executors/:executorId"},
   {"method":"DELETE","path":"/api/v1/executors/:executorId"},
-  {"method":"GET","path":"/api/v1/usage"},
-  {"method":"GET","path":"/api/v1/agents/cli-updates"},
-  {"method":"POST","path":"/api/v1/agents/cli-updates"},
   {"method":"GET","path":"/api/v1/chats/turn-receipt"},
   {"method":"POST","path":"/api/v1/chats/clear"},
   {"method":"GET","path":"/api/v1/chats/handoff-artifact"},
@@ -21,10 +18,7 @@
   {"method":"DELETE","path":"/api/v1/api-providers"},
   {"method":"PUT","path":"/api/v1/api-provider-assignments"},
   {"method":"DELETE","path":"/api/v1/api-provider-assignments"},
-  {"method":"POST","path":"/api/v1/api-providers/test"},
-  {"method":"POST","path":"/api/v1/api-providers/models"},
   {"method":"DELETE","path":"/api/v1/chats"},
-  {"method":"POST","path":"/api/v1/chats/title/generate"},
   {"method":"GET","path":"/api/v1/chats/validate-start"},
   {"method":"POST","path":"/api/v1/chats/pin"},
   {"method":"PUT","path":"/api/v1/chats/pin"},
@@ -71,7 +65,6 @@
   {"method":"PUT","path":"/api/v1/app/session-name"},
   {"method":"GET","path":"/api/v1/app/settings"},
   {"method":"PUT","path":"/api/v1/app/settings"},
-  {"method":"POST","path":"/api/v1/app/generation/test"},
   {"method":"POST","path":"/api/v1/app/telegram/test"},
   {"method":"POST","path":"/api/v1/app/telegram/token/test"},
   {"method":"PUT","path":"/api/v1/app/telegram/token"},
@@ -118,6 +111,5 @@
   {"method":"PUT","path":"/api/v1/preambles/reorder"},
   {"method":"GET","path":"/api/v1/chats/preambles"},
   {"method":"PUT","path":"/api/v1/chats/preambles"},
-  {"method":"POST","path":"/api/v1/preambles/selection-preview"},
-  {"method":"POST","path":"/api/v1/prompts/refine"}
+  {"method":"POST","path":"/api/v1/preambles/selection-preview"}
 ]
