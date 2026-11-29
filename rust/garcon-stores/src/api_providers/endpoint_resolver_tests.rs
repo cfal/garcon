@@ -1,3 +1,5 @@
+use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
+
 use garcon_base::errors::error_metadata;
 use garcon_cases::{CaseError, markers, replay};
 use garcon_js::SystemClock;
@@ -5,7 +7,7 @@ use serde_json::{Value, json};
 use tokio::{fs, task::LocalSet};
 
 use super::*;
-use crate::api_providers::assignments::{ApiProviderAssignmentStore, RetainExecutorReferences};
+use crate::api_providers::assignments::ApiProviderAssignmentStore;
 use crate::api_providers::store::{
     ApiProviderStore, UpdateApiProviderEndpointInput, UpdateApiProviderInput,
 };
@@ -267,10 +269,10 @@ async fn reference_resolution_rechecks_assignment_revision_and_historical_classi
                 2
             );
             let fresh = resolver.resolve_selection(input).unwrap();
-            let retain: RetainExecutorReferences = Rc::new(|next, current| {
-                assert_eq!(next, [Some(REMOTE)]);
+            let retain: RetainReferences = Rc::new(|next, current| {
+                assert_eq!(next, [REMOTE]);
                 assert!(current.is_empty());
-                Ok(Box::new(|| {}))
+                Ok(ReferenceLease::new(|| {}))
             });
             access.assignments.bind_executor_retention(retain).unwrap();
             access

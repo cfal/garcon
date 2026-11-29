@@ -170,7 +170,7 @@ async fn bind_stores(
         .await?
         .id;
     assert!(!foundation.directory.is_ready(Some(&id)));
-    let retain_chat = foundation.retain_chat_executor_references();
+    let retain_chat = foundation.retain_executor_references.clone();
     let release = retain_chat(std::slice::from_ref(&id), &[])?;
     let error = foundation
         .manager

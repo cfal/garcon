@@ -1,18 +1,17 @@
 //! Ports the store initialization in `server/controller/preambles/setup.ts`.
 
+use garcon_base::reference_retention::RetainReferences;
 use std::rc::Rc;
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_js::Clock;
-
-use crate::api_providers::assignments::RetainExecutorReferences;
 
 use super::{Result, bundled, store::PreambleStore};
 
 pub async fn initialize_preamble_store(
     workspace_dir: &str,
     clock: &dyn Clock,
-    retain: Option<RetainExecutorReferences>,
+    retain: Option<RetainReferences>,
 ) -> Result<Rc<PreambleStore>> {
     let store = PreambleStore::open(workspace_dir).await?;
     let installation = store

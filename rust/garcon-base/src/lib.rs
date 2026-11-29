@@ -26,6 +26,7 @@ pub mod path_boundary;
 pub mod portable_path;
 pub mod private_file;
 pub mod provider_discovery;
+pub mod reference_retention;
 pub mod runtime_proof;
 pub mod server_runtime;
 pub mod stored_json;

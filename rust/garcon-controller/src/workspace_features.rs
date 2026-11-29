@@ -108,9 +108,9 @@ pub fn compose_workspace_features(
     let reviews = Rc::new(PullRequestReviewsRuntime::initialize(
         workspace,
         PullRequestReviewsDeps {
-            executors: execution.manager.clone(),
+            executors: execution.runtime.manager.clone(),
             host: Rc::new(WorkspaceReviewHost {
-                directory: execution.directory.clone(),
+                directory: execution.runtime.directory.clone(),
                 chats: registry.clone(),
                 providers: Some(providers),
             }),
@@ -125,27 +125,30 @@ pub fn compose_workspace_features(
                     move |chat_id| handoffs.cancel_preparation(chat_id)
                 }),
             }),
-            turns: execution.command_ledger.clone(),
+            turns: execution.runtime.command_ledger.clone(),
             archive: Rc::new(WorkspaceReviewArchive {
                 settings: settings.clone(),
                 registry: registry.clone(),
                 chat_mutation_lock: execution.start_commands.support.chat_mutation_lock.clone(),
             }),
-            retain_executor_references: Some(execution.manager.retain_references()),
+            retain_executor_references: Some(execution.runtime.manager.retain_references()),
             on_invalidated: invalidated(&sockets),
             clock,
         },
     ));
     // Reviews are unavailable while their storage is, so a failed read is not a failed commit.
-    let off_transcript = execution.registry.subscribe_transcript_commits(Rc::new({
-        let reviews = Rc::downgrade(&reviews);
-        move |event| {
-            if let Some(reviews) = reviews.upgrade() {
-                let _ = reviews.handle_transcript_commit(event);
+    let off_transcript = execution
+        .runtime
+        .registry
+        .subscribe_transcript_commits(Rc::new({
+            let reviews = Rc::downgrade(&reviews);
+            move |event| {
+                if let Some(reviews) = reviews.upgrade() {
+                    let _ = reviews.handle_transcript_commit(event);
+                }
+                ListenerWork::Synchronous(Ok(()))
             }
-            ListenerWork::Synchronous(Ok(()))
-        }
-    }));
+        }));
     let notifier = Rc::new(TelegramNotifier::new(telegram.bot_token()));
     let tracker = AttentionTracker::attach(
         WorkspaceAttentionHost {
@@ -153,21 +156,21 @@ pub fn compose_workspace_features(
             telegram_settings: telegram.clone(),
             chats: registry.clone(),
             metadata,
-            agents: execution.directory.clone(),
+            agents: execution.runtime.directory.clone(),
         },
         notifier.clone(),
-        &execution.registry,
-        &execution.coordinator,
+        &execution.runtime.registry,
+        &execution.runtime.coordinator,
     );
     let remote_settings = Rc::new(WorkspaceSettings {
         settings: settings.clone(),
         telegram: telegram.clone(),
         project_base_path,
         discovery: Rc::new(AgentGenerationSource {
-            directory: execution.directory.clone(),
-            catalog: execution.catalog.clone(),
+            directory: execution.runtime.directory.clone(),
+            catalog: execution.runtime.catalog.clone(),
         }),
-        directory: execution.directory.clone(),
+        directory: execution.runtime.directory.clone(),
         search: search_settings,
     });
     let settings_broadcast = SettingsBroadcast::attach(

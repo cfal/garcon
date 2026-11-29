@@ -109,7 +109,9 @@ async fn fences_provider_references_and_holds_events_until_an_uncertain_write_is
                 move |_, _| {
                     assert!(!guard_active.replace(true));
                     let guard_active = Rc::clone(&guard_active);
-                    Ok(Box::new(move || assert!(guard_active.replace(false))))
+                    Ok(ReferenceLease::new(move || {
+                        assert!(guard_active.replace(false))
+                    }))
                 }
             })),
             ..Default::default()
