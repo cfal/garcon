@@ -1,18 +1,23 @@
 use std::{error::Error, rc::Rc};
 
 use garcon_chats::store::ChatRegistry;
-use garcon_execution::{generation_services::GenerationServices, title_generator::TitleGenerator};
+use garcon_execution::{
+    generation_config_source::AgentGenerationSource, generation_services::GenerationServices,
+    runtime_router::SingleQueryService, title_generator::TitleGenerator,
+};
 use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
-        generation_model_test::create_generation_model_test_routes,
+        generation_model_test::create_generation_model_test_routes, git,
         prompt_refinement::create_prompt_refinement_routes,
         title_generation::create_title_generation_routes,
     },
 };
 use garcon_js::SystemClock;
 use garcon_stores::settings::SettingsStore;
+
+use crate::execution::ExecutionReadHandles;
 
 /// Takes the execution's title generator: on-demand titles and chat start
 /// share its recent-icon store and settings listener.
@@ -32,4 +37,25 @@ pub(super) fn create_generation_routes(
         &create_prompt_refinement_routes(generation, trust_proxy, SystemClock)?,
         &create_title_generation_routes(chats, title_generator),
     ])?)
+}
+
+/// Git generation reads thinking modes through the one-shot query service's
+/// directory, so it builds that service from the shared handles instead of
+/// taking the title generator's.
+pub(super) fn create_git_generation_routes(
+    execution: &ExecutionReadHandles,
+    settings: Rc<SettingsStore>,
+) -> RouteMap<Route> {
+    git::create_git_generation_routes(Rc::new(git::GitGenerationRoutes {
+        executors: execution.manager.clone(),
+        settings,
+        discovery: Rc::new(AgentGenerationSource {
+            directory: execution.directory.clone(),
+            catalog: execution.catalog.clone(),
+        }),
+        query: Rc::new(SingleQueryService {
+            directory: execution.directory.clone(),
+            endpoints: execution.endpoints.clone(),
+        }),
+    }))
 }
