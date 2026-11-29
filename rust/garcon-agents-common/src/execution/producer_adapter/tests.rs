@@ -1030,6 +1030,33 @@ async fn run_existing_and_a_replacement_keep_their_exact_publishers() {
     );
 }
 
+#[tokio::test]
+async fn existing_operation_admission_keeps_a_late_caller_cancellation_reason() {
+    let fixture = Fixture::new().await;
+    let caller = Rc::new(CallerAdmission {
+        signal: CancellationToken::new(),
+        reason: "Synthetic compaction cancellation",
+    });
+    let error = fixture
+        .adapter
+        .run_existing_with_admission(
+            resume(&fixture.source),
+            {
+                let caller = caller.clone();
+                move |request, _| async move {
+                    caller.signal.cancel();
+                    mark_execution_started(request.context.admission.as_ref()).await
+                }
+            },
+            None,
+            Some(caller),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "Synthetic compaction cancellation");
+    assert!(fixture.events.borrow().is_empty());
+}
+
 struct SteeringRuntime {
     admitted: Rc<Cell<usize>>,
     fence: RefCell<Option<Box<dyn FnOnce()>>>,

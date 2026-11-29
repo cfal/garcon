@@ -35,7 +35,9 @@ async function result(run: () => unknown) {
   }
 }
 
-export async function coordinatorTrace(scenario: Scenario) {
+type AdmissionCheck = (admission: Parameters<typeof assertExecutionOpen>[0]) => void | Promise<void>;
+
+export async function coordinatorTrace(scenario: Scenario, checkAdmission: AdmissionCheck = assertExecutionOpen) {
   const realDate = globalThis.Date;
   const realUuid = crypto.randomUUID;
   let next = 0;
@@ -45,14 +47,14 @@ export async function coordinatorTrace(scenario: Scenario) {
   } as typeof Date;
   crypto.randomUUID = (() => `id-${++next}`) as typeof realUuid;
   try {
-    return await trace(scenario);
+    return await trace(scenario, checkAdmission);
   } finally {
     globalThis.Date = realDate;
     crypto.randomUUID = realUuid;
   }
 }
 
-async function trace(scenario: Scenario) {
+async function trace(scenario: Scenario, checkAdmission: AdmissionCheck) {
   const effects: unknown[] = [];
   const values: unknown[] = [];
   const launched = deferred<string>();
@@ -272,7 +274,7 @@ async function trace(scenario: Scenario) {
           await new Promise<void>((resolve) => {
             admission.signal.addEventListener('abort', () => resolve(), { once: true });
           });
-          assertExecutionOpen(admission);
+          await checkAdmission(admission);
           throw new Error('Expected aborted execution');
         },
         async resume() { throw new Error('Unexpected resume'); },

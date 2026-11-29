@@ -5,6 +5,7 @@ One row per declaration of the test files under
 written as the original writes them. The rows of the files stand in the table of
 `garcon-stores`; the runtime tests and the recording named here are in
 `garcon-controller`.
+
 ## poster.test.ts
 
 | Original title | Rust counterpart or missing assertion |
@@ -28,40 +29,44 @@ written as the original writes them. The rows of the files stand in the table of
 | does not resend an unknown post after switching GitHub accounts | Missing. |
 | recovers the attempted actor marker under a different viewer without mutating comments | Missing. |
 | does not resend an unknown attempt when its marker appears under another actor | Missing. |
+
 ## pull-request-reviews.test.ts
 
-| Original title | Rust counterpart or missing assertion |
+All counterparts are in `src/pull_request_reviews/tests.rs`.
+
+| Original title | Rust counterpart |
 | --- | --- |
-| requires explicit abandonment confirmation and retains the audit across restart | Missing. |
-| paginates maximum-size review history without serializing bodies or blocking health requests | Missing. garcon-stores `src/pull_request_reviews/store/tests.rs` `keeps_closed_unresolved_posts_and_bounds_history_to_insertion_order` bounds history; paging under load is not. |
-| keeps all 101 closed unresolved posts actionable beyond the recent-run cap | garcon-stores `src/pull_request_reviews/store/tests.rs` `keeps_closed_unresolved_posts_and_bounds_history_to_insertion_order` carries this title under another name; it still needs the original's name. |
-| invalidates only the pull request whose review history changed | Missing. |
-| keeps history pages in newest insertion order when run timestamps tie | Missing. garcon-stores `src/pull_request_reviews/store/tests.rs` `keeps_closed_unresolved_posts_and_bounds_history_to_insertion_order` keeps insertion order; tied timestamps are not. |
-| starts Enterprise reviews with code links to the saved repository host | Missing. |
-| reviews a new pull request automatically and posts the review as a comment | Missing. |
-| invalidates a completed review immediately when its chat is deleted | Missing. |
-| tracks a permission committed before startup returns and arms its timeout | Missing. |
-| gives an overlapping permission its own timeout after the older request resolves | Missing. |
-| surfaces a resolved failed stop and permits a fresh manual retry | Missing. |
-| retries permission-timeout Stop after ${failure} with a fresh identity until terminal | garcon-controller `src/pull_request_reviews/setup/tests.rs` `retries_permission_timeout_with_fresh_stop_identity_and_never_posts` carries this title under another name; it still needs the original's name. |
-| retains a repository and its review while a comment is being delivered | Missing. |
-| keeps an unknown post on its original executor until reconciliation | Missing. |
-| retries failed archival on the next successful scan | Missing. |
-| keeps an unpublished review until it is posted, and refuses to post after new commits | Missing. |
-| keeps reviews unpublished by default and allows an explicit manual post | Missing. |
-| does not automatically post when the repository checkbox is cleared during a review | Missing. |
-| fails a review whose response names no commit | Missing. |
-| marks reviews that were running when the controller stopped as interrupted | Missing. |
-| reopens saved repositories and review text without schema version metadata | garcon-stores `src/pull_request_reviews/store/tests.rs`: `reopens_saved_repositories_and_review_text_without_schema_version_metadata`. |
-| runs one review per repository within the workspace concurrency limit | Missing. |
-| posts a review of the live head even when the scanner cached the preceding head | Missing. |
-| continues scanning other pull requests when a push arrives during a review | Missing. |
-| allows disabling reviews and automatic posting while the preserved executor is offline | Missing. |
-| preserves a validated literal prompt when changing settings after a cold offline restart | Missing. |
-| rejects slash commands when updating a preserved conversation target | Missing. |
-| refuses to move a connection onto an executor that already owns this repository | Missing. |
-| refuses to move a connection to a checkout with the same repository name on another host | Missing. |
-| serializes concurrent connects at the repository limit | Missing. |
+| requires explicit abandonment confirmation and retains the audit across restart | `requires_explicit_abandonment_confirmation_and_retains_the_audit_across_restart` |
+| paginates maximum-size review history without serializing bodies or blocking health requests | `paginates_maximum_size_review_history_without_serializing_bodies_or_blocking_health_requests` |
+| keeps all 101 closed unresolved posts actionable beyond the recent-run cap | `keeps_all_101_closed_unresolved_posts_actionable_beyond_the_recent_run_cap` |
+| invalidates only the pull request whose review history changed | `invalidates_only_the_pull_request_whose_review_history_changed` |
+| keeps history pages in newest insertion order when run timestamps tie | `keeps_history_pages_in_newest_insertion_order_when_run_timestamps_tie` |
+| starts Enterprise reviews with code links to the saved repository host | `starts_enterprise_reviews_with_code_links_to_the_saved_repository_host` |
+| reviews a new pull request automatically and posts the review as a comment | `reviews_a_new_pull_request_automatically_and_posts_the_review_as_a_comment` |
+| invalidates a completed review immediately when its chat is deleted | `invalidates_a_completed_review_immediately_when_its_chat_is_deleted` |
+| tracks a permission committed before startup returns and arms its timeout | `tracks_a_permission_committed_before_startup_returns_and_arms_its_timeout` |
+| gives an overlapping permission its own timeout after the older request resolves | `gives_an_overlapping_permission_its_own_timeout_after_the_older_request_resolves` |
+| surfaces a resolved failed stop and permits a fresh manual retry | `surfaces_a_resolved_failed_stop_and_permits_a_fresh_manual_retry` |
+| retries permission-timeout Stop after ${failure} with a fresh identity until terminal | `retries_permission_timeout_stop_after_failed_outcome_with_a_fresh_identity_until_terminal`, `retries_permission_timeout_stop_after_throw_with_a_fresh_identity_until_terminal` |
+| retains a repository and its review while a comment is being delivered | `retains_a_repository_and_its_review_while_a_comment_is_being_delivered` |
+| keeps an unknown post on its original executor until reconciliation | `keeps_an_unknown_post_on_its_original_executor_until_reconciliation` |
+| retries failed archival on the next successful scan | `retries_failed_archival_on_the_next_successful_scan` |
+| keeps an unpublished review until it is posted, and refuses to post after new commits | `keeps_an_unpublished_review_until_it_is_posted_and_refuses_to_post_after_new_commits` |
+| keeps reviews unpublished by default and allows an explicit manual post | `keeps_reviews_unpublished_by_default_and_allows_an_explicit_manual_post` |
+| does not automatically post when the repository checkbox is cleared during a review | `does_not_automatically_post_when_the_repository_checkbox_is_cleared_during_a_review` |
+| fails a review whose response names no commit | `fails_a_review_whose_response_names_no_commit` |
+| marks reviews that were running when the controller stopped as interrupted | `marks_reviews_that_were_running_when_the_controller_stopped_as_interrupted` |
+| reopens saved repositories and review text without schema version metadata | `reopens_saved_repositories_and_review_text_without_schema_version_metadata` |
+| runs one review per repository within the workspace concurrency limit | `runs_one_review_per_repository_within_the_workspace_concurrency_limit` |
+| posts a review of the live head even when the scanner cached the preceding head | `posts_a_review_of_the_live_head_even_when_the_scanner_cached_the_preceding_head` |
+| continues scanning other pull requests when a push arrives during a review | `continues_scanning_other_pull_requests_when_a_push_arrives_during_a_review` |
+| allows disabling reviews and automatic posting while the preserved executor is offline | `allows_disabling_reviews_and_automatic_posting_while_the_preserved_executor_is_offline` |
+| preserves a validated literal prompt when changing settings after a cold offline restart | `preserves_a_validated_literal_prompt_when_changing_settings_after_a_cold_offline_restart` |
+| rejects slash commands when updating a preserved conversation target | `rejects_slash_commands_when_updating_a_preserved_conversation_target` |
+| refuses to move a connection onto an executor that already owns this repository | `refuses_to_move_a_connection_onto_an_executor_that_already_owns_this_repository` |
+| refuses to move a connection to a checkout with the same repository name on another host | `refuses_to_move_a_connection_to_a_checkout_with_the_same_repository_name_on_another_host` |
+| serializes concurrent connects at the repository limit | `serializes_concurrent_connects_at_the_repository_limit` |
+
 ## queue-policy.test.ts
 
 | Original title | Rust counterpart or missing assertion |
