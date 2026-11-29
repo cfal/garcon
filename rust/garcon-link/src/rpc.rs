@@ -770,11 +770,11 @@ impl ExecutorRpc {
         !state.retired && state.outgoing_open && self.transport.connected()
     }
 
-    pub fn on_bulk_control(&self, handler: BulkControlHandler) {
+    pub fn set_bulk_control_handler(&self, handler: BulkControlHandler) {
         self.state.borrow_mut().bulk_control = Some(handler);
     }
 
-    pub fn on_reconciled(&self, handler: Rc<dyn Fn()>) {
+    pub fn set_reconciled_handler(&self, handler: Rc<dyn Fn()>) {
         self.state.borrow_mut().reconciliation_complete = Some(handler);
     }
 
@@ -791,11 +791,11 @@ impl ExecutorRpc {
         state.installing = false;
     }
 
-    pub fn on_producer(&self, handler: ProducerHandler) {
+    pub fn set_producer_handler(&self, handler: ProducerHandler) {
         self.state.borrow_mut().producer = Some(handler);
     }
 
-    pub fn on_terminal(&self, handler: TerminalHandler) {
+    pub fn set_terminal_handler(&self, handler: TerminalHandler) {
         self.state.borrow_mut().terminal = Some(handler);
     }
 
@@ -812,7 +812,7 @@ impl ExecutorRpc {
         }
     }
 
-    pub fn on_terminal_detach(&self, handler: TerminalDetachHandler) {
+    pub fn set_terminal_detach_handler(&self, handler: TerminalDetachHandler) {
         self.state.borrow_mut().terminal_detach = Some(handler);
     }
 
@@ -832,7 +832,7 @@ impl ExecutorRpc {
         !self.retired() && self.transport.channel.offer(payload)
     }
 
-    pub fn on_producer_ack(&self, handler: ProducerAckHandler) {
+    pub fn set_producer_ack_handler(&self, handler: ProducerAckHandler) {
         self.state.borrow_mut().producer_ack = Some(handler);
     }
 
@@ -1880,6 +1880,28 @@ mod tests {
         *to_worker.outgoing.borrow_mut() = Some(Rc::new(worker_endpoint));
         *to_controller.outgoing.borrow_mut() = Some(Rc::new(controller_endpoint));
         (controller, worker)
+    }
+
+    #[tokio::test]
+    async fn setting_a_session_handler_releases_the_replaced_handler() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (controller, _worker) = pair(
+                    "replace-handler",
+                    RpcLane::Primary,
+                    ExecutorRpcContinuity::default(),
+                    ExecutorRpcContinuity::default(),
+                );
+                let captured = Rc::new(());
+                let weak = Rc::downgrade(&captured);
+                controller.set_reconciled_handler(Rc::new(move || {
+                    let _keep = &captured;
+                }));
+                assert!(weak.upgrade().is_some());
+                controller.set_reconciled_handler(Rc::new(|| {}));
+                assert!(weak.upgrade().is_none());
+            })
+            .await;
     }
 
     #[tokio::test]

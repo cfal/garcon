@@ -365,15 +365,8 @@ impl ExecutionFoundation {
             Rc::new(SystemClock),
             performance_now_ms,
         );
-        let unsubscribe_run_ended = stores.ledger.subscribe_run_ended_committed(Rc::new({
-            let coordinator = Rc::downgrade(&coordinator);
-            move |run| {
-                if let Some(coordinator) = coordinator.upgrade() {
-                    coordinator.mark_run_terminal_committed(&run.chat_id, &run.run_id);
-                }
-                Ok(())
-            }
-        }));
+        let unsubscribe_run_ended =
+            coordinator.subscribe_run_ended_committed(stores.ledger.as_ref());
         let session_settings = Rc::new(AgentSessionSettingsService::new(
             AgentSessionSettingsServiceOptions {
                 registry: chats.clone(),

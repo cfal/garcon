@@ -99,7 +99,7 @@ impl ExecutorRpcServer {
             .unsubscribe
             .borrow_mut()
             .extend([off_failure, off_availability]);
-        primary.on_producer_ack(Rc::new({
+        primary.set_producer_ack_handler(Rc::new({
             let server = Rc::downgrade(&server);
             move |acknowledgements| {
                 if let Some(server) = server.upgrade() {
@@ -110,7 +110,7 @@ impl ExecutorRpcServer {
                 Ok(())
             }
         }));
-        primary.on_terminal_detach(Rc::new({
+        primary.set_terminal_detach_handler(Rc::new({
             let server = Rc::downgrade(&server);
             move |request| {
                 let server = server.upgrade();

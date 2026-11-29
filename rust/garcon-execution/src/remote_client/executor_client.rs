@@ -224,12 +224,14 @@ impl RemoteExecutorClient {
         }));
         let terminal_rpc = Rc::downgrade(&connection.primary);
         let terminals = Rc::downgrade(&self.terminals);
-        connection.primary.on_terminal(Rc::new(move |frame| {
-            if let Some((terminals, rpc)) = terminals.upgrade().zip(terminal_rpc.upgrade()) {
-                terminals.receive(frame, &rpc).map_err(Rc::from)?;
-            }
-            Ok(())
-        }));
+        connection
+            .primary
+            .set_terminal_handler(Rc::new(move |frame| {
+                if let Some((terminals, rpc)) = terminals.upgrade().zip(terminal_rpc.upgrade()) {
+                    terminals.receive(frame, &rpc).map_err(Rc::from)?;
+                }
+                Ok(())
+            }));
         let setup = self.options.setup_rpc.clone();
         let endpoint = connection.on_endpoint(Rc::new(move |endpoint| {
             setup(endpoint);
@@ -320,7 +322,7 @@ impl RemoteExecutorClient {
         let session = Rc::downgrade(&backing);
         let client = Rc::downgrade(self);
         let candidate = Rc::downgrade(connection);
-        rpc.on_producer(Rc::new(move |frame| {
+        rpc.set_producer_handler(Rc::new(move |frame| {
             if let Some(((client, session), candidate)) = client
                 .upgrade()
                 .zip(session.upgrade())
