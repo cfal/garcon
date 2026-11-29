@@ -2,13 +2,15 @@ use std::{path::Path, process::Command, rc::Rc, time::Instant};
 
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage, UserMessage},
+    cli_presentation::{CliBodyDisclosure, CliRowFormat},
     preambles::{PREAMBLE_COMBINED_MAX_LENGTH, PendingPreambleBoundary, Preamble},
 };
 use garcon_js::json::from_slice;
 use garcon_ledger::{
     contracts::{
-        AppendInputRequest, LedgerNoticeDetail, LedgerRowData, LedgerRowDraft,
-        LedgerUserInputDetail, TranscriptView, transcript_view_id,
+        AppendChatRowRequest, AppendInputRequest, LedgerCliRowNoticeDetail, LedgerNoticeDetail,
+        LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, RunOrigin, RunOutcome,
+        TranscriptView, transcript_view_id,
     },
     errors::{LedgerError, safe_fence_diagnostic},
     input_submission::input_detail,
@@ -265,6 +267,131 @@ fn deduplicates_a_committed_submission_without_redispatching_it() {
         .unwrap();
     assert_eq!(second.input.ordinal, 2);
     assert_eq!(second.prompt, [first.input, second.input.clone()]);
+}
+
+#[test]
+fn qualifies_submission_retries_by_canonical_attachment_identity() {
+    let temp = tempfile::tempdir().unwrap();
+    let initial = store(temp.path());
+    let view = initialize(&initial, "ledger", &[]);
+    let mut detail = input("message-one", "same text");
+    detail.attachments = garcon_js::json::from_str(
+        r#"[{"kind":"image","data":"data:image/png;base64,YQ==","name":"diagram.png","mimeType":"image/png"}]"#,
+    )
+    .unwrap();
+    let committed = initial
+        .append_input_and_compose("ledger", request(&view, &detail))
+        .unwrap();
+    assert!(committed.inserted);
+    initial.close().unwrap();
+
+    let reopened = store(temp.path());
+    detail.attachments = garcon_js::json::from_str(
+        r#"[{"mimeType":"image/png","name":"diagram.png","data":"data:image/png;base64,YQ==","kind":"image"}]"#,
+    )
+    .unwrap();
+    let retry = reopened
+        .append_input_and_compose("ledger", request(&view, &detail))
+        .unwrap();
+    assert_eq!(retry.input, committed.input);
+    assert!(!retry.inserted);
+    assert!(retry.prompt.is_empty());
+    assert!(retry.committed_rows.is_empty());
+
+    detail.attachments[0].data = "data:image/png;base64,Yg==".into();
+    let rejected = reopened
+        .append_input_and_compose("ledger", request(&view, &detail))
+        .unwrap_err();
+    assert!(matches!(
+        rejected.downcast_ref::<LedgerError>(),
+        Some(LedgerError::SubmissionConflict { client_message_id }) if client_message_id == "message-one"
+    ));
+    let stored = reopened.page("ledger", &view.view_id, 10, None).unwrap();
+    assert_eq!(stored.rows, [committed.input]);
+}
+
+#[test]
+fn rejects_a_chat_row_collision_with_an_existing_user_input_without_fencing() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let view = initialize(&store, "ledger", &[]);
+    let committed = store
+        .append_input_and_compose(
+            "ledger",
+            request(&view, &input("message-one", "user input")),
+        )
+        .unwrap();
+    let rejected = store
+        .append_chat_row(
+            "ledger",
+            AppendChatRowRequest {
+                view_id: &view.view_id,
+                at: AT,
+                message: "error content",
+                detail: &LedgerCliRowNoticeDetail {
+                    client_message_id: "message-one".into(),
+                    presentation: json!({"style": "error"}).into(),
+                    format: CliRowFormat::Plain,
+                    disclosure: CliBodyDisclosure::Expanded,
+                    title: None,
+                },
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(
+        rejected.downcast_ref::<LedgerError>(),
+        Some(LedgerError::SubmissionConflict { client_message_id }) if client_message_id == "message-one"
+    ));
+    let next = store
+        .append("ledger", &view.view_id, &[assistant("still healthy")])
+        .unwrap();
+    assert_eq!(next[0].ordinal, 2);
+    let stored = store.page("ledger", &view.view_id, 10, None).unwrap();
+    assert_eq!(stored.rows, [committed.input, next[0].clone()]);
+}
+
+#[test]
+fn composes_unanswered_inputs_through_interruptions_and_stops_at_provider_engagement() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let view = initialize(&store, "ledger", &[]);
+    let first = store
+        .append_input_and_compose("ledger", request(&view, &input("a", "A")))
+        .unwrap();
+    store
+        .append(
+            "ledger",
+            &view.view_id,
+            &[LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::RunEnded {
+                    outcome: RunOutcome::Interrupted,
+                    origin: RunOrigin::Provider,
+                    error: None,
+                },
+            }],
+        )
+        .unwrap();
+    let second = store
+        .append_input_and_compose("ledger", request(&view, &input("b", "B")))
+        .unwrap();
+    assert_eq!(second.prompt, [first.input, second.input.clone()]);
+
+    store
+        .append("ledger", &view.view_id, &[assistant("answer")])
+        .unwrap();
+    let third = store
+        .append_input_and_compose("ledger", request(&view, &input("c", "C")))
+        .unwrap();
+    assert_eq!(third.prompt, std::slice::from_ref(&third.input));
+
+    let mut steer = input("steer", "steer");
+    steer.steer = true;
+    let steered = store
+        .append_input_and_compose("ledger", request(&view, &steer))
+        .unwrap();
+    assert_eq!(steered.prompt, std::slice::from_ref(&steered.input));
 }
 
 #[test]
