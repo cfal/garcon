@@ -85,6 +85,7 @@ use crate::{
 pub trait ChatExecutionCoordinatorHost {
     fn chat_exists(&self, chat_id: &str) -> bool;
     fn can_dispatch(&self, chat_id: &str) -> bool;
+    async fn wait_for_interrupted_terminal_enqueue(&self, _chat_id: &str, _run_id: &str) {}
     fn is_control_input_view_current(
         &self,
         chat_id: &str,
@@ -154,6 +155,12 @@ impl RunEndedCommittedSource for garcon_ledger::service::TranscriptLedgerService
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProcessingInvalidation {
+    StateChanged,
+    TerminalReleased,
+}
+
 enum CoordinatorEvent<'a> {
     ExecutionControlUpdated(&'a str, &'a StoredChatExecutionControlState),
     SessionStopped(
@@ -166,7 +173,7 @@ enum CoordinatorEvent<'a> {
     ProjectUnavailable(&'a str, &'a DomainError),
     TurnFailed(&'a str, &'a str, &'a RunAgentTurnOptions),
     TurnSettled(&'a str, &'a TurnIdentity),
-    ProcessingInvalidated(&'a str),
+    ProcessingInvalidated(&'a str, ProcessingInvalidation),
     InputAccepted(&'a str, Option<&'a str>),
     TurnStarted(&'a str, &'a str),
 }
@@ -601,11 +608,11 @@ impl ChatExecutionCoordinator {
 
     pub fn on_processing_invalidated(
         &self,
-        callback: impl Fn(&str) -> ExecutionOperationResult<()> + 'static,
+        callback: impl Fn(&str, ProcessingInvalidation) -> ExecutionOperationResult<()> + 'static,
     ) -> Subscription {
         self.listen(move |event| {
-            if let CoordinatorEvent::ProcessingInvalidated(chat) = event {
-                callback(chat)
+            if let CoordinatorEvent::ProcessingInvalidated(chat, cause) = event {
+                callback(chat, cause)
             } else {
                 Ok(())
             }
@@ -1100,7 +1107,10 @@ impl ChatExecutionCoordinator {
     }
 
     fn invalidate_processing(&self, chat_id: &str) -> ExecutionOperationResult<()> {
-        self.emit(CoordinatorEvent::ProcessingInvalidated(chat_id))
+        self.emit(CoordinatorEvent::ProcessingInvalidated(
+            chat_id,
+            ProcessingInvalidation::StateChanged,
+        ))
     }
 
     fn is_drain_suppressed(&self, chat_id: &str) -> bool {
@@ -1445,6 +1455,17 @@ impl ChatExecutionCoordinator {
                 intent,
                 interrupted.as_ref(),
             ));
+            if outcome == ChatStopOutcome::InterruptRequested
+                && let Some(run) = interrupted
+                    .as_ref()
+                    .and_then(|turn| turn.turn_id.as_deref())
+            {
+                owner
+                    .options
+                    .host
+                    .wait_for_interrupted_terminal_enqueue(&chat, run)
+                    .await;
+            }
             owner
                 .query_state
                 .stop_tasks
@@ -1561,7 +1582,10 @@ impl TerminalSettlementHost for ChatExecutionCoordinator {
         attempt: &Rc<QueueExecutionAttempt>,
     ) -> ExecutionOperationResult<()> {
         self.retire_attempt(chat, attempt, None)?;
-        self.invalidate_processing(chat)
+        self.emit(CoordinatorEvent::ProcessingInvalidated(
+            chat,
+            ProcessingInvalidation::TerminalReleased,
+        ))
     }
 
     async fn check_idle(&self, chat: &str) -> ExecutionOperationResult<()> {

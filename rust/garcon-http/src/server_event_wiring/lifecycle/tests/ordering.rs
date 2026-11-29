@@ -1,6 +1,7 @@
 use garcon_chats::store::NewChatRegistryEntry;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage, ChatProcessingPhase};
 use garcon_execution::command_ledger::CommandLedgerError;
+use garcon_execution::types::ChatExecutionCommands;
 use garcon_interface::producer::AgentProducedRow;
 use garcon_js::optional_nullable::OptionalNullable;
 use garcon_ledger::{contracts::transcript_view_id, store::StageViewInput};
@@ -10,6 +11,132 @@ use super::*;
 
 const WAIT: Duration = Duration::from_secs(5);
 const AT: &str = "2026-08-12T00:00:00.000Z";
+
+#[tokio::test]
+async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_terminal_enqueue() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open_with_ledger_interrupts(workspace.path()).await;
+            fixture.initialize_empty_view();
+            fixture.accept_run().await;
+            fixture
+                .coordinator
+                .reserve_direct_turn(
+                    CHAT,
+                    &TurnIdentity {
+                        turn_id: Some(TURN.into()),
+                        client_request_id: Some(REQUEST.into()),
+                    },
+                )
+                .unwrap();
+            fixture
+                .agents
+                .events()
+                .track_turn(
+                    CHAT,
+                    &TurnEventMetadata {
+                        turn_id: Some(TURN.into()),
+                        client_request_id: Some(REQUEST.into()),
+                        command_type: Some(TurnCommandType::AgentRun),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let _producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
+            fixture.ledger.begin_run(CHAT, Some(TURN)).unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            fixture.events.borrow_mut().clear();
+
+            let (enter, entered) = oneshot::channel();
+            let (release, held) = oneshot::channel::<()>();
+            let barrier = RefCell::new(Some((enter, held)));
+            let _subscription =
+                fixture
+                    .agents
+                    .subscribe_transcript_commits(Rc::new(move |event| {
+                        if !matches!(event.as_ref(), TranscriptCommitEvent::RunEnded { .. }) {
+                            return ListenerWork::Synchronous(Ok(()));
+                        }
+                        let (enter, held) = barrier.take().unwrap();
+                        enter.send(()).unwrap();
+                        ListenerWork::Pending(
+                            async move {
+                                held.await?;
+                                Ok(())
+                            }
+                            .boxed_local(),
+                        )
+                    }));
+            let stopping = tokio::task::spawn_local({
+                let coordinator = fixture.coordinator.clone();
+                async move { coordinator.stop_active_turn(CHAT).await.unwrap().outcome }
+            });
+            let order = || {
+                fixture
+                    .events
+                    .borrow()
+                    .iter()
+                    .filter_map(|event| match event {
+                        ServerWsMessage::ChatMessages(_) => Some("rows"),
+                        ServerWsMessage::ChatSessionStopped(_) => Some("stop"),
+                        ServerWsMessage::ChatProcessingUpdated(_) => Some("phase"),
+                        ServerWsMessage::AgentRunFinished(_) => Some("end"),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            timeout(WAIT, entered).await.unwrap().unwrap();
+            timeout(WAIT, fixture.wiring.wait_for_idle())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(order(), ["rows", "stop", "phase"]);
+            assert!(!stopping.is_finished());
+
+            let (release_browser, hold_browser) = oneshot::channel::<()>();
+            drop(
+                fixture
+                    .wiring
+                    .queue
+                    .schedule(CHAT, "hold terminal fanout", async {
+                        hold_browser.await?;
+                        Ok(())
+                    }),
+            );
+            let chat = chat_id(CHAT).unwrap();
+            let inline_releases = &fixture.wiring.lifecycle.inline_terminal_releases;
+            // The terminal release may still own its inline publication while Stop finalizes.
+            assert!(inline_releases.borrow_mut().insert(chat.clone()));
+            release.send(()).unwrap();
+            assert_eq!(
+                timeout(WAIT, stopping).await.unwrap().unwrap(),
+                ChatStopOutcome::InterruptRequested
+            );
+            assert_eq!(order(), ["rows", "stop", "phase"]);
+            assert_eq!(
+                timeout(WAIT, fixture.coordinator.stop_active_turn(CHAT))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .outcome,
+                ChatStopOutcome::AlreadyIdle
+            );
+            assert!(inline_releases.borrow_mut().remove(&chat));
+            release_browser.send(()).unwrap();
+            timeout(WAIT, fixture.wiring.wait_for_idle())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                order(),
+                [
+                    "rows", "stop", "phase", "phase", "end", "phase", "phase", "stop", "phase"
+                ]
+            );
+        })
+        .await;
+}
 
 #[tokio::test]
 async fn queues_processing_and_stop_after_the_committed_prefix_but_before_later_rows() {

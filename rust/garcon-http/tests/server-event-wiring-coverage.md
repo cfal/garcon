@@ -72,7 +72,7 @@ References in the table:
 | rebuilds preview metadata from the complete replacement view | Missing: metadata's complete replacement fold is tested, not the wiring argument and browser publication. |
 | broadcasts a view replacement before rows from the replacement producer | Ordering: `broadcasts_a_view_replacement_before_rows_from_the_replacement_producer`. |
 | broadcasts session facts through the same per-chat task queue | Wiring contract: `broadcasts_session_facts_through_the_same_per_chat_task_queue`. |
-| publishes a Stop outcome before the resulting processing phase | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`; the Bun byte oracle pins Stop, stopping, and activity in that order. |
+| publishes a Stop outcome before the resulting processing phase | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`; the Bun byte oracle pins Stop, stopping, and activity in that order. Ordering: `stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_terminal_enqueue` covers the final phase across consecutive Stops. |
 | settles the captured reservation-only turn after transcript rows and before Stop publication | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`. |
 | repairs an idle processing phase before publishing an already-idle Stop | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`; the byte oracle pins the idle phase and activity ahead of Stop. |
 | broadcasts view-qualified execution control updates | Lifecycle: `control_update_with_a_queued_entry_matches_bun_bytes_and_the_shared_parser`. |

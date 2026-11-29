@@ -27,7 +27,7 @@ use garcon_contract::{
 };
 use garcon_execution::{
     agent_registry::AgentRegistry,
-    chat_execution_coordinator::ChatExecutionCoordinator,
+    chat_execution_coordinator::{ChatExecutionCoordinator, ProcessingInvalidation},
     command_ledger::{
         CommandLedger, CommandLedgerChange, CommandLedgerDetail, CommandTerminalStatus,
         InterruptionReason, command_ledger_key,
@@ -156,14 +156,16 @@ impl ServerEventWiring {
             }),
         );
         let wiring = Rc::downgrade(self);
-        subscriptions.push(coordinator.on_processing_invalidated(move |chat| {
+        subscriptions.push(coordinator.on_processing_invalidated(move |chat, cause| {
             if let Some(wiring) = wiring.upgrade() {
                 let id = chat_id(chat)?;
-                if !wiring
-                    .lifecycle
-                    .inline_terminal_releases
-                    .borrow()
-                    .contains(&id)
+                // Only the terminal's own release is already published inline.
+                if cause != ProcessingInvalidation::TerminalReleased
+                    || !wiring
+                        .lifecycle
+                        .inline_terminal_releases
+                        .borrow()
+                        .contains(&id)
                 {
                     wiring.schedule_processing(&id);
                 }
