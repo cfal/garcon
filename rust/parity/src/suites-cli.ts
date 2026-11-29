@@ -3,6 +3,7 @@ import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
+import { SERVER_SUITE_TIMEOUT_MS, withServerSuiteLane } from '../../../integration-tests/support/server-suite-lane.js';
 import { parseJunit } from '../compare-junit.js';
 import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
@@ -48,14 +49,21 @@ export function suiteEnvironment(repoRoot: string, lane: Lane, [controller, work
   env.GARCON_TEST_CONTROLLER = controller;
   env.GARCON_TEST_WORKER = worker;
   if (controller === 'rust') env.GARCON_TEST_RUST_CONTROLLER_BINARY = binary(inherited.GARCON_TEST_RUST_CONTROLLER_BINARY, 'garcon-server');
-  if (worker === 'rust') env.GARCON_TEST_RUST_EXECUTOR_BINARY = binary(inherited.GARCON_TEST_RUST_EXECUTOR_BINARY, 'garcon-executor');
+  if (worker === 'rust') {
+    if (inherited.GARCON_TEST_RUST_COMBINED_BINARY) {
+      env.GARCON_TEST_RUST_COMBINED_BINARY = resolve(repoRoot, inherited.GARCON_TEST_RUST_COMBINED_BINARY);
+    } else {
+      env.GARCON_TEST_RUST_EXECUTOR_BINARY = binary(inherited.GARCON_TEST_RUST_EXECUTOR_BINARY, 'garcon-executor');
+    }
+  }
   if (cli === 'rust') env.GARCON_TEST_RUST_CLI_BINARY = binary(inherited.GARCON_TEST_RUST_CLI_BINARY, 'garcon-cli');
   else delete env.GARCON_TEST_RUST_CLI_BINARY;
   return env;
 }
 
 async function checkBinaries(stack: Stack, environment: ReturnType<typeof suiteEnvironment>) {
-  const variables = ['GARCON_TEST_RUST_CONTROLLER_BINARY', 'GARCON_TEST_RUST_EXECUTOR_BINARY', 'GARCON_TEST_RUST_CLI_BINARY'] as const;
+  const workerVariable = environment.GARCON_TEST_RUST_COMBINED_BINARY ? 'GARCON_TEST_RUST_COMBINED_BINARY' : 'GARCON_TEST_RUST_EXECUTOR_BINARY';
+  const variables = ['GARCON_TEST_RUST_CONTROLLER_BINARY', workerVariable, 'GARCON_TEST_RUST_CLI_BINARY'] as const;
   for (const [index, variable] of variables.entries()) {
     const binary = environment[variable];
     if (stack[index] === 'rust' && binary) {
@@ -94,12 +102,19 @@ export async function selectSuites(cwd: string, selectors: readonly string[]): P
   return [...files].sort();
 }
 
-async function runSuite(cwd: string, file: string, xml: string, env: ReturnType<typeof suiteEnvironment>): Promise<SuiteRun> {
+export async function runSuite(
+  cwd: string, file: string, xml: string, env: NodeJS.ProcessEnv, withLane = withServerSuiteLane,
+): Promise<SuiteRun> {
   await rm(xml, { force: true });
-  const timeout = file.startsWith('tests/e2e/') ? 60_000 : 120_000;
-  const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', `--timeout=${timeout}`,
-    '--reporter=junit', `--reporter-outfile=${xml}`, resolve(cwd, file)], { cwd, env, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
-  const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  const isServer = file.startsWith('tests/server/');
+  const timeout = isServer ? SERVER_SUITE_TIMEOUT_MS : file.startsWith('tests/e2e/') ? 60_000 : 120_000;
+  const run = async (prepared: NodeJS.ProcessEnv) => {
+    const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', `--timeout=${timeout}`,
+      '--reporter=junit', `--reporter-outfile=${xml}`, resolve(cwd, file)],
+    { cwd, env: prepared, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
+    return Promise.all([child.exited, new Response(child.stderr).text()]);
+  };
+  const [exit, stderr] = isServer ? await withLane([file], env, run) : await run(env);
   const raw = await readFile(xml, 'utf8').catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
     return '';
