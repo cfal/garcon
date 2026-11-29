@@ -535,7 +535,7 @@ async fn bind_controller(
                 registry.references_api_provider(id)
                     || ownership.references_api_provider(id)
                     || scheduled.references_api_provider(id)
-                    || reviews.references_api_provider(id).unwrap_or(true)
+                    || reviews.references_api_provider(id)
                     || settings.references_api_provider(id)
             }
         }),
