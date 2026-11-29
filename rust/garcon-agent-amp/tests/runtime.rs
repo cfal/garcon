@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agent_amp::{
     amp_cli::{AmpCliRuntime, create_thread, export_thread, run_single_query},
@@ -19,23 +20,27 @@ use garcon_agents_common::{
     direct::conformance_host::conformance_host,
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
+        runtime_event_type,
     },
-    lifecycle::process_exit_fence::DEFAULT_TIMINGS,
+    lifecycle::process_exit_fence::{DEFAULT_TIMINGS, TerminationTimings},
 };
-use garcon_base::errors::NamedError;
+use garcon_base::errors::{ErrorInput, NamedError, has_node_error_code};
 use garcon_contract::{chat_modes::PermissionMode, chat_types::ChatMessage};
 use garcon_interface::{
-    host::AgentEnvironmentReader,
+    execution::AgentExecutionAdmission,
+    host::{AgentEnvironmentReader, AgentLogger},
     producer::AgentFinalResponse,
     resources::ExecutorResult,
     services::{AgentSteerRejectionReason, AgentSteerResult},
 };
-use garcon_js::{Clock, ManualClock};
+use garcon_js::{Clock, ManualClock, json::Opaque};
+use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{fs, io::AsyncWriteExt, process::Command, sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 const ID: &str = "T-00000000-0000-4000-8000-000000000001";
+const SIBLING_ID: &str = "T-00000000-0000-4000-8000-000000000002";
 // The name is nowhere on the PATH of a test machine.
 const MISSING: &str = "garcon-amp-missing-91d3c6";
 
@@ -87,7 +92,7 @@ fn request(
 }
 
 #[tokio::test]
-async fn publishes_web_input_suppresses_local_echoes_and_acknowledges_steering() {
+async fn publishes_amp_web_inputs_suppresses_local_echoes_and_acknowledges_steering() {
     LocalSet::new().run_until(async {
         timeout(Duration::from_secs(10), async {
             let root = tempfile::tempdir().unwrap();
@@ -123,6 +128,188 @@ async fn publishes_web_input_suppresses_local_echoes_and_acknowledges_steering()
             runtime.shutdown();
         }).await.unwrap();
     }).await;
+}
+
+#[tokio::test]
+async fn passes_only_the_current_mode_to_one_shot_amp_execution() {
+    let root = tempfile::tempdir().unwrap();
+    let config = config(root.path());
+    let host = conformance_host("amp", root.path()).unwrap();
+    let result = run_single_query(
+        "hello",
+        &json!({
+            "cwd": root.path(), "model": "high", "thinkingMode":"xhigh",
+        }),
+        None,
+        &config,
+        host.logger.as_ref(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result, "hello\nsecond");
+    let args: Vec<String> = garcon_js::json::from_slice(
+        &fs::read(root.path().join("single-query-args"))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let index = args.iter().position(|arg| arg == "--mode").unwrap();
+    assert_eq!(args[index + 1], "high");
+    assert!(!args.iter().any(|arg| arg == "--effort"));
+}
+
+#[tokio::test]
+async fn collects_output_before_input_and_preserves_process_failure_with_exit() {
+    let root = tempfile::tempdir().unwrap();
+    let binary = root.path().join("synthetic-amp");
+    let config = create_amp_config(Rc::new(Fixture(binary.to_str().unwrap().to_owned())));
+    let logger = RecordingLogger::default();
+    let prompt = "x".repeat(512 * 1024);
+    for code in [0, 1] {
+        let script = format!(
+            "#!/bin/sh\nexec 0<&-\ndd if=/dev/zero bs=65536 count=8 2>/dev/null\nprintf 'Synthetic authentication failure\\n' >&2\nexit {code}\n"
+        );
+        garcon_cases::fixtures::write_executable(&binary, script.as_bytes(), 0o700).unwrap();
+        let error = run_single_query(
+            &prompt,
+            &json!({"cwd": root.path(), "timeoutMs": 5000}),
+            None,
+            &config,
+            &logger,
+        )
+        .await
+        .unwrap_err();
+        if code == 0 {
+            assert!(
+                has_node_error_code(ErrorInput::Error(error.as_ref()), "EPIPE"),
+                "{error}"
+            );
+        } else {
+            assert_eq!(
+                error.to_string(),
+                "Amp command failed with code 1: Synthetic authentication failure"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn reports_the_run_steerable_once_its_amp_process_is_registered() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let host = conformance_host("amp", root.path()).unwrap();
+            let runtime = Rc::new(AmpCliRuntime::new(
+                config(root.path()),
+                host.logger,
+                Rc::new(ManualClock::new(0)),
+                DEFAULT_TIMINGS,
+            ));
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let terminal = Rc::new(Notify::new());
+            let mut start = request(root.path(), "hold", events.clone(), terminal);
+            let publish = start.execution.operation.publish.clone();
+            let runtime_ref = Rc::downgrade(&runtime);
+            start.execution.operation.publish = Rc::new(move |event| {
+                if matches!(event, AgentRuntimeEvent::Steerable) {
+                    assert!(
+                        runtime_ref
+                            .upgrade()
+                            .unwrap()
+                            .capture_steer_target(ID)
+                            .is_some()
+                    );
+                }
+                publish(event);
+            });
+            let session = timeout(Duration::from_secs(5), runtime.start_session(start))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(session.agent_session_id, ID);
+            assert_eq!(
+                events
+                    .borrow()
+                    .iter()
+                    .filter(|event| matches!(event, AgentRuntimeEvent::Steerable))
+                    .count(),
+                1
+            );
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn names_a_thread_export_that_is_not_json_without_echoing_it() {
+    let root = tempfile::tempdir().unwrap();
+    let config = config(root.path());
+    let error = export_thread("invalid", root.path().to_str().unwrap(), None, &config)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "Amp thread export is not valid JSON");
+}
+
+#[tokio::test]
+async fn resolves_startsession_on_thread_init_before_the_turn_finishes() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(5), async {
+                let root = tempfile::tempdir().unwrap();
+                let host = conformance_host("amp", root.path()).unwrap();
+                let runtime = Rc::new(AmpCliRuntime::new(
+                    config(root.path()),
+                    host.logger,
+                    Rc::new(ManualClock::new(0)),
+                    DEFAULT_TIMINGS,
+                ));
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let terminal = Rc::new(Notify::new());
+                let mut start = request(root.path(), "hold", events.clone(), terminal.clone());
+                let runtime_ref = Rc::downgrade(&runtime);
+                let publish = start.execution.operation.publish.clone();
+                start.execution.operation.publish = Rc::new(move |event| {
+                    if matches!(event, AgentRuntimeEvent::RunEnded { .. }) {
+                        assert!(runtime_ref.upgrade().unwrap().running_sessions().is_empty());
+                    }
+                    publish(event);
+                });
+                let session = runtime.start_session(start).await.unwrap();
+                assert_eq!(session.agent_session_id, ID);
+                assert_eq!(
+                    session.native_path.as_deref(),
+                    Some(format!("!amp:{ID}").as_str())
+                );
+                assert_eq!(runtime.running_sessions().len(), 1);
+                assert!(
+                    !events
+                        .borrow()
+                        .iter()
+                        .any(|event| matches!(event, AgentRuntimeEvent::RunEnded { .. }))
+                );
+                let steer = RuntimeSteerRequest {
+                    question_reply: None,
+                    chat_id: "synthetic-chat".into(),
+                    project_path: root.path().to_str().unwrap().into(),
+                    agent_session_id: ID.into(),
+                    native_session: None,
+                    target: runtime.capture_steer_target(ID),
+                    input: "continue".into(),
+                    client_message_id: "steer".into(),
+                    prepare_delivery: Rc::new(|| async { Ok(()) }.boxed_local()),
+                };
+                assert_eq!(
+                    runtime.steer(steer).await.unwrap(),
+                    AgentSteerResult::Accepted
+                );
+                terminal.notified().await;
+                assert!(runtime.running_sessions().is_empty());
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -371,4 +558,522 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             assert!(running.is_empty());
         })
         .await;
+}
+
+#[derive(Default)]
+struct RecordingLogger {
+    entries: RefCell<Vec<(String, Value)>>,
+    recorded: Notify,
+}
+
+impl RecordingLogger {
+    fn record(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        let fields = fields
+            .map(|fields| {
+                Value::Object(
+                    fields
+                        .iter()
+                        .map(|(key, value)| (key.clone(), value.as_value().clone()))
+                        .collect(),
+                )
+            })
+            .unwrap_or(Value::Null);
+        self.entries.borrow_mut().push((message.to_owned(), fields));
+        self.recorded.notify_one();
+    }
+
+    fn has(&self, pattern: impl Fn(&str, &Value) -> bool) -> bool {
+        self.entries
+            .borrow()
+            .iter()
+            .any(|(message, fields)| pattern(message, fields))
+    }
+
+    async fn wait_for(&self, pattern: impl Fn(&str, &Value) -> bool) {
+        while !self.has(&pattern) {
+            self.recorded.notified().await;
+        }
+    }
+}
+
+impl AgentLogger for RecordingLogger {
+    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
+    }
+    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
+    }
+    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
+    }
+    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
+    }
+}
+
+#[tokio::test]
+async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let logger = Rc::new(RecordingLogger::default());
+                let runtime = AmpCliRuntime::new(
+                    config(root.path()),
+                    logger.clone(),
+                    Rc::new(ManualClock::new(0)),
+                    DEFAULT_TIMINGS,
+                );
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let terminal = Rc::new(Notify::new());
+                runtime
+                    .start_session(request(
+                        root.path(),
+                        "diagnostics",
+                        events.clone(),
+                        terminal.clone(),
+                    ))
+                    .await
+                    .unwrap();
+                terminal.notified().await;
+                for expected in [
+                    "Amp emitted invalid JSON.",
+                    "Amp stderr output.",
+                    "Amp process exited.",
+                ] {
+                    logger
+                        .wait_for(|message, fields| {
+                            message == expected && fields["sessionId"] == ID
+                        })
+                        .await;
+                }
+                assert!(
+                    !format!("{:?}", logger.entries.borrow())
+                        .contains("synthetic-private-transcript-content")
+                );
+                assert!(matches!(
+                    events.borrow().last(),
+                    Some(AgentRuntimeEvent::RunEnded {
+                        outcome: ProviderRunOutcome::Finished { .. },
+                        ..
+                    })
+                ));
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn releases_session_sources_without_killing_a_sibling() {
+    LocalSet::new()
+        .run_until(async {
+            for idle in [false, true] {
+                timeout(Duration::from_secs(10), async {
+                    let root = tempfile::tempdir().unwrap();
+                    let logger = Rc::new(RecordingLogger::default());
+                    let runtime = AmpCliRuntime::new(
+                        config(root.path()),
+                        logger.clone(),
+                        Rc::new(ManualClock::new(0)),
+                        DEFAULT_TIMINGS,
+                    );
+                    let terminal = Rc::new(Notify::new());
+                    let first_command = if idle { "hold-after-result" } else { "hold" };
+                    runtime
+                        .start_session(request(
+                            root.path(),
+                            first_command,
+                            Rc::default(),
+                            terminal.clone(),
+                        ))
+                        .await
+                        .unwrap();
+                    if idle {
+                        terminal.notified().await;
+                    }
+                    assert_eq!(runtime.capture_steer_target(ID).is_none(), idle);
+
+                    let admitted = Rc::new(Notify::new());
+                    let mut sibling =
+                        request(root.path(), "hold", Rc::default(), Rc::new(Notify::new()));
+                    sibling.execution.chat_id = "sibling-chat".to_owned();
+                    sibling.execution.operation.publish = Rc::new({
+                        let admitted = admitted.clone();
+                        move |event| {
+                            if matches!(event, AgentRuntimeEvent::Steerable) {
+                                admitted.notify_one();
+                            }
+                        }
+                    });
+                    let sibling_turn = tokio::task::spawn_local({
+                        let runtime = runtime.clone();
+                        async move {
+                            runtime
+                                .run_turn(AmpResumeRequest {
+                                    start: sibling,
+                                    agent_session_id: SIBLING_ID.to_owned(),
+                                })
+                                .await
+                                .unwrap();
+                        }
+                    });
+                    admitted.notified().await;
+
+                    let exited = |id| {
+                        move |message: &str, fields: &Value| {
+                            message == "Amp process exited." && fields["sessionId"] == id
+                        }
+                    };
+                    runtime.release_session("wrong-chat", Some(ID));
+                    runtime.release_session("synthetic-chat", None);
+                    assert!(!logger.has(exited(ID)));
+                    assert_eq!(runtime.capture_steer_target(ID).is_none(), idle);
+                    runtime.release_session("synthetic-chat", Some(ID));
+                    runtime.release_session("synthetic-chat", Some(ID));
+                    logger.wait_for(exited(ID)).await;
+                    assert!(runtime.capture_steer_target(ID).is_none());
+                    assert!(runtime.capture_steer_target(SIBLING_ID).is_some());
+                    assert!(!logger.has(exited(SIBLING_ID)));
+
+                    runtime.shutdown();
+                    sibling_turn.await.unwrap();
+                })
+                .await
+                .unwrap();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_a_native_thread_collision_without_disturbing_the_original_chat() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let host = conformance_host("amp", root.path()).unwrap();
+                let runtime = AmpCliRuntime::new(
+                    config(root.path()),
+                    host.logger,
+                    Rc::new(ManualClock::new(0)),
+                    DEFAULT_TIMINGS,
+                );
+                let owner = Rc::new(RefCell::new(Vec::new()));
+                let terminal = Rc::new(Notify::new());
+                runtime
+                    .start_session(request(
+                        root.path(),
+                        "hold",
+                        owner.clone(),
+                        terminal.clone(),
+                    ))
+                    .await
+                    .unwrap();
+                let colliding = Rc::new(RefCell::new(Vec::new()));
+                let mut collision = request(
+                    root.path(),
+                    "second",
+                    colliding.clone(),
+                    Rc::new(Notify::new()),
+                );
+                collision.execution.chat_id = "other-chat".to_owned();
+                let error = runtime
+                    .start_session(collision)
+                    .await
+                    .err()
+                    .expect("collision must fail");
+                assert!(error.to_string().contains("already bound to another chat"));
+                let target = runtime.capture_steer_target(ID).unwrap();
+                assert_eq!(
+                    runtime
+                        .steer(RuntimeSteerRequest {
+                            question_reply: None,
+                            chat_id: "synthetic-chat".to_owned(),
+                            project_path: root.path().to_str().unwrap().to_owned(),
+                            agent_session_id: ID.to_owned(),
+                            native_session: None,
+                            target: Some(target),
+                            input: "second".to_owned(),
+                            client_message_id: "synthetic-steer".to_owned(),
+                            prepare_delivery: Rc::new(|| async { Ok(()) }.boxed_local()),
+                        })
+                        .await
+                        .unwrap(),
+                    AgentSteerResult::Accepted
+                );
+                terminal.notified().await;
+                assert_amp_reply(&owner.borrow());
+                assert!(colliding.borrow().is_empty());
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn marks_aborted_sessions_safely_and_allows_a_later_resume_on_the_same_thread() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let host = conformance_host("amp", root.path()).unwrap();
+                let runtime = AmpCliRuntime::new(
+                    config(root.path()),
+                    host.logger,
+                    Rc::new(ManualClock::new(0)),
+                    DEFAULT_TIMINGS,
+                );
+                let start = request(root.path(), "hold", Rc::default(), Rc::new(Notify::new()));
+                let started = runtime.start_session(start).await.unwrap();
+                assert!(runtime.abort(&started.agent_session_id).await.unwrap());
+                assert!(runtime.running_sessions().is_empty());
+                let resumed = Rc::new(RefCell::new(Vec::new()));
+                runtime
+                    .run_turn(AmpResumeRequest {
+                        start: request(
+                            root.path(),
+                            "second",
+                            resumed.clone(),
+                            Rc::new(Notify::new()),
+                        ),
+                        agent_session_id: started.agent_session_id,
+                    })
+                    .await
+                    .unwrap();
+                assert_amp_reply(&resumed.borrow());
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+fn assert_amp_reply(events: &[AgentRuntimeEvent]) {
+    let mut events = events
+        .iter()
+        .filter(|event| !matches!(event, AgentRuntimeEvent::Steerable));
+    let Some(AgentRuntimeEvent::Rows { rows }) = events.next() else {
+        panic!("the turn published no rows");
+    };
+    assert!(matches!(rows.as_slice(), [row] if matches!(&row.message,
+        ChatMessage::Assistant(message) if message.content == "accepted current output")));
+    assert!(matches!(
+        events.next(),
+        Some(AgentRuntimeEvent::RunEnded {
+            outcome: ProviderRunOutcome::Finished { .. },
+            ..
+        })
+    ));
+    assert!(events.next().is_none());
+}
+
+struct Admission(CancellationToken);
+
+#[async_trait(?Send)]
+impl AgentExecutionAdmission for Admission {
+    fn signal(&self) -> &CancellationToken {
+        &self.0
+    }
+
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        Ok(())
+    }
+}
+
+async fn wait_for_marker(root: &Path, name: &str) {
+    let path = root.join(name);
+    while !fs::try_exists(&path).await.unwrap() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn admission_cancellation_rejects_a_real_blocked_pipe_write_after_child_exit() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let logger = Rc::new(RecordingLogger::default());
+                let runtime = AmpCliRuntime::new(
+                    config(root.path()),
+                    logger.clone(),
+                    Rc::new(ManualClock::new(0)),
+                    TerminationTimings {
+                        term_ms: 3_000,
+                        kill_ms: 1_000,
+                    },
+                );
+                fs::write(root.path().join("block-input"), "")
+                    .await
+                    .unwrap();
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let mut start = request(
+                    root.path(),
+                    "blocked",
+                    events.clone(),
+                    Rc::new(Notify::new()),
+                );
+                let signal = CancellationToken::new();
+                start.execution.admission = Some(Rc::new(Admission(signal.clone())));
+                start.command = "x".repeat(4 * 1024 * 1024);
+                let starting = tokio::task::spawn_local({
+                    let runtime = runtime.clone();
+                    async move { runtime.start_session(start).await }
+                });
+                wait_for_marker(root.path(), "input-blocked").await;
+                assert!(!starting.is_finished());
+                signal.cancel();
+                wait_for_marker(root.path(), "input-terminated").await;
+                assert!(!starting.is_finished(), "the blocked pipe is still open");
+
+                fs::write(root.path().join("exit-blocked-input"), "")
+                    .await
+                    .unwrap();
+                let error = starting
+                    .await
+                    .unwrap()
+                    .err()
+                    .expect("launch write must fail");
+                assert!(
+                    has_node_error_code(ErrorInput::Error(error.as_ref()), "EPIPE"),
+                    "{error}"
+                );
+                logger
+                    .wait_for(|message, fields| {
+                        message == "Amp process exited." && fields["sessionId"] == ID
+                    })
+                    .await;
+                assert!(runtime.running_sessions().is_empty());
+                assert!(
+                    !events
+                        .borrow()
+                        .iter()
+                        .any(|event| matches!(event, AgentRuntimeEvent::Steerable))
+                );
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_l07_08_amp_unit_01_contains_a_closed_prior_publisher_without_disturbing_the_current_turn()
+ {
+    LocalSet::new().run_until(overlapping_turns(true)).await;
+}
+
+#[tokio::test]
+async fn tlv5_l07_06_amp_unit_01_routes_trailing_output_from_a_prior_process_through_its_original_operation()
+ {
+    LocalSet::new().run_until(overlapping_turns(false)).await;
+}
+
+async fn overlapping_turns(close_publisher: bool) {
+    timeout(Duration::from_secs(20), async {
+        let root = tempfile::tempdir().unwrap();
+        let logger = Rc::new(RecordingLogger::default());
+        let runtime = AmpCliRuntime::new(
+            config(root.path()),
+            logger.clone(),
+            Rc::new(ManualClock::new(0)),
+            DEFAULT_TIMINGS,
+        );
+        let closed = Rc::new(Cell::new(false));
+        let first = Rc::new(RefCell::new(Vec::new()));
+        let first_terminal = Rc::new(Notify::new());
+        let mut start = request(root.path(), "first", first.clone(), first_terminal.clone());
+        let publish = start.execution.operation.publish.clone();
+        start.execution.operation.run_id = "run-stale".to_owned();
+        start.execution.operation.publish = Rc::new({
+            let closed = closed.clone();
+            move |event| {
+                assert!(!closed.get(), "Transcript producer sink is closed");
+                publish(event);
+            }
+        });
+        runtime.start_session(start).await.unwrap();
+        first_terminal.notified().await;
+        closed.set(close_publisher);
+
+        let second = Rc::new(RefCell::new(Vec::new()));
+        let admitted = Rc::new(Notify::new());
+        let mut start = request(
+            root.path(),
+            "gated-second",
+            second.clone(),
+            Rc::new(Notify::new()),
+        );
+        start.execution.operation.run_id = "run-current".to_owned();
+        let publish = start.execution.operation.publish.clone();
+        start.execution.operation.publish = Rc::new({
+            let admitted = admitted.clone();
+            move |event| {
+                if matches!(event, AgentRuntimeEvent::Steerable) {
+                    admitted.notify_one();
+                } else {
+                    publish(event);
+                }
+            }
+        });
+        let resumed = tokio::task::spawn_local({
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .run_turn(AmpResumeRequest {
+                        start,
+                        agent_session_id: ID.to_owned(),
+                    })
+                    .await
+            }
+        });
+        admitted.notified().await;
+        fs::write(root.path().join("first-output"), "")
+            .await
+            .unwrap();
+        logger
+            .wait_for(|message, _| message == "Amp process exited.")
+            .await;
+        assert!(second.borrow().is_empty());
+        assert!(!resumed.is_finished());
+        {
+            let first = first.borrow();
+            let events = first
+                .iter()
+                .filter(|event| !matches!(event, AgentRuntimeEvent::Steerable))
+                .collect::<Vec<_>>();
+            let types = events
+                .iter()
+                .map(|event| runtime_event_type(event))
+                .collect::<Vec<_>>();
+            if close_publisher {
+                assert_eq!(types, ["run-ended"]);
+                assert!(logger.has(|message, details| {
+                    message == "Amp publisher rejected an event."
+                        && details["eventType"] == "rows"
+                        && details["error"] == "Transcript producer sink is closed"
+                }));
+            } else {
+                assert_eq!(types, ["run-ended", "rows"]);
+                assert!(matches!(events[1], AgentRuntimeEvent::Rows { rows }
+                    if matches!(&rows[0].message, ChatMessage::Assistant(message)
+                        if message.content == "rejected stale output")));
+            }
+        }
+        fs::write(root.path().join("second-output"), "")
+            .await
+            .unwrap();
+        resumed.await.unwrap().unwrap();
+        assert_amp_reply(&second.borrow());
+        runtime.shutdown();
+    })
+    .await
+    .unwrap();
 }

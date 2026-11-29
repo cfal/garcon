@@ -230,6 +230,8 @@ impl LazyPiRuntime {
     async fn get_runtime(&self) -> ExecutorResult<Rc<dyn PiRuntime>> {
         let runtime = self.state.runtime.borrow().clone();
         if let Some(runtime) = runtime {
+            // The original awaits the cached runtime before checking cancellation.
+            tokio::task::yield_now().await;
             return Ok(runtime);
         }
         let state = self.state.clone();
