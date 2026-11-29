@@ -1,0 +1,3 @@
+{"fn":"stopCommandsTrace","args":[[["stop","request"],["stop","request"],["stop","request","other"]]]}
+{"fn":"stopCommandsTrace","args":[[["interrupt","request"],["interrupt","request"],["interrupt","request","other"]]]}
+{"fn":"stopCommandsTrace","args":[[["stop","same"],["interrupt","same"]]]}
