@@ -129,7 +129,7 @@ impl OpenCodeRuntime {
                         session.last_activity_at = self.now();
                     }
                     self.decisions.cancel_for_session(id, "cancelled");
-                    self.settle_waiter(id, Err(failure.into()));
+                    self.settle_waiter(id, Err(garcon_base::errors::share_error(failure)));
                     let operation = route.turn.borrow().operation.clone();
                     self.publish_failed(id, &operation, &message);
                 }
