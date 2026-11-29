@@ -123,18 +123,31 @@ async fn reconnect_survives_one_setup_failure(
 }
 
 #[tokio::test]
-async fn reconnect_survives_listener_and_attachment_failures_on_either_peer() {
+async fn reconnect_survives_a_controller_listener_exception() {
+    reconnect_after_setup_failure(true, false).await;
+}
+
+#[tokio::test]
+async fn reconnect_survives_a_controller_attachment_exception() {
+    reconnect_after_setup_failure(true, true).await;
+}
+
+#[tokio::test]
+async fn reconnect_survives_a_worker_listener_exception() {
+    reconnect_after_setup_failure(false, false).await;
+}
+
+#[tokio::test]
+async fn reconnect_survives_a_worker_attachment_exception() {
+    reconnect_after_setup_failure(false, true).await;
+}
+
+async fn reconnect_after_setup_failure(controller_fails: bool, attachment_fails: bool) {
     LocalSet::new()
         .run_until(async {
             for controller_dials in [false, true] {
-                for controller_fails in [false, true] {
-                    for attachment_fails in [false, true] {
-                        eprintln!("controller_dials={controller_dials}, controller_fails={controller_fails}, attachment_fails={attachment_fails}");
-                        reconnect_survives_one_setup_failure(
-                            controller_dials, controller_fails, attachment_fails,
-                        ).await;
-                    }
-                }
+                eprintln!("controller_dials={controller_dials}, controller_fails={controller_fails}, attachment_fails={attachment_fails}");
+                reconnect_survives_one_setup_failure(controller_dials, controller_fails, attachment_fails).await;
             }
         })
         .await;

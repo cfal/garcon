@@ -6,8 +6,10 @@ use std::{
 
 use async_trait::async_trait;
 use futures::{StreamExt, stream};
+use garcon_agents_common::execution::resolve_endpoint::resolve_agent_endpoint;
 use garcon_base::{executor_disconnect::as_agent_call_error, listener_set::ListenerSet};
 use garcon_contract::{
+    agent_execution::AgentEndpointSelection,
     agent_integration::{AgentDescriptor, AgentSettingsEnvelope},
     chat_modes::{PermissionMode, ThinkingMode},
 };
@@ -21,6 +23,7 @@ use garcon_interface::{
         AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5,
         AgentResumeRequestV5, AgentStartRequestV5,
     },
+    host::{AgentApiProviderReader, AgentHost},
     integration::AgentIntegration,
     native_fork::{AgentNativeFork, AgentNativeForkOutcome, AgentNativeForkRequest},
     native_history::{AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream},
@@ -52,11 +55,6 @@ pub const CHAT: &str = "1783725900000000";
 type Listener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 type Pause = (oneshot::Sender<CancellationToken>, oneshot::Receiver<()>);
 type PathPause = (oneshot::Sender<()>, oneshot::Receiver<()>);
-type ResumeAdmission = (
-    oneshot::Sender<()>,
-    oneshot::Receiver<()>,
-    oneshot::Sender<bool>,
-);
 
 pub struct Provider {
     scope: AgentResourceScope,
@@ -68,7 +66,10 @@ pub struct Provider {
     pub discards: Cell<usize>,
     pub reject_launch: Cell<bool>,
     pub launch_pause: Cell<Option<Pause>>,
-    pub resume_admission: Cell<Option<ResumeAdmission>>,
+    pub launch_error: Cell<Option<Box<dyn std::error::Error>>>,
+    pub ignore_launch_cancellation: Cell<bool>,
+    pub launch_endpoint: RefCell<Option<AgentEndpointSelection>>,
+    credentials: Rc<dyn AgentApiProviderReader>,
     pub prepare_pause: Cell<Option<PathPause>>,
     active: RefCell<HashMap<String, CancellationToken>>,
     prepared: RefCell<Option<AgentProjectPathPreparation>>,
@@ -76,9 +77,9 @@ pub struct Provider {
 }
 
 impl Provider {
-    pub fn new(scope: AgentResourceScope) -> Self {
+    pub fn new(host: AgentHost) -> Self {
         Self {
-            scope,
+            scope: host.scope,
             listeners: ListenerSet::default(),
             launches: Cell::new(0),
             aborts: Cell::new(0),
@@ -87,7 +88,10 @@ impl Provider {
             discards: Cell::new(0),
             reject_launch: Cell::new(false),
             launch_pause: Cell::default(),
-            resume_admission: Cell::default(),
+            launch_error: Cell::default(),
+            ignore_launch_cancellation: Cell::default(),
+            launch_endpoint: RefCell::default(),
+            credentials: host.api_providers,
             prepare_pause: Cell::default(),
             active: RefCell::default(),
             prepared: RefCell::default(),
@@ -148,12 +152,23 @@ impl Provider {
         if let Some((entered, release)) = self.launch_pause.take() {
             entered.send(signal.clone()).unwrap();
             release.await.unwrap();
-            if signal.is_cancelled() {
+            if signal.is_cancelled() && !self.ignore_launch_cancellation.get() {
                 return Err(garcon_base::errors::abort_error());
             }
         }
+        if let Some(error) = self.launch_error.take() {
+            return Err(error);
+        }
         if self.reject_launch.get() {
             return Err("Synthetic native launch failed".into());
+        }
+        let endpoint = self.launch_endpoint.borrow().clone();
+        if let Some(endpoint) = endpoint {
+            assert!(
+                resolve_agent_endpoint(self.credentials.as_ref(), Some(endpoint), &signal)
+                    .await?
+                    .is_some()
+            );
         }
         let id = format!("execution-{count}");
         assert!(
@@ -190,16 +205,7 @@ impl AgentExecutionV5 for Provider {
         _: AgentResumeRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
-        let handle = self.launch(options).await?;
-        if let Some((entered, release, observed)) = self.resume_admission.take() {
-            let admission = self.active.borrow()[&handle.id].clone();
-            tokio::task::spawn_local(async move {
-                entered.send(()).unwrap();
-                release.await.unwrap();
-                observed.send(admission.is_cancelled()).unwrap();
-            });
-        }
-        Ok(handle)
+        self.launch(options).await
     }
     async fn abort(
         &self,
