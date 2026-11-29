@@ -10,7 +10,7 @@ use garcon_contract::{
         ApplyChatTagDeltaRequest, CHAT_TAG_ERROR_CODES, ChatTagTransitionTarget,
         ReplaceChatTagsRequest, TransitionChatTagsRequest,
     },
-    chat_tags_contracts::parse_set_chat_tags_request,
+    chat_tags_contracts::{SetChatTagsRequest, parse_set_chat_tags_request},
     tags::normalize_tags,
 };
 use garcon_js::{is_safe_integer, json::as_number, trim};
@@ -59,12 +59,11 @@ pub fn create_chat_tag_routes(service: &Rc<ChatTagMutationService>) -> RouteMap<
     };
     let mutation = |kind| {
         let service = service.clone();
-        Route::new(Default::default(), move |request, _, _| {
-            let service = service.clone();
-            async move {
-                let body = read_json_body(request).await?;
-                mutate(&service, kind, &body).await
-            }
+        mutation_route(kind, async move |mutation| match mutation {
+            TagWrite::Set(input) => reply(service.set(input).await),
+            TagWrite::Replace(input) => reply(service.replace(input).await),
+            TagWrite::Delta(input) => reply(service.apply_delta(input).await),
+            TagWrite::Transition(input) => reply(service.transition(input).await),
         })
     };
     RouteMap::from([
@@ -88,37 +87,42 @@ pub fn create_chat_tag_routes(service: &Rc<ChatTagMutationService>) -> RouteMap<
     ])
 }
 
-async fn mutate(service: &Rc<ChatTagMutationService>, kind: Mutation, body: &Value) -> RouteResult {
-    match kind {
-        Mutation::Set => {
-            let Some(input) = parse_set_chat_tags_request(body) else {
-                return Ok(validation_error("chatId and tags are required"));
+enum TagWrite {
+    Set(SetChatTagsRequest),
+    Replace(ReplaceChatTagsRequest),
+    Delta(ApplyChatTagDeltaRequest),
+    Transition(TransitionChatTagsRequest),
+}
+
+fn mutation_route(
+    kind: Mutation,
+    mutate: impl AsyncFn(TagWrite) -> RouteResult + 'static,
+) -> Route {
+    let mutate = Rc::new(mutate);
+    Route::new(Default::default(), move |request, _, _| {
+        let mutate = mutate.clone();
+        async move {
+            let body = read_json_body(request).await?;
+            let parsed = match kind {
+                Mutation::Set => parse_set_chat_tags_request(&body)
+                    .map(TagWrite::Set)
+                    .ok_or("chatId and tags are required"),
+                Mutation::Replace => replace_request(&body)
+                    .map(TagWrite::Replace)
+                    .ok_or("chatId, expectedTags, and tags are required"),
+                Mutation::Delta => delta_request(&body)
+                    .map(TagWrite::Delta)
+                    .ok_or("chatId and at least one tag change are required"),
+                Mutation::Transition => transition_request(&body)
+                    .map(TagWrite::Transition)
+                    .ok_or("The chat transition request is invalid"),
             };
-            reply(service.set(input).await)
+            match parsed {
+                Ok(input) => mutate(input).await,
+                Err(message) => Ok(validation_error(message)),
+            }
         }
-        Mutation::Replace => {
-            let Some(input) = replace_request(body) else {
-                return Ok(validation_error(
-                    "chatId, expectedTags, and tags are required",
-                ));
-            };
-            reply(service.replace(input).await)
-        }
-        Mutation::Delta => {
-            let Some(input) = delta_request(body) else {
-                return Ok(validation_error(
-                    "chatId and at least one tag change are required",
-                ));
-            };
-            reply(service.apply_delta(input).await)
-        }
-        Mutation::Transition => {
-            let Some(input) = transition_request(body) else {
-                return Ok(validation_error("The chat transition request is invalid"));
-            };
-            reply(service.transition(input).await)
-        }
-    }
+    })
 }
 
 fn record_with_only_keys<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Map<String, Value>> {
@@ -266,3 +270,6 @@ fn reply(result: Result<impl Serialize, Box<dyn Error>>) -> RouteResult {
     }
     unknown_error_response(error.as_ref())
 }
+
+#[cfg(test)]
+mod tests;

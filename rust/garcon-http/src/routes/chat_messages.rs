@@ -2,7 +2,10 @@
 
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
+use garcon_base::{
+    domain_error::DomainError,
+    log::{Logger, create_logger},
+};
 use garcon_chats::{
     chat_message_reader::{ResendCandidates, TranscriptPageReader},
     chat_processing_activity::ChatProcessingActivity,
@@ -27,7 +30,9 @@ use crate::{
     json_route::{json_response, unknown_error_response},
 };
 
-use super::transcript_history_error::{stale_transcript_view, transcript_history_error};
+use super::transcript_history_error::{
+    stale_transcript_view, transcript_history_error_with_logger,
+};
 
 const DEFAULT_MESSAGES_LIMIT: u64 = 20;
 
@@ -39,10 +44,15 @@ pub struct ChatMessagesRoutes {
 }
 
 pub fn create_chat_messages_routes(deps: &Rc<ChatMessagesRoutes>) -> RouteMap<Route> {
+    chat_messages_routes(deps, Rc::new(create_logger("routes:chats")))
+}
+
+fn chat_messages_routes(deps: &Rc<ChatMessagesRoutes>, logger: Rc<dyn Logger>) -> RouteMap<Route> {
     let deps = Rc::clone(deps);
     let get = Route::new(Default::default(), move |request, url, _| {
         let deps = Rc::clone(&deps);
-        async move { get_messages(&deps, &url, request.body().cancellation()).await }
+        let logger = logger.clone();
+        async move { get_messages(&deps, &url, request.body().cancellation(), &*logger).await }
     });
     RouteMap::from([("/api/v1/chats/messages".into(), [(Method::GET, get)].into())])
 }
@@ -51,6 +61,7 @@ async fn get_messages(
     deps: &ChatMessagesRoutes,
     url: &Url,
     signal: &CancellationToken,
+    logger: &dyn Logger,
 ) -> RouteResult {
     let Some(chat_id) = url
         .query_pairs()
@@ -120,7 +131,9 @@ async fn get_messages(
     };
     match work.await {
         Ok(reply) => Ok(reply),
-        Err(error) => transcript_history_error(error.as_ref(), &chat_id, signal),
+        Err(error) => {
+            transcript_history_error_with_logger(error.as_ref(), &chat_id, signal, logger)
+        }
     }
 }
 
@@ -208,6 +221,9 @@ fn prefixed_integer(digits: &str, radix: u32) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    mod adoption_privacy;
+    mod http_boundary;
+
     use super::*;
 
     fn query(text: &str) -> Result<RawMessagesQuery, DomainError> {

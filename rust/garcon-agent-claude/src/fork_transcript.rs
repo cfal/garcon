@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use futures::FutureExt;
 use garcon_agents_common::forking::{
@@ -24,9 +24,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    history_loader::{
-        convert_claude_entries, convert_claude_entries_in_steps, sort_claude_entries_in_steps,
-    },
+    history_loader::{convert_claude_entries, sort_claude_entries},
     user_input::claude_steering_inputs_from_native_content,
 };
 
@@ -65,8 +63,8 @@ fn project_fork_entry(entry: &Opaque, retained: Option<f64>) -> ExecutorResult<F
     let (Some(object), Some(retained)) = (entry.as_object(), retained) else {
         return Ok(ForkEntryRewrite::Unchanged);
     };
-    let row_count = |entry: Opaque| {
-        convert_claude_entries(&[NativeSourced::new(entry)]).map(|rows| rows.len() as f64)
+    let row_count = |entry: Opaque| -> ExecutorResult<f64> {
+        Ok(convert_claude_entries(&[NativeSourced::new(entry)])?.len() as f64)
     };
     if row_count(entry.clone())? <= retained {
         return Ok(ForkEntryRewrite::Unchanged);
@@ -124,125 +122,124 @@ fn slice_end(index: f64, length: usize) -> usize {
 }
 
 pub fn create_claude_fork_transcript_transformer(
-    new_id: Rc<dyn Fn() -> String>,
+    new_id: Arc<dyn Fn() -> String + Send + Sync>,
     clock: Rc<dyn Clock>,
 ) -> Rc<TransformEntries> {
     Rc::new(move |input| {
         let new_id = new_id.clone();
         let clock = clock.clone();
-        async move { transform_entries(input, new_id.as_ref(), clock.as_ref()).await }.boxed_local()
+        async move { transform_entries(input, move || new_id(), clock.as_ref()).await }
+            .boxed_local()
     })
 }
 
 pub async fn transform_claude_fork_transcript(
     input: ForkTranscriptTransformInput,
 ) -> ExecutorResult<ForkTranscriptTransformResult> {
-    transform_entries(input, &|| uuid::Uuid::new_v4().to_string(), &SystemClock).await
+    transform_entries(input, || uuid::Uuid::new_v4().to_string(), &SystemClock).await
 }
 
 async fn transform_entries(
     input: ForkTranscriptTransformInput,
-    new_id: &dyn Fn() -> String,
+    new_id: impl Fn() -> String + Send + 'static,
     clock: &dyn Clock,
 ) -> ExecutorResult<ForkTranscriptTransformResult> {
-    let mut steps = EventLoopSteps::new("claude-fork-transform");
     let timestamp = to_iso_string(clock.now_ms())?;
-    let mut transcript = Vec::new();
-    steps
-        .for_each(&input.selected_entries, |entry| {
-            if let Some((uuid, record)) = transcript_entry(entry)
-                && entry["isSidechain"] != true
-            {
-                transcript.push((uuid, record));
-            }
-        })
-        .await;
+    tokio::task::spawn_blocking(move || transform_owned_entries(input, &new_id, timestamp))
+        .await?
+        .map_err(|error| error as Box<dyn std::error::Error>)
+}
+
+fn transform_owned_entries(
+    input: ForkTranscriptTransformInput,
+    new_id: &dyn Fn() -> String,
+    timestamp: String,
+) -> Result<ForkTranscriptTransformResult, ForkWorkerError> {
+    let transcript: Vec<_> = input
+        .selected_entries
+        .iter()
+        .filter(|entry| entry["isSidechain"] != true)
+        .filter_map(|entry| transcript_entry(entry))
+        .collect();
 
     // The SDK resolves links over the full selection, including parents later in physical order.
     // https://github.com/anthropics/claude-agent-sdk-python/blob/f8b9ec923982082a02c485924e0f60367949c3a1/src/claude_agent_sdk/_internal/session_mutations.py#L385-L418
     let mut by_uuid = IndexMap::new();
     let mut uuid_map = IndexMap::new();
-    steps
-        .for_each(&transcript, |&(uuid, entry)| {
-            by_uuid.insert(uuid, entry);
-            uuid_map.insert(uuid, new_id());
-        })
-        .await;
+    for &(uuid, entry) in &transcript {
+        by_uuid.insert(uuid, entry);
+        uuid_map.insert(uuid, new_id());
+    }
     let mut entries = Vec::new();
     let mut allowed_counts = IndexMap::new();
-    steps
-        .try_for_each(&transcript, |&(uuid, entry)| -> ExecutorResult<()> {
-            if entry.get("type").and_then(Value::as_str) == Some("progress") {
-                return Ok(());
-            }
-            // INFALLIBLE: The preceding indexing pass assigns a target ID to every transcript UUID.
-            let target_uuid = uuid_map.get(uuid).expect("indexed native UUID");
-            let parent = remap_claude_parent(
-                entry.get("parentUuid").and_then(Value::as_str),
-                &by_uuid,
-                &uuid_map,
-            );
-            let mut rewritten = entry.clone();
-            rewritten.insert("uuid".into(), Value::String(target_uuid.clone()));
+    for (uuid, entry) in transcript {
+        if entry.get("type").and_then(Value::as_str) == Some("progress") {
+            continue;
+        }
+        // INFALLIBLE: The preceding indexing pass assigns a target ID to every transcript UUID.
+        let target_uuid = uuid_map.get(uuid).expect("indexed native UUID");
+        let parent = remap_claude_parent(
+            entry.get("parentUuid").and_then(Value::as_str),
+            &by_uuid,
+            &uuid_map,
+        );
+        let mut rewritten = entry.clone();
+        rewritten.insert("uuid".into(), Value::String(target_uuid.clone()));
+        rewritten.insert(
+            "parentUuid".into(),
+            parent.map_or(Value::Null, |uuid| Value::String(uuid.to_owned())),
+        );
+        rewritten.insert(
+            "sessionId".into(),
+            Value::String(input.target_agent_session_id.clone()),
+        );
+        rewritten.insert("isSidechain".into(), Value::Bool(false));
+        rewritten.insert(
+            "forkedFrom".into(),
+            json!({
+                "sessionId":input.source_agent_session_id,
+                "messageUuid":uuid,
+            }),
+        );
+        if let Some(id) = entry
+            .get("logicalParentUuid")
+            .and_then(Value::as_str)
+            .and_then(|parent| uuid_map.get(parent))
+        {
+            rewritten.insert("logicalParentUuid".into(), Value::String(id.clone()));
+        }
+        if entry.get("session_id").and_then(Value::as_str)
+            == Some(input.source_agent_session_id.as_str())
+        {
             rewritten.insert(
-                "parentUuid".into(),
-                parent.map_or(Value::Null, |uuid| Value::String(uuid.to_owned())),
-            );
-            rewritten.insert(
-                "sessionId".into(),
+                "session_id".into(),
                 Value::String(input.target_agent_session_id.clone()),
             );
-            rewritten.insert("isSidechain".into(), Value::Bool(false));
-            rewritten.insert(
-                "forkedFrom".into(),
-                json!({
-                    "sessionId":input.source_agent_session_id,
-                    "messageUuid":uuid,
-                }),
-            );
-            if let Some(id) = entry
-                .get("logicalParentUuid")
-                .and_then(Value::as_str)
-                .and_then(|parent| uuid_map.get(parent))
-            {
-                rewritten.insert("logicalParentUuid".into(), Value::String(id.clone()));
-            }
-            if entry.get("session_id").and_then(Value::as_str)
-                == Some(input.source_agent_session_id.as_str())
-            {
-                rewritten.insert(
-                    "session_id".into(),
-                    Value::String(input.target_agent_session_id.clone()),
-                );
-            }
-            for key in SOURCE_ONLY_FIELDS {
-                rewritten.shift_remove(key);
-            }
-            strip_task_activation(&mut rewritten);
-            entries.push(Value::Object(rewritten));
-            *allowed_counts.entry(target_uuid.as_str()).or_insert(0) += 1;
-            Ok(())
-        })
-        .await?;
+        }
+        for key in SOURCE_ONLY_FIELDS {
+            rewritten.shift_remove(key);
+        }
+        strip_task_activation(&mut rewritten);
+        entries.push(Value::Object(rewritten));
+        *allowed_counts.entry(target_uuid.as_str()).or_insert(0) += 1;
+    }
     if let Some(last) = entries.last_mut() {
         last["timestamp"] = Value::String(timestamp.clone());
     }
 
     let mut replacements = Vec::new();
     let mut source_uuids = IndexSet::new();
-    steps
-        .for_each(&input.source_entries, |entry| {
-            if let Some((uuid, _)) = transcript_entry(entry) {
-                source_uuids.insert(uuid);
-            }
-            if entry["type"] == "content-replacement"
-                && entry["sessionId"] == input.source_agent_session_id
-                && let Some(replacements_for_entry) = entry["replacements"].as_array()
-            {
-                replacements.extend(replacements_for_entry.iter().cloned());
-            }
-        })
-        .await;
+    for entry in &input.source_entries {
+        if let Some((uuid, _)) = transcript_entry(entry) {
+            source_uuids.insert(uuid);
+        }
+        if entry["type"] == "content-replacement"
+            && entry["sessionId"] == input.source_agent_session_id
+            && let Some(replacements_for_entry) = entry["replacements"].as_array()
+        {
+            replacements.extend(replacements_for_entry.iter().cloned());
+        }
+    }
     if !replacements.is_empty() {
         entries.push(json!({
             "type":"content-replacement",
@@ -257,21 +254,21 @@ async fn transform_entries(
         &source_uuids,
         &input.target_agent_session_id,
         &allowed_counts,
-        &mut steps,
-    )
-    .await?;
-    let mut output = Vec::with_capacity(entries.len());
-    let mut sourced = Vec::with_capacity(entries.len());
-    steps
-        .for_each(entries, |entry| {
+    )?;
+    drop(source_uuids);
+    drop(allowed_counts);
+    drop(by_uuid);
+    drop(uuid_map);
+    drop(input);
+    let (output, sourced) = entries
+        .into_iter()
+        .map(|entry| {
             let entry = Opaque::from_value(entry);
-            output.push(entry.clone());
-            sourced.push(NativeSourced::new(entry));
+            (entry.clone(), NativeSourced::new(entry))
         })
-        .await;
-    let sorted = sort_claude_entries_in_steps(sourced, &mut steps).await;
-    let messages = convert_claude_entries_in_steps(&sorted, &mut steps).await?;
-    let digest = semantic_digest(messages.iter().map(|row| &row.value), &mut steps).await?;
+        .unzip();
+    let messages = convert_claude_entries(&sort_claude_entries(sourced))?;
+    let digest = semantic_digest(messages.into_iter().map(|row| row.value))?;
     Ok(ForkTranscriptTransformResult {
         entries: output,
         expected_semantic_digest: Some(digest),
@@ -279,31 +276,60 @@ async fn transform_entries(
 }
 
 pub async fn claude_fork_semantic_digest(messages: &[ChatMessage]) -> ExecutorResult<String> {
-    semantic_digest(messages, &mut EventLoopSteps::new("claude-fork-digest")).await
+    digest_on_worker(messages, || {}).await
 }
 
-async fn semantic_digest<'a>(
-    messages: impl IntoIterator<Item = &'a ChatMessage>,
-    steps: &mut EventLoopSteps,
+async fn digest_on_worker(
+    messages: &[ChatMessage],
+    on_start: impl FnOnce() + Send + 'static,
 ) -> ExecutorResult<String> {
+    let mut steps = EventLoopSteps::new("claude-fork-digest");
+    let (sender, mut receiver) = tokio::sync::mpsc::channel::<Vec<ChatMessage>>(1);
+    let worker = tokio::task::spawn_blocking(move || {
+        on_start();
+        semantic_digest(std::iter::from_fn(|| receiver.blocking_recv()).flatten())
+    });
+    // Bound queued clones while the digest worker owns the serialized rows.
+    for batch in messages.chunks(32) {
+        let mut owned = Vec::with_capacity(batch.len());
+        steps.for_each(batch, |row| owned.push(row.clone())).await;
+        if sender.send(owned).await.is_err() {
+            break;
+        }
+    }
+    drop(sender);
+    worker
+        .await?
+        .map_err(|error| error as Box<dyn std::error::Error>)
+}
+
+type ForkWorkerError = Box<dyn std::error::Error + Send + Sync>;
+
+fn semantic_digest(
+    messages: impl IntoIterator<Item = ChatMessage>,
+) -> Result<String, ForkWorkerError> {
     let mut digest = OrderedTranscriptDigest::default();
-    steps
-        .try_for_each(messages, |message| -> ExecutorResult<()> {
-            let mut projected: Value = json::from_slice(&serde_json::to_vec(message)?)?;
-            projected["timestamp"] = Value::String(String::new());
-            if let ChatMessage::User(_) = message
-                && let Some(fields) = projected.as_object_mut()
-                && let Some(metadata) = fields.get_mut("metadata").and_then(Value::as_object_mut)
-            {
-                metadata.shift_remove("upstreamRequestId");
-                if metadata.is_empty() {
-                    fields.shift_remove("metadata");
-                }
+    let mut bytes = Vec::new();
+    for message in messages {
+        bytes.clear();
+        serde_json::to_writer(&mut bytes, &message)?;
+        let mut projected: Value = json::from_slice(&bytes)?;
+        projected["timestamp"] = Value::String(String::new());
+        if let ChatMessage::User(_) = message
+            && let Some(fields) = projected.as_object_mut()
+            && let Some(metadata) = fields.get_mut("metadata").and_then(Value::as_object_mut)
+        {
+            metadata.shift_remove("upstreamRequestId");
+            if metadata.is_empty() {
+                fields.shift_remove("metadata");
             }
-            digest.add_serialized(&serde_json::to_vec(&Opaque::from_value(projected))?)?;
-            Ok(())
-        })
-        .await?;
+        }
+        bytes.clear();
+        serde_json::to_writer(&mut bytes, &Opaque::from_value(projected))?;
+        digest
+            .add_serialized(&bytes)
+            .map_err(|error| error.to_string())?;
+    }
     Ok(digest.digest())
 }
 
@@ -333,55 +359,50 @@ fn remap_claude_parent<'a>(
     None
 }
 
-async fn assert_claude_fork_graph(
+fn assert_claude_fork_graph(
     entries: &[Value],
     source_uuids: &IndexSet<&str>,
     target_id: &str,
     allowed_counts: &IndexMap<&str, u64>,
-    steps: &mut EventLoopSteps,
-) -> ExecutorResult<()> {
+) -> Result<(), AgentIntegrationError> {
     let mut emitted = IndexSet::new();
-    steps
-        .for_each(entries, |entry| {
-            if entry["type"] != "content-replacement"
-                && let Some(uuid) = entry["uuid"].as_str()
-            {
-                emitted.insert(uuid);
-            }
-        })
-        .await;
+    for entry in entries {
+        if entry["type"] != "content-replacement"
+            && let Some(uuid) = entry["uuid"].as_str()
+        {
+            emitted.insert(uuid);
+        }
+    }
     let mut counts = IndexMap::<_, u64>::new();
-    steps
-        .try_for_each(entries, |entry| {
-            if entry["type"] == "content-replacement" {
-                return Ok(());
-            }
-            let identity_error =
-                || unavailable("Claude fork did not create independent message identities");
-            let uuid = entry["uuid"]
+    for entry in entries {
+        if entry["type"] == "content-replacement" {
+            continue;
+        }
+        let identity_error =
+            || unavailable("Claude fork did not create independent message identities");
+        let uuid = entry["uuid"]
+            .as_str()
+            .filter(|id| !source_uuids.contains(*id))
+            .ok_or_else(identity_error)?;
+        let count = counts.entry(uuid).or_default();
+        *count += 1;
+        if *count > allowed_counts.get(uuid).copied().unwrap_or(1) {
+            return Err(identity_error());
+        }
+        if entry["sessionId"] != target_id {
+            return Err(unavailable(
+                "Claude fork contains inconsistent session identity",
+            ));
+        }
+        if !entry["parentUuid"].is_null()
+            && !entry["parentUuid"]
                 .as_str()
-                .filter(|id| !source_uuids.contains(*id))
-                .ok_or_else(identity_error)?;
-            let count = counts.entry(uuid).or_default();
-            *count += 1;
-            if *count > allowed_counts.get(uuid).copied().unwrap_or(1) {
-                return Err(identity_error().into());
-            }
-            if entry["sessionId"] != target_id {
-                return Err(
-                    unavailable("Claude fork contains inconsistent session identity").into(),
-                );
-            }
-            if !entry["parentUuid"].is_null()
-                && !entry["parentUuid"]
-                    .as_str()
-                    .is_some_and(|parent| emitted.contains(parent))
-            {
-                return Err(unavailable("Claude fork contains an invalid parent graph").into());
-            }
-            Ok(())
-        })
-        .await
+                .is_some_and(|parent| emitted.contains(parent))
+        {
+            return Err(unavailable("Claude fork contains an invalid parent graph"));
+        }
+    }
+    Ok(())
 }
 
 fn unavailable(message: &str) -> AgentIntegrationError {
@@ -396,8 +417,12 @@ fn unavailable(message: &str) -> AgentIntegrationError {
 #[cfg(test)]
 mod tests {
     mod invariants;
+    mod long;
 
-    use std::cell::Cell;
+    use std::{
+        cell::Cell,
+        sync::atomic::{AtomicU64, Ordering},
+    };
 
     use garcon_cases::{CaseError, javascript_number, replay, unknown};
     use garcon_js::{ManualClock, date_parse::date_parse};
@@ -474,11 +499,11 @@ mod tests {
         .await
         .unwrap();
 
-        let next = Cell::new(0);
+        let next = AtomicU64::new(0);
         let transform = create_claude_fork_transcript_transformer(
-            Rc::new(move || {
-                next.set(next.get() + 1);
-                format!("synthetic-target-{}", next.get())
+            Arc::new(move || {
+                let next = next.fetch_add(1, Ordering::Relaxed) + 1;
+                format!("synthetic-target-{next}")
             }),
             Rc::new(ManualClock::new(
                 date_parse("2026-07-21T14:00:30.000Z").unwrap(),
