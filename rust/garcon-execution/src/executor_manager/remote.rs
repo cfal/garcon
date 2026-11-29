@@ -5,6 +5,7 @@ use std::{
 };
 
 use garcon_base::domain_error::DomainError;
+use garcon_base::subscription::Subscription;
 use garcon_contract::{
     agent_execution::AgentCredentialReference, error_codes::ErrorCode, executors::ExecutorError,
 };
@@ -134,7 +135,10 @@ impl ExecutorManager {
         let link = WebSocketLink::new(options)?;
         entry.link.replace(Some(link.clone()));
         let captured = RemoteEntry::new(self, entry);
-        observe_link(&link, &captured);
+        entry
+            .subscriptions
+            .borrow_mut()
+            .extend(observe_link(&link, &captured));
 
         let executor = self.remote_factory.create(CreateRemoteExecutor {
             executor_id: config.id,
@@ -157,7 +161,7 @@ impl ExecutorManager {
             logger: self.logger.clone(),
         })?;
         entry.executor.replace(Some(executor.clone()));
-        let _off_bulk = executor.on_bulk_changed({
+        let bulk = executor.on_bulk_changed({
             let captured = captured.clone();
             Rc::new(move |_| {
                 if let Some((manager, _)) = captured.current() {
@@ -165,7 +169,7 @@ impl ExecutorManager {
                 }
             })
         });
-        let _off_availability = executor.on_availability_changed(Rc::new(move |availability| {
+        let availability = executor.on_availability_changed(Rc::new(move |availability| {
             let Some((manager, entry)) = captured.current() else {
                 return;
             };
@@ -181,6 +185,10 @@ impl ExecutorManager {
                 manager.changed();
             }
         }));
+        entry
+            .subscriptions
+            .borrow_mut()
+            .extend([Subscription::new(bulk), Subscription::new(availability)]);
         if let RemoteExecutorConnection::ControllerConnects { target_url } = config.connection {
             link.dial(&target_url).map_err(own_rpc_error)?;
         }
@@ -238,7 +246,7 @@ impl ExecutorManager {
     }
 }
 
-fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) {
+fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) -> [Subscription; 2] {
     let show_failure = {
         let captured = captured.clone();
         let notify = throttled_notice(captured.clone());
@@ -259,7 +267,7 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) {
             }
         })
     };
-    let _off_error = link.on_error({
+    let error = link.on_error({
         let captured = captured.clone();
         let show_failure = show_failure.clone();
         Rc::new(move |failure| {
@@ -288,7 +296,7 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) {
         })
     });
     let captured = captured.clone();
-    let _off_closure = link.on_closure(Rc::new(move |closure| {
+    let closure = link.on_closure(Rc::new(move |closure| {
         let Some((manager, entry)) = captured.upgrade() else {
             return;
         };
@@ -309,6 +317,7 @@ fn observe_link(link: &WebSocketLink, captured: &RemoteEntry) {
         }
         show_failure("Executor connection lost", closure.reason.as_deref());
     }));
+    [error, closure]
 }
 
 fn record_error(entry: &ManagedRemote, message: &str) -> bool {

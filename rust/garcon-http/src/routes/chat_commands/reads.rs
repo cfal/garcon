@@ -1,10 +1,7 @@
 use std::rc::Rc;
 
 use garcon_base::{
-    domain_error::as_domain_error,
-    errors::ErrorInput,
-    executor_disconnect::as_agent_call_error,
-    http_error::{json_error, json_error_from_unknown},
+    domain_error::as_domain_error, executor_disconnect::as_agent_call_error, http_error::json_error,
 };
 use garcon_chats::store::{ChatRegistry, NativeSessionLookupResult};
 use garcon_contract::{
@@ -27,14 +24,12 @@ use serde::Serialize;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
     routes::{
         executor_target::{capture_executor, query_value},
         project_path_resolver::check_binding,
     },
 };
-
-use super::read_body;
 
 pub fn create_chat_command_read_routes(
     registry: Rc<ChatRegistry>,
@@ -131,13 +126,7 @@ pub fn create_chat_command_read_routes(
                         if as_domain_error(error.as_ref()).is_some()
                             || as_agent_call_error(error.as_ref()).is_some() =>
                     {
-                        Ok(json_error_from_unknown(
-                            ErrorInput::Error(error.as_ref()),
-                            None,
-                            None,
-                            None,
-                        )?
-                        .map(Some))
+                        unknown_error_response(error.as_ref())
                     }
                     Err(error) => invalid_path(StatusCode::OK, &error.to_string(), "unknown"),
                 }
@@ -148,7 +137,7 @@ pub fn create_chat_command_read_routes(
         let registry = registry.clone();
         let directory = directory.clone();
         async move {
-            let body = read_body(request).await?;
+            let body = read_json_body(request).await?;
             let input = match parse_native_session_lookup_request(&body) {
                 Ok(input) => input,
                 Err(error) => {

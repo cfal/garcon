@@ -1,9 +1,8 @@
 //! Ports `server/remote/transport/session-transport.ts`.
 
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
+use std::cell::RefCell;
 use std::future::{Future, pending};
-use std::ops::Bound::{Excluded, Unbounded};
 use std::rc::Rc;
 
 use futures::FutureExt;
@@ -24,65 +23,13 @@ type Message = dyn Fn(&str) -> Result<(), SessionError>;
 type Failed = dyn Fn(SessionError);
 type Availability = dyn Fn(bool);
 
-pub(crate) struct Listeners<T: ?Sized> {
-    next_id: Cell<u64>,
-    callbacks: RefCell<BTreeMap<u64, Rc<T>>>,
-}
-
-impl<T: ?Sized + 'static> Listeners<T> {
-    pub(crate) fn new() -> Rc<Self> {
-        Rc::new(Self {
-            next_id: Cell::new(0),
-            callbacks: RefCell::default(),
-        })
-    }
-
-    pub(crate) fn subscribe(self: &Rc<Self>, callback: Rc<T>) -> impl Fn() + use<T> {
-        let mut callbacks = self.callbacks.borrow_mut();
-        let id = callbacks
-            .iter()
-            .find_map(|(id, registered)| Rc::ptr_eq(&callback, registered).then_some(*id))
-            .unwrap_or_else(|| {
-                let id = self.next_id.get() + 1;
-                self.next_id.set(id);
-                callbacks.insert(id, callback);
-                id
-            });
-        let listeners = Rc::clone(self);
-        move || {
-            listeners.callbacks.borrow_mut().remove(&id);
-        }
-    }
-
-    pub(crate) fn clear(&self) {
-        self.callbacks.borrow_mut().clear();
-    }
-
-    pub(crate) fn notify<E>(&self, mut call: impl FnMut(&T) -> Result<(), E>) -> Result<(), E> {
-        let mut last = 0;
-        loop {
-            let next = self
-                .callbacks
-                .borrow()
-                .range((Excluded(last), Unbounded))
-                .next()
-                .map(|(id, callback)| (*id, Rc::clone(callback)));
-            let Some((id, callback)) = next else {
-                return Ok(());
-            };
-            last = id;
-            call(&callback)?;
-        }
-    }
-}
-
 type ReadyResult = Result<(), SessionError>;
 
 struct Events {
     ready: RefCell<Option<oneshot::Sender<ReadyResult>>>,
-    messages: Rc<Listeners<Message>>,
-    failures: Rc<Listeners<Failed>>,
-    availability: Rc<Listeners<Availability>>,
+    messages: ListenerSet<Message>,
+    failures: ListenerSet<Failed>,
+    availability: ListenerSet<Availability>,
     failure: RefCell<Option<SessionError>>,
 }
 
@@ -96,10 +43,11 @@ impl Events {
     fn failed(&self, error: SessionError) {
         *self.failure.borrow_mut() = Some(Rc::clone(&error));
         self.settle(Err(Rc::clone(&error)));
-        let _: Result<(), std::convert::Infallible> = self.failures.notify(|callback| {
-            callback(Rc::clone(&error));
-            Ok(())
-        });
+        let _: Result<(), std::convert::Infallible> =
+            self.failures.iter_live().try_for_each(|callback| {
+                callback(Rc::clone(&error));
+                Ok(())
+            });
         self.messages.clear();
         self.failures.clear();
         self.availability.clear();
@@ -109,14 +57,17 @@ impl Events {
         if connected {
             self.settle(Ok(()));
         }
-        let _: Result<(), std::convert::Infallible> = self.availability.notify(|callback| {
-            callback(connected);
-            Ok(())
-        });
+        let _: Result<(), std::convert::Infallible> =
+            self.availability.iter_live().try_for_each(|callback| {
+                callback(connected);
+                Ok(())
+            });
     }
 
     fn deliver(&self, body: &str) -> Result<(), SessionError> {
-        self.messages.notify(|callback| callback(body))
+        self.messages
+            .iter_live()
+            .try_for_each(|callback| callback(body))
     }
 }
 
@@ -143,6 +94,7 @@ impl Default for SessionTransportOptions {
 }
 
 pub struct SessionTransport {
+    owned_subscriptions: RefCell<Vec<Subscription>>,
     pub id: String,
     pub peer_runtime_id: String,
     pub executor_id: String,
@@ -163,9 +115,9 @@ impl SessionTransport {
         let (sender, receiver) = oneshot::channel();
         let events = Rc::new(Events {
             ready: RefCell::new(Some(sender)),
-            messages: Listeners::new(),
-            failures: Listeners::new(),
-            availability: Listeners::new(),
+            messages: ListenerSet::default(),
+            failures: ListenerSet::default(),
+            availability: ListenerSet::default(),
             failure: RefCell::default(),
         });
         let channel = MessageSession::new(MessageSessionOptions {
@@ -191,6 +143,7 @@ impl SessionTransport {
             lane: options.lane,
         })?;
         Ok(Rc::new(Self {
+            owned_subscriptions: RefCell::default(),
             primary_session_id: options.primary_session_id.unwrap_or_else(|| id.clone()),
             id,
             peer_runtime_id,
@@ -231,12 +184,16 @@ impl SessionTransport {
         self.channel.close(error);
     }
 
-    pub fn on_message(&self, listener: MessageListener) -> impl Fn() + use<> {
-        self.events.messages.subscribe(listener)
+    pub(crate) fn retain_subscription(&self, subscription: Subscription) {
+        self.owned_subscriptions.borrow_mut().push(subscription);
     }
 
-    pub fn on_failure(&self, listener: SessionFailed) -> impl Fn() + use<> {
-        let unsubscribe = self.events.failures.subscribe(Rc::clone(&listener));
+    pub fn on_message(&self, listener: MessageListener) -> Subscription {
+        self.events.messages.subscribe_unique(listener)
+    }
+
+    pub fn on_failure(&self, listener: SessionFailed) -> Subscription {
+        let unsubscribe = self.events.failures.subscribe_unique(Rc::clone(&listener));
         let failure = self.events.failure.borrow().clone();
         if let Some(error) = failure {
             listener(error);
@@ -244,8 +201,8 @@ impl SessionTransport {
         unsubscribe
     }
 
-    pub fn on_availability(&self, listener: AvailabilityChanged) -> impl Fn() + use<> {
-        self.events.availability.subscribe(listener)
+    pub fn on_availability(&self, listener: AvailabilityChanged) -> Subscription {
+        self.events.availability.subscribe_unique(listener)
     }
 }
 

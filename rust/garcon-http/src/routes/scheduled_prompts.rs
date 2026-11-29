@@ -2,11 +2,7 @@
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
-};
+use garcon_base::http_error::json_error;
 use garcon_contract::{
     scheduled_prompt_render::{
         RenderScheduledPromptResponse, parse_render_scheduled_prompt_request,
@@ -34,8 +30,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
-    listener::HttpRequest,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 const VALIDATION_FAILED: &str = "SCHEDULED_PROMPT_VALIDATION_FAILED";
@@ -47,30 +42,22 @@ fn expected_revision(value: &Value) -> Option<u64> {
 }
 
 fn scheduled_prompt_error(error: &(dyn Error + 'static)) -> RouteResult {
-    let response = if let Some(error) = error.downcast_ref::<ScheduledPromptDomainError>() {
-        json_error(
+    if let Some(error) = error.downcast_ref::<ScheduledPromptDomainError>() {
+        Ok(json_error(
             &error.message,
             f64::from(error.status),
             Some(&error.code),
             Some(error.retryable),
             None,
         )?
+        .map(Some))
     } else {
-        json_error_from_unknown(ErrorInput::Error(error), None, None, None)?
-    };
-    Ok(response.map(Some))
+        unknown_error_response(error)
+    }
 }
 
 fn validation_failed(message: &'static str) -> RouteResult {
     Ok(route_error(message, 400.0, Some(VALIDATION_FAILED), None))
-}
-
-async fn read_body(request: HttpRequest) -> Result<Value, Box<dyn Error>> {
-    match parse_json_body(request).await {
-        Ok(body) => Ok(body),
-        Err(JsonBodyError::Malformed(error)) => Err(error.into()),
-        Err(JsonBodyError::Read(error)) => Err(error as Box<dyn Error>),
-    }
 }
 
 fn render_prompt(body: &Value, clock: &dyn Clock) -> RouteResult {
@@ -106,7 +93,7 @@ pub fn create_scheduled_prompt_render_routes(clock: Rc<dyn Clock>) -> RouteMap<R
     let render = Route::new(Default::default(), move |request, _, _| {
         let clock = Rc::clone(&clock);
         async move {
-            let body = read_body(request).await?;
+            let body = read_json_body(request).await?;
             render_prompt(&body, &*clock).or_else(|error| scheduled_prompt_error(error.as_ref()))
         }
     });
@@ -172,7 +159,7 @@ pub fn create_scheduled_prompt_routes(
         let route = Route::new(Default::default(), move |request, _, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
-                let body = read_body(request).await?;
+                let body = read_json_body(request).await?;
                 // The original lets an admitted write settle after a client disconnects.
                 let writing = Rc::clone(&scheduler);
                 scheduler

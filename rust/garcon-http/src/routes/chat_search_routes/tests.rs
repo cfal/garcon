@@ -185,7 +185,7 @@ async fn run_route(operation: &str, body: &Value, state: &str) -> Value {
         "search" => deps.post_search_chats(body, &signal).await,
         "navigate" => deps
             .post_search_navigate(body)
-            .or_else(|error| error_response(error.as_ref())),
+            .or_else(|error| unknown_error_response(error.as_ref())),
         "status" => Ok(json_response(
             StatusCode::OK,
             &current_search_status(deps.search_index.as_deref()),

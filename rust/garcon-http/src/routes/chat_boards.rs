@@ -2,12 +2,7 @@
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{
-    chat_board_error::{ChatBoardDomainError, as_chat_board_error},
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error_from_unknown,
-};
+use garcon_base::chat_board_error::{ChatBoardDomainError, as_chat_board_error};
 use garcon_contract::chat_boards::{
     CHAT_BOARD_ERROR_CODES, ChatBoardCatalog, ChatBoardMutationResponse, CreateChatBoardRequest,
     CreateChatBoardResponse, DeleteChatBoardRequest, ReorderChatBoardsRequest,
@@ -21,9 +16,8 @@ use serde_json::{Map, Value};
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::malformed_json_response,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 #[derive(Clone, Copy)]
@@ -45,11 +39,7 @@ pub fn create_chat_board_routes(service: &Rc<ChatBoardService>) -> RouteMap<Rout
         Route::new(Default::default(), move |request, _, _| {
             let service = service.clone();
             async move {
-                let value = match parse_json_body(request).await {
-                    Ok(value) => value,
-                    Err(JsonBodyError::Malformed(_)) => return Ok(malformed_json_response()),
-                    Err(JsonBodyError::Read(error)) => return Err::<_, Box<dyn Error>>(error),
-                };
+                let value = read_json_body(request).await?;
                 match mutate(&service, operation, &value).await {
                     Ok(response) => Ok(response),
                     Err(error) => error_response(error.as_ref()),
@@ -188,5 +178,5 @@ fn error_response(error: &(dyn Error + 'static)) -> RouteResult {
             },
         )?);
     }
-    Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None)?.map(Some))
+    unknown_error_response(error)
 }

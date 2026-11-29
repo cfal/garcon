@@ -2,9 +2,7 @@
 
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError, errors::ErrorInput, http_error::json_error_from_unknown,
-};
+use garcon_base::domain_error::DomainError;
 use garcon_chats::{
     chat_message_reader::{ResendCandidates, TranscriptPageReader},
     chat_processing_activity::ChatProcessingActivity,
@@ -26,7 +24,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, unknown_error_response},
 };
 
 use super::transcript_history_error::{stale_transcript_view, transcript_history_error};
@@ -127,7 +125,7 @@ async fn get_messages(
 }
 
 fn invalid(error: DomainError) -> RouteResult {
-    Ok(json_error_from_unknown(ErrorInput::Error(&error), None, None, None)?.map(Some))
+    unknown_error_response(&error)
 }
 
 #[derive(Debug, PartialEq, Eq)]
