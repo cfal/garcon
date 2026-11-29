@@ -65,6 +65,24 @@ describe('startServer', () => {
     expect(Bun.which('gh', { PATH: join(gh.dirs.root, 'bin') })).toBe(join(gh.dirs.root, 'bin', 'gh'));
   });
 
+  test('seeds an unborn main branch for initial commits', async () => {
+    const { dirs } = await start({ account: 'none', projectFixture: 'git-empty' });
+    expect(await runFixtureGit(dirs.projectDir, 'symbolic-ref', '--short', 'HEAD')).toBe('main\n');
+    await expect(runFixtureGit(dirs.projectDir, 'rev-parse', '--verify', 'HEAD')).rejects.toThrow('Needed a single revision');
+    expect(await readdir(dirs.projectDir)).toEqual(['.git']);
+  });
+
+  test('seeds a local remote with an unseen fast-forward and a divergent change', async () => {
+    const { dirs } = await start({ account: 'none', projectFixture: 'git-remote' });
+    const git = (...args: string[]) => runFixtureGit(dirs.projectDir, ...args);
+    expect(await git('remote', 'get-url', 'origin')).toBe(`${join(dirs.root, 'remote.git')}\n`);
+    expect(await git('rev-parse', 'main')).toBe(await git('rev-parse', 'origin/main'));
+    await git('fetch', 'origin');
+    expect(await git('diff', '--name-only', 'main', 'origin/main')).toBe('remote.txt\n');
+    expect(await git('diff', '--name-only', 'diverged-local', 'origin/diverged')).toBe('example.txt\n');
+    expect(await git('rev-parse', '--symbolic-full-name', 'diverged-local@{upstream}')).toBe('refs/remotes/origin/diverged\n');
+  });
+
   test('exposes only private links to sh, bash and git, regardless of the parent PATH', async () => {
     const harnessPath = process.env.PATH;
     process.env.PATH = '/agent-clis-on-this-machine:/usr/bin:/bin';
@@ -94,6 +112,22 @@ describe('startServer', () => {
       .toEqual({ needsSetup: false, isAuthenticated: false, authDisabled: false });
     const stored = JSON.parse(await readFile(join(server.dirs.configDir, 'auth.json'), 'utf8')) as { username?: string };
     expect(stored.username).toBe('parity');
+  });
+
+  test('restarts as a new process on the same directories, with the session it took', async () => {
+    const server = await start();
+    await fetch(`${server.baseUrl}/api/v1/things`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'kept' }),
+    });
+    const restarted = await server.restart();
+    started.push(restarted);
+    expect(restarted.dirs).toEqual(server.dirs);
+    expect(restarted.token).toBe(server.token);
+    expect(restarted.pid).not.toBe(server.pid);
+    // The first process saved what it held when it stopped, and the second one loaded it.
+    expect(await (await fetch(`${restarted.baseUrl}/api/v1/things`)).json()).toMatchObject({ items: [{ id: expect.any(String) }] });
+    // The first process is gone.
+    await expect(fetch(`${server.baseUrl}/api/v1/auth/status`, { signal: AbortSignal.timeout(2_000) })).rejects.toThrow();
   });
 
   test('seeds files under config/ and workspace/ with the modes the original gives its own', async () => {

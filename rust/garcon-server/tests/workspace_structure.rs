@@ -202,3 +202,30 @@ fn single_role_binaries_stay_thin_mains() {
         );
     }
 }
+
+#[test]
+fn a_test_support_feature_is_requested_only_by_a_dev_dependency() {
+    let metadata = metadata();
+    let members = strings(&metadata["workspace_members"]);
+    let mut violations = Vec::new();
+    for package in metadata["packages"].as_array().expect("workspace packages") {
+        let Some(id) = package["id"].as_str() else {
+            continue;
+        };
+        if !members.contains(&id) {
+            continue;
+        }
+        for dependency in package["dependencies"].as_array().into_iter().flatten() {
+            let dev_only = dependency["kind"].as_str() == Some("dev");
+            let test_support = strings(&dependency["features"]).contains(&"test-support");
+            if test_support && !dev_only {
+                violations.push(format!(
+                    "{} requests the test-support feature of {} outside a dev-dependency",
+                    package["name"].as_str().unwrap_or(id),
+                    dependency["name"].as_str().unwrap_or("?"),
+                ));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}

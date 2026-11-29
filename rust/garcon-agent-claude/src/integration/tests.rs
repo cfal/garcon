@@ -19,6 +19,8 @@ use serde_json::json;
 use tokio::{fs, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
+mod forking;
+
 #[derive(Default)]
 struct Environment {
     reads: RefCell<Vec<String>>,
@@ -347,8 +349,6 @@ async fn usage_history_propagates_a_lazy_config_directory_read_failure() {
 #[cfg(unix)]
 #[tokio::test]
 async fn single_query_uses_the_configured_binary_and_removes_its_isolated_directory() {
-    use std::os::unix::fs::PermissionsExt;
-
     use garcon_contract::chat_modes::ThinkingMode;
     use garcon_interface::services::AgentSingleQueryRequest;
     use garcon_js::Number;
@@ -356,7 +356,7 @@ async fn single_query_uses_the_configured_binary_and_removes_its_isolated_direct
     LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join("fake-claude-query");
-        fs::write(&binary, r#"#!/bin/sh
+        garcon_cases::fixtures::write_executable(&binary, r#"#!/bin/sh
 if [ "$1" = --version ]; then
   printf '%s\n' '2.1.238 (Claude Code)'
   exit 0
@@ -364,8 +364,7 @@ fi
 [ "$*" = '--print --no-session-persistence --model haiku --permission-mode default -p synthetic prompt' ] || exit 3
 printf '%s\n' "$PWD" > "$CLAUDE_CONFIG_DIR/query-cwd"
 printf ' synthetic answer \n'
-"#).await.unwrap();
-        fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).await.unwrap();
+"#, 0o700).unwrap();
         let environment = Rc::new(Environment {
             values: IndexMap::from([
                 ("CLAUDE_BINARY".into(), binary.to_string_lossy().into_owned()),

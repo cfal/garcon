@@ -130,6 +130,40 @@ mod tests {
     }
 
     #[test]
+    fn format_declarations_are_validated_and_only_own_model_names_override_plain_text() {
+        use crate::chat_types::{ChatMessage, parse_chat_message};
+
+        assert!(is_input_format_by_model(
+            &json!({"notes": "plain", "markdown": "markdown"})
+        ));
+        for invalid in [
+            Value::Null,
+            json!([]),
+            json!({"notes": "html"}),
+            json!({"": "markdown"}),
+        ] {
+            assert!(!is_input_format_by_model(&invalid), "{invalid}");
+        }
+        assert_eq!(
+            literal_input_format(&declared(&[("markdown", "markdown")]), "markdown").as_str(),
+            Some("markdown")
+        );
+        assert_eq!(
+            literal_input_format(&declared(&[]), "constructor").as_str(),
+            Some("plain")
+        );
+        let message = parse_chat_message(&json!({
+            "type": "user-message", "content": "note", "metadata": {"contentFormat": "html"},
+        }))
+        .unwrap()
+        .unwrap();
+        let ChatMessage::User(user) = message else {
+            panic!("expected a user message");
+        };
+        assert!(user.metadata.is_none());
+    }
+
+    #[test]
     fn a_declaration_is_returned_as_it_is_stored() {
         let stored: InputFormatByModel = json!({
             "__proto__": "markdown",
@@ -163,6 +197,14 @@ mod tests {
 
     #[test]
     fn literal_execution_and_durable_markdown_presentation_are_independent() {
+        use crate::chat_types::parse_chat_message;
+
+        let note = json!({
+            "type": "user-message", "timestamp": "2026-01-01T00:00:00Z", "content": "**Synthetic note**",
+            "metadata": {"contentMode": "literal", "contentFormat": "markdown", "clientMessageId": "synthetic-input"},
+        });
+        let parsed = parse_chat_message(&note).unwrap().unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), note);
         // `new UserMessage('', '**Command**', undefined, { contentMode: 'literal' })`.
         assert!(is_plain_text_input(Some(
             &json!({ "contentMode": "literal" })

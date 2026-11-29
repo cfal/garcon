@@ -20,6 +20,7 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_transient_feed::ChatTransientFeedMutation,
     chat_types::{ChatMessage, ChatProcessingPhase},
+    chat_view::ResendCandidate,
     ws_events::{
         ChatActivityUpdatedMessage, ChatExecutionControlUpdatedMessage, ChatListInvalidationReason,
         ChatListRefreshRequestedMessage, ChatMessagesMessage, ChatPreamblesInvalidatedMessage,
@@ -41,6 +42,7 @@ use garcon_ledger::{
         PermissionActionability as LedgerPermissionActionability, RetiredPermissionControl,
         TranscriptCommitEvent, TranscriptLedgerService,
     },
+    store::TranscriptWatermark,
 };
 use tokio::sync::oneshot;
 
@@ -52,6 +54,8 @@ pub type ChatExecutionControlPublisher = dyn Fn(
 ) -> ExecutorResult<()>;
 pub type ReplaceChatMetadata =
     dyn Fn(ChatId, String) -> LocalBoxFuture<'static, ExecutorResult<()>>;
+pub type QueuedResendCandidates =
+    dyn Fn(&str, &TranscriptWatermark) -> ExecutorResult<Vec<ResendCandidate>>;
 
 pub struct ServerEventWiringDeps {
     pub registry: Rc<ChatRegistry>,
@@ -62,6 +66,7 @@ pub struct ServerEventWiringDeps {
     pub activities: Rc<ActivityTracker>,
     pub replace_metadata: Rc<ReplaceChatMetadata>,
     pub resend_candidates: Rc<ResendCandidates>,
+    pub queued_resend_candidates: Rc<QueuedResendCandidates>,
     pub publish: Rc<ChatEventPublisher>,
     pub publish_execution_control: Rc<ChatExecutionControlPublisher>,
 }
@@ -451,7 +456,24 @@ impl ServerEventWiring {
                 None,
             )?;
         }
-        let candidates = if self.deps.processing.phase(chat_id).is_none() {
+        let candidates = if matches!(
+            event,
+            TranscriptCommitEvent::Rows {
+                queued_input: true,
+                ..
+            }
+        ) {
+            // Dequeue commits the input before starting its turn. Fanout may
+            // run after either activation or more commits; neither changes the
+            // candidates at the dequeue's causal boundary.
+            (self.deps.queued_resend_candidates)(
+                chat_id,
+                &TranscriptWatermark {
+                    view_id: view_id.clone(),
+                    ordinal: last.ordinal,
+                },
+            )?
+        } else if self.deps.processing.phase(chat_id).is_none() {
             (self.deps.resend_candidates)(chat_id)?
         } else {
             vec![]

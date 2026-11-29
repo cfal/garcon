@@ -22,47 +22,47 @@ another name is named, and still needs the original's name.
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
 | establishes the event stream before creating or prompting a session | `integration-tests/tests/server/opencode-event-stream.test.ts` "does not create a session or prompt before the global connected frame". |
-| rejects a stream that ends before server.connected | Missing. |
-| times out a stream that never reaches server.connected | Missing. |
-| fails a running turn when the connected event stream stops delivering heartbeats | `src/agents/opencode/global_event_listener/tests.rs` `heartbeat_timeout_fails_turns_once_against_the_connected_instance_generation` carries this title under another name; it still needs the original's name. |
+| rejects a stream that ends before server.connected | `src/agents/opencode/opencode/tests/abort.rs` `rejects_a_stream_that_ends_before_server_connected`. |
+| times out a stream that never reaches server.connected | `src/agents/opencode/opencode/tests/abort.rs` `times_out_a_stream_that_never_reaches_server_connected`. |
+| fails a running turn when the connected event stream stops delivering heartbeats | `src/agents/opencode/opencode/tests/abort.rs` `fails_a_running_turn_when_the_connected_event_stream_stops_delivering_heartbeats`. |
 | keeps the turn running until the provider acknowledges the abort | `integration-tests/tests/server/opencode-scripted-interrupt.test.ts` "stops a held active model turn exactly once and recovers on the next turn". |
-| reports a rejected provider abort without retiring the running turn | Missing. |
-| does not report the aborted first prompt as a provider failure | Missing. |
-| does not relabel a late aborted prompt failure as its successor | Missing. |
-| attributes reused-session output and idle events to the exact provider message | Missing. pure attribution is recorded in `turn-events` (`eventBelongsToTurn`); the runtime scenario is not. |
-| ignores durable sync frames while completing a turn from global envelopes | `src/agents/opencode/sdk_client.rs` `global_stream_filters_sync_and_publishes_only_after_connected` carries this title under another name; it still needs the original's name. |
-| binds only the user message that owns the submitted prompt part | Missing. |
-| does not leave a rejected turn waiter unhandled while prompt submission is pending | Missing. |
-| cancels an older reconnect timer when user admission starts a replacement listener | Missing. |
-| replaces a dead instance after a reconnect cannot reach server.connected | Missing. |
-| retires a dead instance and respawns on the next demand without arming the cooldown | `src/agents/opencode/opencode/tests.rs` `process_death_fails_waiters_once_and_fences_late_activation` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-provider-failures.test.ts` "restarts a killed server process and starts a new chat immediately". |
-| fails an active turn exactly once when the stream ends and the process exits together | `src/agents/opencode/opencode/tests.rs` `process_death_fails_waiters_once_and_fences_late_activation` carries this title under another name; it still needs the original's name. |
-| ignores a stream end that arrives after the process exit already retired the instance | Missing. |
-| creates exactly one replacement for concurrent demand after death | Missing. |
-| disarms a cooldown that an in-flight start armed during the death window | Missing. |
-| rejects an admission whose session create resolves after the instance died | `src/agents/opencode/opencode/tests.rs` `late_session_create_is_retained_for_cleanup_without_publication` carries this title under another name; it still needs the original's name. |
-| rejects a resume that crosses instance retirement before prompting | Missing. |
-| rejects a start whose execution admission crosses the retirement, without activating | `src/agents/opencode/opencode/tests.rs` `process_death_fails_waiters_once_and_fences_late_activation` carries this title under another name; it still needs the original's name. |
-| rejects a resume whose execution admission crosses the retirement, with one terminal | Missing. |
-| ignores termination caused by a deliberate shutdown close | `src/agents/opencode/opencode/tests.rs` `deliberately_closed_process_exit_preserves_cooldown` carries this title under another name; it still needs the original's name. |
+| reports a rejected provider abort without retiring the running turn | `src/agents/opencode/opencode/tests/abort.rs` `reports_a_rejected_provider_abort_without_retiring_the_running_turn`. |
+| does not report the aborted first prompt as a provider failure | `src/agents/opencode/opencode/tests/abort.rs` `does_not_report_the_aborted_first_prompt_as_a_provider_failure`. |
+| does not relabel a late aborted prompt failure as its successor | `src/agents/opencode/opencode/tests/abort.rs` `does_not_relabel_a_late_aborted_prompt_failure_as_its_successor`. |
+| attributes reused-session output and idle events to the exact provider message | `src/agents/opencode/opencode/tests/abort.rs` `attributes_reused_session_output_and_idle_events_to_the_exact_provider_message`. |
+| ignores durable sync frames while completing a turn from global envelopes | `src/agents/opencode/opencode/tests/abort.rs` `ignores_durable_sync_frames_while_completing_a_turn_from_global_envelopes`. |
+| binds only the user message that owns the submitted prompt part | `src/agents/opencode/opencode/tests/abort.rs` `binds_only_the_user_message_that_owns_the_submitted_prompt_part`. |
+| does not leave a rejected turn waiter unhandled while prompt submission is pending | `src/agents/opencode/opencode/tests/abort/retirement.rs` `does_not_leave_a_rejected_turn_waiter_unhandled_while_prompt_submission_is_pending`. |
+| cancels an older reconnect timer when user admission starts a replacement listener | `src/agents/opencode/opencode/tests/abort/retirement.rs` `cancels_an_older_reconnect_timer_when_user_admission_starts_a_replacement_listener`. |
+| replaces a dead instance after a reconnect cannot reach server.connected | `src/agents/opencode/opencode/tests/abort/retirement.rs` `replaces_a_dead_instance_after_a_reconnect_cannot_reach_server_connected`. |
+| retires a dead instance and respawns on the next demand without arming the cooldown | `src/agents/opencode/opencode/tests/abort/retirement.rs` `retires_a_dead_instance_and_respawns_on_the_next_demand_without_arming_the_cooldown`. |
+| fails an active turn exactly once when the stream ends and the process exits together | `src/agents/opencode/opencode/tests/abort/retirement.rs` `fails_an_active_turn_exactly_once_when_the_stream_ends_and_the_process_exits_together`. |
+| ignores a stream end that arrives after the process exit already retired the instance | `src/agents/opencode/opencode/tests/abort/retirement.rs` `ignores_a_stream_end_that_arrives_after_the_process_exit_already_retired_the_instance`. |
+| creates exactly one replacement for concurrent demand after death | `src/agents/opencode/opencode/tests/abort/retirement.rs` `creates_exactly_one_replacement_for_concurrent_demand_after_death`. |
+| disarms a cooldown that an in-flight start armed during the death window | `src/agents/opencode/opencode/tests/abort/retirement.rs` `disarms_a_cooldown_that_an_in_flight_start_armed_during_the_death_window`. |
+| rejects an admission whose session create resolves after the instance died | `src/agents/opencode/opencode/tests.rs` `rejects_an_admission_whose_session_create_resolves_after_the_instance_died`. |
+| rejects a resume that crosses instance retirement before prompting | `src/agents/opencode/opencode/tests/abort/retirement.rs` `rejects_a_resume_that_crosses_instance_retirement_before_prompting`. |
+| rejects a start whose execution admission crosses the retirement, without activating | `src/agents/opencode/opencode/tests.rs` `rejects_a_start_whose_execution_admission_crosses_the_retirement_without_activating`. |
+| rejects a resume whose execution admission crosses the retirement, with one terminal | `src/agents/opencode/opencode/tests/abort/retirement.rs` `rejects_a_resume_whose_execution_admission_crosses_the_retirement_with_one_terminal`. |
+| ignores termination caused by a deliberate shutdown close | `src/agents/opencode/opencode/tests/abort/retirement.rs` `ignores_termination_caused_by_a_deliberate_shutdown_close`. |
 | fails an owned turn exactly when the provider event stream ends | `integration-tests/tests/server/opencode-event-stream.test.ts` "fails an active turn before reconnect and ignores late events from the retired turn". |
 | fails a running turn on its named assistant error | `integration-tests/tests/server/opencode-scripted-interrupt.test.ts` "surfaces the failure and recovers on the next turn". |
-| fails a starting turn when its named assistant is unexpectedly aborted | Missing. |
-| fails an unexpectedly aborted continuation and recovers without quiescing it | Missing. |
-| fails an unexpectedly aborted manual compaction | Missing. |
-| fails a context overflow that reaches idle without successful compaction | Missing. |
-| settles the pending turn waiter with the session error without an unhandled rejection | Missing. |
-| ignores a session.error that arrives after the session was aborted | Missing. |
-| retains a stream-failed turn through idle purging until successor quiescence | Missing. |
+| fails a starting turn when its named assistant is unexpectedly aborted | `src/agents/opencode/opencode/tests/abort.rs` `fails_a_starting_turn_when_its_named_assistant_is_unexpectedly_aborted`. |
+| fails an unexpectedly aborted continuation and recovers without quiescing it | `src/agents/opencode/opencode/tests/abort.rs` `fails_an_unexpectedly_aborted_continuation_and_recovers_without_quiescing_it`. |
+| fails an unexpectedly aborted manual compaction | `src/agents/opencode/opencode/tests/abort.rs` `fails_an_unexpectedly_aborted_manual_compaction`. |
+| fails a context overflow that reaches idle without successful compaction | `src/agents/opencode/opencode/tests/abort.rs` `fails_a_context_overflow_that_reaches_idle_without_successful_compaction`. |
+| settles the pending turn waiter with the session error without an unhandled rejection | `src/agents/opencode/opencode/tests/abort.rs` `settles_the_pending_turn_waiter_with_the_session_error_without_an_unhandled_rejection`. |
+| ignores a session.error that arrives after the session was aborted | `src/agents/opencode/opencode/tests/abort.rs` `ignores_a_session_error_that_arrives_after_the_session_was_aborted`. |
+| retains a stream-failed turn through idle purging until successor quiescence | `src/agents/opencode/opencode/tests/abort/retirement.rs` `retains_a_stream_failed_turn_through_idle_purging_until_successor_quiescence`. |
 | ignores a retired turn\'s named aborted assistant while a successor is running | `integration-tests/tests/server/opencode-event-stream.test.ts` "fails an active turn before reconnect and ignores late events from the retired turn". |
 | keeps an acknowledged Stop silent when its named aborted assistant arrives | `integration-tests/tests/server/opencode-scripted-interrupt.test.ts` "stops a held active model turn exactly once and recovers on the next turn". |
-| keeps a recorded abort silent when prompt transport fails during Stop | Missing. |
-| does not finish the turn when its named completion arrives before abort resolves | Missing. |
-| replays a deferred named completion when the provider rejects the abort | Missing. |
-| preserves a named provider failure when a rejected abort releases it | Missing. |
-| fails a named abort consistently when its terminal arrives ${ordering} Stop rejection | Missing. |
-| fails a deferred abort when successor quiescence is rejected | Missing. |
-| coalesces a user Stop onto successor quiescence | Missing. |
+| keeps a recorded abort silent when prompt transport fails during Stop | `src/agents/opencode/opencode/tests/abort.rs` `keeps_a_recorded_abort_silent_when_prompt_transport_fails_during_stop`. |
+| does not finish the turn when its named completion arrives before abort resolves | `src/agents/opencode/opencode/tests/abort.rs` `does_not_finish_the_turn_when_its_named_completion_arrives_before_abort_resolves`. |
+| replays a deferred named completion when the provider rejects the abort | `src/agents/opencode/opencode/tests/abort.rs` `replays_a_deferred_named_completion_when_the_provider_rejects_the_abort`. |
+| preserves a named provider failure when a rejected abort releases it | `src/agents/opencode/opencode/tests/abort.rs` `preserves_a_named_provider_failure_when_a_rejected_abort_releases_it`. |
+| fails a named abort consistently when its terminal arrives ${ordering} Stop rejection | `src/agents/opencode/opencode/tests/abort.rs` `fails_a_named_abort_consistently_when_its_terminal_arrives_before_stop_rejection` and `fails_a_named_abort_consistently_when_its_terminal_arrives_after_stop_rejection`. |
+| fails a deferred abort when successor quiescence is rejected | `src/agents/opencode/opencode/tests/abort.rs` `fails_a_deferred_abort_when_successor_quiescence_is_rejected`. |
+| coalesces a user Stop onto successor quiescence | `src/agents/opencode/opencode/tests/abort.rs` `coalesces_a_user_stop_onto_successor_quiescence`. |
 | surfaces SDK stream errors instead of silently reconnecting | `integration-tests/tests/server/opencode-event-stream.test.ts` "fails an active turn before reconnect and ignores late events from the retired turn". |
 ## auth.test.js
 
@@ -83,30 +83,30 @@ another name is named, and still needs the original's name.
 | --- | --- |
 | creates a native OpenCode fork through the SDK | `integration-tests/tests/server/opencode-scripted-fork-matrix.test.ts` "forks immediately after the first turn settles and reforks the child"; `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "forks the whole session and isolates later source and fork turns". |
 | lets a native fork outlive the ordinary OpenCode request timeout | `integration-tests/tests/server/opencode-scripted-fork-timeout.test.ts` "waits for native replay beyond the ordinary request timeout without warning spam". |
-| rejects admission during cold startup without later calling the provider fork | Missing. |
+| rejects admission during cold startup without later calling the provider fork | `src/agents/opencode/opencode/tests/fork.rs` `rejects_admission_during_cold_startup_without_later_calling_the_provider_fork`. |
 | waits for an admitted native fork and deletes its child after cancellation | `integration-tests/tests/server/opencode-scripted-fork-timeout.test.ts` "finishes replay and deletes the native child when fork-run admission is stopped". |
-| preserves cancellation when the native fork request rejects without a child | Missing. |
-| preserves cancellation when the native fork returns an error without a child | Missing. |
-| keeps the endpoint alive through shutdown until a cancelled native fork is cleaned up | Missing. |
-| bounds shutdown when a native fork never produces a child id | Missing. |
-| warns when shutdown loses a retained child deletion after fast cleanup failure | Missing. |
-| bounds shutdown around an explicit child deletion still in flight | Missing. |
-| deletes a cancelled late fork through an already-installed replacement endpoint | `src/agents/opencode/endpoint_coordinator/tests.rs` `a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_session` carries this title under another name; it still needs the original's name. |
-| retries a cancelled fork deletion that rejects after endpoint replacement | Missing. |
-| routes native fork requests through the source project directory | `src/agents/opencode/endpoint_coordinator/tests.rs` `a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_session` carries this title under another name; it still needs the original's name. |
-| passes the exclusive message boundary through to the provider fork | `src/agents/opencode/endpoint_coordinator/tests.rs` `a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_session` carries this title under another name; it still needs the original's name. |
-| rejects missing source session ids before starting OpenCode | Missing. |
-| rejects fork responses without a session id | Missing. typed reply parsing is recorded in `sdk-result`; the fork outcome is not. |
-| surfaces OpenCode fork error responses as typed retryable failures | Missing. typed reply parsing is recorded in `sdk-result`; the fork outcome is not. |
-| refuses a fork of a session the provider cannot return as source-missing | Missing. `src/agents/opencode/forking.rs` `distinguishes_a_missing_source_from_an_unsettled_row` covers the boundary helper only. |
+| preserves cancellation when the native fork request rejects without a child | `src/agents/opencode/opencode/tests/fork.rs` `preserves_cancellation_when_the_native_fork_request_rejects_without_a_child`. |
+| preserves cancellation when the native fork returns an error without a child | `src/agents/opencode/opencode/tests/fork.rs` `preserves_cancellation_when_the_native_fork_returns_an_error_without_a_child`. |
+| keeps the endpoint alive through shutdown until a cancelled native fork is cleaned up | `src/agents/opencode/opencode/tests/fork.rs` `keeps_the_endpoint_alive_through_shutdown_until_a_cancelled_native_fork_is_cleaned_up`. |
+| bounds shutdown when a native fork never produces a child id | `src/agents/opencode/opencode/tests/fork.rs` `bounds_shutdown_when_a_native_fork_never_produces_a_child_id`. |
+| warns when shutdown loses a retained child deletion after fast cleanup failure | `src/agents/opencode/opencode/tests/fork.rs` `warns_when_shutdown_loses_a_retained_child_deletion_after_fast_cleanup_failure`. |
+| bounds shutdown around an explicit child deletion still in flight | `src/agents/opencode/opencode/tests/fork.rs` `bounds_shutdown_around_an_explicit_child_deletion_still_in_flight`. |
+| deletes a cancelled late fork through an already-installed replacement endpoint | `src/agents/opencode/opencode/tests/fork.rs` `deletes_a_cancelled_late_fork_through_an_already_installed_replacement_endpoint`. |
+| retries a cancelled fork deletion that rejects after endpoint replacement | `src/agents/opencode/opencode/tests/fork.rs` `retries_a_cancelled_fork_deletion_that_rejects_after_endpoint_replacement`. |
+| routes native fork requests through the source project directory | `src/agents/opencode/opencode/tests/fork.rs` `routes_native_fork_requests_through_the_source_project_directory`. |
+| passes the exclusive message boundary through to the provider fork | `src/agents/opencode/opencode/tests/fork.rs` `passes_the_exclusive_message_boundary_through_to_the_provider_fork`. |
+| rejects missing source session ids before starting OpenCode | `src/agents/opencode/opencode/tests/fork.rs` `rejects_missing_source_session_ids_before_starting_opencode`. |
+| rejects fork responses without a session id | `src/agents/opencode/opencode/tests/fork.rs` `rejects_fork_responses_without_a_session_id`. |
+| surfaces OpenCode fork error responses as typed retryable failures | `src/agents/opencode/opencode/tests/fork.rs` `surfaces_opencode_fork_error_responses_as_typed_retryable_failures`. |
+| refuses a fork of a session the provider cannot return as source-missing | `src/agents/opencode/opencode/tests/fork.rs` `refuses_a_fork_of_a_session_the_provider_cannot_return_as_source_missing`. |
 | applies the chat permission mode to the forked session | `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "carries the chat permission mode into the forked native session". |
-| lets the fork permission update outlive the ordinary request timeout | Missing. |
-| deletes the child and preserves cancellation during the permission update | Missing. |
-| deletes the child when a successful permission update races admission cancellation | Missing. |
-| deletes the forked session when the permission update fails | Missing. |
-| does not touch session update when no permission mode is given | Missing. |
-| retains the forked session deletion when the endpoint dies and replays it on the replacement | Missing. |
-| retains an explicit fork discard and replays it on a replacement endpoint | Missing. |
+| lets the fork permission update outlive the ordinary request timeout | `src/agents/opencode/opencode/tests/fork.rs` `lets_the_fork_permission_update_outlive_the_ordinary_request_timeout`. |
+| deletes the child and preserves cancellation during the permission update | `src/agents/opencode/opencode/tests/fork.rs` `deletes_the_child_and_preserves_cancellation_during_the_permission_update`. |
+| deletes the child when a successful permission update races admission cancellation | `src/agents/opencode/opencode/tests/fork.rs` `deletes_the_child_when_a_successful_permission_update_races_admission_cancellation`. |
+| deletes the forked session when the permission update fails | `src/agents/opencode/opencode/tests/fork.rs` `deletes_the_forked_session_when_the_permission_update_fails`. |
+| does not touch session update when no permission mode is given | `src/agents/opencode/opencode/tests/fork.rs` `does_not_touch_session_update_when_no_permission_mode_is_given`. |
+| retains the forked session deletion when the endpoint dies and replays it on the replacement | `src/agents/opencode/opencode/tests/fork.rs` `retains_the_forked_session_deletion_when_the_endpoint_dies_and_replays_it_on_the_replacement`. |
+| retains an explicit fork discard and replays it on a replacement endpoint | `src/agents/opencode/opencode/tests/fork.rs` `retains_an_explicit_fork_discard_and_replays_it_on_a_replacement_endpoint`. |
 | creates new sessions and submits the first prompt in the project directory | `integration-tests/tests/server/opencode-scripted-model.test.ts` "completes concurrent chats in two project directories without cross-attribution". |
 | fails resumed turns when OpenCode returns a missing session result | `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "fails resume when the fixture-owned native database no longer contains the session". |
 ## forking.test.js
@@ -114,21 +114,21 @@ another name is named, and still needs the original's name.
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
 | forks the whole session without a boundary and encodes the forked session | `integration-tests/tests/server/opencode-scripted-fork-matrix.test.ts` "forks immediately after the first turn settles and reforks the child". |
-| deletes a native child before surfacing post-start admission cancellation | Missing. |
+| deletes a native child before surfacing post-start admission cancellation | `src/agents/opencode/opencode/tests/forking.rs` `deletes_a_native_child_before_surfacing_post_start_admission_cancellation`. |
 | applies the request permission mode to the forked native session | `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "carries the chat permission mode into the forked native session". |
-| bounds a part anchor just past its owning message | `src/agents/opencode/forking.rs` `uses_the_message_after_the_anchor_and_omits_a_tip_boundary` carries this title under another name; it still needs the original's name. |
-| preserves admission cancellation during boundary lookup | Missing. |
-| rejects boundary admission during cold startup without later reading or forking | Missing. |
-| preserves cancellation when boundary lookup resolves without a usable anchor | Missing. |
-| bounds message anchors chronologically and omits the boundary at the tip | `src/agents/opencode/forking.rs` `uses_the_message_after_the_anchor_and_omits_a_tip_boundary` carries this title under another name; it still needs the original's name. |
-| deletes the forked session when receipt retargeting fails after the fork | Missing. |
-| keeps shutdown from closing the endpoint before failed receipt retargeting deletes the child | Missing. |
-| refuses a point fork of a session with no stored messages as source-missing | `src/agents/opencode/forking.rs` `distinguishes_a_missing_source_from_an_unsettled_row` carries this title under another name; it still needs the original's name. |
-| refuses an anchor the provider has not persisted as not settled | `src/agents/opencode/forking.rs` `distinguishes_a_missing_source_from_an_unsettled_row` carries this title under another name; it still needs the original's name. |
+| bounds a part anchor just past its owning message | `src/agents/opencode/forking.rs` `bounds_a_part_anchor_just_past_its_owning_message`. |
+| preserves admission cancellation during boundary lookup | `src/agents/opencode/opencode/tests/forking.rs` `preserves_admission_cancellation_during_boundary_lookup`. |
+| rejects boundary admission during cold startup without later reading or forking | `src/agents/opencode/opencode/tests/forking.rs` `rejects_boundary_admission_during_cold_startup_without_later_reading_or_forking`. |
+| preserves cancellation when boundary lookup resolves without a usable anchor | `src/agents/opencode/opencode/tests/forking.rs` `preserves_cancellation_when_boundary_lookup_resolves_without_a_usable_anchor`. |
+| bounds message anchors chronologically and omits the boundary at the tip | `src/agents/opencode/forking.rs` `bounds_message_anchors_chronologically_and_omits_the_boundary_at_the_tip`. |
+| deletes the forked session when receipt retargeting fails after the fork | `src/agents/opencode/opencode/tests/forking.rs` `deletes_the_forked_session_when_receipt_retargeting_fails_after_the_fork`. |
+| keeps shutdown from closing the endpoint before failed receipt retargeting deletes the child | `src/agents/opencode/opencode/tests/forking.rs` `keeps_shutdown_from_closing_the_endpoint_before_failed_receipt_retargeting_deletes_the_child`. |
+| refuses a point fork of a session with no stored messages as source-missing | `src/agents/opencode/forking.rs` `refuses_a_point_fork_of_a_session_with_no_stored_messages_as_source_missing`. |
+| refuses an anchor the provider has not persisted as not settled | `src/agents/opencode/forking.rs` `refuses_an_anchor_the_provider_has_not_persisted_as_not_settled`. |
 | stays unmaterialized for a sessionless whole-chat fork and refuses a point fork | `integration-tests/tests/server/opencode-scripted-fork-matrix.test.ts` "forks a never-run chat as an unmaterialized child that starts fresh". |
-| retargets a preserved seed receipt onto the forked session | Missing. |
-| deletes the child when successful seed loading races admission cancellation | Missing. |
-| deletes the forked session on discard | Missing. |
+| retargets a preserved seed receipt onto the forked session | `src/agents/opencode/opencode/tests/forking.rs` `retargets_a_preserved_seed_receipt_onto_the_forked_session`. |
+| deletes the child when successful seed loading races admission cancellation | `src/agents/opencode/opencode/tests/forking.rs` `deletes_the_child_when_successful_seed_loading_races_admission_cancellation`. |
+| deletes the forked session on discard | `src/agents/opencode/opencode/tests/forking.rs` `deletes_the_forked_session_on_discard`. |
 ## global-event-listener.test.js
 
 | Original title | Rust counterpart or missing assertion |
@@ -171,16 +171,16 @@ another name is named, and still needs the original's name.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| retires each instance 30 seconds after a catalog refresh becomes idle | Missing. |
-| starts the idle grace period after the last client lease finishes | Missing. `src/agents/opencode/idle_lifecycle.rs` `retirement_waits_for_activity_and_all_owners_on_the_transition_queue` holds a lease and a decision; the grace delay and the settle cases are not. |
-| does not retire while session creation is being admitted | Missing. `src/agents/opencode/idle_lifecycle.rs` `retirement_waits_for_activity_and_all_owners_on_the_transition_queue` holds a lease and a decision; the grace delay and the settle cases are not. |
-| does not retire an instance with an active turn | Missing. `src/agents/opencode/idle_lifecycle.rs` `retirement_waits_for_activity_and_all_owners_on_the_transition_queue` holds a lease and a decision; the grace delay and the settle cases are not. |
-| retires after an unexpectedly aborted turn settles | Missing. |
-| retires after a rejected prompt request settles the turn | Missing. |
-| retires after an acknowledged Stop | Missing. |
-| retires after a rejected Stop settles a completed aborted prompt | Missing. |
-| retires after a rejected Stop releases a deferred terminal from a failed prompt | Missing. |
-| retains a settled session until its pending steering revert is applied | Missing. |
+| retires each instance 30 seconds after a catalog refresh becomes idle | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_each_instance_30_seconds_after_a_catalog_refresh_becomes_idle`. |
+| starts the idle grace period after the last client lease finishes | `src/agents/opencode/opencode/tests/idle_retirement.rs` `starts_the_idle_grace_period_after_the_last_client_lease_finishes`. |
+| does not retire while session creation is being admitted | `src/agents/opencode/opencode/tests/idle_retirement.rs` `does_not_retire_while_session_creation_is_being_admitted`. |
+| does not retire an instance with an active turn | `src/agents/opencode/opencode/tests/idle_retirement.rs` `does_not_retire_an_instance_with_an_active_turn`. |
+| retires after an unexpectedly aborted turn settles | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_after_an_unexpectedly_aborted_turn_settles`. |
+| retires after a rejected prompt request settles the turn | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_after_a_rejected_prompt_request_settles_the_turn`. |
+| retires after an acknowledged Stop | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_after_an_acknowledged_stop`. |
+| retires after a rejected Stop settles a completed aborted prompt | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_after_a_rejected_stop_settles_a_completed_aborted_prompt`. |
+| retires after a rejected Stop releases a deferred terminal from a failed prompt | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_after_a_rejected_stop_releases_a_deferred_terminal_from_a_failed_prompt`. |
+| retains a settled session until its pending steering revert is applied | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retains_a_settled_session_until_its_pending_steering_revert_is_applied`. |
 ## models.test.js
 
 | Original title | Rust counterpart or missing assertion |
@@ -325,21 +325,21 @@ another name is named, and still needs the original's name.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| settles termination once with the first outcome when exit and error both arrive | Missing. |
-| settles termination with the error outcome when error arrives first | Missing. |
-| ignores a late discovery failure from a death-retired generation | Missing. |
-| preserves an armed cooldown when a deliberate close kills a live process | `src/agents/opencode/opencode/tests.rs` `deliberately_closed_process_exit_preserves_cooldown` carries this title under another name; it still needs the original's name. |
-| disarms a cooldown when cleanup closes an already-dead process | Missing. |
-| fences ${admission} when %s discovery crosses death | Missing. |
-| preserves the replacement turn waiter when retired discovery finishes late | Missing. |
-| waits for the turn terminal when the stream fails during discovery | Missing. |
-| publishes exactly one failure when a provider error terminal races the death | Missing. one failure on death is asserted by `process_death_fails_waiters_once_and_fences_late_activation`; the racing provider terminal is not. |
-| skips quiescence for a session whose provider work died with the process | `src/agents/opencode/opencode/tests.rs` `process_death_fails_waiters_once_and_fences_late_activation` carries this title under another name; it still needs the original's name. |
-| retains a created session for the replacement when cleanup hits the dead endpoint | `src/agents/opencode/opencode/tests.rs` `late_session_create_is_retained_for_cleanup_without_publication` carries this title under another name; it still needs the original's name. |
-| fences a one-shot query whose session creation crosses the death | `src/agents/opencode/opencode/tests.rs` `one_shot_fences_a_created_session_on_process_death` carries this title under another name; it still needs the original's name. |
-| never arms the cooldown when stale-cleanup deletion would hang | Missing. |
-| rejects a native fork while the source session is running a compaction | Missing. |
-| fails a manual compaction turn once when the server dies during summarize | Missing. |
+| settles termination once with the first outcome when exit and error both arrive | `src/agents/opencode/server_instance.rs` `settles_termination_once_with_the_first_outcome_when_exit_and_error_both_arrive`. Rust observes one child wait outcome, not separate Node events. |
+| settles termination with the error outcome when error arrives first | `src/agents/opencode/server_instance.rs` `settles_termination_with_the_error_outcome_when_error_arrives_first`. Rust observes one child wait outcome, not separate Node events. |
+| ignores a late discovery failure from a death-retired generation | `src/agents/opencode/opencode/tests/server_death.rs` `ignores_a_late_discovery_failure_from_a_death_retired_generation`. |
+| preserves an armed cooldown when a deliberate close kills a live process | `src/agents/opencode/opencode/tests.rs` `preserves_an_armed_cooldown_when_a_deliberate_close_kills_a_live_process`. |
+| disarms a cooldown when cleanup closes an already-dead process | `src/agents/opencode/opencode/tests/server_death.rs` `disarms_a_cooldown_when_cleanup_closes_an_already_dead_process`. |
+| fences ${admission} when %s discovery crosses death | `src/agents/opencode/opencode/tests/server_death.rs` `fences_admission_when_discovery_crosses_death` (six combinations of start, resume, and one-shot with resolved or rejected discovery). |
+| preserves the replacement turn waiter when retired discovery finishes late | `src/agents/opencode/opencode/tests/server_death.rs` `preserves_the_replacement_turn_waiter_when_retired_discovery_finishes_late`. |
+| waits for the turn terminal when the stream fails during discovery | `src/agents/opencode/opencode/tests/server_death.rs` `waits_for_the_turn_terminal_when_the_stream_fails_during_discovery`. |
+| publishes exactly one failure when a provider error terminal races the death | `src/agents/opencode/opencode/tests/server_death.rs` `publishes_exactly_one_failure_when_a_provider_error_terminal_races_the_death`. |
+| skips quiescence for a session whose provider work died with the process | `src/agents/opencode/opencode/tests/server_death.rs` `skips_quiescence_for_a_session_whose_provider_work_died_with_the_process`. |
+| retains a created session for the replacement when cleanup hits the dead endpoint | `src/agents/opencode/opencode/tests/server_death.rs` `retains_a_created_session_for_the_replacement_when_cleanup_hits_the_dead_endpoint`. |
+| fences a one-shot query whose session creation crosses the death | `src/agents/opencode/opencode/tests.rs` `fences_a_one_shot_query_whose_session_creation_crosses_the_death`. |
+| never arms the cooldown when stale-cleanup deletion would hang | `src/agents/opencode/opencode/tests/server_death.rs` `never_arms_the_cooldown_when_stale_cleanup_deletion_would_hang`. |
+| rejects a native fork while the source session is running a compaction | `src/agents/opencode/opencode/tests/server_death.rs` `rejects_a_native_fork_while_the_source_session_is_running_a_compaction`. |
+| fails a manual compaction turn once when the server dies during summarize | `src/agents/opencode/opencode/tests/server_death.rs` `fails_a_manual_compaction_turn_once_when_the_server_dies_during_summarize`. |
 ## session-activation.test.js
 
 | Original title | Rust counterpart or missing assertion |

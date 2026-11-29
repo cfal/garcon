@@ -61,10 +61,11 @@ function fixedValues(scenario: Scenario): Normalization['fixed'] {
 
 // Starts a fresh server for the scenario and runs its steps and traps in order.
 // Steps share the server, so state built by one step is visible to the next,
-// and a later step can name a value of an earlier step's response. The last
+// and a later step can name a value of an earlier step's response. A restart
+// step stops the server and starts it again on the same directories. The last
 // case is what the server left in config/ and workspace/ after it stopped.
 export async function runScenario(repoRoot: string, build: ServerBuild, scenario: Scenario): Promise<CaseRun[]> {
-  const server = await startServer(repoRoot, build, scenario.server);
+  let server = await startServer(repoRoot, build, scenario.server);
   try {
     const runs: CaseRun[] = [];
     let firstUnportedWrite: string | undefined;
@@ -86,7 +87,21 @@ export async function runScenario(repoRoot: string, build: ServerBuild, scenario
     // One clock for the whole run, so a day does not change between a request and its response.
     const now = new Date();
     const days = dayPlaceholders(scenario.steps, now);
+    // A request's own name of a value comes before the name its response gave it.
+    const stoppedDisk = async (): Promise<Json> => {
+      if (!(await server.shutdown())) throw new Error('the server did not stop within 10 s of SIGTERM');
+      const named = [...carried, ...[...identifiers].filter(([value]) => !carried.has(value))];
+      const normalize = diskNormalizer(server, { carried: named, days, fixed: fixedValues(scenario), clock: now });
+      return diskSnapshot(server.dirs, normalize);
+    };
     for (const step of expandTraps(scenario)) {
+      if (step.restart) {
+        // A stop right after a write leaves deferred saves to the shutdown.
+        const capture = await stoppedDisk();
+        server = await server.restart();
+        append(step, { name: step.name, capture, fallbacks });
+        continue;
+      }
       let placeholders: Placeholders;
       try {
         placeholders = resolvePlaceholders(server, step, captures, now, unavailable);
@@ -122,14 +137,10 @@ export async function runScenario(repoRoot: string, build: ServerBuild, scenario
       append(step, { name: step.name, capture, fallbacks: added.lines, ...(unported ? { unavailable: { kind: 'unported' } } : {}) });
       offset = added.offset;
     }
-    // Deferred writes land on their own before the stop, so the snapshot shows
-    // what the server had written without a shutdown to flush it.
+    // Deferred writes land on their own before the last stop, so the snapshot
+    // shows what the server had written without a shutdown to flush it.
     await Bun.sleep(build.settleMs ?? 0);
-    if (!(await server.shutdown())) throw new Error('the server did not stop within 10 s of SIGTERM');
-    // A request's own name of a value comes before the name its response gave it.
-    const named = [...carried, ...[...identifiers].filter(([value]) => !carried.has(value))];
-    const normalize = diskNormalizer(server, { carried: named, days, fixed: fixedValues(scenario), clock: now });
-    const snapshot = await diskSnapshot(server.dirs, normalize);
+    const snapshot = await stoppedDisk();
     runs.push({
       name: DISK_SNAPSHOT,
       capture: snapshot,

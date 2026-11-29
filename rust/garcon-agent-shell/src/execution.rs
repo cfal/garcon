@@ -194,7 +194,11 @@ impl ShellExecution {
             session_id,
             handle: handle.clone(),
             started_at: self.0.timestamp()?,
-            cancellation: CancellationToken::new(),
+            // The admission signal cancels the invocation as it is cancelled,
+            // not when its task next yields.
+            cancellation: signal
+                .as_ref()
+                .map_or_else(CancellationToken::new, CancellationToken::child_token),
             settled: CancellationToken::new(),
         });
         self.0.handles.bind(&handle, invocation.clone())?;
@@ -204,29 +208,18 @@ impl ShellExecution {
             .insert(chat.clone(), invocation.clone());
         let state = self.0.clone();
         tokio::task::spawn_local(async move {
-            let work = state.run(&invocation, &request, command);
-            tokio::pin!(work);
-            let terminal = if let Some(signal) = signal {
-                tokio::select! {
-                    biased;
-                    _ = signal.cancelled() => {
-                        invocation.cancellation.cancel();
-                        work.await
-                    }
-                    terminal = &mut work => terminal,
-                }
-            } else {
-                work.await
-            };
-            let terminal = terminal.unwrap_or_else(|error| {
-                run_ended(
-                    &request,
-                    AgentRunOutcome::Failed {
-                        error: Some(failure_detail(error.as_ref())),
-                    },
-                    None,
-                )
-            });
+            let terminal = state
+                .run(&invocation, &request, command)
+                .await
+                .unwrap_or_else(|error| {
+                    run_ended(
+                        &request,
+                        AgentRunOutcome::Failed {
+                            error: Some(failure_detail(error.as_ref())),
+                        },
+                        None,
+                    )
+                });
             if state
                 .active(&request.context.chat_id)
                 .is_some_and(|active| Rc::ptr_eq(&active, &invocation))

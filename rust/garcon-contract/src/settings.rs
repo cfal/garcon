@@ -1046,6 +1046,38 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn executor_path_preference_patches_accept_only_explicit_mutable_fields() {
+        const EXECUTOR: &str = "22222222-2222-4222-8222-222222222222";
+        for patch in [
+            json!({"pinnedPaths": ["/project"]}),
+            json!({"defaultPath": "/project"}),
+            json!({"pinnedPaths": []}),
+            json!({}),
+        ] {
+            let input = json!({(EXECUTOR): patch});
+            let parsed = parse_executor_project_preferences_patch(&input).unwrap();
+            assert_eq!(serde_json::to_value(parsed).unwrap(), input);
+        }
+        for invalid in [
+            Value::Null,
+            json!([]),
+            json!({"local": {}}),
+            json!({"invalid": {}}),
+            json!({(EXECUTOR): null}),
+            json!({(EXECUTOR): []}),
+            json!({(EXECUTOR): {"recentPaths": []}}),
+            json!({(EXECUTOR): {"pinnedPaths": [1]}}),
+            json!({(EXECUTOR): {"defaultPath": 1}}),
+        ] {
+            assert_eq!(
+                parse_executor_project_preferences_patch(&invalid),
+                None,
+                "{invalid}"
+            );
+        }
+    }
+
     fn snapshot(ui: Value) -> Value {
         json!({
             "version": 1,

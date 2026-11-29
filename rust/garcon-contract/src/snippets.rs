@@ -500,14 +500,73 @@ mod tests {
     }
 
     #[test]
+    fn detects_an_unescaped_project_path_token() {
+        assert!(snippet_template_uses_project_path(
+            "Review in {{project_path}}"
+        ));
+        assert!(snippet_template_uses_project_path("{{project_path}}"));
+    }
+
+    #[test]
+    fn ignores_templates_without_the_token() {
+        for template in ["Review {{arguments}}", "No tokens here", ""] {
+            assert!(!snippet_template_uses_project_path(template));
+        }
+    }
+
+    #[test]
+    fn ignores_escaped_tokens() {
+        assert!(!snippet_template_uses_project_path(
+            r"Keep \{{project_path}} literal"
+        ));
+        assert!(snippet_template_uses_project_path(
+            r"\{{project_path}} and {{project_path}}"
+        ));
+    }
+
+    #[test]
+    fn detects_only_unescaped_chat_id_tokens() {
+        assert!(snippet_template_uses_chat_id("Send from {{chat_id}}"));
+        assert!(!snippet_template_uses_chat_id(r"Keep \{{chat_id}} literal"));
+        assert!(!snippet_template_uses_chat_id("Review {{arguments}}"));
+    }
+
+    #[test]
     fn accepts_a_future_new_chat_without_inventing_a_chat_id_and_preserves_executor_identity() {
-        let input = json!({"shortName":"review","arguments":{"type":"default"},"context":{
+        let mut input = json!({"shortName":"review","arguments":{"type":"default"},"context":{
             "type":"scheduled-prompt","target":{"type":"new-chat", "projectPath":"/repo", "executorId":"11111111-1111-4111-8111-111111111111"}
         }});
         assert_eq!(
             json!(normalize_expand_snippet_request(&input).unwrap()),
             input
         );
+        input["context"]["target"] = json!({"type": "chat", "chatId": "1787471053739199"});
+        let parsed = normalize_expand_snippet_request(&input).unwrap();
+        assert_eq!(
+            json!(parsed)["context"]["target"],
+            input["context"]["target"]
+        );
+    }
+
+    #[test]
+    fn rejects_missing_targets_invalid_chat_ids_blank_paths_and_malformed_executor_ids() {
+        let mut input = json!({
+            "shortName": "review", "arguments": {"type": "default"}, "context": {"type": "scheduled-prompt"},
+        });
+        assert!(normalize_expand_snippet_request(&input).is_none());
+        for target in [
+            Value::Null,
+            json!({}),
+            json!({"type": "chat", "chatId": "invalid"}),
+            json!({"type": "new-chat", "projectPath": ""}),
+            json!({"type": "new-chat", "projectPath": "/repo", "executorId": "invalid"}),
+        ] {
+            input["context"]["target"] = target;
+            assert!(
+                normalize_expand_snippet_request(&input).is_none(),
+                "{input}"
+            );
+        }
     }
 
     #[test]

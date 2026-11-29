@@ -83,7 +83,9 @@ for await (const line of createInterface({ input: process.stdin })) {
         pending = id;
         permission = true;
         send({ jsonrpc: '2.0', id: 'permission-1', method: 'session/request_permission', params: {
-          sessionId, options,
+          sessionId, options: setting === 'persistent-grant'
+            ? [{ optionId: 'always', name: 'Always', kind: 'allow_always' }, ...options]
+            : options,
           toolCall: { toolCallId: 'tool-1', name: 'run_command', kind: 'execute', status: 'pending', rawInput: { CommandLine: 'echo synthetic' } },
         } });
       } else if (input === 'upstream-error') {

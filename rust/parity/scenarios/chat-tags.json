@@ -149,6 +149,10 @@
       }
     },
     {
+      "name": "restart",
+      "restart": true
+    },
+    {
       "name": "tags-after-set",
       "http": {
         "method": "GET",

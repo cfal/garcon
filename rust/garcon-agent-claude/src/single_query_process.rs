@@ -284,6 +284,49 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn kills_and_reaps_a_process_after_oversized_output() {
+        use crate::cli_process_transport::{
+            ClaudeProcessSignal, ClaudeSubprocess, override_subprocess_spawn,
+        };
+        use std::rc::Rc;
+        use tokio::sync::{mpsc, oneshot};
+
+        let root = tempfile::tempdir().unwrap();
+        let token = CancellationToken::new();
+        let log = Logger::default();
+        let (exit, exited) = oneshot::channel();
+        let (sent, mut signal) = mpsc::unbounded_channel();
+        let process = RefCell::new(Some(ClaudeSubprocess {
+            stdin: None,
+            stdout: Some(Box::pin(
+                tokio::io::repeat(b'x').take(MAX_SINGLE_QUERY_STDOUT_BYTES as u64 + 1),
+            )),
+            stderr: None,
+            exited: Box::pin(async move { exited.await.unwrap() }),
+            pid: None,
+            kill: Rc::new(move |signal| {
+                sent.send(signal).unwrap();
+                Ok(())
+            }),
+        }));
+        let _spawn = override_subprocess_spawn(Rc::new(move |_| Ok(process.take().unwrap())));
+        let query = run_claude_single_query_process(fixture(root.path(), "", &token, &log));
+        tokio::pin!(query);
+        tokio::select! {
+            sent = signal.recv() => assert_eq!(sent, Some(ClaudeProcessSignal::Sigterm)),
+            result = &mut query => panic!("query returned before waiting for the child: {result:?}"),
+        }
+        assert!(futures::poll!(&mut query).is_pending());
+        exit.send(Ok(143)).unwrap();
+        assert_eq!(
+            query.await.unwrap_err().to_string(),
+            format!("Claude one-shot stdout exceeded {MAX_SINGLE_QUERY_STDOUT_BYTES} bytes"),
+        );
+        assert!(signal.try_recv().is_err());
+    }
+
     #[tokio::test]
     async fn an_already_cancelled_query_never_spawns_its_binary() {
         let root = tempfile::tempdir().unwrap();

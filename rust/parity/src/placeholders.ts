@@ -15,9 +15,9 @@ const WHOLE_VALUE = new RegExp(`^\\{\\{(${NAME})\\}\\}$`);
 
 // `{{<step>.body.<path>}}`: the value at `path` in the JSON body of the
 // response to the step named `<step>`.
-const RESPONSE_BODY = /^([\w~-]+)\.body\.(\w+(?:\[\d+\])?(?:\.\w+(?:\[\d+\])?)*)$/;
+const RESPONSE_BODY = /^([\w~-]+)\.body\.(\w+(?:\[[\w.-]+\])?(?:\.\w+(?:\[[\w.-]+\])?)*)$/;
 const RESPONSE_HEADER = /^([\w~-]+)\.headers\.([a-z0-9_.-]+)$/;
-const PATH_TOKEN = /[^\.[\]]+|\[\d+\]/g;
+const PATH_TOKEN = /[^\.[\]]+|\[[\w.-]+\]/g;
 
 const DAY_NAME = /^today(?:Plus(?<plus>\d+)|Minus(?<minus>\d+))?$/;
 export const DAY_MS = 86_400_000;
@@ -120,15 +120,14 @@ function responseValue(step: ScenarioStep, name: string, stepName: string, path:
   if (!('body' in capture) || capture.body.kind !== 'json') throw missing(`the response of "${stepName}" has no JSON body`);
   let value: unknown = capture.body.value;
   for (const token of path.match(PATH_TOKEN) ?? []) {
-    if (token.startsWith('[')) {
-      const index = Number(token.slice(1, -1));
-      if (!Array.isArray(value) || index >= value.length) throw missing(`the response of "${stepName}" has no ${path}`);
-      value = value[index];
+    const bracketed = token.startsWith('[');
+    const key = bracketed ? token.slice(1, -1) : token;
+    if (Array.isArray(value) && bracketed && /^\d+$/.test(key) && Number(key) < value.length) {
+      value = value[Number(key)];
+    } else if (isObject(value as Json) && Object.hasOwn(value as object, key)) {
+      value = (value as Record<string, unknown>)[key];
     } else {
-      if (!isObject(value as Json) || !(token in (value as object))) {
-        throw missing(`the response of "${stepName}" has no ${path}`);
-      }
-      value = (value as Record<string, unknown>)[token];
+      throw missing(`the response of "${stepName}" has no ${path}`);
     }
   }
   return value;

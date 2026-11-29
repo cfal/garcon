@@ -7,65 +7,65 @@ repository root. `Tests` counts the declarations in the file. A status is
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
-| server/runtime/agents/__tests__/default-agent-integrations.test.js | 2 | unreviewed |  |
-| server/runtime/agents/__tests__/default-integration-conformance.test.js | 1 | unreviewed |  |
-| server/runtime/agents/__tests__/integration-host-storage.test.js | 6 | unreviewed |  |
-| server/runtime/agents/__tests__/integration-migration-store.test.ts | 1 | unreviewed |  |
-| server/runtime/agents/__tests__/integration-registry.test.js | 4 | unreviewed |  |
-| server/runtime/files/__tests__/directory-creation.test.ts | 2 | unreviewed |  |
-| server/runtime/files/__tests__/directory-reader.test.ts | 4 | unreviewed |  |
-| server/runtime/files/__tests__/file-revision.test.js | 9 | unreviewed |  |
-| server/runtime/files/__tests__/service.test.ts | 22 | unreviewed |  |
-| server/runtime/gh/__tests__/gh-error-classifier.test.js | 6 | unreviewed |  |
-| server/runtime/gh/__tests__/gh-mappers.test.js | 17 | unreviewed |  |
-| server/runtime/gh/__tests__/gh-service.test.js | 15 | unreviewed |  |
-| server/runtime/gh/__tests__/gh-status.test.js | 6 | unreviewed |  |
-| server/runtime/gh/__tests__/pull-request-diff.test.js | 7 | unreviewed |  |
-| server/runtime/gh/__tests__/run.test.js | 8 | unreviewed |  |
-| server/runtime/git/__tests__/commit-history.test.js | 11 | unreviewed |  |
-| server/runtime/git/__tests__/comparison-errors.test.js | 1 | unreviewed |  |
-| server/runtime/git/__tests__/comparison.test.js | 24 | unreviewed |  |
-| server/runtime/git/__tests__/conflicts.test.js | 8 | unreviewed |  |
-| server/runtime/git/__tests__/discard.test.js | 25 | unreviewed |  |
-| server/runtime/git/__tests__/executor-path-safety.test.ts | 7 | unreviewed |  |
-| server/runtime/git/__tests__/git-diagnostic.test.ts | 1 | unreviewed |  |
-| server/runtime/git/__tests__/git-domain-error.test.js | 1 | unreviewed |  |
-| server/runtime/git/__tests__/git-error-classifier.test.js | 20 | unreviewed |  |
-| server/runtime/git/__tests__/git-service.test.js | 1 | unreviewed |  |
-| server/runtime/git/__tests__/literal-selections.test.js | 7 | unreviewed |  |
-| server/runtime/git/__tests__/network-git-options.test.js | 2 | unreviewed |  |
-| server/runtime/git/__tests__/operation-cancellation.test.js | 2 | unreviewed |  |
-| server/runtime/git/__tests__/operation-context.test.ts | 5 | unreviewed |  |
-| server/runtime/git/__tests__/partial-type-changes.test.ts | 1 | unreviewed |  |
-| server/runtime/git/__tests__/pathspecs.test.js | 7 | unreviewed |  |
-| server/runtime/git/__tests__/porcelain-status.test.js | 4 | unreviewed |  |
-| server/runtime/git/__tests__/push.test.ts | 22 | unreviewed |  |
-| server/runtime/git/__tests__/quick-summary.test.js | 10 | unreviewed |  |
-| server/runtime/git/__tests__/refs.test.js | 18 | unreviewed |  |
-| server/runtime/git/__tests__/review-diff-batch.test.js | 6 | unreviewed |  |
-| server/runtime/git/__tests__/review-document-registry.test.js | 9 | unreviewed |  |
-| server/runtime/git/__tests__/review-document-service.test.js | 19 | unreviewed |  |
-| server/runtime/git/__tests__/review-file-bodies.test.js | 6 | unreviewed |  |
-| server/runtime/git/__tests__/review-patch.test.js | 7 | unreviewed |  |
-| server/runtime/git/__tests__/run.test.js | 14 | unreviewed |  |
-| server/runtime/git/__tests__/runtime.test.ts | 23 | unreviewed |  |
-| server/runtime/git/__tests__/selected-file-commit.test.js | 14 | unreviewed |  |
-| server/runtime/git/__tests__/staging.test.js | 1 | unreviewed |  |
-| server/runtime/git/__tests__/status.test.js | 4 | unreviewed |  |
-| server/runtime/git/__tests__/untracked-cancellation.test.ts | 1 | unreviewed |  |
-| server/runtime/git/__tests__/untracked-normalization.test.ts | 10 | unreviewed |  |
-| server/runtime/git/__tests__/untracked-patch.test.js | 1 | unreviewed |  |
-| server/runtime/git/__tests__/workbench-snapshot.test.js | 10 | unreviewed |  |
-| server/runtime/git/__tests__/working-tree-observation.test.js | 3 | unreviewed |  |
-| server/runtime/git/__tests__/worktree-admin.test.js | 10 | unreviewed |  |
-| server/runtime/git/__tests__/worktree-layout.test.js | 4 | unreviewed |  |
-| server/runtime/git/__tests__/worktree-porcelain.test.js | 6 | unreviewed |  |
-| server/runtime/git/__tests__/worktrees.test.js | 9 | unreviewed |  |
-| server/runtime/projects/__tests__/file-mentions.test.js | 9 | unreviewed |  |
-| server/runtime/projects/__tests__/project-directory-service.test.js | 6 | unreviewed |  |
-| server/runtime/projects/__tests__/project-service.test.ts | 5 | unreviewed |  |
-| server/runtime/providers/__tests__/discovery.test.ts | 3 | unreviewed |  |
-| server/runtime/terminals/__tests__/runtime.test.js | 6 | unreviewed |  |
-| server/runtime/terminals/__tests__/terminal-contracts.test.js | 8 | unreviewed |  |
-| server/runtime/terminals/__tests__/terminal-manager.test.js | 18 | unreviewed |  |
-| server/runtime/terminals/__tests__/terminal-replay-buffer.test.js | 2 | unreviewed |  |
+| server/runtime/agents/__tests__/default-agent-integrations.test.js | 2 | tests | `garcon-executor/src/default_agent_integrations.rs`: matches the linked provider packages in product order; manifest and conformance test checks each class's API version. |
+| server/runtime/agents/__tests__/default-integration-conformance.test.js | 1 | tests | `garcon-executor/src/default_agent_integrations.rs::registered_integrations_match_the_manifest_and_conform`. |
+| server/runtime/agents/__tests__/integration-host-storage.test.js | 6 | tests | `src/agents/integration_host/tests.rs`: nested and partially completed claims, absent storage, collisions without overwrite, unsafe names and symlink confinement. |
+| server/runtime/agents/__tests__/integration-migration-store.test.ts | 1 | tests | `src/agents/integration_migration_store/tests.rs::names_malformed_state_without_echoing_or_quarantining_it`. |
+| server/runtime/agents/__tests__/integration-registry.test.js | 4 | tests | `src/agents/integration_registry/tests.rs`: single construction, environment filtering, pre-construction duplicate/version validation, reverse rollback. `src/agents/integration_host/tests.rs` checks traversal and symlink rejection at the storage owner. |
+| server/runtime/files/__tests__/directory-creation.test.ts | 2 | tests | `src/files/service_tests.rs` checks unsupported creation; `src/files/parity_tests.rs` exercises creation on Linux. Missing: explicit detection test and advertised capability against every descriptor-path option (L8, L13). |
+| server/runtime/files/__tests__/directory-reader.test.ts | 4 | unreviewed | `tests/cases/files/directory-reader/` pins directory paths/breadcrumbs only; `src/files/parity_tests.rs` checks live tree ordering. Missing: injected per-entry error classification, cancellation while an entry disappears, and the sixteen-read cap (L15, L21, L33, L47). |
+| server/runtime/files/__tests__/file-revision.test.js | 9 | tests | `src/files/file_revision.rs`: stable, restarted and repeatedly unstable reads, and oversized input. `src/files/parity_tests.rs` compares revisions across native writes and replacement; `src/files/service_tests.rs` checks hard-link save serialization. Missing: explicitly swap a path after opening a handle for write (L64). |
+| server/runtime/files/__tests__/service.test.ts | 22 | tests | `src/files/service_tests.rs`: bounded admission independent of metadata, hard-link saves, invalid/oversized or cancelled saves, and no replacement, escape, or nesting. `src/files/parity_tests.rs`: list/browse, canonical identity, stable bytes, directory creation; `src/files/directory_creation.rs`: parent swaps before open and after pinning. Missing: injected unreadable descendants (L90), denied-open vs. uncertain-write faults (L192), complete swap matrix and denied longest-name edge (L277-L327). |
+| server/runtime/gh/__tests__/gh-error-classifier.test.js | 6 | recording | `tests/cases/gh/error-classifier/` records missing CLI, auth, missing remote/PR, rate limit and fallback. |
+| server/runtime/gh/__tests__/gh-mappers.test.js | 17 | recording | `tests/cases/gh/mappers/`: review targets, actor and repository identity, canonical comment markers, review threads, status and patch mapping. The manifest lists one non-serializable file-body case. |
+| server/runtime/gh/__tests__/gh-service.test.js | 15 | tests | `src/gh/tests.rs`: lists and reads PRs, comment lifecycle and marker lookup, pagination and incomplete connections, checkout/account/PR fences, and unknown results after a write. Missing: exact held-preflight change matrix (L28), casing change across posting and marker recovery (L128), and the full unusable-reply and author-variant matrix (L119, L175). |
+| server/runtime/gh/__tests__/gh-status.test.js | 6 | recording | `tests/cases/gh/status/` records account availability, active vs. inactive hosts, missing binary and fallback error. |
+| server/runtime/gh/__tests__/pull-request-diff.test.js | 7 | recording | `tests/cases/gh/pull-request-diff/` captures parser calls, including real Git text, rename, binary and mode-only patches. |
+| server/runtime/gh/__tests__/run.test.js | 8 | tests | `src/gh/tests.rs::drains_bounded_output_and_treats_only_definite_non_timeout_4xx_as_rejected` plus spawn error/cancellation tests cover real pipes, output limits and mutation rejection vs. uncertainty. |
+| server/runtime/git/__tests__/commit-history.test.js | 11 | tests | `src/git/read_tests.rs` compares live history and body reads for rename, type changes and Gitlinks; `src/git/review_bodies_tests.rs` checks lazy revision bodies. Missing: explicit root and merge-parent views, literal/prefix cases and external renderer suppression, and non-HEAD revert (L78-L270, L391, L679). |
+| server/runtime/git/__tests__/comparison-errors.test.js | 1 | recording | `tests/cases/git/comparison-errors/`: compares an ordinary absent revision/base with abnormal Git exits. |
+| server/runtime/git/__tests__/comparison.test.js | 24 | tests | `src/git/comparison_tests.rs`: endpoint validation/freshness, live comparison and lazy bodies, merge base, bounded/conflict cases, retry and unstable snapshots. Missing dedicated cases for policy/attribute changes, alias/candidate refresh, injected ref failure, a body-load race, index-deleted vs. current untracked paths, unborn/equal endpoints, and controlled I/O completion order (L33-L174, L302, L844-L1011, L1155). |
+| server/runtime/git/__tests__/conflicts.test.js | 8 | tests | `src/git/mutation_tests.rs::compares_real_conflict_stages_and_resolution_with_the_original` checks details and resolution; `src/git/diff_engine_tests.rs` covers a tab path in its conflict summary. Missing: leaf symlink and FIFO handling, preview growth and byte limits, split marker/EOF scanning, cancellation during reads, and rename-source status ambiguity (L11-L195). |
+| server/runtime/git/__tests__/discard.test.js | 25 | tests | `src/git/mutation_tests.rs::discards_only_the_worktree_edit_of_a_staged_addition_like_the_original` covers staged additions with edited content. Missing dedicated matrix for deleted/typechanged paths, conflict states, renames and copies, intent-to-add, nested and newline project paths, and index-only deletions (L50-L951). |
+| server/runtime/git/__tests__/executor-path-safety.test.ts | 7 | suite | `integration-tests/tests/server/executor-git-symlinks.test.ts` exercises leaf symlink stage/commit and refused outside ancestors. `src/git/mutation_tests.rs` checks literal stage/unstage. Missing direct parity for immutable history vs. replaced leaves, index-only operations vs. replaced ancestors, and the complete content/metadata refusal matrix (L32, L88, L124). |
+| server/runtime/git/__tests__/git-diagnostic.test.ts | 1 | unreviewed | `src/git/run_tests.rs` checks scoped stderr truncation, not the preservation of the failure reason after redacting a pull remote (L4). |
+| server/runtime/git/__tests__/git-domain-error.test.js | 1 | tests | `src/git/git_domain_error.rs::concrete_git_domain_error_keeps_its_diagnostic_metadata` maps Rust's concrete error and its name/code. |
+| server/runtime/git/__tests__/git-error-classifier.test.js | 20 | recording | `tests/cases/git/git-error-classifier/`: typed errors, diagnostic details and fallback/empty errors. |
+| server/runtime/git/__tests__/git-service.test.js | 1 | not applicable | Checks whether a JS factory's methods exist by name. The Rust service implements the typed `garcon_interface::git::ExecutionGitService` contract. |
+| server/runtime/git/__tests__/literal-selections.test.js | 7 | unreviewed | `src/git/mutation_tests.rs` checks literal stage/commit but not literal history, conflict side selection/resolution, or untracked deletion including clean tracked descendants and repository root (L21-L92). |
+| server/runtime/git/__tests__/network-git-options.test.js | 2 | tests | `src/git/run_tests.rs` checks prompt fencing and shared deadline mechanics. Missing: hung fetch, pull and push dispatched through their real service entry points, each with a captured prompt environment and caller deadline (L91, L112). |
+| server/runtime/git/__tests__/operation-cancellation.test.js | 2 | tests | `src/git/operation_context.rs`: cancelled lock acquisition is definite; `src/git/run_tests.rs`: cancelling after dispatch is uncertain and abort metadata stays distinct. Missing: the timeout/abort flags table through the read-cancellation predicate (L62). |
+| server/runtime/git/__tests__/operation-context.test.ts | 5 | tests | `src/git/run_tests.rs` checks subprocess bounds, abort metadata and native settlement; `src/git/runtime_tests.rs` checks admission and lock retention. Missing: exact serialized-vs-native bounds assertion, swallowed fallback cancellation, and preserving confirmed mutation results while settling (L4, L19, L55). |
+| server/runtime/git/__tests__/partial-type-changes.test.ts | 1 | tests | `src/git/diff_engine_tests.rs::stage_hunk_and_selection_exclude_subsequent_type_change_section_headers`. |
+| server/runtime/git/__tests__/pathspecs.test.js | 7 | recording | `tests/cases/git/pathspecs/`: literal exact-file pathspecs, descendants and rename exclusions, and batching by count and bytes. |
+| server/runtime/git/__tests__/porcelain-status.test.js | 4 | recording | `tests/cases/git/porcelain-status/` records status tokens and parsing. `tests/git_parsers.rs` covers the own-key fallback for the three uncaptured inherited function cases. |
+| server/runtime/git/__tests__/push.test.ts | 22 | tests | `src/git/mutation_tests.rs` compares a real bare-remote push and stale branch refusal; `src/git/push_branch.rs` covers complete vs. truncated report blocks; `integration-tests/tests/server/executor-git.test.ts` exercises push refusal, uncertainty and normal publication remotely. Missing direct parity for the full ref-ambiguity, cancellation/report, multi-destination and after-write-loss matrix, linked worktrees and submodule recursion (L72-L445). |
+| server/runtime/git/__tests__/quick-summary.test.js | 10 | tests | `src/git/read_tests.rs`: clean/dirty/detached and unborn repos, capped untracked discovery, optional totals failure, non-repository and cancellation. `tests/cases/git/quick-summary/` records pure helpers. Missing: explicit detached matching-tag and zero-line binary variants (L80, L89). |
+| server/runtime/git/__tests__/refs.test.js | 18 | tests | `tests/git_parsers.rs::ref_checks_and_worktree_reads_use_live_git`, `src/git/mutation_tests.rs` and `tests/cases/git/ref-validation/` cover live refs and syntactic guards. `src/git/comparison_tests.rs` exercises typed endpoints. Missing: detailed ref sort/limit/creator metadata, unborn/detached and concurrent abort cases, and full checkout/creation and same-name ref-kind matrix (L22-L846). |
+| server/runtime/git/__tests__/review-diff-batch.test.js | 6 | tests | `tests/cases/git/review-diff-batch/` records batch estimates and encoded limits; `src/git/review_bodies_tests.rs` checks live batching, aggregate limits and scratch-index cleanup on failure. Missing: one scratch index preserving attributes across a successful untracked group (L164). |
+| server/runtime/git/__tests__/review-document-registry.test.js | 9 | tests | `src/git/review_document_registry.rs` checks supersession, expiry/leased hard cap, project scope, invalid bodies, idle eviction and cache budget. `tests/cases/git/review-document-registry/` records pure registry helpers. |
+| server/runtime/git/__tests__/review-document-service.test.js | 19 | tests | `src/git/review_document_service.rs`: queued cancellation; `src/git/review_bodies_tests.rs`: caches compact revision batches and preserves staged fingerprints; `src/git/runtime_tests.rs`: rejects foreign documents and paths. Missing: carried context for queued successors, error/sentinel cache cases, targeted worktree revalidation, rename/intent-to-add/delete matrix, expiry vs. outside-file and symlink/conflict cases (L98, L182-L361, L417-L677). |
+| server/runtime/git/__tests__/review-file-bodies.test.js | 6 | tests | `src/git/review_bodies_tests.rs` checks live batch/body bytes and staged vs. working identity; `src/git/review_patch.rs` replays parser/row limits. Missing: direct service fixtures for deleted binary, space-path batches, bounded long-text preview, staged vs. working deletion, and the hard row limit (L56-L246). |
+| server/runtime/git/__tests__/review-patch.test.js | 7 | recording | `tests/cases/git/review-patch/` records raw path/type/rename selection and compact patch bodies; `src/git/review_patch.rs` covers the two over-1-MiB cases the recorder could not capture. |
+| server/runtime/git/__tests__/run.test.js | 14 | tests | `src/git/run_tests.rs`: optional locks, worker env, real bounded pipes and stdin, launch and abort metadata, retry deadline and cancellation, and repository probe cancellation; `tests/cases/git/run/` records pure runner helpers. |
+| server/runtime/git/__tests__/runtime.test.ts | 23 | tests | `src/git/runtime_tests.rs`: target/document scoping and admission retained after reply loss; `src/git/diff_engine_tests.rs`: literal partial staging, stale selections and cleanup; `src/git/mutation_tests.rs`: selected commit, stashes and push. Missing: burst ceiling and validation count, linked-worktree lock matrix, option/evicted digest change cases, stash conflict/duplicate/record separators, and full fetch/pull/push entry-point matrix (L58-L459). |
+| server/runtime/git/__tests__/selected-file-commit.test.js | 14 | tests | `src/git/mutation_tests.rs` compares selected commits preserving unrelated staged/worktree content; `src/git/runtime_tests.rs` checks lock retention during a native write. Missing: selected and whole-index concurrency matrix, failed and durable partial sync, hook-staged paths, stale indexes, and merge/sequencer/rebase states (L75-L680). |
+| server/runtime/git/__tests__/staging.test.js | 1 | tests | `src/git/mutation_tests.rs::staging_and_unstaging_a_literal_path_matches_the_original` covers individual staging; missing the original's two-path batch (L9). |
+| server/runtime/git/__tests__/status.test.js | 4 | tests | `src/git/mutation_tests.rs` compares the live status of literal paths, and `tests/cases/git/porcelain-status/` records typed classifications. Missing: service status for both rename exclusions, especially an unstaged intent-to-add destination (L72, L100). |
+| server/runtime/git/__tests__/untracked-cancellation.test.ts | 1 | unreviewed | `src/git/run_tests.rs` checks descendant process settlement, and `src/git/review_bodies_tests.rs` checks failed scratch-index cleanup independently. Missing: interrupted native clean filter with descendant settlement before scratch cleanup (L11). |
+| server/runtime/git/__tests__/untracked-normalization.test.ts | 10 | tests | `integration-tests/tests/server/executor-git-normalization.test.ts` checks normalized line selection over the link; `src/git/diff_engine_tests.rs` and `src/git/review_bodies_tests.rs` cover local untracked staging, failure and scratch isolation. Missing: exact attributes/filter/mode/BOM combinations, external index writer during cancellation, proof eviction/config change, and header-only/pre-existing intent-to-add cases (L25-L194). |
+| server/runtime/git/__tests__/untracked-patch.test.js | 1 | unreviewed | `src/git/diff_engine_tests.rs` checks selected untracked lines and no-newline markers; missing the exact empty/trailing-newline matrix on live untracked bodies with byte-identical real index (L15). |
+| server/runtime/git/__tests__/workbench-snapshot.test.js | 10 | tests | `src/git/diff_engine_tests.rs`: shared snapshot/facet order, HEAD reads for deletions and binary/tab/conflict summary; `src/git/read_tests.rs`: trace and typed non-repository result. Missing: exact per-directory aggregate statistics, isolated untracked expansion, and body-fingerprint matrix (L148, L293, L456). |
+| server/runtime/git/__tests__/working-tree-observation.test.js | 3 | tests | `src/git/read_tests.rs` compares live snapshot/fingerprint; `tests/cases/git/working-tree-observation/` pins pure observation inputs. Missing: live fingerprint change sequence for same-status, staged and HEAD changes plus typed non-repository fingerprint response (L38, L103). |
+| server/runtime/git/__tests__/worktree-admin.test.js | 10 | tests | `src/git/worktree_admin.rs`: relative/absolute gitdirs and HEAD states, declined unsupported layouts/symlinks/config, chained refs, missing relative prefix and structural read failures. |
+| server/runtime/git/__tests__/worktree-layout.test.js | 4 | recording | `tests/cases/git/worktree-layout/` records refusals and files-backend/unsupported-ref-format parsing. |
+| server/runtime/git/__tests__/worktree-porcelain.test.js | 6 | recording | `tests/cases/git/worktree-porcelain/` records NUL and legacy parsing; `tests/git_parsers.rs` checks live reads. Missing: injected unsupported-`-z` retry and non-retryable operational failure (L100, L127). |
+| server/runtime/git/__tests__/worktrees.test.js | 9 | tests | `src/git/read_tests.rs`: root mtimes, missing candidates and non-tracking creation; `src/git/worktrees.rs`: unrepresentable mtimes. `src/git/worktree_admin.rs` checks the fast-path refusal cases. Missing: end-to-end porcelain fallback for separate gitdir, unreadable/linked symlink metadata, bare and reftable (L197-L304). |
+| server/runtime/projects/__tests__/file-mentions.test.js | 9 | tests | `tests/cases/projects/file-mentions/` records tokenization and context stripping. `src/projects/file_mentions.rs` guards a replaced parent; `src/files/parity_tests.rs` compares bounded content and outside path handling with Bun. |
+| server/runtime/projects/__tests__/project-directory-service.test.js | 6 | tests | `src/files/parity_tests.rs::project_inspection_git_and_bounded_mentions_match_typescript` exercises live identity/boundaries; `src/projects/project_directory_service.rs` checks unexpected filesystem errors. Missing: direct fixtures for blank path, permission denial and symlink loops (L26, L44, L76). |
+| server/runtime/projects/__tests__/project-service.test.ts | 5 | tests | `src/projects/project_service.rs` and `src/files/parity_tests.rs`: canonical boundaries, Git probe and bounded mention content; `garcon-interface/tests/project_service_wire.rs`: project wire DTOs; `garcon-server/tests/remote_client_project_cancellation.rs`: session-owned project operations in both dial directions. Missing: exact portable path conversion and own canonical path through a symlinked configured base (L50, L78). |
+| server/runtime/providers/__tests__/discovery.test.ts | 3 | tests | `tests/provider_discovery_cases.rs` replays HTTP probes from `tests/cases/provider-discovery/`, including paginated Anthropic calls and non-JSON failures; also cancels a pending response on deadline and caller abort. |
+| server/runtime/terminals/__tests__/runtime.test.js | 6 | tests | `src/terminals/tests.rs`: PTY/replay/create preservation across retirement, stale/retargeted creates, bounded input and expired attachment fencing. `garcon-executor/src/terminal_rpc_server/terminal_pressure.rs` exercises the RPC lane. Missing: full runtime/manager isolation and notification/order matrix through the service (L71, L106), and exact create/attachment round trip in one test (L146). |
+| server/runtime/terminals/__tests__/terminal-contracts.test.js | 8 | recording | `garcon-contract/tests/cases/common/terminal/` and `ws-protocol/` record control and stream wire shapes, primary dispatch, malformed/oversized input and connection errors. |
+| server/runtime/terminals/__tests__/terminal-manager.test.js | 18 | tests | `src/terminals/tests.rs`: injected env and shell, principal isolation and cap, replay and reattach ownership, exit and termination delivery, resize/input ordering, expiry and idempotency. Missing: rename broadcast for running/exited sessions (L161), throwing notification sink (L208), exit without attachment owner (L427), and stopping several remaining PTYs in one shutdown (L711). |
+| server/runtime/terminals/__tests__/terminal-replay-buffer.test.js | 2 | recording | `tests/cases/terminals/replay-buffer/` records whole-chunk UTF-8 eviction and sequence preservation, including dropping an oversized live chunk. |

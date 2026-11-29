@@ -1,4 +1,9 @@
-use std::{cell::RefCell, collections::VecDeque, process::Command, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{HashSet, VecDeque},
+    process::Command,
+    time::Duration,
+};
 
 use garcon_base::reference_retention::ReferenceLease;
 use garcon_contract::{
@@ -662,7 +667,24 @@ struct RecordedScenario {
 #[derive(Deserialize)]
 struct RecordedStep {
     name: String,
-    http: RecordedRequest,
+    #[serde(flatten)]
+    kind: RecordedStepKind,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RecordedStepKind {
+    Http {
+        http: RecordedRequest,
+    },
+    WebSocket {
+        #[serde(rename = "ws")]
+        _ws: serde::de::IgnoredAny,
+    },
+    Restart {
+        #[serde(rename = "restart")]
+        _restart: bool,
+    },
 }
 
 #[derive(Deserialize)]
@@ -680,7 +702,7 @@ struct Golden {
 #[derive(Deserialize)]
 struct GoldenCase {
     name: String,
-    expected: GoldenResponse,
+    expected: Value,
 }
 
 #[derive(Deserialize)]
@@ -694,13 +716,93 @@ struct GoldenBody {
     value: Value,
 }
 
+fn recorded_http_exchanges(
+    source: &str,
+    raw: &str,
+) -> Vec<(String, RecordedRequest, GoldenResponse)> {
+    let scenario: RecordedScenario = garcon_js::json::from_str(source).unwrap();
+    let golden: Golden = garcon_js::json::from_str(raw).unwrap();
+    // Golden cases inherit the kind of their named step, except the reserved final snapshot.
+    let mut non_http = HashSet::from(["disk-snapshot".to_owned()]);
+    let requests = scenario
+        .steps
+        .into_iter()
+        .filter_map(|step| match step.kind {
+            RecordedStepKind::Http { http } => Some((step.name, http)),
+            RecordedStepKind::WebSocket { .. } | RecordedStepKind::Restart { .. } => {
+                non_http.insert(step.name);
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    let cases = golden
+        .cases
+        .into_iter()
+        .filter(|case| !non_http.contains(&case.name))
+        .collect::<Vec<_>>();
+    assert!(!requests.is_empty(), "expected recorded HTTP steps");
+    assert_eq!(requests.len(), cases.len(), "HTTP steps and golden cases");
+    requests
+        .into_iter()
+        .zip(cases)
+        .map(|((name, request), case)| {
+            assert_eq!(
+                name, case.name,
+                "HTTP steps and golden cases must match in order"
+            );
+            let expected = serde_json::from_value(case.expected)
+                .unwrap_or_else(|error| panic!("invalid HTTP golden case {name}: {error}"));
+            (name, request, expected)
+        })
+        .collect()
+}
+
+#[test]
+fn pairs_http_exchanges_across_websocket_restart_and_final_disk_cases() {
+    let exchanges = recorded_http_exchanges(
+        r#"{"steps":[
+            {"name":"write","http":{"method":"POST","path":"/fixture","json":{"value":1}}},
+            {"name":"socket","ws":{"path":"/ws"}},
+            {"name":"restart","restart":true},
+            {"name":"read","http":{"method":"GET","path":"/fixture"}}
+        ]}"#,
+        r#"{"cases":[
+            {"name":"write","expected":{"status":201,"body":{"kind":"json","value":{"saved":true}}}},
+            {"name":"socket","expected":{"opened":true,"frames":[]}},
+            {"name":"restart","expected":{"files":[]}},
+            {"name":"read","expected":{"status":200,"body":{"kind":"json","value":{"value":1}}}},
+            {"name":"disk-snapshot","expected":{"files":[]}}
+        ]}"#,
+    );
+    let [(write, post, created), (read, get, found)] = exchanges.as_slice() else {
+        panic!("expected two HTTP exchanges");
+    };
+    assert_eq!(
+        (write.as_str(), post.method.as_str(), created.status),
+        ("write", "POST", 201)
+    );
+    assert_eq!(
+        (read.as_str(), get.method.as_str(), found.status),
+        ("read", "GET", 200)
+    );
+    assert_eq!(found.body.value, serde_json::json!({"value": 1}));
+}
+
+#[test]
+#[should_panic(expected = "invalid HTTP golden case read: missing field `status`")]
+fn rejects_an_http_golden_case_without_a_status() {
+    recorded_http_exchanges(
+        r#"{"steps":[{"name":"read","http":{"method":"GET","path":"/fixture"}}]}"#,
+        r#"{"cases":[{"name":"read","expected":{"body":{"kind":"json","value":{}}}}]}"#,
+    );
+}
+
 #[tokio::test]
 async fn original_review_scenario_matches_the_injected_native_http_handlers() {
     LocalSet::new().run_until(async {
         let source = include_str!("../../../../parity/scenarios/pull-request-reviews.json");
-        let scenario: RecordedScenario = garcon_js::json::from_str(source).unwrap();
         let raw = include_str!("../../../../parity/golden/pull-request-reviews.json");
-        let golden: Golden = garcon_js::json::from_str(raw).unwrap();
+        let exchanges = recorded_http_exchanges(source, raw);
         let root = tempfile::tempdir().unwrap();
         let (reviews, _, gh) = fixture(root.path(), false);
         let reviews = Rc::new(reviews);
@@ -723,10 +825,7 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
                 })
             }
         }, shutdown.clone()));
-        assert_eq!(scenario.steps.len(), golden.cases.len());
-        for (step, case) in scenario.steps.into_iter().zip(golden.cases) {
-            assert_eq!(step.name, case.name);
-            let RecordedRequest { method, path, json } = step.http;
+        for (name, RecordedRequest { method, path, json }, expected) in exchanges {
             let raw = json.map(|value| garcon_js::json::stringify(&value)).unwrap_or_default();
             let head = format!(
                 "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
@@ -739,8 +838,8 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
             tokio::time::timeout(Duration::from_secs(5), connection.read_to_string(&mut response)).await.unwrap().unwrap();
             let (head, body) = response.split_once("\r\n\r\n").unwrap();
             let status = head.split_ascii_whitespace().nth(1).unwrap().parse::<u16>().unwrap();
-            assert_eq!(status, case.expected.status, "{}: {body}", step.name);
-            assert_eq!(garcon_js::json::from_str::<Value>(body).unwrap(), case.expected.body.value, "{}", step.name);
+            assert_eq!(status, expected.status, "{name}: {body}");
+            assert_eq!(garcon_js::json::from_str::<Value>(body).unwrap(), expected.body.value, "{name}");
         }
         assert_eq!(gh.read_count.get(), 0);
         assert_eq!(gh.create_attempts.get(), 0);

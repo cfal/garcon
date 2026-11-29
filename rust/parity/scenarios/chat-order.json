@@ -33,6 +33,7 @@
     {"name":"repeat-boundary","http":{"method":"POST","path":"/api/v1/chats/reorder","json":{"chatId":"1000000000003004","placement":{"kind":"boundary","boundary":"bottom"}}}},
     {"name":"place-normal-relative","http":{"method":"POST","path":"/api/v1/chats/reorder","json":{"chatId":"1000000000001002","placement":{"kind":"relative","referenceChatId":"1000000000002003","position":"before"}}}},
     {"name":"place-normal-relative-after","http":{"method":"POST","path":"/api/v1/chats/reorder","json":{"chatId":"1000000000001002","placement":{"kind":"relative","referenceChatId":"1000000000002003","position":"after"}}}},
+    { "name": "restart", "restart": true },
     {"name":"read-reordered","http":{"method":"GET","path":"/api/v1/chats"}},
     {"name":"reject-sort-key","http":{"method":"POST","path":"/api/v1/chats/sort","json":{"sortKey":"unknown"}}},
     {"name":"sort-created","http":{"method":"POST","path":"/api/v1/chats/sort","json":{"sortKey":"created"}}},

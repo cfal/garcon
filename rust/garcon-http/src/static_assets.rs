@@ -496,14 +496,27 @@ mod tests {
         };
         let first = get().await;
         assert_eq!(first.as_ptr(), get().await.as_ptr());
-        let replacement = vec![b'y'; 2049];
+        assert_eq!(
+            crate::compression::Encoding::Gzip.decode(&first).unwrap(),
+            input
+        );
+        let original_mtime = tokio::fs::metadata(&path)
+            .await
+            .unwrap()
+            .modified()
+            .unwrap();
+        let replacement = vec![b'y'; input.len()];
         tokio::fs::write(&path, &replacement).await.unwrap();
+        std::fs::File::open(&path)
+            .unwrap()
+            .set_modified(original_mtime + std::time::Duration::from_secs(2))
+            .unwrap();
         let latest = get().await;
         assert_eq!(
             crate::compression::Encoding::Gzip.decode(&latest).unwrap(),
             replacement
         );
-        let small = Arc::new(AssetCache::new(input.len()));
+        let small = Arc::new(AssetCache::new(input.len() - 1));
         assert!(matches!(
             serve_path(root.path(), name, Some(&small))
                 .await

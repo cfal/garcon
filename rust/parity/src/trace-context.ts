@@ -8,6 +8,7 @@ export interface TraceTest {
   name: string;
   next: number;
   ids: Map<string, string>;
+  sockets: Map<symbol, number>;
   pending: Promise<void>[];
   writes: Array<() => void>;
   finished: boolean;
@@ -80,7 +81,7 @@ function wrapTest(original: Call, onFinished: (hook: () => Promise<unknown>) => 
       const wrapped = function (this: unknown, ...args: unknown[]) {
         const name = parameterized ? parameterizedName(label, index++, args) : label;
         const test: TraceTest = {
-          suite, name: [...prefix, name].join(' > '), next: 0, ids: new Map(), pending: [], writes: [], finished: false,
+          suite, name: [...prefix, name].join(' > '), next: 0, ids: new Map(), sockets: new Map(), pending: [], writes: [], finished: false,
         };
         onFinished(async () => {
           try {
@@ -92,6 +93,7 @@ function wrapTest(original: Call, onFinished: (hook: () => Promise<unknown>) => 
             test.writes.length = 0;
             test.pending.length = 0;
             test.ids.clear();
+            test.sockets.clear();
           }
         });
         return tests.run(test, () => callback.apply(this, args));

@@ -211,6 +211,61 @@ mod tests {
         }
     }
 
+    struct UnreadableBody {
+        empty: bool,
+    }
+
+    impl Body for UnreadableBody {
+        type Data = Bytes;
+        type Error = io::Error;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+            panic!("header validation polled the request body")
+        }
+
+        fn is_end_stream(&self) -> bool {
+            self.empty
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_an_oversized_content_length_without_consuming_or_locking_the_body() {
+        let mut oversized = request(UnreadableBody { empty: false });
+        oversized
+            .headers_mut()
+            .insert(CONTENT_LENGTH, "4097".parse().unwrap());
+        let readers = AuthBodyReaders::default();
+        let error = readers
+            .read(oversized, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        let error = error.downcast_ref::<DomainError>().unwrap();
+        assert_eq!(error.status, 413);
+        assert_eq!(error.code, ErrorCode::AUTH_REQUEST_TOO_LARGE);
+        assert_eq!(readers.0.get(), 0);
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_and_non_json_bodies_before_reading() {
+        let readers = AuthBodyReaders::default();
+        let empty = request(UnreadableBody { empty: true });
+        let mut non_json = request(UnreadableBody { empty: false });
+        non_json
+            .headers_mut()
+            .insert(CONTENT_TYPE, "text/plain".parse().unwrap());
+        for request in [empty, non_json] {
+            let error = readers
+                .read(request, &CancellationToken::new())
+                .await
+                .unwrap_err();
+            assert!(error.is::<AuthValidationError>());
+            assert_eq!(readers.0.get(), 0);
+        }
+    }
+
     #[tokio::test]
     async fn decodes_multibyte_utf8_split_across_chunks_and_accepts_json_media_type_parameters() {
         let stream = Stream {

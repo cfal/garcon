@@ -33,6 +33,11 @@ export const rustWireFiles = new Set([
     'terminal', 'terminal_error', 'tickets', 'tool_result_message', 'tool_schedule',
     'transcript_notice_details', 'transcript_seed', 'usage', 'user_message_presentation',
   ].map(module => `rust/garcon-contract/src/${module}.rs`),
+  ...[
+    'cli_updates', 'errors', 'execution', 'execution_runtime', 'execution_v5', 'files', 'git',
+    'host', 'integration', 'native_fork', 'native_history', 'producer', 'resources', 'services',
+    'terminals', 'transcript', 'usage_history',
+  ].map(module => `rust/garcon-interface/src/${module}.rs`),
 ]);
 
 export function requiresProtocolReview(file: string, rust = true): boolean {
@@ -81,9 +86,9 @@ if (import.meta.main) {
   // through the gate in their own history, not the checked-out PR head.
   const rustReview = 'export const rustWireFiles =';
   const activation = git('log', '--reverse', '--format=%H', '--no-merges', '-S', rustReview, head, '--', gateFile).split('\n')[0];
-  const rustReviewCommits = new Set(activation ? git('rev-list', `${activation}^..${head}`).split('\n') : []);
+  const rustReviewDescendants = new Set(activation ? git('rev-list', '--ancestry-path', `${activation}..${head}`).split('\n') : []);
   for (const commit of commits) {
-    const rust = rustReviewCommits.has(commit);
+    const rust = commit === activation || rustReviewDescendants.has(commit);
     const problem = protocolReviewProblem({
       files: git('diff-tree', '--no-commit-id', '--name-only', '-r', commit).split('\n'),
       before: revision(`${commit}^`, rust),

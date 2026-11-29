@@ -91,7 +91,7 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
                     self.require_chat(chat_id)?;
                     let view = self.adoption.ensure(chat_id, None).await?;
                     self.validate(chat_id, identified.options)?;
-                    self.commit(chat_id, message, identified.options, view.view_id)
+                    self.commit(chat_id, message, identified.options, view.view_id, false)
                 },
                 None,
             )
@@ -110,7 +110,7 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
             .store
             .current_view(chat_id)?
             .ok_or_else(|| format!("Transcript view is not initialized for {chat_id}"))?;
-        self.commit(chat_id, message, identified.options, view.view_id)
+        self.commit(chat_id, message, identified.options, view.view_id, true)
     }
 
     fn discard_prepared_input(
@@ -199,6 +199,7 @@ impl RegisteredInputTranscript {
         message: UserMessage,
         options: &UserInputAdmissionOptions,
         current_view: TranscriptViewId,
+        queued: bool,
     ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
         let session = self.require_chat(chat_id)?;
         let message = self.normalize(&session, message, options.model.as_deref())?;
@@ -242,19 +243,19 @@ impl RegisteredInputTranscript {
             Vec::new()
         };
         let exclusions = excluded_ordinals(options);
-        let composition = self
-            .service
-            .append_input_and_compose(
-                chat_id,
-                AppendInput {
-                    view_id: &view,
-                    detail: &detail,
-                    excluded_ordinals: exclusions.as_ref(),
-                    preamble_boundary: boundary,
-                    preambles: &preambles,
-                },
-            )
-            .map_err(map_input_submission_error)?;
+        let input = AppendInput {
+            view_id: &view,
+            detail: &detail,
+            excluded_ordinals: exclusions.as_ref(),
+            preamble_boundary: boundary,
+            preambles: &preambles,
+        };
+        let composition = if queued {
+            self.service.append_queued_input_and_compose(chat_id, input)
+        } else {
+            self.service.append_input_and_compose(chat_id, input)
+        }
+        .map_err(map_input_submission_error)?;
         if let Some(consumed) = pending.filter(|_| already_consumed || composition.inserted) {
             self.clear_proven(chat_id, consumed)?;
         }
