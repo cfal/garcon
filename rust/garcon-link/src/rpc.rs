@@ -1923,6 +1923,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rpc_is_active_only_while_activated_connected_and_not_retired() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (controller, worker) = pair(
+                    "rpc-activation",
+                    RpcLane::Primary,
+                    ExecutorRpcContinuity {
+                        recovering: true,
+                        ..Default::default()
+                    },
+                    ExecutorRpcContinuity::default(),
+                );
+                assert!(controller.transport.connected());
+                assert!(
+                    !controller.active(),
+                    "recovery does not admit outgoing calls"
+                );
+                controller.activate();
+                assert!(controller.active());
+                assert!(worker.active());
+
+                controller.retire_unknown();
+                assert!(controller.transport.connected());
+                assert!(!controller.active(), "retirement fences a live socket");
+                worker.transport.close(None);
+                assert!(!worker.active(), "closing the socket ends admission");
+                controller.transport.close(None);
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn provider_parse_failures_are_sanitized_and_logged_only_at_the_throwing_rpc() {
         tokio::task::LocalSet::new()
             .run_until(async {
@@ -1989,6 +2021,200 @@ mod tests {
                 }
             })
             .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn live_primary_delivers_terminal_and_producer_frames_but_retired_rpc_cannot_publish() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (controller, worker) = pair(
+                    "primary-notifications",
+                    RpcLane::Primary,
+                    ExecutorRpcContinuity::default(),
+                    ExecutorRpcContinuity::default(),
+                );
+                let (notify, mut heard) = tokio::sync::mpsc::unbounded_channel();
+                let terminal = |attachment| {
+                    parse_terminal_notification(&json!({
+                        "attachmentId": attachment,
+                        "message": {
+                            "type":"terminal-error","code":"terminal-not-found","message":"Fixture",
+                        }
+                    }))
+                    .unwrap()
+                };
+                worker.set_terminal_handler(Rc::new({
+                    let notify = notify.clone();
+                    move |frame| {
+                        notify.send(frame.attachment_id).unwrap();
+                        Ok(())
+                    }
+                }));
+                worker.set_terminal_detach_handler(Rc::new({
+                    let notify = notify.clone();
+                    move |request| {
+                        let notify = notify.clone();
+                        Box::pin(async move {
+                            assert_eq!(request.as_value(), "fixture-detach");
+                            notify.send("detach".to_owned()).unwrap();
+                            Ok(())
+                        })
+                    }
+                }));
+                worker.set_producer_handler(Rc::new(move |frame| {
+                    assert_eq!(frame.seq, 3);
+                    assert_eq!(frame.notification.as_value(), "fixture-producer");
+                    notify.send("producer".to_owned()).unwrap();
+                    Ok(())
+                }));
+                let detach = Opaque::from_value(json!("fixture-detach"));
+                let producer = r#"{"type":"producer","seq":3,"notification":"fixture-producer"}"#;
+
+                assert!(controller.publish_terminal(&terminal("terminal")));
+                assert_eq!(next_notification(&mut heard).await, "terminal");
+                controller.publish_terminal_control(&terminal("control"));
+                assert_eq!(next_notification(&mut heard).await, "control");
+                controller.detach_terminal(detach.clone()).unwrap();
+                assert_eq!(next_notification(&mut heard).await, "detach");
+                assert!(controller.offer_producer(producer.to_owned()));
+                assert_eq!(next_notification(&mut heard).await, "producer");
+
+                controller.retire_unknown();
+                assert!(!controller.publish_terminal(&terminal("terminal")));
+                controller.publish_terminal_control(&terminal("control"));
+                controller.detach_terminal(detach).unwrap();
+                assert!(!controller.offer_producer(producer.to_owned()));
+                tokio::task::yield_now().await;
+                assert!(heard.try_recv().is_err());
+                controller.transport.close(None);
+                worker.transport.close(None);
+            })
+            .await;
+    }
+
+    async fn next_notification(heard: &mut tokio::sync::mpsc::UnboundedReceiver<String>) -> String {
+        tokio::time::timeout(Duration::from_secs(1), heard.recv())
+            .await
+            .expect("a live primary should deliver the notification")
+            .unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_live_rpc_acknowledges_and_releases_a_delivered_journal_reply() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
+                let (controller, worker) = pair(
+                    "reply-ack",
+                    RpcLane::Primary,
+                    ExecutorRpcContinuity {
+                        parked: Some(Rc::default()),
+                        new_id: Some(Rc::new(|| "call".into())),
+                        ..Default::default()
+                    },
+                    ExecutorRpcContinuity {
+                        journal: Some(journal.clone()),
+                        ..Default::default()
+                    },
+                );
+                worker.handle(Rc::new(|_, _, _, _| {
+                    Box::pin(async { Ok(Some(Opaque::from_value(json!("reply")))) })
+                }));
+                let received = controller
+                    .call(
+                        "fixture",
+                        "execution.runningSessions",
+                        Opaque::default(),
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(received.unwrap().as_value(), "reply");
+                assert!(journal.has("call"));
+                tokio::time::sleep(Duration::from_millis(REPLY_ACK_DELAY_MS + 1)).await;
+                assert!(!journal.has("call"));
+                controller.transport.close(None);
+                worker.transport.close(None);
+                journal.dispose();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn installation_bypasses_normal_admission_only_on_primary_up_to_its_limit() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for lane in [RpcLane::Primary, RpcLane::Bulk] {
+                    let (controller, worker) = pair(
+                        "installation",
+                        lane,
+                        ExecutorRpcContinuity {
+                            recovering: true,
+                            ..Default::default()
+                        },
+                        ExecutorRpcContinuity::default(),
+                    );
+                    for incoming in [false, true] {
+                        let admit = |id: &str| {
+                            controller.admit_call(
+                                if incoming {
+                                    Direction::Incoming
+                                } else {
+                                    Direction::Outgoing
+                                },
+                                "lifecycle.start",
+                                id,
+                            )
+                        };
+                        for i in 0..RPC_INSTALLATION_CALL_LIMIT {
+                            assert_eq!(
+                                admit(&format!("fixture-{i}")).unwrap().is_none(),
+                                lane == RpcLane::Primary
+                            );
+                        }
+                        assert!(admit("beyond-installation-limit").unwrap().is_some());
+                    }
+                    controller.transport.close(None);
+                    worker.transport.close(None);
+                }
+            })
+            .await;
+    }
+
+    #[test]
+    fn producer_acknowledgements_require_a_nonnegative_safe_integer() {
+        for seq in [
+            json!(-1),
+            json!(1.5),
+            json!(9_007_199_254_740_992u64),
+            json!("0"),
+        ] {
+            assert!(
+                parse_producer_ack(
+                    &json!({"acknowledgements":[{"bindingId":"fixture","seq":seq}]})
+                )
+                .is_none(),
+                "{seq}"
+            );
+        }
+        for seq in [0, 1, 9_007_199_254_740_991u64] {
+            let parsed = parse_producer_ack(
+                &json!({"acknowledgements":[{"bindingId":"fixture","seq":seq}]}),
+            )
+            .unwrap();
+            assert_eq!(parsed[0].seq, seq);
+        }
+    }
+
+    #[test]
+    fn invalid_rpc_methods_never_enter_activity_labels() {
+        assert_eq!(
+            rpc_activity("execution.runningSessions"),
+            "rpc execution.runningSessions"
+        );
+        for method in ["", "9start", "has-a-dash", "line\nbreak", &"a".repeat(65)] {
+            assert_eq!(rpc_activity(method), "rpc unknown");
+        }
     }
 
     #[tokio::test]
@@ -2328,6 +2554,41 @@ mod tests {
                 assert_eq!(parked.admission.size(), 0);
             })
             .await;
+    }
+
+    #[test]
+    fn rpc_error_statuses_are_integral_client_or_server_errors() {
+        for status in [json!(200), json!(399), json!(400.5), json!(600)] {
+            assert!(
+                decode_failure(&json!({
+                    "domain":"executor","code":"CLI_OUTCOME_UNKNOWN","status":status,
+                    "message":"fixture","retryable":false,
+                }))
+                .is_err(),
+                "{status}"
+            );
+        }
+        for status in [400, 599] {
+            let error = decode_failure(&json!({
+                "domain":"executor","code":"CLI_OUTCOME_UNKNOWN","status":status,
+                "message":"fixture","retryable":false,
+            }))
+            .unwrap();
+            assert_eq!(error.downcast_ref::<DomainError>().unwrap().status, status);
+        }
+    }
+
+    #[test]
+    fn terminal_rpc_errors_keep_their_code_and_status() {
+        let error = decode_failure(&json!({
+            "domain":"terminal","code":"terminal-not-found","status":404,
+            "message":"fixture","retryable":false,
+        }))
+        .unwrap();
+        let terminal = error.downcast_ref::<TerminalError>().unwrap();
+        assert_eq!(terminal.code.as_str(), "terminal-not-found");
+        assert_eq!(terminal.status, 404);
+        assert_eq!(terminal.message, "fixture");
     }
 
     #[test]
