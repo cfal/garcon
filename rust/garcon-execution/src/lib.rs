@@ -25,6 +25,8 @@ pub mod command_validation_error;
 pub mod control_input_delivery;
 pub mod control_projection;
 pub mod control_state;
+pub mod delegated_resume_commands;
+pub mod delegated_stop_commands;
 pub mod directory;
 pub mod event_bus;
 pub mod execution_aborts;
