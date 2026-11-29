@@ -498,6 +498,18 @@ pub async fn convert_open_code_stored_messages(
     rows
 }
 
+pub(crate) async fn load_legacy_open_code_chat_messages(
+    id: Option<&str>,
+    client: &dyn OpenCodeClient,
+    options: &HistoryLoadOptions<'_>,
+    clock: &dyn Clock,
+) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
+    let Some(id) = id.filter(|id| !id.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    load_required_open_code_chat_messages(Some(id), client, options, clock).await
+}
+
 pub async fn load_required_open_code_chat_messages(
     id: Option<&str>,
     client: &dyn OpenCodeClient,

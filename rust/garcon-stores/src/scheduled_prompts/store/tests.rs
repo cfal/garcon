@@ -179,10 +179,21 @@ fn matches_the_original_store_scripts() {
 }
 
 fn prompt(id: &str, run_at: &str) -> ScheduledPrompt {
+    scheduled_prompt(id, json!({"type": "once", "nextRunAt": run_at}))
+}
+
+fn recurring(id: &str, run_at: &str, interval_minutes: i64) -> ScheduledPrompt {
+    scheduled_prompt(
+        id,
+        json!({"type": "recurring", "nextRunAt": run_at, "intervalMinutes": interval_minutes, "endAt": null}),
+    )
+}
+
+fn scheduled_prompt(id: &str, schedule: Value) -> ScheduledPrompt {
     normalize_scheduled_prompt(&json!({
         "id": id,
         "enabled": true,
-        "schedule": {"type": "once", "nextRunAt": run_at},
+        "schedule": schedule,
         "target": {"type": "new-chat", "agentId": "codex", "projectPath": "/synthetic",
             "model": "model", "apiProviderId": id, "modelEndpointId": null, "modelProtocol": null,
             "permissionMode": "default", "thinkingMode": "none", "agentSettingsById": {},
@@ -401,4 +412,210 @@ async fn uncertain_write_fences_all_mutations_and_retains_both_provider_referenc
         assert_eq!(restarted.revision(), 3);
         restarted.create(prompt("d", FIRST), 3).await.unwrap();
     }
+}
+
+fn domain(error: &Box<dyn Error>) -> &ScheduledPromptDomainError {
+    error.downcast_ref::<ScheduledPromptDomainError>().unwrap()
+}
+
+fn ids(store: &ScheduledPromptStore) -> Vec<String> {
+    store.list().into_iter().map(|prompt| prompt.id).collect()
+}
+
+fn messages(result: &ReconciliationResult) -> Vec<&str> {
+    result
+        .events
+        .iter()
+        .map(|event| event.message.as_str())
+        .collect()
+}
+
+#[cfg(unix)]
+async fn read_json(path: &str) -> Value {
+    serde_json::from_slice(&fs::read(path).await.unwrap()).unwrap()
+}
+
+#[cfg(unix)]
+async fn mode(path: &str) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).await.unwrap().permissions().mode() & 0o777
+}
+
+#[tokio::test]
+async fn an_unreadable_prompts_file_fails_to_load_instead_of_starting_empty() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = store(&workspace);
+    // A directory is unreadable as a file for every user, whatever the mode.
+    fs::create_dir(&store.file_path).await.unwrap();
+    let error = store.init().await.unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<io::Error>().unwrap().kind(),
+        io::ErrorKind::IsADirectory
+    );
+    assert!(store.list().is_empty());
+    let mut entries = fs::read_dir(workspace.path()).await.unwrap();
+    let mut names = Vec::new();
+    while let Some(entry) = entries.next_entry().await.unwrap() {
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    assert_eq!(names, [FILE_NAME]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn persists_ordered_mutations_with_revision_conflicts_and_private_permissions() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = store(&workspace);
+    store.init().await.unwrap();
+    store.create(prompt("a", FIRST), 0).await.unwrap();
+    store.create(prompt("b", SECOND), 1).await.unwrap();
+    assert_eq!(mode(&store.file_path).await, 0o600);
+    store.reorder(&["b".into(), "a".into()], 2).await.unwrap();
+
+    assert_eq!(store.revision(), 3);
+    assert_eq!(ids(&store), ["b", "a"]);
+    let error = store.remove("a", 2).await.unwrap_err();
+    let conflict = domain(&error);
+    assert_eq!(
+        (conflict.code.as_str(), conflict.status),
+        ("SCHEDULED_PROMPT_REVISION_CONFLICT", 409)
+    );
+
+    let persisted = read_json(&store.file_path).await;
+    assert_eq!(
+        persisted["prompts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|prompt| prompt["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["b", "a"]
+    );
+    assert_eq!(mode(&store.file_path).await, 0o600);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn writes_a_private_backup_instead_of_reusing_one_that_others_can_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let workspace = tempfile::tempdir().unwrap();
+    let store = store(&workspace);
+    let source = b"{ \"version\": 3, \"prompts\": [] }\n";
+    let exposed = format!("{}.v3-backup-20300101T120000000Z-ffffffff", store.file_path);
+    fs::write(&exposed, source).await.unwrap();
+    fs::set_permissions(&exposed, std::fs::Permissions::from_mode(0o644))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        find_existing_backup(&store.file_path, source, 3)
+            .await
+            .unwrap(),
+        None
+    );
+    let created = backup_file(&store.file_path, source, 3, CLAIM_TIME, Uuid::nil())
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&created).await.unwrap(), source);
+    assert_eq!(mode(&created).await, 0o600);
+    assert_eq!(fs::read(&exposed).await.unwrap(), source);
+    assert_eq!(mode(&exposed).await, 0o644);
+}
+
+#[tokio::test]
+async fn drops_missed_one_offs_and_advances_recurring_prompts_without_replay() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = store(&workspace);
+    store.init().await.unwrap();
+    store
+        .create(prompt("once", "2030-01-01T08:00:00.000Z"), 0)
+        .await
+        .unwrap();
+    store
+        .create(recurring("repeat", "2030-01-01T09:00:00.000Z", 120), 1)
+        .await
+        .unwrap();
+
+    let result = store
+        .reconcile_missed(date_parse("2030-01-01T14:30:00.000Z").unwrap(), false)
+        .await
+        .unwrap();
+
+    assert!(result.changed);
+    assert_eq!(
+        messages(&result),
+        [
+            "Removed missed one-off prompt scheduled for 2030-01-01T08:00:00.000Z.",
+            "Skipped 3 missed occurrences; next run is 2030-01-01T15:00:00.000Z.",
+        ]
+    );
+    assert_eq!(store.get("once"), None);
+    let next = store.get("repeat").unwrap();
+    assert_eq!(next_run_at(&next.schedule), "2030-01-01T15:00:00.000Z");
+}
+
+#[tokio::test]
+async fn counts_missed_occurrences_exactly_when_the_downtime_is_a_whole_number_of_intervals() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = store(&workspace);
+    store.init().await.unwrap();
+    store
+        .create(recurring("repeat", "2030-01-01T09:00:00.000Z", 120), 0)
+        .await
+        .unwrap();
+
+    let result = store
+        .reconcile_missed(date_parse("2030-01-01T13:00:00.000Z").unwrap(), false)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        messages(&result),
+        ["Skipped 2 missed occurrences; next run is 2030-01-01T13:00:00.000Z."]
+    );
+    let next = store.get("repeat").unwrap();
+    assert_eq!(next_run_at(&next.schedule), "2030-01-01T13:00:00.000Z");
+}
+
+#[tokio::test]
+async fn rejects_a_reorder_that_would_drop_a_prompt() {
+    for ordered in [
+        vec!["a", "c", "foreign"],
+        vec!["a", "b", "c", "foreign"],
+        vec!["a", "a", "c"],
+    ] {
+        let workspace = tempfile::tempdir().unwrap();
+        let store = store(&workspace);
+        store.init().await.unwrap();
+        for (revision, id) in ["a", "b", "c"].iter().enumerate() {
+            store
+                .create(prompt(id, FIRST), revision as u64)
+                .await
+                .unwrap();
+        }
+
+        let ordered: Vec<String> = ordered.into_iter().map(String::from).collect();
+        let error = store.reorder(&ordered, 3).await.unwrap_err();
+        let invalid = domain(&error);
+        assert_eq!(
+            (invalid.code.as_str(), invalid.status),
+            ("SCHEDULED_PROMPT_VALIDATION_FAILED", 400)
+        );
+        assert_eq!(store.revision(), 3);
+        assert_eq!(ids(&store), ["a", "b", "c"]);
+    }
+}
+
+#[tokio::test]
+async fn get_returns_only_the_prompt_with_the_requested_id() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = store(&workspace);
+    store.init().await.unwrap();
+    store.create(prompt("a", FIRST), 0).await.unwrap();
+    let second = prompt("b", SECOND);
+    store.create(second.clone(), 1).await.unwrap();
+
+    assert_eq!(store.get("b"), Some(second));
+    assert_eq!(store.get("a").unwrap().id, "a");
+    assert_eq!(store.get("missing"), None);
 }

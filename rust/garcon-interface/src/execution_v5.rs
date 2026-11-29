@@ -1,5 +1,7 @@
 //! Ports `server-agents/interface/src/contracts/execution-v5.ts`.
 
+use std::rc::Rc;
+
 use async_trait::async_trait;
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentEndpointSelection},
@@ -13,7 +15,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
 
 use crate::{
-    execution::AgentRunningSession,
+    execution::{AgentExecutionAdmission, AgentRunningSession},
     resources::{AgentProducerBinding, AgentResourceRef, ExecutorCallOptions, ExecutorResult},
     transcript::AgentNativeSessionRef,
 };
@@ -103,6 +105,24 @@ pub trait AgentExecutionV5 {
         request: AgentResumeRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle>;
+    // Local execution can read the reason alongside the caller's signal.
+    // Remote execution forwards cancellation, not its reason.
+    async fn start_with_admission(
+        &self,
+        request: AgentStartRequestV5,
+        options: Option<ExecutorCallOptions>,
+        _admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        self.start(request, options).await
+    }
+    async fn resume_with_admission(
+        &self,
+        request: AgentResumeRequestV5,
+        options: Option<ExecutorCallOptions>,
+        _admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        self.resume(request, options).await
+    }
     async fn abort(
         &self,
         handle: AgentExecutionHandle,

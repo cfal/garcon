@@ -598,6 +598,7 @@ mod tests {
                     BulkControlType::Prepare,
                     "22222222-2222-4222-8222-222222222222".to_owned(),
                 );
+                assert!(!bulk.offer_bulk_control(&frame));
                 assert!(primary.offer_bulk_control(&frame));
                 assert!(primary.offer_bulk_control(&frame));
                 assert!(!primary.offer_bulk_control(&frame));
@@ -617,6 +618,71 @@ mod tests {
                 primary.close(None);
                 assert_eq!(budget.queued_bytes(), 0);
                 assert_eq!(budget.queued_messages(), 0);
+                assert!(!primary.offer_bulk_control(&frame));
+                assert_eq!(budget.queued_messages(), 0);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn bulk_control_frames_are_bounded_before_reserving_primary_capacity() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let budget = Rc::new(MessageQueueBudget::new(MessageQueueLimits {
+                    bytes: BULK_CONTROL_BYTES * 4,
+                    control_bytes: BULK_CONTROL_BYTES * 2,
+                    ..MessageQueueLimits::default()
+                }));
+                let (primary, socket) = session(&budget, RpcLane::Primary, false);
+                let oversized = BulkConnectionControl::new(
+                    BulkControlType::Prepare,
+                    "x".repeat(BULK_CONTROL_BYTES),
+                );
+                assert!(budget.can_admit_control(serde_json::to_vec(&oversized).unwrap().len()));
+                assert!(!primary.offer_bulk_control(&oversized));
+                assert_eq!(budget.queued_messages(), 0);
+                assert!(primary.connected());
+
+                socket.writable.set(true);
+                let control = BulkConnectionControl::new(
+                    BulkControlType::Prepare,
+                    "22222222-2222-4222-8222-222222222222".to_owned(),
+                );
+                assert!(primary.offer_bulk_control(&control));
+                assert_eq!(socket.sent.borrow().len(), 1);
+                primary.close(None);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn terminal_offers_stop_at_each_half_queue_limit_to_leave_room_for_rpc() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for (queued_frames, frame_bytes) in [(1, 50), (4, 1)] {
+                    let observed = Rc::new(Observations::default());
+                    let session = observed.session((Some(8), Some(100), Some(100)));
+                    let socket = Rc::new(TestSocket::default());
+                    let _attachment = session.attach(socket.clone()).unwrap();
+                    for _ in 0..queued_frames {
+                        session.send("x".repeat(frame_bytes)).unwrap();
+                    }
+                    assert_eq!(session.queued_frames(), queued_frames);
+                    socket.writable.set(true);
+                    assert!(session.can_admit("t"));
+                    assert!(
+                        !session.try_send("t".into()),
+                        "{queued_frames}/{frame_bytes}"
+                    );
+                    assert_eq!(session.queued_frames(), queued_frames);
+                    assert!(socket.sent.borrow().is_empty());
+                    session.send("rpc".into()).unwrap();
+                    assert_eq!(session.queued_frames(), 0);
+                    assert_eq!(session.queued_bytes(), 0);
+                    assert_eq!(socket.sent.borrow().last().unwrap(), "rpc");
+                    assert!(session.connected());
+                    session.close(None);
+                }
             })
             .await;
     }
@@ -661,6 +727,7 @@ mod tests {
                 tokio::task::yield_now().await;
                 assert_eq!(*socket.sent.borrow(), ["first", "second"]);
                 assert_eq!(session.queued_frames(), 0);
+                assert_eq!(session.queued_bytes(), 0);
                 assert_eq!(budget.queued_bytes(), 0);
                 session.close(None);
             })
@@ -750,6 +817,25 @@ mod tests {
                 assert!(observed.failed.borrow().is_empty());
                 peer.close(None);
                 assert!(!peer.offer("late".into()));
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn producer_offers_respect_the_exact_byte_and_frame_shares_independently() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for (frames, bytes, size) in [(16, 64, 8), (8, 128, 1)] {
+                    let observed = Rc::new(Observations::default());
+                    let peer = observed.session((Some(frames), Some(bytes), None));
+                    let _connection = peer.attach(Rc::new(TestSocket::default())).unwrap();
+                    assert!(peer.offer("x".repeat(size)));
+                    assert!(peer.offer("y".repeat(size)), "{frames}/{bytes}");
+                    assert!(!peer.offer("z".into()), "{frames}/{bytes}");
+                    assert_eq!(peer.queued_frames(), 2);
+                    assert!(peer.can_admit("rpc"));
+                    peer.close(None);
+                }
             })
             .await;
     }

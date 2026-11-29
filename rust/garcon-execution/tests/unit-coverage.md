@@ -40,10 +40,10 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/chat-execution/__tests__/control-input-delivery.test.js | 9 | tests | `tests/execution_delivery.rs` and `controlDeliveryTrace`: captured delivery, absent or mismatched emitter, exact-attempt settlement, definite and ambiguous outcomes, cancellation and failed reservation. |
 | server/controller/chat-execution/__tests__/control-input-offer.test.js | 6 | tests | `tests/execution_delivery.rs` covers the captured offer directly, including all 13 expanded cases. |
 | server/controller/chat-execution/__tests__/control-run-settings.test.ts | 1 | unreviewed |  |
-| server/controller/chat-execution/__tests__/execution-api-contract.test.js | 3 | unreviewed |  |
-| server/controller/chat-execution/__tests__/execution-attempt.test.js | 3 | unreviewed |  |
-| server/controller/chat-execution/__tests__/execution-ownership-suppressions.test.js | 6 | unreviewed |  |
-| server/controller/chat-execution/__tests__/execution-ownership.test.js | 5 | unreviewed |  |
+| server/controller/chat-execution/__tests__/execution-api-contract.test.js | 3 | tests | `tests/execution_api_contract.rs` pins the public questions, both ownership facets and one ownership union. `tests/execution_coordinator.rs` exercises the command facet with and without a reservation. |
+| server/controller/chat-execution/__tests__/execution-attempt.test.js | 3 | tests | `tests/ownership.rs`: defensive identity with partial matching, replacement before launch or settlement, and settling all current and future waiters. |
+| server/controller/chat-execution/__tests__/execution-ownership-suppressions.test.js | 6 | tests | `tests/ownership.rs`: independent chat-scoped holds, manual Stop across a predating drain, and suppression release; `tests/ownership_cases.rs` also replays suppression transitions. |
+| server/controller/chat-execution/__tests__/execution-ownership.test.js | 5 | tests | `tests/ownership.rs`: all five direct and snapshot ownership cases; `tests/ownership_cases.rs` replays the ownership trace. |
 | server/controller/chat-execution/__tests__/queue-clear-steering.test.ts | 1 | tests | `tests/support/queued_delivery_trace.rs::clear_cannot_retire_a_reserved_steer_during_delivery`, across accepted and both rejection stages. |
 | server/controller/chat-execution/__tests__/queue-dispatch-receipts.test.ts | 3 | tests | `tests/support/control_operations.rs` pins the preserved receipt on discard. `queueDrainerTrace` covers blocked preamble and duplicate separately; the shared projection and manual-steer case are missing. |
 | server/controller/chat-execution/__tests__/queue-drainer.test.js | 14 | recording | [Title inventory](execution-unit-coverage.md#queue-drainer) maps all declarations to `queueDrainerTrace`, replayed by `tests/execution_delivery.rs`. |
@@ -53,8 +53,8 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/commands/__tests__/agent-turn-receipt-projector.test.js | 4 | unreviewed |  |
 | server/controller/commands/__tests__/async-question-replies.test.js | 4 | unreviewed |  |
 | server/controller/commands/__tests__/chat-command-service.test.js | 247 | tests | [Queue and steering title inventory](execution-unit-coverage.md#queue-and-steering-commands) reviews 54 declarations against queue command, accepted-input and file-context tests and recordings. The rest of the command-service file is outside that inventory. |
-| server/controller/commands/__tests__/command-ledger-waiter.test.js | 6 | unreviewed |  |
-| server/controller/commands/__tests__/command-ledger.test.js | 30 | unreviewed |  |
+| server/controller/commands/__tests__/command-ledger-waiter.test.js | 6 | tests | `tests/command_ledger.rs`: public completion before eviction, pending deletion, independent aborts and receipt result retention. `commandLedgerTrace#12` covers private-terminal waiter resolution. |
+| server/controller/commands/__tests__/command-ledger.test.js | 30 | tests | `tests/command_ledger.rs` and `tests/cases/command-ledger`: identity, receipt lifecycle, deletion, attachment compaction, result memory and steering retention. Missing direct counterparts for every evict-by-publication-order permutation and the non-retryable settlement-code fixture. |
 | server/controller/commands/__tests__/executor-busy-receipt.test.ts | 1 | unreviewed |  |
 | server/controller/commands/__tests__/project-path-steering.test.ts | 3 | recording | `tests/cases/command-project-path` and `tests/cases/control-operations` cover the operations separately. Missing: the Stop/settlement barriers, guidance discard in the same command flow, and the captured steer/snapshot race. |
 | server/controller/commands/__tests__/self-handoff-commands.test.js | 23 | unreviewed |  |
