@@ -154,3 +154,30 @@ fn unsupported_link(error: &io::Error) -> bool {
     }
     error.kind() == io::ErrorKind::Unsupported
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_unsupported_links_from_overwrite_and_ordinary_io_errors() {
+        assert!(unsupported_link(&io::Error::from(
+            io::ErrorKind::Unsupported
+        )));
+        assert!(!unsupported_link(&io::Error::from(
+            io::ErrorKind::AlreadyExists
+        )));
+        assert!(!unsupported_link(&io::Error::from(io::ErrorKind::NotFound)));
+        #[cfg(unix)]
+        for error in [
+            rustix::io::Errno::PERM,
+            rustix::io::Errno::NOTSUP,
+            rustix::io::Errno::NOSYS,
+            rustix::io::Errno::MLINK,
+        ] {
+            assert!(unsupported_link(&error.into()));
+        }
+        #[cfg(windows)]
+        assert!(unsupported_link(&io::Error::from_raw_os_error(1142)));
+    }
+}
