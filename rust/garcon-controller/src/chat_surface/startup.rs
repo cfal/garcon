@@ -138,7 +138,7 @@ pub(crate) struct StartedChatSurface {
     artifacts: Rc<TranscriptArtifactRoutes>,
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
-    off_permissions: Box<dyn Fn()>,
+    event_subscriptions: [Subscription; 2],
     settings_changes: Subscription,
     metadata_changes: Subscription,
     order_tasks: TaskTracker,
@@ -375,28 +375,39 @@ pub(crate) async fn start_chat_surface(
             })),
         )
         .await?;
-        let (wiring, off_permissions) = surface.wire_events(
+        let (wiring, transcript_events) = surface.wire_events(
             chats.clone(),
             &ledger,
             &execution.registry,
             &sockets,
             activities.clone(),
         );
-        if let Err(error) = wiring.wire_execution(
+        let execution_events = match wiring.wire_execution(
             &execution.coordinator,
             &execution.registry,
             execution.command_ledger.clone(),
             clock.clone(),
             mark_search_catalog_dirty.clone(),
         ) {
-            off_permissions();
-            boards.drain().await;
-            return Err(error);
-        }
-        Ok((surface, sockets, wiring, off_permissions, boards, routes))
+            Ok(events) => events,
+            Err(error) => {
+                drop(transcript_events);
+                boards.drain().await;
+                return Err(error);
+            }
+        };
+        let event_subscriptions = [execution_events, transcript_events];
+        Ok((
+            surface,
+            sockets,
+            wiring,
+            event_subscriptions,
+            boards,
+            routes,
+        ))
     }
     .await;
-    let (surface, sockets, wiring, off_permissions, boards, routes) = match bound {
+    let (surface, sockets, wiring, event_subscriptions, boards, routes) = match bound {
         Ok(bound) => bound,
         Err(error) => {
             execution.unsubscribe();
@@ -566,7 +577,7 @@ pub(crate) async fn start_chat_surface(
         artifacts,
         wiring,
         search,
-        off_permissions,
+        event_subscriptions,
         settings_changes,
         metadata_changes,
         order_tasks,
@@ -776,7 +787,7 @@ impl StartedChatSurface {
             drained.unwrap_or_else(|_| Err("server: shutdown background phases timed out".into())),
             self.logger.as_ref(),
         );
-        (self.off_permissions)();
+        drop(self.event_subscriptions);
         drop(self.settings_changes);
         drop(self.metadata_changes);
         self.execution.unsubscribe();

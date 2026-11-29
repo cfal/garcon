@@ -1,6 +1,9 @@
 use std::{cell::RefCell, rc::Rc};
 
-use garcon_base::log::{Logger, create_logger};
+use garcon_base::{
+    log::{Logger, create_logger},
+    subscription::Subscription,
+};
 use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
 use garcon_contract::ws_events::ExecutorsChangedMessage;
 use garcon_execution::executor_manager::ExecutorManager;
@@ -11,7 +14,7 @@ use garcon_stores::{
 use tokio_util::task::TaskTracker;
 
 pub(super) struct ExecutorChanges {
-    unsubscribe: Box<dyn Fn()>,
+    subscription: Subscription,
     tasks: TaskTracker,
 }
 
@@ -95,11 +98,14 @@ impl ExecutorChanges {
                 }
             }
         }));
-        Self { unsubscribe, tasks }
+        Self {
+            subscription: Subscription::new(unsubscribe),
+            tasks,
+        }
     }
 
     pub(super) async fn stop(self) {
-        (self.unsubscribe)();
+        drop(self.subscription);
         self.tasks.close();
         self.tasks.wait().await;
     }

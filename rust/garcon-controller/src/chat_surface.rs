@@ -16,6 +16,7 @@ pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surf
 use std::{collections::HashSet, path::Path, rc::Rc};
 
 use async_trait::async_trait;
+use garcon_base::subscription::Subscription;
 use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
@@ -398,7 +399,7 @@ impl ChatReadSurface {
         agents: &Rc<AgentRegistry>,
         sockets: &Rc<BrowserSockets>,
         activities: Rc<ActivityTracker>,
-    ) -> (Rc<ServerEventWiring>, Box<dyn Fn()>) {
+    ) -> (Rc<ServerEventWiring>, Subscription) {
         let wiring = ServerEventWiring::new(ServerEventWiringDeps {
             registry,
             metadata: self.metadata.clone(),
