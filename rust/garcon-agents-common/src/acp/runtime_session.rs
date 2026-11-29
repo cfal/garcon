@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use futures::future::{LocalBoxFuture, Shared};
+use garcon_base::subscription::Subscription;
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::resources::ExecutorResult;
@@ -56,6 +57,7 @@ pub(super) struct AcpAgentRuntimeSession {
     pub chat_id: String,
     pub project_path: String,
     pub client: Rc<AcpClient>,
+    pub exit_subscription: Option<Subscription>,
     pub state: RuntimeSessionState,
     pub retired: bool,
     pub active_turn: Option<TurnRef>,
@@ -71,7 +73,7 @@ pub(super) struct AcpTurnContext {
     pub session: Weak<RefCell<AcpAgentRuntimeSession>>,
     pub operation: AgentRuntimeOperation,
     pub pending_permissions: Vec<Rc<PendingPermissionRequest>>,
-    pub detach_source_listeners: Vec<Box<dyn Fn()>>,
+    pub source_subscriptions: Vec<Subscription>,
     pub permission_mode: PermissionMode,
     pub completed: bool,
     pub aborted: bool,
@@ -102,6 +104,7 @@ pub(super) fn new_runtime_session(
         chat_id: identity.chat_id,
         project_path: identity.project_path,
         client: identity.client,
+        exit_subscription: None,
         state: RuntimeSessionState::Idle,
         retired: false,
         active_turn: None,

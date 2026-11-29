@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_base::{
     domain_error::DomainError,
-    errors::{ErrorInput, NamedError, diagnostic_error_code},
+    errors::{ErrorInput, abort_error_with_message, diagnostic_error_code},
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, create_logger},
     stored_json::parse_stored_json,
@@ -675,7 +675,7 @@ impl AgentOwnershipJournal {
             result = &mut release => result?,
             () = tokio::time::sleep(Duration::from_millis(self.options.release_timeout_ms)) => {
                 signal.cancel();
-                Err(Box::new(NamedError { name: "AbortError".into(), message: "Provider transcript release timed out".into(), code: None }))
+                Err(abort_error_with_message("Provider transcript release timed out").into())
             }
         }
     }

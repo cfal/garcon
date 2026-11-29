@@ -283,7 +283,7 @@ impl AcpAgentRuntime {
                 session: Rc::downgrade(session),
                 operation: request.operation.clone(),
                 pending_permissions: Vec::new(),
-                detach_source_listeners: Vec::new(),
+                source_subscriptions: Vec::new(),
                 permission_mode: request.permission_mode,
                 completed: false,
                 aborted: false,
@@ -388,9 +388,7 @@ impl AcpAgentRuntime {
                 runtime.publish_error(&turn, line);
             }
         });
-        turn.borrow_mut()
-            .detach_source_listeners
-            .extend([rpc, stderr]);
+        turn.borrow_mut().source_subscriptions.extend([rpc, stderr]);
     }
 
     fn on_turn_rpc(
@@ -811,14 +809,12 @@ impl AcpAgentRuntime {
             return;
         }
         self.cancel_permissions_for_turn(session, turn, reason);
-        let detach = {
+        let subscriptions = {
             let mut turn = turn.borrow_mut();
             turn.source_retired = true;
-            mem::take(&mut turn.detach_source_listeners)
+            mem::take(&mut turn.source_subscriptions)
         };
-        for detach in detach {
-            detach();
-        }
+        drop(subscriptions);
         let mut session = session.borrow_mut();
         if same_turn(&session.source_turn, turn) {
             session.source_turn = None;
@@ -831,7 +827,7 @@ impl AcpAgentRuntime {
         reason: AcpRetireReason,
         process_exited: bool,
     ) {
-        let (id, client, turns) = {
+        let (id, client, turns, exit_subscription) = {
             let mut current = session.borrow_mut();
             if current.retired {
                 return;
@@ -851,8 +847,14 @@ impl AcpAgentRuntime {
                     turns.push(Rc::clone(turn));
                 }
             }
-            (current.id.clone(), Rc::clone(&current.client), turns)
+            (
+                current.id.clone(),
+                Rc::clone(&current.client),
+                turns,
+                current.exit_subscription.take(),
+            )
         };
+        drop(exit_subscription);
         for turn in turns {
             if can_route_source(session, &turn) {
                 self.0.converter.take_turn_failure(&id);
