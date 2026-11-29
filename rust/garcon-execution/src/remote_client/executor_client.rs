@@ -1,6 +1,6 @@
 //! Ports `server/remote/client/executor-client.ts`.
 
-use garcon_base::subscription::Subscription;
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -56,7 +56,6 @@ use crate::executor_manager_ports::{
 };
 
 use super::{
-    listeners::Listeners,
     remote_agent_integration::RemoteAgentIntegration,
     remote_files::RemoteFilesService,
     remote_git::RemoteGitServices,
@@ -126,8 +125,8 @@ struct RemoteExecutorClient {
     bulk_reconnect: RefCell<Option<CancellationToken>>,
     bulk_activated: Cell<bool>,
     bulk_status: RefCell<ExecutorBulkStatus>,
-    availability_listeners: Rc<Listeners<dyn Fn(ExecutorAvailability)>>,
-    bulk_listeners: Rc<Listeners<dyn Fn(ExecutorBulkStatus)>>,
+    availability_listeners: ListenerSet<dyn Fn(ExecutorAvailability)>,
+    bulk_listeners: ListenerSet<dyn Fn(ExecutorBulkStatus)>,
     unsubscribe: RefCell<Option<Subscription>>,
     projects: Rc<RemoteProjects>,
     files: Rc<RemoteFilesService>,
@@ -163,8 +162,8 @@ impl RemoteExecutorClient {
                 availability: ExecutorBulkAvailability::Offline,
                 last_error: None,
             }),
-            availability_listeners: Rc::default(),
-            bulk_listeners: Rc::default(),
+            availability_listeners: ListenerSet::default(),
+            bulk_listeners: ListenerSet::default(),
             unsubscribe: RefCell::default(),
         });
         let weak = Rc::downgrade(&client);
@@ -566,6 +565,7 @@ impl RemoteExecutorClient {
         };
         if self.bulk_status.replace(next.clone()) != next {
             self.bulk_listeners
+                .iter_live()
                 .for_each(|listener| listener(next.clone()));
         }
     }
@@ -590,6 +590,7 @@ impl RemoteExecutorClient {
     fn set_availability(&self, value: ExecutorAvailability) {
         if self.sessions.set_availability(value) {
             self.availability_listeners
+                .iter_live()
                 .for_each(|listener| listener(value));
         }
     }
@@ -634,8 +635,8 @@ impl ManagedRemoteExecutor for RemoteExecutorClient {
             .map(|connection| connection.diagnostics())
     }
 
-    fn on_bulk_changed(&self, listener: RemoteBulkListener) -> Box<dyn Fn()> {
-        self.bulk_listeners.subscribe(listener)
+    fn on_bulk_changed(&self, listener: RemoteBulkListener) -> Subscription {
+        self.bulk_listeners.subscribe_unique(listener)
     }
 }
 
@@ -729,7 +730,9 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
     }
 
     fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
-        self.availability_listeners.subscribe(listener)
+        self.availability_listeners
+            .subscribe_unique(listener)
+            .into_unsubscribe()
     }
 
     async fn dispose(&self) -> ExecutorResult<()> {

@@ -107,8 +107,8 @@ async fn unreadable_rows_report_one_gap_and_a_bad_control_event_fails_only_its_b
         assert_eq!(received.borrow()[2].0, "other");
         assert_eq!(received.borrow()[2].1["type"], "rows");
         assert!(rpc.transport.connected());
-        off_throwing();
-        off();
+        drop(off_throwing);
+        drop(off);
         producers.retire();
         rpc.transport.close(None);
         worker.transport.close(None);
@@ -211,7 +211,7 @@ async fn a_resumed_launch_is_resent_once_only_after_the_reported_replay_position
             } else {
                 assert_eq!(events.borrow()[2]["handle"]["id"], "execution");
             }
-            off();
+            drop(off);
             producers.retire();
             new.transport.close(None);
             new_worker.transport.close(None);

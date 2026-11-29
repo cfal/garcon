@@ -2,13 +2,18 @@ use std::error::Error;
 use std::io;
 use std::path::Path;
 
-use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions};
+use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions, sync_directory};
 use garcon_base::stored_json::parse_stored_json;
-use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
 use garcon_js::{is_safe_integer, json::as_number};
-use garcon_stores::api_providers::assignments::ApiProviderAssignmentStore;
+use garcon_stores::api_providers::assignments::{
+    ASSIGNMENT_FILE, ApiProviderAssignmentStore, FRESH_ASSIGNMENT_SEED,
+};
 use serde_json::{Value, json};
-use tokio::fs;
+use tokio::{
+    fs,
+    io::{AsyncReadExt, AsyncWriteExt},
+};
+use uuid::Uuid;
 
 const VERSION_FILE: &str = "workspace-version.json";
 const CURRENT_WORKSPACE_VERSION: u64 = 10;
@@ -59,8 +64,8 @@ async fn read_version(workspace_dir: &Path) -> Result<Option<VersionStamp>, Work
     }))
 }
 
-/// Opens current workspaces and initializes an empty directory without running
-/// the old migration ladder. A directory with unversioned data is not fresh.
+/// Opens current workspaces and completes data-free initialization without
+/// running the old migration ladder.
 pub async fn open_workspace(workspace_dir: &Path) -> Result<(), Box<dyn Error>> {
     if let Some(stamp) = read_version(workspace_dir).await? {
         match stamp.version.cmp(&CURRENT_WORKSPACE_VERSION) {
@@ -74,13 +79,7 @@ pub async fn open_workspace(workspace_dir: &Path) -> Result<(), Box<dyn Error>> 
             std::cmp::Ordering::Equal => {}
         }
     } else {
-        let mut entries = fs::read_dir(workspace_dir).await?;
-        while let Some(entry) = entries.next_entry().await? {
-            if entry.file_name() != WORKSPACE_LOCK_NAME {
-                return Err(WorkspaceVersionError::Older(0).into());
-            }
-        }
-        ApiProviderAssignmentStore::initialize_fresh_workspace(workspace_dir).await?;
+        initialize_fresh_workspace(workspace_dir).await?;
     }
     let path = workspace_dir.join(VERSION_FILE);
     JsonFileStore::default()
@@ -93,12 +92,78 @@ pub async fn open_workspace(workspace_dir: &Path) -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
+async fn initialize_fresh_workspace(workspace_dir: &Path) -> Result<(), Box<dyn Error>> {
+    let mut assignment_prefix = None;
+    let mut directories = vec![workspace_dir.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        let at_root = directory == workspace_dir;
+        let mut entries = fs::read_dir(&directory).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            let file_type = entry.file_type().await?;
+            let name = entry.file_name();
+            if at_root && name == ASSIGNMENT_FILE {
+                if !file_type.is_file() {
+                    return Err(WorkspaceVersionError::Older(0).into());
+                }
+                let mut prefix = Vec::new();
+                fs::File::open(entry.path())
+                    .await?
+                    .take((FRESH_ASSIGNMENT_SEED.len() + 1) as u64)
+                    .read_to_end(&mut prefix)
+                    .await?;
+                assignment_prefix = Some(
+                    FRESH_ASSIGNMENT_SEED
+                        .strip_prefix(prefix.as_slice())
+                        .ok_or(WorkspaceVersionError::Older(0))?,
+                );
+            } else if file_type.is_dir() {
+                directories.push(entry.path());
+            } else if !(at_root
+                && file_type.is_file()
+                && name.to_str().is_some_and(is_version_temp))
+            {
+                return Err(WorkspaceVersionError::Older(0).into());
+            }
+        }
+    }
+    if let Some(suffix) = assignment_prefix {
+        // Appending keeps the file a valid seed prefix even if recovery is interrupted.
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(workspace_dir.join(ASSIGNMENT_FILE))
+            .await?;
+        file.write_all(suffix).await?;
+        file.sync_all().await?;
+        drop(file);
+        sync_directory(workspace_dir).await?;
+    } else {
+        ApiProviderAssignmentStore::initialize_fresh_workspace(workspace_dir).await?;
+    }
+    Ok(())
+}
+
+fn is_version_temp(name: &str) -> bool {
+    name.strip_prefix(".workspace-version.json.")
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+        .and_then(|rest| rest.split_once('.'))
+        .is_some_and(|(pid, uuid)| {
+            !pid.is_empty()
+                && pid.bytes().all(|byte| byte.is_ascii_digit())
+                && uuid.len() == 36
+                && Uuid::try_parse(uuid).is_ok_and(|id| id.to_string() == uuid)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
+
+    const MARKER_TEMP: &str =
+        ".workspace-version.json.123.01234567-89ab-4cde-8fab-0123456789ab.tmp";
 
     #[tokio::test]
-    async fn initializes_only_empty_workspaces_and_can_reopen_them() {
+    async fn initializes_an_empty_workspace_and_can_reopen_it() {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir(root.path().join(WORKSPACE_LOCK_NAME))
             .await
@@ -115,6 +180,111 @@ mod tests {
             br#"{"version":1,"revision":0,"assignments":{}}"#
         );
         open_workspace(root.path()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn restores_every_assignment_seed_prefix() {
+        for length in 0..=FRESH_ASSIGNMENT_SEED.len() {
+            let root = tempfile::tempdir().unwrap();
+            let assignments = root.path().join(ASSIGNMENT_FILE);
+            fs::write(&assignments, &FRESH_ASSIGNMENT_SEED[..length])
+                .await
+                .unwrap();
+
+            open_workspace(root.path()).await.unwrap();
+
+            assert_eq!(fs::read(assignments).await.unwrap(), FRESH_ASSIGNMENT_SEED);
+            assert_eq!(
+                read_version(root.path()).await.unwrap().unwrap().version,
+                CURRENT_WORKSPACE_VERSION
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn accepts_marker_temps_and_data_free_directory_trees_alone_or_combined() {
+        for (temp, directories, seed) in [
+            (true, false, false),
+            (false, true, false),
+            (true, true, true),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            if temp {
+                fs::write(root.path().join(MARKER_TEMP), b"{")
+                    .await
+                    .unwrap();
+            }
+            if directories {
+                fs::create_dir_all(root.path().join("carryover-transcripts/segments"))
+                    .await
+                    .unwrap();
+            }
+            let assignments = root.path().join(ASSIGNMENT_FILE);
+            if seed {
+                fs::write(&assignments, b"{").await.unwrap();
+            }
+
+            open_workspace(root.path()).await.unwrap();
+
+            assert_eq!(fs::read(assignments).await.unwrap(), FRESH_ASSIGNMENT_SEED);
+            assert_eq!(
+                read_version(root.path()).await.unwrap().unwrap().version,
+                CURRENT_WORKSPACE_VERSION
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_unversioned_data_without_rewriting_it_or_repairing_the_seed() {
+        for (path, data) in [
+            ("chats.json", r#"{"version":6,"sessions":{}}"#),
+            ("carryover-transcripts/segments/user-data", "data"),
+            ("carryover-transcripts/segments/empty-file", ""),
+            ("api-provider-assignments.json.corrupt-20261129", ""),
+            (".workspace-version.json.not-a-candidate.tmp", "data"),
+            (
+                ASSIGNMENT_FILE,
+                r#"{"version":1,"revision":1,"assignments":{}}"#,
+            ),
+            (
+                ASSIGNMENT_FILE,
+                r#"{"version":1,"revision":0,"assignments":{"local":["legacy_profile"]}}"#,
+            ),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let assignments = root.path().join(ASSIGNMENT_FILE);
+            fs::write(&assignments, b"{").await.unwrap();
+            let extra = root.path().join(path);
+            fs::create_dir_all(extra.parent().unwrap()).await.unwrap();
+            fs::write(&extra, data).await.unwrap();
+
+            let error = open_workspace(root.path()).await.unwrap_err();
+            assert!(
+                matches!(error.downcast_ref(), Some(WorkspaceVersionError::Older(0))),
+                "{path}: {error}"
+            );
+            assert!(!root.path().join(VERSION_FILE).exists(), "{path}");
+            assert_eq!(fs::read_to_string(extra).await.unwrap(), data);
+            if path != ASSIGNMENT_FILE {
+                assert_eq!(fs::read(assignments).await.unwrap(), b"{");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refuses_an_assignment_seed_symlink_without_modifying_its_target() {
+        let root = tempfile::tempdir().unwrap();
+        let target = tempfile::NamedTempFile::new().unwrap();
+        std::os::unix::fs::symlink(target.path(), root.path().join(ASSIGNMENT_FILE)).unwrap();
+
+        let error = open_workspace(root.path()).await.unwrap_err();
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(WorkspaceVersionError::Older(0))
+        ));
+        assert!(fs::read(target.path()).await.unwrap().is_empty());
+        assert!(!root.path().join(VERSION_FILE).exists());
     }
 
     #[tokio::test]

@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 
+use garcon_base::subscription::Subscription;
+
 use futures::future::pending;
 use garcon_base::{
     executor_disconnect::{ExecutorSessionLostError, reconnect_timed_out},
@@ -52,7 +54,7 @@ impl TranscriptProducerLease for ProducerLease {
     fn on_closed(self: Rc<Self>, listener: Box<dyn FnOnce()>) {
         let listener = RefCell::new(Some(listener));
         // INFALLIBLE: only this one-shot callback runs here and it returns Ok.
-        let _off = ProducerLease::on_closed(
+        let subscription = ProducerLease::on_closed(
             &self,
             Rc::new(move || {
                 if let Some(listener) = listener.take() {
@@ -62,6 +64,7 @@ impl TranscriptProducerLease for ProducerLease {
             }),
         )
         .expect("infallible binding close listener");
+        self.retain_close_subscription(subscription);
     }
 
     fn close(&self) -> ExecutorResult<()> {
@@ -173,10 +176,12 @@ enum RunProgress {
     Started,
 }
 
+type ProducerSubscriptions = Vec<(Weak<dyn AgentProducers>, Subscription)>;
+
 pub struct ProducerBindings {
     leases: RefCell<HashMap<*const (), Registration>>,
     routes: RefCell<HashMap<String, Route>>,
-    subscriptions: RefCell<Vec<Weak<dyn AgentProducers>>>,
+    subscriptions: RefCell<ProducerSubscriptions>,
     progress: RefCell<HashMap<String, RunProgress>>,
     events: Rc<dyn ProducerBindingEvents>,
     new_id: Box<dyn Fn() -> String>,
@@ -359,18 +364,17 @@ impl ProducerBindings {
         let weak_producers = Rc::downgrade(&integration.producers);
         {
             let mut subscriptions = self.subscriptions.borrow_mut();
-            subscriptions.retain(|producers| producers.strong_count() > 0);
+            subscriptions.retain(|(producers, _)| producers.strong_count() > 0);
             if subscriptions
                 .iter()
-                .any(|producers| producers.ptr_eq(&weak_producers))
+                .any(|(producers, _)| producers.ptr_eq(&weak_producers))
             {
                 return;
             }
-            subscriptions.push(weak_producers);
         }
         let owner = Rc::downgrade(self);
         let agent_id = integration.agent_id.clone();
-        let _unsubscribe = integration
+        let unsubscribe = integration
             .producers
             .subscribe(Rc::new(move |notification| {
                 if let Some(owner) = owner.upgrade() {
@@ -378,6 +382,9 @@ impl ProducerBindings {
                 }
                 Ok(())
             }));
+        self.subscriptions
+            .borrow_mut()
+            .push((weak_producers, Subscription::new(unsubscribe)));
     }
 
     fn on_notification(&self, agent_id: &str, notification: AgentProducerNotification) {

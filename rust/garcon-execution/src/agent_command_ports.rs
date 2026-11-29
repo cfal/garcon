@@ -1,0 +1,170 @@
+use std::rc::Rc;
+
+use async_trait::async_trait;
+use futures::future::LocalBoxFuture;
+use garcon_base::errors::abort_error;
+use garcon_chats::{
+    agent_child_turn_replies::{ChildTurnReceipt, ChildTurnTerminals},
+    agent_command_replies::{AgentCommandControl, ServerControlDisposition, ServerControlInput},
+    chat_id_discovery_controller::{ChatIdDiscoveryExecution, ChatIdDiscoveryRequest},
+    inter_agent_message_controller::{InterAgentControlOffer, InterAgentMessageExecution},
+};
+use garcon_ledger::sqlite_operations::LedgerResult;
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    agent_turn_receipt_projector::{AgentTurnReceiptProjection, project_agent_turn_receipt},
+    chat_execution_coordinator::ChatExecutionCoordinator,
+    command_ledger::CommandLedger,
+    control_input_delivery::ControlInputSignal,
+    control_state::{StoredControlInput, StoredControlReceipt},
+    types::{ServerControlDisposition as Disposition, ServerControlOffer},
+};
+
+pub struct AgentCommandQueue(pub Rc<ChatExecutionCoordinator>);
+
+fn control_input(input: ServerControlInput) -> StoredControlInput {
+    StoredControlInput {
+        content: input.content,
+        transcript_view_id: input.transcript_view_id.as_str().into(),
+        created_at: input.created_at,
+        receipt: input.receipt.map(|receipt| StoredControlReceipt {
+            title: receipt.title,
+            content: receipt.content,
+            detail: receipt.detail,
+        }),
+    }
+}
+
+fn control_signal(token: &CancellationToken) -> ControlInputSignal<'_> {
+    ControlInputSignal {
+        token,
+        reason: &abort_error,
+    }
+}
+
+fn disposition(value: Disposition) -> ServerControlDisposition {
+    match value {
+        Disposition::Delivered => ServerControlDisposition::Delivered,
+        Disposition::Queued => ServerControlDisposition::Queued,
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentCommandControl for AgentCommandQueue {
+    async fn deliver_server_control_input(
+        &self,
+        chat_id: &str,
+        input: ServerControlInput,
+        signal: &CancellationToken,
+    ) -> LedgerResult<ServerControlDisposition> {
+        self.0
+            .deliver_server_control_input(chat_id, control_input(input), control_signal(signal))
+            .await
+            .map(disposition)
+    }
+
+    async fn queue_server_control_input(
+        &self,
+        chat_id: &str,
+        input: ServerControlInput,
+        signal: &CancellationToken,
+    ) -> LedgerResult<ServerControlDisposition> {
+        self.0
+            .queue_server_control_input(chat_id, &control_input(input), control_signal(signal))
+            .await
+            .map(disposition)
+    }
+}
+
+#[async_trait(?Send)]
+impl InterAgentMessageExecution for AgentCommandQueue {
+    async fn offer_server_control_input(
+        &self,
+        chat_id: &str,
+        input: ServerControlInput,
+        signal: &CancellationToken,
+        deadline: f64,
+    ) -> LedgerResult<InterAgentControlOffer> {
+        let offer = self
+            .0
+            .offer_server_control_input(
+                chat_id,
+                &control_input(input),
+                control_signal(signal),
+                Some(deadline),
+            )
+            .await?;
+        Ok(match offer {
+            ServerControlOffer::Delivered => InterAgentControlOffer::Delivered,
+            ServerControlOffer::Queued => InterAgentControlOffer::Queued,
+            ServerControlOffer::AfterTurn { attempt } => {
+                InterAgentControlOffer::AfterTurn(Box::pin(async move {
+                    attempt.wait_until_settled().await;
+                    Ok(())
+                }))
+            }
+        })
+    }
+
+    async fn queue_server_control_input(
+        &self,
+        chat_id: &str,
+        input: ServerControlInput,
+        signal: &CancellationToken,
+    ) -> LedgerResult<()> {
+        AgentCommandControl::queue_server_control_input(self, chat_id, input, signal)
+            .await
+            .map(|_| ())
+    }
+}
+
+impl ChatIdDiscoveryExecution for AgentCommandQueue {
+    fn deliver_control_input(
+        &self,
+        request: &ChatIdDiscoveryRequest,
+        content: String,
+        signal: CancellationToken,
+        on_control_run: Rc<dyn Fn(String)>,
+    ) -> LedgerResult<LocalBoxFuture<'static, LedgerResult<()>>> {
+        let coordinator = self.0.clone();
+        let request = request.clone();
+        Ok(Box::pin(async move {
+            coordinator
+                .deliver_control_input(
+                    &request.chat_id,
+                    &content,
+                    request.view_id.as_str(),
+                    request.run_id.as_deref(),
+                    control_signal(&signal),
+                    Box::new(move |run_id| {
+                        on_control_run(run_id.into());
+                        Ok(())
+                    }),
+                )
+                .await
+        }))
+    }
+}
+
+impl ChildTurnTerminals for CommandLedger {
+    fn wait_for_turn_terminal(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+        signal: CancellationToken,
+    ) -> LocalBoxFuture<'static, LedgerResult<Option<ChildTurnReceipt>>> {
+        let pending = self.wait_for_turn_terminal(chat_id, turn_id, &signal, abort_error);
+        Box::pin(async move {
+            Ok(pending
+                .await?
+                .as_ref()
+                .map(|record| match project_agent_turn_receipt(record) {
+                    AgentTurnReceiptProjection::Found { receipt } => {
+                        ChildTurnReceipt::Found(receipt)
+                    }
+                    AgentTurnReceiptProjection::Expired => ChildTurnReceipt::Expired,
+                }))
+        })
+    }
+}

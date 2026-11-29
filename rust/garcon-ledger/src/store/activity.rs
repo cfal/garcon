@@ -24,6 +24,8 @@ const MAX_ACTIVITY_READS: usize = 9; // One running, eight queued.
 pub(super) struct ActivityReads {
     active: RefCell<Vec<(String, CancellationToken)>>,
     worker: Arc<Semaphore>,
+    #[cfg(feature = "test-support")]
+    fault: RefCell<Option<ActivityReadFault>>,
 }
 
 impl Default for ActivityReads {
@@ -31,6 +33,8 @@ impl Default for ActivityReads {
         Self {
             active: RefCell::default(),
             worker: Arc::new(Semaphore::new(1)),
+            #[cfg(feature = "test-support")]
+            fault: RefCell::default(),
         }
     }
 }
@@ -86,6 +90,11 @@ impl Drop for ActivityRead<'_> {
 }
 
 impl TranscriptLedgerStore {
+    #[cfg(feature = "test-support")]
+    pub fn fault_next_activity_read(&self, fault: ActivityReadFault) {
+        assert!(self.activity_reads.fault.replace(Some(fault)).is_none());
+    }
+
     pub async fn last_run_outcome(
         &self,
         chat_id: &str,
@@ -126,8 +135,27 @@ impl TranscriptLedgerStore {
         };
         let view_name = view_id.as_str().to_owned();
         let token = admission.token.clone();
+        #[cfg(feature = "test-support")]
+        let fault = self.activity_reads.fault.borrow_mut().take();
+        #[cfg(feature = "test-support")]
+        let (busy, hold) = match fault {
+            Some(ActivityReadFault::Busy { attempted }) => (Some(attempted), None),
+            Some(ActivityReadFault::HoldAfterRead { read, release }) => {
+                (None, Some((read, release)))
+            }
+            None => (None, None),
+        };
         let worker = tokio::task::spawn_blocking(move || {
             let _permit = permit;
+            #[cfg(feature = "test-support")]
+            if let Some(attempted) = busy {
+                let _ = attempted.send(());
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    Some("Injected activity reader contention".into()),
+                )
+                .into());
+            }
             read_ledger_run_outcome(&path, &view_name, before_ordinal, &token)
         });
         let result = tokio::select! {
@@ -135,6 +163,11 @@ impl TranscriptLedgerStore {
             () = admission.token.cancelled() => return Err(retired()),
             result = worker => result?,
         };
+        #[cfg(feature = "test-support")]
+        if let Some((read, release)) = hold {
+            let _ = read.send(());
+            release.await?;
+        }
         let recheck = || {
             if epoch != self.anchor_read_epoch.get() {
                 return Err(LedgerError::BulkOperationAbandoned {
@@ -166,6 +199,17 @@ impl TranscriptLedgerStore {
             }
         }
     }
+}
+
+#[cfg(feature = "test-support")]
+pub enum ActivityReadFault {
+    Busy {
+        attempted: tokio::sync::oneshot::Sender<()>,
+    },
+    HoldAfterRead {
+        read: tokio::sync::oneshot::Sender<()>,
+        release: tokio::sync::oneshot::Receiver<()>,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]

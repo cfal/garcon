@@ -13,6 +13,7 @@ use garcon_base::{
     domain_error::DomainError,
     errors::{NamedError, error_metadata},
     event_loop_stalls::ActivityTracker,
+    subscription::Subscription,
 };
 use garcon_contract::{
     chat_search::{
@@ -41,9 +42,8 @@ use garcon_search::{
     rows::HistoricalSearchMessageRow,
     schema::{SearchChatStatus, SearchSyncMode},
     transcript_search_service::{
-        SearchFrameSource, SearchServiceError, SearchStatusListener, SearchStatusSubscription,
-        TranscriptSearchRequest, TranscriptSearchService, TranscriptSearchSyncFrame,
-        TranscriptSearchSyncRequest,
+        SearchFrameSource, SearchServiceError, SearchStatusListener, TranscriptSearchRequest,
+        TranscriptSearchService, TranscriptSearchSyncFrame, TranscriptSearchSyncRequest,
     },
     worker_protocol::ReaderSearch,
 };
@@ -147,7 +147,7 @@ pub struct TranscriptSearchController {
     closed: Cell<bool>,
     enable_abort: RefCell<Option<CancellationToken>>,
     admissions: RefCell<Admissions>,
-    unsubscribe: RefCell<Option<Box<dyn Fn()>>>,
+    unsubscribe: RefCell<Option<Subscription>>,
     resync_tail: RefCell<Option<Tail>>,
     chat_tails: RefCell<HashMap<String, Tail>>,
     dirty: RefCell<HashSet<String>>,
@@ -238,7 +238,7 @@ impl TranscriptSearchController {
         self.deps.service.query_stats()
     }
 
-    pub fn on_status_changed(&self, listener: SearchStatusListener) -> SearchStatusSubscription {
+    pub fn on_status_changed(&self, listener: SearchStatusListener) -> Subscription {
         self.deps.service.on_status_changed(listener)
     }
 
@@ -697,9 +697,7 @@ impl TranscriptSearchController {
         self.enabled.set(false);
         self.cancel_enable();
         self.lifecycle_abort.cancel();
-        if let Some(unsubscribe) = self.unsubscribe.take() {
-            unsubscribe();
-        }
+        drop(self.unsubscribe.take());
         self.drain_jobs().await;
         self.deps.service.close().await;
     }

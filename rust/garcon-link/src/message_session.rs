@@ -6,6 +6,7 @@ use std::error::Error;
 use std::rc::Rc;
 use std::time::Duration;
 
+use garcon_base::subscription::Subscription;
 use garcon_js::is_safe_integer;
 use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::{Instant, sleep_until};
@@ -182,17 +183,11 @@ impl MessageSession {
         self.connected()
     }
 
-    pub fn on_capacity(&self, listener: Rc<dyn Fn()>) -> impl Fn() + use<> {
-        let unsubscribe = self
-            .options
+    pub fn on_capacity(&self, listener: Rc<dyn Fn()>) -> Option<Subscription> {
+        self.options
             .budget
             .as_ref()
-            .map(|budget| budget.on_capacity(listener));
-        move || {
-            if let Some(unsubscribe) = &unsubscribe {
-                unsubscribe();
-            }
-        }
+            .map(|budget| budget.on_capacity(listener))
     }
 
     pub fn offer(self: &Rc<Self>, body: String) -> bool {
@@ -578,7 +573,7 @@ mod tests {
                 assert_eq!(notifications.get(), 1);
                 assert!(primary.connected());
                 assert!(primary.can_admit("p"));
-                unsubscribe();
+                drop(unsubscribe);
                 primary.close(None);
                 assert_eq!(budget.queued_bytes(), 0);
                 assert_eq!(budget.queued_messages(), 0);
