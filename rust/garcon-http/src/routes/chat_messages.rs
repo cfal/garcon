@@ -208,6 +208,8 @@ fn prefixed_integer(digits: &str, radix: u32) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    mod http_boundary;
+
     use super::*;
 
     fn query(text: &str) -> Result<RawMessagesQuery, DomainError> {

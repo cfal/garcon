@@ -109,7 +109,10 @@ fn history_unavailable(chat_id: &str, history_state: ChatHistoryState) -> RouteR
 mod tests {
     use std::cell::RefCell;
 
-    use garcon_base::log::{LogLevel, LogMethod, ScopedLogger, Sink};
+    use garcon_base::{
+        domain_error::DomainError,
+        log::{LogLevel, LogMethod, ScopedLogger, Sink},
+    };
     use serde_json::{Value, json};
 
     use super::*;
@@ -124,12 +127,12 @@ mod tests {
     }
 
     #[test]
-    fn short_circuits_fenced_logging_without_disclosing_the_cause_or_chat_identity() {
+    fn logs_only_sanitized_fence_identifiers_and_never_the_underlying_cause_detail() {
         const CHAT: &str = "1000000000000001";
         const PRIVATE: &str = "/synthetic-private-path/ledger.sqlite";
         let cause = LedgerError::Fenced {
             chat_id: CHAT.into(),
-            cause: std::io::Error::other(PRIVATE).into(),
+            cause: DomainError::new_validation(format!("cannot open {PRIVATE}")).into(),
         };
         let error =
             TranscriptHistoryUnavailableError::new("LEDGER_FENCED", false, Some(cause.into()));
@@ -153,6 +156,8 @@ mod tests {
                 "[routes:chats] Transcript ledger read is fenced. SafeFenceDiagnostic"
             )
         );
+        assert!(line.contains(r#"cause_name: "ValidationDomainError""#));
+        assert!(line.contains(r#"cause_code: "VALIDATION_FAILED""#));
         assert!(!line.contains(CHAT));
         assert!(!line.contains(PRIVATE));
     }

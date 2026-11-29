@@ -1,0 +1,363 @@
+use std::{error::Error, time::Duration};
+
+use garcon_base::{domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE, errors::abort_error};
+use garcon_chats::chat_processing_activity::{RunningChatSource, TurnReservationSource};
+use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_js::Number;
+use garcon_ledger::view_reader::TranscriptHistoryUnavailableError;
+use http::Request;
+use serde_json::{Value, json};
+use tokio::{sync::Notify, time::timeout};
+
+use crate::{
+    http_route::invoke_raw_route,
+    http_route_types::{HttpRouteContext, RouteBody},
+    listener::RequestBody,
+};
+
+use super::*;
+
+const PATH: &str = "/api/v1/chats/messages";
+const CHAT: &str = "1000000000000001";
+const VIEW: &str = "fixture-view";
+
+struct Processing(bool);
+
+impl RunningChatSource for Processing {
+    fn is_chat_running(&self, chat: &str) -> bool {
+        assert_eq!(chat, CHAT);
+        self.0
+    }
+
+    fn get_running_chat_ids_snapshot(&self) -> Vec<String> {
+        unreachable!()
+    }
+}
+
+impl TurnReservationSource for Processing {
+    fn is_chat_turn_reserved(&self, _: &str) -> bool {
+        false
+    }
+
+    fn get_turn_reserved_chat_ids(&self) -> Vec<String> {
+        unreachable!()
+    }
+
+    fn is_chat_stop_in_flight(&self, _: &str) -> bool {
+        false
+    }
+}
+
+type PageResult = Result<TranscriptPage, Box<dyn Error>>;
+
+struct Reader<F>(F);
+
+#[async_trait::async_trait(?Send)]
+impl<F> TranscriptPageReader for Reader<F>
+where
+    F: AsyncFn(RawMessagesQuery, &CancellationToken) -> PageResult,
+{
+    async fn page(
+        &self,
+        chat: &str,
+        limit: u64,
+        before_ordinal: Option<u64>,
+        expected_view_id: Option<&str>,
+        signal: &CancellationToken,
+        purpose: Option<TranscriptReadPurpose>,
+    ) -> PageResult {
+        assert_eq!(chat, CHAT);
+        self.0(
+            RawMessagesQuery {
+                limit,
+                before_ordinal,
+                expected_view_id: expected_view_id.map(str::to_owned),
+                purpose,
+            },
+            signal,
+        )
+        .await
+    }
+}
+
+struct Fixture {
+    _root: tempfile::TempDir,
+    routes: RouteMap<Route>,
+}
+
+impl Fixture {
+    async fn new(
+        running: bool,
+        read: impl AsyncFn(RawMessagesQuery, &CancellationToken) -> PageResult + 'static,
+    ) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        tokio::fs::write(
+            root.path().join("chats.json"),
+            json!({"version":6,"sessions":{(CHAT):{
+                "agentId":"shell","agentOwnershipEpoch":"epoch","agentSettingsById":{},
+                "projectPath":"/synthetic","carryOverSegments":[],"parentChatId":null,
+                "lineage":null,"nativeSeedReceipt":null,"carryOverMigrationQuarantine":null,
+            }}})
+            .to_string(),
+        )
+        .await
+        .unwrap();
+        let processing = Rc::new(Processing(running));
+        let routes = create_chat_messages_routes(&Rc::new(ChatMessagesRoutes {
+            registry: ChatRegistry::open(root.path()).await.unwrap(),
+            pages: Rc::new(Reader(read)),
+            processing: Rc::new(ChatProcessingActivity {
+                running: processing.clone(),
+                reservations: processing,
+                is_chat_executor_reconnecting: Rc::new(|_| false),
+            }),
+            resend_candidates: Rc::new(move |chat| {
+                assert_eq!(chat, CHAT);
+                assert!(
+                    !running,
+                    "a processing chat must not read resend candidates"
+                );
+                Ok(vec![ResendCandidate {
+                    ordinal: Number(11.0),
+                    content: "Try again".into(),
+                    attachment_names: vec![],
+                }])
+            }),
+        }));
+        Self {
+            _root: root,
+            routes,
+        }
+    }
+
+    async fn get(&self, suffix: &str) -> (StatusCode, Value) {
+        self.get_with_signal(suffix, CancellationToken::new()).await
+    }
+
+    async fn get_with_signal(
+        &self,
+        suffix: &str,
+        signal: CancellationToken,
+    ) -> (StatusCode, Value) {
+        let url = Url::parse(&format!("http://localhost{PATH}?chatId={CHAT}{suffix}")).unwrap();
+        let request = Request::get(url.as_str())
+            .body(RequestBody::buffered(Default::default(), signal))
+            .unwrap();
+        let reply = invoke_raw_route(
+            &self.routes[PATH][&Method::GET],
+            request,
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await
+        .unwrap();
+        let body = match reply.body() {
+            RouteBody::Buffered(Some(bytes)) => garcon_js::json::from_slice(bytes).unwrap(),
+            RouteBody::Buffered(None) => Value::Null,
+            _ => panic!("expected a buffered route response"),
+        };
+        (reply.status(), body)
+    }
+}
+
+fn page() -> TranscriptPage {
+    TranscriptPage {
+        transcript_view_id: VIEW.into(),
+        messages: vec![],
+        last_ordinal: 12,
+        page_oldest_ordinal: 10,
+        page_newest_ordinal: 12,
+        next_before_ordinal: None,
+        has_more: false,
+    }
+}
+
+#[tokio::test]
+async fn forwards_activation_only_for_a_newest_history_read() {
+    let calls = Rc::new(std::cell::RefCell::new(vec![]));
+    let received = calls.clone();
+    let fixture = Fixture::new(false, async move |query, _| {
+        received.borrow_mut().push(query);
+        Ok(page())
+    })
+    .await;
+    assert_eq!(fixture.get("&purpose=activation").await.0, 200);
+    assert_eq!(fixture.get("").await.0, 200);
+    assert_eq!(
+        fixture
+            .get("&beforeOrdinal=10&transcriptViewId=fixture-view&purpose=activation")
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        *calls.borrow(),
+        [Some(TranscriptReadPurpose::Activation), None].map(|purpose| RawMessagesQuery {
+            limit: 20,
+            before_ordinal: None,
+            expected_view_id: None,
+            purpose,
+        })
+    );
+}
+
+#[tokio::test]
+async fn clamps_view_qualified_pagination_before_reading_the_ledger() {
+    let fixture = Fixture::new(false, async |query, _| {
+        assert_eq!(
+            query,
+            RawMessagesQuery {
+                limit: 200,
+                before_ordinal: Some(10),
+                expected_view_id: Some(VIEW.into()),
+                purpose: None,
+            },
+        );
+        Ok(page())
+    })
+    .await;
+    let (status, body) = fixture
+        .get("&limit=999999&beforeOrdinal=10&transcriptViewId=fixture-view")
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        body,
+        json!({
+            "historyState":{"kind":"complete"},"chatId":CHAT,"transcriptViewId":VIEW,"messages":[],
+            "lastOrdinal":12,"pageOldestOrdinal":10,"pageNewestOrdinal":12,
+            "nextBeforeOrdinal":null,"hasMore":false,
+            "resendCandidates":[{"ordinal":11,"content":"Try again","attachmentNames":[]}],"limit":200
+        })
+    );
+}
+
+#[tokio::test]
+async fn propagates_request_cancellation_without_reporting_a_server_failure() {
+    let entered = Rc::new(Notify::new());
+    let observed = entered.clone();
+    let fixture = Fixture::new(false, async move |_, signal| {
+        observed.notify_one();
+        signal.cancelled().await;
+        Err(abort_error())
+    })
+    .await;
+    let signal = CancellationToken::new();
+    let cancel = async {
+        entered.notified().await;
+        signal.cancel();
+    };
+    let ((status, body), ()) = timeout(Duration::from_secs(5), async {
+        tokio::join!(fixture.get_with_signal("", signal.clone()), cancel)
+    })
+    .await
+    .unwrap();
+    assert_eq!(status, 499);
+    assert_eq!(body, Value::Null);
+}
+
+#[tokio::test]
+async fn suppresses_resend_candidates_while_the_chat_is_processing() {
+    let fixture = Fixture::new(true, async |_, _| Ok(page())).await;
+    let (status, body) = fixture.get("").await;
+    assert_eq!(status, 200);
+    assert_eq!(body["resendCandidates"], json!([]));
+}
+
+async fn rejects_before_dispatch(query: &str, message: &str) {
+    let fixture = Fixture::new(false, async |_, _| {
+        panic!("invalid query reached the reader")
+    })
+    .await;
+    let (status, body) = fixture.get(query).await;
+    assert_eq!(status, 400);
+    assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+    assert_eq!(body["error"], message);
+}
+
+#[tokio::test]
+async fn requires_a_transcript_view_for_every_earlier_page_cursor() {
+    rejects_before_dispatch(
+        "&beforeOrdinal=10",
+        "transcriptViewId query parameter is required for earlier pages",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_invalid_before_ordinal_values() {
+    rejects_before_dispatch(
+        "&beforeOrdinal=abc",
+        "beforeOrdinal must be a positive integer",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_invalid_limit_values_instead_of_silently_defaulting_them() {
+    rejects_before_dispatch("&limit=not-a-number", "limit must be a positive integer").await;
+}
+
+async fn rejects_replaced_view(before: Option<u64>) {
+    let fixture = Fixture::new(false, async move |query, _| {
+        assert_eq!(query.expected_view_id.as_deref(), Some("requested-view"));
+        assert_eq!(query.before_ordinal, before);
+        Ok(page())
+    })
+    .await;
+    let suffix = match before {
+        Some(ordinal) => format!("&beforeOrdinal={ordinal}"),
+        None => String::new(),
+    };
+    let (status, body) = fixture
+        .get(&format!("&transcriptViewId=requested-view{suffix}"))
+        .await;
+    assert_eq!(status, 409);
+    assert_eq!(body["errorCode"], "STALE_TRANSCRIPT_VIEW");
+    assert!(body.get("messages").is_none());
+}
+
+#[tokio::test]
+async fn rejects_a_page_from_a_transcript_view_other_than_the_requested_view() {
+    rejects_replaced_view(Some(10)).await;
+}
+
+#[tokio::test]
+async fn rejects_a_newest_page_refresh_from_a_replaced_transcript_view() {
+    rejects_replaced_view(None).await;
+}
+
+#[tokio::test]
+async fn returns_a_typed_fenced_ledger_state_instead_of_an_empty_complete_page() {
+    let fixture = Fixture::new(false, async |_, _| {
+        Err(TranscriptHistoryUnavailableError::new("LEDGER_FENCED", false, None).into())
+    })
+    .await;
+    let (status, body) = fixture.get("").await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        body,
+        json!({"historyState":{"kind":"degraded","errorCode":"LEDGER_FENCED","retryable":false},
+            "chatId":CHAT,"messages":[]}),
+    );
+}
+
+#[tokio::test]
+async fn sanitizes_a_retryable_adoption_failure() {
+    let fixture = Fixture::new(false, async |_, _| {
+        Err(AgentIntegrationError::new(
+            AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
+            "Cannot open /synthetic/private/chat.jsonl",
+            true,
+            None,
+        )
+        .into())
+    })
+    .await;
+    let (status, body) = fixture.get("").await;
+    assert_eq!(status, 503);
+    assert_eq!(
+        body,
+        json!({"success":false,"errorCode":"TRANSCRIPT_UNAVAILABLE","retryable":true,
+            "error":TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE}),
+    );
+}
