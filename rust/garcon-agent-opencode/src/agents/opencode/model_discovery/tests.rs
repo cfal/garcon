@@ -180,7 +180,7 @@ async fn returns_cached_models_when_a_stale_refresh_times_out() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn discovers_the_declared_ceiling_once_and_does_not_refresh_a_fresh_missing_model() {
+async fn downgrades_effort_against_a_cold_catalog_by_discovering_once_per_turn() {
     LocalSet::new()
         .run_until(async {
             let Fixture {
@@ -209,7 +209,7 @@ async fn discovers_the_declared_ceiling_once_and_does_not_refresh_a_fresh_missin
 }
 
 #[tokio::test(start_paused = true)]
-async fn falls_back_to_connected_providers_only_without_the_config_endpoint() {
+async fn falls_back_to_provider_list_when_the_sdk_has_no_config_providers_method() {
     LocalSet::new().run_until(async {
         let payload = json!({"all":[{"id":"fixture","models":{"a":{}}},{"id":"disabled","models":{"b":{}}}],"connected":["fixture"]});
         let Fixture { discovery, client, .. } = fixture(false, [Some(payload)]);

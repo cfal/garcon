@@ -960,4 +960,4 @@ pub fn failure_detail(error: &(dyn Error + 'static)) -> AgentRunFailureDetail {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

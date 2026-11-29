@@ -1,5 +1,6 @@
 use std::{path::Path, process::Command};
 
+use garcon_base::json_file_store::{WriteFileError, testing::fail_directory_sync};
 use garcon_contract::chat_canvas::parse_canvas_content;
 use garcon_js::ManualClock;
 use serde::Serialize;
@@ -162,6 +163,13 @@ async fn admits_exactly_one_concurrent_edit_and_preserves_lost_response_retries(
                 .create("catalog".into(), content("Canvas"))
                 .await
                 .unwrap();
+            assert_eq!(
+                store
+                    .create("catalog".into(), original.content.clone())
+                    .await
+                    .unwrap(),
+                original
+            );
             let (first, second) = tokio::join!(
                 store.update("catalog".into(), original.revision, content("First")),
                 store.update("catalog".into(), original.revision, content("Second")),
@@ -187,6 +195,259 @@ async fn admits_exactly_one_concurrent_edit_and_preserves_lost_response_retries(
                 .remove("catalog".into(), accepted.revision)
                 .await
                 .unwrap();
+            assert!(store.list().await.unwrap().canvases.is_empty());
+        })
+        .await;
+}
+
+fn open(root: &Path) -> Rc<CanvasStore> {
+    CanvasStore::new(root.to_str().unwrap(), Rc::new(ManualClock::new(0)))
+}
+
+fn assert_directory_sync_failure(error: Box<dyn Error>) {
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().unwrap().to_string(),
+        "Injected directory sync failure"
+    );
+}
+
+async fn write_canvas(store: &Rc<CanvasStore>, update: bool) -> Result<ChatCanvas> {
+    if update {
+        store.update("board".into(), 1, content("Candidate")).await
+    } else {
+        store.create("board".into(), content("Candidate")).await
+    }
+}
+
+#[tokio::test]
+async fn confirms_directory_durability_before_acknowledging_an_identical_s_retry() {
+    LocalSet::new().run_until(async {
+        for update in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let directory = root.path().join("chat-canvases");
+            let store = open(root.path());
+            if update { store.create("board".into(), content("Work")).await.unwrap(); }
+            let fault = fail_directory_sync(&directory);
+            let failure = write_canvas(&store, update).await.unwrap_err();
+            assert!(matches!(failure.downcast_ref::<WriteFileError>(), Some(WriteFileError::Atomic(error)) if error.renamed));
+            let candidate = store.get("board").await.unwrap();
+            assert_eq!(candidate.revision, if update { 2 } else { 1 });
+            let bytes = fs::read(directory.join("board.json")).await.unwrap();
+            assert_directory_sync_failure(write_canvas(&store, update).await.unwrap_err());
+            let reopened = open(root.path());
+            assert_directory_sync_failure(write_canvas(&reopened, update).await.unwrap_err());
+            drop(fault);
+            assert_eq!(write_canvas(&reopened, update).await.unwrap(), candidate);
+            assert_eq!(fs::read(directory.join("board.json")).await.unwrap(), bytes);
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn confirms_a_prior_unlink_is_durable_before_returning_an_accepted_deletion_404() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path());
+            store.create("board".into(), content("Work")).await.unwrap();
+            let fault = fail_directory_sync(&root.path().join("chat-canvases"));
+            assert_directory_sync_failure(store.remove("board".into(), 1).await.unwrap_err());
+            assert_eq!(
+                code(store.get("board").await.unwrap_err()),
+                "CANVAS_NOT_FOUND"
+            );
+            assert_directory_sync_failure(store.remove("board".into(), 1).await.unwrap_err());
+            let reopened = open(root.path());
+            assert_directory_sync_failure(reopened.remove("board".into(), 1).await.unwrap_err());
+            drop(fault);
+            let failure = reopened.remove("board".into(), 1).await.unwrap_err();
+            assert_eq!(failure.downcast_ref::<CanvasError>().unwrap().status, 404);
+        })
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn classifies_s_without_masking_systemic_failures() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path());
+            for id in ["healthy", "unreadable"] {
+                store.create(id.into(), content("Work")).await.unwrap();
+            }
+            for (errno, isolated) in [
+                (libc::EACCES, true),
+                (libc::EPERM, true),
+                (libc::EIO, false),
+                (libc::EMFILE, false),
+            ] {
+                let read = async |path: String| {
+                    if Path::new(&path).file_name().unwrap() == "unreadable.json" {
+                        return Err(std::io::Error::from_raw_os_error(errno));
+                    }
+                    fs::read(path).await
+                };
+                let listing = store.list_with(&read).await;
+                if isolated {
+                    let listing = listing.unwrap();
+                    assert_eq!(listing.unavailable_ids, ["unreadable"]);
+                    assert_eq!(listing.canvases.len(), 1);
+                    assert_eq!(listing.canvases[0].id, "healthy");
+                    assert_eq!(
+                        code(store.get_with("unreadable", &read).await.unwrap_err()),
+                        "CANVAS_CORRUPT"
+                    );
+                } else {
+                    let failure = listing.unwrap_err();
+                    assert_eq!(
+                        failure
+                            .downcast_ref::<std::io::Error>()
+                            .unwrap()
+                            .raw_os_error(),
+                        Some(errno)
+                    );
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_unreadable_boards_without_blocking_healthy_boards_or_overwriting_damaged_data() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path());
+            store
+                .create("healthy".into(), content("Work"))
+                .await
+                .unwrap();
+            let directory = root.path().join("chat-canvases");
+            let damaged = directory.join("damaged.json");
+            fs::write(&damaged, b"{broken").await.unwrap();
+            fs::write(directory.join("backup copy.json"), b"{unrelated")
+                .await
+                .unwrap();
+            let listing = store.list().await.unwrap();
+            assert_eq!(listing.unavailable_ids, ["damaged"]);
+            assert_eq!(listing.canvases.len(), 1);
+            assert_eq!(listing.canvases[0].id, "healthy");
+            store.create("new".into(), content("New")).await.unwrap();
+            assert_eq!(
+                code(
+                    store
+                        .create("damaged".into(), content("Replacement"))
+                        .await
+                        .unwrap_err()
+                ),
+                "CANVAS_CORRUPT"
+            );
+            assert_eq!(fs::read(damaged).await.unwrap(), b"{broken");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn counts_unreadable_board_identities_toward_the_catalog_limit() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path());
+            store
+                .create("healthy".into(), content("Work"))
+                .await
+                .unwrap();
+            let directory = root.path().join("chat-canvases");
+            for index in 0..CANVAS_MAX_COUNT - 1 {
+                fs::write(directory.join(format!("damaged-{index}.json")), b"{broken")
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(
+                code(
+                    store
+                        .create("overflow".into(), content("Work"))
+                        .await
+                        .unwrap_err()
+                ),
+                "CANVAS_LIMIT"
+            );
+            assert!(!directory.join("overflow.json").exists());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn persists_each_board_separately_and_survives_new_store_instances() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path());
+            assert_eq!(
+                wire(&store.list().await.unwrap()),
+                json!({"canvases":[],"unavailableIds":[]})
+            );
+            let created = store.create("a".into(), content("Work")).await.unwrap();
+            let other = store.create("b".into(), content("Other")).await.unwrap();
+            let updated = store
+                .update("a".into(), 1, content("Renamed"))
+                .await
+                .unwrap();
+            assert_eq!(updated.revision, 2);
+            assert_eq!(open(root.path()).get("a").await.unwrap(), updated);
+            assert_eq!(store.get("b").await.unwrap(), other);
+            let file: Value = json::from_slice(
+                &fs::read(root.path().join("chat-canvases/a.json"))
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(file, wire(&updated));
+            assert_eq!(
+                code(
+                    store
+                        .remove("a".into(), created.revision)
+                        .await
+                        .unwrap_err()
+                ),
+                "CANVAS_CONFLICT"
+            );
+            store.remove("a".into(), updated.revision).await.unwrap();
+            let listing = store.list().await.unwrap();
+            assert_eq!(listing.canvases.len(), 1);
+            assert_eq!(listing.canvases[0].id, "b");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn keeps_client_ids_separate_from_the_catalog_lock() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path());
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                assert_eq!(
+                    store
+                        .create("catalog".into(), content("Work"))
+                        .await
+                        .unwrap()
+                        .id,
+                    "catalog"
+                );
+                assert_eq!(
+                    store
+                        .update("catalog".into(), 1, content("Updated"))
+                        .await
+                        .unwrap()
+                        .revision,
+                    2
+                );
+                store.remove("catalog".into(), 2).await.unwrap();
+            })
+            .await
+            .unwrap();
             assert!(store.list().await.unwrap().canvases.is_empty());
         })
         .await;

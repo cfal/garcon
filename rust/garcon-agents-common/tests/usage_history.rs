@@ -1,6 +1,7 @@
 use std::{cell::Cell, fs, path::Path, rc::Rc};
 
 use garcon_agents_common::usage::{
+    model_prices::USAGE_PRICING_AS_OF,
     transcript_usage_history::create_transcript_usage_history,
     transcript_usage_scanner::TranscriptUsageScannerOptions,
     usage_aggregator::UsageAggregator,
@@ -213,19 +214,56 @@ async fn reports_the_same_wire_bytes_as_bun_across_zones_and_fork_copies() {
 }
 
 #[tokio::test]
-async fn marks_only_in_window_malformed_rows_and_reports_missing_roots() {
+async fn reports_priced_day_by_model_buckets_that_satisfy_the_wire_contract() {
     LocalSet::new().run_until(async {
         let root = tempdir().unwrap();
-        let missing = history(&root.path().join("absent"));
-        let missing = missing.read(request("UTC")).await.unwrap();
-        assert_eq!(missing.status, AgentUsageReportStatus::Missing);
-        assert!(missing.buckets.is_empty());
+        let project = root.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let priced = json!({"at":"2026-10-05T12:00:00Z","model":"claude-opus-5-5","session":"s1","id":"r1","input":1_000_000,"output":0});
+        write_rows(&project.join("a.jsonl"), &[
+            priced.clone(), priced,
+            json!({"at":"2026-10-06T12:00:00Z","model":"unknown-model","session":"s2","input":10,"output":5}),
+        ]);
+        let report = history(root.path()).read(request("UTC")).await.unwrap();
+        let wire = from_slice(&serde_json::to_vec(&report).unwrap()).unwrap();
+        assert_eq!(parse_agent_usage_report(&wire).unwrap(), report);
+        assert_eq!(report.status, AgentUsageReportStatus::Ok);
+        assert_eq!(report.counts.scanned_files, 1);
+        assert_eq!(report.counts.distinct_sessions, 2);
+        assert_eq!(report.pricing_as_of, USAGE_PRICING_AS_OF);
+        assert_eq!(
+            report.buckets.iter().map(|bucket| (bucket.day.as_str(), bucket.model.as_str(), bucket.cost_usd.0, bucket.unpriced_records)).collect::<Vec<_>>(),
+            [("2026-10-05", "claude-opus-5-5", 4.0, 0), ("2026-10-06", "unknown-model", 0.0, 1)]
+        );
+    }).await;
+}
+
+#[tokio::test]
+async fn reports_missing_transcript_roots_as_missing_not_as_an_error() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempdir().unwrap();
+            let missing = history(&root.path().join("absent"));
+            let missing = missing.read(request("UTC")).await.unwrap();
+            assert_eq!(missing.status, AgentUsageReportStatus::Missing);
+            assert!(missing.buckets.is_empty());
+            assert_eq!(missing.counts.scanned_files, 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn marks_a_report_partial_only_for_malformed_usage_inside_the_window() {
+    LocalSet::new().run_until(async {
+        let root = tempdir().unwrap();
         write_rows(&root.path().join("a.jsonl"), &[
             json!({"at":"2026-09-20T12:00:00Z","model":"claude-opus-5-5","broken":true}),
             json!({"at":"2026-10-05T12:00:00Z","model":"claude-opus-5-5","input":10,"output":1}),
         ]);
         let history = history(root.path());
-        assert_eq!(history.read(request("UTC")).await.unwrap().status, AgentUsageReportStatus::Ok);
+        let report = history.read(request("UTC")).await.unwrap();
+        assert_eq!(report.status, AgentUsageReportStatus::Ok);
+        assert_eq!(report.counts.malformed_records, 0);
         let mut wide = request("UTC");
         wide.request.since_day = "2026-09-15".into();
         let report = history.read(wide).await.unwrap();
@@ -235,24 +273,34 @@ async fn marks_only_in_window_malformed_rows_and_reports_missing_roots() {
 }
 
 #[tokio::test]
-async fn validates_windows_and_serves_queued_reads_after_cancellation() {
+async fn rejects_invalid_windows() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempdir().unwrap();
+            let history = history(root.path());
+            for (since, until, zone) in [
+                ("2026-10-01", "2026-09-01", "UTC"),
+                ("2026-01-01", "2026-10-31", "UTC"),
+                ("2026-10-01", "2026-10-31", "Not/AZone"),
+                ("2026-02-30", "2026-10-31", "UTC"),
+            ] {
+                let mut invalid = request(zone);
+                invalid.request.since_day = since.into();
+                invalid.request.until_day = until.into();
+                let error = history.read(invalid).await.unwrap_err();
+                let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+                assert_eq!(error.code, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED);
+                assert_eq!(error.message, "Invalid usage window");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn serves_the_read_queued_behind_a_cancelled_read() {
     LocalSet::new().run_until(async {
         let root = tempdir().unwrap();
         let history = history(root.path());
-        for (since, until, zone) in [
-            ("2026-10-01", "2026-09-01", "UTC"),
-            ("2026-01-01", "2026-10-31", "UTC"),
-            ("2026-10-01", "2026-10-31", "Not/AZone"),
-            ("2026-02-30", "2026-10-31", "UTC"),
-        ] {
-            let mut invalid = request(zone);
-            invalid.request.since_day = since.into();
-            invalid.request.until_day = until.into();
-            let error = history.read(invalid).await.unwrap_err();
-            let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
-            assert_eq!(error.code, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED);
-            assert_eq!(error.message, "Invalid usage window");
-        }
         let rows = (0..5000).map(|index| json!({
             "at":"2026-10-05T12:00:00Z","model":"claude-opus-5-5","id":format!("r{index}"),"input":1,
         })).collect::<Vec<_>>();
@@ -263,7 +311,8 @@ async fn validates_windows_and_serves_queued_reads_after_cancellation() {
         let abort = async { tokio::task::yield_now().await; cancel.cancel(); };
         let (cancelled, queued, ()) = tokio::join!(history.read(cancelled), history.read(request("UTC")), abort);
         assert!(cancelled.unwrap_err().is::<LockAborted>());
-        assert_eq!(queued.unwrap().buckets[0].records, 5000);
+        let queued = queued.unwrap();
+        assert_eq!(queued.buckets.iter().map(|bucket| bucket.records).collect::<Vec<_>>(), [5000]);
     }).await;
 }
 

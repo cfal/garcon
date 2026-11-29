@@ -21,6 +21,8 @@ mod abort;
 mod fork;
 mod forking;
 mod idle_retirement;
+mod models;
+mod native_activity;
 mod operation_routing;
 mod server_death;
 mod session_activation;
@@ -35,6 +37,13 @@ type RequestObserver = Rc<dyn Fn(OpenCodeRequest)>;
 enum Answer {
     Failure(OpenCodeSdkResult),
     Reject(String),
+    Held(oneshot::Receiver<Reply>),
+}
+
+async fn receive_reply(reply: oneshot::Receiver<Reply>) -> ExecutorResult<OpenCodeSdkResult> {
+    let (result, consumed) = reply.await?;
+    let _ = consumed.send(());
+    result
 }
 
 struct ObservedRequest {
@@ -60,6 +69,7 @@ impl ObservedRequest {
 struct Client {
     requests: mpsc::UnboundedSender<OpenCodeRequest>,
     permission_reply: bool,
+    config_providers: Cell<bool>,
     create: RefCell<Option<oneshot::Receiver<Value>>>,
     prompt: RefCell<Option<Value>>,
     prompt_parameters: RefCell<Option<Map<String, Value>>>,
@@ -122,9 +132,7 @@ impl OpenCodeClient for Client {
             _ => None,
         };
         if let Some(reply) = pending {
-            let (result, consumed) = reply.await?;
-            let _ = consumed.send(());
-            return result;
+            return receive_reply(reply).await;
         }
         let answer = {
             let mut answers = self.answers.borrow_mut();
@@ -138,6 +146,7 @@ impl OpenCodeClient for Client {
             return match answer {
                 Answer::Failure(result) => Ok(result),
                 Answer::Reject(message) => Err(error("Error", &message)),
+                Answer::Held(reply) => receive_reply(reply).await,
             };
         }
         if operation == OpenCodeRequest::SessionPrompt {
@@ -188,7 +197,7 @@ impl OpenCodeClient for Client {
     }
 
     fn supports_config_providers(&self) -> bool {
-        false
+        self.config_providers.get()
     }
     fn supports_move_session(&self) -> bool {
         false
@@ -222,6 +231,7 @@ impl InstanceFixture {
         let client = Rc::new(Client {
             requests,
             permission_reply,
+            config_providers: Cell::new(false),
             create: RefCell::new(None),
             prompt: RefCell::new(None),
             prompt_parameters: RefCell::new(None),
@@ -770,7 +780,7 @@ async fn one_shot_timeout_keeps_native_session_cleanup_alive() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn startup_closes_client_without_permission_reply() {
+async fn closes_an_incompatible_sdk_instance_before_rejecting_startup() {
     LocalSet::new()
         .run_until(async {
             let first = InstanceFixture::new(false);

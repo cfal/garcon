@@ -72,6 +72,19 @@ fn search_leaves_match_bun() {
 }
 
 #[test]
+fn projects_recorded_antigravity_schedule_result_diagnostics() {
+    let stats = replay(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/cases/server-common/agy-plan-projection"
+        ),
+        dispatch,
+    );
+    assert_eq!(stats.total, 21);
+    assert_eq!(stats.with_wildcards, 0);
+}
+
+#[test]
 fn projects_native_subagent_states_in_javascript_key_order() {
     let state = |status| CodexSubagentState {
         status,

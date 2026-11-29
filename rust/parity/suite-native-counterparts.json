@@ -1,6 +1,11 @@
 {
   "tests/server/claude-scripted-steering-protocol.test.ts": "rust/garcon-agent-claude/src/cli_protocol/tests/scripted_steering.rs",
+  "tests/server/cli-runtime-startup.test.ts": "rust/garcon-controller/tests/controller_only/cli_runtime_startup.rs",
+  "tests/server/codex-history-api.test.ts": "rust/garcon-agent-codex/tests/app_server_client/pinned.rs",
+  "tests/server/codex-native-shutdown.test.ts": "rust/garcon-agent-codex/tests/app_server_client/pinned.rs",
+  "tests/server/codex-schema-compatibility.test.ts": "rust/garcon-agent-codex/tests/app_server_protocol/schema_compatibility.rs",
   "tests/server/delegated-start-interleavings.test.ts": "rust/garcon-controller/src/server/tests/agent_command_faults.rs",
+  "tests/server/execution-worker-process.test.ts": "rust/garcon-server/tests/remote_client/worker_process.rs",
   "tests/server/executor-cli-response-limits.test.ts": "rust/garcon-server/tests/remote_client/cli_response_limits.rs",
   "tests/server/executor-git-prefetch-cancellation.test.ts": "rust/garcon-server/tests/remote_client/git_prefetch_cancellation.rs",
   "tests/server/executor-history-cancellation.test.ts": "rust/garcon-server/tests/remote_client/history_cancellation.rs",
@@ -12,5 +17,6 @@
   "tests/server/executor-scheduler-isolation.test.ts": "rust/garcon-server/tests/remote_client/scheduler_isolation.rs",
   "tests/server/executor-session-setup.test.ts": "rust/garcon-link/src/websocket_link/tests/session_setup.rs",
   "tests/server/executor-terminal-pressure.test.ts": "rust/garcon-executor/src/terminal_rpc_server/terminal_pressure.rs",
-  "tests/server/garcon-agent-command-reload.test.js": "rust/garcon-controller/src/server/tests/agent_command_faults.rs"
+  "tests/server/garcon-agent-command-reload.test.js": "rust/garcon-controller/src/server/tests/agent_command_faults.rs",
+  "tests/server/pi-session-projection.test.ts": "rust/garcon-agent-pi/src/session_projection/tests.rs"
 }

@@ -19,15 +19,23 @@ fn descriptors() -> Vec<AgentSettingDescriptor> {
 }
 
 #[tokio::test]
-async fn validates_envelopes_values_and_patches_without_mutating_the_defaults() {
-    let defaults = envelope("test", 1, r#"{"mode":"fast","count":1}"#);
-    let settings = VersionedSettings::new(defaults.clone(), descriptors(), None);
+async fn validates_envelopes_values_and_patches_without_mutating_inputs() {
+    let settings = VersionedSettings::new(
+        envelope("test", 1, r#"{"mode":"fast","count":1}"#),
+        descriptors(),
+        None,
+    );
+    let defaults = settings.defaults().unwrap();
     let patched = settings
         .apply_patch(
             defaults.clone(),
             IndexMap::from([("count".into(), Opaque::parse("2").unwrap())]),
         )
         .unwrap();
+    assert_eq!(
+        defaults,
+        envelope("test", 1, r#"{"mode":"fast","count":1}"#)
+    );
     assert_eq!(settings.defaults().unwrap(), defaults);
     assert_eq!(patched, envelope("test", 1, r#"{"mode":"fast","count":2}"#));
     assert_eq!(settings.migrate(patched.clone()).await.unwrap(), patched);
@@ -56,6 +64,7 @@ async fn validates_envelopes_values_and_patches_without_mutating_the_defaults() 
             AgentIntegrationErrorCode::INVALID_SETTINGS
         );
     }
+    assert_eq!(settings.defaults().unwrap(), defaults);
 }
 
 #[tokio::test]

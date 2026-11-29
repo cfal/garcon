@@ -178,22 +178,26 @@ describe('captureTests', () => {
       .rejects.toThrow(/bun test .*failing\.calls\.ts exited with code 1\. Record passing tests: a failing test's calls are not evidence\.[\s\S]*Expected: "a;b"\nReceived: "a,b"/);
   });
 
-  test('starts the tests and the evaluator with the Bun that runs the recorder, first on their PATH', async () => {
+  test('starts both children with the recorder Bun first on PATH and a synthetic home', async () => {
     // Another `bun` earlier on the harness's own PATH must not be the one the recording runs on (ADR-026).
     const harnessPath = process.env.PATH;
+    const harnessHome = process.env.HOME;
     const other = await temporary();
     const decoy = join(other, 'bun');
     await writeFile(decoy, '#!/bin/sh\necho another bun\n');
     await chmod(decoy, 0o755);
     process.env.PATH = `${other}${delimiter}${harnessPath ?? ''}`;
+    process.env.HOME = '/synthetic/recorder-host';
     try {
       const modulePath = resolve(repoRoot, fixture('runtime.ts'));
-      const runsOn = JSON.stringify([Bun.version, process.execPath]);
-      expect((await captureTests(repoRoot, modulePath, [fixture('runtime.calls.ts')])).map(line)).toEqual([`runtime [] => ${runsOn}`]);
-      expect(await evaluateInputs(modulePath, [{ fn: 'runtime', args: [] }])).toEqual([{ result: [Bun.version, process.execPath] }]);
+      const runtime = [Bun.version, process.execPath, '/synthetic/home'];
+      expect((await captureTests(repoRoot, modulePath, [fixture('runtime.calls.ts')])).map(line)).toEqual([`runtime [] => ${JSON.stringify(runtime)}`]);
+      expect(await evaluateInputs(modulePath, [{ fn: 'runtime', args: [] }])).toEqual([{ result: runtime }]);
     } finally {
       if (harnessPath === undefined) delete process.env.PATH;
       else process.env.PATH = harnessPath;
+      if (harnessHome === undefined) delete process.env.HOME;
+      else process.env.HOME = harnessHome;
     }
   });
 });
