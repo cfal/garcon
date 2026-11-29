@@ -70,6 +70,7 @@ use tokio::fs;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use self::catalog_configuration::CatalogConfiguration;
 use super::chat_surface::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
 use super::config::{HELP_TEXT, ServerConfig};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
@@ -106,6 +107,7 @@ pub struct Controller {
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
+    catalogs: CatalogConfiguration,
     listener_shutdown: CancellationToken,
     lease_lost: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
@@ -240,6 +242,7 @@ impl Controller {
             tickets,
             boards,
             canvases,
+            catalogs,
         } = match result {
             Ok(values) => values,
             Err(error) => {
@@ -286,6 +289,7 @@ impl Controller {
             tickets,
             boards,
             canvases,
+            catalogs,
             listener_shutdown,
             lease_lost,
             shutting_down,
@@ -314,6 +318,7 @@ impl Controller {
         self.chats.settings.drain_catalog_mutations().await;
         self.providers.drain().await;
         self.executors.drain().await;
+        self.catalogs.drain().await;
         let chats = self.chats.dispose(reserved).await;
         self.executor_sockets.close();
         self.executor_changes.stop().await;
@@ -348,6 +353,7 @@ struct BoundController {
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
+    catalogs: CatalogConfiguration,
 }
 
 async fn bind_controller(
@@ -387,11 +393,9 @@ async fn bind_controller(
         ProviderConfiguration::open(profiles, lease.workspace_dir(), &executors).await?;
     TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?;
     let canvases = CanvasStore::new(&lease.workspace_dir().to_string_lossy(), clock.clone());
-    let (catalog_routes, preambles) = catalog_configuration::initialize_catalog_routes(
-        &lease.workspace_dir().to_string_lossy(),
-        clock.as_ref(),
-    )
-    .await?;
+    let catalogs =
+        CatalogConfiguration::open(&lease.workspace_dir().to_string_lossy(), clock.as_ref())
+            .await?;
     let unported_log = std::env::var_os("GARCON_RS_UNPORTED_LOG")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
@@ -427,7 +431,7 @@ async fn bind_controller(
         instance_id: runtime.identity.instance_id.clone(),
         local: local.clone(),
         config: executors.clone(),
-        preambles,
+        preambles: catalogs.stores.preambles.clone(),
         max_sessions: config.max_sessions.0,
         providers: &providers,
         logger: Rc::new(logger.clone()),
@@ -460,6 +464,7 @@ async fn bind_controller(
         let folder_routes = create_folder_routes(&settings, clock.clone());
         let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
         let session_name_routes = create_session_name_routes(&settings, chats.registry());
+        let catalog_routes = catalogs.routes(&chats, clock.clone())?;
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
             &chats.execution,
             providers.access(),
@@ -643,6 +648,7 @@ async fn bind_controller(
         tickets,
         boards,
         canvases,
+        catalogs,
     })
 }
 
