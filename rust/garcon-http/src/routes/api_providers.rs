@@ -33,7 +33,13 @@ enum ProfileMutation {
     Update,
 }
 
-pub fn create_api_provider_routes(service: Rc<ApiProviderService>) -> RouteMap<Route> {
+pub type ProviderReferenceCheck = Rc<dyn Fn(&str) -> bool>;
+
+pub fn create_api_provider_routes(
+    service: Rc<ApiProviderService>,
+    is_referenced: ProviderReferenceCheck,
+    clear_catalog: Rc<dyn Fn()>,
+) -> RouteMap<Route> {
     let profiles = |operation| {
         let service = service.clone();
         Route::new(RouteMetadata::default(), move |request, url, _| {
@@ -108,6 +114,10 @@ pub fn create_api_provider_routes(service: Rc<ApiProviderService>) -> RouteMap<R
                 (Method::GET, management.clone()),
                 (Method::POST, profiles(ProfileMutation::Create)),
                 (Method::PUT, profiles(ProfileMutation::Update)),
+                (
+                    Method::DELETE,
+                    delete_profile(service.clone(), is_referenced, clear_catalog),
+                ),
             ]
             .into(),
         ),
@@ -125,6 +135,47 @@ pub fn create_api_provider_routes(service: Rc<ApiProviderService>) -> RouteMap<R
 
 fn target(url: &Url) -> Result<String, DomainError> {
     Ok(effective_executor_id(requested_executor(url)?.as_deref()))
+}
+
+fn delete_profile(
+    service: Rc<ApiProviderService>,
+    is_referenced: ProviderReferenceCheck,
+    clear_catalog: Rc<dyn Fn()>,
+) -> Route {
+    #[derive(Serialize)]
+    struct Deleted {
+        success: bool,
+    }
+    Route::new(RouteMetadata::default(), move |_, url, _| {
+        let (service, is_referenced, clear_catalog) = (
+            service.clone(),
+            is_referenced.clone(),
+            clear_catalog.clone(),
+        );
+        async move {
+            let Some(id) = query_value(&url, "id").filter(|id| !id.is_empty()) else {
+                return Ok(
+                    json_error("id query parameter is required", 400.0, None, None, None)?
+                        .map(Some),
+                );
+            };
+            if query_value(&url, "acknowledgeSharedImpact").as_deref() != Some("true") {
+                return provider_error(&DomainError::new_validation(
+                    "Deleting a shared profile requires acknowledgement of its impact on other workspaces.",
+                ));
+            }
+            match service
+                .delete(id.into_owned(), move |id| Ok(is_referenced(id)))
+                .await
+            {
+                Ok(()) => {
+                    clear_catalog();
+                    Ok(json_response(StatusCode::OK, &Deleted { success: true })?)
+                }
+                Err(error) => provider_error(error.as_ref()),
+            }
+        }
+    })
 }
 
 fn respond(result: Result<impl Serialize, Box<dyn Error>>, status: StatusCode) -> RouteResult {

@@ -1,0 +1,196 @@
+{
+  "scenario": "api-provider-deletion-references",
+  "cases": [
+    {
+      "name": "keep-referenced-profile",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "This provider is used by saved selections or a pending save in this workspace.",
+            "errorCode": "API_PROVIDER_IN_USE",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "DELETE",
+          "path": "/api/v1/api-providers?id=seeded_openai&acknowledgeSharedImpact=true"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "remove-unreferenced-profile",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "DELETE",
+          "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "remaining-profiles",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "assignments": {
+              "assignments": {
+                "local": [
+                  "seeded_openai"
+                ]
+              },
+              "revision": 4
+            },
+            "providers": [
+              {
+                "createdAt": "{{timestamp}}",
+                "endpoints": [
+                  {
+                    "apiKeyLabel": "sk-s...7890",
+                    "baseUrl": "https://seeded_openai.example.invalid/v1",
+                    "capabilities": {
+                      "chatCompletions": true,
+                      "responses": true
+                    },
+                    "defaultModel": "seeded-model",
+                    "hasApiKey": true,
+                    "id": "seeded_openai_openai",
+                    "modelDiscovery": "openai-models",
+                    "models": [
+                      {
+                        "label": "Seeded model",
+                        "value": "seeded-model"
+                      }
+                    ],
+                    "protocol": "openai-compatible",
+                    "supportsImages": true
+                  }
+                ],
+                "id": "seeded_openai",
+                "label": "Seeded OpenAI",
+                "revision": 3,
+                "templateId": "custom",
+                "updatedAt": "{{timestamp}}"
+              }
+            ]
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/api-providers"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "remove-schedule",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "snapshot": {
+              "prompts": [],
+              "revision": 1,
+              "runLog": []
+            },
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "DELETE",
+          "path": "/api/v1/scheduled-prompts"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "remove-formerly-referenced-profile",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "DELETE",
+          "path": "/api/v1/api-providers?id=seeded_openai&acknowledgeSharedImpact=true"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "management-after-delete",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "assignments": {
+              "assignments": {
+                "local": []
+              },
+              "revision": 5
+            },
+            "providers": []
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/api-providers"
+        },
+        "status": 200
+      },
+      "noise": []
+    }
+  ]
+}
