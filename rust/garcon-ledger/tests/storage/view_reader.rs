@@ -88,6 +88,119 @@ async fn caught_up_replay_returns_an_empty_append_at_the_same_cursor() {
     }
 }
 
+#[tokio::test]
+async fn replay_rejects_invalid_cursors_and_watermarks_before_reading_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]);
+    let reader = reader(&store);
+    let view = transcript_view_id(VIEW).unwrap();
+    for (after, through, message) in [
+        (
+            0.5,
+            2.0,
+            "Transcript replay cursor must be a non-negative safe integer",
+        ),
+        (
+            -1.0,
+            2.0,
+            "Transcript replay cursor must be a non-negative safe integer",
+        ),
+        (
+            0.0,
+            0.5,
+            "Transcript replay watermark must not precede its cursor",
+        ),
+        (
+            2.0,
+            1.0,
+            "Transcript replay watermark must not precede its cursor",
+        ),
+    ] {
+        let error = reader
+            .replay(CHAT_ID, &view, Number(after), Some(Number(through)), None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<LedgerError>(),
+            Some(LedgerError::InvalidReplayRequest(_))
+        ));
+        assert_eq!(error.to_string(), message);
+    }
+}
+
+#[tokio::test]
+async fn page_rejects_out_of_range_limits_and_fractional_cursors_before_adoption() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    let reader = reader(&store);
+    for (limit, before, message) in [
+        (
+            0.0,
+            None,
+            "Transcript page limit must be between 1 and 1000",
+        ),
+        (
+            1001.0,
+            None,
+            "Transcript page limit must be between 1 and 1000",
+        ),
+        (
+            42.5,
+            None,
+            "Transcript page limit must be between 1 and 1000",
+        ),
+        (
+            1.0,
+            Some(Number(-1.0)),
+            "Transcript page cursor must be a positive integer",
+        ),
+        (
+            1.0,
+            Some(Number(1.5)),
+            "Transcript page cursor must be a positive integer",
+        ),
+    ] {
+        let error = reader
+            .page(CHAT_ID, Number(limit), before, None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), message);
+    }
+    assert!(!root.path().join(CHAT_ID).exists());
+}
+
+#[tokio::test]
+async fn anchor_rejects_either_a_cursor_or_watermark_ahead_of_the_view() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]);
+    let reader = reader(&store);
+    let request = |cursor, watermark| {
+        let mut request = anchor_request();
+        request["transcriptViewId"] = json!(VIEW);
+        request["cursorOrdinal"] = json!(cursor);
+        if let Some(watermark) = watermark {
+            request["watermarkOrdinal"] = json!(watermark);
+        }
+        request
+    };
+    for input in [request(4, None), request(1, Some(3))] {
+        let error = reader.anchor_page(&input, None).await.unwrap_err();
+        let domain = as_domain_error(error.as_ref()).unwrap();
+        assert_eq!(
+            (domain.code, domain.status, domain.retryable),
+            (ErrorCode::TRANSCRIPT_CURSOR_AHEAD, 409, false)
+        );
+    }
+    let page = reader
+        .anchor_page(&request(3, Some(2)), None)
+        .await
+        .unwrap();
+    assert_eq!(page.watermark_ordinal, 2);
+    assert_eq!(page.last_ordinal, 2);
+}
+
 fn terminal() -> LedgerRowDraft {
     LedgerRowDraft {
         at: AT.into(),

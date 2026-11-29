@@ -8,7 +8,7 @@ use garcon_ledger::{
     connection_entry::ConnectionEntry,
     connection_setup::{LedgerSynchronous, open_connection, rehydrate_connection},
     directories::ensure_ledger_root_directory,
-    errors::{LedgerError, safe_fence_diagnostic},
+    errors::{LedgerCodecError, LedgerError, safe_fence_diagnostic},
     failure_fences::LedgerFailureFences,
     sqlite_operations::{
         LedgerResult, TransactionFailure, as_error, get_transaction_rollback_failure, run_query,
@@ -194,6 +194,54 @@ fn query_failure_during_a_write_fences_reads_even_in_autocommit() {
                 .query_row("SELECT nonexistent FROM transcript_views", [], |_| Ok(()))
         })
     });
+}
+
+#[test]
+fn query_failure_during_rollback_fences_reads_after_the_connection_exits_its_transaction() {
+    assert_read_fence_for_autocommit_write("SQLITE_ERROR", |entry| {
+        let cause = entry.db.execute_batch("ROLLBACK").unwrap_err();
+        let rollback_failure = run_query(|| {
+            entry
+                .db
+                .query_row("SELECT nonexistent FROM transcript_views", [], |_| Ok(()))
+        })
+        .unwrap_err();
+        Err(TransactionFailure {
+            cause: as_error(cause),
+            rollback_failure,
+        }
+        .into())
+    });
+}
+
+#[test]
+fn a_malformed_row_type_error_does_not_fence_the_ledger() {
+    let root = tempfile::tempdir().unwrap();
+    let mut entry = open_connection(
+        root.path().to_str().unwrap(),
+        "test",
+        LedgerSynchronous::Normal,
+        &HashSet::new(),
+    )
+    .unwrap();
+    let mut fences = LedgerFailureFences::default();
+    let failure = fences
+        .write::<()>(
+            "test",
+            || Ok(&mut entry),
+            |_| Err(LedgerCodecError::Type("Malformed row".into()).into()),
+            |_| panic!("a type error must not attempt recovery"),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(failure.downcast_ref::<LedgerCodecError>(), Some(LedgerCodecError::Type(message)) if message == "Malformed row")
+    );
+    assert!(fences.read("test", || Ok(&mut entry), |_| Ok(())).is_ok());
+    assert!(
+        fences
+            .write("test", || Ok(&mut entry), |_| Ok(()), rehydrate_connection)
+            .is_ok()
+    );
 }
 
 fn assert_read_fence_for_autocommit_write(

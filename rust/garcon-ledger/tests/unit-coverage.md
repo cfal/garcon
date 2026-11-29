@@ -8,6 +8,15 @@ repository root. `Tests` counts the declarations in the file. A status is
 A row identifies relevant evidence, not a claim that every original case is
 ported. The coverage column names behaviors still lacking an exact counterpart.
 
+## Equivalent Mutation
+
+In `TranscriptViewReader::with_stored_snapshot`, changing the two view checks
+from `&&` to `||` is equivalent under the store contract. `high_watermark`
+and `existing_current_view` read the same `ConnectionEntry.current` with no
+await or callback between them. The first successful read keeps that entry
+cached, so the second read cannot observe a different view. An adoption result
+from a prior view compares unequal to both values and is still rejected.
+
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server/controller/ledger/__tests__/activity-worker.test.ts | 4 | tests | `src/store/activity.rs`: `activity_captures_the_ordinal_before_queueing_and_close_retires_pending_reads` and `bounds_activity_read_admission_and_reuses_a_dropped_slot`; `tests/storage/activity_startup.rs`: deep outcome parsing and secondary-schema failure. No exact counterpart for a successful read after a held SQLite lock is released. |
