@@ -2,13 +2,13 @@
 
 Build: `native`
 
-Passed: 12731/12768 cases
-Matched natively: 12731/12768 cases
-Matched via fallback: 0/12768 cases
-Unported: 8/12768 cases
-Blocked by an unported step: 0/12768 cases
-After an unported write: 29/12768 cases
-Mismatching: 0/12768 cases
+Passed: 12774/12774 cases
+Matched natively: 12774/12774 cases
+Matched via fallback: 0/12774 cases
+Unported: 0/12774 cases
+Blocked by an unported step: 0/12774 cases
+After an unported write: 0/12774 cases
+Mismatching: 0/12774 cases
 
 ## Scenarios
 
@@ -16,10 +16,11 @@ Mismatching: 0/12768 cases
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | agent-cli-updates | 51/51 | 51/51 | 0 | 0 | 0 | 0 |
 | agents | 351/351 | 351/351 | 0 | 0 | 0 | 0 |
+| api-provider-deletion-references | 6/6 | 6/6 | 0 | 0 | 0 | 0 |
 | api-provider-probes | 3/3 | 3/3 | 0 | 0 | 0 | 0 |
 | api-providers-management | 3/3 | 3/3 | 0 | 0 | 0 | 0 |
-| api-providers-seeded | 338/371 | 338/371 | 4 | 0 | 29 | 0 |
-| api-providers | 454/458 | 454/458 | 4 | 0 | 0 | 0 |
+| api-providers-seeded | 371/371 | 371/371 | 0 | 0 | 0 | 0 |
+| api-providers | 458/458 | 458/458 | 0 | 0 | 0 | 0 |
 | api-session | 196/196 | 196/196 | 0 | 0 | 0 | 0 |
 | auth-count-limit | 71/71 | 71/71 | 0 | 0 | 0 | 0 |
 | auth-credentials | 28/28 | 28/28 | 0 | 0 | 0 | 0 |
@@ -108,4 +109,3 @@ Mismatching: 0/12768 cases
 | websocket-session | 32/32 | 32/32 | 0 | 0 | 0 | 0 |
 | workspace-seeded | 64/64 | 64/64 | 0 | 0 | 0 | 0 |
 | workspace | 537/537 | 537/537 | 0 | 0 | 0 | 0 |
-

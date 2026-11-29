@@ -126,6 +126,7 @@ impl Fixture {
                 execution: self.clone(),
                 chat_mutation_lock: self.lock.clone(),
                 clock: Rc::new(ManualClock::new(0)),
+                tasks: Default::default(),
             },
             is_enabled: Rc::new(|| true),
         }
@@ -142,6 +143,7 @@ impl Fixture {
             is_enabled: Rc::new(|| true),
             on_disposition: None,
             on_error: None,
+            tasks: Default::default(),
         })
     }
 }
@@ -481,6 +483,7 @@ async fn suppresses_uncorrelated_markers_after_its_control_turn() {
                 notices: fixture.clone(),
                 is_enabled: Rc::new(|| true),
                 on_error: None,
+                tasks: Default::default(),
             });
             let mut input = ChatIdDiscoveryRequest {
                 chat_id: SOURCE.into(),

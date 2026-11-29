@@ -1,6 +1,6 @@
 use std::{cell::RefCell, future::ready, path::Path, process::Command, rc::Rc};
 
-use garcon_base::errors::DiagnosticError;
+use garcon_base::{errors::DiagnosticError, subscription::Subscription};
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_interface::producer::{AgentProducedRow, AgentProducerEvent};
 use garcon_ledger::{
@@ -141,14 +141,13 @@ fn close_marks_the_sink_closed_before_owner_cleanup_and_notifies_the_current_set
             lease.close()
         },
     );
-    type Unsubscribe = Box<dyn Fn()>;
-    let scheduled_removal = Rc::new(RefCell::new(None::<Unsubscribe>));
+    let scheduled_removal = Rc::new(RefCell::new(None::<Subscription>));
     let remove = scheduled_removal.clone();
     let first_trace = trace.clone();
     let first: Rc<ProducerClosedListener> = Rc::new(move || {
         first_trace.borrow_mut().push("first");
         if let Some(unsubscribe) = remove.borrow_mut().take() {
-            unsubscribe();
+            drop(unsubscribe);
         }
         Ok(())
     });
@@ -157,7 +156,7 @@ fn close_marks_the_sink_closed_before_owner_cleanup_and_notifies_the_current_set
 
     let unwanted: Rc<ProducerClosedListener> =
         Rc::new(|| panic!("unsubscribed listener was called"));
-    *scheduled_removal.borrow_mut() = Some(Box::new(lease.on_closed(unwanted).unwrap()));
+    *scheduled_removal.borrow_mut() = Some(lease.on_closed(unwanted).unwrap());
     let last_trace = trace.clone();
     let _remove_last = lease
         .on_closed(Rc::new(move || {

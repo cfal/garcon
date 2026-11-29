@@ -1,4 +1,4 @@
-use std::{cell::RefCell, cmp::Ordering, rc::Rc};
+use std::{cell::RefCell, cmp::Ordering, future::Future, rc::Rc};
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::{
@@ -476,13 +476,13 @@ struct LedgerState {
     next_terminal_retention_ordinal: u64,
 }
 
-struct WaitRegistration<'a> {
-    state: &'a RefCell<LedgerState>,
+struct WaitRegistration {
+    state: Rc<RefCell<LedgerState>>,
     key: String,
     id: u64,
 }
 
-impl Drop for WaitRegistration<'_> {
+impl Drop for WaitRegistration {
     fn drop(&mut self) {
         let mut state = self.state.borrow_mut();
         if let Some(waiters) = state.terminal_waiters.get_mut(&self.key) {
@@ -495,12 +495,21 @@ impl Drop for WaitRegistration<'_> {
 }
 
 pub struct CommandLedger {
-    state: RefCell<LedgerState>,
+    state: Rc<RefCell<LedgerState>>,
     clock: Rc<dyn Clock>,
     steer_identity_limit: u64,
     record_limit: f64,
     turn_result_byte_limit: f64,
     total_turn_result_byte_limit: f64,
+}
+
+enum TurnWait {
+    NotRetained,
+    Terminal(Box<CommandLedgerRecord>),
+    Registered(
+        WaitRegistration,
+        oneshot::Receiver<Option<CommandLedgerRecord>>,
+    ),
 }
 
 impl CommandLedger {
@@ -515,7 +524,7 @@ impl CommandLedger {
             return Err(CommandLedgerError::InvalidSteerIdentityLimit);
         }
         Ok(Self {
-            state: RefCell::default(),
+            state: Rc::default(),
             clock,
             steer_identity_limit: steer_identity_limit as u64,
             record_limit: options.record_limit.unwrap_or(LEDGER_RECORD_LIMIT as f64),
@@ -547,62 +556,74 @@ impl CommandLedger {
             .map(|record| record.borrow().clone())
     }
 
-    pub async fn wait_for_turn_terminal<E>(
+    /// Registers immediately so a terminal receipt cannot be evicted before the future is polled.
+    pub fn wait_for_turn_terminal<E, F: FnOnce() -> E>(
         &self,
         chat_id: &str,
         turn_id: &str,
         signal: &CancellationToken,
-        abort_reason: impl FnOnce() -> E,
-    ) -> Result<Option<CommandLedgerRecord>, E> {
-        if signal.is_cancelled() {
-            return Err(abort_reason());
-        }
-        let key = turn_index_key(chat_id, turn_id);
-        let (registration, mut received) = {
-            let mut state = self.state.borrow_mut();
-            let Some(record) = state.record_for_turn(chat_id, turn_id) else {
-                return Ok(None);
+        abort_reason: F,
+    ) -> impl Future<Output = Result<Option<CommandLedgerRecord>, E>> + use<E, F> {
+        let wait =
+            (!signal.is_cancelled()).then(|| self.register_turn_wait(chat_id, turn_id, signal));
+        let signal = signal.clone();
+        async move {
+            let (registration, mut received) = match wait {
+                None => return Err(abort_reason()),
+                Some(TurnWait::NotRetained) => return Ok(None),
+                Some(TurnWait::Terminal(record)) => return Ok(Some(*record)),
+                Some(TurnWait::Registered(registration, received)) => (registration, received),
             };
-            let record = record.borrow();
-            if record.retained_private_terminal() == Some(&true) {
-                return Ok(None);
-            }
-            if record.public_terminal_at().is_some_and(|at| !at.is_empty()) {
-                return Ok(Some(record.clone()));
-            }
-            let (done, received) = oneshot::channel();
-            state.next_waiter += 1;
-            let id = state.next_waiter;
-            state
-                .terminal_waiters
-                .entry(key.clone())
-                .or_default()
-                .insert(
-                    id,
-                    Waiter {
-                        signal: signal.clone(),
-                        done,
-                    },
-                );
-            (
-                WaitRegistration {
-                    state: &self.state,
-                    key,
-                    id,
+            let result = tokio::select! {
+                biased;
+                result = &mut received => result.map_err(|_| abort_reason()),
+                () = signal.cancelled() => Err(abort_reason()),
+            };
+            drop(registration);
+            result
+        }
+    }
+
+    fn register_turn_wait(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+        signal: &CancellationToken,
+    ) -> TurnWait {
+        let key = turn_index_key(chat_id, turn_id);
+        let mut state = self.state.borrow_mut();
+        let Some(record) = state.record_for_turn(chat_id, turn_id) else {
+            return TurnWait::NotRetained;
+        };
+        let record = record.borrow();
+        if record.retained_private_terminal() == Some(&true) {
+            return TurnWait::NotRetained;
+        }
+        if record.public_terminal_at().is_some_and(|at| !at.is_empty()) {
+            return TurnWait::Terminal(Box::new(record.clone()));
+        }
+        let (done, received) = oneshot::channel();
+        state.next_waiter += 1;
+        let id = state.next_waiter;
+        state
+            .terminal_waiters
+            .entry(key.clone())
+            .or_default()
+            .insert(
+                id,
+                Waiter {
+                    signal: signal.clone(),
+                    done,
                 },
-                received,
-            )
-        };
-        let result = tokio::select! {
-            biased;
-            result = &mut received => match result {
-                Ok(record) => Ok(record),
-                Err(_) => Err(abort_reason()),
+            );
+        TurnWait::Registered(
+            WaitRegistration {
+                state: self.state.clone(),
+                key,
+                id,
             },
-            () = signal.cancelled() => Err(abort_reason()),
-        };
-        drop(registration);
-        result
+            received,
+        )
     }
 
     pub async fn set_turn_result(

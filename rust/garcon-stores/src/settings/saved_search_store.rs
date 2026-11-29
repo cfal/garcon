@@ -221,7 +221,7 @@ mod tests {
                     )
                     .await
                     .unwrap();
-                stop();
+                drop(stop);
                 let after = bun("read", root.path());
                 assert_eq!(
                     serde_json::to_value(store.saved_searches()).unwrap(),

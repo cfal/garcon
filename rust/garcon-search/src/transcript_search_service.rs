@@ -36,7 +36,7 @@ use crate::{
 
 pub use ingest::{SearchFrameSource, TranscriptSearchSyncFrame, TranscriptSearchSyncRequest};
 pub use readers::TranscriptSearchRequest;
-pub use status::{SearchStatusListener, SearchStatusSubscription, TranscriptSearchResyncScope};
+pub use status::{SearchStatusListener, TranscriptSearchResyncScope};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);

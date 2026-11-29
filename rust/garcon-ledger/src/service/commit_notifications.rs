@@ -1,11 +1,12 @@
 use std::{cell::RefCell, collections::HashMap, error::Error, future::ready, rc::Rc};
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use tokio::sync::oneshot;
 
 use crate::sqlite_operations::LedgerResult;
 
-use super::{LedgerListenerErrorHandler, TranscriptCommitEvent, listeners::OrderedListeners};
+use super::{LedgerListenerErrorHandler, TranscriptCommitEvent};
 
 pub type TranscriptCommitListener = dyn Fn(Rc<TranscriptCommitEvent>) -> TranscriptCommitWork;
 
@@ -16,7 +17,7 @@ pub enum TranscriptCommitWork {
 }
 
 pub(super) struct CommitNotifications {
-    listeners: Rc<OrderedListeners<TranscriptCommitListener>>,
+    listeners: Rc<ListenerSet<TranscriptCommitListener>>,
     on_error: Rc<LedgerListenerErrorHandler>,
     pending: RefCell<HashMap<String, Rc<PendingDispatch>>>,
 }
@@ -38,8 +39,8 @@ impl CommitNotifications {
     pub(super) fn subscribe(
         self: &Rc<Self>,
         listener: Rc<TranscriptCommitListener>,
-    ) -> Box<dyn Fn()> {
-        self.listeners.subscribe(listener)
+    ) -> Subscription {
+        self.listeners.subscribe_unique(listener)
     }
 
     pub(super) fn notify(self: &Rc<Self>, event: TranscriptCommitEvent) {
@@ -122,7 +123,7 @@ impl CommitNotifications {
     }
 
     fn dispatch(&self, event: Rc<TranscriptCommitEvent>) {
-        for listener in self.listeners.iter() {
+        for listener in self.listeners.iter_live() {
             self.finish_work(listener(Rc::clone(&event)));
         }
     }

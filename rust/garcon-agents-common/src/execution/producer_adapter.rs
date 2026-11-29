@@ -2,16 +2,14 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
     error::Error,
     future::Future,
-    ops::Bound::{Excluded, Unbounded},
     rc::{Rc, Weak},
 };
 
 use async_trait::async_trait;
 use futures::FutureExt;
-use garcon_base::errors::NamedError;
+use garcon_base::{errors::NamedError, listener_set::ListenerSet};
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_interface::{
     errors::{
@@ -53,7 +51,7 @@ use super::{
     },
 };
 
-type Listener = Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>;
+type Listener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 
 struct ProducerBinding {
     reference: AgentProducerBinding,
@@ -103,8 +101,7 @@ struct State {
     bindings: AgentResourceTable<AgentProducerBindingKind, Rc<ProducerBinding>>,
     handles: AgentResourceTable<AgentExecutionKind, Rc<Operation>>,
     responses: AgentResourceTable<AgentPermissionResponseKind, PermissionResponse>,
-    listeners: RefCell<BTreeMap<u64, Listener>>,
-    next_listener: Cell<u64>,
+    listeners: ListenerSet<Listener>,
     active: RefCell<IndexMap<String, Rc<Operation>>>,
 }
 
@@ -139,8 +136,7 @@ pub fn create_agent_producer_adapter(
                 AgentPermissionResponseKind::PermissionResponse,
                 DEFAULT_AGENT_RESOURCE_LIMIT,
             ),
-            listeners: RefCell::default(),
-            next_listener: Cell::new(0),
+            listeners: ListenerSet::default(),
             active: RefCell::default(),
         }),
     })
@@ -342,25 +338,11 @@ impl AgentProducers for AgentProducerAdapter {
         }
     }
 
-    fn subscribe(&self, listener: Listener) -> Box<dyn Fn()> {
-        let mut listeners = self.state.listeners.borrow_mut();
-        if !listeners
-            .values()
-            .any(|existing| Rc::ptr_eq(existing, &listener))
-        {
-            let id = self.state.next_listener.get();
-            self.state.next_listener.set(id + 1);
-            listeners.insert(id, listener.clone());
-        }
-        let owner = Rc::downgrade(&self.state);
-        Box::new(move || {
-            if let Some(owner) = owner.upgrade() {
-                owner
-                    .listeners
-                    .borrow_mut()
-                    .retain(|_, current| !Rc::ptr_eq(&listener, current));
-            }
-        })
+    fn subscribe(&self, listener: Rc<Listener>) -> Box<dyn Fn()> {
+        self.state
+            .listeners
+            .subscribe_unique(listener)
+            .into_unsubscribe()
     }
 }
 
@@ -502,17 +484,7 @@ impl State {
         if binding.closed.get() {
             return Err(binding_closed());
         }
-        let mut after = Unbounded;
-        loop {
-            // A Set iteration observes subscriptions added during delivery and skips removed ones.
-            let next = self
-                .listeners
-                .borrow()
-                .range((after, Unbounded))
-                .next()
-                .map(|(id, listener)| (*id, listener.clone()));
-            let Some((id, listener)) = next else { break };
-            after = Excluded(id);
+        for listener in self.listeners.iter_live() {
             listener(AgentProducerNotification {
                 binding: binding.reference.clone(),
                 event: event.clone(),

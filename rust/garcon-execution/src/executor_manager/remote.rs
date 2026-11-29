@@ -188,7 +188,7 @@ impl ExecutorManager {
         entry
             .subscriptions
             .borrow_mut()
-            .extend([Subscription::new(bulk), Subscription::new(availability)]);
+            .extend([bulk, Subscription::new(availability)]);
         if let RemoteExecutorConnection::ControllerConnects { target_url } = config.connection {
             link.dial(&target_url).map_err(own_rpc_error)?;
         }

@@ -2,9 +2,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::ops::Bound::{Excluded, Unbounded};
 use std::rc::Rc;
 
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_js::{math_round, performance_now_ms};
 use serde::Serialize;
 use tokio::task::spawn_local;
@@ -90,7 +90,7 @@ struct State {
     control_messages: usize,
     notifying: bool,
     next_id: u64,
-    listeners: BTreeMap<u64, CapacityListener>,
+    listeners: Rc<ListenerSet<dyn Fn()>>,
 }
 
 impl State {
@@ -209,21 +209,8 @@ impl MessageQueueBudget {
         Ok(self.reserve_queued(RpcLane::Primary, bytes, true))
     }
 
-    pub fn on_capacity(&self, listener: CapacityListener) -> impl Fn() + use<> {
-        let mut state = self.state.borrow_mut();
-        let id = state
-            .listeners
-            .iter()
-            .find_map(|(id, registered)| Rc::ptr_eq(&listener, registered).then_some(*id))
-            .unwrap_or_else(|| {
-                let id = state.allocate_id();
-                state.listeners.insert(id, listener);
-                id
-            });
-        let state = Rc::clone(&self.state);
-        move || {
-            state.borrow_mut().listeners.remove(&id);
-        }
+    pub fn on_capacity(&self, listener: CapacityListener) -> Subscription {
+        self.state.borrow().listeners.subscribe_unique(listener)
     }
 
     fn reserve_queued(
@@ -284,20 +271,12 @@ impl MessageQueueReservation {
 }
 
 fn notify_capacity(state: &RefCell<State>) {
-    state.borrow_mut().notifying = false;
-    let mut last = 0;
-    loop {
-        // Like Set iteration, sees registrations and removals made by a listener.
-        let next = state
-            .borrow()
-            .listeners
-            .range((Excluded(last), Unbounded))
-            .next()
-            .map(|(id, listener)| (*id, Rc::clone(listener)));
-        let Some((id, listener)) = next else {
-            break;
-        };
-        last = id;
+    let listeners = {
+        let mut state = state.borrow_mut();
+        state.notifying = false;
+        state.listeners.clone()
+    };
+    for listener in listeners.iter_live() {
         listener();
     }
 }
@@ -340,7 +319,7 @@ mod tests {
                 tokio::task::yield_now().await;
                 assert_eq!(notified.get(), 1);
                 assert!(budget.can_admit(RpcLane::Primary, 1));
-                unsubscribe();
+                drop(unsubscribe);
                 for control in controls {
                     control.release();
                 }

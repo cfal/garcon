@@ -6,16 +6,17 @@ use garcon_base::{
 };
 use garcon_contract::{
     error_codes::ErrorCode,
-    ticket_commands::{HttpTicketMutationRequest, TicketMutationPayload},
+    garcon_ticket_result::TicketResultData,
+    ticket_commands::{HttpTicketMutationRequest, TicketMutationPayload, TicketReadPayload},
     ticket_query::{
         parse_ticket_comments_query, parse_ticket_history_query, parse_ticket_list_query,
         parse_ticket_read_query,
     },
     ticket_validation::{ticket_integer, ticket_record, ticket_string},
     tickets::{
-        TICKET_LIMITS, TicketActivity, TicketActor, TicketBootstrap, TicketCollectionVersion,
-        TicketCommentView, TicketCounts, TicketDetail, TicketFacets, TicketOwner, TicketPage,
-        TicketSequencePage, TicketWriteResult,
+        TicketActivity, TicketActor, TicketBootstrap, TicketCollectionVersion, TicketCommentView,
+        TicketCounts, TicketDetail, TicketFacets, TicketOwner, TicketPage, TicketSequencePage,
+        TicketWriteResult,
     },
 };
 use garcon_js::{Clock, clock::to_iso_string};
@@ -30,8 +31,8 @@ use super::{
     errors::{MissingChatAuthority, Result, next_ticket_counter, ticket_error},
     mutations::mutate_ticket,
     queries::{
-        Facet, count_tickets, list_tickets, read_ticket_comments, read_ticket_detail,
-        read_ticket_history, ticket_facets,
+        Facet, TicketReadBudget, count_tickets, list_tickets, read_ticket_comments,
+        read_ticket_detail, read_ticket_history, ticket_facets,
     },
     records::{collection_revision, initial_comment_value, read_operation},
     store::TicketStore,
@@ -182,7 +183,7 @@ impl TicketService {
     pub fn list(&self, value: &Value) -> Result<TicketPage> {
         let query = validate_ticket_input(|| parse_ticket_list_query(value))?;
         self.store.read(|database| {
-            list_tickets(database, self.store_id(), &query, TICKET_LIMITS.http_bytes)
+            list_tickets(database, self.store_id(), &query, TicketReadBudget::Http)
         })
     }
 
@@ -216,7 +217,7 @@ impl TicketService {
                 self.store_id(),
                 &query,
                 authority,
-                TICKET_LIMITS.http_bytes,
+                TicketReadBudget::Http,
             )
         })
     }
@@ -233,7 +234,7 @@ impl TicketService {
                 self.store_id(),
                 &query,
                 authority,
-                TICKET_LIMITS.http_bytes,
+                TicketReadBudget::Http,
             )
         })
     }
@@ -241,7 +242,29 @@ impl TicketService {
     pub fn history(&self, value: &Value) -> Result<TicketSequencePage<TicketActivity>> {
         let query = validate_ticket_input(|| parse_ticket_history_query(value))?;
         self.store.read(|database| {
-            read_ticket_history(database, self.store_id(), &query, TICKET_LIMITS.http_bytes)
+            read_ticket_history(database, self.store_id(), &query, TicketReadBudget::Http)
+        })
+    }
+
+    pub fn read_command(
+        &self,
+        payload: &TicketReadPayload,
+        authority: &TicketAuthority,
+        measure: &dyn Fn(Value) -> usize,
+    ) -> Result<TicketResultData> {
+        let budget = TicketReadBudget::Markup(measure);
+        self.store.read(|database| match payload {
+            TicketReadPayload::List { query } => {
+                list_tickets(database, self.store_id(), query, budget).map(TicketResultData::List)
+            }
+            TicketReadPayload::Read { query } => {
+                read_ticket_detail(database, self.store_id(), query, authority, budget)
+                    .map(|detail| TicketResultData::Read(Box::new(detail)))
+            }
+            TicketReadPayload::History { query } => {
+                read_ticket_history(database, self.store_id(), query, budget)
+                    .map(TicketResultData::History)
+            }
         })
     }
 
