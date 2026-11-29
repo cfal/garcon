@@ -764,6 +764,9 @@ fn append_notice(
 }
 
 #[cfg(test)]
+mod transaction_tests;
+
+#[cfg(test)]
 mod close_tests {
     use std::{
         path::{Path, PathBuf},
