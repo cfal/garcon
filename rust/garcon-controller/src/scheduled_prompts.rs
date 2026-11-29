@@ -125,6 +125,11 @@ impl ScheduledPrompts {
         self.scheduler.stop();
     }
 
+    /// Awaits the writes and callbacks that `stop` found in flight.
+    pub async fn drain(&self) {
+        self.scheduler.drain().await;
+    }
+
     pub fn routes(&self) -> RouteMap<Route> {
         create_scheduled_prompt_routes(&self.scheduler)
     }
