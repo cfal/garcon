@@ -6,7 +6,10 @@ mod remote_faults;
 use std::{cell::Cell, rc::Rc};
 
 use futures::poll;
-use garcon_base::executor_disconnect::{EXECUTOR_DISCONNECTED_BEFORE_START, as_agent_call_error};
+use garcon_base::{
+    executor_disconnect::{EXECUTOR_DISCONNECTED_BEFORE_START, as_agent_call_error},
+    subscription::Subscription,
+};
 use garcon_interface::{
     errors::AgentDeliveryOutcome,
     producer::{
@@ -83,10 +86,10 @@ async fn a_start_whose_relaunch_is_also_lost_fails_without_running() {
             .observe("request", "execution.start");
         let (publish, mut notifications) = mpsc::unbounded_channel();
         let binding = ctx.producer_binding.clone();
-        let off = integration.producers.subscribe(Rc::new(move |event| {
+        let _listen = Subscription::new(integration.producers.subscribe(Rc::new(move |event| {
             publish.send(event).unwrap();
             Ok(())
-        }));
+        })));
         let mut launch = Box::pin(integration.execution.start(start(ctx), None));
         assert!(poll!(&mut launch).is_pending());
         let first = faults.recv().await.unwrap();
@@ -108,7 +111,6 @@ async fn a_start_whose_relaunch_is_also_lost_fails_without_running() {
         assert_eq!(fixture.provider.launches.get(), 0);
         assert!(sent.try_recv().is_err());
         assert!(notifications.try_recv().is_err());
-        off();
     })
     .await;
 }
@@ -149,10 +151,10 @@ async fn lost_start_is_sent_again_only_if_the_worker_did_not_receive_it() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
         let (publish, mut notifications) = mpsc::unbounded_channel::<AgentProducerNotification>();
-        let _listen = integration.producers.subscribe(Rc::new(move |event| {
+        let _listen = Subscription::new(integration.producers.subscribe(Rc::new(move |event| {
             publish.send(event).unwrap();
             Ok(())
-        }));
+        })));
         for (index, failure) in [false, true].into_iter().enumerate() {
             fixture.provider.reject_launch.set(failure);
             let ctx = context(&integration, &fixture.project, &format!("run-{index}")).await;
@@ -280,7 +282,7 @@ async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twi
         let binding = ctx.producer_binding.clone();
         let notices = Rc::new(Cell::new(0));
         let (publish, mut notifications) = mpsc::unbounded_channel();
-        let _listen = integration.producers.subscribe(Rc::new({
+        let _listen = Subscription::new(integration.producers.subscribe(Rc::new({
             let notices = notices.clone();
             move |event| {
                 if let AgentProducerNotificationEvent::Provider(AgentProducerEvent::Notice {
@@ -293,7 +295,7 @@ async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twi
                 }
                 Ok(())
             }
-        }));
+        })));
         let mut held = fixture.from_worker.hold("producer", "notice");
         fixture.provider.publish(AgentProducerNotification {
             binding: binding.clone(),

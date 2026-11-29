@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use futures::poll;
 use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
-use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_base::{executor_disconnect::as_agent_call_error, subscription::Subscription};
 use garcon_interface::{
     errors::{AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution_runtime::ExecutorAvailability,
@@ -73,7 +73,7 @@ async fn completed_chats_release_execution_capacity_without_evicting_late_row_bi
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
         let (rows, mut received) = mpsc::unbounded_channel::<AgentProducerNotification>();
-        let off = integration.producers.subscribe(Rc::new(move |event| {
+        let _listen = Subscription::new(integration.producers.subscribe(Rc::new(move |event| {
             if matches!(
                 event.event,
                 AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows { .. })
@@ -81,7 +81,7 @@ async fn completed_chats_release_execution_capacity_without_evicting_late_row_bi
                 rows.send(event).unwrap();
             }
             Ok(())
-        }));
+        })));
         let mut first = None;
         for index in 0..4097 {
             let chat = format!("{}", 1783725900000000_u64 + index as u64);
@@ -124,7 +124,6 @@ async fn completed_chats_release_execution_capacity_without_evicting_late_row_bi
         native.publish(0, AgentRuntimeEvent::Rows { rows: vec![] });
         fixture.round_trip().await;
         assert!(received.try_recv().is_err());
-        off();
     })
     .await;
 }

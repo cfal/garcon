@@ -96,7 +96,7 @@ async fn manager(project: &str, fixture: Option<&Fixture>) -> (Rc<ExecutorManage
     .unwrap();
     if let Some(fixture) = fixture {
         let changed = Rc::new(Notify::new());
-        let off = manager.on_availability_changed(Rc::new({
+        let _availability = manager.on_availability_changed(Rc::new({
             let changed = changed.clone();
             move |_, availability| {
                 if availability == ExecutorAvailability::Ready {
@@ -108,7 +108,6 @@ async fn manager(project: &str, fixture: Option<&Fixture>) -> (Rc<ExecutorManage
         while !manager.is_ready(fixture.client.id()) {
             changed.notified().await;
         }
-        off();
     }
     (manager, local)
 }

@@ -138,11 +138,11 @@ impl Fixture {
 
     pub async fn ready_after(&self, prior: Option<&str>) {
         let changed = Rc::new(Notify::new());
-        let availability = self.client.on_availability_changed(Rc::new({
+        let _availability = Subscription::new(self.client.on_availability_changed(Rc::new({
             let changed = changed.clone();
             move |_| changed.notify_one()
-        }));
-        let bulk = self.client.on_bulk_changed(Rc::new({
+        })));
+        let _bulk = self.client.on_bulk_changed(Rc::new({
             let changed = changed.clone();
             move |_| changed.notify_one()
         }));
@@ -155,8 +155,6 @@ impl Fixture {
         {
             changed.notified().await;
         }
-        availability();
-        bulk();
     }
 
     pub async fn integration(&self) -> Rc<AgentIntegration> {

@@ -266,8 +266,7 @@ impl AgentProducers for Provider {
     }
     fn detach(&self, _: AgentProducerBinding) {}
     fn subscribe(&self, listener: Rc<Listener>) -> Box<dyn Fn()> {
-        let subscription = Cell::new(Some(self.listeners.subscribe(listener)));
-        Box::new(move || drop(subscription.take()))
+        self.listeners.subscribe(listener).into_unsubscribe()
     }
 }
 

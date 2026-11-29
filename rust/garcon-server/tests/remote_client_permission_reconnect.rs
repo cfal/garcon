@@ -173,15 +173,15 @@ impl Permission {
         let feed = Rc::new(ChatTransientFeedStore::new(SERVER.into()).unwrap());
         let changes = Rc::new(Notify::new());
         let mut subscriptions = vec![
-            Subscription::new(ledger.subscribe(Rc::new({
+            ledger.subscribe(Rc::new({
                 let (feed, changes) = (feed.clone(), changes.clone());
                 move |event| {
                     feed.apply_commit(&event).unwrap();
                     changes.notify_one();
                     TranscriptCommitWork::Complete(Ok(()))
                 }
-            }))),
-            Subscription::new(ledger.subscribe_permission_retired(Rc::new({
+            })),
+            ledger.subscribe_permission_retired(Rc::new({
                 let feed = feed.clone();
                 move |control| {
                     feed.retire_permission(&PermissionControl {
@@ -192,7 +192,7 @@ impl Permission {
                     });
                     Ok(())
                 }
-            }))),
+            })),
         ];
         let ports = Rc::new(Ports {
             integration: integration.clone(),
