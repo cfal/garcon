@@ -319,6 +319,7 @@ impl Controller {
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
         let reserved = self.chats.quiesce_execution();
+        self.providers.stop_observing();
         self.logger.info("server: shutting down...");
         self.listener_shutdown.cancel();
         self.browser_sockets.shutdown().await;
