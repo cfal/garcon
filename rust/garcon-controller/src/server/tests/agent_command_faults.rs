@@ -1,6 +1,11 @@
+mod http_control;
 mod http_fork;
+mod http_project;
+mod http_queue;
 mod http_runs;
+mod http_settings;
 mod http_start;
+mod http_steer;
 mod provider;
 mod transcript_publication;
 
@@ -76,19 +81,38 @@ struct Fixture {
 
 impl Fixture {
     async fn open(with_session: bool) -> Self {
+        Self::open_using(with_session, Rc::new(Provider::default())).await
+    }
+
+    async fn open_using(with_session: bool, provider: Rc<Provider>) -> Self {
+        Self::open_fixture(with_session, provider, None).await
+    }
+
+    async fn open_fixture(
+        with_session: bool,
+        provider: Rc<Provider>,
+        target: Option<(&Rc<Provider>, &str)>,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let mut config = config(root.path());
         config.auth_disabled = true;
+        if !(provider.fork_delay.get().is_zero() && provider.project_delay.get().is_zero()) {
+            config.http_idle_timeout_seconds = garcon_js::Number(1.0);
+        }
         let base = root.path().to_str().unwrap().to_owned();
         config.project_base_path = base.clone();
+        if provider.endpoint_fixture.get() {
+            http_settings::seed_endpoint(&config.config_dir, &config.workspace_dir);
+        }
         let db = PathBuf::from(&config.workspace_dir)
             .join("transcript-ledgers")
             .join(CHAT)
             .join("ledger.sqlite");
-        let provider = Rc::new(Provider::default());
-        let controller = Controller::start(config, Rc::new(Local::new(base.clone(), &provider)))
-            .await
-            .unwrap();
+        let mut local = Local::new(base.clone(), &provider);
+        if let Some((target, id)) = target {
+            local = local.with_agent(target, id);
+        }
+        let controller = Controller::start(config, Rc::new(local)).await.unwrap();
         let surface = controller.chats();
         let mut entry = NewChatRegistryEntry::new(
             ChatId::parse_str(CHAT).unwrap(),
