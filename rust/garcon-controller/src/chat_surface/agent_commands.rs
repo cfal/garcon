@@ -77,14 +77,14 @@ impl AgentCommandRuntime {
         let execution = options.execution;
         let support = &execution.session_commands.support;
         let chats = &support.chats;
-        let queue = Rc::new(AgentCommandQueue(execution.coordinator.clone()));
+        let queue = Rc::new(AgentCommandQueue(execution.runtime.coordinator.clone()));
         let notices = Rc::new(AgentCommandLedgerNotices {
             store: options.store.clone(),
             service: options.ledger.clone(),
         });
         self.commands.initialize(AgentCommandCompositionOptions {
             registry: chats.clone(),
-            adoption: execution.adoption.clone(),
+            adoption: execution.runtime.adoption.clone(),
             control: queue.clone(),
             message_execution: queue.clone(),
             discovery_execution: queue,
@@ -100,7 +100,7 @@ impl AgentCommandRuntime {
                 move || settings.snapshot().execution_defaults.clone()
             }),
             selection: Rc::new(AgentStartSelectionService {
-                agents: execution.catalog.clone(),
+                agents: execution.runtime.catalog.clone(),
                 api_providers: options.providers,
             }),
             start_commands: Rc::new(DelegatedStartCommands::new(
@@ -111,7 +111,7 @@ impl AgentCommandRuntime {
             stop_commands: Rc::new(DelegatedStopCommands::new(
                 chats.clone(),
                 options.store,
-                execution.coordinator.clone(),
+                execution.runtime.coordinator.clone(),
                 Rc::new(StopLifecycle {
                     sessions: execution.session_commands.clone(),
                     handoffs: execution.handoffs.clone(),
@@ -119,13 +119,13 @@ impl AgentCommandRuntime {
                     settings: options.settings.clone(),
                 }),
             )),
-            turns: execution.command_ledger.clone(),
+            turns: execution.runtime.command_ledger.clone(),
             chat_ids: options.chat_ids,
             scheduler: options.scheduled.agent_scheduler(),
             tickets: Box::new({
                 let chats = chats.clone();
                 let ledger = options.ledger.clone();
-                let executors = execution.manager.clone();
+                let executors = execution.runtime.manager.clone();
                 move |context| {
                     Rc::new(TicketCommandController::new(
                         context,

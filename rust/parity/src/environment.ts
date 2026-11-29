@@ -90,6 +90,8 @@ export function commandBuild(command: string): ServerBuild {
 // it refuses to start while a credential file is readable by another account.
 const PRIVATE_FILE = 0o600;
 const PRIVATE_DIRECTORY = 0o700;
+const PROJECT_FILE = 0o664;
+const PROJECT_DIRECTORY = 0o775;
 
 async function createDirectories(): Promise<ParityDirectories> {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'garcon-parity-')));
@@ -121,7 +123,8 @@ async function createToolPath(root: string): Promise<string> {
 }
 
 // A seed under config/ or workspace/ stands in for a file the original
-// wrote, so it gets that file's modes. A project is the user's own directory.
+// wrote, so it gets that file's modes. Project tree recordings compare the
+// seeded permissions, which must not depend on the replay host's umask.
 async function seedFiles(dirs: ParityDirectories, files: Record<string, string>): Promise<void> {
   for (const [relativePath, contents] of Object.entries(files)) {
     const [root, ...rest] = relativePath.split('/');
@@ -132,8 +135,14 @@ async function seedFiles(dirs: ParityDirectories, files: Record<string, string>)
     if (!base || rest.length === 0) throw new Error(`Seed path must start with project/, workspace/, or config/: ${relativePath}`);
     const target = join(base, ...rest);
     if (root === 'project') {
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, contents);
+      let parent = base;
+      for (const directory of rest.slice(0, -1)) {
+        parent = join(parent, directory);
+        await mkdir(parent, { recursive: true });
+        await chmod(parent, PROJECT_DIRECTORY);
+      }
+      await writeFile(target, contents, { mode: PROJECT_FILE });
+      await chmod(target, PROJECT_FILE);
     } else {
       await mkdir(dirname(target), { recursive: true, mode: PRIVATE_DIRECTORY });
       await writeFile(target, contents, { mode: PRIVATE_FILE });

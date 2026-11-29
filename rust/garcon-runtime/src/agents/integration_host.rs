@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::log::create_agent_logger;
 use garcon_base::path_boundary::realpath;
 use garcon_contract::agent_execution::AgentCredentialReference;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
@@ -15,9 +15,7 @@ use garcon_interface::host::{
     AgentLogger, AgentResolveCredentialRequest, AgentResolvedCredential, AgentScopedStorage,
 };
 use garcon_interface::resources::{AgentResourceScope, ExecutorResult};
-use garcon_js::json::Opaque;
 use garcon_js::path::native;
-use indexmap::IndexMap;
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
@@ -157,11 +155,7 @@ impl IntegrationHostFactory {
             )),
             storage: Rc::new(ScopedStorage::new(workspace_dir, agent_id)),
             logger: options.logger_factory.as_ref().map_or_else(
-                || {
-                    Rc::new(IntegrationLogger(create_logger(&format!(
-                        "agent-integration:{agent_id}"
-                    )))) as Rc<dyn AgentLogger>
-                },
+                || create_agent_logger(&format!("agent-integration:{agent_id}")),
                 |logger_factory| logger_factory(agent_id),
             ),
             api_providers: Rc::new(BoundApiProviders {
@@ -202,30 +196,6 @@ fn clone_host(host: &AgentHost) -> AgentHost {
         storage: host.storage.clone(),
         environment: host.environment.clone(),
         api_providers: host.api_providers.clone(),
-    }
-}
-
-struct IntegrationLogger(ScopedLogger);
-
-fn log_message(message: &str, fields: Option<&IndexMap<String, Opaque>>) -> String {
-    match fields.and_then(|fields| serde_json::to_string(fields).ok()) {
-        Some(fields) => format!("{message} {fields}"),
-        None => message.to_owned(),
-    }
-}
-
-impl AgentLogger for IntegrationLogger {
-    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.0.debug(&log_message(message, fields));
-    }
-    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.0.info(&log_message(message, fields));
-    }
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.0.warn(&log_message(message, fields));
-    }
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.0.error(&log_message(message, fields));
     }
 }
 

@@ -62,22 +62,22 @@ pub(super) fn chat_command_routes(
     compose_routes([
         &create_chat_queue_routes(
             chats.clone(),
-            execution.queries.clone(),
+            execution.runtime.queries.clone(),
             execution.queue_commands.clone(),
         ),
         &create_chat_run_routes(chats.clone(), execution.session_commands.clone(), handoffs),
-        &create_agent_turn_receipt_routes(execution.command_ledger.clone()),
+        &create_agent_turn_receipt_routes(execution.runtime.command_ledger.clone()),
         &create_chat_steer_routes(
             chats.clone(),
             execution.steer_commands.clone(),
-            execution.queries.clone(),
+            execution.runtime.queries.clone(),
         ),
         &create_chat_start_routes(execution.start_commands.clone()),
         &create_chat_command_read_routes(
             chats.clone(),
-            execution.registry.clone(),
-            execution.directory.clone(),
-            execution.manager.clone(),
+            execution.runtime.registry.clone(),
+            execution.runtime.directory.clone(),
+            execution.runtime.manager.clone(),
         ),
         &create_chat_stop_routes(
             chats.clone(),
@@ -86,13 +86,13 @@ pub(super) fn chat_command_routes(
         ),
         &create_chat_permission_routes(
             execution.session_commands.clone(),
-            execution.registry.clone(),
+            execution.runtime.registry.clone(),
             controls.feeds.clone(),
         ),
         &create_chat_compact_routes(
             execution.session_commands.clone(),
-            execution.registry.clone(),
-            execution.turn_runner.clone(),
+            execution.runtime.registry.clone(),
+            execution.runtime.turn_runner.clone(),
         ),
         &create_chat_delete_routes(
             execution.session_commands.clone(),
@@ -103,10 +103,10 @@ pub(super) fn chat_command_routes(
         ),
         &create_chat_settings_routes(
             chats.clone(),
-            execution.session_settings.clone(),
+            execution.runtime.session_settings.clone(),
             execution.session_commands.clone(),
-            execution.registry.clone(),
-            execution.manager.clone(),
+            execution.runtime.registry.clone(),
+            execution.runtime.manager.clone(),
         ),
         &create_chat_clear_routes(controls.clear.clone()),
     ])
@@ -121,11 +121,11 @@ pub(super) fn chat_clear_service(
     let support = &execution.session_commands.support;
     Rc::new(TranscriptClearService::new(TranscriptClearOptions {
         ledger,
-        adoption: execution.adoption.clone(),
+        adoption: execution.runtime.adoption.clone(),
         registry: Rc::new(TranscriptMutationRegistry::new(support.chats.clone())),
         ownership_transfer_pending: Rc::new(move |chat| ownership.has_pending(chat)),
         supports_literal_execution: Rc::new({
-            let directory = execution.directory.clone();
+            let directory = execution.runtime.directory.clone();
             move |agent, executor| {
                 directory
                     .get(agent, executor)
@@ -133,10 +133,10 @@ pub(super) fn chat_clear_service(
             }
         }),
         execution: Rc::new(TranscriptMutationCoordinator::new(
-            execution.coordinator.clone(),
+            execution.runtime.coordinator.clone(),
         )),
         reopen_producer: Rc::new({
-            let registry = execution.registry.clone();
+            let registry = execution.runtime.registry.clone();
             move |chat| registry.reopen_transcript_producer(chat)
         }),
         chat_mutation_lock: support.chat_mutation_lock.clone(),

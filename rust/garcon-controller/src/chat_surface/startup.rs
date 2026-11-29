@@ -12,7 +12,7 @@ use garcon_base::{
     KeyedLock,
     errors::abort_error,
     event_loop_stalls::ActivityTracker,
-    log::{Logger, create_logger},
+    log::{Logger, create_agent_logger},
     subscription::Subscription,
     unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
@@ -31,7 +31,7 @@ use garcon_chats::{
     last_selected_chat_state::InMemoryLastSelectedChatState,
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
     native_activity::OperationalNotice,
-    store::{ChatRegistry, ChatRegistryOptions, ReferenceLease, RetainReferences},
+    store::{ChatRegistry, ChatRegistryOptions},
 };
 use garcon_contract::{chat_id::ChatId, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
@@ -53,10 +53,8 @@ use garcon_http::{
     terminal_controller::TerminalController,
     ws::{BrowserChatServices, BrowserSockets, CHAT_TOPIC},
 };
-use garcon_interface::{
-    execution_runtime::ExecutionRuntimeApi, host::AgentLogger, resources::ExecutorResult,
-};
-use garcon_js::{Clock, clock::performance_now_ms, json::Opaque};
+use garcon_interface::{execution_runtime::ExecutionRuntimeApi, resources::ExecutorResult};
+use garcon_js::{Clock, clock::performance_now_ms};
 use garcon_ledger::{
     clear::TranscriptClearService,
     service::{GarconCommandSink, TranscriptLedgerService, TranscriptLedgerServiceOptions},
@@ -71,7 +69,6 @@ use garcon_stores::{
     settings::SettingsStore,
     tickets::setup::TicketRuntime,
 };
-use indexmap::IndexMap;
 use tokio_util::task::TaskTracker;
 
 use crate::scheduled_prompts::ScheduledPrompts;
@@ -535,10 +532,10 @@ pub(crate) async fn start_chat_surface(
         settings: settings.clone(),
         store,
         ledger: ledger.clone(),
-        adoption: execution.adoption.clone(),
-        executors: &execution.manager,
+        adoption: execution.runtime.adoption.clone(),
+        executors: &execution.runtime.manager,
         sockets: &sockets,
-        logger: Rc::new(ControllerAgentLogger(create_logger("transcript-search"))),
+        logger: create_agent_logger("transcript-search"),
         activities: activities.clone(),
     })
     .await;
@@ -624,22 +621,9 @@ async fn open_chat_stores(
     } = options;
     providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
     let mut settings_options = providers.settings_options();
-    let retain_executors = foundation.retain_chat_executor_references();
-    let retain_providers: Option<RetainReferences> = settings_options
-        .retain_provider_references
-        .clone()
-        .map(|retain| {
-            Rc::new(move |next: &[String], current: &[String]| {
-                retain(next, current).map(ReferenceLease::new)
-            }) as RetainReferences
-        });
-    settings_options.retain_executor_references = Some(Rc::new({
-        let retain = retain_executors.clone();
-        move |next, current| {
-            let lease = retain(next, current)?;
-            Ok(Box::new(move || drop(lease)))
-        }
-    }));
+    let retain_executors = foundation.retain_executor_references.clone();
+    let retain_providers = settings_options.retain_provider_references.clone();
+    settings_options.retain_executor_references = Some(retain_executors.clone());
     let carryover = Rc::new(CarryOverTranscriptStore::new(
         workspace,
         CarryOverTranscriptStoreOptions {
@@ -693,7 +677,7 @@ async fn open_chat_stores(
         Some(Rc::new(move |chat_id| {
             events.publish(ChatSurfaceEvent::CatalogChanged(chat_id))
         })),
-        Rc::new(ControllerAgentLogger(create_logger("transcript-adoption"))),
+        create_agent_logger("transcript-adoption"),
         clock.clone(),
     );
     let (metadata, metadata_source) = storage.open_metadata(workspace, clock).await?;
@@ -761,8 +745,8 @@ impl StartedChatSurface {
         self.order_tasks.close();
         self.startup_tasks.close();
         self.carryover.quiesce();
-        let reserved = self.execution.coordinator.begin_shutdown();
-        self.execution.manager.quiesce();
+        let reserved = self.execution.runtime.coordinator.begin_shutdown();
+        self.execution.runtime.manager.quiesce();
         self.execution.handoffs.shutdown();
         reserved
     }
@@ -810,8 +794,13 @@ impl StartedChatSurface {
         let mut error = None;
         record_error(
             &mut error,
-            abort_execution_on_shutdown(&self.execution, reserved, SHUTDOWN_TIMEOUT, &self.logger)
-                .await,
+            abort_execution_on_shutdown(
+                &self.execution.runtime,
+                reserved,
+                SHUTDOWN_TIMEOUT,
+                &self.logger,
+            )
+            .await,
             self.logger.as_ref(),
         );
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
@@ -820,34 +809,49 @@ impl StartedChatSurface {
             self.execution.handoffs.wait_for_recovery().await;
             record_error(
                 &mut error,
-                self.execution.coordinator.wait_for_dispatches().await,
+                self.execution
+                    .runtime
+                    .coordinator
+                    .wait_for_dispatches()
+                    .await,
                 self.logger.as_ref(),
             );
-            self.execution.coordinator.wait_for_execution_owners().await;
+            self.execution
+                .runtime
+                .coordinator
+                .wait_for_execution_owners()
+                .await;
             self.agent_commands.drain().await;
             self.preamble_selection.drain().await;
             // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
             self.parents.drain().await;
             self.execution.chat_tags.drain().await;
-            self.wiring.wait_for_idle().await
+            record_error(
+                &mut error,
+                self.wiring.wait_for_idle().await,
+                self.logger.as_ref(),
+            );
+            self.artifacts.close().await;
         })
         .await;
+        if drained.is_err() {
+            self.artifacts.close_without_draining();
+        }
         record_error(
             &mut error,
-            drained.unwrap_or_else(|_| Err("server: shutdown background phases timed out".into())),
+            drained.map_err(|_| "server: shutdown background phases timed out".into()),
             self.logger.as_ref(),
         );
-        self.artifacts.close().await;
         drop(self.event_subscriptions);
         drop(self.settings_changes);
         drop(self.metadata_changes);
         drop(self.agent_command_subscriptions.take());
-        self.execution.unsubscribe();
+        self.execution.runtime.unsubscribe();
         self.search.close().await;
         self.carryover.close();
         record_error(
             &mut error,
-            self.execution.manager.dispose().await,
+            self.execution.runtime.manager.dispose().await,
             self.logger.as_ref(),
         );
         record_error(&mut error, self.ledger.close(), self.logger.as_ref());
@@ -878,35 +882,6 @@ fn record_error(
     if let Err(error) = result {
         logger.warn(&format!("server: shutdown cleanup error: {error}"));
         first.get_or_insert(error);
-    }
-}
-
-struct ControllerAgentLogger(garcon_base::log::ScopedLogger);
-
-type AgentLogFields = IndexMap<String, Opaque>;
-
-impl AgentLogger for ControllerAgentLogger {
-    fn debug(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.debug(&format_agent_log(message, fields));
-    }
-
-    fn info(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.info(&format_agent_log(message, fields));
-    }
-
-    fn warn(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.warn(&format_agent_log(message, fields));
-    }
-
-    fn error(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.error(&format_agent_log(message, fields));
-    }
-}
-
-fn format_agent_log(message: &str, fields: Option<&AgentLogFields>) -> String {
-    match fields.and_then(|fields| serde_json::to_string(fields).ok()) {
-        Some(fields) => format!("{message} {fields}"),
-        None => message.into(),
     }
 }
 

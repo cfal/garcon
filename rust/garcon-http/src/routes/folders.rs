@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use garcon_base::errors::{ErrorInput, js_string};
 use garcon_contract::error_codes::ErrorCode;
-use garcon_js::{Clock, clock::to_iso_string, json::as_number, trim};
+use garcon_js::{Clock, clock::to_iso_string, json::is_truthy, trim};
 use garcon_stores::settings::{ChatFolder, FolderPatch, SettingsStore, sanitize_folder_filter};
 use http::{Method, StatusCode};
 use serde::Serialize;
@@ -154,7 +154,7 @@ async fn mutate(
 }
 
 fn coerced_text(value: &Value) -> String {
-    if matches!(value, Value::Null | Value::Bool(false)) || as_number(value) == Some(0.0) {
+    if !is_truthy(value) {
         return String::new();
     }
     trim(&js_string(ErrorInput::Json(value))).to_owned()

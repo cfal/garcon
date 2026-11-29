@@ -4,6 +4,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(unix)]
+use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_process};
 use garcon_agents_common::spawn_failure::spawn_failure;
 use garcon_interface::resources::ExecutorResult;
 use tokio::{
@@ -63,8 +65,7 @@ async fn wait_for_exit(child: &mut Child, timeout: Duration) -> io::Result<ExitS
 #[cfg(unix)]
 fn terminate(child: &mut Child) {
     if let Some(id) = child.id().and_then(|id| i32::try_from(id).ok()) {
-        // SAFETY: the owned child has not been reaped, so its positive PID still refers to it.
-        let _ = unsafe { libc::kill(id, libc::SIGTERM) };
+        let _ = signal_process(id, TerminationSignal::Sigterm);
     }
 }
 

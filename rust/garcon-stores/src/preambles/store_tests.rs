@@ -1,3 +1,5 @@
+use garcon_base::reference_retention::ReferenceLease;
+
 use std::{path::Path, process::Command};
 
 use garcon_contract::preambles::{
@@ -48,11 +50,11 @@ fn scoped(path: &str, executor: Option<&str>, nested: bool, body: &str) -> Pream
     .unwrap()
 }
 
-fn no_references() -> RetainExecutorReferences {
+fn no_references() -> RetainReferences {
     Rc::new(|next, current| {
         assert!(next.is_empty());
         assert!(current.is_empty());
-        Ok(Box::new(|| {}))
+        Ok(ReferenceLease::new(|| {}))
     })
 }
 
@@ -265,10 +267,10 @@ async fn bun_and_rust_read_each_others_catalog_writes() {
                 store.get_by_snippet_short_name("interop").unwrap().id,
                 LOCAL
             );
-            let retain: RetainExecutorReferences = Rc::new(|next, current| {
+            let retain: RetainReferences = Rc::new(|next, current| {
                 assert!(next.is_empty());
-                assert_eq!(current, [None, Some(REMOTE)]);
-                Ok(Box::new(|| {}))
+                assert_eq!(current, ["local", REMOTE]);
+                Ok(ReferenceLease::new(|| {}))
             });
             store
                 .remove(LOCAL.into(), before.revision, retain)
@@ -523,16 +525,16 @@ async fn cancelled_waiter_keeps_reference_guard_until_publication_and_unknown_co
                         .await
                         .unwrap();
                 let active = Rc::new(Cell::new(false));
-                let retain: RetainExecutorReferences = Rc::new({
+                let retain: RetainReferences = Rc::new({
                     let active = active.clone();
                     let store = store.clone();
                     move |next, current| {
-                        assert_eq!(next, [Some(REMOTE)]);
+                        assert_eq!(next, [REMOTE]);
                         assert!(current.is_empty());
                         assert!(!active.replace(true));
                         let active = active.clone();
                         let store = store.clone();
-                        Ok(Box::new(move || {
+                        Ok(ReferenceLease::new(move || {
                             assert_eq!(store.snapshot().revision, u64::from(rename));
                             assert!(active.replace(false));
                         }))

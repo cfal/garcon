@@ -8,6 +8,9 @@ use tokio::{
 };
 
 use super::installer_environment::Environment;
+use crate::lifecycle::process_control::spawn_in_own_session;
+#[cfg(unix)]
+use crate::lifecycle::process_control::{TerminationSignal, signal_group};
 use crate::spawn_failure::spawn_failure_in;
 
 const KILL_GRACE: Duration = Duration::from_secs(1);
@@ -52,18 +55,7 @@ pub async fn run_bounded_command(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
-    // SAFETY: setsid only invokes the OS to create the child's session.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(())
-            }
-        });
-    }
-    let mut child = command.spawn().map_err(|error| {
+    let mut child = spawn_in_own_session(&mut command).map_err(|error| {
         let path = options
             .env
             .get("PATH")
@@ -130,7 +122,9 @@ fn exit_code(status: std::process::ExitStatus) -> Option<i32> {
 
 fn terminate_tree(pid: u32, _env: &Environment) -> io::Result<()> {
     #[cfg(unix)]
-    signal_group(pid, libc::SIGTERM);
+    if let Ok(pid) = i32::try_from(pid) {
+        let _ = signal_group(pid, TerminationSignal::Sigterm);
+    }
     #[cfg(windows)]
     {
         let mut killer = Command::new("taskkill")
@@ -150,14 +144,8 @@ fn terminate_tree(pid: u32, _env: &Environment) -> io::Result<()> {
 
 fn kill_group(_pid: u32) {
     #[cfg(unix)]
-    signal_group(_pid, libc::SIGKILL);
-}
-
-#[cfg(unix)]
-fn signal_group(pid: u32, signal: libc::c_int) {
-    if let Ok(pid) = libc::pid_t::try_from(pid) {
-        // SAFETY: This positive ID belongs to the spawned session leader.
-        unsafe { libc::kill(-pid, signal) };
+    if let Ok(pid) = i32::try_from(_pid) {
+        let _ = signal_group(pid, TerminationSignal::Sigkill);
     }
 }
 

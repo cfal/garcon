@@ -186,7 +186,7 @@ async fn an_interrupt_receipt_replaces_the_receipt_deadline_with_a_completion_de
             assert!(abort.await.unwrap().unwrap());
             assert!(session.is_current_turn(&turn));
         let (signal, signalled_at) = signals.recv().await.unwrap();
-        assert_eq!(signal, ClaudeProcessSignal::Term);
+        assert_eq!(signal, ClaudeProcessSignal::Sigterm);
         assert!(signalled_at.duration_since(receipt_at) >= INTERRUPT_COMPLETION_TIMEOUT);
             turn.completion().await;
             let AgentRuntimeEvent::RunEnded {

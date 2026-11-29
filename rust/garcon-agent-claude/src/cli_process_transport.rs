@@ -10,6 +10,9 @@ use std::{
 };
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
+#[cfg(unix)]
+use garcon_agents_common::lifecycle::process_control::signal_process;
+use garcon_agents_common::lifecycle::process_control::terminate_gracefully;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{
     json::{self, Opaque, is_truthy},
@@ -23,7 +26,10 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     process::Command,
     sync::{mpsc, oneshot},
+    time::Instant,
 };
+
+pub use garcon_agents_common::lifecycle::process_control::TerminationSignal as ClaudeProcessSignal;
 
 pub const MAX_STDOUT_FRAME_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_STDERR_TAIL_BYTES: usize = 16 * 1024;
@@ -64,12 +70,6 @@ pub struct StderrSummary {
     pub retained_bytes: usize,
     pub tail_digest: Option<String>,
     pub truncated: bool,
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub enum ClaudeProcessSignal {
-    Term,
-    Kill,
 }
 
 pub type ClaudeExitStatus = Shared<LocalBoxFuture<'static, Result<i32, String>>>;
@@ -133,17 +133,7 @@ pub(crate) fn spawn_claude_subprocess_with_stdin(
             let Some(pid) = kill_pid.get() else {
                 return Ok(());
             };
-            let signal = match signal {
-                ClaudeProcessSignal::Term => libc::SIGTERM,
-                ClaudeProcessSignal::Kill => libc::SIGKILL,
-            };
-            // SAFETY: Waiting on this child clears its PID before another task can signal it.
-            let result = unsafe { libc::kill(pid, signal) };
-            if result == 0 {
-                Ok(())
-            } else {
-                Err(io::Error::last_os_error())
-            }
+            signal_process(pid, signal)
         });
         let exited: LocalBoxFuture<'static, _> = Box::pin(async move {
             let result = child.wait().await;
@@ -421,16 +411,19 @@ impl Inner {
         if wait_for_exit(self.exited.clone(), PROCESS_EXIT_GRACE).await {
             return Ok(());
         }
-        if !self.killed.get() {
-            self.kill(ClaudeProcessSignal::Term)
-                .map_err(|error| error.to_string())?;
-        }
-        if wait_for_exit(self.exited.clone(), PROCESS_EXIT_TERM).await {
-            return Ok(());
-        }
-        self.kill(ClaudeProcessSignal::Kill)
-            .map_err(|error| error.to_string())?;
-        if wait_for_exit(self.exited.clone(), PROCESS_EXIT_KILL).await {
+        let exit = terminate_gracefully(
+            PROCESS_EXIT_TERM,
+            PROCESS_EXIT_KILL,
+            |signal| {
+                if signal == ClaudeProcessSignal::Sigterm && self.killed.get() {
+                    return Ok(());
+                }
+                self.kill(signal).map_err(|error| error.to_string())
+            },
+            |deadline| wait_for_exit_by(self.exited.clone(), deadline),
+        )
+        .await?;
+        if exit.is_some() {
             return Ok(());
         }
         Err("Claude process did not exit after SIGKILL".to_owned())
@@ -438,10 +431,16 @@ impl Inner {
 }
 
 pub(crate) async fn wait_for_exit(exited: ClaudeExitStatus, duration: Duration) -> bool {
+    wait_for_exit_by(exited, Instant::now() + duration)
+        .await
+        .is_some()
+}
+
+pub(crate) async fn wait_for_exit_by(exited: ClaudeExitStatus, deadline: Instant) -> Option<()> {
     tokio::select! {
         biased;
-        _ = exited => true,
-        () = tokio::time::sleep(duration) => false,
+        _ = exited => Some(()),
+        () = tokio::time::sleep_until(deadline) => None,
     }
 }
 
@@ -496,7 +495,7 @@ async fn run_writer(
                     if kill_after_failure
                         && attempt_began
                         && !process.killed.get()
-                        && let Err(error) = process.kill(ClaudeProcessSignal::Term)
+                        && let Err(error) = process.kill(ClaudeProcessSignal::Sigterm)
                     {
                         let _ = result.send(Err(error.into()));
                         continue;

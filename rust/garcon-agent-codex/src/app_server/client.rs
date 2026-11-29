@@ -11,6 +11,11 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
+use garcon_agents_common::lifecycle::process_control::{
+    TerminationSignal, spawn_in_own_session, terminate_gracefully,
+};
+#[cfg(unix)]
+use garcon_agents_common::lifecycle::process_control::{signal_group, signal_process};
 use garcon_base::{
     errors::{SharedDiagnosticError, error_metadata},
     listener_set::ListenerSet,
@@ -33,6 +38,7 @@ use tokio::{
     process::Command,
     sync::{mpsc, oneshot, watch},
     task::AbortHandle,
+    time::Instant,
 };
 
 use super::{
@@ -175,33 +181,25 @@ struct CodexAppServerProcess {
     stdin: mpsc::UnboundedSender<WriterMessage>,
     exited: watch::Receiver<Option<i32>>,
     #[cfg(windows)]
-    signals: mpsc::UnboundedSender<ProcessSignal>,
-}
-
-#[derive(Clone, Copy)]
-enum ProcessSignal {
-    Terminate,
-    Kill,
+    signals: mpsc::UnboundedSender<TerminationSignal>,
 }
 
 impl CodexAppServerProcess {
-    fn signal(&self, signal: ProcessSignal) -> io::Result<()> {
+    fn signal(&self, signal: TerminationSignal) -> io::Result<()> {
         #[cfg(unix)]
         {
             if self.exited.borrow().is_some() {
                 return Ok(());
             }
-            let pid = libc::pid_t::try_from(self.pid).map_err(io::Error::other)?;
-            let (pid, signal) = match signal {
-                ProcessSignal::Terminate => (pid, libc::SIGTERM),
-                ProcessSignal::Kill => (-pid, libc::SIGKILL),
+            let pid = i32::try_from(self.pid).map_err(io::Error::other)?;
+            let result = match signal {
+                TerminationSignal::Sigterm => signal_process(pid, signal),
+                TerminationSignal::Sigkill => signal_group(pid, signal),
             };
-            // SAFETY: This ID belongs to the spawned child or its dedicated session.
-            if unsafe { libc::kill(pid, signal) } < 0 {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() != Some(libc::ESRCH) {
-                    return Err(error);
-                }
+            if let Err(error) = result
+                && error.raw_os_error() != Some(libc::ESRCH)
+            {
+                return Err(error);
             }
         }
         #[cfg(windows)]
@@ -209,11 +207,12 @@ impl CodexAppServerProcess {
         Ok(())
     }
 
-    async fn wait_for_exit(&self, timeout: Duration) -> bool {
+    async fn exit_by(&self, deadline: Instant) -> Option<()> {
         let mut exited = self.exited.clone();
-        tokio::time::timeout(timeout, exited.wait_for(Option::is_some))
+        tokio::time::timeout_at(deadline, exited.wait_for(Option::is_some))
             .await
             .is_ok()
+            .then_some(())
     }
 }
 
@@ -654,18 +653,7 @@ impl CodexAppServerClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(unix)]
-        // SAFETY: setsid only invokes the OS to create the child's session.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() < 0 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(())
-                }
-            });
-        }
-        let mut child = command.spawn()?;
+        let mut child = spawn_in_own_session(&mut command)?;
         #[cfg(unix)]
         let pid = child
             .id()
@@ -907,18 +895,21 @@ impl CodexAppServerClient {
 
     async fn shutdown_process(&self, process: &CodexAppServerProcess) -> ExecutorResult<()> {
         let _ = process.stdin.send(WriterMessage::Close);
-        if process.wait_for_exit(self.0.options.shutdown_grace).await {
-            return Ok(());
-        }
-        process.signal(ProcessSignal::Terminate)?;
         if process
-            .wait_for_exit(self.0.options.shutdown_terminate)
+            .exit_by(Instant::now() + self.0.options.shutdown_grace)
             .await
+            .is_some()
         {
             return Ok(());
         }
-        process.signal(ProcessSignal::Kill)?;
-        if process.wait_for_exit(self.0.options.shutdown_kill).await {
+        let exit = terminate_gracefully(
+            self.0.options.shutdown_terminate,
+            self.0.options.shutdown_kill,
+            |signal| process.signal(signal),
+            |deadline| process.exit_by(deadline),
+        )
+        .await?;
+        if exit.is_some() {
             return Ok(());
         }
         Err(message("Codex app-server did not exit after SIGKILL"))
@@ -977,7 +968,7 @@ fn exit_code(status: ExitStatus) -> i32 {
 #[cfg(windows)]
 async fn wait_child(
     child: &mut tokio::process::Child,
-    mut signals: mpsc::UnboundedReceiver<ProcessSignal>,
+    mut signals: mpsc::UnboundedReceiver<TerminationSignal>,
 ) -> io::Result<ExitStatus> {
     loop {
         tokio::select! {

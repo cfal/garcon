@@ -122,10 +122,10 @@ async fn pending_handoff(controller: &Controller) -> (Rc<AgentHandoffService>, R
     let handoff = AgentHandoffService::new(AgentHandoffOptions {
         registry,
         resolver: AgentHandoffTargetResolver::new(
-            execution.directory.clone(),
+            execution.runtime.directory.clone(),
             Rc::new(|_, _, _| unreachable!("Recovery does not resolve the destination")),
-            execution.endpoints.clone(),
-            execution.catalog.clone(),
+            execution.runtime.endpoints.clone(),
+            execution.runtime.catalog.clone(),
         ),
         ownership,
         ledger: execution.start_commands.transcript_service.clone(),

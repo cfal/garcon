@@ -258,6 +258,9 @@ impl GitRuntime {
         validate_git_request(method, &input)?;
         // The validator requires a string projectPath before dispatch.
         let requested_path = input["projectPath"].as_str().unwrap_or_default().to_owned();
+        #[cfg(feature = "test-support")]
+        let prefetch =
+            method == GitMethod::GetReviewDocumentFileBodies && input["purpose"] == "prefetch";
         let mutation = is_git_mutation(method);
         let state = self.state.clone();
         let signal = state.abort.child_token();
@@ -268,14 +271,20 @@ impl GitRuntime {
             Ok(admission) => admission,
             Err(error) => return state.finish(Err(error), &requested_path, fallback),
         };
-        admission
+        let result = admission
             .run(async move {
                 let result = state
                     .run(method, input, &requested_path, options, signal, operation)
                     .await;
                 state.finish(result, &requested_path, fallback)
             })
-            .await
+            .await;
+        #[cfg(feature = "test-support")]
+        if prefetch {
+            use super::review_document_service::testing::{PrefetchPhase, phase};
+            phase(PrefetchPhase::Settled).await;
+        }
+        result
     }
 
     async fn invoke_gh<Q, R>(

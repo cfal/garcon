@@ -116,6 +116,22 @@ describe('startServer', () => {
     expect(await mode(join(server.dirs.workspaceDir, 'nested/deep/state.json'))).toBe(0o600);
   });
 
+  test('seeds project tree permissions independently of the host umask', async () => {
+    const previous = process.umask(0o077);
+    try {
+      const server = await start({
+        account: 'none',
+        files: { 'project/nested/deep/sample.txt': 'sample' },
+      });
+      const mode = async (path: string) => (await stat(join(server.dirs.projectDir, path))).mode & 0o777;
+      expect(await mode('nested')).toBe(0o775);
+      expect(await mode('nested/deep')).toBe(0o775);
+      expect(await mode('nested/deep/sample.txt')).toBe(0o664);
+    } finally {
+      process.umask(previous);
+    }
+  });
+
   test('starts without an account when a scenario asks for none', async () => {
     const server = await start({ account: 'none' });
     expect(server.token).toBe('');

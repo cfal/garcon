@@ -1,8 +1,8 @@
 //! Ports `server/controller/pull-request-reviews/service.ts`.
 
+use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use std::{collections::HashMap, rc::Rc};
 
-use garcon_chats::store::ReferenceLease;
 use garcon_contract::{
     agents::AgentExecutionPolicy,
     gh::{ListPullRequestsRequest, PullRequestListResult, PullRequestSummary},
@@ -17,7 +17,6 @@ use garcon_contract::{
     },
     scheduled_prompts::{NewChatScheduledPromptTarget, has_leading_slash_command},
 };
-use garcon_execution::reference_writes::RetainExecutorReferences;
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_js::{Clock, Number, clock::to_iso_string, date_parse::date_parse, trim};
 use garcon_stores::pull_request_reviews::{
@@ -52,7 +51,7 @@ pub struct PullRequestReviewRepositoriesDeps {
     pub scanner: Rc<PullRequestReviewScanner>,
     pub poster: Rc<PullRequestReviewPoster>,
     pub runner: Rc<PullRequestReviewRunner>,
-    pub retain_executor_references: Option<RetainExecutorReferences>,
+    pub retain_executor_references: Option<RetainReferences>,
     pub changed: Rc<dyn Fn()>,
     pub clock: Rc<dyn Clock>,
 }
@@ -330,12 +329,7 @@ impl PullRequestReviewRepositories {
             .0
             .retain_executor_references
             .as_ref()
-            .map(|retain| {
-                retain(
-                    &optional_ref(next_executor.as_deref()),
-                    &optional_ref(current_executor.as_deref()),
-                )
-            })
+            .map(|retain| retain(next_executor.as_slice(), current_executor.as_slice()))
             .transpose()?;
         let result = (|| {
             let providers = |repo: Option<&StoredRepository>| {
@@ -349,9 +343,7 @@ impl PullRequestReviewRepositories {
                 .retain_provider_references(&providers(next), &providers(current))?;
             write()
         })();
-        if let Some(release) = release {
-            release();
-        }
+        drop(release);
         result?;
         (self.0.changed)();
         Ok(())
@@ -370,8 +362,4 @@ fn executor_id(target: &NewChatScheduledPromptTarget) -> String {
 fn normalize(value: &Value) -> ExecutorResult<PullRequestReviewRepositoryInput> {
     normalize_pull_request_review_repository_input(value)
         .ok_or_else(|| review_invalid("Repository settings are invalid.").into())
-}
-
-fn optional_ref(value: Option<&str>) -> Vec<Option<&str>> {
-    value.map(Some).into_iter().collect()
 }

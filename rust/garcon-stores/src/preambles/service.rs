@@ -1,5 +1,6 @@
 //! Ports `server/controller/preambles/service.ts`.
 
+use garcon_base::reference_retention::RetainReferences;
 use std::{collections::HashSet, future::Future, rc::Rc};
 
 use garcon_contract::{
@@ -13,10 +14,7 @@ use garcon_contract::{
 use garcon_js::{Clock, to_iso_string};
 use serde_json::Value;
 
-use crate::{
-    api_providers::assignments::RetainExecutorReferences,
-    snippets::short_name_coordinator::{SnippetShortNameCoordinator, SnippetShortNameOwner},
-};
+use crate::snippets::short_name_coordinator::{SnippetShortNameCoordinator, SnippetShortNameOwner};
 
 use super::{
     Result,
@@ -29,7 +27,7 @@ pub struct PreambleService {
     pub store: Rc<PreambleStore>,
     pub inspect_project: Rc<dyn ProjectInspector>,
     pub short_names: Rc<SnippetShortNameCoordinator>,
-    pub retain: RetainExecutorReferences,
+    pub retain: RetainReferences,
     pub clock: Rc<dyn Clock>,
     pub new_id: Rc<dyn Fn() -> String>,
     pub on_invalidated: Rc<dyn Fn(PreamblesInvalidationReason)>,

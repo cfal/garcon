@@ -1,6 +1,6 @@
 use std::{cell::RefCell, collections::VecDeque, process::Command, time::Duration};
 
-use garcon_chats::store::ReferenceLease;
+use garcon_base::reference_retention::ReferenceLease;
 use garcon_contract::{
     agents::AgentExecutionPolicy,
     chat_stop::ChatStopOutcome,
