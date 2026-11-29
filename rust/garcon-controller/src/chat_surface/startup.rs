@@ -312,6 +312,7 @@ pub(crate) async fn start_chat_surface(
             BrowserChatServices {
                 subscriptions: surface.socket.subscriptions.clone(),
                 session_state: surface.socket.session_state.clone(),
+                reload: surface.socket.reload.clone(),
             },
             terminals.clone(),
         )?;

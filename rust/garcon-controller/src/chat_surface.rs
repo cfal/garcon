@@ -363,6 +363,7 @@ impl ChatReadStartup {
         let socket = BrowserChatServices {
             subscriptions,
             session_state,
+            reload: None,
         };
         Ok(ChatReadSurface {
             routes,
