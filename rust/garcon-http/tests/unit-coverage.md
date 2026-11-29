@@ -15,7 +15,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/routes/__tests__/chat-export.test.js | 4 | unreviewed |  |
 | server/controller/routes/__tests__/chat-handoff-artifact.test.js | 3 | unreviewed |  |
 | server/controller/routes/__tests__/chat-parent.test.js | 2 | unreviewed |  |
-| server/controller/routes/__tests__/chat-preambles.test.js | 7 | tests | HTTP replay `parity/scenarios/preamble-selection.json`: `target`, `update`, `default-preview`, `explicit-empty-preview` cover the target, save and preview envelopes. Missing: `rejects an oversized declared body before reading it`, `rejects a chunked multibyte body that exceeds the UTF-8 byte limit`, `rejects malformed UTF-8 as malformed JSON`, `surfaces typed partial failures with committed state`. |
+| server/controller/routes/__tests__/chat-preambles.test.js | 7 | tests | HTTP replay `parity/scenarios/preamble-selection.json`: `target`, `update`, `default-preview`, `explicit-empty-preview` cover the target, save and preview envelopes. `src/routes/chat_preambles/tests.rs`: `rejects_an_oversized_declared_body_before_reading_it`, `rejects_a_chunked_multibyte_body_that_exceeds_the_utf_8_byte_limit`, `rejects_malformed_utf_8_as_malformed_json`. Missing: `surfaces typed partial failures with committed state`. |
 | server/controller/routes/__tests__/chat-rows.test.js | 3 | unreviewed |  |
 | server/controller/routes/__tests__/chat-snapshot.test.js | 8 | unreviewed |  |
 | server/controller/routes/__tests__/chat-tags.test.js | 5 | unreviewed |  |

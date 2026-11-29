@@ -1,5 +1,8 @@
 //! Ports `server/controller/routes/chat-preambles.ts`.
 
+#[cfg(test)]
+mod tests;
+
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
