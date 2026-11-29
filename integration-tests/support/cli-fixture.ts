@@ -9,6 +9,11 @@ export type { IntegrationFixture, IntegrationFixtureOptions } from './integratio
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
+export function cliCommand(): string[] {
+  const binary = process.env.GARCON_TEST_RUST_CLI_BINARY;
+  return binary ? [binary] : [process.execPath, fileURLToPath(new URL('../../cli/main.ts', import.meta.url))];
+}
+
 export function cliRuntime(fixture: IntegrationFixture): RuntimeKind {
   return fixture.client.executorId === 'local' ? 'controller' : 'executor';
 }
@@ -31,7 +36,7 @@ export async function runCli(
   runtime = cliRuntime(fixture),
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   const child = Bun.spawn({
-    cmd: [process.execPath, 'cli/main.ts', ...cliConnectionArguments(fixture, runtime), ...arguments_],
+    cmd: [...cliCommand(), ...cliConnectionArguments(fixture, runtime), ...arguments_],
     cwd: REPO_ROOT,
     env: cliEnvironment({ HOME: cliDirectories(fixture, runtime).home }),
     stdin: 'ignore',

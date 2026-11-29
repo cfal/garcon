@@ -20,9 +20,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use super::access::{ApiProviderAccess, provider_not_found};
-use super::assignments::{
-    AssertAssignmentCurrent, RetainExecutorReferences, validate_provider_executor_ids,
-};
+use super::assignments::{AssertAssignmentCurrent, validate_provider_executor_ids};
 use super::store::{
     CreateApiProviderInput, StoredApiProvider, UpdateApiProviderEndpointInput,
     UpdateApiProviderInput, bare_model, check_capabilities, configuration_changed, model_discovery,
@@ -63,11 +61,10 @@ impl ApiProviderService {
         self: &Rc<Self>,
         executor: String,
         provider: String,
-        retain: RetainExecutorReferences,
         assert_current: Option<AssertAssignmentCurrent>,
     ) -> Result<ApiProviderManagement> {
         self.access
-            .assign(executor, provider, retain, assert_current)
+            .assign(executor, provider, assert_current)
             .await?;
         self.management()
     }
@@ -76,11 +73,10 @@ impl ApiProviderService {
         self: &Rc<Self>,
         executor: String,
         provider: String,
-        retain: RetainExecutorReferences,
         assert_current: Option<AssertAssignmentCurrent>,
     ) -> Result<ApiProviderManagement> {
         self.access
-            .unassign(executor, provider, retain, assert_current)
+            .unassign(executor, provider, assert_current)
             .await?;
         self.management()
     }
@@ -89,7 +85,6 @@ impl ApiProviderService {
         self: &Rc<Self>,
         input: Value,
         executor: &str,
-        retain: RetainExecutorReferences,
     ) -> Result<ApiProviderCreateResult> {
         let root = object(&input, "API provider")?;
         let executors = if let Some(ids) = root.get("executorIds") {
@@ -104,7 +99,7 @@ impl ApiProviderService {
             .run_detached(async move {
                 let profile = service.access.store.create_api_provider(input).await?;
                 let entry = profile.redacted();
-                let assignment = service.save_assignments(profile, executors, retain).await;
+                let assignment = service.save_assignments(profile, executors).await;
                 Ok(ApiProviderCreateResult { entry, assignment })
             })
             .await
@@ -114,7 +109,6 @@ impl ApiProviderService {
         self: &Rc<Self>,
         id: String,
         input: Value,
-        retain: RetainExecutorReferences,
     ) -> Result<ApiProviderUpdateResult> {
         let root = object(&input, "API provider")?;
         let executors = root
@@ -144,7 +138,7 @@ impl ApiProviderService {
                 };
                 let entry = profile.redacted();
                 let assignment = if let Some(executors) = executors {
-                    Some(service.save_assignments(profile, executors, retain).await)
+                    Some(service.save_assignments(profile, executors).await)
                 } else {
                     None
                 };
@@ -184,11 +178,10 @@ impl ApiProviderService {
         &self,
         profile: StoredApiProvider,
         executor_ids: Vec<String>,
-        retain: RetainExecutorReferences,
     ) -> ApiProviderAssignmentOutcome {
         let result = self
             .access
-            .set_assignments(profile.id, executor_ids.clone(), profile.revision, retain)
+            .set_assignments(profile.id, executor_ids.clone(), profile.revision)
             .await;
         let (status, error) = match result {
             Ok(()) => (ApiProviderAssignmentStatus::Assigned, None),

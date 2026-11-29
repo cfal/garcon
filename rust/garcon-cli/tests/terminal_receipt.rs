@@ -1,3 +1,4 @@
+use garcon_cases::{CaseError, replay, unknown};
 use garcon_cli::{
     errors::{CliErrorPhase, CliExitCode},
     output::CliOutput,
@@ -5,6 +6,27 @@ use garcon_cli::{
 };
 use garcon_contract::agent_turn_receipt::parse_agent_turn_receipt;
 use serde_json::{Value, json};
+
+#[test]
+fn terminal_receipt_diagnostics_match_the_original() {
+    replay(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/terminal-receipt"),
+        |function, args| {
+            if function != "requireCompletedTurnReceipt" {
+                return Err(CaseError::unhandled(function));
+            }
+            let raw = unknown(function, args.first())?;
+            let receipt = parse_agent_turn_receipt(&raw)
+                .map_err(|error| CaseError::undeliverable(error.to_string()))?;
+            require_completed_turn_receipt(&receipt).map_err(|error| {
+                CaseError::new("CliError", error.message)
+                    .with_property("phase", error.phase.to_string())
+                    .with_property("exitCode", error.exit_code as u8)
+            })?;
+            Ok(serde_json::to_value(receipt).unwrap())
+        },
+    );
+}
 
 fn completed() -> Value {
     json!({

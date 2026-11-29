@@ -28,7 +28,7 @@ use super::http_route_types::{
 use super::listener::{HttpRequest, HttpResponse};
 use super::route_table::RouteTable;
 use super::unported_routes::unported_routes;
-use super::ws::{BrowserSockets, upgrade_target};
+use super::ws::{BrowserSockets, ExecutorSockets, UpgradeTarget, upgrade_target};
 
 pub struct HttpRouteOptions {
     pub base_path: String,
@@ -58,6 +58,7 @@ pub struct HttpRouter {
     options: HttpRouteOptions,
     auth: Rc<dyn AuthenticateHttpRequest>,
     browser_sockets: Option<Rc<BrowserSockets>>,
+    executor_sockets: Option<Rc<ExecutorSockets>>,
     logger: ScopedLogger,
 }
 
@@ -89,12 +90,18 @@ impl HttpRouter {
             options,
             auth,
             browser_sockets: None,
+            executor_sockets: None,
             logger: create_logger("lib:http-route"),
         }
     }
 
     pub fn with_browser_sockets(mut self, sockets: Rc<BrowserSockets>) -> Self {
         self.browser_sockets = Some(sockets);
+        self
+    }
+
+    pub fn with_executor_sockets(mut self, sockets: Rc<ExecutorSockets>) -> Self {
+        self.executor_sockets = Some(sockets);
         self
     }
 
@@ -118,16 +125,34 @@ impl HttpRouter {
                 Ok(url) => url,
                 Err(error) => return into_http(self.unhandled(&error)),
             };
-            if let Some(sockets) = &self.browser_sockets
-                && let Some(path) = strip_base_path(url.path(), &self.options.base_path)
+            if let Some(path) = strip_base_path(url.path(), &self.options.base_path)
                 && let Some(target) = upgrade_target(&request, path)
             {
-                return into_http(
-                    sockets
-                        .upgrade(request, target)
-                        .await
-                        .unwrap_or_else(|error| self.unhandled(&*error)),
-                );
+                match target {
+                    UpgradeTarget::Browser => {
+                        if let Some(sockets) = &self.browser_sockets {
+                            return into_http(
+                                sockets
+                                    .upgrade(request)
+                                    .await
+                                    .unwrap_or_else(|error| self.unhandled(&*error)),
+                            );
+                        }
+                    }
+                    UpgradeTarget::Executor(id) => {
+                        let method = method.clone();
+                        if let Some(sockets) = &self.executor_sockets
+                            && let Some(response) = sockets.upgrade(request, id)
+                        {
+                            return response;
+                        }
+                        return into_http(text_response(
+                            &method,
+                            StatusCode::NOT_FOUND,
+                            "Executor is unavailable",
+                        ));
+                    }
+                }
             }
             return into_http(not_found(method));
         };

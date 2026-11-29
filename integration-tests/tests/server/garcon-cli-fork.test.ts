@@ -5,6 +5,7 @@ import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   withCliFixture,
   cliConnectionArguments,
+  cliCommand,
   type IntegrationFixture,
 } from '../../support/cli-fixture.js';
 
@@ -14,8 +15,7 @@ const WORKSPACE = 'cli-fork';
 async function runCli(fixture: IntegrationFixture, arguments_: readonly string[]) {
   const child = Bun.spawn({
     cmd: [
-      process.execPath,
-      'cli/main.ts',
+      ...cliCommand(),
       ...cliConnectionArguments(fixture),
       ...arguments_,
     ],

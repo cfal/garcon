@@ -1,6 +1,7 @@
 mod catalog_configuration;
 mod executor_routes;
 mod generation_routes;
+mod provider_catalog_routes;
 mod provider_utility_routes;
 mod runtime_environment;
 mod unavailable_local_executor;
@@ -20,8 +21,10 @@ use garcon_base::server_runtime::{
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
+use garcon_execution::remote_client::cli_dispatcher::ControllerCliDispatcher;
 use garcon_http::app_title::resolve_public_app_title;
 use garcon_http::compose_routes::compose_routes;
+use garcon_http::controller_cli_routes::HttpControllerCliRoutes;
 use garcon_http::http_request::HttpAuthentication;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter};
 use garcon_http::listener::Listener;
@@ -35,11 +38,12 @@ use garcon_http::routes::{
     gh::create_gh_routes,
     git::create_git_routes,
     project_resolution::create_project_resolution_routes,
+    saved_searches::create_saved_search_routes,
     r#static::StaticRoutes,
     terminals::create_terminal_routes,
     tickets::create_ticket_routes,
 };
-use garcon_http::ws::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets};
+use garcon_http::ws::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, ExecutorSockets};
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_interface::host::AgentApiProviderReader;
 use garcon_interface::resources::ExecutorResult;
@@ -86,6 +90,7 @@ pub struct Controller {
     listener: JoinHandle<()>,
     auth_routes: Rc<AuthRoutes>,
     browser_sockets: Rc<BrowserSockets>,
+    executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
@@ -244,6 +249,7 @@ impl Controller {
             instance_id,
             auth_routes,
             browser_sockets,
+            executor_sockets,
             chats,
             providers,
             executors,
@@ -288,6 +294,7 @@ impl Controller {
             listener,
             auth_routes,
             browser_sockets,
+            executor_sockets,
             chats,
             providers,
             executors,
@@ -318,9 +325,11 @@ impl Controller {
         self.browser_sockets.shutdown().await;
         let listener = self.listener.await;
         self.auth_routes.drain().await;
+        self.chats.settings.drain_catalog_mutations().await;
         self.providers.drain().await;
         self.executors.drain().await;
         let chats = self.chats.dispose(reserved).await;
+        self.executor_sockets.close();
         self.executor_changes.stop().await;
         self.boards.drain().await;
         self.canvases.drain().await;
@@ -344,6 +353,7 @@ struct BoundController {
     instance_id: String,
     auth_routes: Rc<AuthRoutes>,
     browser_sockets: Rc<BrowserSockets>,
+    executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
@@ -455,7 +465,12 @@ async fn bind_controller(
     let browser_sockets = chats.sockets.clone();
     let boards = chats.boards.clone();
     let bound = async {
+        let executor_sockets = Rc::new(ExecutorSockets::new({
+            let manager = Rc::downgrade(&chats.execution.manager);
+            move |executor_id| manager.upgrade()?.inbound_link(executor_id)
+        })?);
         let settings = chats.settings.clone();
+        let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
             &chats.execution,
             providers.access(),
@@ -463,10 +478,21 @@ async fn bind_controller(
             config.http_idle_timeout_seconds.0,
         )?;
         let generation_routes = generation_routes::create_generation_routes(
-            &chats.execution,
             settings.clone(),
             chats.registry(),
+            chats.execution.title_generator.clone(),
             config.trust_proxy_enabled,
+        )?;
+        let model_catalog_cache = provider_catalog_routes::create_model_catalog_cache(
+            &chats.execution,
+            clock.clone(),
+            Rc::new(logger.clone()),
+        );
+        let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
+            &chats.execution,
+            providers.access(),
+            model_catalog_cache.clone(),
+            clock.clone(),
         )?;
         let title_settings = settings.clone();
         let edge_routes = create_edge_routes(
@@ -526,12 +552,15 @@ async fn bind_controller(
             &create_git_routes(chats.execution.manager.clone(), git_budget_ms),
             &create_terminal_routes(chats.terminals.clone()),
             &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
-            &providers.routes(&browser_sockets),
+            &provider_catalog_routes,
+            &providers.routes(&browser_sockets, &model_catalog_cache),
             &generation_routes,
+            &saved_search_routes,
             &catalog_routes,
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),
         ])?;
+        let cli_routes = Rc::new(HttpControllerCliRoutes::new(&routes, unported_log.clone()));
         let router = HttpRouter::new(
             routes,
             HttpRouteOptions {
@@ -539,7 +568,7 @@ async fn bind_controller(
                 auth_disabled: config.auth_disabled,
                 compression_enabled: config.http_compression_enabled,
                 server_instance_id: Some(runtime.identity.instance_id.clone()),
-                shutting_down,
+                shutting_down: shutting_down.clone(),
                 unported_log,
             },
             Rc::new(HttpAuthentication::new(
@@ -547,12 +576,30 @@ async fn bind_controller(
                 runtime.local_capability.clone(),
             )),
         )?
-        .with_browser_sockets(browser_sockets.clone());
+        .with_browser_sockets(browser_sockets.clone())
+        .with_executor_sockets(executor_sockets.clone());
         let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
-        Ok::<_, Box<dyn Error>>((router, listener, address, runtime_file, tickets))
+        chats
+            .execution
+            .manager
+            .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
+                cli_routes,
+                runtime.identity.instance_id.clone(),
+                config.workspace_name.clone(),
+                Rc::new(move || shutting_down.get()),
+                chats.activities.clone(),
+            )));
+        Ok::<_, Box<dyn Error>>((
+            router,
+            listener,
+            address,
+            runtime_file,
+            tickets,
+            executor_sockets,
+        ))
     }
     .await;
-    let (router, listener, address, runtime_file, tickets) = match bound {
+    let (router, listener, address, runtime_file, tickets, executor_sockets) = match bound {
         Ok(bound) => bound,
         Err(error) => {
             let reserved = chats.quiesce_execution();
@@ -578,6 +625,7 @@ async fn bind_controller(
         instance_id: runtime.identity.instance_id.clone(),
         auth_routes,
         browser_sockets,
+        executor_sockets,
         chats,
         providers,
         executors,
@@ -735,6 +783,161 @@ mod tests {
                 assert_eq!(
                     execution.title_generator.recent_icons.recent_icons(),
                     ["1\u{fe0f}\u{20e3}"],
+                );
+                controller.shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn title_route_generates_through_the_start_paths_title_generator() {
+        use std::cell::RefCell;
+
+        use async_trait::async_trait;
+        use garcon_chats::{
+            registry_entry_codec::normalize_chat_registry_entry, store::NewChatRegistryEntry,
+        };
+        use garcon_execution::{
+            generation_services::GenerationQuery, runtime_router::SingleQueryOptions,
+            title_generator::TitleGenerator, types::ExecutionOperationResult,
+        };
+        use garcon_http::http_route_types::{
+            AuthenticateHttpRequest, RouteFuture, RouteResponse, ServerPrincipal,
+        };
+        use garcon_http::listener::HttpRequest;
+
+        const CHAT: &str = "1787000000000001";
+        const EXISTING: &str = "\u{1f3af} Existing title";
+        const ROUTED: &str = "\u{1f9ea} Routed title";
+
+        struct Probe(RefCell<Vec<String>>);
+
+        #[async_trait(?Send)]
+        impl GenerationQuery for Probe {
+            async fn run(
+                &self,
+                prompt: &str,
+                _: &SingleQueryOptions<'_>,
+            ) -> ExecutionOperationResult<String> {
+                self.0.borrow_mut().push(prompt.to_owned());
+                Ok(ROUTED.into())
+            }
+
+            fn runs_tools_without_permission(&self, _: &str, _: &str) -> bool {
+                false
+            }
+        }
+
+        struct LocalPrincipal;
+
+        impl AuthenticateHttpRequest for LocalPrincipal {
+            fn authenticate<'a>(
+                &'a self,
+                _: &'a HttpRequest,
+            ) -> RouteFuture<'a, Result<ServerPrincipal, Box<RouteResponse>>> {
+                Box::pin(async { Ok(ServerPrincipal::Local) })
+            }
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let controller =
+                    Controller::start(config(root.path()), Rc::new(UnavailableLocalExecutor))
+                        .await
+                        .unwrap();
+                let start = controller.chats.execution.title_generator.clone();
+                let raw = serde_json::json!({
+                    "agentId": "codex", "agentOwnershipEpoch": "fixture-epoch",
+                    "projectPath": "/fixture", "model": "fixture-model",
+                    "agentSettingsById": {}, "parentChatId": null, "lineage": null,
+                    "nativeSeedReceipt": null, "carryOverMigrationQuarantine": null,
+                    "preambleSelection": {"revision": 0, "orderedPreambleIds": []},
+                    "carryOverSegments": [],
+                });
+                controller
+                    .chats
+                    .registry()
+                    .add_chat(NewChatRegistryEntry {
+                        id: garcon_contract::chat_id::parse_chat_id(&Value::String(CHAT.into()))
+                            .unwrap(),
+                        entry: normalize_chat_registry_entry(raw.as_object().unwrap(), CHAT)
+                            .unwrap(),
+                    })
+                    .unwrap();
+                let settings = controller.chats.settings.clone();
+                settings.set_session_name(CHAT, EXISTING).await.unwrap();
+                let mut patch = serde_json::Map::new();
+                patch.insert(
+                    "chatTitle".into(),
+                    serde_json::json!({"enabled": true, "agentId": "synthetic", "model": "m"}),
+                );
+                settings.set_ui_settings(&patch).await.unwrap();
+                // Only the query is replaced; the store and settings stay the start path's.
+                let probe = Rc::new(Probe(RefCell::default()));
+                let routes = generation_routes::create_generation_routes(
+                    settings,
+                    controller.chats.registry().clone(),
+                    Rc::new(TitleGenerator {
+                        discovery: start.discovery.clone(),
+                        query: probe.clone(),
+                        settings: start.settings.clone(),
+                        recent_icons: start.recent_icons.clone(),
+                    }),
+                    false,
+                )
+                .unwrap();
+                let listener = Listener::bind("0.0.0.0", 0, 1024, 0).await.unwrap();
+                let address = SocketAddr::from((
+                    [127, 0, 0, 1],
+                    listener.local_addr().unwrap().port(),
+                ));
+                let router = Rc::new(
+                    HttpRouter::new(
+                        routes,
+                        HttpRouteOptions {
+                            base_path: "/fixture".into(),
+                            auth_disabled: true,
+                            compression_enabled: false,
+                            server_instance_id: None,
+                            shutting_down: Rc::new(Cell::new(false)),
+                            unported_log: None,
+                        },
+                        Rc::new(LocalPrincipal),
+                    )
+                    .unwrap(),
+                );
+                let stop = CancellationToken::new();
+                tokio::task::spawn_local(listener.serve(
+                    move |request, peer| {
+                        let router = Rc::clone(&router);
+                        async move { router.handle(request, peer).await }
+                    },
+                    stop.clone(),
+                ));
+                let body = format!(r#"{{"chatId":"{CHAT}","message":"Synthetic message"}}"#);
+                let mut socket = TcpStream::connect(address).await.unwrap();
+                socket.write_all(format!("POST /fixture/api/v1/chats/title/generate HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+                let mut reply = String::new();
+                tokio::time::timeout(Duration::from_secs(3), socket.read_to_string(&mut reply))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                stop.cancel();
+                let (head, payload) = reply.split_once("\r\n\r\n").unwrap();
+                assert!(head.starts_with("HTTP/1.1 200 "), "{reply}");
+                assert_eq!(garcon_js::json::parse(payload).unwrap()["title"], ROUTED);
+                let prompts = probe.0.borrow().clone();
+                assert_eq!(prompts.len(), 1, "the route must run the supplied generator");
+                assert!(
+                    prompts[0].contains("Available:\n\u{1f3af}\n"),
+                    "{}",
+                    prompts[0]
+                );
+                assert_eq!(
+                    start.recent_icons.recent_icons(),
+                    ["\u{1f9ea}", "\u{1f3af}"],
+                    "a routed title must reach the start path's recent icons"
                 );
                 controller.shutdown().await.unwrap();
             })
