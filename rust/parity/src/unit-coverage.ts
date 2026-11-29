@@ -310,7 +310,6 @@ export function reviewUnitCoverage(root: string): CoverageReview {
   for (const [file, tests] of counts) {
     if (!rows.has(file)) problems.push(`no row for ${file} (${tests} ${tests === 1 ? 'test' : 'tests'})`);
   }
-  problems.push(...citations.staleAllowances());
   return {
     problems,
     domains,
@@ -326,15 +325,6 @@ function cells(line: string): string[] {
 }
 
 const DRIVER_FILE = 'integration-tests/tests/sacs/drivers.ts';
-// Cursor has no SACS driver. Remove these allowances with the owner's citation cleanup.
-const CURSOR_TABLE = 'rust/garcon-agent-cursor/tests/unit-coverage.md';
-const STALE_CURSOR_DRIVER_CITATIONS = new Set([
-  'server-agents/cursor/src/__tests__/integration.test.js',
-  'server-agents/cursor/src/agents/cursor/__tests__/auth.test.js',
-  'server-agents/cursor/src/agents/cursor/__tests__/history-loader-long.test.js',
-  'server-agents/cursor/src/agents/cursor/__tests__/resume-permissions.test.ts',
-  'server-agents/cursor/src/agents/cursor/__tests__/runtime.test.js',
-]);
 
 const RUST_CITATION = /(?<![\w/.-])([\w./-]+\.rs)(?:::([\w]+(?:::[\w]+)*))?(?![\w/.-])/g;
 const SUITE_CITATION = /(?<![\w/.*-])([\w/.*-]+\.(?:test|spec)\.(?:[cm]?[jt]s|[jt]sx))(?![\w/.*-])/g;
@@ -346,7 +336,6 @@ class CoverageCitations {
   private readonly suiteFiles: string[];
   private readonly drivers: Set<string>;
   private readonly rustTests = new Map<string, Set<string>>();
-  private readonly usedCursorAllowances = new Set<string>();
 
   constructor(private readonly root: string) {
     this.rustFiles = existsSync(join(root, 'rust')) ? scan(join(root, 'rust'), 'garcon-*/{src,tests}/**/*.rs').map((path) => `rust/${path}`) : [];
@@ -369,20 +358,9 @@ class CoverageCitations {
       if (!this.hasSuite(path, row.file)) problems.add(`cites a nonexistent suite file: ${path}`);
     }
     for (const [, id] of row.coverage.matchAll(/\bdrivers?\s+`([\w-]+)`/gi)) {
-      if (id === 'cursor' && STALE_CURSOR_DRIVER_CITATIONS.has(row.file)) {
-        this.usedCursorAllowances.add(row.file);
-      } else if (!this.drivers.has(id)) {
-        problems.add(`cites an unregistered SACS driver: ${id}`);
-      }
+      if (!this.drivers.has(id)) problems.add(`cites an unregistered SACS driver: ${id}`);
     }
     return [...problems];
-  }
-
-  staleAllowances(): string[] {
-    if (!this.isFile(CURSOR_TABLE)) return [];
-    return [...STALE_CURSOR_DRIVER_CITATIONS]
-      .filter((file) => !this.usedCursorAllowances.has(file))
-      .map((file) => `retire the stale Cursor SACS driver citation allowance for ${file}`);
   }
 
   private isFile(path: string): boolean {
