@@ -21,6 +21,7 @@ use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, error_metadata},
     keyed_lock::KeyedLock,
     log::{Logger, ScopedLogger, create_logger},
+    subscription::Subscription,
     unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_contract::{
@@ -490,8 +491,18 @@ impl ChatExecutionCoordinator {
     fn listen(
         &self,
         listener: impl for<'a> Fn(CoordinatorEvent<'a>) -> ExecutionOperationResult<()> + 'static,
-    ) {
-        self.listeners.borrow_mut().push(Rc::new(listener));
+    ) -> Subscription {
+        let listener: Listener = Rc::new(listener);
+        let (owner, registered) = (self.self_ref.clone(), Rc::downgrade(&listener));
+        self.listeners.borrow_mut().push(listener);
+        Subscription::new(move || {
+            if let (Some(owner), Some(registered)) = (owner.upgrade(), registered.upgrade()) {
+                owner
+                    .listeners
+                    .borrow_mut()
+                    .retain(|other| !Rc::ptr_eq(other, &registered));
+            }
+        })
     }
 
     fn emit(&self, event: CoordinatorEvent<'_>) -> ExecutionOperationResult<()> {
@@ -506,14 +517,14 @@ impl ChatExecutionCoordinator {
         &self,
         callback: impl Fn(&str, &StoredChatExecutionControlState) -> ExecutionOperationResult<()>
         + 'static,
-    ) {
+    ) -> Subscription {
         self.listen(move |event| {
             if let CoordinatorEvent::ExecutionControlUpdated(chat, control) = event {
                 callback(chat, control)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
     pub fn on_session_stopped(
@@ -525,102 +536,105 @@ impl ChatExecutionCoordinator {
             Option<&TurnIdentity>,
         ) -> ExecutionOperationResult<()>
         + 'static,
-    ) {
+    ) -> Subscription {
         self.listen(move |event| {
             if let CoordinatorEvent::SessionStopped(chat, outcome, intent, turn) = event {
                 callback(chat, outcome, intent, turn)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
-    pub fn on_chat_idle(&self, callback: impl Fn(&str) -> ExecutionOperationResult<()> + 'static) {
+    pub fn on_chat_idle(
+        &self,
+        callback: impl Fn(&str) -> ExecutionOperationResult<()> + 'static,
+    ) -> Subscription {
         self.listen(move |event| {
             if let CoordinatorEvent::ChatIdle(chat) = event {
                 callback(chat)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
     pub fn on_project_unavailable(
         &self,
         callback: impl Fn(&str, &DomainError) -> ExecutionOperationResult<()> + 'static,
-    ) {
+    ) -> Subscription {
         self.listen(move |event| {
             if let CoordinatorEvent::ProjectUnavailable(chat, error) = event {
                 callback(chat, error)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
     pub fn on_turn_failed(
         &self,
         callback: impl Fn(&str, &str, &RunAgentTurnOptions) -> ExecutionOperationResult<()> + 'static,
-    ) {
+    ) -> Subscription {
         self.listen(move |event| {
             if let CoordinatorEvent::TurnFailed(chat, message, options) = event {
                 callback(chat, message, options)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
     pub fn on_turn_settled(
         &self,
         callback: impl Fn(&str, &TurnIdentity) -> ExecutionOperationResult<()> + 'static,
-    ) {
+    ) -> Subscription {
         self.listen(move |event| {
             if let CoordinatorEvent::TurnSettled(chat, turn) = event {
                 callback(chat, turn)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
     pub fn on_processing_invalidated(
         &self,
         callback: impl Fn(&str) -> ExecutionOperationResult<()> + 'static,
-    ) {
+    ) -> Subscription {
         self.listen(move |event| {
             if let CoordinatorEvent::ProcessingInvalidated(chat) = event {
                 callback(chat)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
     pub fn on_input_accepted(
         &self,
         callback: impl Fn(&str, Option<&str>) -> ExecutionOperationResult<()> + 'static,
-    ) {
+    ) -> Subscription {
         self.listen(move |event| {
             if let CoordinatorEvent::InputAccepted(chat, run) = event {
                 callback(chat, run)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
     pub fn on_turn_started(
         &self,
         callback: impl Fn(&str, &str) -> ExecutionOperationResult<()> + 'static,
-    ) {
+    ) -> Subscription {
         self.listen(move |event| {
             if let CoordinatorEvent::TurnStarted(chat, run) = event {
                 callback(chat, run)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
     pub fn subscribe_run_ended_committed(

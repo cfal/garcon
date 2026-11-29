@@ -41,11 +41,11 @@ use garcon_execution::{
 };
 use garcon_js::{Clock, Number, to_iso_string};
 
-use super::task_queue::Completion;
 use super::{
     ChatExecutionControlUpdatedMessage, ChatId, ExecutorResult, ServerEventWiring, ServerWsMessage,
     Value, parse_chat_id,
 };
+use super::{Subscription, task_queue::Completion};
 
 const TURN_FAILURE_DEDUPE_MS: i64 = 30_000;
 
@@ -69,14 +69,15 @@ impl ServerEventWiring {
         commands: Rc<CommandLedger>,
         clock: Rc<dyn Clock>,
         mark_search_catalog_dirty: Rc<dyn Fn(&str)>,
-    ) -> ExecutorResult<()> {
+    ) -> ExecutorResult<Subscription> {
         self.lifecycle
             .commands
             .set(commands.clone())
             .map_err(|_| "Execution events are already wired")?;
+        let mut subscriptions = Vec::new();
         let wiring = Rc::downgrade(self);
         let registry = Rc::downgrade(agents);
-        self.deps.registry.subscribe(Rc::new(move |event| {
+        subscriptions.push(self.deps.registry.subscribe_scoped(Rc::new(move |event| {
             if let RegistryEvent::ChatRemoved(chat, reason) = event
                 && let Some(wiring) = wiring.upgrade()
             {
@@ -104,9 +105,9 @@ impl ServerEventWiring {
                 );
             }
             Ok(())
-        }));
+        })));
         let wiring = Rc::downgrade(self);
-        self.deps.registry.subscribe(Rc::new({
+        subscriptions.push(self.deps.registry.subscribe_scoped(Rc::new({
             let mark_search_catalog_dirty = mark_search_catalog_dirty.clone();
             move |event| {
                 if let RegistryEvent::ChatProjectPathUpdated(path) = event
@@ -124,19 +125,23 @@ impl ServerEventWiring {
                 }
                 Ok(())
             }
-        }));
+        })));
         let wiring = Rc::downgrade(self);
-        coordinator.on_execution_control_updated(move |chat, state| {
-            if let Some(wiring) = wiring.upgrade() {
-                (wiring.deps.publish_execution_control)(ChatExecutionControlUpdatedMessage::new(
-                    chat.into(),
-                    Box::new(to_client_chat_execution_control_state(state)),
-                ))?;
-            }
-            Ok(())
-        });
+        subscriptions.push(
+            coordinator.on_execution_control_updated(move |chat, state| {
+                if let Some(wiring) = wiring.upgrade() {
+                    (wiring.deps.publish_execution_control)(
+                        ChatExecutionControlUpdatedMessage::new(
+                            chat.into(),
+                            Box::new(to_client_chat_execution_control_state(state)),
+                        ),
+                    )?;
+                }
+                Ok(())
+            }),
+        );
         let wiring = Rc::downgrade(self);
-        coordinator.on_processing_invalidated(move |chat| {
+        subscriptions.push(coordinator.on_processing_invalidated(move |chat| {
             if let Some(wiring) = wiring.upgrade() {
                 let id = chat_id(chat)?;
                 if !wiring
@@ -149,16 +154,16 @@ impl ServerEventWiring {
                 }
             }
             Ok(())
-        });
+        }));
         let wiring = Rc::downgrade(self);
-        coordinator.on_turn_started(move |chat, run| {
+        subscriptions.push(coordinator.on_turn_started(move |chat, run| {
             if let Some(wiring) = wiring.upgrade() {
                 wiring.deps.metadata.begin_run_attempt(&chat_id(chat)?, run);
             }
             Ok(())
-        });
+        }));
         let wiring = Rc::downgrade(self);
-        coordinator.on_input_accepted(move |chat, run| {
+        subscriptions.push(coordinator.on_input_accepted(move |chat, run| {
             if let Some(wiring) = wiring.upgrade() {
                 let id = chat_id(chat)?;
                 wiring.deps.metadata.clear_run_outcome(&id, run);
@@ -169,17 +174,19 @@ impl ServerEventWiring {
                 ));
             }
             Ok(())
-        });
+        }));
         let wiring = Rc::downgrade(self);
-        coordinator.on_session_stopped(move |chat, outcome, intent, turn| {
-            if let Some(wiring) = wiring.upgrade() {
-                wiring.session_stopped(chat_id(chat)?, outcome, intent, turn);
-            }
-            Ok(())
-        });
+        subscriptions.push(
+            coordinator.on_session_stopped(move |chat, outcome, intent, turn| {
+                if let Some(wiring) = wiring.upgrade() {
+                    wiring.session_stopped(chat_id(chat)?, outcome, intent, turn);
+                }
+                Ok(())
+            }),
+        );
         let wiring = Rc::downgrade(self);
         let failure_clock = clock.clone();
-        coordinator.on_turn_failed(move |chat, message, opts| {
+        subscriptions.push(coordinator.on_turn_failed(move |chat, message, opts| {
             if let Some(wiring) = wiring.upgrade() {
                 wiring.queue_failure(
                     chat_id(chat)?,
@@ -194,10 +201,10 @@ impl ServerEventWiring {
                 );
             }
             Ok(())
-        });
+        }));
         let wiring = Rc::downgrade(self);
         let notice_clock = clock.clone();
-        coordinator.on_project_unavailable(move |chat, error| {
+        subscriptions.push(coordinator.on_project_unavailable(move |chat, error| {
             if let Some(wiring) = wiring.upgrade()
                 && let DomainErrorKind::ProjectUnavailable {
                     project_path,
@@ -226,10 +233,10 @@ impl ServerEventWiring {
                 ));
             }
             Ok(())
-        });
+        }));
         let wiring = Rc::downgrade(self);
         let registry = Rc::downgrade(agents);
-        coordinator.on_turn_settled(move |chat, turn| {
+        subscriptions.push(coordinator.on_turn_settled(move |chat, turn| {
             if let Some(wiring) = wiring.upgrade()
                 && !wiring.deps.registry.has_chat(chat)
             {
@@ -246,19 +253,19 @@ impl ServerEventWiring {
                 );
             }
             Ok(())
-        });
+        }));
 
         let agents = agents.events();
         let execution = Rc::downgrade(coordinator);
-        agents.on_run_steerable(Rc::new(move |chat| {
+        subscriptions.push(agents.on_run_steerable(Rc::new(move |chat| {
             ListenerWork::Synchronous(
                 execution
                     .upgrade()
                     .map_or(Ok(()), |execution| execution.retry_queued_steers(chat)),
             )
-        }));
+        })));
         let wiring = Rc::downgrade(self);
-        agents.on_session_created(Rc::new(move |chat| {
+        subscriptions.push(agents.on_session_created(Rc::new(move |chat| {
             let Some(wiring) = wiring
                 .upgrade()
                 .filter(|wiring| wiring.deps.registry.has_chat(chat))
@@ -283,25 +290,28 @@ impl ServerEventWiring {
                 }
                 .boxed_local(),
             )
-        }));
+        })));
         let wiring = Rc::downgrade(self);
         let execution = Rc::downgrade(coordinator);
         let finish_clock = clock.clone();
-        agents.on_finished(Rc::new(move |chat, exit_code, turn, outcome| {
-            let (Some(wiring), Some(execution)) = (wiring.upgrade(), execution.upgrade()) else {
-                return ListenerWork::Synchronous(Ok(()));
-            };
-            wiring.agent_terminal(
-                execution,
-                chat,
-                turn,
-                Terminal::Finished(exit_code, outcome),
-                finish_clock.clone(),
-            )
-        }));
+        subscriptions.push(
+            agents.on_finished(Rc::new(move |chat, exit_code, turn, outcome| {
+                let (Some(wiring), Some(execution)) = (wiring.upgrade(), execution.upgrade())
+                else {
+                    return ListenerWork::Synchronous(Ok(()));
+                };
+                wiring.agent_terminal(
+                    execution,
+                    chat,
+                    turn,
+                    Terminal::Finished(exit_code, outcome),
+                    finish_clock.clone(),
+                )
+            })),
+        );
         let wiring = Rc::downgrade(self);
         let execution = Rc::downgrade(coordinator);
-        agents.on_failed(Rc::new(move |chat, message, code, turn| {
+        subscriptions.push(agents.on_failed(Rc::new(move |chat, message, code, turn| {
             let (Some(wiring), Some(execution)) = (wiring.upgrade(), execution.upgrade()) else {
                 return ListenerWork::Synchronous(Ok(()));
             };
@@ -315,8 +325,8 @@ impl ServerEventWiring {
                 },
                 clock.clone(),
             )
-        }));
-        Ok(())
+        })));
+        Ok(Subscription::new(move || drop(subscriptions)))
     }
 
     pub fn notify_chat_settings_updated(

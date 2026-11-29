@@ -383,6 +383,24 @@ impl ChatRegistry {
                 .any(|stored| stored.entry.api_provider_id.as_deref() == Some(id))
     }
 
+    pub fn subscribe_scoped(
+        self: &Rc<Self>,
+        listener: RegistryListener,
+    ) -> garcon_base::subscription::Subscription {
+        // A separate registration preserves the registry's duplicate-listener semantics.
+        let listener: RegistryListener = Rc::new(move |event| listener(event));
+        self.subscribe(listener.clone());
+        let (owner, listener) = (Rc::downgrade(self), Rc::downgrade(&listener));
+        garcon_base::subscription::Subscription::new(move || {
+            if let (Some(owner), Some(listener)) = (owner.upgrade(), listener.upgrade()) {
+                owner
+                    .listeners
+                    .borrow_mut()
+                    .retain(|other| !Rc::ptr_eq(other, &listener));
+            }
+        })
+    }
+
     pub fn subscribe(&self, listener: RegistryListener) {
         self.listeners.borrow_mut().push(listener);
     }

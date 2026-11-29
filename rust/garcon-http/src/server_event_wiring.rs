@@ -6,7 +6,7 @@ mod task_queue;
 use std::rc::Rc;
 
 use futures::future::{FutureExt, LocalBoxFuture};
-use garcon_base::event_loop_stalls::ActivityTracker;
+use garcon_base::{event_loop_stalls::ActivityTracker, subscription::Subscription};
 use garcon_chats::{
     chat_activity_status::project_chat_activity_status,
     chat_message_reader::ResendCandidates,
@@ -84,9 +84,9 @@ impl ServerEventWiring {
         self: &Rc<Self>,
         agents: &AgentRegistry,
         ledger: &TranscriptLedgerService,
-    ) -> Box<dyn Fn()> {
+    ) -> Subscription {
         let events = Rc::downgrade(self);
-        agents.on_transcript_committed(Rc::new(move |event| {
+        let transcript = agents.subscribe_transcript_commits(Rc::new(move |event| {
             ListenerWork::Synchronous(
                 events
                     .upgrade()
@@ -116,9 +116,10 @@ impl ServerEventWiring {
                     )
                 })
             }));
-        Box::new(move || {
+        Subscription::new(move || {
             off_actionability();
             off_retired();
+            drop(transcript);
         })
     }
 
