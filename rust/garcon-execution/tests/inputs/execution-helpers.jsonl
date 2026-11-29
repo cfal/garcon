@@ -52,3 +52,5 @@
 {"fn":"acceptedInputHandlerTrace","args":[{"mode":"schedule","deadline":21000,"preparation":5}]}
 {"fn":"acceptedInputHandlerTrace","args":[{"mode":"scheduleOperation","dispatch":true,"fail":{"run":{"kind":"error","message":"compact failed"}}}]}
 {"fn":"acceptedInputHandlerTrace","args":[{"mode":"schedule","preparation":5,"abortAfter":"project"}]}
+{"fn":"acceptedInputHandlerTrace","args":[{"mode":"runInitial","preparation":1,"fail":{"run":{"kind":"error","message":"Synthetic provider failure"}}}]}
+{"fn":"acceptedInputHandlerTrace","args":[{"mode":"runInitial","preparation":1,"fail":{"run":{"kind":"agent-call","outcome":"not-dispatched","message":"The executor did not reconnect in time."}}}]}

@@ -578,3 +578,24 @@ fn project_final_response(response: AgentFinalResponse) -> AgentFinalResponse {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{AgentFinalResponse, project_final_response};
+
+    #[test]
+    fn keeps_complete_literal_final_stdout_including_empty_output_and_garcon_envelopes() {
+        for text in ["", "<garcon-get-chat-id />", "  output\n"] {
+            let literal = AgentFinalResponse::LiteralText { text: text.into() };
+            assert_eq!(project_final_response(literal.clone()), literal);
+        }
+        assert_eq!(
+            project_final_response(AgentFinalResponse::Text {
+                text: "<garcon-get-chat-id />".into(),
+            }),
+            AgentFinalResponse::Text {
+                text: String::new(),
+            },
+        );
+    }
+}

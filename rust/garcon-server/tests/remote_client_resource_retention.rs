@@ -20,50 +20,56 @@ use remote_faults::{
 use tokio::sync::{mpsc, oneshot};
 
 #[tokio::test]
-async fn closed_pending_startup_keeps_its_typed_error_with_or_without_a_published_session() {
+async fn closed_pending_startup_keeps_its_typed_error_without_a_published_session() {
+    closed_pending_startup(false).await;
+}
+
+#[tokio::test]
+async fn closed_pending_startup_keeps_its_typed_error_with_a_published_session() {
+    closed_pending_startup(true).await;
+}
+
+async fn closed_pending_startup(published: bool) {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
-        for published in [false, true] {
-            let ctx = context(
-                &integration,
-                &fixture.project,
-                &format!("starting-{published}"),
-            )
-            .await;
-            let binding = ctx.producer_binding.clone();
-            let (entered, entry) = oneshot::channel();
-            let (release, wait) = oneshot::channel();
-            native.start_pause.set(Some(StartPause {
-                publish_session: published,
-                entered,
-                release: wait,
-            }));
-            let mut starting = Box::pin(integration.execution.start(start(ctx), None));
-            assert!(poll!(&mut starting).is_pending());
-            entry.await.unwrap();
-            integration.producers.close(binding, None).await.unwrap();
-            release.send(()).unwrap();
-            let error = starting.await.unwrap_err();
-            let error = as_agent_call_error(error.as_ref()).unwrap();
-            assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
-            assert_eq!(error.code, AgentIntegrationErrorCode::STALE_RESOURCE);
-            assert_eq!(native.aborts.get(), usize::from(published));
-            let next = context(&integration, &fixture.project, &format!("next-{published}")).await;
-            let next_binding = next.producer_binding.clone();
-            integration
-                .execution
-                .start(start(next), None)
-                .await
-                .unwrap();
-            assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);
-            integration
-                .producers
-                .close(next_binding, None)
-                .await
-                .unwrap();
-            native.aborts.set(0);
-        }
-        assert_eq!(native.publishers.borrow().len(), 4);
+        let ctx = context(
+            &integration,
+            &fixture.project,
+            &format!("starting-{published}"),
+        )
+        .await;
+        let binding = ctx.producer_binding.clone();
+        let (entered, entry) = oneshot::channel();
+        let (release, wait) = oneshot::channel();
+        native.start_pause.set(Some(StartPause {
+            publish_session: published,
+            entered,
+            release: wait,
+        }));
+        let mut starting = Box::pin(integration.execution.start(start(ctx), None));
+        assert!(poll!(&mut starting).is_pending());
+        entry.await.unwrap();
+        integration.producers.close(binding, None).await.unwrap();
+        release.send(()).unwrap();
+        let error = starting.await.unwrap_err();
+        let error = as_agent_call_error(error.as_ref()).unwrap();
+        assert_eq!(error.outcome, AgentDeliveryOutcome::Rejected);
+        assert_eq!(error.code, AgentIntegrationErrorCode::STALE_RESOURCE);
+        assert_eq!(native.aborts.get(), usize::from(published));
+        let next = context(&integration, &fixture.project, &format!("next-{published}")).await;
+        let next_binding = next.producer_binding.clone();
+        integration
+            .execution
+            .start(start(next), None)
+            .await
+            .unwrap();
+        assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);
+        integration
+            .producers
+            .close(next_binding, None)
+            .await
+            .unwrap();
+        assert_eq!(native.publishers.borrow().len(), 2);
     })
     .await;
 }

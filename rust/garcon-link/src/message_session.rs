@@ -92,6 +92,8 @@ pub struct MessageSession {
     #[cfg(feature = "test-support")]
     test_send_hook: RefCell<Option<TestSendHook>>,
     #[cfg(feature = "test-support")]
+    test_refuse_hook: RefCell<Option<TestSendHook>>,
+    #[cfg(feature = "test-support")]
     test_attach_failure: RefCell<Option<SessionError>>,
 }
 
@@ -114,6 +116,8 @@ impl MessageSession {
             state: RefCell::default(),
             #[cfg(feature = "test-support")]
             test_send_hook: RefCell::default(),
+            #[cfg(feature = "test-support")]
+            test_refuse_hook: RefCell::default(),
             #[cfg(feature = "test-support")]
             test_attach_failure: RefCell::default(),
         }))
@@ -145,6 +149,14 @@ impl MessageSession {
     }
 
     pub fn can_admit(&self, body: &str) -> bool {
+        #[cfg(feature = "test-support")]
+        {
+            let hook = self.test_refuse_hook.borrow().clone();
+            if hook.is_some_and(|hook| hook(body)) {
+                self.test_refuse_hook.take();
+                return false;
+            }
+        }
         let bytes = body.len();
         let state = self.state.borrow();
         state.socket.is_some()
@@ -232,6 +244,11 @@ impl MessageSession {
     #[cfg(feature = "test-support")]
     pub fn set_test_send_hook(&self, hook: TestSendHook) {
         self.test_send_hook.replace(Some(hook));
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn refuse_test_admission_once(&self, hook: TestSendHook) {
+        self.test_refuse_hook.replace(Some(hook));
     }
 
     #[cfg(feature = "test-support")]

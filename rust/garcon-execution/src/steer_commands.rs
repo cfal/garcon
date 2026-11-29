@@ -700,3 +700,65 @@ fn steer_error_status(code: ErrorCode) -> (ErrorCode, u16) {
     };
     (code, status)
 }
+
+#[cfg(test)]
+mod error_code_tests {
+    use super::{
+        ErrorCode, is_error_code, json, queued_entry::queue_error_status, steer_error_status,
+    };
+
+    #[test]
+    fn retains_inline_error_codes_and_status_for_both_steering_paths() {
+        for (code, status) in [
+            (ErrorCode::VALIDATION_FAILED, 400),
+            (ErrorCode::SESSION_NOT_FOUND, 404),
+            (ErrorCode::IDEMPOTENCY_CONFLICT, 409),
+            (ErrorCode::OPERATION_UNSUPPORTED, 422),
+            (ErrorCode::SERVER_SHUTTING_DOWN, 503),
+            (ErrorCode::EXECUTOR_UNAVAILABLE, 503),
+            (ErrorCode::STEER_NOT_DELIVERED, 500),
+            (ErrorCode::STEER_OUTCOME_UNKNOWN, 500),
+            (ErrorCode::STEER_PROVIDER_REJECTED, 409),
+            (ErrorCode::STEER_TURN_UNAVAILABLE, 409),
+            (ErrorCode::STEER_TURN_CHANGED, 409),
+            (ErrorCode::STEER_TURN_NOT_STEERABLE, 409),
+            (ErrorCode::STEER_CAPACITY_EXHAUSTED, 503),
+        ] {
+            assert_eq!(steer_error_status(code), (code, status));
+            assert_eq!(queue_error_status(code), (code, status));
+        }
+    }
+
+    #[test]
+    fn keeps_queue_errors_exclusive_to_queued_steering() {
+        for (code, status) in [
+            (ErrorCode::QUEUE_ENTRY_NOT_FOUND, 404),
+            (ErrorCode::QUEUE_ENTRY_ALREADY_SENT, 409),
+            (ErrorCode::QUEUE_ENTRY_IN_FLIGHT, 409),
+            (ErrorCode::QUEUE_ENTRY_REVISION_CONFLICT, 409),
+            (ErrorCode::QUEUE_ENTRY_REORDER_CONFLICT, 409),
+            (ErrorCode::QUEUE_STEER_FINALIZATION_FAILED, 500),
+            (ErrorCode::QUEUE_STEER_RECOVERY_FAILED, 500),
+        ] {
+            assert_eq!(steer_error_status(code), (ErrorCode::INTERNAL_ERROR, 500));
+            assert_eq!(queue_error_status(code), (code, status));
+        }
+    }
+
+    #[test]
+    fn sanitizes_unrecognized_recorded_errors() {
+        for raw in [
+            None,
+            Some(""),
+            Some("INTERNAL_ERROR"),
+            Some("TRANSCRIPT_UNAVAILABLE"),
+            Some("unknown"),
+            Some("toString"),
+            Some("__proto__"),
+        ] {
+            let code = is_error_code(&json!(raw)).unwrap_or(ErrorCode::INTERNAL_ERROR);
+            assert_eq!(steer_error_status(code), (ErrorCode::INTERNAL_ERROR, 500));
+            assert_eq!(queue_error_status(code), (ErrorCode::INTERNAL_ERROR, 500));
+        }
+    }
+}
