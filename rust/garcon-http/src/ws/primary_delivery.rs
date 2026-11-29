@@ -11,7 +11,10 @@ use uuid::Uuid;
 use crate::websocket_auth::{BrowserClose, BrowserPrincipal};
 use crate::websocket_capacity::Reservation;
 
-use super::transport::{PrimaryTransport, SendResult};
+use super::{
+    BroadcastTopic,
+    transport::{PrimaryTransport, SendResult},
+};
 
 const SERVER_SHUTTING_DOWN: BrowserClose = BrowserClose {
     code: 1001,
@@ -22,7 +25,7 @@ pub(crate) struct PrimaryPeer {
     pub(crate) principal: BrowserPrincipal,
     transport: Rc<dyn PrimaryTransport>,
     reservation: RefCell<Option<Reservation>>,
-    topics: RefCell<HashSet<String>>,
+    topics: RefCell<HashSet<BroadcastTopic>>,
     budget: usize,
 }
 
@@ -31,11 +34,11 @@ impl PrimaryPeer {
         self.reservation.borrow().is_some()
     }
 
-    pub(crate) fn subscribe(&self, topic: &str) -> bool {
+    pub(crate) fn subscribe(&self, topic: BroadcastTopic) -> bool {
         if !self.is_open() {
             return false;
         }
-        self.topics.borrow_mut().insert(topic.into());
+        self.topics.borrow_mut().insert(topic);
         true
     }
 
@@ -135,11 +138,11 @@ impl PrimarySocketDelivery {
         retired.len()
     }
 
-    pub(crate) fn publish(&self, topic: &str, payload: &Bytes) -> isize {
+    pub(crate) fn publish(&self, topic: BroadcastTopic, payload: &Bytes) -> isize {
         let mut sent = 0_isize;
         let mut queued = false;
         for peer in self.peers.borrow().values() {
-            if !peer.topics.borrow().contains(topic) {
+            if !peer.topics.borrow().contains(&topic) {
                 continue;
             }
             match peer.send(payload.clone()) {
@@ -164,6 +167,7 @@ impl PrimarySocketDelivery {
 mod tests {
     use super::*;
     use crate::websocket_capacity::WebSocketAdmissionController;
+    use crate::ws::CHAT_TOPIC;
 
     #[derive(Default)]
     struct FixtureWire {
@@ -236,13 +240,13 @@ mod tests {
         let (slow, slow_wire) = attach(&delivery, &admission, 1);
         let (fast, fast_wire) = attach(&delivery, &admission, 2);
         let (other, other_wire) = attach(&delivery, &admission, 3);
-        slow.subscribe("chat");
-        fast.subscribe("chat");
-        assert!(fast.subscribe("chat"));
-        other.subscribe("other");
+        slow.subscribe(CHAT_TOPIC);
+        fast.subscribe(CHAT_TOPIC);
+        assert!(fast.subscribe(CHAT_TOPIC));
+        other.subscribe(BroadcastTopic("other"));
         slow.send(Bytes::from_static(b"already buffered"));
         let broadcast = Bytes::from_static(b"broadcast");
-        assert_eq!(delivery.publish("chat", &broadcast), -1);
+        assert_eq!(delivery.publish(CHAT_TOPIC, &broadcast), -1);
         assert!(slow_wire.terminated.get());
         assert!(!fast_wire.terminated.get());
         assert!(other_wire.deliveries.borrow().is_empty());
@@ -250,10 +254,10 @@ mod tests {
         fast_wire.buffered.set(0);
         fast_wire.immediate.set(true);
         let large = Bytes::from(vec![b'a'; 128]);
-        assert_eq!(delivery.publish("chat", &large), 128);
+        assert_eq!(delivery.publish(CHAT_TOPIC, &large), 128);
         assert_eq!(slow_wire.deliveries.borrow().len(), 2);
         assert!(fast.is_open());
-        assert_eq!(delivery.publish("missing", &large), 0);
+        assert_eq!(delivery.publish(BroadcastTopic("missing"), &large), 0);
     }
 
     #[test]
@@ -300,7 +304,7 @@ mod tests {
         let admission = WebSocketAdmissionController::new(1).unwrap();
         let delivery = PrimarySocketDelivery::new(16);
         let (peer, wire) = attach(&delivery, &admission, 1);
-        peer.subscribe("chat");
+        peer.subscribe(CHAT_TOPIC);
         let removed = delivery.remove(Uuid::from_u128(1)).unwrap();
         assert!(Rc::ptr_eq(&peer, &removed));
         assert!(delivery.remove(Uuid::from_u128(1)).is_none());

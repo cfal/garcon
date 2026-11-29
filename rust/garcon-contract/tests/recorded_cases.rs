@@ -24,8 +24,9 @@ use garcon_contract::attachments::{
     is_text_attachment_mime_type, is_valid_attachment_mime_type, is_video_attachment_mime_type,
 };
 use garcon_contract::chat_id::{
-    InvalidChatIdError, InvalidChatIdValue, chat_id_created_at, chat_id_from_epoch_microseconds,
-    chat_id_from_timestamp, legacy_chat_id_to_canonical, parse_chat_id_input,
+    ChatId, InvalidChatIdError, InvalidChatIdValue, chat_id_created_at,
+    chat_id_from_epoch_microseconds, chat_id_from_timestamp, legacy_chat_id_to_canonical,
+    parse_chat_id_input,
 };
 use garcon_contract::chat_modes::{
     DEFAULT_PERMISSION_MODE, DEFAULT_THINKING_MODE, coerce_thinking_mode, is_permission_mode,
@@ -370,7 +371,13 @@ fn dispatch_chat_id(function: &str, args: &[Value]) -> Result<Value, CaseError> 
         }
         "parseChatId" => {
             let value = round_tripped(function, args.first())?;
-            chat_id_result(parse_chat_id_input(value.as_deref()).map_err(invalid_chat_id))
+            let parsed = parse_chat_id_input(value.as_deref());
+            if let Some(text) = value.as_deref().and_then(Value::as_str) {
+                assert_eq!(text.parse::<ChatId>(), parsed);
+                chat_id_result(ChatId::parse_str(text).map_err(invalid_chat_id))
+            } else {
+                chat_id_result(parsed.map_err(invalid_chat_id))
+            }
         }
         "chatIdFromEpochMicroseconds" => chat_id_result(
             chat_id_from_epoch_microseconds(bigint(function, args.first())?)

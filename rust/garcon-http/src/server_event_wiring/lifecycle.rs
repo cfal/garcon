@@ -40,11 +40,11 @@ use garcon_execution::{
     turn_terminal_settlement::{AgentTurnSettlementOutcome, WorkingDirectorySettlement},
 };
 use garcon_js::{Clock, Number, to_iso_string};
+use serde_json::Value;
 
 use super::task_queue::Completion;
 use super::{
     ChatExecutionControlUpdatedMessage, ChatId, ExecutorResult, ServerEventWiring, ServerWsMessage,
-    Value, parse_chat_id,
 };
 
 const TURN_FAILURE_DEDUPE_MS: i64 = 30_000;
@@ -862,7 +862,7 @@ impl ServerEventWiring {
 }
 
 fn chat_id(chat: &str) -> Result<ChatId, garcon_contract::chat_id::InvalidChatIdError> {
-    parse_chat_id(&Value::String(chat.into()))
+    ChatId::parse_str(chat)
 }
 
 impl LifecycleState {

@@ -49,7 +49,9 @@ use garcon_http::routes::{
     terminals::create_terminal_routes,
     tickets::create_ticket_routes,
 };
-use garcon_http::ws::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, ExecutorSockets};
+use garcon_http::ws::{
+    BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,
+};
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_interface::host::AgentApiProviderReader;
 use garcon_interface::resources::ExecutorResult;
@@ -560,7 +562,7 @@ async fn bind_controller(
                 }),
                 on_invalidated: Some(Rc::new(move |revision| {
                     let payload = serde_json::to_vec(&TicketsInvalidatedMessage::new(revision))?;
-                    ticket_sockets.publish("chat", &payload.into());
+                    ticket_sockets.publish(CHAT_TOPIC, &payload.into());
                     Ok(())
                 })),
                 clock,

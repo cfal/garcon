@@ -26,7 +26,7 @@ use garcon_http::{
         pull_request_reviews::create_pull_request_review_routes,
         telegram::{TelegramRouteServices, create_telegram_routes},
     },
-    ws::BrowserSockets,
+    ws::{BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
@@ -170,7 +170,7 @@ pub fn compose_workspace_features(
             let sockets = Rc::downgrade(&sockets);
             move |payload| {
                 if let Some(sockets) = sockets.upgrade() {
-                    sockets.publish("chat", &payload.into());
+                    sockets.publish(CHAT_TOPIC, &payload.into());
                 }
             }
         }),
@@ -246,7 +246,7 @@ fn invalidated(sockets: &Rc<BrowserSockets>) -> Rc<dyn Fn(u64) -> ExecutorResult
     Rc::new(move |revision| {
         if let Some(sockets) = sockets.upgrade() {
             let payload = serde_json::to_vec(&PullRequestReviewsInvalidatedMessage::new(revision))?;
-            sockets.publish("chat", &payload.into());
+            sockets.publish(CHAT_TOPIC, &payload.into());
         }
         Ok(())
     })

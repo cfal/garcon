@@ -8,7 +8,7 @@ use std::{
 
 use futures::future::LocalBoxFuture;
 use garcon_contract::{
-    chat_id::{ChatId, parse_chat_id},
+    chat_id::ChatId,
     chat_id_discovery::{
         CHAT_ID_DISCOVERY_NOTICE_TITLE, chat_id_disclosure_content,
         chat_id_disclosure_notice_content, chat_id_discovery_failure_content,
@@ -17,7 +17,6 @@ use garcon_contract::{
 };
 use garcon_ledger::{contracts::TranscriptViewId, sqlite_operations::LedgerResult};
 use indexmap::IndexMap;
-use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_command_replies::{AgentCommandNotice, AgentCommandNotices};
@@ -94,7 +93,7 @@ impl ChatIdDiscoveryController {
             self.record_failure(&input, &attempt, ChatIdDiscoveryFailureReason::Disabled);
             return;
         }
-        let chat_id = match parse_chat_id(&json!(input.chat_id)) {
+        let chat_id = match ChatId::parse_str(&input.chat_id) {
             Ok(chat_id) => chat_id,
             Err(error) => {
                 self.delivery_failed(&input, &attempt, &error);

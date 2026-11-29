@@ -11,7 +11,7 @@ use garcon_contract::{
         TranscriptExportFormat, canonical_transcript_export_categories,
         is_transcript_export_category, is_transcript_export_format,
     },
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
 };
 use http::{
     HeaderValue, Method, StatusCode,
@@ -87,8 +87,8 @@ fn export_query(url: &Url) -> Result<TranscriptExportRequest, DomainError> {
     let exclusions = url.query_pairs().filter_map(|(key, value)| (key == "exclude").then_some(value)).map(|value| {
         is_transcript_export_category(&Value::String(value.into_owned())).ok_or_else(|| DomainError::new_validation("exclude must be one of: tool-calls, tool-results, reasoning, permissions, diagnostics, handoffs"))
     }).collect::<Result<Vec<_>, _>>()?;
-    let chat_id = parse_chat_id(&Value::String(raw_id.into_owned()))
-        .map_err(|e| DomainError::new_validation(e.to_string()))?;
+    let chat_id =
+        ChatId::parse_str(&raw_id).map_err(|e| DomainError::new_validation(e.to_string()))?;
     Ok(TranscriptExportRequest {
         chat_id,
         format,
