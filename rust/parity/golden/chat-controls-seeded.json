@@ -116,6 +116,33 @@
       "noise": []
     },
     {
+      "name": "validate-chat-explicit-path",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Not a directory",
+            "errorCode": "not_directory",
+            "retryable": false,
+            "success": false,
+            "valid": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/validate-start?path={{projectDir}}/nested/example.txt&chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
       "name": "unavailable-executor",
       "expected": {
         "body": {

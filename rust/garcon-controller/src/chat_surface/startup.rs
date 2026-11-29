@@ -795,6 +795,14 @@ impl StartedChatSurface {
         &self.order_tasks
     }
 
+    #[cfg(test)]
+    pub(crate) fn share_test_handles(
+        &self,
+    ) -> impl Fn() -> (Rc<garcon_stores::shares::ShareStore>, TaskTracker) + use<> {
+        let artifacts = self.artifacts.clone();
+        move || artifacts.share_test_handles()
+    }
+
     pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
@@ -806,7 +814,6 @@ impl StartedChatSurface {
                 .await,
             self.logger.as_ref(),
         );
-        self.artifacts.close().await;
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
             self.order_tasks.wait().await;
             self.startup_tasks.wait().await;
@@ -830,6 +837,7 @@ impl StartedChatSurface {
             drained.unwrap_or_else(|_| Err("server: shutdown background phases timed out".into())),
             self.logger.as_ref(),
         );
+        self.artifacts.close().await;
         drop(self.event_subscriptions);
         drop(self.settings_changes);
         drop(self.metadata_changes);
