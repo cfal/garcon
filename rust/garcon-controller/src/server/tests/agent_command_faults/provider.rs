@@ -5,14 +5,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::{StreamExt, stream};
-use garcon_agents_common::execution::{
-    producer_adapter::create_agent_producer_adapter,
-    runtime_events::{
-        AgentRuntimeEvent, AgentRuntimeExecution, AgentRuntimePublisher, AgentRuntimeResumeRequest,
-        AgentRuntimeStartRequest, ProviderRunOutcome,
-    },
-};
-use garcon_base::log::create_agent_logger;
+use garcon_base::listener_set::ListenerSet;
 use garcon_contract::{
     agent_integration::{AgentDescriptor, AgentSettingsEnvelope},
     agents::AgentModelOption,
@@ -29,6 +22,10 @@ use garcon_interface::{
         ExecutorAvailability, ExecutorInfo, ExecutorServices, ResolveFileMentionsRequest,
         TicketProjectDefaultRequest,
     },
+    execution_v5::{
+        AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5,
+        AgentResumeRequestV5, AgentStartRequestV5,
+    },
     files::ExecutionFilesService,
     git::{ExecutionGhService, ExecutionGitService},
     integration::AgentIntegration,
@@ -37,9 +34,14 @@ use garcon_interface::{
         AgentImportedTranscriptRow, AgentNativeActivity, AgentNativeActivityProbe,
         AgentNativeActivityResult,
     },
-    producer::AgentEstablishedSession,
+    producer::{
+        AgentEstablishedSession, AgentPermissionRespondRequest, AgentPermissions,
+        AgentProducerBindRequest, AgentProducerControlEvent, AgentProducerEvent,
+        AgentProducerNotification, AgentProducerNotificationEvent, AgentProducers, AgentRunOutcome,
+    },
     resources::{
-        AgentInstanceCallOptions, AgentResourceScope, ExecutorCallOptions, ExecutorResult,
+        AgentInstanceCallOptions, AgentProducerBinding, AgentResourceScope, ExecutorCallOptions,
+        ExecutorResult, create_agent_resource_ref,
     },
     services::{
         AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentLifecycle, AgentMigration,
@@ -65,16 +67,6 @@ pub(super) struct Local {
 
 impl Local {
     pub(super) fn new(base: String, provider: &Rc<Provider>) -> Self {
-        let adapter = create_agent_producer_adapter(
-            provider.clone(),
-            create_agent_logger("agent-command-fixture"),
-            AgentResourceScope {
-                executor_id: "local".into(),
-                instance_id: INSTANCE.into(),
-                integration_id: AGENT.into(),
-            },
-            Rc::new(|| uuid::Uuid::new_v4().to_string()),
-        );
         let integration = AgentIntegration {
             descriptor: AgentDescriptor {
                 id: AGENT.into(),
@@ -90,9 +82,9 @@ impl Local {
             },
             literal_execution: None,
             attachments: None,
-            execution: adapter.clone(),
-            producers: adapter.clone(),
-            permissions: adapter,
+            execution: provider.clone(),
+            producers: provider.clone(),
+            permissions: provider.clone(),
             catalog: provider.clone(),
             settings: Rc::new(VersionedSettings::new(settings(), vec![], None)),
             lifecycle: provider.clone(),
@@ -240,6 +232,7 @@ impl ExecutionProjectService for Project {
 
 #[derive(Default)]
 pub(super) struct Provider {
+    listeners: Rc<ListenerSet<Listener>>,
     pub(super) start: Cell<Option<oneshot::Sender<Launch>>>,
     pub(super) start_release: Cell<Option<oneshot::Receiver<()>>>,
     pub(super) start_count: Cell<usize>,
@@ -252,6 +245,7 @@ pub(super) struct Provider {
 }
 
 type Barrier = (oneshot::Sender<()>, oneshot::Receiver<()>);
+type Listener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 
 pub(super) struct Launch {
     pub(super) chat: String,
@@ -279,20 +273,65 @@ pub(super) fn session() -> AgentEstablishedSession {
     }
 }
 
+fn scope() -> AgentResourceScope {
+    AgentResourceScope {
+        executor_id: "local".into(),
+        instance_id: INSTANCE.into(),
+        integration_id: AGENT.into(),
+    }
+}
+
+fn handle(context: &AgentExecutionContextV5) -> AgentExecutionHandle {
+    create_agent_resource_ref(scope(), AgentExecutionKind::Execution, || {
+        context.run_id.clone()
+    })
+}
+
+fn publish(
+    listeners: &ListenerSet<Listener>,
+    context: &AgentExecutionContextV5,
+    event: AgentProducerNotificationEvent,
+) -> ExecutorResult<()> {
+    let notification = AgentProducerNotification {
+        binding: context.producer_binding.clone(),
+        event,
+    };
+    for listener in listeners.iter_live() {
+        listener(notification.clone())?;
+    }
+    Ok(())
+}
+
+impl Provider {
+    fn started(&self, context: &AgentExecutionContextV5) -> ExecutorResult<()> {
+        publish(
+            &self.listeners,
+            context,
+            AgentProducerNotificationEvent::Control(AgentProducerControlEvent::Started {
+                run_id: context.run_id.clone(),
+            }),
+        )
+    }
+}
+
 #[async_trait(?Send)]
-impl AgentRuntimeExecution for Provider {
+impl AgentExecutionV5 for Provider {
     async fn start(
         &self,
-        request: AgentRuntimeStartRequest,
-        _: AgentRuntimePublisher,
-    ) -> ExecutorResult<AgentEstablishedSession> {
+        request: AgentStartRequestV5,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        let context = request.context;
+        let signal = options
+            .and_then(|options| options.signal)
+            .map_or_else(CancellationToken::new, |signal| signal.child_token());
         self.start_count.set(self.start_count.get() + 1);
         if let Some(entered) = self.start.take() {
             entered
                 .send(Launch {
-                    chat: request.context.chat_id,
-                    run: request.context.run_id,
-                    signal: request.context.admission.signal().clone(),
+                    chat: context.chat_id.clone(),
+                    run: context.run_id.clone(),
+                    signal: signal.clone(),
                 })
                 .ok()
                 .unwrap();
@@ -300,36 +339,107 @@ impl AgentRuntimeExecution for Provider {
         if let Some(release) = self.start_release.take() {
             release.await?;
         }
-        request.context.admission.mark_started().await?;
-        Ok(session())
+        self.started(&context)?;
+        publish(
+            &self.listeners,
+            &context,
+            AgentProducerNotificationEvent::Provider(AgentProducerEvent::Session {
+                session: session(),
+            }),
+        )?;
+        Ok(handle(&context))
     }
 
     async fn resume(
         &self,
-        request: AgentRuntimeResumeRequest,
-        publish: AgentRuntimePublisher,
-    ) -> ExecutorResult<()> {
+        request: AgentResumeRequestV5,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
         self.resumed.borrow_mut().push(request.prompt);
-        request.context.admission.mark_started().await?;
+        let context = request.context;
+        self.started(&context)?;
+        let result = handle(&context);
+        let listeners = self.listeners.clone();
+        let finish = move || {
+            publish(
+                &listeners,
+                &context,
+                AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
+                    run_id: context.run_id.clone(),
+                    outcome: AgentRunOutcome::Finished {
+                        final_response: None,
+                    },
+                    working_directory: None,
+                }),
+            )
+        };
         if let Some((entered, release)) = self.resume_barrier.take() {
             entered.send(()).unwrap();
-            release.await?;
+            tokio::task::spawn_local(async move {
+                if release.await.is_ok() {
+                    finish().unwrap();
+                }
+            });
+        } else {
+            finish()?;
         }
-        publish(AgentRuntimeEvent::RunEnded {
-            run_id: request.context.run_id,
-            outcome: ProviderRunOutcome::Finished {
-                final_response: None,
-            },
-            working_directory: None,
-        });
+        Ok(result)
+    }
+
+    async fn abort(
+        &self,
+        _: AgentExecutionHandle,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<bool> {
+        Ok(true)
+    }
+
+    async fn running_sessions(
+        &self,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Vec<AgentRunningSession>> {
+        Ok(vec![])
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentProducers for Provider {
+    fn scope(&self) -> ExecutorResult<AgentResourceScope> {
+        Ok(scope())
+    }
+
+    async fn bind(
+        &self,
+        request: AgentProducerBindRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        assert_eq!(request.binding.scope, scope());
         Ok(())
     }
 
-    async fn abort(&self, _: &str) -> ExecutorResult<bool> {
-        Ok(true)
+    async fn close(
+        &self,
+        _: AgentProducerBinding,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        Ok(())
     }
-    fn running_sessions(&self) -> Vec<AgentRunningSession> {
-        vec![]
+
+    fn detach(&self, _: AgentProducerBinding) {}
+
+    fn subscribe(&self, listener: Rc<Listener>) -> Box<dyn Fn()> {
+        self.listeners.subscribe(listener).into_unsubscribe()
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentPermissions for Provider {
+    async fn respond(
+        &self,
+        _: AgentPermissionRespondRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        Err("Unexpected fixture permission response".into())
     }
 }
 
