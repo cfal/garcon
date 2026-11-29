@@ -26,6 +26,7 @@ pub mod project_resolution;
 pub mod prompt_refinement;
 pub mod pull_request_reviews;
 pub mod runtime;
+pub mod saved_searches;
 pub mod scheduled_prompts;
 pub mod shares;
 pub mod snippets;
