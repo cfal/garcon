@@ -21,10 +21,12 @@ use garcon_base::server_runtime::{
     log_server_ready, publish_server_runtime, remove_server_runtime,
 };
 use garcon_base::subscription::Subscription;
+use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
 use garcon_execution::remote_client::cli_dispatcher::ControllerCliDispatcher;
+use garcon_execution::scheduled_prompts::registered_commands::RegisteredScheduledPromptCommands;
 use garcon_http::app_title::resolve_public_app_title;
 use garcon_http::compose_routes::compose_routes;
 use garcon_http::controller_cli_routes::HttpControllerCliRoutes;
@@ -75,6 +77,7 @@ use super::chat_surface::{ChatSurfaceOptions, StartedChatSurface, start_chat_sur
 use super::config::{HELP_TEXT, ServerConfig};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::pull_request_reviews::setup::PullRequestReviewHandle;
+use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
 use super::workspace_features::{
     WorkspaceFeatures, WorkspaceFeaturesOptions, compose_workspace_features,
 };
@@ -104,6 +107,7 @@ pub struct Controller {
     browser_sockets: Rc<BrowserSockets>,
     executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
+    scheduled: Rc<ScheduledPrompts>,
     features: WorkspaceFeatures,
     review_handle: PullRequestReviewHandle,
     providers: ProviderConfiguration,
@@ -241,6 +245,7 @@ impl Controller {
             browser_sockets,
             executor_sockets,
             chats,
+            scheduled,
             features,
             review_handle,
             providers,
@@ -292,6 +297,7 @@ impl Controller {
             browser_sockets,
             executor_sockets,
             chats,
+            scheduled,
             features,
             review_handle,
             providers,
@@ -325,6 +331,7 @@ impl Controller {
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
+        self.scheduled.stop();
         self.features.stop();
         let reserved = self.chats.quiesce_execution();
         self.providers.stop_observing();
@@ -366,6 +373,7 @@ struct BoundController {
     browser_sockets: Rc<BrowserSockets>,
     executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
+    scheduled: Rc<ScheduledPrompts>,
     features: WorkspaceFeatures,
     review_handle: PullRequestReviewHandle,
     providers: ProviderConfiguration,
@@ -475,11 +483,32 @@ async fn bind_controller(
         }),
     })
     .await?;
+    let browser_sockets = chats.sockets.clone();
+    let boards = chats.boards.clone();
+    let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));
+    let scheduled = Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
+        workspace: lease.workspace_dir(),
+        chats: chats.registry(),
+        directory: chats.execution.directory.clone(),
+        inspect_project: chats.execution.manager.clone(),
+        preambles: catalogs.stores.preambles.clone(),
+        commands: RegisteredScheduledPromptCommands::new(
+            chats.execution.start_commands.clone(),
+            chats.execution.queue_commands.clone(),
+            chats.execution.session_commands.clone(),
+        ),
+        chat_ids: chat_ids.clone(),
+        retain_executor_references: chats.execution.retain_executor_references.clone(),
+        retain_provider_references: providers.settings_options().retain_provider_references,
+        clock: clock.clone(),
+    }));
+    scheduled.on_invalidated(&browser_sockets);
     let review_handle = PullRequestReviewHandle::default();
     let features = match compose_workspace_features(WorkspaceFeaturesOptions {
         workspace: lease.workspace_dir(),
         execution: &chats.execution,
         registry: chats.registry(),
+        chat_ids,
         settings: chats.settings.clone(),
         metadata: chats.execution.start_commands.metadata.clone(),
         sockets: chats.sockets.clone(),
@@ -499,14 +528,13 @@ async fn bind_controller(
             return Err(error);
         }
     };
-    let browser_sockets = chats.sockets.clone();
-    let boards = chats.boards.clone();
     let bound = async {
         let executor_sockets = Rc::new(ExecutorSockets::new({
             let manager = Rc::downgrade(&chats.execution.manager);
             move |executor_id| manager.upgrade()?.inbound_link(executor_id)
         })?);
         let settings = chats.settings.clone();
+        scheduled.start().await?;
         let folder_routes = create_folder_routes(&settings, clock.clone());
         let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
         let session_name_routes = create_session_name_routes(&settings, chats.registry());
@@ -604,6 +632,7 @@ async fn bind_controller(
             &folder_routes,
             &saved_search_routes,
             &session_name_routes,
+            &scheduled.routes(),
             &catalog_routes,
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),
@@ -662,6 +691,7 @@ async fn bind_controller(
     ) = match bound {
         Ok(bound) => bound,
         Err(error) => {
+            scheduled.stop();
             features.close();
             let reserved = chats.quiesce_execution();
             if let Err(dispose) = chats.dispose(reserved).await {
@@ -689,6 +719,7 @@ async fn bind_controller(
         browser_sockets,
         executor_sockets,
         chats,
+        scheduled,
         features,
         review_handle,
         providers,

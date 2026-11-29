@@ -1,5 +1,4 @@
 //! Ports the scheduled-prompt composition of `server/controller/server.ts`.
-//! The chat surface supplies the command facets once it composes them.
 
 use std::{path::Path, rc::Rc};
 
@@ -36,7 +35,10 @@ use garcon_execution::{
         },
     },
 };
-use garcon_http::ws::BrowserSockets;
+use garcon_http::{
+    compose_routes::RouteMap, http_route_types::Route,
+    routes::scheduled_prompts::create_scheduled_prompt_routes, ws::BrowserSockets,
+};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
 use garcon_stores::{
@@ -44,9 +46,8 @@ use garcon_stores::{
         matching::NewChatPreambleContext, selection::resolve_new_chat_preamble_selection,
         store::PreambleStore,
     },
-    scheduled_prompts::store::{
-        RetainScheduledReferences, ScheduledPromptStore, ScheduledPromptStoreOptions,
-    },
+    scheduled_prompts::store::{ScheduledPromptStore, ScheduledPromptStoreOptions},
+    settings::RetainSettingsReferences,
 };
 
 #[cfg(test)]
@@ -61,7 +62,7 @@ pub struct ScheduledPromptDeps<'a> {
     pub commands: Rc<dyn ScheduledPromptCommands>,
     pub chat_ids: Rc<ChatIdAllocator>,
     pub retain_executor_references: RetainExecutorReferences,
-    pub retain_provider_references: RetainScheduledReferences,
+    pub retain_provider_references: Option<RetainSettingsReferences>,
     pub clock: Rc<dyn Clock>,
 }
 
@@ -84,7 +85,7 @@ impl ScheduledPrompts {
                         retain(&next, &current)
                     }
                 })),
-                retain_provider_references: Some(deps.retain_provider_references.clone()),
+                retain_provider_references: deps.retain_provider_references,
             },
             deps.clock.clone(),
         ));
@@ -122,6 +123,10 @@ impl ScheduledPrompts {
 
     pub fn stop(&self) {
         self.scheduler.stop();
+    }
+
+    pub fn routes(&self) -> RouteMap<Route> {
+        create_scheduled_prompt_routes(&self.scheduler)
     }
 
     pub fn references_api_provider(&self, id: &str) -> bool {

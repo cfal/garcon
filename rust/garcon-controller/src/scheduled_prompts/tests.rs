@@ -165,10 +165,10 @@ async fn fixture() -> Fixture {
             assert!(next.is_empty() && current.is_empty());
             Ok(Box::new(|| {}))
         }),
-        retain_provider_references: Rc::new(|next, current| {
+        retain_provider_references: Some(Rc::new(|next, current| {
             assert!(next.is_empty() && current.is_empty());
             Ok(Box::new(|| {}))
-        }),
+        })),
         clock: clock.clone(),
     }));
     scheduled.start().await.unwrap();
@@ -180,6 +180,36 @@ async fn fixture() -> Fixture {
         clock,
         workspace,
     }
+}
+
+#[tokio::test]
+async fn serves_every_scheduler_backed_prompt_route() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = fixture().await;
+            let routes = fixture.scheduled.routes();
+            let mut served: Vec<_> = routes
+                .iter()
+                .flat_map(|(path, methods)| {
+                    methods.keys().map(move |method| format!("{method} {path}"))
+                })
+                .collect();
+            served.sort();
+            assert_eq!(
+                served,
+                [
+                    "DELETE /api/v1/scheduled-prompts",
+                    "GET /api/v1/scheduled-prompts",
+                    "POST /api/v1/scheduled-prompts",
+                    "POST /api/v1/scheduled-prompts/in",
+                    "PUT /api/v1/scheduled-prompts",
+                    "PUT /api/v1/scheduled-prompts/enabled",
+                    "PUT /api/v1/scheduled-prompts/reorder",
+                ]
+            );
+            fixture.scheduled.stop();
+        })
+        .await;
 }
 
 #[tokio::test]

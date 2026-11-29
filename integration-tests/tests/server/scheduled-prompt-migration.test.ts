@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { seedCurrentWorkspace } from "../../support/current-workspace.js";
 import { withIntegrationFixture } from "../../support/integration-fixture.js";
 
 const CREATED_AT = "2026-01-01T00:00:00.000Z";
@@ -112,7 +113,8 @@ describe("scheduled prompt persistence migration", () => {
         ).toEqual(backups);
       },
       {
-        prepareWorkspace: async ({ workspace }) => {
+        prepareControllerWorkspace: async ({ workspace }) => {
+          await seedCurrentWorkspace(workspace);
           await writeFile(
             join(workspace, "scheduled-prompts.json"),
             JSON.stringify(original),
@@ -188,7 +190,8 @@ describe("scheduled prompt persistence migration", () => {
         ).toEqual([]);
       },
       {
-        prepareWorkspace: async ({ workspace }) => {
+        prepareControllerWorkspace: async ({ workspace }) => {
+          await seedCurrentWorkspace(workspace);
           await writeFile(
             join(workspace, "scheduled-prompts.json"),
             JSON.stringify(legacyScheduledPromptsFile()),
