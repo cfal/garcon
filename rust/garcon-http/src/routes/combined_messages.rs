@@ -26,6 +26,9 @@ use crate::{
 
 use super::transcript_history_error::{stale_transcript_view, transcript_history_error};
 
+#[cfg(test)]
+mod tests;
+
 pub struct CombinedMessageRoutes {
     pub registry: Rc<ChatRegistry>,
     pub reader: Rc<dyn TranscriptAnchorPageReader>,

@@ -43,7 +43,14 @@ pub(super) fn transcript_history_error(
     if signal.is_cancelled() {
         return Ok(response(StatusCode::from_u16(499)?, None));
     }
-    let logger = create_logger("routes:chats");
+    describe_history_error(error, chat_id, &create_logger("routes:chats"))
+}
+
+fn describe_history_error(
+    error: &(dyn Error + 'static),
+    chat_id: &str,
+    logger: &dyn Logger,
+) -> RouteResult {
     let unavailable = error.downcast_ref::<TranscriptHistoryUnavailableError>();
     if let Some(unavailable) = unavailable
         && matches!(
@@ -96,4 +103,57 @@ fn history_unavailable(chat_id: &str, history_state: ChatHistoryState) -> RouteR
             messages: [],
         },
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use garcon_base::log::{LogLevel, LogMethod, ScopedLogger, Sink};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Logs(RefCell<Vec<(LogMethod, String)>>);
+
+    impl Sink for Logs {
+        fn write(&self, level: LogMethod, line: &str) {
+            self.0.borrow_mut().push((level, line.to_owned()));
+        }
+    }
+
+    #[test]
+    fn short_circuits_fenced_logging_without_disclosing_the_cause_or_chat_identity() {
+        const CHAT: &str = "1000000000000001";
+        const PRIVATE: &str = "/synthetic-private-path/ledger.sqlite";
+        let cause = LedgerError::Fenced {
+            chat_id: CHAT.into(),
+            cause: std::io::Error::other(PRIVATE).into(),
+        };
+        let error =
+            TranscriptHistoryUnavailableError::new("LEDGER_FENCED", false, Some(cause.into()));
+        let logs = Logs::default();
+        let logger = ScopedLogger::with_sink("routes:chats", LogLevel::Debug, &logs);
+        let reply = describe_history_error(&error, CHAT, &logger).unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let body: Value = garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({"chatId":CHAT,"messages":[],
+            "historyState":{"kind":"degraded","errorCode":"LEDGER_FENCED","retryable":false}})
+        );
+        let records = logs.0.borrow();
+        let [(level, line)] = records.as_slice() else {
+            panic!("unexpected log events: {records:?}");
+        };
+        assert_eq!(*level, LogMethod::Warn);
+        assert!(
+            line.starts_with(
+                "[routes:chats] Transcript ledger read is fenced. SafeFenceDiagnostic"
+            )
+        );
+        assert!(!line.contains(CHAT));
+        assert!(!line.contains(PRIVATE));
+    }
 }
