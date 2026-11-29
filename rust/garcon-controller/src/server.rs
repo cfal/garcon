@@ -846,6 +846,153 @@ mod tests {
             .await;
     }
 
+    fn add_chat(registry: &Rc<garcon_chats::store::ChatRegistry>, chat: &str) {
+        use garcon_chats::store::NewChatRegistryEntry;
+        use garcon_contract::{chat_id::parse_chat_id, preambles::ChatPreambleSelection};
+
+        registry
+            .add_chat(NewChatRegistryEntry::new(
+                parse_chat_id(&serde_json::json!(chat)).unwrap(),
+                "codex".into(),
+                "fixture-model".into(),
+                "/fixture".into(),
+                ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids: vec![],
+                },
+            ))
+            .unwrap();
+    }
+
+    async fn start_with_chats(
+        chats: &[&str],
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        Rc<super::unavailable_local_executor::rollback_fixture::DisposeProbe>,
+        Controller,
+    ) {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        let root = tempfile::tempdir().unwrap();
+        let config = config(root.path());
+        let workspace = PathBuf::from(&config.workspace_dir);
+        let local = Rc::new(DisposeProbe::default());
+        let controller = Controller::start(config, local.clone()).await.unwrap();
+        let registry = controller.chats().registry();
+        for chat in chats {
+            add_chat(&registry, chat);
+        }
+        (root, workspace, local, controller)
+    }
+
+    /// Holds the chat lock, admits a write and drops its reply, and checks
+    /// that shutdown waits for the write before Local is disposed.
+    async fn assert_shutdown_drains_parked_write(
+        controller: Controller,
+        local: &super::unavailable_local_executor::rollback_fixture::DisposeProbe,
+        chat: &str,
+        reply: impl std::future::Future,
+    ) {
+        use tokio::{sync::oneshot, time::timeout};
+
+        let lock = controller
+            .chats()
+            .execution
+            .session_commands
+            .support
+            .chat_mutation_lock
+            .clone();
+        let key = format!("chat:{chat}");
+        let (entered, held) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        let holder = tokio::task::spawn_local(async move {
+            lock.run_exclusive(
+                &key,
+                || async {
+                    entered.send(()).unwrap();
+                    released.await.unwrap();
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        });
+        held.await.unwrap();
+        // Polls the reply once, which admits the write, then drops it as a disconnected requester does.
+        tokio::select! {
+            biased;
+            _ = reply => unreachable!("the chat lock is held"),
+            () = std::future::ready(()) => {}
+        }
+        let mut shutdown = Box::pin(controller.shutdown());
+        assert!(
+            timeout(Duration::from_millis(100), &mut shutdown)
+                .await
+                .is_err(),
+            "{chat}: shutdown did not wait for the parked write"
+        );
+        assert_eq!(
+            local.0.get(),
+            0,
+            "{chat}: Local was disposed under a parked write"
+        );
+        release.send(()).unwrap();
+        holder.await.unwrap();
+        shutdown.await.unwrap();
+        assert_eq!(local.0.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn shutdown_drains_a_parked_tag_write_before_the_registry_is_flushed() {
+        use garcon_chats::store::ChatRegistry;
+        use garcon_contract::chat_tags_contracts::SetChatTagsRequest;
+
+        const CHAT: &str = "1787000000000001";
+
+        LocalSet::new()
+            .run_until(async {
+                let (_root, workspace, local, controller) = start_with_chats(&[CHAT]).await;
+                let tags = controller.chats().execution.chat_tags.clone();
+                let reply = tags.set(SetChatTagsRequest {
+                    chat_id: CHAT.into(),
+                    tags: vec!["review".into()],
+                });
+                assert_shutdown_drains_parked_write(controller, &local, CHAT, reply).await;
+                let stored = ChatRegistry::open(&workspace).await.unwrap();
+                assert_eq!(stored.get_chat(CHAT).unwrap().tags, ["review"]);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_drains_a_parked_parent_write_before_the_registry_is_flushed() {
+        use garcon_chats::store::ChatRegistry;
+        use garcon_contract::{
+            chat_id::parse_chat_id, chat_parent_contracts::SetChatParentRequest,
+        };
+
+        const CHAT: &str = "1787000000000001";
+        const PARENT: &str = "1787000000000002";
+
+        LocalSet::new()
+            .run_until(async {
+                let (_root, workspace, local, controller) = start_with_chats(&[CHAT, PARENT]).await;
+                let parents = controller.chats().parents.clone();
+                let reply = parents.set(SetChatParentRequest {
+                    chat_id: parse_chat_id(&serde_json::json!(CHAT)).unwrap(),
+                    parent_chat_id: Some(parse_chat_id(&serde_json::json!(PARENT)).unwrap()),
+                });
+                assert_shutdown_drains_parked_write(controller, &local, CHAT, reply).await;
+                let stored = ChatRegistry::open(&workspace).await.unwrap();
+                assert_eq!(
+                    stored.get_chat(CHAT).unwrap().parent_chat_id,
+                    Some(parse_chat_id(&serde_json::json!(PARENT)).unwrap())
+                );
+            })
+            .await;
+    }
+
     #[tokio::test]
     async fn broadcasts_chat_added_and_pinned_settings_changes() {
         LocalSet::new()

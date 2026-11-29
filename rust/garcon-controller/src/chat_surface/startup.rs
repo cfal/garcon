@@ -779,6 +779,9 @@ impl StartedChatSurface {
             );
             self.execution.coordinator.wait_for_execution_owners().await;
             self.preamble_selection.drain().await;
+            // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
+            self.parents.drain().await;
+            self.execution.chat_tags.drain().await;
             self.wiring.wait_for_idle().await
         })
         .await;

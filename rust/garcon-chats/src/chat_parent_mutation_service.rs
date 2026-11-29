@@ -11,11 +11,14 @@ use garcon_contract::{
     error_codes::ErrorCode,
 };
 
+use tokio_util::task::TaskTracker;
+
 use crate::store::{ChatRegistry, ReconciledDurability, RegistryDurability, RegistryError};
 
 pub struct ChatParentMutationService {
     registry: Rc<ChatRegistry>,
     mutation_lock: Rc<KeyedLock>,
+    writes: TaskTracker,
 }
 
 impl ChatParentMutationService {
@@ -23,7 +26,13 @@ impl ChatParentMutationService {
         Self {
             registry,
             mutation_lock,
+            writes: TaskTracker::new(),
         }
+    }
+
+    pub async fn drain(&self) {
+        self.writes.close();
+        self.writes.wait().await;
     }
 
     pub async fn set(
@@ -33,18 +42,19 @@ impl ChatParentMutationService {
         let registry = self.registry.clone();
         let lock = self.mutation_lock.clone();
         // Dropping a reply must not release the chat locks during an admitted write.
-        tokio::task::spawn_local(async move {
-            let child_key = format!("chat:{}", input.chat_id);
-            let parent_key = input.parent_chat_id.as_ref().map(|id| format!("chat:{id}"));
-            let mut keys = vec![child_key.as_str()];
-            if let Some(key) = parent_key.as_deref() {
-                keys.push(key);
-            }
-            lock.run_exclusive_many(&keys, || set_locked(registry, input))
-                .await
-        })
-        .await
-        .map_err(|error| save_failed(Box::new(error)))?
+        self.writes
+            .spawn_local(async move {
+                let child_key = format!("chat:{}", input.chat_id);
+                let parent_key = input.parent_chat_id.as_ref().map(|id| format!("chat:{id}"));
+                let mut keys = vec![child_key.as_str()];
+                if let Some(key) = parent_key.as_deref() {
+                    keys.push(key);
+                }
+                lock.run_exclusive_many(&keys, || set_locked(registry, input))
+                    .await
+            })
+            .await
+            .map_err(|error| save_failed(Box::new(error)))?
     }
 }
 
