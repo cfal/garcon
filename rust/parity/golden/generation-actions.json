@@ -1,0 +1,265 @@
+{
+  "scenario": "generation-actions",
+  "cases": [
+    {
+      "name": "refinement-empty",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "A non-empty draft within the supported size limit is required.",
+            "errorCode": "PROMPT_REFINEMENT_INVALID_REQUEST",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/prompts/refine"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "refinement-unknown-target",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "A non-empty draft within the supported size limit is required.",
+            "errorCode": "PROMPT_REFINEMENT_INVALID_REQUEST",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/prompts/refine"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "refinement-model-not-ready",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "No prompt refinement model is configured or ready.",
+            "errorCode": "PROMPT_REFINEMENT_UNAVAILABLE",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/prompts/refine"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "title-null-body",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Internal server error",
+            "errorCode": "INTERNAL_ERROR",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/title/generate"
+        },
+        "status": 500
+      },
+      "noise": []
+    },
+    {
+      "name": "title-empty",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "message is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/title/generate"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "title-negative-sequence",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "messageSeq must be a non-negative integer",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/title/generate"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "title-session-missing",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/title/generate"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "generation-test-invalid-target",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid generation test target.",
+            "errorCode": "GENERATION_TEST_INVALID_TARGET",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/app/generation/test"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "generation-test-invalid-key",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid generation test configuration.",
+            "errorCode": "GENERATION_TEST_INVALID_CONFIGURATION",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/app/generation/test"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "generation-test-model-not-ready",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "No generation model is configured or ready.",
+            "errorCode": "GENERATION_TEST_UNAVAILABLE",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/app/generation/test"
+        },
+        "status": 409
+      },
+      "noise": []
+    }
+  ]
+}
