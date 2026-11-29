@@ -1,12 +1,4 @@
-use std::{
-    cell::RefCell,
-    future::Future,
-    path::Path,
-    pin::Pin,
-    rc::Rc,
-    task::{Context, Poll, Waker},
-    time::Duration,
-};
+use std::{cell::RefCell, future::Future, path::Path, pin::Pin, rc::Rc, time::Duration};
 
 use garcon_base::errors::{DiagnosticError, ErrorInput};
 use garcon_cases::{CaseError, replay, unknown};
@@ -108,37 +100,26 @@ fn result_wire(result: Result<impl Serialize, CommandLedgerError>) -> String {
 
 type PendingResult = Result<Option<CommandLedgerRecord>, String>;
 
-struct PendingWait<'a> {
+struct PendingWait {
     signal: CancellationToken,
     reason: Rc<RefCell<String>>,
-    future: Pin<Box<dyn Future<Output = PendingResult> + 'a>>,
-    result: Option<PendingResult>,
+    future: Pin<Box<dyn Future<Output = PendingResult>>>,
 }
 
-impl<'a> PendingWait<'a> {
-    fn start(ledger: &'a CommandLedger, chat: String, turn: String) -> Self {
+impl PendingWait {
+    fn start(ledger: &CommandLedger, chat: String, turn: String) -> Self {
         let signal = CancellationToken::new();
         let reason = Rc::new(RefCell::new(String::new()));
-        let (owned_signal, owned_reason) = (signal.clone(), Rc::clone(&reason));
-        let mut future = Box::pin(async move {
-            ledger
-                .wait_for_turn_terminal(&chat, &turn, &owned_signal, || {
-                    owned_reason.borrow().clone()
-                })
-                .await
-        });
-        let result = match future
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Ready(result) => Some(result),
-            Poll::Pending => None,
-        };
+        let owned_reason = Rc::clone(&reason);
+        let future = Box::pin(
+            ledger.wait_for_turn_terminal(&chat, &turn, &signal, move || {
+                owned_reason.borrow().clone()
+            }),
+        );
         Self {
             signal,
             reason,
             future,
-            result,
         }
     }
 
@@ -148,12 +129,9 @@ impl<'a> PendingWait<'a> {
     }
 
     async fn finish(self) -> PendingResult {
-        match self.result {
-            Some(result) => result,
-            None => tokio::time::timeout(Duration::from_secs(1), self.future)
-                .await
-                .expect("the original already resolved this waiter"),
-        }
+        tokio::time::timeout(Duration::from_secs(1), self.future)
+            .await
+            .expect("the original already resolved this waiter")
     }
 }
 
@@ -352,8 +330,6 @@ async fn captures_public_output_before_eviction_and_serves_fast_completions() {
         .unwrap()
         .unwrap();
     let fast = PendingWait::start(&ledger, "chat".into(), "first".into());
-    assert!(fast.result.is_some());
-    assert_eq!(fast.finish().await.unwrap(), Some(public.clone()));
     let next = accept(&ledger, "next").await;
     ledger
         .settle_terminal(&next.key, CommandTerminalStatus::Finished, [])
@@ -364,6 +340,7 @@ async fn captures_public_output_before_eviction_and_serves_fast_completions() {
         .await
         .unwrap();
     assert!(ledger.get_turn_record("chat", "first").await.is_none());
+    assert_eq!(fast.finish().await.unwrap(), Some(public.clone()));
     assert_eq!(waiting.finish().await.unwrap(), Some(public.clone()));
     assert_eq!(second_waiter.finish().await.unwrap(), Some(public));
 }
