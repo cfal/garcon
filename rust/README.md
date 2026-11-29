@@ -574,6 +574,13 @@ use the same command: select `--lanes local` with `tests/e2e` or `tests/chromium
 after building the SPA and installing the pinned browsers and their system
 dependencies as in the integration-test workflow.
 
+For a lift evidence run, pass `--evidence <full commit SHA>` of the source and
+binaries under test. The runner writes the report to `rust/parity/evidence/<SHA>/`
+even when outcomes differ; `--report` then names the Markdown file in that
+directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
+build-machine mirror has no `.git`. Pull the evidence directory back through
+the wrapper and commit the reports, not the raw test logs or temporary JUnit files.
+
 Each file runs in a separate Bun process on each stack with concurrency one.
 Server files use the same lane setup as the regular integration runner.
 The report names missing or changed outcomes, shared failures, and shared

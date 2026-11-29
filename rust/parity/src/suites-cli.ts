@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -9,6 +9,7 @@ import { parseJunit } from '../compare-junit.js';
 import nativeCounterparts from '../suite-native-counterparts.json';
 import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
+import { evidencePath, writeSuiteReport } from './suite-evidence.js';
 import { compareSuite, hasStackEvidence, originalOnlyKey, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 
 const lanes = {
@@ -22,7 +23,8 @@ type Stack = [controller: Implementation, worker: Implementation, cli: Implement
 const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 export const SUITES_USAGE = `  bun rust/parity/cli.ts suites --left <controller,worker,cli> --right <controller,worker,cli>
-      --lanes <local,controller-dials,worker-dials> [--files-from <path>] [--report <path>] <files, directories or globs>...
+      --lanes <local,controller-dials,worker-dials> [--files-from <path>] [--report <path>]
+      [--evidence <full commit SHA>] <files, directories or globs>...
       Each stack component is original or rust. Paths are relative to integration-tests/ or the repository root.`;
 
 export function parseStack(value: string): Stack {
@@ -158,10 +160,12 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
   try {
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       left: { type: 'string' }, right: { type: 'string' }, lanes: { type: 'string' },
-      'files-from': { type: 'string', multiple: true }, report: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      'files-from': { type: 'string', multiple: true }, report: { type: 'string' }, evidence: { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
     } });
     if (values.help) { console.log(SUITES_USAGE); return 0; }
     if (!values.left || !values.right || !values.lanes) throw new Error('--left, --right and --lanes are required.');
+    if (values.evidence !== undefined) evidencePath(repoRoot, values.evidence, values.report);
     const left = parseStack(values.left);
     const right = parseStack(values.right);
     const selectedLanes = parseLanes(values.lanes);
@@ -229,7 +233,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     const report = [`Stacks (controller, worker, CLI): left=${left.join(',')}; right=${right.join(',')}. Bun ${Bun.version}.`, '',
       '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | In-process (TypeScript only) files | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both |',
       '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
-    if (values.report) await writeFile(resolve(repoRoot, values.report), report);
+    await writeSuiteReport(repoRoot, report, selectors, values.report, values.evidence);
     console.log(report.trimEnd());
     return different ? 1 : 0;
   } catch (error) {
