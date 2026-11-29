@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use super::*;
 
 const SOURCE: &str = "1795810498301000";
-const TARGET: &str = "1795810498301001";
+pub(crate) const TARGET: &str = "1795810498301001";
 const AT: &str = "2026-11-28T09:00:00.000Z";
 
 struct NoAgents;
@@ -35,16 +35,16 @@ impl OwnershipLedger for FixtureLedger {
 }
 
 #[derive(Clone, Copy)]
-enum ForkMode {
+pub(crate) enum ForkMode {
     Native,
     Unmaterialized,
     CancelAfterFork,
     MissingHistory,
 }
 
-struct Sessions {
+pub(crate) struct Sessions {
     mode: ForkMode,
-    calls: RefCell<Vec<Value>>,
+    pub(crate) calls: RefCell<Vec<Value>>,
 }
 
 #[async_trait(?Send)]
@@ -124,7 +124,7 @@ fn assistant(content: &str, position: &str) -> LedgerRowDraft {
     }
 }
 
-async fn fixture(
+pub(crate) async fn fixture(
     root: &Path,
     mode: ForkMode,
     seed: bool,

@@ -446,8 +446,8 @@ impl StartedChatSurface {
         );
         (self.off_permissions)();
         self.execution.unsubscribe();
-        self.carryover.close();
         self.search.close().await;
+        self.carryover.close();
         record_error(
             &mut error,
             self.execution.manager.dispose().await,

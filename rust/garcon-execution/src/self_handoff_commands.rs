@@ -1,0 +1,334 @@
+//! Continues a settled conversation in a fresh, provider-neutral chat.
+
+use std::{cell::Cell, future::Future, rc::Rc};
+
+use async_trait::async_trait;
+use garcon_base::log::{Logger, create_logger};
+use garcon_chats::{
+    agent_ownership_journal::AgentOwnershipJournal,
+    chat_list_projector::ChatListProjector,
+    metadata_store::MetadataIndex,
+    preambles::boundary::{LifecyclePreambleBoundaryKind, create_preamble_boundary_binding},
+    registry_contracts::ChatRegistryEntry,
+    store::{ChatRegistry, ChatRemovalReason, NewChatRegistryEntry},
+};
+use garcon_contract::{
+    chat_command_contracts::ForkRunCommandResponse,
+    chat_id::ChatId,
+    chat_parentage::{ChatLineage, ChatLineageKind},
+    error_codes::ErrorCode,
+    self_handoff_contracts::SelfHandoffRunCommandRequest,
+};
+use garcon_ledger::store::TranscriptReadSignal;
+use garcon_stores::settings::SettingsStore;
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::{
+    agent_handoff_service::AgentHandoffService,
+    attachment_admission::{
+        AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
+    },
+    command_ledger::{
+        CommandLedgerStatus, LedgerAcceptInput, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
+    },
+    command_support::{assert_content, require_message_id, require_request_id, validation},
+    directory::AgentDirectory,
+    fork_chat::inherit_chat_presentation,
+    fork_commands::{
+        assert_agent_available, normalize_source_thinking, project_command_chat, source_chat,
+    },
+    session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
+    session_types::RunAgentTurnOptions,
+    turn_identity::TurnCommandType,
+    types::{
+        DirectInputPreparation, DirectInputPreparationContext, DirectInputPreparationOperation,
+        ExecutionOperationResult,
+    },
+};
+
+pub struct SelfHandoffCommands {
+    pub session: Rc<SessionCommands>,
+    pub handoffs: Rc<AgentHandoffService>,
+    pub ownership: Rc<AgentOwnershipJournal>,
+    pub settings: Rc<SettingsStore>,
+    pub metadata: Rc<MetadataIndex>,
+    pub projector: Rc<ChatListProjector>,
+    pub new_ownership_epoch: Option<Rc<dyn Fn() -> String>>,
+}
+
+impl SelfHandoffCommands {
+    pub async fn submit(
+        self: &Rc<Self>,
+        input: SelfHandoffRunCommandRequest,
+    ) -> ExecutionOperationResult<ForkRunCommandResponse> {
+        assert_content(&input.command, input.images.as_deref())?;
+        if input.source_chat_id == input.chat_id {
+            return Err(validation(
+                ErrorCode::VALIDATION_FAILED,
+                "sourceChatId and chatId must differ",
+                400,
+            )
+            .into());
+        }
+        let keys = [input.source_chat_id.clone(), input.chat_id.clone()];
+        let this = self.clone();
+        self.session
+            .support
+            .with_chat_mutation_locks(&keys, move |deadline| async move {
+                this.submit_locked(input, deadline).await
+            })
+            .await
+    }
+
+    async fn submit_locked(
+        &self,
+        input: SelfHandoffRunCommandRequest,
+        deadline: f64,
+    ) -> ExecutionOperationResult<ForkRunCommandResponse> {
+        let session = &self.session;
+        let chat = &input.chat_id;
+        let client_request = require_request_id(&input.client_request_id)?;
+        let client_message = require_message_id(&input.client_message_id)?;
+        let turn = (session.new_id)();
+        let prior = session
+            .ledger
+            .get_record(&command_ledger_key("fork-run", chat, client_request))
+            .await;
+        let retrying_failure = prior.as_ref().is_some_and(|record| {
+            record.status == CommandLedgerStatus::Failed
+                && record
+                    .error_code()
+                    .is_some_and(|code| code == PRE_SCHEDULE_FAILURE_ERROR_CODE)
+        });
+        if let Some(record) = &prior
+            && record.status != CommandLedgerStatus::Accepted
+            && !retrying_failure
+        {
+            session.support.throw_recorded_execution_failure(record)?;
+        }
+        let target_exists = session.support.chats.has_chat(chat);
+        if target_exists && (prior.is_none() || retrying_failure) {
+            return Err(validation(
+                ErrorCode::CHAT_ID_COLLISION,
+                format!("Session already exists: {chat}"),
+                409,
+            )
+            .into());
+        }
+        let source = if target_exists {
+            None
+        } else {
+            let source = source_chat(session, &input.source_chat_id)?;
+            if session.queue.owns_execution(&input.source_chat_id) {
+                return Err(
+                    crate::command_validation_error::CommandValidationError::new(
+                        ErrorCode::SESSION_BUSY,
+                        "Cannot hand off a chat while it is running",
+                        409,
+                        true,
+                    )
+                    .into(),
+                );
+            }
+            assert_agent_available(&session.directory, &source)?;
+            assert_attachments_supported(
+                &CatalogCapabilities::new(session.directory.clone(), session.catalog.clone()),
+                AttachmentSupportInput::from_chat(
+                    &source,
+                    input.images.as_deref().unwrap_or_default(),
+                ),
+            )?;
+            Some(source)
+        };
+        let preparation = Rc::new(ContinuationPreparation {
+            handoffs: self.handoffs.clone(),
+            ownership: self.ownership.clone(),
+            registry: session.support.chats.clone(),
+            settings: self.settings.clone(),
+            metadata: self.metadata.clone(),
+            directory: session.directory.clone(),
+            source,
+            source_chat: input.source_chat_id.clone(),
+            chat: chat.clone(),
+            new_ownership_epoch: self.new_ownership_epoch.clone(),
+            registered: Cell::new(false),
+        });
+        let mut payload = json!({
+            "sourceChatId": input.source_chat_id, "chatId": chat,
+            "command": input.command, "clientMessageId": client_message,
+        });
+        if let Some(images) = &input.images {
+            payload["images"] = serde_json::to_value(images)?;
+        }
+        let record = session
+            .ledger
+            .accept(&LedgerAcceptInput {
+                command_type: "fork-run".into(),
+                chat_id: chat.to_string(),
+                client_request_id: client_request.into(),
+                payload: payload.into(),
+                turn_id: Some(turn),
+                entry_id: None,
+            })
+            .await?;
+        let accepted = session
+            .schedule_accepted_http_run_locked(
+                record,
+                ScheduleAcceptedHttpRun {
+                    content: input.command,
+                    client_message_id: client_message.into(),
+                    options: RunAgentTurnOptions {
+                        images: input.images,
+                        command_type: Some(TurnCommandType::ForkRun),
+                        ..Default::default()
+                    },
+                    user_message_presentation: None,
+                    admission_deadline: Some(deadline),
+                    preparation: Some(preparation),
+                    handoff: false,
+                },
+            )
+            .await?;
+        Ok(ForkRunCommandResponse {
+            accepted,
+            relationships: Default::default(),
+            chat: project_command_chat(&self.projector, chat)?,
+        })
+    }
+}
+
+struct ContinuationPreparation {
+    handoffs: Rc<AgentHandoffService>,
+    ownership: Rc<AgentOwnershipJournal>,
+    registry: Rc<ChatRegistry>,
+    settings: Rc<SettingsStore>,
+    metadata: Rc<MetadataIndex>,
+    directory: Rc<AgentDirectory>,
+    source: Option<ChatRegistryEntry>,
+    source_chat: ChatId,
+    chat: ChatId,
+    new_ownership_epoch: Option<Rc<dyn Fn() -> String>>,
+    registered: Cell<bool>,
+}
+
+#[async_trait(?Send)]
+impl DirectInputPreparation for ContinuationPreparation {
+    fn operation(&self) -> DirectInputPreparationOperation {
+        DirectInputPreparationOperation::ForkRun
+    }
+
+    async fn prepare(
+        &self,
+        context: DirectInputPreparationContext<'_>,
+    ) -> ExecutionOperationResult<()> {
+        let Some(mut entry) = self.source.clone() else {
+            return Ok(());
+        };
+        let signal = TranscriptReadSignal::new(context.signal);
+        signal.check()?;
+        let watermark = self
+            .handoffs
+            .seed_continuation_ledger(&self.source_chat, &self.chat)
+            .await?;
+        let result = async {
+            signal.check()?;
+            let epoch = self
+                .new_ownership_epoch
+                .as_ref()
+                .map_or_else(|| Uuid::new_v4().to_string(), |new| new());
+            let boundary = create_preamble_boundary_binding(
+                LifecyclePreambleBoundaryKind::Continuation,
+                epoch,
+            );
+            normalize_source_thinking(&self.directory, &mut entry)?;
+            entry.agent_session_id = None;
+            entry.native_session = None;
+            entry.native_seed_receipt = None;
+            entry.agent_ownership_epoch = boundary.agent_ownership_epoch;
+            entry.pending_preamble_boundary = Some(boundary.pending_preamble_boundary);
+            entry.carry_over_segments.clear();
+            entry.carry_over_migration_quarantine = None;
+            entry.preamble_selection.revision = 0;
+            entry.parent_chat_id = None;
+            entry.lineage = Some(ChatLineage {
+                source_chat_id: self.source_chat.clone(),
+                kind: ChatLineageKind::Handoff,
+                transcript_view_id: watermark.view_id.as_str().into(),
+                ordinal: watermark.ordinal,
+            });
+            let added = self.registry.add_chat(NewChatRegistryEntry {
+                id: self.chat.clone(),
+                entry,
+            })?;
+            if !added {
+                return Err(validation(
+                    ErrorCode::CHAT_ID_COLLISION,
+                    format!("Session already exists: {}", self.chat),
+                    409,
+                )
+                .into());
+            }
+            if let Err(error) = self.registry.flush().await {
+                self.registry
+                    .remove_chat(&self.chat, ChatRemovalReason::StartCompensation)?;
+                self.registry.flush().await?;
+                return Err(error.into());
+            }
+            self.registered.set(true);
+            self.settings.ensure_in_normal(&self.chat).await?;
+            inherit_chat_presentation(
+                &self.registry,
+                &self.settings,
+                &self.metadata,
+                &self.chat,
+                &self.source_chat,
+            )
+            .await
+        }
+        .await;
+        if result.is_err() && !self.registered.get() {
+            self.handoffs.delete_continuation_ledger(&self.chat)?;
+        }
+        result
+    }
+
+    async fn compensate(&self) -> ExecutionOperationResult<()> {
+        if self.registered.replace(false)
+            && self
+                .best_effort("deleteChat", self.ownership.delete(&self.chat))
+                .await
+        {
+            self.best_effort(
+                "removeFromOrderLists",
+                self.settings.remove_from_all_order_lists(&self.chat),
+            )
+            .await;
+            self.best_effort(
+                "removeSessionName",
+                self.settings.remove_session_name(&self.chat),
+            )
+            .await;
+        }
+        Ok(())
+    }
+}
+
+impl ContinuationPreparation {
+    async fn best_effort<T>(
+        &self,
+        step: &str,
+        work: impl Future<Output = ExecutionOperationResult<T>>,
+    ) -> bool {
+        match work.await {
+            Ok(_) => true,
+            Err(error) => {
+                create_logger("commands:self-handoff").warn(&format!(
+                    "Failed to roll back continuation chat {} at {step}: {error}",
+                    self.chat
+                ));
+                false
+            }
+        }
+    }
+}

@@ -16,10 +16,10 @@ use garcon_contract::{
     error_codes::ErrorCode,
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
     executors::effective_executor_id,
-    project_resolution::{ProjectResolution, ProjectUnavailableReason},
+    project_resolution::ProjectResolution,
 };
 use garcon_interface::{integration::AgentIntegration, resources::ExecutorCallOptions};
-use garcon_js::{OptionalNullable, trim};
+use garcon_js::OptionalNullable;
 use garcon_stores::api_providers::endpoint_resolver::{
     ApiProviderEndpointResolver, ModelSelectionInput,
 };
@@ -27,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     catalog_service::{AgentCatalogService, AgentModelQuery, CatalogQuerySignal},
-    command_validation_error::CommandValidationError,
+    command_project_path::resolve_start_project_path,
     directory::AgentDirectory,
     execution_planning::to_agent_endpoint_selection,
     types::ExecutionOperationResult,
@@ -102,26 +102,10 @@ impl AgentHandoffTargetResolver {
             .project_path
             .as_deref()
             .unwrap_or(&input.chat.project_path);
-        if trim(project).is_empty() {
-            return Err(CommandValidationError::new(
-                ErrorCode::VALIDATION_FAILED,
-                "projectPath is required",
-                400,
-                false,
-            )
-            .into());
-        }
-        let resolution =
-            (self.inspect_project)(project.into(), executor_id.clone(), read()).await?;
-        let project_path = match resolution {
-            ProjectResolution::Available {
-                effective_project_key,
-                ..
-            } => effective_project_key,
-            ProjectResolution::Unavailable { reason } => {
-                return Err(path_error(project, reason).into());
-            }
-        };
+        let project_path = resolve_start_project_path(project, |path| {
+            (self.inspect_project)(path, executor_id.clone(), read())
+        })
+        .await?;
         let integration = self
             .integrations
             .get(&requested.agent_id, Some(&executor_id));
@@ -281,33 +265,4 @@ fn unsupported_value(value: &str, label: &str) -> Box<dyn std::error::Error> {
 
 fn domain(code: ErrorCode, message: impl Into<String>, status: u16) -> Box<dyn std::error::Error> {
     DomainError::new(code, message, status, false).into()
-}
-
-fn path_error(path: &str, reason: ProjectUnavailableReason) -> CommandValidationError {
-    match reason {
-        ProjectUnavailableReason::NotFound => CommandValidationError::new(
-            ErrorCode::VALIDATION_FAILED,
-            format!("Project path not found: {path}"),
-            404,
-            false,
-        ),
-        ProjectUnavailableReason::NotADirectory => CommandValidationError::new(
-            ErrorCode::VALIDATION_FAILED,
-            format!("Project path is not a directory: {path}"),
-            400,
-            false,
-        ),
-        ProjectUnavailableReason::OutsideBase => CommandValidationError::new(
-            ErrorCode::PROJECT_PATH_OUTSIDE_BASE,
-            "Project path is outside the allowed base directory",
-            403,
-            false,
-        ),
-        _ => CommandValidationError::new(
-            ErrorCode::VALIDATION_FAILED,
-            format!("Project folder cannot be accessed: {path}"),
-            403,
-            false,
-        ),
-    }
 }
