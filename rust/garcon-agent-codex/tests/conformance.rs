@@ -202,22 +202,19 @@ async fn preserves_version_1_settings_and_native_session_migration_envelopes() {
 #[cfg(unix)]
 #[tokio::test]
 async fn reports_a_stalled_authentication_probe_as_a_retryable_single_query_timeout() {
-    use std::os::unix::fs::PermissionsExt;
-    use tokio::{fs, process::Command};
+    use garcon_cases::fixtures::write_executable;
+    use tokio::process::Command;
 
     const CHILD_ROOT: &str = "GARCON_TEST_STALLED_CODEX_ROOT";
     let Some(root) = std::env::var_os(CHILD_ROOT) else {
         let root = tempfile::tempdir().unwrap();
         let cli = root.path().join("codex");
-        fs::write(
+        write_executable(
             &cli,
             "#!/bin/sh\n[ \"$1 $2\" = 'login status' ] || exit 1\nexec sleep 12\n",
+            0o755,
         )
-        .await
         .unwrap();
-        fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755))
-            .await
-            .unwrap();
         // The child gets its own CLI override without mutating this process's environment.
         let output = Command::new(std::env::current_exe().unwrap())
             .args([

@@ -10,7 +10,6 @@ mod transcript;
 use std::{
     cell::{Cell, RefCell},
     fs,
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     rc::Rc,
     time::Duration,
@@ -50,6 +49,7 @@ use garcon_agent_codex::slash_command_discovery::CodexSkillDiscovery;
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest,
 };
+use garcon_cases::fixtures::write_executable;
 use garcon_contract::chat_types::ChatMessage;
 use garcon_contract::{
     async_user_questions::{AsyncQuestionReply, async_question_reply_text},
@@ -330,15 +330,15 @@ impl Fixture {
         let directory = tempdir().unwrap();
         let command = directory.path().join("fake-codex");
         let trace = directory.path().join("wire.jsonl");
-        fs::write(
+        write_executable(
             &command,
             format!(
                 "#!/bin/sh\nexec bun '{}' \"$@\"\n",
                 fixture.replace('\'', "'\\''")
             ),
+            0o755,
         )
         .unwrap();
-        fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
         Self {
             _directory: directory,
             command,

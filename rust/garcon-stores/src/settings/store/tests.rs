@@ -76,12 +76,14 @@ async fn a_cancelled_catalog_waiter_does_not_cancel_the_settings_write() {
 #[derive(Default)]
 struct FaultWriter {
     failure: Cell<Option<bool>>,
+    writes: Cell<usize>,
     real: JsonFileStore,
 }
 
 #[async_trait::async_trait(?Send)]
 impl SettingsWriter for FaultWriter {
     async fn write(&self, path: &str, settings: &ProjectSettings) -> Result<(), WriteFailure> {
+        self.writes.set(self.writes.get() + 1);
         if let Some(renamed) = self.failure.get() {
             if renamed {
                 self.real.write(path, settings).await?;
@@ -234,11 +236,17 @@ async fn invalid_ui_generation_selection_uses_the_validation_error_class() {
 }
 
 #[tokio::test]
-async fn corrupt_settings_are_quarantined_instead_of_replaced_with_defaults() {
+async fn quarantines_non_object_settings_and_remains_fail_closed() {
+    for bytes in [b"null".as_slice(), b"[]".as_slice()] {
+        assert_non_object_settings_are_quarantined(bytes).await;
+    }
+}
+
+async fn assert_non_object_settings_are_quarantined(bytes: &[u8]) {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().to_str().unwrap();
     let file = root.path().join("project-settings.json");
-    tokio::fs::write(&file, b"[]").await.unwrap();
+    tokio::fs::write(&file, bytes).await.unwrap();
     let error = SettingsStore::open(workspace, SettingsStoreOptions::default())
         .await
         .err()
@@ -267,7 +275,7 @@ async fn corrupt_settings_are_quarantined_instead_of_replaced_with_defaults() {
             .to_string_lossy()
             .starts_with("project-settings.json.corrupt-")
     );
-    assert_eq!(tokio::fs::read(error_copy.path()).await.unwrap(), b"[]");
+    assert_eq!(tokio::fs::read(error_copy.path()).await.unwrap(), bytes);
 }
 
 #[tokio::test]
@@ -515,6 +523,51 @@ mod desired_archive_state {
     }
 
     #[tokio::test]
+    async fn confirms_archive_state_after_an_uncertain_operation_write() {
+        enum Operation {
+            Archive,
+            Unarchive,
+            PinArchived,
+        }
+        for operation in [
+            Operation::Archive,
+            Operation::Unarchive,
+            Operation::PinArchived,
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().to_str().unwrap();
+            let writer = Rc::new(FaultWriter::default());
+            let store =
+                SettingsStore::open_with_writer(workspace, Default::default(), writer.clone())
+                    .await
+                    .unwrap();
+            let archived = matches!(operation, Operation::Archive);
+            let mut initial = order(if archived { &["a"] } else { &[] });
+            if !archived {
+                initial["archivedChatIds"] = json!(["a"]);
+            }
+            store.save_settings(&initial).await.unwrap();
+            writer.failure.set(Some(true));
+
+            let result = match operation {
+                Operation::Archive | Operation::Unarchive => store.toggle_archive("a").await,
+                Operation::PinArchived => store.toggle_pin("a").await,
+            };
+            assert!(result.is_err());
+            assert_eq!(store.is_archived("a"), archived);
+            let writes_after_mutation = writer.writes.get();
+            writer.failure.set(None);
+
+            assert_eq!(store.confirm_archive_state("a").await.unwrap(), archived);
+            assert_eq!(writer.writes.get(), writes_after_mutation + 1);
+            let reopened = SettingsStore::open(workspace, Default::default())
+                .await
+                .unwrap();
+            assert_eq!(reopened.is_archived("a"), archived);
+        }
+    }
+
+    #[tokio::test]
     async fn reconciles_a_post_rename_archive_failure_before_evaluating_a_later_setter() {
         LocalSet::new()
             .run_until(async {
@@ -585,5 +638,501 @@ mod desired_archive_state {
                 store.drain_catalog_mutations().await;
             })
             .await;
+    }
+
+    #[derive(Default)]
+    struct PausedFaultWriter {
+        failure: Cell<Option<bool>>,
+        pause: Cell<bool>,
+        started: Notify,
+        proceed: Notify,
+        real: JsonFileStore,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl SettingsWriter for PausedFaultWriter {
+        async fn write(&self, path: &str, settings: &ProjectSettings) -> Result<(), WriteFailure> {
+            if let Some(renamed) = self.failure.get() {
+                if renamed {
+                    self.real.write(path, settings).await?;
+                }
+                return Err(WriteFailure {
+                    renamed,
+                    source: "synthetic write failure".into(),
+                });
+            }
+            if self.pause.replace(false) {
+                self.started.notify_one();
+                self.proceed.notified().await;
+            }
+            self.real.write(path, settings).await
+        }
+    }
+
+    fn settings_file(workspace: &str) -> std::path::PathBuf {
+        std::path::Path::new(workspace).join("project-settings.json")
+    }
+
+    fn on_disk(workspace: &str) -> Value {
+        garcon_js::json::from_slice(&std::fs::read(settings_file(workspace)).unwrap()).unwrap()
+    }
+
+    fn title_events(store: &Rc<SettingsStore>) -> (Rc<RefCell<Vec<String>>>, Subscription) {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let stop = store.on_change({
+            let events = events.clone();
+            Rc::new(move |change| {
+                if let SettingsChange::SessionName { chat_id, title } = change {
+                    events.borrow_mut().push(format!("{chat_id}={title}"));
+                }
+                Ok(())
+            })
+        });
+        (events, stop)
+    }
+
+    #[tokio::test]
+    async fn retains_the_durability_fence_when_a_migrated_reload_fails_after_rename() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let writer = Rc::new(FaultWriter::default());
+                let store = SettingsStore::open_with_writer(
+                    workspace,
+                    SettingsStoreOptions::default(),
+                    writer.clone(),
+                )
+                .await
+                .unwrap();
+                std::fs::write(
+                    settings_file(workspace),
+                    serde_json::to_vec(&json!({
+                        "ui": {}, "paths": {}, "chatNames": {"abc": "Desired"},
+                        "pinnedChatIds": ["abc"],
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+
+                writer.failure.set(Some(true));
+                assert!(store.reload().await.is_err());
+                assert!(store.set_session_name("abc", "Desired").await.is_err());
+
+                writer.failure.set(None);
+                let update = store.set_session_name("abc", "Desired").await.unwrap();
+                assert_eq!((update.title.as_str(), update.changed), ("Desired", false));
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn discards_pending_notifications_when_explicit_reload_adopts_different_state() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let writer = Rc::new(FaultWriter::default());
+                let store = SettingsStore::open_with_writer(
+                    workspace,
+                    SettingsStoreOptions::default(),
+                    writer.clone(),
+                )
+                .await
+                .unwrap();
+                let (events, _stop) = title_events(&store);
+
+                writer.failure.set(Some(true));
+                assert!(store.set_session_name("abc", "A").await.is_err());
+                let mut external = on_disk(workspace);
+                external["chatNames"]["abc"] = json!("B");
+                std::fs::write(
+                    settings_file(workspace),
+                    serde_json::to_vec(&external).unwrap(),
+                )
+                .unwrap();
+                writer.failure.set(None);
+
+                store.reload().await.unwrap();
+                store.confirm_durability().await.unwrap();
+
+                assert_eq!(store.chat_name("abc").as_deref(), Some("B"));
+                assert!(events.borrow().is_empty());
+                assert_eq!(on_disk(workspace)["chatNames"]["abc"], "B");
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn serializes_explicit_reload_behind_durability_confirmation() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let writer = Rc::new(PausedFaultWriter::default());
+                let store = SettingsStore::open_with_writer(
+                    workspace,
+                    SettingsStoreOptions::default(),
+                    writer.clone(),
+                )
+                .await
+                .unwrap();
+                let (events, _stop) = title_events(&store);
+
+                writer.failure.set(Some(true));
+                assert!(store.set_session_name("abc", "A").await.is_err());
+                writer.failure.set(None);
+                writer.pause.set(true);
+                let confirmation = tokio::task::spawn_local({
+                    let store = store.clone();
+                    async move { store.confirm_durability().await }
+                });
+                let deadline = std::time::Duration::from_secs(5);
+                tokio::time::timeout(deadline, writer.started.notified())
+                    .await
+                    .expect("confirmation entered its write");
+                let mut external = on_disk(workspace);
+                external["chatNames"]["abc"] = json!("B");
+                std::fs::write(
+                    settings_file(workspace),
+                    serde_json::to_vec(&external).unwrap(),
+                )
+                .unwrap();
+                let mut reload = std::pin::pin!(store.reload());
+                tokio::select! {
+                    biased;
+                    result = &mut reload => panic!("reload did not wait for confirmation: {result:?}"),
+                    () = std::future::ready(()) => {}
+                }
+
+                writer.proceed.notify_one();
+                tokio::time::timeout(deadline, confirmation).await.unwrap().unwrap().unwrap();
+                tokio::time::timeout(deadline, reload).await.unwrap().unwrap();
+
+                assert_eq!(store.chat_name("abc").as_deref(), Some("A"));
+                assert_eq!(&*events.borrow(), &["abc=A"]);
+                let update = store.set_session_name("abc", "B").await.unwrap();
+                assert_eq!((update.title.as_str(), update.changed), ("B", true));
+                assert_eq!(on_disk(workspace)["chatNames"]["abc"], "B");
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn reconciles_a_post_rename_title_failure_before_evaluating_a_later_setter() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let writer = Rc::new(FaultWriter::default());
+                let store = SettingsStore::open_with_writer(
+                    workspace,
+                    SettingsStoreOptions::default(),
+                    writer.clone(),
+                )
+                .await
+                .unwrap();
+                store.set_session_name("abc", "Original").await.unwrap();
+                let (events, _stop) = title_events(&store);
+
+                writer.failure.set(Some(true));
+                assert!(store.set_session_name("abc", "Replacement").await.is_err());
+                assert!(events.borrow().is_empty());
+                writer.failure.set(None);
+                let update = store.set_session_name("abc", "Original").await.unwrap();
+                assert_eq!((update.title.as_str(), update.changed), ("Original", true));
+
+                assert_eq!(on_disk(workspace)["chatNames"]["abc"], "Original");
+                assert_eq!(&*events.borrow(), &["abc=Replacement", "abc=Original"]);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn publishes_a_recovered_title_change_before_a_same_value_retry_returns() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let writer = Rc::new(FaultWriter::default());
+                let store = SettingsStore::open_with_writer(
+                    root.path().to_str().unwrap(),
+                    SettingsStoreOptions::default(),
+                    writer.clone(),
+                )
+                .await
+                .unwrap();
+                let (events, _stop) = title_events(&store);
+
+                writer.failure.set(Some(true));
+                assert!(store.set_session_name("abc", "Desired").await.is_err());
+                writer.failure.set(None);
+                let update = store.set_session_name("abc", "Desired").await.unwrap();
+
+                assert_eq!((update.title.as_str(), update.changed), ("Desired", false));
+                assert_eq!(&*events.borrow(), &["abc=Desired"]);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn keeps_cached_settings_unchanged_when_a_mutation_save_fails() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
+                    .await
+                    .unwrap();
+                store
+                    .set_ui_settings(json!({"theme": "light"}).as_object().unwrap())
+                    .await
+                    .unwrap();
+                let file = settings_file(workspace);
+                std::fs::remove_file(&file).unwrap();
+                std::fs::create_dir(&file).unwrap();
+
+                assert!(
+                    store
+                        .set_ui_settings(json!({"theme": "dark"}).as_object().unwrap())
+                        .await
+                        .is_err()
+                );
+                assert_eq!(store.ui_settings()["theme"], "light");
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn reconciles_a_post_rename_pin_failure_before_evaluating_a_later_setter() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let writer = Rc::new(FaultWriter::default());
+                let store = uncertain_store(workspace, writer.clone()).await;
+                let (events, _stop) = list_events(&store);
+
+                writer.failure.set(Some(true));
+                assert!(
+                    store
+                        .set_pinned("a".to_owned(), true, |id| KNOWN.contains(&id))
+                        .await
+                        .is_err()
+                );
+                assert!(events.borrow().is_empty());
+                writer.failure.set(None);
+                assert_eq!(
+                    state(
+                        &store
+                            .set_pinned("a".to_owned(), false, |id| KNOWN.contains(&id))
+                            .await
+                            .unwrap(),
+                    ),
+                    (Normal, true)
+                );
+
+                store.drain_catalog_mutations().await;
+                drop(store);
+                drop(_stop);
+                let reopened = SettingsStore::open(workspace, SettingsStoreOptions::default())
+                    .await
+                    .unwrap();
+                assert!(reopened.snapshot().pinned_chat_ids.is_empty());
+                assert_eq!(reopened.snapshot().normal_chat_ids, ["a"]);
+                assert_eq!(
+                    &*events.borrow(),
+                    &["remote", "pinned-toggled:a", "remote", "pinned-toggled:a"]
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn publishes_a_recovered_legacy_pin_mutation_before_a_desired_state_no_op() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let writer = Rc::new(FaultWriter::default());
+                let store = uncertain_store(root.path().to_str().unwrap(), writer.clone()).await;
+                let (events, _stop) = list_events(&store);
+
+                writer.failure.set(Some(true));
+                assert!(store.toggle_pin("a").await.is_err());
+                assert!(events.borrow().is_empty());
+                writer.failure.set(None);
+                assert_eq!(
+                    state(
+                        &store
+                            .set_pinned("a".to_owned(), true, |id| KNOWN.contains(&id))
+                            .await
+                            .unwrap(),
+                    ),
+                    (Pinned, false)
+                );
+                assert_eq!(&*events.borrow(), &["remote", "pinned-toggled:a"]);
+                store.drain_catalog_mutations().await;
+            })
+            .await;
+    }
+
+    fn write_raw(workspace: &str, data: Value) {
+        std::fs::write(
+            settings_file(workspace),
+            serde_json::to_vec_pretty(&data).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn loads_and_returns_a_settings_file() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().to_str().unwrap();
+        write_raw(
+            workspace,
+            json!({"ui": {"theme": "dark"}, "paths": {"lastDir": "/home"},
+                "chatNames": {"123": "my chat"}}),
+        );
+        let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
+            .await
+            .unwrap();
+
+        let settings = store.reload().await.unwrap();
+
+        assert_eq!(settings.ui["theme"], "dark");
+        assert_eq!(settings.paths["lastDir"], "/home");
+        assert_eq!(settings.chat_names["123"], "my chat");
+    }
+
+    #[tokio::test]
+    async fn persists_after_save() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = SettingsStore::open(
+                    root.path().to_str().unwrap(),
+                    SettingsStoreOptions::default(),
+                )
+                .await
+                .unwrap();
+                store
+                    .save_settings(&json!({"ui": {}, "paths": {}, "chatNames": {"a": "title a"}}))
+                    .await
+                    .unwrap();
+
+                let loaded = store.reload().await.unwrap();
+                assert_eq!(loaded.chat_names["a"], "title a");
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn writes_owner_only_settings_files() {
+        use std::os::unix::fs::PermissionsExt;
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
+                    .await
+                    .unwrap();
+                store
+                    .save_settings(&json!({"ui": {}, "paths": {}, "chatNames": {}}))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    std::fs::metadata(settings_file(workspace))
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o600
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn strips_unknown_top_level_fields_during_load() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().to_str().unwrap();
+        write_raw(
+            workspace,
+            json!({"ui": {"theme": "dark"}, "paths": {}, "chatNames": {}, "version": 3,
+                "chatSortOrder": "date", "projects": {}}),
+        );
+        let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
+            .await
+            .unwrap();
+
+        let settings = store.reload().await.unwrap();
+
+        let value = serde_json::to_value(&*settings).unwrap();
+        let keys: Vec<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert!(!keys.contains(&"chatSortOrder"));
+        assert!(!keys.contains(&"projects"));
+        assert_eq!(settings.remote_settings_version, 0);
+        assert_eq!(settings.ui["theme"], "dark");
+    }
+
+    #[tokio::test]
+    async fn returns_empty_settings_for_missing_file() {
+        let root = tempfile::tempdir().unwrap();
+        let store = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+            .await
+            .unwrap();
+
+        let snapshot = store.reload().await.unwrap();
+
+        assert_eq!(
+            serde_json::to_value(&*snapshot).unwrap(),
+            json!({
+                "features": {"transcriptSearch": {"enabled": false}, "agentCommands": {
+                    "enabled": true, "chatIdDiscovery": true, "sendMessage": true,
+                    "startAgent": true, "resumeAgent": true, "schedule": true, "tickets": true
+                }},
+                "ui": {}, "paths": {}, "chatNames": {}, "remoteSettingsVersion": 0,
+                "pinnedChatIds": [], "normalChatIds": [], "archivedChatIds": [],
+                "recentAgentSettings": [], "executionDefaults": {
+                    "global": {"permissionMode": "default", "thinkingMode": "none", "agentSettingsById": {}},
+                    "byAgent": {}
+                },
+                "chatFolders": [], "savedChatSearches": []
+            })
+        );
+        assert!(!settings_file(root.path().to_str().unwrap()).exists());
+    }
+
+    #[tokio::test]
+    async fn normalizes_invalid_execution_defaults_on_load() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().to_str().unwrap();
+        write_raw(
+            workspace,
+            json!({"executionDefaults": {
+                "global": {"permissionMode": "bogus", "thinkingMode": "very-hard",
+                    "agentSettingsById": {"invalid": true}},
+                "byAgent": {"codex": {"permissionMode": "manualBypass", "thinkingMode": "medium",
+                    "agentSettingsById": {"codex": {"ownerId": "wrong", "schemaVersion": 1, "values": {}}}}}
+            }}),
+        );
+        let store = SettingsStore::open(workspace, Default::default())
+            .await
+            .unwrap();
+
+        let snapshot = store.reload().await.unwrap();
+
+        assert_eq!(
+            serde_json::to_value(&snapshot.execution_defaults).unwrap(),
+            json!({
+                "global": {"permissionMode": "default", "thinkingMode": "none", "agentSettingsById": {}},
+                "byAgent": {"codex": {"permissionMode": "manualBypass", "thinkingMode": "medium"}}
+            })
+        );
     }
 }

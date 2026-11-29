@@ -238,4 +238,166 @@ mod tests {
             })
             .await;
     }
+
+    const FIRST: &str = "2026-03-27T00:00:00.000Z";
+
+    fn search(id: &str, title: Option<&str>, query: &str) -> SavedChatSearch {
+        SavedChatSearch {
+            id: id.into(),
+            title: title.map(str::to_owned),
+            query: query.into(),
+            show_as_sidebar_pill: true,
+            show_in_sidebar_menu: false,
+            show_in_search_dialog: true,
+            created_at: FIRST.into(),
+            updated_at: FIRST.into(),
+        }
+    }
+
+    async fn open(root: &Path) -> Rc<SettingsStore> {
+        SettingsStore::open(root.to_str().unwrap(), SettingsStoreOptions::default())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn returns_no_saved_searches_by_default() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(open(root.path()).await.saved_searches().is_empty());
+    }
+
+    #[tokio::test]
+    async fn adds_updates_and_removes_saved_searches() {
+        let root = tempfile::tempdir().unwrap();
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = open(root.path()).await;
+                let search = search("search-1", Some("Unread ops"), "status:unread tag:ops");
+                store.add_saved_search(search.clone()).await.unwrap();
+                assert_eq!(store.saved_searches(), [search]);
+
+                let updated = store
+                    .update_saved_search(
+                        "search-1".into(),
+                        SavedSearchPatch {
+                            title: Some(Some("Active ops".into())),
+                            query: Some("status:active tag:ops".into()),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    (updated.title.as_deref(), updated.query.as_str()),
+                    (Some("Active ops"), "status:active tag:ops")
+                );
+                assert!(store.remove_saved_search("search-1".into()).await.unwrap());
+                assert!(store.saved_searches().is_empty());
+                assert!(!store.remove_saved_search("search-1".into()).await.unwrap());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn rejects_duplicate_saved_search_ids() {
+        let root = tempfile::tempdir().unwrap();
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = open(root.path()).await;
+                let search = SavedChatSearch {
+                    show_as_sidebar_pill: false,
+                    show_in_sidebar_menu: true,
+                    show_in_search_dialog: false,
+                    ..search("search-1", None, "status:active")
+                };
+                store.add_saved_search(search.clone()).await.unwrap();
+
+                let error = store.add_saved_search(search).await.unwrap_err();
+                let domain = error.downcast_ref::<DomainError>().unwrap();
+                assert_eq!(
+                    (domain.code.as_str(), domain.status),
+                    (ErrorCode::SAVED_SEARCH_ALREADY_EXISTS.as_str(), 409)
+                );
+                assert_eq!(
+                    domain.message,
+                    "Saved search with ID search-1 already exists"
+                );
+                assert_eq!(store.saved_searches().len(), 1);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn reorders_saved_searches() {
+        let root = tempfile::tempdir().unwrap();
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let store = open(root.path()).await;
+                let entry =
+                    |id: &str, query: &str, pill: bool, menu: bool, dialog: bool| SavedChatSearch {
+                        show_as_sidebar_pill: pill,
+                        show_in_sidebar_menu: menu,
+                        show_in_search_dialog: dialog,
+                        created_at: "t".into(),
+                        updated_at: "t".into(),
+                        ..search(id, None, query)
+                    };
+                for entry in [
+                    entry("a", "qa", false, true, false),
+                    entry("b", "qb", true, false, false),
+                    entry("c", "qc", false, false, true),
+                ] {
+                    store.add_saved_search(entry).await.unwrap();
+                }
+
+                assert!(matches!(
+                    store
+                        .reorder_saved_searches(&json!(["a", "b", "c"]), &json!(["c", "a", "b"]))
+                        .await
+                        .unwrap(),
+                    Ok(())
+                ));
+                assert_eq!(
+                    store
+                        .saved_searches()
+                        .iter()
+                        .map(|entry| entry.id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["c", "a", "b"]
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn sanitizes_malformed_persisted_saved_searches_on_load() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("project-settings.json"),
+            serde_json::to_string_pretty(&json!({
+                "ui": {}, "paths": {}, "chatNames": {},
+                "savedChatSearches": [
+                    { "id": " search-1 ", "title": " My search ", "query": " status:unread ",
+                        "showAsSidebarPill": true, "showInSidebarMenu": false, "showInSearchDialog": false,
+                        "createdAt": " 2026-03-27T00:00:00.000Z ", "updatedAt": " 2026-03-27T00:00:00.000Z " },
+                    null,
+                    { "id": "", "query": "missing-id", "createdAt": "t", "updatedAt": "t" },
+                    { "id": "no-query", "title": null, "query": "", "createdAt": "t", "updatedAt": "t" },
+                    { "id": "no-visibility", "title": "", "query": "status:active", "showAsSidebarPill": false,
+                        "showInSidebarMenu": false, "showInSearchDialog": false, "createdAt": "t", "updatedAt": "t" },
+                ],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let store = open(root.path()).await;
+        assert_eq!(
+            store.saved_searches(),
+            [SavedChatSearch {
+                show_in_search_dialog: false,
+                ..search("search-1", Some("My search"), "status:unread")
+            }]
+        );
+    }
 }

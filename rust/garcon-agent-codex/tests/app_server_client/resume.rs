@@ -4,6 +4,10 @@ use garcon_agent_codex::runtime_types::CodexResumeRequest;
 use garcon_contract::chat_types::CompactionTrigger;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
+#[path = "../support/admission.rs"]
+mod admission;
+use admission::{Admission, assert_matches_receipt, cancellation_cases};
+
 fn request(
     path: &std::path::Path,
     run_id: &str,
@@ -67,6 +71,192 @@ async fn completed(
     })
     .await
     .expect("terminal deadline")
+}
+
+async fn wait_for_request(fixture: &Fixture, method: &str) {
+    tokio::time::timeout(Duration::from_secs(6), async {
+        while !fixture.trace.exists()
+            || !fixture
+                .frames()
+                .iter()
+                .any(|frame| frame["method"] == method)
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("Codex did not start {method}"));
+}
+
+#[tokio::test]
+async fn abort_during_native_path_discovery_matches_the_original_receipt() {
+    LocalSet::new()
+        .run_until(async {
+            for (reason, receipt) in cancellation_cases() {
+                let fixture = Rc::new(Fixture::new(FIXTURE));
+                let root = fixture._directory.path();
+                let release = root.join("release-discovery");
+                let factory = {
+                    let fixture = fixture.clone();
+                    let release = release.to_str().unwrap().to_owned();
+                    Rc::new(
+                        move |_,
+                              _: Option<
+                            &garcon_agent_codex::runtime_types::CodexProviderConfig,
+                        >| {
+                            let mut options = fixture.options("held-discovery");
+                            options.env.insert(
+                                "SYNTHETIC_CODEX_DISCOVERY_RELEASE".into(),
+                                release.clone(),
+                            );
+                            Ok(CodexAppServerClient::new(options))
+                        },
+                    )
+                };
+                let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                    factory,
+                    Rc::new(|| "synthetic-occurrence".into()),
+                ));
+                let (mut execution, mut events) = request(root, "resume");
+                let admission = Rc::new(Admission::new(reason));
+                execution.admission = Some(admission.clone());
+                let resume = tokio::task::spawn_local({
+                    let runtime = runtime.clone();
+                    let native_path = root.join("moved.jsonl").to_str().unwrap().to_owned();
+                    async move {
+                        runtime
+                            .run_turn(CodexResumeRequest {
+                                execution,
+                                agent_session_id: "thread".into(),
+                                native_path: Some(native_path),
+                            })
+                            .await
+                    }
+                });
+                wait_for_request(&fixture, "thread/list").await;
+                admission.signal.cancel();
+                assert!(
+                    !resume.is_finished(),
+                    "discovery is allowed to settle in the original"
+                );
+                tokio::fs::write(release, b"").await.unwrap();
+                let error = tokio::time::timeout(Duration::from_secs(6), resume)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap_err();
+                assert_matches_receipt(error.as_ref(), &receipt);
+                assert!(events.try_recv().is_err());
+                assert!(
+                    !fixture
+                        .frames()
+                        .iter()
+                        .any(|frame| frame["method"] == "thread/resume")
+                );
+                runtime.shutdown().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn abort_while_waiting_for_an_interrupted_writer_matches_the_original_receipt() {
+    LocalSet::new()
+        .run_until(async {
+            for (reason, receipt) in cancellation_cases() {
+                let fixture = Rc::new(Fixture::new(FIXTURE));
+                let root = fixture._directory.path();
+                let native = root.join("rollout.jsonl");
+                tokio::fs::write(&native, b"{}\n").await.unwrap();
+                let release = root.join("release-interrupt");
+                let factory = {
+                    let fixture = fixture.clone();
+                    let release = release.to_str().unwrap().to_owned();
+                    let native = native.to_str().unwrap().to_owned();
+                    Rc::new(
+                        move |_,
+                              _: Option<
+                            &garcon_agent_codex::runtime_types::CodexProviderConfig,
+                        >| {
+                            let mut options = fixture.options("held-turn");
+                            options
+                                .env
+                                .insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), native.clone());
+                            options.env.insert(
+                                "SYNTHETIC_CODEX_INTERRUPT_RELEASE".into(),
+                                release.clone(),
+                            );
+                            Ok(CodexAppServerClient::new(options))
+                        },
+                    )
+                };
+                let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                    factory,
+                    Rc::new(|| "synthetic-occurrence".into()),
+                ));
+                let (execution, _events) = request(root, "initial");
+                runtime
+                    .start_session(CodexStartRequest {
+                        execution,
+                        on_session_activated: None,
+                    })
+                    .await
+                    .unwrap();
+                let interrupt = tokio::task::spawn_local({
+                    let runtime = runtime.clone();
+                    async move { runtime.abort("thread").await }
+                });
+                wait_for_request(&fixture, "turn/interrupt").await;
+                for reuse_writer in [true, false] {
+                    let (mut execution, mut events) = request(root, "next");
+                    if !reuse_writer {
+                        execution.env_overrides = Some(IndexMap::from([(
+                            "FIXTURE_SOURCE".into(),
+                            "replacement".into(),
+                        )]));
+                    }
+                    let admission = Rc::new(Admission::new(reason));
+                    execution.admission = Some(admission.clone());
+                    let mut resume = std::pin::pin!(runtime.run_turn(CodexResumeRequest {
+                        execution,
+                        agent_session_id: "thread".into(),
+                        native_path: None,
+                    }));
+                    assert!(futures::poll!(&mut resume).is_pending());
+                    // The detached resume checks admission once before entering the retained-source wait.
+                    tokio::time::timeout(
+                        Duration::from_secs(6),
+                        admission.second_signal_read.notified(),
+                    )
+                    .await
+                    .unwrap();
+                    admission.signal.cancel();
+                    let error = tokio::time::timeout(Duration::from_secs(6), resume)
+                        .await
+                        .unwrap()
+                        .unwrap_err();
+                    assert_matches_receipt(error.as_ref(), &receipt);
+                    assert!(events.try_recv().is_err());
+                }
+                assert_eq!(
+                    fixture
+                        .frames()
+                        .iter()
+                        .filter(|frame| frame["method"] == "turn/start")
+                        .count(),
+                    1
+                );
+                tokio::fs::write(release, b"").await.unwrap();
+                assert!(
+                    tokio::time::timeout(Duration::from_secs(6), interrupt)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                );
+                runtime.shutdown().await;
+            }
+        })
+        .await;
 }
 
 #[tokio::test]

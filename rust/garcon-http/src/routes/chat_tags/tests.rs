@@ -138,6 +138,49 @@ async fn normalizes_replacement_and_delta_input_at_the_boundary() {
     );
 }
 
+#[tokio::test]
+async fn patch_chat_tags_normalization() {
+    for (tags, expected) in [
+        (vec!["hello world"], vec!["hello-world"]),
+        (vec!["ops!@#$"], vec!["ops"]),
+        (vec!["a---b"], vec!["a-b"]),
+        (vec!["-leading-trailing-"], vec!["leading-trailing"]),
+        (vec!["!!!", "valid"], vec!["valid"]),
+        (vec!["Ops", "ops", "OPS"], vec!["ops"]),
+        (vec!["zebra", "alpha", "mid"], vec!["alpha", "mid", "zebra"]),
+    ] {
+        let captured = Rc::new(RefCell::new(Vec::new()));
+        let route = mutation_route(Mutation::Replace, {
+            let captured = captured.clone();
+            async move |input| {
+                let TagWrite::Replace(input) = input else {
+                    panic!("wrong command");
+                };
+                let response = json!({"success":true,"chatId":input.chat_id,"tags":input.tags,
+                    "addedTags":input.tags,"removedTags":[]});
+                captured
+                    .borrow_mut()
+                    .push(serde_json::to_value(input).unwrap());
+                reply(Ok(response))
+            }
+        });
+        let (status, result) = call(
+            &route,
+            Method::PATCH,
+            TAGS,
+            json!({"chatId":CHAT,"expectedTags":[],"tags":tags}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{tags:?}");
+        assert_eq!(result["tags"], json!(expected), "{tags:?}");
+        assert_eq!(
+            *captured.borrow(),
+            [json!({"chatId":CHAT,"expectedTags":[],"tags":expected})],
+            "{tags:?}"
+        );
+    }
+}
+
 fn transition_input(target: Value) -> Value {
     json!({"chatId":CHAT,"boardId":BOARD,"sourceColumnId":SOURCE,"target":target,
         "expectedCatalogRevision":4,"expectedTags":["ready"]})
