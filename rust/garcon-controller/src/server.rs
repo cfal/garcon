@@ -462,9 +462,9 @@ async fn bind_controller(
             config.http_idle_timeout_seconds.0,
         )?;
         let generation_routes = generation_routes::create_generation_routes(
-            &chats.execution,
             settings.clone(),
             chats.registry(),
+            chats.execution.title_generator.clone(),
             config.trust_proxy_enabled,
         )?;
         let board_sockets = Rc::downgrade(&browser_sockets);
@@ -722,6 +722,161 @@ mod tests {
                 assert_eq!(
                     execution.title_generator.recent_icons.recent_icons(),
                     ["1\u{fe0f}\u{20e3}"],
+                );
+                controller.shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn title_route_generates_through_the_start_paths_title_generator() {
+        use std::cell::RefCell;
+
+        use async_trait::async_trait;
+        use garcon_chats::{
+            registry_entry_codec::normalize_chat_registry_entry, store::NewChatRegistryEntry,
+        };
+        use garcon_execution::{
+            generation_services::GenerationQuery, runtime_router::SingleQueryOptions,
+            title_generator::TitleGenerator, types::ExecutionOperationResult,
+        };
+        use garcon_http::http_route_types::{
+            AuthenticateHttpRequest, RouteFuture, RouteResponse, ServerPrincipal,
+        };
+        use garcon_http::listener::HttpRequest;
+
+        const CHAT: &str = "1787000000000001";
+        const EXISTING: &str = "\u{1f3af} Existing title";
+        const ROUTED: &str = "\u{1f9ea} Routed title";
+
+        struct Probe(RefCell<Vec<String>>);
+
+        #[async_trait(?Send)]
+        impl GenerationQuery for Probe {
+            async fn run(
+                &self,
+                prompt: &str,
+                _: &SingleQueryOptions<'_>,
+            ) -> ExecutionOperationResult<String> {
+                self.0.borrow_mut().push(prompt.to_owned());
+                Ok(ROUTED.into())
+            }
+
+            fn runs_tools_without_permission(&self, _: &str, _: &str) -> bool {
+                false
+            }
+        }
+
+        struct LocalPrincipal;
+
+        impl AuthenticateHttpRequest for LocalPrincipal {
+            fn authenticate<'a>(
+                &'a self,
+                _: &'a HttpRequest,
+            ) -> RouteFuture<'a, Result<ServerPrincipal, Box<RouteResponse>>> {
+                Box::pin(async { Ok(ServerPrincipal::Local) })
+            }
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let controller =
+                    Controller::start(config(root.path()), Rc::new(UnavailableLocalExecutor))
+                        .await
+                        .unwrap();
+                let start = controller.chats.execution.title_generator.clone();
+                let raw = serde_json::json!({
+                    "agentId": "codex", "agentOwnershipEpoch": "fixture-epoch",
+                    "projectPath": "/fixture", "model": "fixture-model",
+                    "agentSettingsById": {}, "parentChatId": null, "lineage": null,
+                    "nativeSeedReceipt": null, "carryOverMigrationQuarantine": null,
+                    "preambleSelection": {"revision": 0, "orderedPreambleIds": []},
+                    "carryOverSegments": [],
+                });
+                controller
+                    .chats
+                    .registry()
+                    .add_chat(NewChatRegistryEntry {
+                        id: garcon_contract::chat_id::parse_chat_id(&Value::String(CHAT.into()))
+                            .unwrap(),
+                        entry: normalize_chat_registry_entry(raw.as_object().unwrap(), CHAT)
+                            .unwrap(),
+                    })
+                    .unwrap();
+                let settings = controller.chats.settings.clone();
+                settings.set_session_name(CHAT, EXISTING).await.unwrap();
+                let mut patch = serde_json::Map::new();
+                patch.insert(
+                    "chatTitle".into(),
+                    serde_json::json!({"enabled": true, "agentId": "synthetic", "model": "m"}),
+                );
+                settings.set_ui_settings(&patch).await.unwrap();
+                // Only the query is replaced; the store and settings stay the start path's.
+                let probe = Rc::new(Probe(RefCell::default()));
+                let routes = generation_routes::create_generation_routes(
+                    settings,
+                    controller.chats.registry().clone(),
+                    Rc::new(TitleGenerator {
+                        discovery: start.discovery.clone(),
+                        query: probe.clone(),
+                        settings: start.settings.clone(),
+                        recent_icons: start.recent_icons.clone(),
+                    }),
+                    false,
+                )
+                .unwrap();
+                let listener = Listener::bind("0.0.0.0", 0, 1024, 0).await.unwrap();
+                let address = SocketAddr::from((
+                    [127, 0, 0, 1],
+                    listener.local_addr().unwrap().port(),
+                ));
+                let router = Rc::new(
+                    HttpRouter::new(
+                        routes,
+                        HttpRouteOptions {
+                            base_path: "/fixture".into(),
+                            auth_disabled: true,
+                            compression_enabled: false,
+                            server_instance_id: None,
+                            shutting_down: Rc::new(Cell::new(false)),
+                            unported_log: None,
+                        },
+                        Rc::new(LocalPrincipal),
+                    )
+                    .unwrap(),
+                );
+                let stop = CancellationToken::new();
+                tokio::task::spawn_local(listener.serve(
+                    move |request, peer| {
+                        let router = Rc::clone(&router);
+                        async move { router.handle(request, peer).await }
+                    },
+                    stop.clone(),
+                ));
+                let body = format!(r#"{{"chatId":"{CHAT}","message":"Synthetic message"}}"#);
+                let mut socket = TcpStream::connect(address).await.unwrap();
+                socket.write_all(format!("POST /fixture/api/v1/chats/title/generate HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+                let mut reply = String::new();
+                tokio::time::timeout(Duration::from_secs(3), socket.read_to_string(&mut reply))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                stop.cancel();
+                let (head, payload) = reply.split_once("\r\n\r\n").unwrap();
+                assert!(head.starts_with("HTTP/1.1 200 "), "{reply}");
+                assert_eq!(garcon_js::json::parse(payload).unwrap()["title"], ROUTED);
+                let prompts = probe.0.borrow().clone();
+                assert_eq!(prompts.len(), 1, "the route must run the supplied generator");
+                assert!(
+                    prompts[0].contains("Available:\n\u{1f3af}\n"),
+                    "{}",
+                    prompts[0]
+                );
+                assert_eq!(
+                    start.recent_icons.recent_icons(),
+                    ["\u{1f9ea}", "\u{1f3af}"],
+                    "a routed title must reach the start path's recent icons"
                 );
                 controller.shutdown().await.unwrap();
             })
