@@ -85,7 +85,7 @@ pub(super) fn sanitize_string_array(value: &Value) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn sanitize_folder_filter(raw: &Value) -> FolderFilter {
+pub fn sanitize_folder_filter(raw: &Value) -> FolderFilter {
     FolderFilter {
         text_tokens: sanitize_string_array(&raw["textTokens"]),
         tags: sanitize_string_array(&raw["tags"]),

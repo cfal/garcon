@@ -19,6 +19,7 @@ pub mod combined_messages;
 mod executor_target;
 pub mod executors;
 pub mod files;
+pub mod folders;
 pub mod generation_model_test;
 pub mod gh;
 pub mod git;

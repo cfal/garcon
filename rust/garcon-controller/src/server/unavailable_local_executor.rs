@@ -100,6 +100,80 @@ impl ExecutionRuntimeApi for UnavailableLocalExecutor {
 }
 
 #[cfg(test)]
+pub(super) mod rollback_fixture {
+    use super::*;
+    use std::cell::Cell;
+
+    #[derive(Default)]
+    pub(in crate::server) struct DisposeProbe(pub Cell<usize>);
+
+    #[async_trait::async_trait(?Send)]
+    impl ExecutionRuntimeApi for DisposeProbe {
+        fn id(&self) -> &str {
+            LOCAL_EXECUTOR_ID
+        }
+        fn availability(&self) -> ExecutorAvailability {
+            ExecutorAvailability::Offline
+        }
+        async fn get_info(&self, _: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
+            Err(unavailable())
+        }
+        async fn get_agent_integration(
+            &self,
+            _: &str,
+            _: Option<ExecutorCallOptions>,
+        ) -> ExecutorResult<Rc<AgentIntegration>> {
+            Err(unavailable())
+        }
+        async fn get_project_service(
+            &self,
+            _: Option<ExecutorCallOptions>,
+        ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
+            Err(unavailable())
+        }
+        async fn discover_api_provider_models(
+            &self,
+            _: ApiProviderDiscoveryRequest,
+            _: Option<ExecutorCallOptions>,
+        ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
+            Err(unavailable())
+        }
+        async fn get_files_service(
+            &self,
+            _: Option<ExecutorCallOptions>,
+        ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
+            Err(unavailable())
+        }
+        async fn get_git_service(
+            &self,
+            _: Option<ExecutorCallOptions>,
+        ) -> ExecutorResult<Rc<dyn ExecutionGitService>> {
+            Err(unavailable())
+        }
+        async fn get_gh_service(
+            &self,
+            _: Option<ExecutorCallOptions>,
+        ) -> ExecutorResult<Rc<dyn ExecutionGhService>> {
+            Err(unavailable())
+        }
+        async fn get_terminal_service(
+            &self,
+            _: Option<ExecutorCallOptions>,
+        ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
+            Err(unavailable())
+        }
+        fn on_availability_changed(&self, _: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
+            Box::new(|| {})
+        }
+        async fn dispose(&self) -> ExecutorResult<()> {
+            tokio::task::yield_now().await;
+            self.0.set(self.0.get() + 1);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use garcon_interface::errors::AgentIntegrationErrorCode;
 

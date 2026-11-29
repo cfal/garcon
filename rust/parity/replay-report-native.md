@@ -2,10 +2,10 @@
 
 Build: `native`
 
-Passed: 9780/12625 cases
-Matched natively: 9780/12625 cases
+Passed: 9885/12625 cases
+Matched natively: 9885/12625 cases
 Matched via fallback: 0/12625 cases
-Unported: 2447/12625 cases
+Unported: 2342/12625 cases
 Blocked by an unported step: 118/12625 cases
 After an unported write: 280/12625 cases
 Mismatching: 0/12625 cases
@@ -20,7 +20,7 @@ Mismatching: 0/12625 cases
 | api-providers-management | 3/3 | 3/3 | 0 | 0 | 0 | 0 |
 | api-providers-seeded | 338/371 | 338/371 | 4 | 0 | 29 | 0 |
 | api-providers | 454/458 | 454/458 | 4 | 0 | 0 | 0 |
-| api-session | 174/196 | 174/196 | 15 | 0 | 7 | 0 |
+| api-session | 178/196 | 178/196 | 11 | 0 | 7 | 0 |
 | auth-count-limit | 71/71 | 71/71 | 0 | 0 | 0 | 0 |
 | auth-credentials | 28/28 | 28/28 | 0 | 0 | 0 | 0 |
 | auth-disabled-provisioned | 48/48 | 48/48 | 0 | 0 | 0 | 0 |
@@ -54,8 +54,8 @@ Mismatching: 0/12625 cases
 | executors-seeded | 271/271 | 271/271 | 0 | 0 | 0 | 0 |
 | executors | 600/600 | 600/600 | 0 | 0 | 0 | 0 |
 | exhausted-revisions | 180/243 | 180/243 | 63 | 0 | 0 | 0 |
-| folders-seeded | 39/81 | 39/81 | 42 | 0 | 0 | 0 |
-| folders | 53/112 | 53/112 | 59 | 0 | 0 | 0 |
+| folders-seeded | 81/81 | 81/81 | 0 | 0 | 0 | 0 |
+| folders | 112/112 | 112/112 | 0 | 0 | 0 | 0 |
 | generation-actions | 10/10 | 10/10 | 0 | 0 | 0 | 0 |
 | gh | 13/13 | 13/13 | 0 | 0 | 0 | 0 |
 | git-generation | 1/10 | 1/10 | 9 | 0 | 0 | 0 |
