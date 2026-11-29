@@ -1,6 +1,10 @@
 //! Ports `server-agents/common/src/execution/runtime-events.ts`.
 
-use std::{any::Any, rc::Rc};
+use std::{
+    any::Any,
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
@@ -153,6 +157,36 @@ pub struct AgentRuntimeOperation {
 
 pub fn runtime_operation(run_id: String, publish: AgentRuntimePublisher) -> AgentRuntimeOperation {
     AgentRuntimeOperation { run_id, publish }
+}
+
+/// The original `AgentRuntimeEvent.type` of `event`.
+pub fn runtime_event_type(event: &AgentRuntimeEvent) -> &'static str {
+    match event {
+        AgentRuntimeEvent::Rows { .. } => "rows",
+        AgentRuntimeEvent::Session { .. } => "session",
+        AgentRuntimeEvent::Notice { .. } => "notice",
+        AgentRuntimeEvent::Permission { .. } => "permission",
+        AgentRuntimeEvent::RunEnded { .. } => "run-ended",
+        AgentRuntimeEvent::Steerable => "steerable",
+    }
+}
+
+/// Publishes `event` through `publish`. A publisher that panics is contained,
+/// as the original contains a thrown exception, and its message is returned.
+pub fn publish_contained(
+    publish: &AgentRuntimePublisher,
+    event: AgentRuntimeEvent,
+) -> Option<String> {
+    catch_unwind(AssertUnwindSafe(|| publish(event)))
+        .err()
+        .map(|payload| {
+            payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("Unknown error")
+                .to_owned()
+        })
 }
 
 #[async_trait(?Send)]
