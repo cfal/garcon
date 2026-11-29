@@ -162,10 +162,12 @@ impl TranscriptClearExecution for Execution {
 
 struct Fixture {
     store: Rc<TranscriptLedgerStore>,
+    ledger: Rc<TranscriptLedgerService>,
     registry: Rc<Registry>,
     execution: Rc<Execution>,
     clear: Rc<TranscriptClearService>,
     reopened: Rc<Cell<usize>>,
+    reopen_fails: Rc<Cell<bool>>,
     transferring: Rc<Cell<bool>>,
     mutation_lock: Rc<KeyedLock>,
 }
@@ -214,9 +216,12 @@ fn fixture_with_replacement(root: &Path, replacement: &str) -> Fixture {
     let execution = Rc::new(Execution::default());
     let reopened = Rc::new(Cell::new(0));
     let count = reopened.clone();
+    let reopen_fails = Rc::new(Cell::new(false));
+    let fail = reopen_fails.clone();
     let transferring = Rc::new(Cell::new(false));
     let pending = transferring.clone();
     let mutation_lock = Rc::new(KeyedLock::new());
+    let reopen_ledger = ledger.clone();
     let clear = Rc::new(TranscriptClearService::new(TranscriptClearOptions {
         ledger: ledger.clone(),
         registry: registry.clone(),
@@ -228,7 +233,10 @@ fn fixture_with_replacement(root: &Path, replacement: &str) -> Fixture {
         execution: execution.clone(),
         reopen_producer: Rc::new(move |id| {
             count.set(count.get() + 1);
-            let _ = ledger.open_producer(id, "shell")?;
+            if fail.get() {
+                return Err("synthetic reopen failure".into());
+            }
+            let _ = reopen_ledger.open_producer(id, "shell")?;
             Ok(())
         }),
         chat_mutation_lock: mutation_lock.clone(),
@@ -238,10 +246,12 @@ fn fixture_with_replacement(root: &Path, replacement: &str) -> Fixture {
     }));
     Fixture {
         store,
+        ledger,
         registry,
         execution,
         clear,
         reopened,
+        reopen_fails,
         transferring,
         mutation_lock,
     }
@@ -397,12 +407,27 @@ async fn clear_refuses_ownership_before_reservation_and_rechecks_queue_and_water
 }
 
 #[tokio::test]
-async fn clear_reports_an_unknown_outcome_when_release_fails_after_cutover() {
+async fn reports_an_unknown_result_for_release_failure_after_promotion() {
+    assert_unknown_after_promotion(false, true, "synthetic release failure").await;
+}
+
+#[tokio::test]
+async fn reports_an_unknown_result_for_reopen_failure_after_promotion() {
+    assert_unknown_after_promotion(true, false, "synthetic reopen failure").await;
+}
+
+#[tokio::test]
+async fn reports_the_release_failure_as_unknown_when_reopening_also_fails_after_promotion() {
+    assert_unknown_after_promotion(true, true, "synthetic release failure").await;
+}
+
+async fn assert_unknown_after_promotion(reopen_fails: bool, release_fails: bool, cause: &str) {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let f = fixture(root.path());
-            f.execution.release_fails.set(true);
+            f.reopen_fails.set(reopen_fails);
+            f.execution.release_fails.set(release_fails);
             let failure = f
                 .clear
                 .clear(
@@ -414,12 +439,67 @@ async fn clear_reports_an_unknown_outcome_when_release_fails_after_cutover() {
             let failure = as_domain_error(failure.as_ref()).unwrap();
             assert_eq!(failure.code, ErrorCode::TRANSCRIPT_CLEAR_OUTCOME_UNKNOWN);
             assert!(!failure.retryable);
+            assert_eq!(failure.cause.as_ref().unwrap().to_string(), cause);
             assert_eq!(
                 f.store.high_watermark(CHAT).unwrap().view_id.as_str(),
                 REPLACEMENT
             );
             assert_eq!(f.reopened.get(), 1);
             assert_eq!(f.execution.released.get(), 1);
+            f.store.close_chat(CHAT).unwrap();
+            let after_reopen = f.store.high_watermark(CHAT).unwrap();
+            assert_eq!(after_reopen.view_id.as_str(), REPLACEMENT);
+            assert!(
+                garcon_ledger::presentation::ledger_rows_to_messages(
+                    CHAT,
+                    &f.store.current_rows(CHAT).unwrap()
+                )
+                .is_empty()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn preserves_history_and_reopens_publication_after_flush_failure() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = fixture(root.path());
+            let original_producer = f.ledger.open_producer(CHAT, "shell").unwrap();
+            let before = snapshot(&f.store).await;
+            f.registry.flush_hook.replace(Some(Box::new(|| {
+                Box::pin(ready(Err("synthetic registry flush failure".into())))
+            })));
+            let error = f
+                .clear
+                .clear(
+                    request(&f.store, ClearChatTarget::All),
+                    CancellationToken::new(),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "synthetic registry flush failure");
+            assert_eq!(snapshot(&f.store).await, before);
+            assert_eq!(f.reopened.get(), 1);
+            assert_eq!(f.execution.released.get(), 1);
+            assert!(original_producer.closed());
+            let Err(duplicate) = f.ledger.open_producer(CHAT, "shell") else {
+                panic!("publication was not reopened");
+            };
+            assert_eq!(
+                duplicate.to_string(),
+                format!("Transcript producer sink is already open for {CHAT}")
+            );
+            assert!(
+                f.clear
+                    .clear(
+                        request(&f.store, ClearChatTarget::All),
+                        CancellationToken::new()
+                    )
+                    .await
+                    .is_ok()
+            );
         })
         .await;
 }

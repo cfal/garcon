@@ -1,7 +1,8 @@
-use std::{future::ready, path::Path, process::Command, rc::Rc, time::Duration};
+use std::{future::ready, path::Path, process::Command, rc::Rc, sync::Arc, time::Duration};
 
 use garcon_chats::{shares::page::SharePage, transcript_rendering::TranscriptRenderingWorker};
 use garcon_contract::{chat_types::parse_chat_message, share_types::SharedChatOrigin};
+use garcon_js::clock::ManualClock;
 use garcon_ledger::{
     codec::StoredLedgerRow,
     contracts::{LedgerRowData, LedgerRowDraft, transcript_view_id},
@@ -91,6 +92,114 @@ fn publication(last_ordinal: u64) -> SharePublication {
         }),
         content_start_ordinal: 3,
     }
+}
+
+async fn publish_for(store: &ShareStore, chat_id: &str, rows: &[StoredLedgerRow]) -> String {
+    let mut request = publication(rows.len() as u64);
+    request.chat_id = chat_id.into();
+    store
+        .publish(chat_id, request, rows.to_vec(), None)
+        .await
+        .unwrap()
+        .share_token
+}
+
+#[tokio::test]
+async fn does_not_cache_snapshots_exceeding_the_byte_budget() {
+    let root = tempfile::tempdir().unwrap();
+    write(root.path());
+    let mut options = ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new()));
+    options.cache_bytes = 1;
+    let store = ShareStore::new(root.path(), options);
+    store.init().await.unwrap();
+    let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
+
+    let first = store.get_messages(&token, None).await.unwrap().unwrap();
+    let second = store.get_messages(&token, None).await.unwrap().unwrap();
+    assert!(!first.messages.is_empty());
+    assert_eq!(first.messages, second.messages);
+    assert!(!Arc::ptr_eq(&first, &second));
+}
+
+#[tokio::test]
+async fn evicts_least_recently_read_snapshots_when_their_combined_bytes_exceed_the_budget() {
+    let root = tempfile::tempdir().unwrap();
+    write(root.path());
+    let rows = stored_rows(root.path()).await;
+    let rendering = Rc::new(TranscriptRenderingWorker::new());
+    let writer = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+    writer.init().await.unwrap();
+    let a = publish_for(&writer, CHAT, &rows).await;
+    let b = publish_for(&writer, "1795856400000001", &rows).await;
+    let c = publish_for(&writer, "1795856400000002", &rows).await;
+    let clock = Rc::new(ManualClock::new(0));
+    let mut options = ShareStoreOptions::new(rendering);
+    // Two equal ASCII snapshots fit their UTF-16 cache budget; three do not.
+    let snapshot_bytes = root
+        .path()
+        .join("shares")
+        .join(format!("{a}.ndjson"))
+        .metadata()
+        .unwrap()
+        .len();
+    options.cache_bytes = 5 * usize::try_from(snapshot_bytes).unwrap();
+    options.clock = clock.clone();
+    let store = ShareStore::new(root.path(), options);
+    store.init().await.unwrap();
+
+    let first_a = store.get_messages(&a, None).await.unwrap().unwrap();
+    clock.advance(1);
+    let first_b = store.get_messages(&b, None).await.unwrap().unwrap();
+    clock.advance(1);
+    let accessed_a = store.get_messages(&a, None).await.unwrap().unwrap();
+    assert!(Arc::ptr_eq(&first_a, &accessed_a));
+    clock.advance(1);
+    let first_c = store.get_messages(&c, None).await.unwrap().unwrap();
+    assert!(Arc::ptr_eq(
+        &first_c,
+        &store.get_messages(&c, None).await.unwrap().unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        &first_a,
+        &store.get_messages(&a, None).await.unwrap().unwrap()
+    ));
+    let reread_b = store.get_messages(&b, None).await.unwrap().unwrap();
+    assert!(!Arc::ptr_eq(&first_b, &reread_b));
+    assert_eq!(first_b.messages, reread_b.messages);
+}
+
+#[tokio::test]
+async fn rejects_paged_snapshots_with_a_truncated_message_count() {
+    let root = tempfile::tempdir().unwrap();
+    write(root.path());
+    let store = ShareStore::new(
+        root.path(),
+        ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
+    );
+    store.init().await.unwrap();
+    let token = publish_for(&store, CHAT, &stored_rows(root.path()).await).await;
+    let path = root.path().join("shares").join(format!("{token}.ndjson"));
+    let snapshot = std::fs::read_to_string(&path).unwrap();
+    let body = snapshot.trim_end_matches('\n');
+    let (shorter, _) = body.rsplit_once('\n').unwrap();
+    for invalid in [shorter, &format!("{body}\n{{}}")] {
+        std::fs::write(&path, invalid).unwrap();
+        assert!(
+            store
+                .get_messages(&token, Some(&|_| 0..1))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    std::fs::write(&path, snapshot).unwrap();
+    let page = store
+        .get_messages(&token, Some(&|_| 0..1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.messages.len(), 1);
 }
 
 async fn render(root: &Path) -> Value {

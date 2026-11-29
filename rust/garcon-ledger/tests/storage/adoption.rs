@@ -29,10 +29,13 @@ use garcon_ledger::{
         TranscriptAdoptionService, TranscriptFrozenHistory, TranscriptSessionCache,
     },
     contracts::transcript_view_id,
+    errors::{LedgerError, safe_fence_diagnostic},
     sqlite_operations::LedgerResult,
     store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions},
+    view_reader::{TranscriptHistoryUnavailableError, TranscriptViewReader},
 };
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 const CHAT: &str = "1795856400000000";
@@ -42,11 +45,13 @@ const AT: &str = "2026-11-28T09:00:00.000Z";
 struct Registry {
     entry: RefCell<RegisteredTranscriptChat<()>>,
     repairs: Cell<u32>,
+    removed: Cell<bool>,
 }
 
 impl TranscriptAdoptionRegistry<()> for Registry {
     fn get_chat(&self, chat_id: &str) -> Option<RegisteredTranscriptChat<()>> {
-        matches!(chat_id, CHAT | "unrelated").then(|| self.entry.borrow().clone())
+        (matches!(chat_id, CHAT | "unrelated") && !(chat_id == CHAT && self.removed.get()))
+            .then(|| self.entry.borrow().clone())
     }
 
     fn update_session_cache(&self, _: &str, cache: TranscriptSessionCache) -> LedgerResult<()> {
@@ -168,6 +173,7 @@ struct Frozen {
     calls: Cell<u32>,
     unavailable: Cell<bool>,
     replacement: RefCell<Option<Rc<Registry>>>,
+    hold_next: RefCell<Option<oneshot::Receiver<()>>>,
 }
 
 impl TranscriptFrozenHistory<()> for Frozen {
@@ -184,8 +190,13 @@ impl TranscriptFrozenHistory<()> for Frozen {
         if let Some(registry) = self.replacement.take() {
             registry.entry.borrow_mut().ownership_epoch = "new-owner".into();
         }
-        Box::pin(async {
-            tokio::task::yield_now().await;
+        let gate = self.hold_next.take();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.await?;
+            } else {
+                tokio::task::yield_now().await;
+            }
             if self.unavailable.get() {
                 return Err(Box::<dyn std::error::Error>::from("PRIVATE frozen text"));
             }
@@ -238,6 +249,7 @@ fn fixture(root: &Path, read: bool) -> Fixture {
             quarantine: None,
         }),
         repairs: Cell::default(),
+        removed: Cell::default(),
     });
     let integrations = Rc::new(Integrations {
         history: Rc::new(History::default()),
@@ -441,4 +453,101 @@ async fn genesis_rechecks_ownership_before_creating_a_view() {
     assert!(f.store.existing_current_view(CHAT).unwrap().is_none());
     assert_eq!(f.adopted.get(), 0);
     assert!(f.adoption.ensure(CHAT, None).await.is_ok());
+}
+
+#[tokio::test]
+async fn runs_lazy_adoption_only_once_under_concurrent_first_opens() {
+    let root = tempfile::tempdir().unwrap();
+    let f = fixture(root.path(), false);
+    let (release, gate) = oneshot::channel();
+    f.frozen.hold_next.replace(Some(gate));
+    let mut first = std::pin::pin!(f.adoption.ensure(CHAT, None));
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    assert_eq!(f.frozen.calls.get(), 1);
+    let mut second = std::pin::pin!(f.adoption.ensure(CHAT, None));
+    assert!(futures::poll!(second.as_mut()).is_pending());
+    assert_eq!(f.frozen.calls.get(), 1);
+    assert_eq!(f.integrations.history.calls.get(), 0);
+    assert!(f.store.current_view(CHAT).unwrap().is_none());
+    release.send(()).unwrap();
+
+    let adopted = first.await.unwrap();
+    assert_eq!(second.await.unwrap(), adopted);
+    assert_eq!(f.adoption.ensure(CHAT, None).await.unwrap(), adopted);
+    assert_eq!(f.frozen.calls.get(), 1);
+    assert_eq!(f.integrations.history.calls.get(), 1);
+    assert_eq!(f.adopted.get(), 1);
+}
+
+#[tokio::test]
+async fn does_not_recreate_a_deleted_ledger_when_a_queued_adoption_acquires_the_lock() {
+    let root = tempfile::tempdir().unwrap();
+    let f = fixture(root.path(), false);
+    let (release, gate) = oneshot::channel();
+    f.frozen.hold_next.replace(Some(gate));
+    let mut first = std::pin::pin!(f.adoption.ensure(CHAT, None));
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    let mut queued = std::pin::pin!(f.adoption.ensure(CHAT, None));
+    assert!(futures::poll!(queued.as_mut()).is_pending());
+    assert_eq!(f.frozen.calls.get(), 1);
+
+    f.registry.removed.set(true);
+    f.store.delete_chat(CHAT).unwrap();
+    release.send(()).unwrap();
+    assert_eq!(
+        first.await.unwrap_err().to_string(),
+        format!("Chat ownership changed while adopting {CHAT}")
+    );
+    assert_eq!(
+        queued.await.unwrap_err().to_string(),
+        format!("Cannot adopt transcript for unknown chat {CHAT}")
+    );
+    assert_eq!(f.frozen.calls.get(), 1);
+    assert_eq!(f.adopted.get(), 0);
+    assert!(!root.path().join(CHAT).exists());
+}
+
+#[tokio::test]
+async fn rejects_an_unregistered_chat_without_materializing_its_ledger() {
+    let root = tempfile::tempdir().unwrap();
+    let f = fixture(root.path(), false);
+    assert_eq!(
+        f.adoption
+            .ensure("missing", None)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "Cannot adopt transcript for unknown chat missing"
+    );
+    assert!(!root.path().join("missing").exists());
+    assert_eq!(f.frozen.calls.get(), 0);
+    assert_eq!(f.adopted.get(), 0);
+}
+
+#[tokio::test]
+async fn tlv5_l11_02_corrupt_open_never_imports_available_history_or_rewrites_the_file() {
+    let root = tempfile::tempdir().unwrap();
+    let f = fixture(root.path(), false);
+    let directory = root.path().join(CHAT);
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("ledger.sqlite");
+    let corrupt = b"not a SQLite database";
+    std::fs::write(&path, corrupt).unwrap();
+
+    let error = f.adoption.ensure(CHAT, None).await.unwrap_err();
+    assert!(error.is::<LedgerError>());
+    assert_eq!(
+        safe_fence_diagnostic(error.as_ref()).cause_code,
+        "SQLITE_NOTADB"
+    );
+    let reader = TranscriptViewReader::new(f.store.clone(), Rc::new(f.adoption));
+    let error = reader
+        .page(CHAT, garcon_js::Number(1.0), None, None, None)
+        .await
+        .unwrap_err();
+    assert!(error.is::<TranscriptHistoryUnavailableError>());
+    assert_eq!(f.frozen.calls.get(), 0);
+    assert_eq!(f.integrations.history.calls.get(), 0);
+    assert_eq!(f.adopted.get(), 0);
+    assert_eq!(std::fs::read(path).unwrap(), corrupt);
 }
