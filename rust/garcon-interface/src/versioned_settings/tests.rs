@@ -32,7 +32,10 @@ async fn validates_envelopes_values_and_patches_without_mutating_inputs() {
             IndexMap::from([("count".into(), Opaque::parse("2").unwrap())]),
         )
         .unwrap();
-    assert_eq!(defaults, envelope("test", 1, r#"{"mode":"fast","count":1}"#));
+    assert_eq!(
+        defaults,
+        envelope("test", 1, r#"{"mode":"fast","count":1}"#)
+    );
     assert_eq!(settings.defaults().unwrap(), defaults);
     assert_eq!(patched, envelope("test", 1, r#"{"mode":"fast","count":2}"#));
     assert_eq!(settings.migrate(patched.clone()).await.unwrap(), patched);
