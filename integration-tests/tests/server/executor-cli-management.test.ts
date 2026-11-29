@@ -1,10 +1,14 @@
 import { expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ExecutorConnection, ExecutorSnapshot } from '../../../common/executors.js';
 import { discoverRuntime } from '../../../cli/discovery.js';
 import { GarconClient } from '../../../cli/garcon-client.js';
 import { withCliFixture, runCli } from '../../support/cli-fixture.js';
+import { ExecutionBackendFixture } from '../../support/execution-backend.js';
+import type { IntegrationDirectories } from '../../support/integration-fixture.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 
 for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
@@ -109,6 +113,57 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
 }
 
 for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+  test(`CLI dispatch preserves the live grant and ticket actor (${executionBackend})`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'garcon-cli-dispatch-'));
+    function directories(root: string): IntegrationDirectories {
+      return { root, config: join(root, 'config'), workspace: join(root, 'workspace'),
+        project: join(root, 'project'), home: join(root, 'home') };
+    }
+    const controller = directories(join(root, 'controller'));
+    const worker = directories(join(root, 'worker'));
+    const backend = new ExecutionBackendFixture(executionBackend, worker, {});
+    try {
+      await Promise.all([controller, worker].flatMap(dirs =>
+        Object.values(dirs).map(directory => mkdir(directory, { recursive: true }))));
+      const process = await backend.start({
+        repoRoot: fileURLToPath(new URL('../../..', import.meta.url)),
+        configDir: controller.config, workspaceDir: controller.workspace,
+        projectDir: controller.project, homeDir: controller.home,
+      });
+      try {
+        const discover = () => discoverRuntime({ configDir: worker.config, runtime: 'executor' });
+        const setGrant = async (allowControllerCli: boolean) => {
+          const response = await fetch(`${process.baseUrl}/api/v1/executors/${backend.executorId}`, {
+            method: 'PATCH', headers: { authorization: `Bearer ${process.authToken}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ allowControllerCli }),
+          });
+          expect(response.status, await response.text()).toBe(200);
+        };
+        expect(await throwingRejectionOf(discover())).toThrow('HTTP 403');
+        await setGrant(true);
+        const connection = await discover();
+        expect(connection.defaultExecutorId).toBe(backend.executorId);
+        const client = new GarconClient(connection);
+        const { storeId } = await client.getTicketBootstrap();
+        const mutate = (title: string) => client.mutateTicket({
+          requestId: crypto.randomUUID(), expectedStoreId: storeId,
+          payload: { action: 'create', input: { project: 'fixture', title } },
+        });
+        expect(await throwingRejectionOf(mutate('Synthetic invalid \ud800'))).toThrow('title must be well-formed Unicode text');
+        const created = await mutate('Synthetic replacement \ufffd');
+        expect(created.ticket).toMatchObject({
+          title: 'Synthetic replacement \ufffd',
+          createdBy: { kind: 'executor', executorId: backend.executorId },
+        });
+        await setGrant(false);
+        expect(await throwingRejectionOf(discover())).toThrow('HTTP 403');
+      } finally { await process.stop(); }
+    } finally {
+      try { await backend.stop(); }
+      finally { await rm(root, { recursive: true, force: true }); }
+    }
+  }, 60_000);
+
   test(`CLI management preserves active work and restart fencing (${executionBackend})`, async () => {
     await withCliFixture(`executor-cli-fences-${executionBackend}`, async fixture => {
       const origin = fixture.client.executorId;

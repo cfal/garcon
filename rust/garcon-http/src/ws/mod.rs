@@ -13,4 +13,5 @@ pub use chat_reload::ChatReloadHandler;
 pub use chat_session_state::{BrowserChatServices, ChatSessionState, ChatSessionStateHandler};
 pub use chat_subscribe::{ChatSubscribeHandler, ChatSubscriptions};
 pub use server_sockets::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets};
-pub(crate) use upgrade::upgrade_target;
+pub use upgrade::ExecutorSockets;
+pub(crate) use upgrade::{UpgradeTarget, upgrade_target};
