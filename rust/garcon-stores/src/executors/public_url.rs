@@ -1,8 +1,7 @@
 //! Public addresses used to advertise executor connections.
 
 use garcon_base::domain_error::DomainError;
-use garcon_js::trim;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use garcon_js::{encode_uri_component, trim};
 use url::{Position, Url};
 
 pub fn parse_public_url(value: &str) -> Result<Url, DomainError> {
@@ -45,18 +44,8 @@ pub fn request_public_url(
 }
 
 pub fn executor_public_url(base: &str, id: &str) -> Result<Url, DomainError> {
-    const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
-        .remove(b'-')
-        .remove(b'_')
-        .remove(b'.')
-        .remove(b'!')
-        .remove(b'~')
-        .remove(b'*')
-        .remove(b'\'')
-        .remove(b'(')
-        .remove(b')');
     let mut url = parse_public_url(base)?
-        .join(&format!("executor/{}", utf8_percent_encode(id, COMPONENT)))
+        .join(&format!("executor/{}", encode_uri_component(id)))
         .map_err(|_| DomainError::new_validation("Invalid executor address"))?;
     let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
     url.set_scheme(scheme)

@@ -1,6 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io,
     path::PathBuf,
     pin::Pin,
@@ -29,7 +29,7 @@ use tokio::{
     task::AbortHandle,
 };
 
-use crate::spawn_failure::spawn_failure;
+use crate::spawn_failure::spawn_failure_in;
 
 const INITIAL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -701,12 +701,19 @@ fn spawn_login_process(
         .args(command.args)
         .current_dir(options.cwd)
         .env_clear()
-        .envs(options.env)
+        .envs(&options.env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| spawn_failure(&command.executable, error))?;
+        .map_err(|error| {
+            let path = options
+                .env
+                .get(OsStr::new("PATH"))
+                .or_else(|| options.env.get(OsStr::new("Path")))
+                .map(OsString::as_os_str);
+            spawn_failure_in(&command.executable, path, error)
+        })?;
     let stdin = process
         .stdin
         .take()

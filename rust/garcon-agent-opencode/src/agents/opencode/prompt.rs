@@ -1,8 +1,9 @@
 //! Ports `server-agents/opencode/src/agents/opencode/prompt.ts`.
 
+use garcon_js::json::is_truthy;
 use serde_json::{Map, Value};
 
-use crate::js::{prop, truthy};
+use crate::js::prop;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenCodeModel {
@@ -59,7 +60,7 @@ pub fn build_prompt_body(
                 ("mime".to_owned(), prop(attachment, "mimeType").clone()),
                 ("url".to_owned(), prop(attachment, "data").clone()),
             ]);
-            if truthy(name) {
+            if is_truthy(name) {
                 file_part.insert("filename".to_owned(), name.clone());
             }
             Value::Object(file_part)

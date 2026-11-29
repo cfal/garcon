@@ -1,7 +1,7 @@
 use std::{cell::RefCell, error::Error, rc::Rc, time::Duration};
 
 use futures::future::LocalBoxFuture;
-use garcon_base::errors::NamedError;
+use garcon_base::errors::abort_error;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
@@ -237,16 +237,7 @@ impl ClaudeControlBroker {
 }
 
 fn control_cancellation_error(make_error: Option<&CancellationError>) -> Box<dyn Error> {
-    make_error.map_or_else(
-        || {
-            Box::new(NamedError {
-                name: "AbortError".to_owned(),
-                message: "The operation was aborted.".to_owned(),
-                code: None,
-            }) as Box<dyn Error>
-        },
-        |make_error| make_error(),
-    )
+    make_error.map_or_else(abort_error, |make_error| make_error())
 }
 
 #[cfg(test)]

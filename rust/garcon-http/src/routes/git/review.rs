@@ -6,14 +6,14 @@ use garcon_contract::{
     git_diagnostics::{GitOperationDiagnostics, GitReviewRoutePhase, GitReviewRoutePhaseName},
     git_request_validation::is_git_document_ref,
 };
-use garcon_js::Number;
+use garcon_js::{Number, json::is_truthy};
 use http::{Response, header::CONTENT_TYPE};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::http_route_types::RouteResult;
 
-use super::request_fields::{GitInputError, number_in_range, truthy};
+use super::request_fields::{GitInputError, number_in_range};
 
 pub(super) fn request_fields(
     method: GitMethod,
@@ -94,9 +94,9 @@ pub(super) fn request_fields(
             let selection = method == StageSelection;
             let index_field = if selection { "selection" } else { "hunkIndex" };
             if text("file").is_none()
-                || !truthy(field("mode"))
+                || !is_truthy(field("mode"))
                 || if selection {
-                    !truthy(field(index_field))
+                    !is_truthy(field(index_field))
                 } else {
                     !fields.contains_key(index_field)
                 }

@@ -1,7 +1,7 @@
 use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 
 use futures::future::FutureExt;
-use garcon_base::errors::NamedError;
+use garcon_base::errors::abort_error;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
@@ -68,7 +68,7 @@ pub async fn run_claude_single_query_process(
         tokio::select! {
             biased;
             result = &mut output => result,
-            () = options.signal.cancelled() => Err(abort_error().into()),
+            () = options.signal.cancelled() => Err(abort_error()),
         }
     };
     let (stdout, stderr, exit_code) = match result {
@@ -131,15 +131,7 @@ fn check_aborted(signal: &CancellationToken) -> ExecutorResult<()> {
     if !signal.is_cancelled() {
         return Ok(());
     }
-    Err(abort_error().into())
-}
-
-fn abort_error() -> NamedError {
-    NamedError {
-        name: "AbortError".to_owned(),
-        message: "The operation was aborted.".to_owned(),
-        code: None,
-    }
+    Err(abort_error())
 }
 
 async fn terminate_failed_process(
@@ -190,6 +182,8 @@ async fn read_bounded_output(
 #[cfg(test)]
 mod tests {
     use std::{cell::RefCell, path::Path};
+
+    use garcon_base::errors::NamedError;
 
     use super::*;
 

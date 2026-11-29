@@ -7,7 +7,10 @@ use garcon_base::{
     event_loop::EventLoopSteps,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{date_parse::date_parse, json::as_number};
+use garcon_js::{
+    date_parse::date_parse,
+    json::{as_number, is_truthy},
+};
 use serde_json::{Value, json};
 
 pub fn is_pi_session_entry(value: &Value) -> bool {
@@ -42,16 +45,6 @@ impl<'a> From<Option<&'a Value>> for EntryKey<'a> {
             Some(Value::String(value)) => Self::String(value),
             Some(value) => Self::Object(std::ptr::from_ref(value)),
         }
-    }
-}
-
-pub(crate) fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(value) => !value.is_empty(),
-        Value::Number(value) => value.as_f64().is_some_and(|value| value != 0.0),
-        Value::Array(_) | Value::Object(_) => true,
     }
 }
 
@@ -111,7 +104,7 @@ async fn active_context_entries<'a>(
         reverse_path.push(entry);
         current = entry
             .get("parentId")
-            .filter(|parent| truthy(parent))
+            .filter(|parent| is_truthy(parent))
             .and_then(|parent| by_id.get(&EntryKey::from(Some(parent))).copied());
         steps.next().await;
     }
@@ -228,7 +221,7 @@ fn entry_messages(entry: &Value) -> Vec<Value> {
             copy_fields(entry, &mut message, &["display", "details"]);
             message
         }
-        Some("branch_summary") if truthy(&entry["summary"]) => {
+        Some("branch_summary") if is_truthy(&entry["summary"]) => {
             let mut message = json!({ "role": "branchSummary" });
             copy_fields(entry, &mut message, &["summary", "fromId"]);
             message
@@ -237,7 +230,7 @@ fn entry_messages(entry: &Value) -> Vec<Value> {
             let mut summary = json!({ "role": "compactionSummary" });
             copy_fields(entry, &mut summary, &["summary", "tokensBefore"]);
             summary["timestamp"] = entry_timestamp(entry);
-            return if truthy(&entry["systemMessage"]) {
+            return if is_truthy(&entry["systemMessage"]) {
                 vec![entry["systemMessage"].clone(), summary]
             } else {
                 vec![summary]

@@ -11,12 +11,12 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::{
     AgentSteerFailureOutcome, AgentSteerRejectionReason, AgentSteerResult,
 };
+use garcon_js::json::is_truthy;
 use indexmap::IndexSet;
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, spawn_local};
 
 use super::errors::{as_rpc_error, boxed, plain_error, shared_error};
-use super::json_values::is_truthy;
 use super::policy::AcpSteeringProtocol;
 use super::protocol::AcpSessionPromptResult;
 use super::runtime_helpers::humanize_error;

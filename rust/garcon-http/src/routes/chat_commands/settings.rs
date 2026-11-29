@@ -258,7 +258,7 @@ fn optional_string(body: &Value, field: &str) -> OptionalNullable<String> {
 fn settings_error(error: &(dyn Error + 'static)) -> RouteResult {
     if error.is::<ModelSelectionError>() {
         return Ok(json_error(
-            &error.to_string(),
+            error.to_string(),
             422.0,
             Some("MODEL_SELECTION_ERROR"),
             None,

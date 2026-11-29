@@ -9,11 +9,12 @@ use futures::stream::LocalBoxStream;
 use garcon_agents_common::shared::provider_http::{self, Method, Response, StatusCode, header};
 use garcon_base::errors::{ErrorInput, NamedError, error_message};
 use garcon_interface::resources::ExecutorResult;
+use garcon_js::{encode_uri_component, json::is_truthy};
 use serde_json::{Map, Value, json};
 
 use super::sdk_result::OpenCodeSdkResult;
 use super::sse_events::read_sdk_events;
-use crate::js::{AbortSignal, error, error_of, string_of, truthy};
+use crate::js::{AbortSignal, error, error_of, string_of};
 
 pub type OpenCodeEnvelopes = LocalBoxStream<'static, ExecutorResult<Value>>;
 
@@ -341,7 +342,11 @@ async fn decode_response(response: Response) -> ExecutorResult<OpenCodeSdkResult
         Ok(body) if !body.is_null() => body,
         _ => Value::String(text.into_owned()),
     };
-    let error = if truthy(&body) { body } else { empty_object() };
+    let error = if is_truthy(&body) {
+        body
+    } else {
+        empty_object()
+    };
     Ok(OpenCodeSdkResult::failure(error, status.as_u16()))
 }
 
@@ -351,21 +356,6 @@ fn decode_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
 
 fn empty_object() -> Value {
     Value::Object(Map::new())
-}
-
-fn encode_uri_component(text: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push('%');
-            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-            encoded.push(char::from(HEX[usize::from(byte & 0xf)]));
-        }
-    }
-    encoded
 }
 
 #[cfg(test)]

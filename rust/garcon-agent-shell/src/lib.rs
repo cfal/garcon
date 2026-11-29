@@ -17,7 +17,7 @@ use garcon_agents_common::{
     migration::version_1_record_migration::Version1RecordMigration,
     settings::versioned_settings::VersionedSettings,
 };
-use garcon_base::errors::NamedError;
+use garcon_base::errors::abort_error;
 use garcon_contract::{
     agent_integration::{
         AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
@@ -314,12 +314,7 @@ impl AgentNativeSessionAccess for ShellNativeAccess {
 
 fn check_signal(signal: &CancellationToken) -> ExecutorResult<()> {
     if signal.is_cancelled() {
-        return Err(NamedError {
-            name: "AbortError".to_owned(),
-            message: "The operation was aborted.".to_owned(),
-            code: None,
-        }
-        .into());
+        return Err(abort_error());
     }
     Ok(())
 }

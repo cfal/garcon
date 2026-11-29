@@ -5,7 +5,7 @@ use garcon_contract::{
 };
 use garcon_js::{
     clock::{Clock, InvalidTimeValue, to_iso_string},
-    json::{Opaque, as_number},
+    json::{Opaque, is_truthy},
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -249,7 +249,7 @@ pub fn build_approval_response(
             if decision.allow {
                 let requested = &pending.params["permissions"];
                 for key in ["network", "fileSystem"] {
-                    if let Some(value) = requested.get(key).filter(|value| truthy(value)) {
+                    if let Some(value) = requested.get(key).filter(|value| is_truthy(value)) {
                         permissions.insert(key.into(), value.clone());
                     }
                 }
@@ -309,14 +309,4 @@ fn network_approval_label(context: &Value) -> Option<String> {
 
 fn nonempty_string(value: &Value) -> Option<&str> {
     value.as_str().filter(|value| !value.is_empty())
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(value) => !value.is_empty(),
-        Value::Number(_) => as_number(value).is_some_and(|value| value != 0.0),
-        Value::Array(_) | Value::Object(_) => true,
-    }
 }

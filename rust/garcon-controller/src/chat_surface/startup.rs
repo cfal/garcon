@@ -9,7 +9,7 @@ use crate::search::startup::{SearchSurface, SearchSurfaceOptions};
 use async_trait::async_trait;
 use garcon_base::{
     KeyedLock,
-    errors::NamedError,
+    errors::abort_error,
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_logger},
     subscription::Subscription,
@@ -43,8 +43,8 @@ use garcon_http::{
     compose_routes::{DuplicateRoute, RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
-        chat_archive::create_chat_archive_routes, chat_commands::ForkHandoffRoutes,
-        shares::SharedPageOptions,
+        chat_commands::ForkHandoffRoutes, chat_order::ChatOrderRoutes,
+        chat_read::create_chat_read_routes, shares::SharedPageOptions,
     },
     server_event_wiring::ServerEventWiring,
     terminal_controller::TerminalController,
@@ -204,12 +204,7 @@ pub(crate) async fn start_chat_surface(
             let access = provider_access.clone();
             Box::pin(async move {
                 if request.signal.is_cancelled() {
-                    return Err(NamedError {
-                        name: "AbortError".into(),
-                        message: "The operation was aborted.".into(),
-                        code: None,
-                    }
-                    .into());
+                    return Err(abort_error());
                 }
                 Ok(Some(
                     access.resolve_credential(&executor, &request.reference)?,
@@ -334,12 +329,15 @@ pub(crate) async fn start_chat_surface(
         let surface = surface?;
         let routes = compose_routes([
             &surface.routes,
-            &create_chat_archive_routes(
-                &chats,
-                &settings,
-                &opened.chat_mutation_lock,
-                &order_tasks,
-            ),
+            &Rc::new(ChatOrderRoutes {
+                registry: chats.clone(),
+                settings: settings.clone(),
+                metadata: opened.metadata.clone(),
+                chat_mutation_lock: opened.chat_mutation_lock.clone(),
+                pending: order_tasks.clone(),
+            })
+            .routes(),
+            &create_chat_read_routes(&chats, clock.clone()),
         ])?;
         let sockets = bind_browser(
             BrowserChatServices {
@@ -700,6 +698,7 @@ impl StartedChatSurface {
     }
 
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
+        self.order_tasks.close();
         self.startup_tasks.close();
         self.carryover.quiesce();
         let reserved = self.execution.coordinator.begin_shutdown();
@@ -727,10 +726,12 @@ impl StartedChatSurface {
         &self.startup_tasks
     }
 
+    #[cfg(test)]
+    pub(crate) fn order_tasks(&self) -> &TaskTracker {
+        &self.order_tasks
+    }
+
     pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
-        self.order_tasks.close();
-        self.order_tasks.wait().await;
-        drop(self.settings_changes);
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.reader.close();
@@ -743,6 +744,7 @@ impl StartedChatSurface {
         );
         self.artifacts.close().await;
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            self.order_tasks.wait().await;
             self.startup_tasks.wait().await;
             self.execution.handoffs.wait_for_recovery().await;
             record_error(
@@ -761,6 +763,7 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         );
         (self.off_permissions)();
+        drop(self.settings_changes);
         self.execution.unsubscribe();
         self.search.close().await;
         self.carryover.close();

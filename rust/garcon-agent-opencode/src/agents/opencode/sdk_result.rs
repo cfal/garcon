@@ -3,9 +3,10 @@
 use std::{fmt, ops::Deref};
 
 use garcon_contract::chat_message_coercion::as_record;
+use garcon_js::json::is_truthy;
 use serde_json::{Map, Value};
 
-use crate::js::{prop, strictly_equal, to_lowercase_includes, truthy};
+use crate::js::{prop, strictly_equal, to_lowercase_includes};
 
 /// The project directory a provider request is scoped to; absent for a chat
 /// without one.
@@ -146,7 +147,7 @@ fn trimmed(value: &Value) -> String {
 }
 
 pub fn has_open_code_result_error(result: &Value) -> bool {
-    truthy(prop(as_record(result), "error"))
+    is_truthy(prop(as_record(result), "error"))
 }
 
 pub fn is_open_code_not_found_result(result: &Value) -> bool {

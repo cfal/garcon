@@ -1,10 +1,5 @@
 [
   {"method":"DELETE","path":"/api/v1/api-providers"},
-  {"method":"POST","path":"/api/v1/chats/pin"},
-  {"method":"PUT","path":"/api/v1/chats/pin"},
-  {"method":"POST","path":"/api/v1/chats/read"},
-  {"method":"POST","path":"/api/v1/chats/reorder"},
-  {"method":"POST","path":"/api/v1/chats/sort"},
   {"method":"PUT","path":"/api/v1/chats/tags"},
   {"method":"GET","path":"/api/v1/chats/tags"},
   {"method":"PATCH","path":"/api/v1/chats/tags"},
@@ -12,12 +7,5 @@
   {"method":"POST","path":"/api/v1/chats/tag-transition"},
   {"method":"PUT","path":"/api/v1/chats/parent"},
   {"method":"POST","path":"/api/v1/tickets/project-default","noStore":true},
-  {"method":"GET","path":"/api/v1/chats/ticket-source","noStore":true},
-  {"method":"GET","path":"/api/v1/scheduled-prompts"},
-  {"method":"POST","path":"/api/v1/scheduled-prompts"},
-  {"method":"PUT","path":"/api/v1/scheduled-prompts"},
-  {"method":"DELETE","path":"/api/v1/scheduled-prompts"},
-  {"method":"PUT","path":"/api/v1/scheduled-prompts/enabled"},
-  {"method":"PUT","path":"/api/v1/scheduled-prompts/reorder"},
-  {"method":"POST","path":"/api/v1/scheduled-prompts/in"}
+  {"method":"GET","path":"/api/v1/chats/ticket-source","noStore":true}
 ]

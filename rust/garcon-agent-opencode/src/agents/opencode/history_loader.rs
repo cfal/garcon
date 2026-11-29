@@ -19,7 +19,13 @@ use garcon_interface::{
     },
     resources::ExecutorResult,
 };
-use garcon_js::{Clock, clock::to_iso_string, date_parse::date_parse, json::Opaque, trim};
+use garcon_js::{
+    Clock,
+    clock::to_iso_string,
+    date_parse::date_parse,
+    json::{Opaque, is_truthy},
+    trim,
+};
 use serde_json::{Map, Value, json};
 
 use super::{
@@ -32,7 +38,7 @@ use super::{
     tool_result_converter::normalize_open_code_tool_result_content,
     tool_use_converter::convert_open_code_tool_use,
 };
-use crate::js::{AbortSignal, error, log_fields, prop, string_of, truthy};
+use crate::js::{AbortSignal, error, log_fields, prop, string_of};
 
 #[cfg(test)]
 mod tests;
@@ -283,7 +289,7 @@ async fn request_scoped_stored_messages(
         ));
     }
     let data = prop(&*session, "data");
-    if !truthy(data) {
+    if !is_truthy(data) {
         return Err(error(
             "Error",
             "OpenCode session fetch returned an invalid payload",
@@ -451,7 +457,7 @@ pub async fn convert_open_code_stored_messages(
                             let is_error = status == Some("error");
                             let content = if is_error {
                                 let failure = prop(state, "error");
-                                let failure = if truthy(failure) {
+                                let failure = if is_truthy(failure) {
                                     failure.clone()
                                 } else {
                                     json!("Error")

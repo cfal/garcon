@@ -4,10 +4,11 @@ use std::cell::RefCell;
 use std::future::Future;
 
 use garcon_interface::resources::ExecutorResult;
+use garcon_js::json::is_truthy;
 use serde_json::{Map, Value, json};
 
 use super::errors::plain_error;
-use super::json_values::{is_truthy, member};
+use super::json_values::member;
 use super::protocol::{
     AcpInitializeParams, AcpInitializeResult, AcpJsonRpcId, AcpJsonRpcMessage,
     AcpSessionLoadResult, AcpSessionNewResult, AcpSessionPromptResult,
