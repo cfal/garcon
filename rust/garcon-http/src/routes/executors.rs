@@ -319,3 +319,6 @@ fn resolve_public_base(
     }
     Ok(request_public_url(url, host, public_url, base_path)?)
 }
+
+#[cfg(test)]
+mod tests;
