@@ -24,7 +24,7 @@ use garcon_ledger::{
     },
     errors::LedgerError,
     sqlite_operations::LedgerResult,
-    store::{TranscriptLedgerStore, TranscriptReadSignal},
+    store::{StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
     ticket_outcome_query::TICKET_OUTCOME_QUERY_SQL,
     view_reader::{
         TranscriptHistoryUnavailableError, TranscriptViewAdoption, TranscriptViewReader,
@@ -447,14 +447,14 @@ async fn anchor_validation_and_shutdown_do_not_adopt_a_view() {
     assert!(!root.path().join(CHAT_ID).exists());
 }
 
-#[tokio::test]
-async fn ticket_source_resolution_does_not_adopt_a_missing_or_replaced_view() {
+#[test]
+fn absent_ledgers_are_not_created_cancellation_propagates_corruption_is_not_missing() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
     let reader = reader(&store);
     let source = TicketSource {
         chat_id: CHAT_ID.into(),
-        transcript_view_id: "old-view".into(),
+        transcript_view_id: VIEW.into(),
         ordinal: 1,
     };
     assert_eq!(
@@ -464,22 +464,118 @@ async fn ticket_source_resolution_does_not_adopt_a_missing_or_replaced_view() {
         }
     );
     assert!(!root.path().join(CHAT_ID).exists());
-    initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]);
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let reason = || std::io::Error::other("Synthetic ticket lookup cancellation").into();
+    let signal = TranscriptReadSignal::with_reason(&cancelled, &reason);
+    assert_eq!(
+        reader
+            .resolve_ticket_source(&source, Some(signal))
+            .unwrap_err()
+            .to_string(),
+        "Synthetic ticket lookup cancellation"
+    );
+    assert!(!root.path().join(CHAT_ID).exists());
+
+    initialize(&store, CHAT_ID, VIEW, &[]);
+    store.close_chat(CHAT_ID).unwrap();
+    let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
+    db.execute_batch("PRAGMA user_version = 999").unwrap();
+    db.close().unwrap();
+    assert_eq!(
+        reader
+            .resolve_ticket_source(&source, Some(signal))
+            .unwrap_err()
+            .to_string(),
+        "Synthetic ticket lookup cancellation"
+    );
+    let error = reader.resolve_ticket_source(&source, None).unwrap_err();
+    assert!(error.is::<TranscriptHistoryUnavailableError>());
+    let domain = as_domain_error(error.as_ref()).unwrap();
+    assert_eq!(
+        (domain.code, domain.status, domain.retryable),
+        (ErrorCode::TRANSCRIPT_UNAVAILABLE, 422, false)
+    );
+}
+
+#[tokio::test]
+async fn never_recovers_old_correlation_from_an_imported_replacement_view() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    initialize(
+        &store,
+        CHAT_ID,
+        VIEW,
+        &[notice("Synthetic private request"), ticket_outcome(VIEW, 1)],
+    );
+    let reader = reader(&store);
+    let source = TicketSource {
+        chat_id: CHAT_ID.into(),
+        transcript_view_id: VIEW.into(),
+        ordinal: 1,
+    };
+    assert_eq!(
+        reader.resolve_ticket_source(&source, None).unwrap(),
+        TicketSourceResolution::Found {
+            target: TicketSource {
+                ordinal: 2,
+                ..source.clone()
+            },
+        }
+    );
+
+    let previous = transcript_view_id(VIEW).unwrap();
+    let replacement = transcript_view_id("replacement").unwrap();
+    store
+        .stage_view(
+            CHAT_ID,
+            StageViewInput {
+                view_id: replacement.clone(),
+                content_start_ordinal: 1,
+                rows: &[
+                    notice("Synthetic imported request"),
+                    ticket_outcome(VIEW, 1),
+                ],
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .replace_current_view(CHAT_ID, &previous, &replacement)
+        .unwrap();
     assert_eq!(
         reader.resolve_ticket_source(&source, None).unwrap(),
         TicketSourceResolution::TranscriptReloaded {
             chat_id: CHAT_ID.into()
         }
     );
+    let old = store
+        .ticket_outcome_ordinal(CHAT_ID, &previous, 1)
+        .unwrap_err();
+    assert!(matches!(
+        old.downcast_ref::<LedgerError>(),
+        Some(LedgerError::StaleView { .. })
+    ));
+    assert_eq!(
+        reader
+            .resolve_ticket_source(
+                &TicketSource {
+                    transcript_view_id: replacement.as_str().into(),
+                    ..source
+                },
+                None
+            )
+            .unwrap(),
+        TicketSourceResolution::OutcomeUnavailable {
+            chat_id: CHAT_ID.into()
+        }
+    );
 }
 
-#[test]
-fn finds_only_exact_correlation_deterministically_without_scanning_or_changing_source_facts() {
-    let root = tempfile::tempdir().unwrap();
-    let store = store(root.path());
-    let outcome = |view: &str, ordinal| {
-        LedgerRowDraft {
-        at: AT.into(), provider_meta: None,
+fn ticket_outcome(view: &str, ordinal: u64) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
         data: LedgerRowData::Notice {
             message: "Synthetic ticket outcome".into(),
             detail: LedgerNoticeDetail::Other(json!({
@@ -488,17 +584,59 @@ fn finds_only_exact_correlation_deterministically_without_scanning_or_changing_s
             }).into()),
         },
     }
+}
+
+#[test]
+fn migrates_schema_v1_transactionally_on_lazy_open_without_rewriting_row_addresses() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    initialize(&store, CHAT_ID, VIEW, &[ticket_outcome(VIEW, 1)]);
+    let original = store.current_rows(CHAT_ID).unwrap();
+    let database = root.path().join(CHAT_ID).join("ledger.sqlite");
+    store.close_chat(CHAT_ID).unwrap();
+    let db = Connection::open(&database).unwrap();
+    db.execute_batch(
+        "DROP INDEX transcript_ticket_outcome_correlation; DROP INDEX transcript_session_rows; PRAGMA user_version = 1",
+    ).unwrap();
+    db.close().unwrap();
+
+    let source = TicketSource {
+        chat_id: CHAT_ID.into(),
+        transcript_view_id: VIEW.into(),
+        ordinal: 1,
     };
+    let reader = reader(&store);
+    for _ in 0..2 {
+        assert_eq!(
+            reader.resolve_ticket_source(&source, None).unwrap(),
+            TicketSourceResolution::Found {
+                target: source.clone()
+            }
+        );
+        assert_eq!(store.current_rows(CHAT_ID).unwrap(), original);
+        store.close_chat(CHAT_ID).unwrap();
+        let migrated = Connection::open(&database).unwrap();
+        let version: i64 = migrated
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 3);
+    }
+}
+
+#[test]
+fn finds_only_exact_correlation_deterministically_without_scanning_or_changing_source_facts() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
     initialize(
         &store,
         CHAT_ID,
         VIEW,
         &[
             notice("Synthetic private request"),
-            outcome("wrong-view", 1),
-            outcome(VIEW, 2),
-            outcome(VIEW, 1),
-            outcome(VIEW, 1),
+            ticket_outcome("wrong-view", 1),
+            ticket_outcome(VIEW, 2),
+            ticket_outcome(VIEW, 1),
+            ticket_outcome(VIEW, 1),
         ],
     );
     let reader = reader(&store);
