@@ -1,5 +1,8 @@
 //! Git-specific generation routes. Repository and model executors are selected independently.
 
+#[cfg(test)]
+mod tests;
+
 use std::{error::Error, rc::Rc};
 
 use garcon_base::{
