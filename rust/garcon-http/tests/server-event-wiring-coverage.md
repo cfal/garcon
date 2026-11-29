@@ -9,6 +9,7 @@ References in the table:
 
 - [Lifecycle](../src/server_event_wiring/lifecycle/tests.rs) and its
   [ordering](../src/server_event_wiring/lifecycle/tests/ordering.rs) and
+  [wiring contract](../src/server_event_wiring/lifecycle/tests/wiring_contract.rs) and
   [activity recovery](../src/server_event_wiring/lifecycle/tests/activity_recovery.rs) modules.
 - [Availability](../../garcon-execution/tests/executor_manager/availability.rs),
   [executor routes](../../garcon-controller/tests/executor_routes.rs),
@@ -51,9 +52,9 @@ References in the table:
 | publishes working, actionable permission, resumed work and settled results in the queued fanout | Missing: permission service and final fanout have separate tests, not this sequence. |
 | fails a successful process receipt when cwd settlement fails without publishing success | Missing. |
 | removes a validated permission through the production registry listener chain without a terminal fact | Missing: runtime router tests claim settlement; browser mutation without a terminal is not pinned. |
-| preserves interrupted completion outcomes in the browser contract | Missing: the coordinator Stop test asserts an interrupted command record, not the interrupted run-finished payload. |
+| preserves interrupted completion outcomes in the browser contract | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, interrupted variant. |
 | captures only the committed final response before terminal settlement | Lifecycle: `committed_message_fanout_precedes_terminal_processing_and_finished_event` asserts the committed response. Missing: rejection of an uncommitted response. |
-| broadcasts committed output before a failed run transition | Missing: lifecycle failure deduplication parks regular rows, but does not publish a failed ledger terminal through the bridge. |
+| broadcasts committed output before a failed run transition | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, failed variant. |
 | publishes a dispatch failure once when %s reports first | Lifecycle: `deduplicates_agent_and_queue_failure_by_turn_and_settles_the_command` covers queue first. Missing: agent first. |
 | does not deduplicate failures without a turn or request identity | Missing. |
 | shows a %s startup failure without requiring validated metadata or a ledger terminal | Missing. |
@@ -67,19 +68,19 @@ References in the table:
 | offers queued steers to a run once it can take steering input | Missing: execution delivery has steerable-target tests, but not the run-steerable event bridge. |
 | invalidates the browser list once after paced startup metadata repair completes | Missing. |
 | updates preview without scheduling a duplicate search rebuild for transcript commits | Missing. |
-| suppresses resend candidates in commit broadcasts while processing | Missing: fixtures supply an empty candidate list even when processing is idle. |
+| suppresses resend candidates in commit broadcasts while processing | Wiring contract: `suppresses_resend_candidates_in_commit_broadcasts_while_processing`. |
 | rebuilds preview metadata from the complete replacement view | Missing: metadata's complete replacement fold is tested, not the wiring argument and browser publication. |
 | broadcasts a view replacement before rows from the replacement producer | Ordering: `broadcasts_a_view_replacement_before_rows_from_the_replacement_producer`. |
-| broadcasts session facts through the same per-chat task queue | Missing. |
+| broadcasts session facts through the same per-chat task queue | Wiring contract: `broadcasts_session_facts_through_the_same_per_chat_task_queue`. |
 | publishes a Stop outcome before the resulting processing phase | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`; the Bun byte oracle pins Stop, stopping, and activity in that order. |
 | settles the captured reservation-only turn after transcript rows and before Stop publication | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`. |
 | repairs an idle processing phase before publishing an already-idle Stop | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`; the byte oracle pins the idle phase and activity ahead of Stop. |
 | broadcasts view-qualified execution control updates | Lifecycle: `control_update_with_a_queued_entry_matches_bun_bytes_and_the_shared_parser`. |
-| publishes handoff invalidation without rotating the transcript view | Missing. |
+| publishes handoff invalidation without rotating the transcript view | Wiring contract: `publishes_handoff_invalidation_without_rotating_the_transcript_view`. |
 | orders parent invalidation after pending transcript publication and skips deleted chats | Missing: `garcon-controller/tests/chat_metadata.rs` asserts persisted parent invalidation, not its order against transcript fanout. |
-| orders settings invalidation after pending transcript publication and skips deleted chats | Missing. |
+| orders settings invalidation after pending transcript publication and skips deleted chats | Wiring contract: `orders_settings_invalidation_after_pending_transcript_publication_and_skips_deleted_chats`. |
 | deletes derived state and skips queued lifecycle broadcasts after removal | Lifecycle: `retires_deleted_turn_receipts_through_the_chat_publication_queue`; share shutdown: `shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain`. Missing: queued processing/Stop suppression and search cleanup in that interleaving. |
 | notifies review snapshots when an idle completed review chat is removed | Missing. |
-| broadcasts operational notices without entering transcript sequence space | Missing. |
+| broadcasts operational notices without entering transcript sequence space | Wiring contract: `broadcasts_operational_notices_without_entering_transcript_sequence_space`. |
 | publishes unavailable-project queue warnings as operational notices | Missing. |
 | reports task failures through the shutdown drain | Ordering: `reports_task_failures_through_the_shutdown_drain`; the real command ledger fails during queued terminal settlement. |

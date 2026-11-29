@@ -56,6 +56,7 @@ use super::{super::ServerEventWiringDeps, *};
 
 mod activity_recovery;
 mod ordering;
+mod wiring_contract;
 
 const CHAT: &str = "1000000000000001";
 const TURN: &str = "turn-1";
@@ -300,6 +301,7 @@ impl TurnReservationSource for CoordinatorReservations {
 struct Fixture {
     events: Rc<RefCell<Vec<ServerWsMessage>>>,
     control_events: Rc<RefCell<Vec<String>>>,
+    catalog_dirty: Rc<RefCell<Vec<String>>>,
     ledger: Rc<TranscriptLedgerService>,
     store: Rc<TranscriptLedgerStore>,
     wiring: Rc<ServerEventWiring>,
@@ -318,6 +320,7 @@ struct FixturePorts {
     replace_metadata: Option<Rc<super::super::ReplaceChatMetadata>>,
     reconnecting_chat: Option<(&'static str, Rc<Cell<bool>>)>,
     command_clock: Option<Rc<dyn Clock>>,
+    resend_candidates: Option<Rc<super::super::ResendCandidates>>,
 }
 
 impl Fixture {
@@ -378,6 +381,7 @@ impl Fixture {
         let replace_metadata = ports.replace_metadata.take();
         let reconnecting_chat = ports.reconnecting_chat.take();
         let command_clock = ports.command_clock.take();
+        let resend_candidates = ports.resend_candidates.take();
         let coordinator = coordinator(clock.clone(), ports);
         let processing = Rc::new(Processing::default());
         let reservations = reservations(&coordinator, &processing);
@@ -408,7 +412,7 @@ impl Fixture {
             activities: Rc::default(),
             replace_metadata: replace_metadata
                 .unwrap_or_else(|| Rc::new(|_, _| async { Ok(()) }.boxed_local())),
-            resend_candidates: Rc::new(|_| Ok(vec![])),
+            resend_candidates: resend_candidates.unwrap_or_else(|| Rc::new(|_| Ok(vec![]))),
             publish: {
                 let events = events.clone();
                 Rc::new(move |event| {
@@ -433,13 +437,17 @@ impl Fixture {
             )
             .unwrap(),
         );
+        let catalog_dirty = Rc::new(RefCell::new(Vec::new()));
         let execution_events = wiring
             .wire_execution(
                 &coordinator,
                 &agents,
                 commands.clone(),
                 clock.clone(),
-                Rc::new(|_| {}),
+                Rc::new({
+                    let catalog_dirty = catalog_dirty.clone();
+                    move |chat| catalog_dirty.borrow_mut().push(chat.to_owned())
+                }),
             )
             .unwrap();
         let subscriptions = [
@@ -450,6 +458,7 @@ impl Fixture {
         Self {
             events,
             control_events,
+            catalog_dirty,
             ledger,
             store,
             wiring,
