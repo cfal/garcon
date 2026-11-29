@@ -1,6 +1,7 @@
 use std::{
     cell::Cell,
     path::Path,
+    ptr,
     rc::Rc,
     task::{Context, Waker},
 };
@@ -9,10 +10,11 @@ use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage},
     transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorPageStatus},
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, ffi};
 
 use super::*;
 use crate::{
+    anchor_page::{AnchorBatchStop, AnchorScanProgress},
     contracts::{LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, transcript_view_id},
     store::{InitializeViewInput, StageViewInput, TranscriptLedgerStoreOptions},
 };
@@ -271,4 +273,102 @@ async fn an_anchor_read_does_not_create_a_ledger_for_a_missing_chat() {
         Some(LedgerError::ViewNotInitialized { .. })
     ));
     assert!(!root.path().join("missing").exists());
+}
+
+#[test]
+fn bounds_actual_iterator_work_and_finalizes_its_keyset_statement_at_the_batch_limit() {
+    use TranscriptAnchorDirection::{Backward, Forward};
+    for (direction, cursor, poisoned, first, last) in
+        [(Forward, 0, 201, 1, 200), (Backward, 206, 5, 205, 6)]
+    {
+        let root = tempfile::tempdir().unwrap();
+        let store = open(root.path(), &vec![hidden(); 205]);
+        let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+        db.execute(
+            "UPDATE transcript_rows SET payload_json = 'invalid' WHERE ordinal = ?",
+            [poisoned],
+        )
+        .unwrap();
+        let input = AnchorScanInput {
+            direction,
+            cursor_ordinal: cursor,
+            watermark_ordinal: 205,
+            anchors_remaining: 1,
+        };
+        let mut consumed = 0;
+        let batch = read_anchor_batch(
+            &db,
+            &transcript_view_id("initial").unwrap(),
+            &input,
+            AnchorScanProgress {
+                cursor_ordinal: cursor,
+                anchors_remaining: 1,
+            },
+            || {
+                consumed += 1;
+                false
+            },
+        )
+        .unwrap();
+        assert_eq!(batch.stop, AnchorBatchStop::Yield);
+        assert_eq!(batch.rows.len(), 200);
+        assert_eq!(consumed, 200);
+        assert_eq!(batch.rows[0].ordinal, first);
+        assert_eq!(batch.rows[199].ordinal, last);
+        assert_eq!(batch.progress.cursor_ordinal, last);
+        // SAFETY: the handle belongs to this live connection; null requests its first statement.
+        assert!(unsafe { ffi::sqlite3_next_stmt(db.handle(), ptr::null_mut()) }.is_null());
+        store.close().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn rejects_a_missing_row_instead_of_reporting_exhaustion() {
+    use TranscriptAnchorDirection::{Backward, Forward};
+    for missing in [1, 250, 405] {
+        for (direction, cursor) in [(Forward, 0), (Backward, 406)] {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path(), &vec![hidden(); 405]);
+            let db = Connection::open(root.path().join("ledger/ledger.sqlite")).unwrap();
+            assert_eq!(
+                db.execute("DELETE FROM transcript_rows WHERE ordinal = ?", [missing])
+                    .unwrap(),
+                1
+            );
+            let Err(error) = store
+                .anchor_page(
+                    "ledger",
+                    &transcript_view_id("initial").unwrap(),
+                    AnchorScanInput {
+                        direction,
+                        cursor_ordinal: cursor,
+                        watermark_ordinal: 405,
+                        anchors_remaining: 1,
+                    },
+                    None,
+                )
+                .await
+            else {
+                panic!("{direction:?} reported exhaustion with missing ordinal {missing}");
+            };
+            assert!(
+                matches!(error.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { chat_id, .. }) if chat_id == "ledger")
+            );
+            let cause = std::iter::successors(Some(error.as_ref()), |&error| error.source())
+                .last()
+                .unwrap();
+            let expected = if matches!((direction, missing), (Forward, 405) | (Backward, 1)) {
+                "Transcript anchor scan ended before its fixed history edge"
+            } else {
+                "Transcript anchor scan encountered a noncontiguous raw interval"
+            };
+            assert_eq!(
+                cause.to_string(),
+                expected,
+                "{direction:?}, missing {missing}"
+            );
+            assert!(store.current_view("healthy").unwrap().is_none());
+            store.close().unwrap();
+        }
+    }
 }

@@ -700,7 +700,13 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
         let source = include_str!("../../../../parity/scenarios/pull-request-reviews.json");
         let scenario: RecordedScenario = garcon_js::json::from_str(source).unwrap();
         let raw = include_str!("../../../../parity/golden/pull-request-reviews.json");
-        let golden: Golden = garcon_js::json::from_str(raw).unwrap();
+        let mut golden: Value = garcon_js::json::from_str(raw).unwrap();
+        // The replay appends cases that are not HTTP steps, such as the disk snapshot.
+        golden["cases"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|case| case["expected"].get("status").is_some());
+        let golden: Golden = serde_json::from_value(golden).unwrap();
         let root = tempfile::tempdir().unwrap();
         let (reviews, _, gh) = fixture(root.path(), false);
         let reviews = Rc::new(reviews);

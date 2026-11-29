@@ -1,0 +1,5 @@
+{"fn":"telegramLifecycle","args":[{"scenario":"resolve"}]}
+{"fn":"telegramLifecycle","args":[{"scenario":"token"}]}
+{"fn":"telegramLifecycle","args":[{"scenario":"tokenTest"}]}
+{"fn":"telegramLifecycle","args":[{"scenario":"test"}]}
+{"fn":"telegramLifecycle","args":[{"scenario":"recipient"}]}

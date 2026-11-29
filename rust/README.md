@@ -480,8 +480,9 @@ ports:
 - `Original file` is the repository path of a `*.test.*` or `*.spec.*` file
   under `server/**/__tests__`, `server-agents/**/__tests__`,
   `common/__tests__` or `cli/__tests__`. It appears in exactly one table.
-- `Tests` is the number of declarations in the file; an `it.each` table counts
-  once. The checker recounts the file, so the row changes with it.
+- `Tests` is the number of declarations in the file: a call or a tagged
+  template of `test` or `it`, an `it.each` table once. The checker recounts
+  the file, so the row changes with it.
 - `Status` is `tests` (Rust tests), `recording` (a directory under
   `tests/cases`), `suite` (an integration or scripted suite), `not applicable`
   (with the reason), or `unreviewed`, the state a row starts in.
@@ -495,10 +496,13 @@ counts of every table:
 bun test ./rust/parity/src/__tests__/unit-coverage.test.ts
 ```
 
-It fails when a file has no row or has two, when a row names a file that does
-not exist, when the `Tests` count is stale, and on a malformed row. A new
-original test file fails it until it has a row; a moved test takes its row
-along. The checker reads the path and the count of a row; what the `Coverage`
+It fails when a file has no row or has more than one, whatever the other rows
+say, when a row names a file that does not exist, when the `Tests` count is
+stale, and on a malformed row: the separator and every row need exactly the
+four columns. A new original test file fails it until it has a row; a moved
+test takes its row along. Every table in a file is read, and a row left
+without its header is a problem, so a merge that keeps two copies of a table
+fails. The checker reads the path and the count of a row; what the `Coverage`
 cell claims is the owner's statement.
 
 Rows start in the table of the crate that owns the original's directory. An
