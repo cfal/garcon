@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use std::{cell::RefCell, os::unix::fs::PermissionsExt, path::Path, rc::Rc, time::Duration};
+use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
 use garcon_agent_factory::{
     config::create_factory_config,
@@ -22,7 +22,7 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, ManualClock};
 use serde_json::{Value, json};
-use tokio::{fs, process::Command, task::LocalSet, time::timeout};
+use tokio::{process::Command, task::LocalSet, time::timeout};
 
 struct Environment {
     binary: String,
@@ -39,13 +39,9 @@ impl AgentEnvironmentReader for Environment {
     }
 }
 
-async fn install_fixture(root: &Path) -> Environment {
+fn install_fixture(root: &Path) -> Environment {
     let binary = root.join("droid.ts");
-    fs::write(&binary, include_str!("fixtures/droid.ts"))
-        .await
-        .unwrap();
-    fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700))
-        .await
+    garcon_cases::fixtures::write_executable(&binary, include_bytes!("fixtures/droid.ts"), 0o700)
         .unwrap();
     Environment {
         binary: binary.to_str().unwrap().to_owned(),
@@ -78,8 +74,8 @@ fn request(
     }
 }
 
-async fn setup(root: &Path) -> FactoryCliRuntime {
-    let config = Rc::new(create_factory_config(Rc::new(install_fixture(root).await)));
+fn setup(root: &Path) -> FactoryCliRuntime {
+    let config = Rc::new(create_factory_config(Rc::new(install_fixture(root))));
     let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
     let models = Rc::new(FactoryModelCatalogService::new(
         config.clone(),
@@ -94,7 +90,7 @@ async fn starts_only_with_a_native_transcript_and_resumes_after_the_process_exit
     LocalSet::new().run_until(async {
         timeout(Duration::from_secs(10), async {
             let root = tempfile::tempdir().unwrap();
-            let runtime = setup(root.path()).await;
+            let runtime = setup(root.path());
             let events = Rc::new(RefCell::new(Vec::new()));
             let initial = request(root.path(), "hold", "synthetic-chat", events.clone());
             let established = runtime.start_session(initial).await.unwrap();
@@ -130,7 +126,7 @@ async fn a_failed_start_does_not_publish_a_session_or_an_active_turn() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let runtime = setup(root.path()).await;
+            let runtime = setup(root.path());
             for (prompt, message) in [
                 (
                     "exit before init",
@@ -163,9 +159,7 @@ async fn a_failed_start_does_not_publish_a_session_or_an_active_turn() {
 #[tokio::test]
 async fn the_one_shot_returns_visible_text_and_does_not_echo_invalid_output() {
     let root = tempfile::tempdir().unwrap();
-    let config = Rc::new(create_factory_config(Rc::new(
-        install_fixture(root.path()).await,
-    )));
+    let config = Rc::new(create_factory_config(Rc::new(install_fixture(root.path()))));
     let models = FactoryModelCatalogService::new(config.clone(), Rc::new(ManualClock::new(0)));
     let options = json!({ "cwd": root.path(), "timeoutMs": 5000 });
     assert_eq!(

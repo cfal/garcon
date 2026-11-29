@@ -22,6 +22,7 @@ use garcon_agents_common::cli_update::{
     },
     installer_environment::Environment,
 };
+use garcon_cases::fixtures::write_executable;
 use garcon_contract::agent_cli_update::{
     AgentCliInstallMethod as Method, AgentCliUpdateRunState as State, AgentCliUpdateStatus,
     AgentCliVersionAdvisory as Advisory, parse_agent_cli_update_status,
@@ -55,8 +56,7 @@ fn quoted(path: &Path) -> String {
 
 fn script(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(path, format!("#!/bin/sh\n{body}\n"), 0o755).unwrap();
 }
 
 fn link(real: &Path, launcher: &Path) {
@@ -127,8 +127,7 @@ impl Fixture {
     // Installs the npm of `fixtures/vanishing-npm.sh`, shared with the oracle.
     fn vanishing_npm(&self) {
         let npm = self.at("tools/npm");
-        fs::write(&npm, include_str!("fixtures/vanishing-npm.sh")).unwrap();
-        fs::set_permissions(&npm, fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&npm, include_bytes!("fixtures/vanishing-npm.sh"), 0o755).unwrap();
     }
 
     fn calls(&self) -> Vec<String> {
@@ -731,8 +730,7 @@ async fn shares_inspection_and_reports_an_unknown_latest_version_on_spawn_failur
                 ),
             );
             let npm = fixture.at("tools/npm");
-            fs::write(&npm, [0x7f, b'E', b'L', b'F', 0, 0, 0, 0]).unwrap();
-            fs::set_permissions(npm, fs::Permissions::from_mode(0o755)).unwrap();
+            write_executable(&npm, [0x7f, b'E', b'L', b'F', 0, 0, 0, 0], 0o755).unwrap();
             let service = fixture.service();
             let (first, second) = tokio::join!(status(&service, false), status(&service, false));
             assert_eq!(fs::read_to_string(calls).unwrap(), "probe\n");
