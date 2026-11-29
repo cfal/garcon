@@ -1,0 +1,6 @@
+{"fn":"hasExplicitGenerationSelection","args":[{"agentId":"direct-openai-compatible","model":"configured-model"}]}
+{"fn":"hasExplicitGenerationSelection","args":[{"agentId":"alpha"}]}
+{"fn":"hasExplicitGenerationSelection","args":[{"agentId":"alpha","model":"  "}]}
+{"fn":"hasExplicitGenerationSelection","args":[false]}
+{"fn":"hasExplicitGenerationSelection","args":[null]}
+{"fn":"hasExplicitGenerationSelection","args":[{"agentId":"UNSUPPORTED","model":"preserve"}]}

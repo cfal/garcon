@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12464/12464 cases
-Matched natively: 122/12464 cases
-Matched via fallback: 12342/12464 cases
-Unported: 0/12464 cases
-Blocked by an unported step: 0/12464 cases
-After an unported write: 0/12464 cases
-Mismatching: 0/12464 cases
+Passed: 12475/12475 cases
+Matched natively: 122/12475 cases
+Matched via fallback: 12353/12475 cases
+Unported: 0/12475 cases
+Blocked by an unported step: 0/12475 cases
+After an unported write: 0/12475 cases
+Mismatching: 0/12475 cases
 
 ## Scenarios
 
@@ -69,6 +69,7 @@ Mismatching: 0/12464 cases
 | scheduled-prompts-size-limits | 59/59 | 0/59 | 0 | 0 | 0 | 0 |
 | scheduled-prompts | 776/776 | 0/776 | 0 | 0 | 0 | 0 |
 | settings-shell | 7/7 | 0/7 | 0 | 0 | 0 | 0 |
+| shared-representations | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
 | shares-export | 32/32 | 0/32 | 0 | 0 | 0 | 0 |
 | snippets-count-limit | 49/49 | 0/49 | 0 | 0 | 0 | 0 |
 | snippets-seeded | 215/215 | 0/215 | 0 | 0 | 0 | 0 |

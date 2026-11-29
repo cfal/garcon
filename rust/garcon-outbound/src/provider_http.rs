@@ -22,6 +22,7 @@ use header::{
 };
 
 static CLIENT: OnceCell<Client> = OnceCell::const_new();
+static CLI_CLIENT: OnceCell<Client> = OnceCell::const_new();
 static PUBLIC_CLIENT: OnceCell<Client> = OnceCell::const_new();
 
 #[derive(Clone)]
@@ -161,6 +162,31 @@ pub async fn post_json(
         Some(serde_json::to_vec(request)?),
     )
     .await
+}
+
+/// Sends a CLI controller request without following redirects.
+pub async fn send_cli_request(
+    method: Method,
+    url: &str,
+    headers: HeaderMap,
+    body: Option<Vec<u8>>,
+) -> ExecutorResult<Response> {
+    let client = CLI_CLIENT
+        .get_or_try_init(|| async {
+            tokio::task::spawn_blocking(|| create_client(reqwest::redirect::Policy::none()))
+                .await?
+                .map_err(|error| -> Box<dyn Error> { error })
+        })
+        .await?;
+    let mut request = client.request(method, url).headers(headers);
+    if let Some(body) = body {
+        request = request.body(body);
+    }
+    let response = request.send().await.map_err(client_error)?;
+    if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return Err("The request was redirected.".into());
+    }
+    Ok(response)
 }
 
 /// Fetches public metadata without credentials and permits redirects across origins.

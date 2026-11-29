@@ -497,6 +497,9 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     use garcon_stores::executors::config_store::ExecutorConfigStore;
     use garcon_stores::snippets::setup::initialize_snippet_and_preamble_stores;
     use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
+    use garcon_stores::{
+        chat_boards::setup::initialize_chat_board_service, chat_canvas::store::CanvasStore,
+    };
 
     let config = tempfile::tempdir().unwrap();
     let edge_routes = LocalSet::new()
@@ -506,6 +509,10 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         .await
         .unwrap();
     let directory = config.path().to_str().unwrap();
+    let boards = initialize_chat_board_service(directory, None)
+        .await
+        .unwrap();
+    let canvases = CanvasStore::new(directory, Rc::new(garcon_js::SystemClock));
     ApiProviderAssignmentStore::initialize_fresh_workspace(config.path())
         .await
         .unwrap();
@@ -538,6 +545,8 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     let routes = compose_routes::compose_routes([
         &edge_routes,
         &routes::api_providers::create_api_provider_routes(providers),
+        &routes::chat_boards::create_chat_board_routes(&boards),
+        &routes::chat_canvases::create_canvas_routes(&canvases),
         &routes::executors::create_executor_connection_routes(&executors, None, "/tools".into()),
         &routes::preambles::create_preamble_routes(&catalogs.preambles),
         &routes::snippets::create_snippet_routes(&catalogs.snippets),

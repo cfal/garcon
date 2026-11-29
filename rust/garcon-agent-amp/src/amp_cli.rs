@@ -117,14 +117,17 @@ pub fn parse_amp_thread_id(raw: &str) -> Option<&str> {
 
 pub(crate) fn check_abort(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
     if signal.is_some_and(CancellationToken::is_cancelled) {
-        return Err(NamedError {
-            name: "AbortError".to_owned(),
-            message: "The operation was aborted.".to_owned(),
-            code: None,
-        }
-        .into());
+        return Err(abort_error().into());
     }
     Ok(())
+}
+
+fn abort_error() -> NamedError {
+    NamedError {
+        name: "AbortError".to_owned(),
+        message: "The operation was aborted.".to_owned(),
+        code: None,
+    }
 }
 
 async fn run_amp_command(
@@ -234,7 +237,7 @@ pub async fn export_thread(
     let output = match signal {
         Some(signal) => tokio::select! {
             biased;
-            _ = signal.cancelled() => { check_abort(Some(signal))?; unreachable!("cancelled signal") }
+            () = signal.cancelled() => return Err(abort_error().into()),
             output = wait => output?,
         },
         None => wait.await?,
