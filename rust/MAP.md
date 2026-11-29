@@ -184,7 +184,7 @@ Parallel after the core milestone.
 | pull-request-reviews | Scanner, runner, poster, routes | `pull-request-reviews` suite | open |
 | notifications | Telegram notifier, attention tracker | Ported unit tests | open |
 | catalog-surface | Agents, models, API-provider, usage, CLI-update, prompt-refinement routes, title generation | `provider-*`, `usage-*`, `agent-*` suites | open |
-| controller-only | The `garcon-controller` binary (ADR-023): a controller whose Local executor is absent. New behavior with no original to mirror; its semantics need the user's confirmation before the unit starts (see open questions) | New server suites for startup, chat admission, catalogs, and the SPA with only remote executors | open; semantics decided in ADR-030 (Local listed and unavailable with a fixed reason) |
+| controller-only | The `garcon-controller` binary (ADR-023): a controller whose Local executor is absent. New behavior with no original to mirror; its semantics need the user's confirmation before the unit starts (see open questions) | New server suites for startup, chat admission, catalogs, and the SPA with only remote executors | claimed by interface 2026-11-29; semantics in ADR-030 with its consequences (an unavailable Local is a full runtime handle; the manager lists it from availability) |
 
 ### Wave 4: lift
 
