@@ -4,7 +4,6 @@
   {"method":"POST","path":"/api/v1/agents/cli-updates"},
   {"method":"GET","path":"/api/v1/chats/turn-receipt"},
   {"method":"POST","path":"/api/v1/chats/clear"},
-  {"method":"GET","path":"/api/v1/chats/handoff-artifact"},
   {"method":"POST","path":"/api/v1/chats/lookup-native-session"},
   {"method":"GET","path":"/api/v1/agents"},
   {"method":"GET","path":"/api/v1/agents/auth"},

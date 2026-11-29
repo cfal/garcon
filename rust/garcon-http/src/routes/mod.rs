@@ -6,6 +6,7 @@ pub mod chat_canvases;
 pub mod chat_commands;
 pub mod chat_details;
 pub mod chat_export;
+pub mod chat_handoff_artifact;
 pub mod chat_messages;
 pub mod chat_rows;
 pub mod chat_search_routes;
