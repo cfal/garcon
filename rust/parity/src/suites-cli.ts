@@ -10,24 +10,19 @@ import nativeCounterparts from '../suite-native-counterparts.json';
 import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
 import { evidencePath, retainSuiteEvidence, writeSuiteReport } from './suite-evidence.js';
+import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { compareSuite, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, loadSuiteTraces, trackTraceRegressions } from './suite-trace-check.js';
 import { readTraces } from './traces.js';
 import { STARTUP_SEARCH_STATUS } from './trace-unstable.js';
 
-const lanes = {
-  local: 'in-process',
-  'controller-dials': 'remote-controller-dials',
-  'worker-dials': 'remote-executor-dials',
-} as const;
-type Lane = keyof typeof lanes;
 type Implementation = 'original' | 'rust';
 type Stack = [controller: Implementation, worker: Implementation, cli: Implementation];
 const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 export const SUITES_USAGE = `  bun rust/parity/cli.ts suites --left <controller,worker,cli> --right <controller,worker,cli>
       --lanes <local,controller-dials,worker-dials> [--files-from <path>] [--report <path>]
-      [--evidence <full commit SHA>] <files, directories or globs>...
+      [--evidence <full commit SHA>] [--require-traces] <files, directories or globs>...
       Each stack component is original or rust. Paths are relative to integration-tests/ or the repository root.`;
 
 export function parseStack(value: string): Stack {
@@ -40,10 +35,7 @@ export function parseStack(value: string): Stack {
 }
 
 function parseLanes(value: string): Lane[] {
-  return [...new Set(value.split(','))].map((lane) => {
-    if (!Object.hasOwn(lanes, lane)) throw new Error(`Unknown lane ${JSON.stringify(lane)}.`);
-    return lane as Lane;
-  });
+  return [...new Set(value.split(','))].map(parseLane);
 }
 
 export function suiteEnvironment(repoRoot: string, lane: Lane, [controller, worker, cli]: Stack, inherited = process.env) {
@@ -52,7 +44,7 @@ export function suiteEnvironment(repoRoot: string, lane: Lane, [controller, work
   const binary = (override: string | undefined, name: string) => override
     ? resolve(repoRoot, override)
     : join(target, 'release', process.platform === 'win32' ? `${name}.exe` : name);
-  env.GARCON_TEST_EXECUTION_BACKEND = lanes[lane];
+  env.GARCON_TEST_EXECUTION_BACKEND = laneBackends[lane];
   env.GARCON_TEST_CONTROLLER = controller;
   env.GARCON_TEST_WORKER = worker;
   if (controller === 'rust') env.GARCON_TEST_RUST_CONTROLLER_BINARY = binary(inherited.GARCON_TEST_RUST_CONTROLLER_BINARY, 'garcon-server');
@@ -167,6 +159,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       left: { type: 'string' }, right: { type: 'string' }, lanes: { type: 'string' },
       'files-from': { type: 'string', multiple: true }, report: { type: 'string' }, evidence: { type: 'string' },
+      'require-traces': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     } });
     if (values.help) { console.log(SUITES_USAGE); return 0; }
@@ -182,6 +175,15 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
         .map((line) => line.trim()).filter((line) => line && !line.startsWith('#')));
     }
     const files = await selectSuites(cwd, selectors);
+    const laneTraces = new Map<Lane, Awaited<ReturnType<typeof loadSuiteTraces>>>();
+    for (const lane of selectedLanes) {
+      const traces = await loadSuiteTraces(repoRoot, lane);
+      if (values['require-traces']) {
+        const missing = files.filter(file => !traces?.goldens.has(`integration-tests/${file}`));
+        if (missing.length) throw new Error(`Missing golden traces in ${lane}: ${missing.join(', ')}.`);
+      }
+      laneTraces.set(lane, traces);
+    }
     const originalSide = left[0] === right[0] ? undefined : left[0] === 'original' ? 'left' : 'right';
     const originalOnly = originalSide ? await originalOnlyByFile(repoRoot, files) : new Map<string, OriginalOnlyTest[]>();
     const counterparts: Readonly<Record<string, string>> = nativeCounterparts;
@@ -202,7 +204,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     let startupExcluded = false;
     try {
       for (const lane of selectedLanes) {
-        const traces = await loadSuiteTraces(repoRoot, lane);
+        const traces = laneTraces.get(lane);
         const counters = {
           equal: 0, differing: 0, 'partial-stack': 0, 'original-only': 0, 'failed-in-both': 0, 'skipped-in-both': 0, 'in-process': 0,
           originalOnlyTests: 0, failedBoth: 0, skippedBoth: 0, traced: 0, traceDifferences: 0, openTraces: 0, 'trace-regression': 0,

@@ -334,21 +334,22 @@ for the individual barriers and remaining gaps:
 
 ## End-to-end verification
 
-Last run 2026-11-26 on the front door, following ADR-009: every suite runs
-under both controllers and outcomes are compared test by test
-(`rust/parity/compare-junit.ts`). A test that differs is rerun serially on both
-before it counts.
+Use the [shared suite runner](README.md#harness-modes) on the build machine
+with Bun 1.4.3, comparing `original,original,original` against
+`rust,rust,rust` (controller, worker, CLI). Run Lightpanda E2E and Chromium
+on Local, and the restart and crash suites on Local and both dial directions.
+Run each file and stack serially. Pass `--evidence <full SHA>` and commit
+the Markdown reports under `parity/evidence/<SHA>/`; keep raw JUnit and
+failure logs untracked. Shared failures, skips, partial stack launch
+evidence, and TypeScript-only counterparts are not full-stack matches.
 
-| Suite | Tests | Identical outcomes | Shadowed native responses |
-| --- | ---: | ---: | ---: |
-| Server integration (265 files, scripted providers) | 1,148 | 1,148 | n/a |
-| Chromium (158 files) | 450 | 450 | 76,093, all matching |
-
-Tests that fail under both controllers on the verification machine (missing
-`zip`, `cursor-agent`, or timing in remote-executor suites) count as agreement
-but not as evidence. Leaked `opencode serve` processes from interrupted runs
-loaded the machine into timeouts under both controllers; stop orphans between
-runs.
+Restart/crash pilot at `9390533ae`: 14 of 17 file/lane comparisons had
+matching test outcomes (not a claim of per-role coverage). The only
+divergence was the same test in all three lanes: the original recovers a
+valid transcript with 1,100 levels of JSON nesting; Rust reports degraded
+history. No shared failures or incomplete runs. Three Bun-preload-only cases
+per lane were reported separately with their Rust counterparts. The full
+evidence run is pending.
 
 ## Decision index
 
