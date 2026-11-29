@@ -21,6 +21,12 @@ import { cliEnvironment } from '../../support/cli-environment.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 
 const CLI = cliCommand().map(shellQuote).join(' ');
+const INSPECT_CHILD_ENV = `printf 'child-env:%s:%s:%s:%s:%s:%s:%s:end\\n' "$GARCON_CONFIG_DIR" "$GARCON_RUNTIME" "\${GARCON_CLI_RUNTIME-unset}" "\${GARCON_WORKSPACE-unset}" "\${GARCON_WORKSPACE_DIR-unset}" "\${GARCON_CONTROLLER_URL:+present}" "\${GARCON_AGENT_EXECUTOR_CONFIG:+present}"`;
+
+async function installPiEnvironmentProbe(provider: string, captured: string) {
+  await Bun.write(provider, `#!/bin/sh\nif [ "$1" = --list-models ]; then\n${INSPECT_CHILD_ENV} > ${shellQuote(captured)}\nprintf '%s\\n' 'provider  model  context  max-out  thinking  images' 'fixture   text   32K      4K       no        no'\nelse\nprintf '1.6.0\\n'\nfi\n`);
+  await chmod(provider, 0o700);
+}
 
 async function runtimeFile(fixture: IntegrationFixture): Promise<string> {
   const file = cliRuntimeFile(fixture.executionDirs.config, 'executor');
@@ -70,13 +76,11 @@ test.skipIf(process.platform === 'win32')('Local PTY and provider inherit the re
   const configDir = join(root, 'config');
   const provider = join(root, 'pi');
   const captured = join(root, 'provider-env');
-  const inspect = `printf 'child-env:%s:%s:%s:%s:%s:end\\n' "$GARCON_CONFIG_DIR" "$GARCON_RUNTIME" "\${GARCON_CLI_RUNTIME-unset}" "\${GARCON_WORKSPACE-unset}" "\${GARCON_WORKSPACE_DIR-unset}"`;
   let server: GarconProcess | undefined;
   let client: GarconTestClient | undefined;
   try {
     await mkdir(join(root, 'project'));
-    await Bun.write(provider, `#!/bin/sh\nif [ "$1" = --list-models ]; then\n${inspect} > ${shellQuote(captured)}\nprintf '%s\\n' 'provider  model  context  max-out  thinking  images' 'fixture   text   32K      4K       no        no'\nelse\nprintf '1.6.0\\n'\nfi\n`);
-    await chmod(provider, 0o700);
+    await installPiEnvironmentProbe(provider, captured);
     server = await GarconProcess.start({
       repoRoot: resolve(import.meta.dir, '../../..'), configDir,
       workspaceDir: join(root, 'workspace'), projectDir: join(root, 'project'), homeDir: join(root, 'home'),
@@ -87,7 +91,7 @@ test.skipIf(process.platform === 'win32')('Local PTY and provider inherit the re
       },
     });
     client = await GarconTestClient.connect(server.baseUrl, { authToken: server.authToken });
-    const expected = `child-env:${configDir}:controller:unset:unset:unset:end`;
+    const expected = `child-env:${configDir}:controller:unset:unset:unset:::end`;
     await client.get('/api/v1/models?executorId=local&agent=pi');
     expect(await readFile(captured, 'utf8')).toBe(`${expected}\n`);
     const inventory = await client.get<TerminalListResponse>('/api/v1/terminals?executorId=local');
@@ -96,7 +100,7 @@ test.skipIf(process.platform === 'win32')('Local PTY and provider inherit the re
       requestedInitialWorkingDirectory: join(root, 'project'),
     });
     const attachment = await attach(client, terminal.terminalId, inventory);
-    expect(await shellCommand(client, terminal.terminalId, attachment, inspect)).toContain(expected);
+    expect(await shellCommand(client, terminal.terminalId, attachment, INSPECT_CHILD_ENV)).toContain(expected);
   } finally {
     await client?.close();
     await server?.stop();
@@ -105,6 +109,38 @@ test.skipIf(process.platform === 'win32')('Local PTY and provider inherit the re
 }, 30_000);
 
 for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+  test.skipIf(process.platform === 'win32')(`worker PTY and provider inherit the resolved executor discovery environment (${backend})`, async () => {
+    const executorEnvironment: Record<string, string> = {
+      GARCON_TERMINAL_SHELL: '/bin/sh', GARCON_CONFIG_DIR: '/ignored', GARCON_RUNTIME: 'controller',
+      GARCON_CLI_RUNTIME: 'controller', GARCON_WORKSPACE: 'ignored', GARCON_WORKSPACE_DIR: '/ignored',
+      GARCON_AGENT_EXECUTOR_CONFIG: 'ignored',
+    };
+    await withIntegrationFixture(`worker-child-env-${backend}`, async (fixture) => {
+      const { client, executionDirs } = fixture;
+      const executorId = client.executorId;
+      await runtimeFile(fixture);
+      const expected = `child-env:${executionDirs.config}:executor:unset:unset:unset:::end`;
+      await client.get(`/api/v1/models?executorId=${executorId}&agent=pi`);
+      expect(await readFile(join(executionDirs.project, 'provider-env'), 'utf8')).toBe(`${expected}\n`);
+      const inventory = await client.get<TerminalListResponse>(`/api/v1/terminals?executorId=${executorId}`);
+      const { terminal } = await client.post<TerminalCreateResponse>('/api/v1/terminals', {
+        executorId, expectedTerminalRuntimeId: inventory.terminalRuntimeId, requestId: 'worker-child-env',
+        requestedInitialWorkingDirectory: executionDirs.project,
+      });
+      const attachment = await attach(client, terminal.terminalId, inventory);
+      expect(await shellCommand(client, terminal.terminalId, attachment, INSPECT_CHILD_ENV)).toContain(expected);
+      await client.delete('/api/v1/terminals', { terminalId: terminal.terminalId, requestId: 'worker-child-env-end' });
+    }, {
+      executionBackend: backend, projectRoots: 'separate',
+      prepareWorkspace: async ({ project }) => {
+        const provider = join(project, 'pi');
+        await installPiEnvironmentProbe(provider, join(project, 'provider-env'));
+        executorEnvironment.GARCON_PI_BINARY = provider;
+      },
+      executorEnvironment,
+    });
+  }, 30_000);
+
   test(`CLI gateway preserves targeting, executor authority and a retained shell across restart (${backend})`, async () => {
     await withIntegrationFixture(`execution-cli-${backend}`, async (fixture) => {
       let client = fixture.client;
