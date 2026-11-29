@@ -6,15 +6,25 @@ use std::rc::Rc;
 use garcon_base::ticket_error::TicketDomainError;
 use garcon_contract::{
     error_codes::ErrorCode,
-    ticket_commands::{HttpTicketMutationRequest, parse_http_ticket_mutation_request},
-    tickets::TicketWriteResult,
+    garcon_ticket_result::TicketResultData,
+    ticket_commands::{
+        HttpTicketMutationRequest, TicketReadPayload, parse_http_ticket_mutation_request,
+    },
+    ticket_query::{parse_ticket_list_query, parse_ticket_read_query},
+    tickets::{
+        TICKET_LIMITS, Ticket, TicketActor, TicketOwner, TicketPrincipalMode, TicketStatus,
+        TicketWriteResult,
+    },
 };
 use garcon_js::clock::ManualClock;
 use garcon_stores::{
     private_sqlite::configure_durable_sqlite,
     tickets::{
         Facet,
-        contracts::{TicketCaller, TicketPrincipal, derive_ticket_caller},
+        contracts::{
+            TicketAuthority, TicketCaller, TicketPrincipal, derive_ticket_caller,
+            ticket_fingerprint,
+        },
         errors::MissingChatAuthority,
         service::{TicketService, TicketServiceOptions},
         store::{TicketStore, TicketStoreOptions},
@@ -84,6 +94,358 @@ fn code(error: Box<dyn std::error::Error>) -> ErrorCode {
         .unwrap()
         .code
         .into()
+}
+
+#[test]
+fn rejects_incompatible_principal_text_before_it_can_poison_durable_ticket_records() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let snapshot = database_bytes(root.path());
+    for username in [
+        "alice\nadmin",
+        "alice\0admin",
+        "alice\u{0085}admin",
+        &"a".repeat(257),
+        " alice ",
+    ] {
+        let principal = TicketPrincipal::Authenticated {
+            key: username,
+            username,
+        };
+        assert_eq!(
+            code(derive_ticket_caller(principal, None).err().unwrap()),
+            ErrorCode::TICKET_VALIDATION_FAILED
+        );
+        let caller = TicketCaller {
+            actor: TicketActor::User {
+                username: username.into(),
+                principal_mode: TicketPrincipalMode::Authenticated,
+                declared_chat_id: None,
+            },
+            authority: TicketAuthority::Principal {
+                mode: "authenticated",
+                key: username.into(),
+            },
+            owner: TicketOwner::User {
+                owner_key: username.into(),
+            },
+        };
+        let error = tickets
+            .execute_http(
+                request(tickets.store_id(), 1, create_payload(), None),
+                caller,
+                &CancellationToken::new(),
+            )
+            .unwrap_err();
+        assert_eq!(code(error), ErrorCode::TICKET_VALIDATION_FAILED);
+        assert!(tickets.list(&json!({})).unwrap().items.is_empty());
+        assert_eq!(database_bytes(root.path()), snapshot);
+    }
+    tickets.close();
+    assert_eq!(
+        write(&service(root.path()), 1, create_payload()).ticket.id,
+        "G-1"
+    );
+}
+
+#[test]
+fn preserves_valid_unicode_principal_identity_through_retry_and_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let name = "\u{4f5c}\u{8005}:one";
+    let caller = derive_ticket_caller(
+        TicketPrincipal::Authenticated {
+            key: name,
+            username: name,
+        },
+        None,
+    )
+    .unwrap();
+    let request = request(tickets.store_id(), 1, create_payload(), None);
+    let signal = CancellationToken::new();
+    let result = tickets
+        .execute_http(request.clone(), caller.clone(), &signal)
+        .unwrap();
+    tickets.close();
+    let reopened = service(root.path());
+    assert_eq!(
+        reopened.execute_http(request, caller, &signal).unwrap(),
+        result
+    );
+    assert_eq!(
+        serde_json::to_value(&reopened.list(&json!({})).unwrap().items[0].created_by).unwrap()["username"],
+        name
+    );
+}
+
+#[test]
+fn fingerprints_retain_the_exact_original_parser_preimage_across_renames() {
+    use garcon_contract::ticket_commands::parse_ticket_mutation_payload;
+    let payload = parse_ticket_mutation_payload(&json!({"action":"create","input":{
+        "title":"Synthetic ticket","project":"Project","assignee":{"kind":"user","ownerKey":"owner-before"},
+    }})).unwrap();
+    let author = |username, chat| {
+        derive_ticket_caller(
+            TicketPrincipal::Authenticated {
+                key: "owner-before",
+                username,
+            },
+            chat,
+        )
+        .unwrap()
+    };
+    let expected = "d08956bf60a8a3882a362cfecc84409d4c0c84dd856036ca31f132f414892a45";
+    for username in ["owner-before", "owner-after"] {
+        assert_eq!(
+            ticket_fingerprint(&payload, &author(username, None)).unwrap(),
+            expected
+        );
+    }
+    assert_ne!(
+        ticket_fingerprint(&payload, &author("owner-before", Some("1000000000000001"))).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn searches_literal_descriptions_after_nul_with_ascii_only_case_folding() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let first = write(
+        &tickets,
+        1,
+        json!({"action":"create","input":{
+            "title":"Fixture","project":"project","description":"Prefix\0NeEdLe_%\\suffix \u{00c4}"
+        }}),
+    )
+    .ticket;
+    write(
+        &tickets,
+        2,
+        json!({"action":"create","input":{
+            "title":"Fixture","project":"project","description":"Other needle without punctuation"
+        }}),
+    );
+    for text in ["needle_%", "NeEdLe_%", "\\suffix", "\u{00c4}"] {
+        let query = json!({"query":text});
+        let page = tickets.list(&query).unwrap();
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|ticket| ticket.id.as_str())
+                .collect::<Vec<_>>(),
+            [first.id.as_str()],
+            "{text}"
+        );
+        assert_eq!(
+            tickets.counts(&query).unwrap().counts[&TicketStatus::Open],
+            1
+        );
+    }
+    assert!(
+        tickets
+            .list(&json!({"query":"\u{00e4}"}))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+}
+
+#[test]
+fn filters_by_project_owner_status_priority_and_literal_search_label_without_wildcard_leakage() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let first = write(
+        &tickets,
+        1,
+        json!({"action":"create","input":{
+            "title":"A_100% match","project":"Release","priority":1,"labels":["label"],
+            "assignee":{"kind":"user","ownerKey":"fixture-owner"}
+        }}),
+    )
+    .ticket;
+    write(
+        &tickets,
+        2,
+        json!({"action":"create","input":{"title":"A different match","project":"Other"}}),
+    );
+    let expect_first = |query: Value| {
+        let page = tickets.list(&query).unwrap();
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|ticket| ticket.id.as_str())
+                .collect::<Vec<_>>(),
+            [first.id.as_str()]
+        );
+    };
+    expect_first(json!({"project":"Release","label":"label","priority":1,
+        "assignee":{"kind":"user","ownerKey":"fixture-owner"}}));
+    expect_first(json!({"query":"_100%"}));
+    expect_first(json!({"query":first.id}));
+    assert!(
+        tickets
+            .list(&json!({"query":"\\"}))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    write(
+        &tickets,
+        3,
+        json!({"action":"close","ticketId":first.id,"expectedRevision":1}),
+    );
+    assert_eq!(tickets.list(&json!({})).unwrap().items.len(), 1);
+    assert_eq!(
+        tickets
+            .list(&json!({"includeClosed":true}))
+            .unwrap()
+            .items
+            .len(),
+        2
+    );
+    expect_first(json!({"status":"closed"}));
+    let counts = tickets.counts(&json!({})).unwrap();
+    assert_eq!(
+        serde_json::to_value(counts.counts).unwrap(),
+        json!({"open":1,"in-progress":0,"in-review":0,"closed":0})
+    );
+    assert_eq!(
+        tickets
+            .counts(&json!({"includeClosed":true}))
+            .unwrap()
+            .counts[&TicketStatus::Closed],
+        1
+    );
+    assert_eq!(
+        tickets.facets(Facet::Project, "Re").unwrap().values,
+        ["Release"]
+    );
+    assert_eq!(tickets.facets(Facet::Label, "").unwrap().values, ["label"]);
+}
+
+#[test]
+fn packs_a_requested_100_maximum_sized_summaries_into_complete_byte_bounded_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let labels: Vec<_> = (0..20)
+        .map(|index| format!("{index:02}{}", "\u{1f600}".repeat(62)))
+        .collect();
+    let payload = json!({"action":"create","input":{
+        "title":"\u{1f600}".repeat(240),"project":"\"".repeat(4096),"labels":labels,
+    }});
+    for number in 1..=100 {
+        write(&tickets, number, payload.clone());
+    }
+    let mut page = tickets.list(&json!({"limit":100})).unwrap();
+    assert!((1..100).contains(&page.items.len()));
+    let mut ids = Vec::new();
+    loop {
+        assert!(serde_json::to_vec(&page).unwrap().len() <= TICKET_LIMITS.http_bytes);
+        ids.extend(page.items.iter().map(|ticket| ticket.id.clone()));
+        let Some(cursor) = page.next_before_number else {
+            break;
+        };
+        assert_eq!(Some(cursor), page.items.last().map(|ticket| ticket.number));
+        page = tickets
+            .list(&json!({"limit":100,"beforeNumber":cursor,
+            "expectedCollectionRevision":page.version.collection_revision}))
+            .unwrap();
+    }
+    assert_eq!(
+        ids,
+        (1..=100)
+            .rev()
+            .map(|id| format!("G-{id}"))
+            .collect::<Vec<_>>()
+    );
+    let query = parse_ticket_list_query(&json!({"limit":100})).unwrap();
+    let error = tickets
+        .read_command(
+            &TicketReadPayload::List { query },
+            &caller(None).authority,
+            &|value| encoded_size_with_limit(value, 10),
+        )
+        .unwrap_err();
+    assert_eq!(code(error), ErrorCode::TICKET_RESULT_TOO_LARGE);
+}
+
+fn encoded_size_with_limit(value: Value, limit: usize) -> usize {
+    let size = serde_json::to_vec(&value).unwrap().len();
+    if size > limit {
+        TICKET_LIMITS.markup_bytes + 1
+    } else {
+        size
+    }
+}
+
+#[test]
+fn packs_comment_continuation_without_skipping_an_overflow_record() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let ticket = write(&tickets, 1, create_payload()).ticket;
+    for number in 2..=4 {
+        write(
+            &tickets,
+            number,
+            json!({"action":"comment","ticketId":ticket.id,"body":"x".repeat(5000)}),
+        );
+    }
+    let authority = caller(None).authority;
+    let read = |query: Value, limit| {
+        let query = parse_ticket_read_query(&query).unwrap();
+        tickets.read_command(&TicketReadPayload::Read { query }, &authority, &|value| {
+            encoded_size_with_limit(value, limit)
+        })
+    };
+    let mut query = json!({"ticketId":ticket.id});
+    let mut sequences = Vec::new();
+    loop {
+        let TicketResultData::Read(detail) = read(query, 7000).unwrap() else {
+            panic!("expected ticket detail");
+        };
+        let [comment] = detail.comments.items.as_slice() else {
+            panic!("expected one comment at a time");
+        };
+        sequences.push(comment.comment.sequence);
+        let Some(cursor) = detail.comments.next_before_sequence else {
+            break;
+        };
+        assert_eq!(cursor, comment.comment.sequence);
+        query = json!({"ticketId":ticket.id,"beforeCommentSequence":cursor,
+            "expectedCollectionRevision":detail.version.collection_revision});
+    }
+    assert_eq!(sequences, [3, 2, 1]);
+    let error = read(json!({"ticketId":ticket.id}), 1000).unwrap_err();
+    assert_eq!(code(error), ErrorCode::TICKET_RESULT_TOO_LARGE);
+    let TicketResultData::Read(detail) = read(
+        json!({"ticketId":ticket.id,"includeDescription":false,"commentLimit":0}),
+        1000,
+    )
+    .unwrap() else {
+        panic!("expected ticket detail");
+    };
+    assert_eq!(detail.ticket.description, None);
+    assert!(detail.comments.items.is_empty());
+    assert_eq!(detail.comments.next_before_sequence, None);
+}
+
+#[test]
+fn declines_stale_list_and_counts_revisions_before_mixing_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    for number in 1..=2 {
+        write(&tickets, number, create_payload());
+    }
+    let first = tickets.list(&json!({"limit":1})).unwrap();
+    write(&tickets, 3, create_payload());
+    let revision = first.version.collection_revision;
+    for error in [
+        tickets.list(&json!({"beforeNumber":first.next_before_number.unwrap(),"expectedCollectionRevision":revision})).unwrap_err(),
+        tickets.counts(&json!({"expectedCollectionRevision":revision})).unwrap_err(),
+    ] {
+        assert_eq!(code(error), ErrorCode::TICKET_COLLECTION_CHANGED);
+    }
 }
 
 fn oracle(mode: &str, path: &Path) -> Value {
@@ -551,4 +913,155 @@ fn secures_database_and_sidecars_and_fences_replaced_or_symlinked_files() {
             0o600
         );
     }
+}
+
+fn attempt(
+    tickets: &TicketService,
+    number: u64,
+    payload: Value,
+) -> std::result::Result<TicketWriteResult, Box<dyn std::error::Error>> {
+    tickets.execute_http(
+        request(tickets.store_id(), number, payload, None),
+        caller(None),
+        &CancellationToken::new(),
+    )
+}
+
+fn create_ticket(tickets: &TicketService, number: u64, parent: Option<&str>) -> Ticket {
+    let mut input = json!({"title":"Synthetic","project":"project"});
+    if let Some(parent) = parent {
+        input["parentId"] = json!(parent);
+    }
+    write(tickets, number, json!({"action":"create","input":input})).ticket
+}
+
+fn current(tickets: &TicketService, id: &str) -> Ticket<Option<String>> {
+    tickets
+        .read(
+            &json!({"ticketId": id, "commentLimit": 0}),
+            &caller(None).authority,
+        )
+        .unwrap()
+        .ticket
+}
+
+// A chain of the given length and a separate ticket that has one child.
+// Request identities start at `first`; the next unused one is returned last.
+fn chain_and_subtree(
+    tickets: &TicketService,
+    length: u64,
+    first: u64,
+) -> (Ticket, Ticket, Ticket, u64) {
+    let mut number = first;
+    let mut deepest = create_ticket(tickets, number, None);
+    for _ in 1..length {
+        number += 1;
+        let parent = deepest.id.clone();
+        deepest = create_ticket(tickets, number, Some(&parent));
+    }
+    let subtree = create_ticket(tickets, number + 1, None);
+    let parent = subtree.id.clone();
+    let child = create_ticket(tickets, number + 2, Some(&parent));
+    (deepest, subtree, child, number + 3)
+}
+
+fn move_under_subtree(
+    tickets: &TicketService,
+    number: u64,
+    subtree: &Ticket,
+    parent: &Ticket,
+) -> std::result::Result<TicketWriteResult, Box<dyn std::error::Error>> {
+    attempt(
+        tickets,
+        number,
+        json!({"action":"update","ticketId":subtree.id,"expectedRevision":subtree.revision,
+            "patch":{"parentId":parent.id}}),
+    )
+}
+
+#[test]
+fn ancestry_bounds_include_existing_descendants_when_moving_a_subtree() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let (deepest, subtree, child, number) = chain_and_subtree(&tickets, 100, 1);
+
+    let error = move_under_subtree(&tickets, number, &subtree, &deepest).unwrap_err();
+
+    assert_eq!(code(error), ErrorCode::TICKET_LIMIT_REACHED);
+    assert_eq!(current(&tickets, &subtree.id).parent_id, None);
+    assert_eq!(
+        current(&tickets, &child.id).parent_id,
+        Some(subtree.id.clone())
+    );
+}
+
+#[test]
+fn ancestry_limit_admits_one_hundred_levels_in_total_and_refuses_one_more() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let (deepest, subtree, child, number) = chain_and_subtree(&tickets, 101, 1);
+    let error = move_under_subtree(&tickets, number, &subtree, &deepest).unwrap_err();
+    assert_eq!(code(error), ErrorCode::TICKET_LIMIT_REACHED);
+    assert_eq!(current(&tickets, &subtree.id).parent_id, None);
+    assert_eq!(
+        current(&tickets, &child.id).parent_id,
+        Some(subtree.id.clone())
+    );
+
+    let before = tickets.list(&json!({})).unwrap();
+    let parent = deepest.id.clone();
+    let error = attempt(
+        &tickets,
+        number + 1,
+        json!({"action":"create","input":{"title":"Too deep","project":"project","parentId":parent}}),
+    )
+    .unwrap_err();
+    assert_eq!(code(error), ErrorCode::TICKET_LIMIT_REACHED);
+    assert_eq!(tickets.list(&json!({})).unwrap(), before);
+
+    let (deepest, subtree, _, number) = chain_and_subtree(&tickets, 99, number + 2);
+    move_under_subtree(&tickets, number, &subtree, &deepest).unwrap();
+    assert_eq!(
+        current(&tickets, &subtree.id).parent_id,
+        Some(deepest.id.clone())
+    );
+}
+
+#[test]
+fn combined_link_cap_includes_related_and_incoming_blocking_edges() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let hub = write(&tickets, 1, create_payload()).ticket;
+    let mut number = 2;
+    for index in 0..100 {
+        let other = write(&tickets, number, create_payload()).ticket;
+        number += 1;
+        let hub = current(&tickets, &hub.id);
+        write(
+            &tickets,
+            number,
+            json!({"action":"link","ticketId":other.id,"expectedRevision":other.revision,
+                "targetId":hub.id,"targetRevision":hub.revision,
+                "kind": if index % 2 == 0 { "blocks" } else { "related" }}),
+        );
+        number += 1;
+    }
+    let extra = write(&tickets, number, create_payload()).ticket;
+    number += 1;
+    let hub = current(&tickets, &hub.id);
+
+    let error = attempt(
+        &tickets,
+        number,
+        json!({"action":"link","ticketId":hub.id,"expectedRevision":hub.revision,
+            "targetId":extra.id,"targetRevision":extra.revision,"kind":"related"}),
+    )
+    .unwrap_err();
+
+    assert_eq!(code(error), ErrorCode::TICKET_LIMIT_REACHED);
+    let detail = tickets
+        .read(&json!({"ticketId": hub.id}), &caller(None).authority)
+        .unwrap();
+    assert_eq!(detail.links.len(), 100);
+    assert_eq!(current(&tickets, &extra.id).revision, 1);
 }

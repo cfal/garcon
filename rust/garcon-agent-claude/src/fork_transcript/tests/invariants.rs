@@ -1,5 +1,3 @@
-use crate::history_loader::{convert_claude_entries, sort_claude_entries};
-
 use super::*;
 
 const SOURCE: &str = "synthetic-source";
@@ -16,7 +14,7 @@ async fn fork(entries: &[Opaque]) -> ForkTranscriptTransformResult {
             source_agent_session_id: SOURCE.into(),
             target_agent_session_id: TARGET.into(),
         },
-        &|| {
+        move || {
             let next = sequence.get() + 1;
             sequence.set(next);
             format!("10000000-0000-4000-8000-{next:012}")

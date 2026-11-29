@@ -6,6 +6,7 @@ mod remote_faults;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -46,7 +47,7 @@ const RUN: &str = "synthetic-replaced-run";
 
 async fn binding_count(fixture: &Fixture, expected: usize) {
     while fixture.relay_binding_count() != expected {
-        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
     }
 }
 
@@ -778,6 +779,12 @@ async fn output_beyond_the_session_queue_replays_in_order_without_replacing_the_
 
 async fn replay_backlog(bounded_retention: bool) {
     let limits = FixtureLimits {
+        // The original gives the unbounded replay twice its ordinary test budget.
+        timeout: if bounded_retention {
+            remote_faults::LIMIT
+        } else {
+            remote_faults::LIMIT * 2
+        },
         relay: WorkerFixtureRelayOptions {
             retained_bytes: bounded_retention.then_some(4096),
             ..Default::default()
@@ -805,7 +812,11 @@ async fn replay_backlog(bounded_retention: bool) {
         }
         native.end(0, RUN.into());
         description.release();
-        fixture.ready_after(Some(&old.id)).await;
+        if bounded_retention {
+            fixture.ready_after(Some(&old.id)).await;
+        } else {
+            fixture.primary_ready_after(&old.id).await;
+        }
         if bounded_retention {
             assert!(matches!(
                 notes.recv().await.unwrap().event,
@@ -935,6 +946,7 @@ async fn the_controller_abandons_bindings_at_its_own_grace_before_the_worker_exp
             superseded_grace_ms: Some(1_000),
             ..Default::default()
         },
+        ..Default::default()
     };
     in_both_directions_with_limits(limits, NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;

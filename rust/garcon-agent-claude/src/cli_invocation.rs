@@ -166,6 +166,133 @@ mod tests {
     use garcon_contract::chat_modes::{coerce_thinking_mode, is_permission_mode};
     use serde_json::json;
 
+    fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        args.windows(2)
+            .find(|pair| pair[0] == flag)
+            .map(|pair| pair[1].as_str())
+    }
+
+    #[test]
+    fn pins_default_permission_mode_instead_of_inheriting_claude_auto_mode() {
+        for mode in [
+            None,
+            Some(PermissionMode::Default),
+            Some(PermissionMode::ManualBypass),
+        ] {
+            let args = build_claude_cli_args(ClaudeCliArgOptions {
+                permission_mode: mode,
+                stream_json: true,
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(flag_value(&args, "--permission-mode"), Some("default"));
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg == "--dangerously-skip-permissions")
+            );
+        }
+    }
+
+    #[test]
+    fn forwards_explicit_canonical_effort_exactly_and_omits_default() {
+        for (effort, expected) in [
+            (ThinkingMode::Low, Some("low")),
+            (ThinkingMode::Medium, Some("medium")),
+            (ThinkingMode::High, Some("high")),
+            (ThinkingMode::Xhigh, Some("xhigh")),
+            (ThinkingMode::Max, Some("max")),
+            (ThinkingMode::Ultra, Some("ultra")),
+            (ThinkingMode::None, None),
+        ] {
+            let args = build_claude_cli_args(ClaudeCliArgOptions {
+                thinking_mode: Some(effort),
+                prompt: Some("hi"),
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(flag_value(&args, "--effort"), expected);
+        }
+    }
+
+    #[test]
+    fn does_not_forward_the_removed_claude_thinking_flag() {
+        for thinking in [
+            ClaudeThinkingMode::Auto,
+            ClaudeThinkingMode::On,
+            ClaudeThinkingMode::Off,
+        ] {
+            let args = build_claude_cli_args(ClaudeCliArgOptions {
+                claude_thinking_mode: Some(thinking),
+                prompt: Some("hi"),
+                ..Default::default()
+            })
+            .unwrap();
+            assert!(!args.iter().any(|arg| matches!(
+                arg.as_str(),
+                "--thinking" | "adaptive" | "enabled" | "disabled"
+            )));
+        }
+    }
+
+    #[test]
+    fn includes_stream_json_session_flags_and_effort_for_sessions() {
+        let args = build_claude_cli_args(ClaudeCliArgOptions {
+            model: Some("sonnet"),
+            permission_mode: Some(PermissionMode::AcceptEdits),
+            thinking_mode: Some(ThinkingMode::Medium),
+            claude_thinking_mode: Some(ClaudeThinkingMode::Off),
+            session_id: Some("session-1"),
+            stream_json: true,
+            prompt: Some(""),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            args,
+            [
+                "--print",
+                "--output-format",
+                "stream-json",
+                "--input-format",
+                "stream-json",
+                "--replay-user-messages",
+                "--verbose",
+                "--model",
+                "sonnet",
+                "--permission-mode",
+                "acceptEdits",
+                "--permission-prompt-tool",
+                "stdio",
+                "--append-system-prompt",
+                CLAUDE_REMOVAL_TARGET_GUIDANCE,
+                "--effort",
+                "medium",
+                "--session-id=session-1",
+                "-p",
+                "",
+            ]
+        );
+    }
+
+    #[test]
+    fn steers_sessions_toward_removal_targets_that_claude_code_can_resolve() {
+        let session = build_claude_cli_args(ClaudeCliArgOptions {
+            stream_json: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let guidance = flag_value(&session, "--append-system-prompt").unwrap();
+        assert_eq!(guidance, CLAUDE_REMOVAL_TARGET_GUIDANCE);
+        assert!(guidance.contains("${VAR:?}"));
+        let one_shot = build_claude_cli_args(ClaudeCliArgOptions {
+            prompt: Some("title"),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!one_shot.iter().any(|arg| arg == "--append-system-prompt"));
+    }
+
     #[test]
     fn recorded_cli_arguments_match() {
         replay(
@@ -198,15 +325,14 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn single_query_matches_the_original_binary_arguments_environment_and_output() {
-        use std::os::unix::fs::PermissionsExt;
-
         use garcon_agents_common::direct::conformance_host::conformance_host;
-        use tokio::{fs, process::Command, task::LocalSet};
+        use garcon_cases::fixtures::write_executable;
+        use tokio::{process::Command, task::LocalSet};
 
         LocalSet::new().run_until(async {
             let root = tempfile::tempdir().unwrap();
             let executable = root.path().join("fake-claude-query");
-            fs::write(&executable, r#"#!/bin/sh
+            write_executable(&executable, r#"#!/bin/sh
 if [ "$1" = --version ]; then
   printf '%s\n' '2.1.238 (Claude Code)'
   exit 0
@@ -214,8 +340,7 @@ fi
 [ "$GARCON_SYNTHETIC_QUERY" = expected ] || exit 2
 [ "$*" = '--print --no-session-persistence --model haiku --permission-mode default --effort high -p synthetic prompt' ] || exit 3
 printf ' synthetic answer \n'
-"#).await.unwrap();
-            fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).await.unwrap();
+"#, 0o700).unwrap();
             let host = conformance_host("claude", root.path()).unwrap();
             let actual = run_single_query(
                 "synthetic prompt".into(),
@@ -242,6 +367,43 @@ printf ' synthetic answer \n'
             assert!(original.status.success(), "{}", String::from_utf8_lossy(&original.stderr));
             assert_eq!(actual.as_bytes(), original.stdout);
             assert_eq!(actual, " synthetic answer \n");
+        }).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn uses_the_same_argument_and_environment_policy_for_a_one_shot_query() {
+        use garcon_agents_common::direct::conformance_host::conformance_host;
+        use garcon_cases::fixtures::write_executable;
+        use tokio::task::LocalSet;
+
+        LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let executable = root.path().join("fake-claude-query");
+            write_executable(&executable, r#"#!/bin/sh
+if [ "$1" = --version ]; then
+  printf '%s\n' '2.1.238 (Claude Code)'
+  exit 0
+fi
+[ "${CLAUDE_CODE_AUTO_COMPACT_WINDOW+present}" != present ] || exit 2
+[ "$*" = '--print --no-session-persistence --model custom[1m] --autocompact 922k --permission-mode default -p Synthetic prompt' ] || exit 3
+printf '%s' 'one-shot reply'
+"#, 0o700).unwrap();
+            let host = conformance_host("claude", root.path()).unwrap();
+            let options = ClaudeSingleQueryOptions {
+                model: Some("custom[922k]".into()),
+                env_overrides: IndexMap::from([("CLAUDE_CODE_AUTO_COMPACT_WINDOW".into(), "600000".into())]),
+                timeout_ms: Some(&json!(3_000)),
+                ..Default::default()
+            };
+            let actual = run_single_query(
+                "Synthetic prompt".into(),
+                options,
+                Rc::new(move || Ok(executable.clone().into_os_string())),
+                host.logger,
+                Rc::new(ClaudeCliVersionProbe::default()),
+            ).await.unwrap();
+            assert_eq!(actual, "one-shot reply");
         }).await;
     }
 }

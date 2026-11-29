@@ -1,0 +1,213 @@
+use std::path::Path;
+
+use garcon_base::{
+    json_file_store::testing::fail_directory_sync, reference_retention::ReferenceLease,
+};
+use garcon_js::{SystemClock, json::from_slice};
+use garcon_stores::api_providers::{
+    access::ApiProviderAccess,
+    assignments::{ASSIGNMENT_FILE, ApiProviderAssignmentStore},
+    store::ApiProviderStore,
+};
+use http::Request;
+use serde_json::json;
+use tokio::task::LocalSet;
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+use crate::{
+    http_route::invoke_raw_route,
+    http_route_types::{HttpRouteContext, RouteBody},
+    listener::RequestBody,
+};
+
+const PATH: &str = "/api/v1/api-providers";
+
+struct Fixture {
+    config: tempfile::TempDir,
+    workspace: tempfile::TempDir,
+    profiles: Rc<ApiProviderStore>,
+    assignments: Rc<ApiProviderAssignmentStore>,
+    routes: RouteMap<Route>,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let config = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        ApiProviderAssignmentStore::initialize_fresh_workspace(workspace.path())
+            .await
+            .unwrap();
+        let assignments = ApiProviderAssignmentStore::open(workspace.path().to_str().unwrap())
+            .await
+            .unwrap();
+        assignments
+            .bind_executor_retention(Rc::new(|next, _| {
+                assert!(next.iter().all(|executor| executor == "local"));
+                Ok(ReferenceLease::new(|| {}))
+            }))
+            .unwrap();
+        let profiles =
+            ApiProviderStore::open(config.path().to_str().unwrap(), Rc::new(SystemClock))
+                .await
+                .unwrap();
+        let service = ApiProviderService::new(ApiProviderAccess::new(
+            profiles.clone(),
+            assignments.clone(),
+            Rc::new(|executor| executor == "local"),
+        ));
+        let routes = create_api_provider_routes(service, Rc::new(|_| false), Rc::new(|| {}));
+        Self {
+            config,
+            workspace,
+            profiles,
+            assignments,
+            routes,
+        }
+    }
+
+    async fn request(&self, method: Method, query: &str, body: Value) -> (StatusCode, Value) {
+        let url = Url::parse(&format!("http://localhost{PATH}{query}")).unwrap();
+        let request = Request::builder()
+            .method(&method)
+            .uri(url.as_str())
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .body(RequestBody::buffered(
+                serde_json::to_vec(&body).unwrap().into(),
+                CancellationToken::new(),
+            ))
+            .unwrap();
+        let reply = invoke_raw_route(
+            &self.routes[PATH][&method],
+            request,
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await
+        .unwrap();
+        let RouteBody::Buffered(Some(body)) = reply.body() else {
+            panic!("expected a JSON response");
+        };
+        (reply.status(), from_slice(body).unwrap())
+    }
+
+    async fn drain(&self) {
+        self.profiles.drain().await;
+        self.assignments.drain().await;
+    }
+
+    async fn read_profiles(&self) -> Value {
+        read_json(&self.config.path().join("api-providers.json")).await
+    }
+}
+
+async fn read_json(path: &Path) -> Value {
+    from_slice(&tokio::fs::read(path).await.unwrap()).unwrap()
+}
+
+fn provider(label: &str) -> Value {
+    json!({
+        "templateId": "custom", "label": label,
+        "endpoint": {
+            "protocol": "openai-compatible", "baseUrl": "https://api.example.test/v1",
+            "capabilities": {"chatCompletions": false, "responses": true},
+            "defaultModel": "synthetic-model", "models": [], "apiKey": "synthetic-key",
+        }
+    })
+}
+
+#[tokio::test]
+async fn codes_existing_provider_input_failures_at_s() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let mut input = provider("Invalid");
+            input["endpoint"].as_object_mut().unwrap().remove("baseUrl");
+            let (status, body) = fixture.request(Method::POST, "", input).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                body,
+                json!({
+                    "success": false, "error": "endpoint.baseUrl is required",
+                    "errorCode": "VALIDATION_FAILED", "retryable": false,
+                })
+            );
+            let (status, state) = fixture.request(Method::GET, "", Value::Null).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(state["providers"], json!([]));
+            fixture.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn creates_api_providers_through_the_api_provider_route() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let (status, body) = fixture
+                .request(Method::POST, "?executorId=local", provider("Example"))
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+            let id = body["id"].as_str().unwrap();
+            assert!(is_api_provider_id(&body["id"]));
+            assert_eq!(
+                body["assignment"],
+                json!({"executorIds": ["local"], "status": "assigned"})
+            );
+            assert_eq!(body["endpoints"][0]["hasApiKey"], true);
+            assert!(body["endpoints"][0].get("apiKey").is_none());
+            let disk = fixture.read_profiles().await;
+            let saved = &disk["apiProviders"][0];
+            assert_eq!(saved["id"], id);
+            assert_eq!(saved["label"], "Example");
+            assert_eq!(
+                saved["endpoints"][0]["capabilities"],
+                json!({"chatCompletions": false, "responses": true})
+            );
+            fixture.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_uncertain_provider_persistence_explicitly_for_s() {
+    LocalSet::new()
+        .run_until(async {
+            for (method, label) in [(Method::POST, "Create"), (Method::PUT, "Update")] {
+                let fixture = Fixture::new().await;
+                let (query, payload) = if method == Method::PUT {
+                    let (status, created) =
+                        fixture.request(Method::POST, "", provider("Before")).await;
+                    assert_eq!(status, StatusCode::CREATED, "{created}");
+                    (
+                        format!("?id={}", created["id"].as_str().unwrap()),
+                        json!({"label": label, "revision": created["revision"]}),
+                    )
+                } else {
+                    (String::new(), provider(label))
+                };
+                let assignment_file = fixture.workspace.path().join(ASSIGNMENT_FILE);
+                let assignments = read_json(&assignment_file).await;
+                let fault = fail_directory_sync(fixture.config.path());
+                let (status, body) = fixture
+                    .request(method.clone(), &query, payload.clone())
+                    .await;
+                drop(fault);
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method}: {body}");
+                assert_eq!(body["errorCode"], "API_PROVIDER_STORAGE_UNAVAILABLE");
+                assert_eq!(body["retryable"], false);
+                assert_eq!(
+                    fixture.read_profiles().await["apiProviders"][0]["label"],
+                    label
+                );
+                assert_eq!(read_json(&assignment_file).await, assignments);
+                let (status, body) = fixture.request(method, &query, payload).await;
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+                assert_eq!(body["errorCode"], "API_PROVIDER_STORAGE_UNAVAILABLE");
+                assert_eq!(body["retryable"], false);
+                fixture.drain().await;
+            }
+        })
+        .await;
+}

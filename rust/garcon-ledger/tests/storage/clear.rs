@@ -121,8 +121,9 @@ impl TranscriptClearRegistry for Registry {
 pub(super) struct Execution {
     reserved: Cell<usize>,
     pub released: Rc<Cell<usize>>,
-    pending: Cell<bool>,
+    pub(super) pending: Cell<bool>,
     release_fails: Rc<Cell<bool>>,
+    pub(super) on_release: RefCell<Option<ReleaseTranscriptSnapshot>>,
     at_promotion: RefCell<Option<PromotionHook>>,
 }
 
@@ -131,8 +132,12 @@ impl TranscriptMutationExecution for Execution {
         self.reserved.set(self.reserved.get() + 1);
         let released = self.released.clone();
         let fail = self.release_fails.clone();
+        let on_release = self.on_release.take();
         Ok(Box::new(move || {
             Box::pin(async move {
+                if let Some(on_release) = on_release {
+                    on_release().await?;
+                }
                 released.set(released.get() + 1);
                 if fail.get() {
                     return Err("synthetic release failure".into());

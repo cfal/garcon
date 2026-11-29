@@ -7,7 +7,9 @@ use std::process::Command;
 use std::rc::Rc;
 
 use garcon_stores::auth::passwords::{BunPasswords, Passwords};
-use garcon_stores::auth::sessions::{AuthBrowserSession, parse_stored_sessions};
+use garcon_stores::auth::sessions::{
+    AUTH_SESSION_LIMIT, AuthBrowserSession, InvalidSessionFile, parse_stored_sessions,
+};
 use garcon_stores::auth::store::AuthAccountStore;
 use garcon_stores::auth::token::AuthTokens;
 
@@ -25,6 +27,31 @@ fn stored_session_parser_matches_the_original() {
                 .map_err(|error| CaseError::new("Error", error.to_string()))
         },
     );
+}
+
+#[test]
+fn loads_a_registry_at_exactly_the_session_limit_and_refuses_one_more() {
+    let registry = |count: usize| {
+        json!({"version": 1, "sessions": (0..count)
+            .map(|index| json!({"sessionId": format!("{index:064x}"), "ownerKey": "fixture-owner",
+                "expiresAtMs": 50_000}))
+            .collect::<Vec<_>>()})
+    };
+
+    assert_eq!(
+        parse_stored_sessions(&registry(AUTH_SESSION_LIMIT)).unwrap(),
+        (0..AUTH_SESSION_LIMIT)
+            .map(|index| AuthBrowserSession {
+                session_id: format!("{index:064x}"),
+                owner_key: "fixture-owner".into(),
+                expires_at_ms: 50_000,
+            })
+            .collect::<Vec<_>>()
+    );
+    assert!(matches!(
+        parse_stored_sessions(&registry(AUTH_SESSION_LIMIT + 1)),
+        Err(InvalidSessionFile::Registry)
+    ));
 }
 
 #[derive(Deserialize)]

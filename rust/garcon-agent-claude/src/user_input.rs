@@ -104,6 +104,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn extracts_only_complete_provider_owned_steering_block_arrays() {
+        let first = json!({"type":"text", "text": format!("{CLAUDE_STEERING_PROMPT_PREFIX}first")});
+        let second =
+            json!({"type":"text", "text": format!("{CLAUDE_STEERING_PROMPT_PREFIX}/second")});
+        assert_eq!(
+            claude_steering_inputs_from_native_content(&json!([first, second])),
+            Some(vec!["first", "/second"]),
+        );
+        assert_eq!(
+            claude_steering_inputs_from_native_content(&json!("first")),
+            None
+        );
+        assert_eq!(
+            claude_steering_inputs_from_native_content(
+                &json!([first, {"type":"text", "text":"ordinary"}])
+            ),
+            None,
+        );
+    }
+
+    #[test]
     fn recorded_user_input_frames_match() {
         replay(
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/user-input"),

@@ -113,16 +113,16 @@ where control dispatch or queue ownership is tested at its own boundary.
 | releases direct ownership after startup compensation removes the chat (terminal committed: %s) | `releases_direct_ownership_after_startup_compensation_removes_the_chat`, with and without a committed terminal. |
 | stops a startup before a provider run exists and fences its late completion from a successor | `coordinatorTrace#1` (`startup`). |
 | excludes direct execution until a transcript snapshot is released | `coordinatorTrace#4` (`snapshot`). |
-| defers a requested queue drain until a transcript snapshot is released | `coordinatorTrace#4` (`snapshot`). |
+| defers a requested queue drain until a transcript snapshot is released | `coordinatorTrace#4` (`snapshot`); `queue_drain_cannot_take_a_direct_reservation_snapshot_or_settling_attempt` covers each owner before drain admission. |
 | leaves a resumed queue unowned and untouched until its executor is ready | `leaves_a_resumed_queue_unowned_and_untouched_until_its_executor_is_ready`. |
 | [TLV5-L04.03-CORE-UNIT-01] keeps future-turn inputs out of the transcript until dequeue | `leaves_a_resumed_queue_unowned_and_untouched_until_its_executor_is_ready` asserts no admission at enqueue and then transcript admission before launching. |
 | removes a committed duplicate without dispatching it again | `queueDrainerTrace#17`. |
 | admits queued schedules under the current execution policy | Missing at the coordinator's policy boundary. |
 | does not restore a committed queue input when provider dispatch fails | `queueDrainerTrace#18`. |
-| pauses the remaining queue before releasing a failed queued turn | Missing: the pause versus reservation release order. |
+| pauses the remaining queue before releasing a failed queued turn | `pauses_the_remaining_queue_before_releasing_a_failed_queued_turn` holds the provider waiter while terminal settlement clears its processing reservation. |
 | holds direct ownership until the matching run-ended signal | `holds_direct_ownership_until_the_matching_run_ended_signal` tests both unrelated and matching terminals. |
-| preserves a direct-turn failure when the follow-on drain also fails | Missing: both failures in the same run. |
-| releases direct ownership when the follow-on drain fails | Missing. |
+| preserves a direct-turn failure when the follow-on drain also fails | `follow_on_drain_failure_neither_masks_a_direct_failure_nor_holds_ownership`, provider failure variant. |
+| releases direct ownership when the follow-on drain fails | `follow_on_drain_failure_neither_masks_a_direct_failure_nor_holds_ownership`, explicit release variant. |
 | delivers control steering without admitting or cleaning up user input | `execution_delivery.rs::uses_the_captured_emitting_turn_steer_exactly_once` and `controlDeliveryTrace`; missing coordinator-level input-admission counters. |
 | falls back once when the emitting turn settles during asynchronous target capture | Missing: the control-delivery fallback tests wait for the captured attempt, but do not retire it mid-capture. |
 | queues server control input instead of steering a successor after target capture | Missing: delivery's mismatched-successor refusal does not observe the queued control entry. |
@@ -145,7 +145,7 @@ where control dispatch or queue ownership is tested at its own boundary.
 | drops stale-view controls before receipt admission (${receipt === null ? 'null' : 'received'} receipt) | `coordinatorTrace#10` (`stale`) and `drops_a_stale_view_control_without_a_receipt_before_dispatch`. |
 | preserves a control entry when view validation fails with a storage error | Missing: error is distinct from a false validation result. |
 | continues the control lane after dispatch failure without pausing the user queue | Missing. |
-| [TLV5-CHAT-ID-DISCOVERY.04-CORE-HIDDEN-RUN-UNIT-01] schedules a control turn without admitting user input | `coordinatorTrace#5` (`hidden`). |
+| [TLV5-CHAT-ID-DISCOVERY.04-CORE-HIDDEN-RUN-UNIT-01] schedules a control turn without admitting user input | `coordinatorTrace#5` (`hidden`); `hidden_control_run_uses_a_client_message_identity_without_admitting_user_input` also pins transcript identity. |
 | rejects a hidden control run when the project is unavailable and releases ownership | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, project case. |
 | releases hidden control ownership when run options cannot be resolved | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, run options case. |
 | blocks hidden control delivery when pause state exists without entries | `coordinatorTrace#6` (`hidden-paused`). |
@@ -153,12 +153,12 @@ where control dispatch or queue ownership is tested at its own boundary.
 | blocks hidden control delivery after the chat leaves the registry | `coordinatorTrace#7` (`hidden-missing`). |
 | reports pending queue work after unsupported steering and releases ownership | Missing at coordinator entry. |
 | runs a queued steer as the next turn when no turn is running | Missing: queue scheduling/receipt must distinguish steer from normal queued turn. |
-| steers a queued steer into the active turn once its run reports that it can take it | `queuedDeliveryTrace#3-4` cover delivery eligibility, not the coordinator wake wiring. |
+| steers a queued steer into the active turn once its run reports that it can take it | `steers_a_queued_steer_into_the_active_turn_once_it_can_take_it` exercises the coordinator's retry and admission. |
 | treats an accepted queued steer without preparation as an unknown outcome | Missing: the inline checkpoint test does not pin queue consumption or pause. |
 | retires an interrupted run immediately and starts its queued successor | `retires_an_interrupted_run_and_starts_its_successor_before_the_old_reply`. |
 | ignores a late provider rejection after interruption | `retires_an_interrupted_run_and_starts_its_successor_before_the_old_reply`, late rejection variant. |
 | pauses queued work for a plain Stop instead of draining it | `coordinatorTrace#13` (`plain-stop`). |
-| drains input requested while Stop suppression is active | `coordinatorTrace#16` (`suppressed-drain`). |
+| drains input requested while Stop suppression is active | `coordinatorTrace#16` (`suppressed-drain`); `stop_suppression_keeps_a_pending_request_from_starting_a_drain` checks that no drain completes during suppression even without an active turn. |
 | stops a reserved turn before the provider run starts | `stops_reserved_and_dequeued_turns_before_the_provider_run_starts`, direct case. |
 | cancels reserved admission before waiting for provider interruption | `dropping_stop_waiter_does_not_cancel_provider_interrupt_or_state_cleanup` checks admission cancellation while the provider abort is held; `coordinatorTrace#1` checks the Stop outcome. |
 | stops a dequeued turn before the provider run starts | `stops_reserved_and_dequeued_turns_before_the_provider_run_starts`, dequeue case. |

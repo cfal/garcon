@@ -218,11 +218,11 @@ pub(crate) fn ascii_starts_at(content: &[u16], index: usize, pattern: &str) -> b
 }
 
 fn position(content: &[u16], byte: u8, start: usize) -> Option<usize> {
-    content
-        .get(start..)?
-        .iter()
-        .position(|&unit| unit == u16::from(byte))
-        .map(|offset| start + offset)
+    let suffix = content.get(start..)?;
+    let offset = suffix.iter().position(|&unit| unit == u16::from(byte));
+    #[cfg(test)]
+    tests::record_position_scan(offset.map_or(suffix.len(), |offset| offset + 1));
+    offset.map(|offset| start + offset)
 }
 
 fn find_ascii(content: &[u16], pattern: &str, start: usize) -> Option<usize> {
@@ -745,6 +745,48 @@ pub fn parse_garcon_prompt_envelope(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        chat_types::{AssistantMessage, ChatMessage},
+        garcon_commands::extract_garcon_commands,
+    };
+    use std::cell::Cell;
+
+    thread_local! {
+        static SEARCHED_UNITS: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn record_position_scan(units: usize) {
+        SEARCHED_UNITS.with(|count| {
+            if let Some(previous) = count.get() {
+                count.set(Some(previous + units));
+            }
+        });
+    }
+
+    #[test]
+    fn scans_comparison_heavy_suffix_lines_without_repeatedly_searching_their_remainder() {
+        let command = "<garcon-start-agent ref=\"task\">Synthetic.</garcon-start-agent>";
+        for repeats in [1_024, 2_048] {
+            let prose = "Compare a<b. It doesn't work. ".repeat(repeats);
+            let content = format!("{command}\n{prose}\n{command}");
+            let max_units = 12 * content.encode_utf16().count();
+            SEARCHED_UNITS.set(Some(0));
+            let result = extract_garcon_commands(&ChatMessage::Assistant(AssistantMessage {
+                timestamp: "2030-01-01T00:00:00.000Z".into(),
+                content,
+                questions: None,
+            }))
+            .unwrap();
+            let units = SEARCHED_UNITS.replace(None).unwrap();
+            assert_eq!(result.commands.len(), 2);
+            assert_eq!(result.issues, []);
+            assert_eq!(result.message.unwrap().content, prose.trim_end());
+            assert!(
+                units <= max_units,
+                "searched {units} code units, linear bound {max_units}"
+            );
+        }
+    }
 
     #[test]
     fn measures_spans_in_utf16_even_with_unpaired_code_units() {

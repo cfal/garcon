@@ -158,6 +158,7 @@ impl RunEndedCommittedSource for garcon_ledger::service::TranscriptLedgerService
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ProcessingInvalidation {
     StateChanged,
+    DirectTurnReserved,
     TerminalReleased,
 }
 
@@ -1013,7 +1014,10 @@ impl ChatExecutionCoordinator {
         if let Some(id) = turn.turn_id.as_deref().filter(|id| !id.is_empty()) {
             self.emit(CoordinatorEvent::TurnStarted(chat_id, id))?;
         }
-        self.invalidate_processing(chat_id)?;
+        self.emit(CoordinatorEvent::ProcessingInvalidated(
+            chat_id,
+            ProcessingInvalidation::DirectTurnReserved,
+        ))?;
         Ok(reservation)
     }
 
@@ -2304,5 +2308,39 @@ impl ChatExecutionQueries for ChatExecutionCoordinator {
 
     fn is_chat_stop_in_flight(&self, chat: &str) -> bool {
         self.query_state.is_chat_stop_in_flight(chat)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_cancelled_waiter_no_longer_counts_as_observing_task_failure() {
+        let task = TrackedTask::<()>::new();
+        let mut waiter = Box::pin(task.wait());
+        assert!(futures::poll!(&mut waiter).is_pending());
+        assert_eq!(task.waiters.get(), 1);
+        drop(waiter);
+        assert_eq!(task.waiters.get(), 0);
+    }
+
+    #[tokio::test]
+    async fn shared_task_waiters_keep_the_domain_error_name_and_code() {
+        let task = TrackedTask::<()>::new();
+        task.done
+            .send_replace(Some(Err(Rc::new(Box::new(DomainError::new_validation(
+                "Synthetic invalid input",
+            ))))));
+        for _ in 0..2 {
+            let error = task.wait().await.unwrap_err();
+            let ErrorInput::Diagnostic(diagnostic) = execution_error_input(error.as_ref()) else {
+                panic!("shared task error metadata was erased");
+            };
+            let metadata = diagnostic.diagnostic_metadata();
+            assert_eq!(metadata.name, "ValidationDomainError");
+            assert_eq!(metadata.code, Some(ErrorCode::VALIDATION_FAILED.as_str()));
+            assert_eq!(error.to_string(), "Synthetic invalid input");
+        }
     }
 }

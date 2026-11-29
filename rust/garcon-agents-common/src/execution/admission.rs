@@ -8,7 +8,12 @@ use garcon_interface::{
 use tokio_util::sync::CancellationToken;
 
 pub fn assert_execution_open(admission: &dyn AgentExecutionAdmission) -> ExecutorResult<()> {
-    check_signal(Some(admission.signal()))
+    if admission.signal().is_cancelled() {
+        return Err(admission
+            .abort_reason()
+            .map_or_else(abort_error, Into::into));
+    }
+    Ok(())
 }
 
 pub async fn mark_execution_started(admission: &dyn AgentExecutionAdmission) -> ExecutorResult<()> {

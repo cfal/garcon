@@ -682,6 +682,65 @@ fn a_covered_plan_performs_zero_writes_and_append_fences_the_frontier() {
 }
 
 #[test]
+fn only_the_committed_prefix_of_the_current_searchable_view_is_visible() {
+    let directory = directory();
+    let db = open_search_database(&directory.path().join("index.sqlite"))
+        .unwrap()
+        .db;
+    let clock = ManualClock::new(CLOCK_MS);
+    let plan = build(&db, 2, &clock);
+    insert_rows_batch(
+        &db,
+        InsertRowsBatch {
+            chat_id: "chat",
+            transcript_view_id: "view",
+            rows: &[row(1, "prefixmarker")],
+            advance_to: 1,
+        },
+        &clock,
+    )
+    .unwrap();
+
+    let search = || {
+        search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                query: &compile_chat_search_query("prefixmarker", None),
+                allowed_chats: &[TranscriptSearchAllowedChat {
+                    chat_id: "chat".into(),
+                    transcript_view_id: "view".into(),
+                    through_ordinal: 2,
+                }],
+                order: TranscriptSearchOrder::Relevance,
+                mode: ChatSearchResultMode::Page,
+                offset: None,
+                limit: None,
+                snippet_limit: None,
+            },
+        )
+        .unwrap()
+    };
+    let pending = search();
+    assert_eq!(pending.results.len(), 1);
+    assert_eq!(pending.results[0].matched_message_count, 1);
+    assert_eq!(pending.index.pending_chat_count, 1);
+
+    mark_chat_failed(&db, "chat", "view", "SEARCH_ROW_INVALID", &clock).unwrap();
+    assert!(search().results.is_empty());
+    plan_chat_sync(
+        &db,
+        PlanChatSync {
+            transcript_view_id: "replacement",
+            target_through: 1,
+            ..plan
+        },
+        &clock,
+    )
+    .unwrap();
+    assert!(search().results.is_empty());
+}
+
+#[test]
 fn an_invalid_row_rolls_back_the_batch_and_fts_trigger() {
     let directory = directory();
     let opened = open_search_database(&directory.path().join("index.sqlite")).unwrap();
