@@ -328,7 +328,7 @@ compiled only for tests:
 | `executor-cli-response-limits` | `garcon-execution/tests/remote_client_cli_dispatcher.rs` and the gateway tests |
 | `chat-activity-recovery` (delayed launch rejection, startup contention, held replacement) | foundation 26204d896 |
 | `chat-canvases-durability` (directory sync fault on POST, PUT, DELETE retries) | foundation fce79e288 |
-| `delegated-start-interleavings`, `garcon-agent-command-reload` | in progress (agent-pi) |
+| `delegated-start-interleavings`, `garcon-agent-command-reload` | agent-pi ba063a7d1 |
 
 ## End-to-end verification
 
