@@ -104,6 +104,20 @@ impl ControllerResources {
         if schedule_cleanup.is_err() {
             logger.warn("server: scheduled prompt drain timed out");
         }
+        let feature_cleanup = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            if let Some(features) = &self.features {
+                features.drain().await;
+            }
+        })
+        .await;
+        if feature_cleanup.is_err() {
+            logger.warn("server: workspace feature drain timed out");
+            if let Some(features) = &self.features {
+                features.cancel_pending();
+                // Only task destruction remains; none of the cancelled futures can run again.
+                features.drain().await;
+            }
+        }
         close!(auth_routes, |auth| auth.drain().await);
         close!(executors, |executors| executors.drain().await);
         // The original quiesces executors, drains background work, then disposes
@@ -145,6 +159,7 @@ impl ControllerResources {
         listener_result?;
         executor_cleanup.map_err(|_| "server: executor change cleanup timed out")?;
         schedule_cleanup.map_err(|_| "server: scheduled prompt drain timed out")?;
+        feature_cleanup.map_err(|_| "server: workspace feature drain timed out")?;
         chats_result
     }
 }

@@ -33,7 +33,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
     sync::Notify,
-    task::LocalSet,
+    task::{LocalSet, spawn_local},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -322,27 +322,31 @@ fn fixture(root: &Path, populated: bool) -> (PullRequestReviewsRuntime, Rc<Comma
     (reviews, commands, gh)
 }
 
+fn complete_seeded_review(reviews: &PullRequestReviewsRuntime) {
+    reviews
+        .service()
+        .unwrap()
+        .store
+        .update_run(
+            "run-1",
+            |mut run| {
+                run.state = PullRequestReviewRunState::Completed;
+                run.payload.reviewed_sha = Some(run.head_sha.clone());
+                Some(run)
+            },
+            Some(Some("Synthetic review.")),
+        )
+        .unwrap();
+}
+
 #[tokio::test]
-async fn dropping_the_post_reply_keeps_the_repository_fenced_until_delivery_settles() {
+async fn shutdown_drains_a_detached_post_before_closing_review_storage() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let (reviews, _, gh) = fixture(root.path(), true);
             let reviews = Rc::new(reviews);
-            reviews
-                .service()
-                .unwrap()
-                .store
-                .update_run(
-                    "run-1",
-                    |mut run| {
-                        run.state = PullRequestReviewRunState::Completed;
-                        run.payload.reviewed_sha = Some(run.head_sha.clone());
-                        Some(run)
-                    },
-                    Some(Some("Synthetic review.")),
-                )
-                .unwrap();
+            complete_seeded_review(&reviews);
             let (release, gate) = tokio::sync::oneshot::channel();
             gh.create_gate.replace(Some(gate));
             let operation = spawn_local({
@@ -368,26 +372,110 @@ async fn dropping_the_post_reply_keeps_the_repository_fenced_until_delivery_sett
                     .to_string()
                     .contains("still being posted")
             );
+            reviews.stop();
+            assert!(
+                tokio::time::timeout(Duration::ZERO, reviews.drain())
+                    .await
+                    .is_err()
+            );
+            assert!(reviews.service().unwrap().store.available());
             release.send(()).unwrap();
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while reviews
+            tokio::time::timeout(Duration::from_secs(5), reviews.drain())
+                .await
+                .unwrap();
+            assert!(
+                !reviews
                     .service()
                     .unwrap()
                     .poster
                     .is_posting_repository(REPOSITORY)
-                {
-                    garcon_base::event_loop::yield_to_event_loop().await;
-                }
-            })
-            .await
-            .unwrap();
+            );
+            reviews.close();
+            let reopened = PullRequestReviewStore::open(root.path()).unwrap();
             assert_eq!(
-                reviews.run_detail("run-1").unwrap().run.post.status,
+                reopened
+                    .get_run("run-1")
+                    .unwrap()
+                    .unwrap()
+                    .run
+                    .payload
+                    .post
+                    .status,
                 PullRequestReviewPostStatus::Posted
             );
             assert_eq!(gh.create_attempts.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn forced_shutdown_keeps_an_unconfirmed_post_recoverable() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (reviews, _, gh) = fixture(root.path(), true);
+            let reviews = Rc::new(reviews);
+            complete_seeded_review(&reviews);
+            let (release, gate) = tokio::sync::oneshot::channel();
+            gh.create_gate.replace(Some(gate));
+            let operation = spawn_local({
+                let reviews = reviews.clone();
+                async move { reviews.post_run("run-1").await }
+            });
+            tokio::time::timeout(Duration::from_secs(5), gh.create_started.notified())
+                .await
+                .unwrap();
             reviews.stop();
+            reviews.cancel_pending();
+            reviews.drain().await;
+            assert!(release.send(()).is_err());
+            assert!(operation.await.unwrap().is_err());
             reviews.close();
+            let stored = PullRequestReviewStore::open(root.path())
+                .unwrap()
+                .get_run("run-1")
+                .unwrap()
+                .unwrap()
+                .run
+                .payload
+                .post;
+            assert_eq!(stored.status, PullRequestReviewPostStatus::Unknown);
+            assert_eq!(stored.actor.as_ref(), Some(&gh.actor));
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_drains_a_parked_scan_without_publishing_its_stale_result() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (reviews, _, gh) = fixture(root.path(), true);
+            let (release, wait) = tokio::sync::oneshot::channel();
+            gh.stale_read.replace(Some(("b".repeat(40), wait)));
+            reviews.start().unwrap();
+            tokio::time::timeout(Duration::from_secs(5), gh.read_started.notified())
+                .await
+                .unwrap();
+            reviews.stop();
+            assert!(
+                tokio::time::timeout(Duration::ZERO, reviews.drain())
+                    .await
+                    .is_err()
+            );
+            let store = &reviews.service().unwrap().store;
+            assert!(store.available());
+            release.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), reviews.drain())
+                .await
+                .unwrap();
+            assert_eq!(gh.read_count.get(), 1);
+            assert_eq!(
+                store.pulls(REPOSITORY).unwrap()[0].head_ref_oid,
+                gh.pulls[0].head_ref_oid
+            );
+            reviews.close();
+            assert!(!store.available());
         })
         .await;
 }
@@ -429,6 +517,7 @@ async fn scan_started_before_a_review_write_cannot_invalidate_the_review() {
                 gh.pulls[0].head_ref_oid
             );
             reviews.stop();
+            reviews.drain().await;
             reviews.close();
         })
         .await;
@@ -466,6 +555,7 @@ async fn retains_unknown_delivery_and_reconciles_the_same_comment_without_postin
             assert!(reviews.recovery_runs(None).unwrap().runs.is_empty());
             assert_eq!(gh.create_attempts.get(), 1);
             reviews.stop();
+            reviews.drain().await;
             reviews.close();
         })
         .await;
@@ -558,6 +648,7 @@ async fn retries_permission_timeout_with_fresh_stop_identity_and_never_posts() {
             );
             assert_eq!(gh.create_attempts.get(), 0);
             reviews.stop();
+            reviews.drain().await;
             reviews.close();
         })
         .await;
@@ -656,6 +747,7 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
         shutdown.cancel();
         task.await.unwrap();
         reviews.stop();
+        reviews.drain().await;
         reviews.close();
     }).await;
 }
@@ -681,6 +773,8 @@ async fn review_runtime_keeps_every_provider_referenced_when_storage_is_closed()
             .unwrap();
         assert!(reviews.references_api_provider("provider"));
         assert!(!reviews.references_api_provider("other"));
+        reviews.stop();
+        reviews.drain().await;
         reviews.close();
         assert!(reviews.references_api_provider("provider"));
         assert!(reviews.references_api_provider("other"));
