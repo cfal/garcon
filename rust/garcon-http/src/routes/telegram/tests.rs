@@ -323,7 +323,13 @@ fn assert_recorded(name: &str, recorded: &Expected, status: u16, mut actual: Val
 // variants of the recorder, against the recorded answers.
 async fn replay(name: &str, scenario: &str, golden: &str, answers: usize) {
     let scenario: Scenario = garcon_js::json::from_str(scenario).unwrap();
-    let golden: Golden = garcon_js::json::from_str(golden).unwrap();
+    let mut golden: Value = garcon_js::json::from_str(golden).unwrap();
+    // The replay appends cases that are not HTTP steps, such as the disk snapshot.
+    golden["cases"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|case| case["expected"].get("status").is_some());
+    let golden: Golden = serde_json::from_value(golden).unwrap();
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config");
     std::fs::create_dir_all(&config).unwrap();
