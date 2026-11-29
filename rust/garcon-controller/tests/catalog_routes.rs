@@ -24,10 +24,20 @@ use tokio::{
     time::timeout,
 };
 
+#[path = "catalog_routes/providers.rs"]
+mod providers;
+
 const CHAT: &str = "1000000000000001";
 const PREAMBLE: &str = "11111111-1111-4111-8111-111111111111";
 
 async fn controller(root: &Path) -> Controller {
+    start_controller(root, Rc::new(UnavailableLocalExecutor)).await
+}
+
+async fn start_controller(
+    root: &Path,
+    local: Rc<dyn garcon_interface::execution_runtime::ExecutionRuntimeApi>,
+) -> Controller {
     let arguments = [
         "--port=0".into(),
         "--bind-address=0.0.0.0".into(),
@@ -44,9 +54,7 @@ async fn controller(root: &Path) -> Controller {
     )
     .unwrap();
     config.auth_disabled = true;
-    Controller::start(config, Rc::new(UnavailableLocalExecutor))
-        .await
-        .unwrap()
+    Controller::start(config, local).await.unwrap()
 }
 
 fn client_addr(controller: &Controller) -> SocketAddr {
@@ -54,10 +62,21 @@ fn client_addr(controller: &Controller) -> SocketAddr {
 }
 
 async fn request(address: SocketAddr, method: &str, path: &str, payload: Value) -> (u16, Value) {
+    let (status, _, body) = request_with_headers(address, method, path, payload, "").await;
+    (status, body)
+}
+
+async fn request_with_headers(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    payload: Value,
+    extra: &str,
+) -> (u16, String, Value) {
     let mut connection = TcpStream::connect(address).await.unwrap();
     let body = payload.to_string();
     connection.write_all(format!(
-        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len(),
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\n\r\n{body}", body.len(),
     ).as_bytes()).await.unwrap();
     let mut wire = String::new();
     connection.read_to_string(&mut wire).await.unwrap();
@@ -68,7 +87,12 @@ async fn request(address: SocketAddr, method: &str, path: &str, payload: Value) 
         .unwrap()
         .parse()
         .unwrap();
-    (status, garcon_js::json::from_str(body).unwrap())
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        garcon_js::json::from_str(body).unwrap()
+    };
+    (status, header.to_owned(), body)
 }
 
 async fn subscription(address: SocketAddr) -> TcpStream {
