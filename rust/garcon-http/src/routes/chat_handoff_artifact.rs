@@ -2,23 +2,23 @@
 
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError, errors::ErrorInput, http_error::json_error_from_unknown,
-};
+use garcon_base::domain_error::DomainError;
 use garcon_chats::handoff_artifact::HandoffArtifactService;
 use garcon_contract::{
     chat_handoff_artifact_contracts::ChatHandoffArtifactRequest,
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     handoff_sizing::{HANDOFF_CONTEXT_WINDOW_MAX_TOKENS, HANDOFF_CONTEXT_WINDOW_MIN_TOKENS},
 };
 use http::{
     HeaderValue, Method, StatusCode,
     header::{CACHE_CONTROL, CONTENT_TYPE},
 };
-use serde_json::Value;
 use url::Url;
 
-use crate::{compose_routes::RouteMap, http_route::response, http_route_types::Route};
+use crate::{
+    compose_routes::RouteMap, http_route::response, http_route_types::Route,
+    json_route::unknown_error_response,
+};
 
 pub const CHAT_HANDOFF_ARTIFACT_PATH: &str = "/api/v1/chats/handoff-artifact";
 
@@ -43,10 +43,7 @@ pub fn create_chat_handoff_artifact_routes(
                     );
                     reply
                 }
-                Err(error) => {
-                    json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?
-                        .map(Some)
-                }
+                Err(error) => unknown_error_response(error.as_ref())?,
             };
             reply
                 .headers_mut()
@@ -76,8 +73,8 @@ fn artifact_query(url: &Url) -> Result<ChatHandoffArtifactRequest, DomainError> 
             })
     };
     let id = required_parameter("chatId")?;
-    let chat_id = parse_chat_id(&Value::String(id.into_owned()))
-        .map_err(|error| DomainError::new_validation(error.to_string()))?;
+    let chat_id =
+        ChatId::parse_str(&id).map_err(|error| DomainError::new_validation(error.to_string()))?;
     let tokens = required_parameter("contextWindowTokens")?;
     if !tokens.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(DomainError::new_validation(

@@ -2,13 +2,13 @@
 
 Build: `native`
 
-Passed: 12133/12744 cases
-Matched natively: 12133/12744 cases
-Matched via fallback: 0/12744 cases
-Unported: 407/12744 cases
-Blocked by an unported step: 24/12744 cases
-After an unported write: 180/12744 cases
-Mismatching: 0/12744 cases
+Passed: 12730/12767 cases
+Matched natively: 12730/12767 cases
+Matched via fallback: 0/12767 cases
+Unported: 8/12767 cases
+Blocked by an unported step: 0/12767 cases
+After an unported write: 29/12767 cases
+Mismatching: 0/12767 cases
 
 ## Scenarios
 
@@ -45,11 +45,12 @@ Mismatching: 0/12744 cases
 | chat-clear-seeded | 8/8 | 8/8 | 0 | 0 | 0 | 0 |
 | chat-controls-seeded | 25/25 | 25/25 | 0 | 0 | 0 | 0 |
 | chat-order | 31/31 | 31/31 | 0 | 0 | 0 | 0 |
+| chat-parent | 8/8 | 8/8 | 0 | 0 | 0 | 0 |
 | chat-queue-seeded | 27/27 | 27/27 | 0 | 0 | 0 | 0 |
 | chat-read-seeded | 21/21 | 21/21 | 0 | 0 | 0 | 0 |
 | chat-run-reload-seeded | 17/17 | 17/17 | 0 | 0 | 0 | 0 |
 | chat-start-seeded | 4/4 | 4/4 | 0 | 0 | 0 | 0 |
-| chat-tags | 210/547 | 210/547 | 337 | 0 | 0 | 0 |
+| chat-tags | 547/547 | 547/547 | 0 | 0 | 0 | 0 |
 | chat-transcript-seeded | 31/31 | 31/31 | 0 | 0 | 0 | 0 |
 | commands | 9/9 | 9/9 | 0 | 0 | 0 | 0 |
 | duplicate-http-headers | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
@@ -61,7 +62,7 @@ Mismatching: 0/12744 cases
 | exhausted-revisions | 243/243 | 243/243 | 0 | 0 | 0 | 0 |
 | folders-seeded | 81/81 | 81/81 | 0 | 0 | 0 | 0 |
 | folders | 112/112 | 112/112 | 0 | 0 | 0 | 0 |
-| fork-handoff | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
+| fork-handoff | 13/13 | 13/13 | 0 | 0 | 0 | 0 |
 | generation-actions | 10/10 | 10/10 | 0 | 0 | 0 | 0 |
 | gh | 13/13 | 13/13 | 0 | 0 | 0 | 0 |
 | git-generation | 10/10 | 10/10 | 0 | 0 | 0 | 0 |
@@ -99,9 +100,10 @@ Mismatching: 0/12744 cases
 | telegram-token-test | 15/15 | 15/15 | 0 | 0 | 0 | 0 |
 | telegram | 87/87 | 87/87 | 0 | 0 | 0 | 0 |
 | terminals | 243/243 | 243/243 | 0 | 0 | 0 | 0 |
-| tickets-mutations | 674/857 | 674/857 | 8 | 24 | 151 | 0 |
+| ticket-source | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
+| tickets-mutations | 857/857 | 857/857 | 0 | 0 | 0 | 0 |
 | tickets-surrogates | 13/13 | 13/13 | 0 | 0 | 0 | 0 |
-| tickets | 925/979 | 925/979 | 54 | 0 | 0 | 0 |
+| tickets | 979/979 | 979/979 | 0 | 0 | 0 | 0 |
 | usage | 282/282 | 282/282 | 0 | 0 | 0 | 0 |
 | websocket-session | 32/32 | 32/32 | 0 | 0 | 0 | 0 |
 | workspace-seeded | 64/64 | 64/64 | 0 | 0 | 0 | 0 |

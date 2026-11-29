@@ -12,7 +12,7 @@ use garcon_ledger::{
     view_reader::TranscriptViewAdoption,
 };
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::{sync::oneshot, task::LocalSet};
 
 use crate::{

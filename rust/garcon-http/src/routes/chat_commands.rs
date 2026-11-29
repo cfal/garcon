@@ -22,6 +22,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
 };
 use garcon_execution::{
+    command_project_path::StartProjectUnavailableError,
     command_validation_error::CommandValidationError,
     control_projection::ClientChatExecutionControlState,
     control_state::{StoredChatExecutionControlState, to_client_chat_execution_control_state},
@@ -42,7 +43,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, unknown_error_response},
 };
 
 mod attachments;
@@ -405,11 +406,18 @@ fn validation(
 }
 
 fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
-    let validation = error.downcast_ref::<CommandValidationError>().or_else(|| {
-        error
-            .downcast_ref::<CommandExecutionControlError>()
-            .map(|error| &error.validation)
-    });
+    let validation = error
+        .downcast_ref::<CommandValidationError>()
+        .or_else(|| {
+            error
+                .downcast_ref::<CommandExecutionControlError>()
+                .map(|error| &error.validation)
+        })
+        .or_else(|| {
+            error
+                .downcast_ref::<StartProjectUnavailableError>()
+                .map(|error| &error.validation)
+        });
     if let Some(error) = validation {
         return Ok(json_error(
             &error.message,
@@ -438,7 +446,7 @@ fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
             .map(Some));
         }
     }
-    Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None)?.map(Some))
+    unknown_error_response(error)
 }
 
 fn command_error_with_control(error: &(dyn Error + 'static)) -> RouteResult {

@@ -38,6 +38,9 @@ use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
     auth::AuthRoutes,
     chat_commands::create_fork_handoff_routes,
+    chat_parent::create_chat_parent_routes,
+    chat_tags::create_chat_tag_routes,
+    chat_ticket_source::create_chat_ticket_source_routes,
     create_edge_routes,
     executors::{create_executor_connection_routes, create_executor_management_routes},
     files::create_files_routes,
@@ -49,9 +52,12 @@ use garcon_http::routes::{
     session_name::create_session_name_routes,
     r#static::StaticRoutes,
     terminals::create_terminal_routes,
+    ticket_projects::create_ticket_project_routes,
     tickets::create_ticket_routes,
 };
-use garcon_http::ws::{BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, ExecutorSockets};
+use garcon_http::ws::{
+    BrowserSocketLimits, BrowserSocketOptions, BrowserSockets, CHAT_TOPIC, ExecutorSockets,
+};
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_interface::host::AgentApiProviderReader;
 use garcon_interface::resources::ExecutorResult;
@@ -581,14 +587,17 @@ async fn bind_controller(
         let tickets = Rc::new(initialize_tickets(
             lease.workspace_dir(),
             TicketServiceOptions {
-                chat_exists: None,
+                chat_exists: Some(Rc::new({
+                    let registry = chats.registry();
+                    move |chat_id| registry.has_chat(chat_id)
+                })),
                 commands_enabled: Rc::new(move || {
                     let commands = settings.feature_settings().agent_commands;
                     commands.enabled && commands.tickets
                 }),
                 on_invalidated: Some(Rc::new(move |revision| {
                     let payload = serde_json::to_vec(&TicketsInvalidatedMessage::new(revision))?;
-                    ticket_sockets.publish("chat", &payload.into());
+                    ticket_sockets.publish(CHAT_TOPIC, &payload.into());
                     Ok(())
                 })),
                 clock,
@@ -614,8 +623,12 @@ async fn bind_controller(
             ),
             &provider_utility_routes,
             &create_ticket_routes(&tickets),
+            &create_ticket_project_routes(chats.execution.manager.clone()),
+            &create_chat_ticket_source_routes(chats.registry(), chats.transcript_reader()),
             &chats.routes,
             &chats.command_routes()?,
+            &create_chat_tag_routes(&chats.execution.chat_tags),
+            &create_chat_parent_routes(chats.parents.clone()),
             &create_fork_handoff_routes(chats.fork_handoff.clone()),
             &chats.search_routes,
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
@@ -1476,25 +1489,43 @@ mod tests {
             .await;
     }
 
-    #[tokio::test]
-    async fn publishes_ticket_invalidation_after_commit_and_marks_missing_chat_authority() {
-        async fn exchange(address: SocketAddr, method: &str, path: &str, body: &str) -> String {
-            let mut stream = TcpStream::connect(address).await.unwrap();
-            let wire = format!(
-                "{method} /fixture/api/v1/tickets{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(wire.as_bytes()).await.unwrap();
-            let mut reply = String::new();
-            stream.read_to_string(&mut reply).await.unwrap();
-            reply
+    async fn seed_ticket_chat(workspace: &Path) {
+        fs::create_dir(workspace).await.unwrap();
+        let scenario =
+            garcon_js::json::parse(include_str!("../../parity/scenarios/ticket-source.json"))
+                .unwrap();
+        for name in [
+            "workspace-version.json",
+            "chats.json",
+            "api-provider-assignments.json",
+        ] {
+            let contents = scenario["server"]["files"][format!("workspace/{name}")]
+                .as_str()
+                .unwrap();
+            fs::write(workspace.join(name), contents).await.unwrap();
         }
+    }
 
+    async fn ticket_exchange(address: SocketAddr, method: &str, path: &str, body: &str) -> String {
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let wire = format!(
+            "{method} /fixture/api/v1{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(wire.as_bytes()).await.unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await.unwrap();
+        reply
+    }
+
+    #[tokio::test]
+    async fn publishes_ticket_invalidation_after_committing_a_valid_chat_assignment() {
         LocalSet::new().run_until(async {
             let root = tempfile::tempdir().unwrap();
             let mut config = config(root.path());
             config.auth_disabled = true;
             let workspace = PathBuf::from(&config.workspace_dir);
+            seed_ticket_chat(&workspace).await;
             let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor)).await.unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             tokio::time::timeout(Duration::from_secs(3), async {
@@ -1504,7 +1535,7 @@ mod tests {
                 while !head.ends_with(b"\r\n\r\n") { head.push(ws.read_u8().await.unwrap()); }
                 assert!(head.starts_with(b"HTTP/1.1 101 "));
 
-                let boot = exchange(address, "GET", "/bootstrap", "").await;
+                let boot = ticket_exchange(address, "GET", "/tickets/bootstrap", "").await;
                 assert!(boot.starts_with("HTTP/1.1 200 "), "{boot}");
                 let boot = garcon_js::json::parse(boot.split_once("\r\n\r\n").unwrap().1).unwrap();
                 let path = workspace.join("tickets.sqlite");
@@ -1512,26 +1543,92 @@ mod tests {
                 let before = (fs::read(&path).await.unwrap(), fs::read(&wal).await.unwrap());
                 let mut value = serde_json::json!({"requestId":"00000000-0000-4000-8000-000000000001",
                     "expectedStoreId":boot["storeId"],"payload":{"action":"create","input":{"title":"Fixture","project":"sample",
-                    "assignee":{"kind":"chat","chatId":"1000000000000001"}}}});
-                let marked = exchange(address, "POST", "/mutate", &value.to_string()).await;
-                assert!(marked.starts_with("HTTP/1.1 501 "), "{marked}");
-                assert!(marked.contains("\r\nx-garcon-rs-unported: 1\r\n"));
-                assert!(marked.ends_with(r#"{"error":"not ported"}"#));
+                    "assignee":{"kind":"chat","chatId":"1999999999999999"}}}});
+                let missing = ticket_exchange(address, "POST", "/tickets/mutate", &value.to_string()).await;
+                assert!(missing.starts_with("HTTP/1.1 404 "), "{missing}");
+                let missing = garcon_js::json::parse(missing.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(missing["errorCode"], "TICKET_CHAT_NOT_FOUND");
                 assert_eq!((fs::read(path).await.unwrap(), fs::read(wal).await.unwrap()), before);
-                value["payload"]["input"].as_object_mut().unwrap().shift_remove("assignee");
-                let created = exchange(address, "POST", "/mutate", &value.to_string()).await;
+                value["payload"]["input"]["assignee"]["chatId"] = "1000000000000001".into();
+                let created = ticket_exchange(address, "POST", "/tickets/mutate", &value.to_string()).await;
                 assert!(created.starts_with("HTTP/1.1 201 "), "{created}");
                 let created = garcon_js::json::parse(created.split_once("\r\n\r\n").unwrap().1).unwrap();
                 assert_eq!(created["ticket"]["id"], "G-1");
-                assert_eq!(ws.read_u8().await.unwrap(), 0x81);
-                let size = ws.read_u8().await.unwrap() as usize;
-                assert!(size < 126);
-                let mut event = vec![0; size];
-                ws.read_exact(&mut event).await.unwrap();
-                let event: Value = garcon_js::json::from_slice(&event).unwrap();
-                assert_eq!(event["type"], "tickets-invalidated");
+                assert_eq!(created["ticket"]["assignee"]["chatId"], "1000000000000001");
+                let event = loop {
+                    assert_eq!(ws.read_u8().await.unwrap(), 0x81);
+                    let size = match ws.read_u8().await.unwrap() {
+                        126 => usize::from(ws.read_u16().await.unwrap()),
+                        size => usize::from(size),
+                    };
+                    let mut bytes = vec![0; size];
+                    ws.read_exact(&mut bytes).await.unwrap();
+                    let event: Value = garcon_js::json::from_slice(&bytes).unwrap();
+                    if event["type"] == "tickets-invalidated" {
+                        break event;
+                    }
+                };
                 assert_eq!(event["revision"].as_u64(), Some(1));
+                let detail = ticket_exchange(address, "GET", "/tickets/detail?ticketId=G-1", "").await;
+                assert!(detail.starts_with("HTTP/1.1 200 "), "{detail}");
+                let detail = garcon_js::json::parse(detail.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(detail["ticket"]["assignee"], created["ticket"]["assignee"]);
             }).await.unwrap();
+            controller.shutdown().await.unwrap();
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn finds_the_correlated_ticket_outcome_through_the_mounted_reader() {
+        use garcon_ledger::{
+            contracts::{LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, transcript_view_id},
+            store::{InitializeViewInput, TranscriptLedgerStore},
+        };
+
+        LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut config = config(root.path());
+            config.auth_disabled = true;
+            let workspace = Path::new(&config.workspace_dir);
+            seed_ticket_chat(workspace).await;
+            let chat = "1000000000000001";
+            let view = "11111111-1111-4111-8111-111111111111";
+            let store = TranscriptLedgerStore::new(
+                &workspace.join("transcript-ledgers").to_string_lossy(),
+                Default::default(),
+            ).unwrap();
+            let notice = |message: &str, detail| LedgerRowDraft {
+                at: "2026-01-01T00:00:00.000Z".into(),
+                provider_meta: None,
+                data: LedgerRowData::Notice {
+                    message: message.into(),
+                    detail: LedgerNoticeDetail::Other(detail),
+                },
+            };
+            store.initialize_current_view(chat, InitializeViewInput {
+                view_id: Some(transcript_view_id(view).unwrap()),
+                content_start_ordinal: 1,
+                rows: &[
+                    notice("Synthetic request", garcon_js::json::Opaque::parse(r#"{"type":"other"}"#).unwrap()),
+                    notice("Synthetic outcome", garcon_js::json::Opaque::from_value(serde_json::json!({
+                        "type":"ticket-command-outcome", "command":"create", "ticketId":"G-1",
+                        "requestViewId":view, "requestOrdinal":1, "status":"ok", "revision":1,
+                    }))),
+                ],
+            }).unwrap();
+            store.close().unwrap();
+
+            let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor)).await.unwrap();
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let reply = tokio::time::timeout(Duration::from_secs(3), ticket_exchange(address, "GET", &format!(
+                "/chats/ticket-source?chatId={chat}&transcriptViewId={view}&ordinal=1"
+            ), "")).await.unwrap();
+            assert!(reply.starts_with("HTTP/1.1 200 "), "{reply}");
+            assert!(reply.contains("\r\ncache-control: no-store\r\n"), "{reply}");
+            let (_, body) = reply.split_once("\r\n\r\n").unwrap();
+            assert_eq!(garcon_js::json::parse(body).unwrap(), serde_json::json!({
+                "kind":"found", "target":{"chatId":chat, "transcriptViewId":view, "ordinal":2.0},
+            }));
             controller.shutdown().await.unwrap();
         }).await;
     }

@@ -380,7 +380,7 @@ impl SteerCommands {
         let control = chat_exists.then_some(&current);
         if record.status == CommandLedgerStatus::Finished {
             if let Some(turn) = record.turn_id.clone() {
-                let chat = parse_chat_id(&json!(record.chat_id))?;
+                let chat = ChatId::parse_str(&record.chat_id)?;
                 return Ok(delivered_response(
                     record,
                     chat,
@@ -391,7 +391,7 @@ impl SteerCommands {
                 ));
             }
             if let Some(entry) = record.entry_id.clone() {
-                let chat = parse_chat_id(&json!(record.chat_id))?;
+                let chat = ChatId::parse_str(&record.chat_id)?;
                 return Ok(queued_response(
                     record,
                     chat,

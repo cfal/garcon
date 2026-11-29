@@ -8,7 +8,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     agents::AgentExecutionPolicy,
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     chat_stop::{ChatStopOutcome, is_abort_acknowledged},
     chat_types::{ChatMessage, ToolUseChatMessage},
 };
@@ -24,7 +24,6 @@ use garcon_ledger::{
 };
 use garcon_stores::{settings::SettingsStore, telegram_settings_store::TelegramSettingsStore};
 use indexmap::{IndexMap, IndexSet};
-use serde_json::Value;
 use std::{borrow::Cow, cell::RefCell, error::Error, future::Future, pin::Pin, rc::Rc};
 use tokio::task::spawn_local;
 
@@ -99,7 +98,7 @@ impl AttentionHost for WorkspaceAttentionHost {
     }
 
     fn first_message(&self, id: &str) -> Option<String> {
-        let id = parse_chat_id(&Value::String(id.to_owned())).ok()?;
+        let id = ChatId::parse_str(id).ok()?;
         self.metadata
             .get_chat_metadata(&id)
             .map(|metadata| metadata.first_message)

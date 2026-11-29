@@ -4,7 +4,7 @@ use garcon_js::trim;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::chat_id::{ChatId, parse_chat_id};
+use crate::chat_id::ChatId;
 use crate::garcon_agent_request::{
     GARCON_AGENT_PROMPT_MAX_BYTES, GarconAgentRequestOptions, parse_garcon_agent_request_options,
 };
@@ -42,7 +42,7 @@ pub fn parse_garcon_resume_agent(content: &str) -> Option<GarconResumeAgentComma
         return None;
     }
     let request = parse_garcon_agent_request_options(&json!(envelope.attributes))?;
-    let chat_id = parse_chat_id(&json!(envelope.attributes.get("chat-id"))).ok()?;
+    let chat_id = ChatId::parse_str(envelope.attributes.get("chat-id")?).ok()?;
     Some(GarconResumeAgentCommand {
         kind: ResumeAgentTag::ResumeAgent,
         request,

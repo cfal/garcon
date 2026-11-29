@@ -19,7 +19,7 @@ use garcon_contract::{
         AgentTurnAcknowledgement, CommandAcceptedResponse, CommandStatus, QueuedSteerDelivery,
         SteerCommandRequest, SteerCommandResponse, SteerCommandType, SteerUnavailableTurnPolicy,
     },
-    chat_id::{ChatId, parse_chat_id},
+    chat_id::ChatId,
     error_codes::{ErrorCode, is_error_code},
     queue_state::QueueEntryKind,
 };
@@ -501,11 +501,11 @@ impl SteerCommands {
     ) -> ExecutionOperationResult<SteerResponse> {
         if record.status == CommandLedgerStatus::Finished {
             if let Some(turn) = record.turn_id.clone() {
-                let chat = parse_chat_id(&json!(record.chat_id))?;
+                let chat = ChatId::parse_str(&record.chat_id)?;
                 return Ok(delivered(record, chat, turn, CommandStatus::Duplicate));
             }
             if let Some(entry) = record.entry_id.clone() {
-                let chat = parse_chat_id(&json!(record.chat_id))?;
+                let chat = ChatId::parse_str(&record.chat_id)?;
                 let control = self
                     .options
                     .queue
