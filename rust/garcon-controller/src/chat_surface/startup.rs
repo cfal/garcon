@@ -31,7 +31,7 @@ use garcon_chats::{
     last_selected_chat_state::InMemoryLastSelectedChatState,
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
     native_activity::OperationalNotice,
-    store::{ChatRegistry, ChatRegistryOptions, ReferenceLease, RetainReferences},
+    store::{ChatRegistry, ChatRegistryOptions},
 };
 use garcon_contract::{chat_id::ChatId, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
@@ -624,22 +624,9 @@ async fn open_chat_stores(
     } = options;
     providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
     let mut settings_options = providers.settings_options();
-    let retain_executors = foundation.retain_chat_executor_references();
-    let retain_providers: Option<RetainReferences> = settings_options
-        .retain_provider_references
-        .clone()
-        .map(|retain| {
-            Rc::new(move |next: &[String], current: &[String]| {
-                retain(next, current).map(ReferenceLease::new)
-            }) as RetainReferences
-        });
-    settings_options.retain_executor_references = Some(Rc::new({
-        let retain = retain_executors.clone();
-        move |next, current| {
-            let lease = retain(next, current)?;
-            Ok(Box::new(move || drop(lease)))
-        }
-    }));
+    let retain_executors = foundation.retain_executor_references.clone();
+    let retain_providers = settings_options.retain_provider_references.clone();
+    settings_options.retain_executor_references = Some(retain_executors.clone());
     let carryover = Rc::new(CarryOverTranscriptStore::new(
         workspace,
         CarryOverTranscriptStoreOptions {

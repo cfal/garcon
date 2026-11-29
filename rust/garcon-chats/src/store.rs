@@ -2,6 +2,7 @@
 
 mod mutations;
 
+use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -39,26 +40,8 @@ pub use mutations::{
     PhasedChatUpdate, ReconciledDurability, RegistryDurability, ResolvedChat,
 };
 
-pub type RetainReferences =
-    Rc<dyn Fn(&[String], &[String]) -> Result<ReferenceLease, Box<dyn Error>>>;
 type RegistryCallback = dyn Fn(&RegistryEvent) -> Result<(), Box<dyn Error>>;
 pub type RegistryListener = Rc<RegistryCallback>;
-
-pub struct ReferenceLease(Option<Box<dyn FnOnce()>>);
-
-impl ReferenceLease {
-    pub fn new(release: impl FnOnce() + 'static) -> Self {
-        Self(Some(Box::new(release)))
-    }
-}
-
-impl Drop for ReferenceLease {
-    fn drop(&mut self) {
-        if let Some(release) = self.0.take() {
-            release();
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatRemovalReason {

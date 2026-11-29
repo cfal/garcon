@@ -1,10 +1,11 @@
 //! The workspace's repository host: the agent registry checks and the provider
 //! reference retention that `service.ts` asks of its deps.
 
+use garcon_base::reference_retention::ReferenceLease;
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
-use garcon_chats::store::{ChatRegistry, ReferenceLease};
+use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     agent_integration::AgentDescriptor,
     agents::AgentExecutionPolicy,
@@ -64,9 +65,7 @@ impl ReviewRepositoryHost for WorkspaceReviewHost {
         current: &[String],
     ) -> ExecutorResult<Option<ReferenceLease>> {
         self.providers.as_ref().map_or(Ok(None), |profiles| {
-            profiles
-                .retain_references(next, current)
-                .map(|release| Some(ReferenceLease::new(release)))
+            profiles.retain_references(next, current).map(Some)
         })
     }
 }

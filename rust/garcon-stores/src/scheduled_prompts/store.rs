@@ -13,6 +13,7 @@ use garcon_base::{
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError, sync_directory},
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
+    reference_retention::{ReferenceLease, RetainReferences},
     stored_json::parse_stored_json,
 };
 use garcon_contract::{
@@ -37,7 +38,6 @@ use uuid::Uuid;
 
 type BoxError = Box<dyn Error>;
 type Result<T> = std::result::Result<T, BoxError>;
-pub type RetainScheduledReferences = Rc<dyn Fn(&[String], &[String]) -> Result<Box<dyn FnOnce()>>>;
 
 const FILE_NAME: &str = "scheduled-prompts.json";
 const FILE_VERSION: u64 = 4;
@@ -340,8 +340,8 @@ pub fn next_run_at(schedule: &ScheduledPromptSchedule) -> &str {
 
 #[derive(Default)]
 pub struct ScheduledPromptStoreOptions {
-    pub retain_executor_references: Option<RetainScheduledReferences>,
-    pub retain_provider_references: Option<RetainScheduledReferences>,
+    pub retain_executor_references: Option<RetainReferences>,
+    pub retain_provider_references: Option<RetainReferences>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -381,17 +381,6 @@ impl<C: Clock, G: Fn() -> Uuid> ScheduledPromptWriter for JsonFileStore<C, G> {
             renamed: matches!(&error, WriteFileError::Atomic(error) if error.renamed),
             source: error.into(),
         })
-    }
-}
-
-#[must_use]
-pub struct ScheduledReferenceGuard(Option<Box<dyn FnOnce()>>);
-
-impl Drop for ScheduledReferenceGuard {
-    fn drop(&mut self) {
-        if let Some(release) = self.0.take() {
-            release();
-        }
     }
 }
 
@@ -731,28 +720,24 @@ impl ScheduledPromptStore {
         &self,
         next: &[String],
         previous: &[String],
-    ) -> Result<ScheduledReferenceGuard> {
-        Ok(ScheduledReferenceGuard(
-            self.options
-                .retain_executor_references
-                .as_ref()
-                .map(|retain| retain(next, previous))
-                .transpose()?,
-        ))
+    ) -> Result<Option<ReferenceLease>> {
+        self.options
+            .retain_executor_references
+            .as_ref()
+            .map(|retain| retain(next, previous))
+            .transpose()
     }
 
     pub fn retain_providers(
         &self,
         next: &[String],
         previous: &[String],
-    ) -> Result<ScheduledReferenceGuard> {
-        Ok(ScheduledReferenceGuard(
-            self.options
-                .retain_provider_references
-                .as_ref()
-                .map(|retain| retain(next, previous))
-                .transpose()?,
-        ))
+    ) -> Result<Option<ReferenceLease>> {
+        self.options
+            .retain_provider_references
+            .as_ref()
+            .map(|retain| retain(next, previous))
+            .transpose()
     }
 
     async fn publish(

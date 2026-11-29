@@ -377,9 +377,9 @@ async fn trace(scenario: &str) -> Value {
     match scenario {
         "offline" => error = domain_result(manager.require_executor(ID).map_err(Into::into)),
         "retain" => {
-            let release = retain(&[Some(ID)], &[]).unwrap();
+            let release = retain(&[ID.into()], &[]).unwrap();
             error = domain_result(manager.remove(ID.into(), None).await);
-            release();
+            drop(release);
             manager.remove(ID.into(), None).await.unwrap();
         }
         "disruptive" | "grants" => {
@@ -412,14 +412,14 @@ async fn trace(scenario: &str) -> Value {
             } else {
                 manager.dispose().await.unwrap();
             }
-            error = domain_result(retain(&[Some(ID)], &[]));
-            retain(&[], &[Some(ID)]).unwrap()();
+            error = domain_result(retain(&[ID.into()], &[]));
+            drop(retain(&[], &[ID.into()]).unwrap());
             let result = domain_result(manager.remove(ID.into(), None).await);
             effects.borrow_mut().push(result["code"].clone());
         }
         "deleted" => {
             manager.remove(ID.into(), None).await.unwrap();
-            error = domain_result(retain(&[Some(ID)], &[]));
+            error = domain_result(retain(&[ID.into()], &[]));
         }
         "changing" => {
             let result = Rc::new(RefCell::new(Value::Null));
@@ -427,7 +427,7 @@ async fn trace(scenario: &str) -> Value {
                 assert_removable: Rc::new({
                     let result = result.clone();
                     move |id| {
-                        result.replace(domain_result(retain(&[Some(id)], &[])));
+                        result.replace(domain_result(retain(&[id.into()], &[])));
                         Ok(())
                     }
                 }),

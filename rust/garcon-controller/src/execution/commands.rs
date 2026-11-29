@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use garcon_base::reference_retention::RetainReferences;
 use garcon_base::{log::create_logger, subscription::Subscription};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
@@ -24,7 +25,6 @@ use garcon_execution::{
     executor_manager::ExecutorManager,
     preamble_selection::StoredPreambleSelection,
     queue_commands::QueueCommands,
-    reference_writes::RetainExecutorReferences,
     runtime_router::RegisteredTurnRunner,
     session_commands::SessionCommands,
     session_settings_service::AgentSessionSettingsService,
@@ -51,7 +51,7 @@ pub struct ExecutionHandles {
     pub registry: Rc<AgentRegistry>,
     pub queries: Rc<dyn ChatExecutionQueries>,
     pub adoption: Rc<ExecutionAdoption>,
-    pub retain_executor_references: RetainExecutorReferences,
+    pub retain_executor_references: RetainReferences,
     pub coordinator: Rc<ChatExecutionCoordinator>,
     pub command_ledger: Rc<CommandLedger>,
     pub turn_runner: Rc<RegisteredTurnRunner>,
