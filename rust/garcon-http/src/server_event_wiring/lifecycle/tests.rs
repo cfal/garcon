@@ -696,6 +696,51 @@ async fn retires_deleted_turn_receipts_through_the_chat_publication_queue() {
 }
 
 #[tokio::test]
+async fn publishes_the_registry_project_path_after_persistence() {
+    use garcon_chats::store::ChatRegistryProjectPathUpdate;
+    use garcon_contract::ws_events::ChatProjectPathUpdatedPayload;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(root.path()).await;
+            fixture
+                .wiring
+                .deps
+                .registry
+                .update_project_path(
+                    CHAT,
+                    ChatRegistryProjectPathUpdate {
+                        path: ChatProjectPathUpdatedPayload {
+                            chat_id: CHAT.into(),
+                            project_path: "/srv/other-project".into(),
+                            effective_project_key: "/srv/other-project".into(),
+                            previous_project_path: "/srv/seeded-project".into(),
+                        },
+                        native_session: garcon_js::OptionalNullable::ABSENT,
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                fixture.events.borrow().as_slice(),
+                [ServerWsMessage::ChatProjectPathUpdated(event)]
+                    if event.chat_id == CHAT
+                        && event.project_path == "/srv/other-project"
+                        && event.effective_project_key == "/srv/other-project"
+                        && event.previous_project_path == "/srv/seeded-project"
+            ));
+            let reopened = ChatRegistry::open(root.path()).await.unwrap();
+            assert_eq!(
+                reopened.get_chat(CHAT).unwrap().project_path,
+                "/srv/other-project"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn control_update_with_a_queued_entry_matches_bun_bytes_and_the_shared_parser() {
     tokio::task::LocalSet::new()
         .run_until(async {

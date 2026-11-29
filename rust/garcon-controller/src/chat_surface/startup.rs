@@ -7,7 +7,7 @@ use std::{
 
 use crate::execution::{
     CommandSurface, ExecutionBindings, ExecutionHandles, ExecutionReadBindings, ExecutionStartup,
-    start_execution,
+    HandoffSurface, start_execution,
 };
 use crate::provider_configuration::ProviderConfiguration;
 use crate::search::{
@@ -28,6 +28,7 @@ use garcon_chats::{
         OwnershipLedger,
     },
     carryover::{
+        compaction::CarryOverCompaction,
         segments::{archived_logical_count, carry_over_revision},
         transcript_store::{CarryOverTranscriptStore, CarryOverTranscriptStoreOptions},
     },
@@ -96,6 +97,7 @@ struct OpenedChatStores {
     storage: ChatReadStorage,
     ownership: Rc<AgentOwnershipJournal>,
     carryover: Rc<CarryoverLifecycle>,
+    compaction: Rc<dyn CarryOverCompaction>,
     metadata: Rc<MetadataIndex>,
     metadata_source: Rc<LedgerMetadataSource>,
     chat_mutation_lock: Rc<KeyedLock>,
@@ -301,7 +303,7 @@ pub(crate) async fn start_chat_surface(
                 let (metadata, metadata_source) = storage.open_metadata(workspace, clock).await?;
                 let chat_mutation_lock = Rc::new(KeyedLock::new());
                 let selection_admission_lock = Rc::new(KeyedLock::new());
-                let runtime = runtime_bindings(
+                let (runtime, compaction) = runtime_bindings(
                     &foundation,
                     RuntimeBindingOptions {
                         storage: &storage,
@@ -337,6 +339,7 @@ pub(crate) async fn start_chat_surface(
                     storage,
                     ownership,
                     carryover: carryover_lifecycle,
+                    compaction,
                     metadata,
                     metadata_source,
                     chat_mutation_lock,
@@ -430,7 +433,7 @@ pub(crate) async fn start_chat_surface(
             &execution.registry,
             execution.command_ledger.clone(),
             clock.clone(),
-            mark_search_catalog_dirty,
+            mark_search_catalog_dirty.clone(),
         ) {
             off_permissions();
             return Err(error);
@@ -467,10 +470,27 @@ pub(crate) async fn start_chat_surface(
         projector: surface.projector.clone(),
         preambles,
         boards: boards.clone(),
+        handoffs: HandoffSurface {
+            ownership: opened.ownership.clone(),
+            compaction: opened.compaction,
+            prepared: opened.carryover.prepared.clone(),
+            on_committed: Rc::new({
+                let wiring = Rc::downgrade(&wiring);
+                move |chat| {
+                    if let Some(wiring) = wiring.upgrade() {
+                        let chat = parse_chat_id(&serde_json::Value::String(chat.into()))?;
+                        wiring.notify_agent_handoff(&chat, mark_search_catalog_dirty.clone());
+                    }
+                    Ok(())
+                }
+            }),
+        },
     };
     let execution = execution.bind_commands(commands);
     artifacts.bind_share_revocation(&chats, logger.clone());
     events.replace(Rc::downgrade(&wiring));
+    let handoffs = execution.handoffs.clone();
+    tokio::task::spawn_local(async move { handoffs.recover_pending_handoffs().await });
     let search = SearchSurface::start(SearchSurfaceOptions {
         workspace,
         registry: &chats,
@@ -512,6 +532,7 @@ impl StartedChatSurface {
         self.carryover.quiesce();
         let reserved = self.execution.coordinator.begin_shutdown();
         self.execution.manager.quiesce();
+        self.execution.handoffs.shutdown();
         reserved
     }
 

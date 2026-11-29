@@ -54,6 +54,7 @@ pub mod model_catalog_cache;
 pub mod preamble_selection;
 pub mod producer_bindings;
 pub mod project_admission;
+pub mod project_path_update_transaction;
 pub mod queue_commands;
 pub mod queue_drainer;
 pub mod queue_steer_error;
