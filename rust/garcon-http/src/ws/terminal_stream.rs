@@ -57,6 +57,7 @@ struct StreamPeer {
     controller: Rc<TerminalController>,
     owned: RefCell<IndexSet<String>>,
     queue: RefCell<TerminalOutputQueue>,
+    expiry_armed: Cell<bool>,
     retired: Cell<bool>,
     closed: CancellationToken,
 }
@@ -101,6 +102,10 @@ impl TerminalStreams {
             );
             return;
         };
+        peer.arm_expiry(&self.clock);
+        if peer.retired.get() {
+            return;
+        }
         let authority = peer.authority.clone();
         let attachment = message.attachment_id;
         use TerminalStreamClientPayload::*;
@@ -188,39 +193,17 @@ impl TerminalStreams {
                         Some(claims.expires_at_ms),
                     ),
                 };
-                let peer = Rc::new(StreamPeer {
+                Rc::new(StreamPeer {
                     id: Uuid::new_v4().to_string(),
                     authority,
                     socket: Rc::downgrade(socket),
                     controller: Rc::clone(&self.controller),
                     owned: RefCell::default(),
                     queue: RefCell::default(),
+                    expiry_armed: Cell::new(false),
                     retired: Cell::new(false),
                     closed: CancellationToken::new(),
-                });
-                if let Some(expiry) = peer.authority.expires_at_ms {
-                    let clock = self.clock.clone();
-                    let weak = Rc::downgrade(&peer);
-                    let closed = peer.closed.clone();
-                    tokio::task::spawn_local(async move {
-                        loop {
-                            let remaining = i128::from(expiry) - i128::from(clock.now_ms());
-                            if remaining <= 0 {
-                                if let Some(peer) = weak.upgrade() {
-                                    peer.expire();
-                                }
-                                break;
-                            }
-                            let delay = Duration::from_millis(remaining.min(2_147_000_000) as u64);
-                            tokio::select! {
-                                biased;
-                                () = closed.cancelled() => break,
-                                () = tokio::time::sleep(delay) => {}
-                            }
-                        }
-                    });
-                }
-                peer
+                })
             })
             .clone()
     }
@@ -240,6 +223,39 @@ impl TerminalStreams {
 }
 
 impl StreamPeer {
+    fn arm_expiry(self: &Rc<Self>, clock: &Rc<dyn Clock>) {
+        let Some(expiry) = self.authority.expires_at_ms else {
+            return;
+        };
+        if self.expiry_armed.replace(true) {
+            return;
+        }
+        if i128::from(expiry) <= i128::from(clock.now_ms()) {
+            self.expire();
+            return;
+        }
+        let clock = clock.clone();
+        let weak = Rc::downgrade(self);
+        let closed = self.closed.clone();
+        tokio::task::spawn_local(async move {
+            loop {
+                let remaining = i128::from(expiry) - i128::from(clock.now_ms());
+                if remaining <= 0 {
+                    if let Some(peer) = weak.upgrade() {
+                        peer.expire();
+                    }
+                    break;
+                }
+                let delay = Duration::from_millis(remaining.min(2_147_000_000) as u64);
+                tokio::select! {
+                    biased;
+                    () = closed.cancelled() => break,
+                    () = tokio::time::sleep(delay) => {}
+                }
+            }
+        });
+    }
+
     fn detach(&self) {
         self.controller.detach_peer(&self.authority, self);
     }
@@ -256,9 +272,8 @@ impl StreamPeer {
         if self.retired.get() {
             return;
         }
-        let backpressured = self.queue.borrow().backpressured;
+        self.closed.cancel();
         self.queue.replace(TerminalOutputQueue::default());
-        self.queue.borrow_mut().backpressured = backpressured;
         self.send_error(
             None,
             None,
@@ -278,16 +293,11 @@ impl StreamPeer {
         attachment_id: Option<String>,
         error: TerminalError,
     ) {
-        let message = if error.code == Code::TERMINAL_INTERNAL {
-            "Terminal stream operation failed.".into()
-        } else {
-            error.message
-        };
         self.send_terminal_message(TerminalStreamServerMessage {
             payload: TerminalStreamServerPayload::TerminalError {
                 terminal_id,
                 code: error.code,
-                message,
+                message: error.message,
             },
             attachment_id,
         });
@@ -398,3 +408,6 @@ impl TerminalPeer for StreamPeer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
