@@ -7,18 +7,18 @@ use garcon_contract::agent_execution::AgentAttachment;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json;
-use reqwest::Response;
-use reqwest::header::{HeaderMap, HeaderValue};
 use serde::Serialize;
 
 use crate::shared::attachments::{
     AttachmentDocumentBlock, append_text_attachment_context, attachment_document_block,
     document_attachments, image_attachments, parse_attachment_data_url,
 };
-use crate::shared::json_response::{read_json_response, truthy_message};
+use crate::shared::json_response::truthy_message;
 use crate::shared::provider_http::{
-    ProviderHttpEndpoint, content_type, json_headers, post_json, read_sse, response_has_body,
-    sensitive_header, text_body, until_done,
+    ProviderHttpEndpoint, Response, content_type,
+    header::{HeaderMap, HeaderValue},
+    json_headers, post_json, read_json_response, read_sse, response_has_body, sensitive_header,
+    text_body, until_done,
 };
 
 use super::direct_chat_runtime_base::{

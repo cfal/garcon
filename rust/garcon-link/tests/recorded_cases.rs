@@ -1,17 +1,17 @@
 use garcon_base::domain_error::DomainError;
+use garcon_base::executor_connection_url::{
+    ExecutorSocketUrlOptions, create_executor_secret, executor_connection_url,
+    parse_connection_url, validate_executor_socket_url,
+};
 use garcon_cases::{
     CaseError, markers::undefined, replay, replay_with_expected_wildcards, round_tripped, text,
     unknown,
 };
-use garcon_contract::terminal_error::TerminalError;
+use garcon_contract::{executors::is_executor_secret, terminal_error::TerminalError};
 use garcon_interface::errors::AgentCallError;
 use garcon_link::cli_protocol::{
     CliOperation, cli_operation, cli_policy, cli_reply_bytes, cli_request_bytes,
     cli_request_too_large, cli_route, parse_cli_http_response, parse_controller_cli_request,
-};
-use garcon_link::connection_url::{
-    ExecutorSocketUrlOptions, create_executor_secret, executor_connection_url, is_executor_secret,
-    parse_connection_url, validate_executor_socket_url,
 };
 use garcon_link::failure_reason::{Failure, failure_reason};
 use garcon_link::file_protocol::{decode_file_data, decode_file_text, validate_file_rpc_request};
