@@ -101,7 +101,7 @@ async fn committed_terminal_waits_for_transcript_fanout_and_command_result() {
         let finished = Rc::new(Notify::new());
         let (release, barrier) = oneshot::channel();
         let barrier = RefCell::new(Some(barrier));
-        registry.on_transcript_committed(Rc::new({
+        let _transcript_1 = registry.subscribe_transcript_commits(Rc::new({
             let (trace, started) = (trace.clone(), started.clone());
             move |event| {
                 assert!(matches!(event.as_ref(), TranscriptCommitEvent::RunEnded { .. }));
@@ -116,7 +116,7 @@ async fn committed_terminal_waits_for_transcript_fanout_and_command_result() {
                 }))
             }
         }));
-        registry.on_transcript_committed(Rc::new({
+        let _transcript_2 = registry.subscribe_transcript_commits(Rc::new({
             let trace = trace.clone();
             move |_| { trace.borrow_mut().push("next-transcript-listener"); ListenerWork::Synchronous(Ok(())) }
         }));

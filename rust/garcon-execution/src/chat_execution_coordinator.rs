@@ -20,6 +20,7 @@ use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, error_metadata},
     keyed_lock::KeyedLock,
+    listener_set::ListenerSet,
     log::{Logger, ScopedLogger, create_logger},
     subscription::Subscription,
     unhandled_rejection_policy::UnhandledRejectionPolicy,
@@ -160,7 +161,7 @@ enum CoordinatorEvent<'a> {
     TurnStarted(&'a str, &'a str),
 }
 
-type Listener = Rc<dyn for<'a> Fn(CoordinatorEvent<'a>) -> ExecutionOperationResult<()>>;
+type Listener = dyn for<'a> Fn(CoordinatorEvent<'a>) -> ExecutionOperationResult<()>;
 
 impl Copy for CoordinatorEvent<'_> {}
 impl Clone for CoordinatorEvent<'_> {
@@ -330,7 +331,7 @@ pub struct ChatExecutionCoordinator {
     steer_input: Rc<SteerInputDelivery>,
     queued_steers: Rc<QueuedSteerDelivery>,
     control_input: ControlInputDelivery,
-    listeners: RefCell<Vec<Listener>>,
+    listeners: ListenerSet<Listener>,
     new_id: Rc<dyn Fn() -> String>,
     logger: ScopedLogger,
 }
@@ -476,7 +477,7 @@ impl ChatExecutionCoordinator {
                 steer_input,
                 queued_steers,
                 control_input,
-                listeners: RefCell::default(),
+                listeners: ListenerSet::default(),
                 new_id,
                 logger: create_logger("queue"),
             }
@@ -492,21 +493,11 @@ impl ChatExecutionCoordinator {
         &self,
         listener: impl for<'a> Fn(CoordinatorEvent<'a>) -> ExecutionOperationResult<()> + 'static,
     ) -> Subscription {
-        let listener: Listener = Rc::new(listener);
-        let (owner, registered) = (self.self_ref.clone(), Rc::downgrade(&listener));
-        self.listeners.borrow_mut().push(listener);
-        Subscription::new(move || {
-            if let (Some(owner), Some(registered)) = (owner.upgrade(), registered.upgrade()) {
-                owner
-                    .listeners
-                    .borrow_mut()
-                    .retain(|other| !Rc::ptr_eq(other, &registered));
-            }
-        })
+        self.listeners.subscribe(Rc::new(listener))
     }
 
     fn emit(&self, event: CoordinatorEvent<'_>) -> ExecutionOperationResult<()> {
-        let listeners = self.listeners.borrow().clone();
+        let listeners = self.listeners.snapshot();
         for listener in listeners {
             listener(event)?;
         }

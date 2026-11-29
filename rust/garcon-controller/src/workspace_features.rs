@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
+    subscription::Subscription,
 };
 use garcon_chats::{
     chat_id_allocator::ChatIdAllocator,
@@ -71,6 +72,7 @@ pub struct WorkspaceFeaturesOptions<'a> {
 }
 
 pub struct WorkspaceFeatures {
+    _review_subscriptions: [Subscription; 2],
     reviews: Rc<PullRequestReviewsRuntime>,
     notifier: Rc<TelegramNotifier>,
     // Held for the controller's lifetime: it owns the listeners it attached.
@@ -130,7 +132,7 @@ pub fn compose_workspace_features(
     ));
     review_handle.bind(reviews.clone());
     // Reviews are unavailable while their storage is, so a failed read is not a failed commit.
-    execution.registry.on_transcript_committed(Rc::new({
+    let review_transcript = execution.registry.subscribe_transcript_commits(Rc::new({
         let reviews = Rc::downgrade(&reviews);
         move |event| {
             if let Some(reviews) = reviews.upgrade() {
@@ -179,7 +181,7 @@ pub fn compose_workspace_features(
     );
     // The original settles a review's chat removal in a background task, so a
     // failed read is logged and never fails the removal itself.
-    registry.subscribe(Rc::new({
+    let review_removal = registry.subscribe(Rc::new({
         let reviews = Rc::downgrade(&reviews);
         move |event| {
             if let RegistryEvent::ChatRemoved(chat, _) = event
@@ -203,6 +205,7 @@ pub fn compose_workspace_features(
         }),
     ])?;
     Ok(WorkspaceFeatures {
+        _review_subscriptions: [review_transcript, review_removal],
         reviews,
         notifier,
         _tracker: tracker,

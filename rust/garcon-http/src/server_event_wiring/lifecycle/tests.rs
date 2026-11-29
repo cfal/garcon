@@ -744,7 +744,7 @@ async fn committed_message_fanout_precedes_terminal_processing_and_finished_even
         }).unwrap();
         let release = fixture.commit_row().await;
         let dispatch = Rc::new(Notify::new());
-        agents.on_transcript_committed(Rc::new({
+        let _transcript = agents.subscribe_transcript_commits(Rc::new({
             let dispatch = dispatch.clone();
             move |event| {
                 if matches!(event.as_ref(), TranscriptCommitEvent::RunEnded { .. }) {
