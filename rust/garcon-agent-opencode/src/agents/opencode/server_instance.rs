@@ -11,6 +11,9 @@ use std::{
 };
 
 use futures::{FutureExt, future::pending};
+use garcon_agents_common::lifecycle::process_control::exit_signal_name;
+#[cfg(unix)]
+use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_process};
 use garcon_base::errors::{ErrorInput, NamedError, diagnostic_error_code};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
@@ -342,7 +345,7 @@ async fn wait_for_startup<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
             }
             exit = child.wait() => {
                 let exit = exit?;
-                let code = exit.code().map(|code| code.to_string()).or_else(|| exit_signal(exit)).unwrap_or_else(|| "null".to_owned());
+                let code = exit.code().map(|code| code.to_string()).or_else(|| exit_signal_name(exit).map(str::to_owned)).unwrap_or_else(|| "null".to_owned());
                 let output = garcon_js::trim(&output);
                 let detail = if output.is_empty() { String::new() } else { format!("\nServer output: {output}") };
                 return Err(error("Error", format!("OpenCode server exited before startup with code {code}{detail}")));
@@ -422,9 +425,12 @@ async fn observe_process<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
     match outcome {
         Ok(exit) => OpenCodeServerTermination::Exit {
             code: exit.code(),
-            signal: exit_signal(exit),
+            signal: exit_signal_name(exit).map(str::to_owned),
         },
-        Err(failure) => OpenCodeServerTermination::Error(crate::js::SharedError::new(failure)),
+        Err(failure) => OpenCodeServerTermination::Error(crate::js::SharedError::from(Box::new(
+            failure,
+        )
+            as Box<dyn Error>)),
     }
 }
 
@@ -434,10 +440,7 @@ fn request_process_stop(child: &mut Child) -> io::Result<Option<ExitStatus>> {
     }
     #[cfg(unix)]
     if let Some(pid) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
-        let _ = nix::sys::signal::kill(
-            nix::unistd::Pid::from_raw(pid),
-            nix::sys::signal::Signal::SIGTERM,
-        );
+        let _ = signal_process(pid, TerminationSignal::Sigterm);
     }
     #[cfg(not(unix))]
     child.start_kill()?;
@@ -455,29 +458,10 @@ async fn wait_after_process_stop(child: &mut Child) -> io::Result<ExitStatus> {
     }
 }
 
-fn exit_signal(exit: ExitStatus) -> Option<String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        exit.signal()
-            .and_then(|signal| nix::sys::signal::Signal::try_from(signal).ok())
-            .map(|signal| signal.as_str().to_owned())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = exit;
-        None
-    }
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use std::{os::unix::fs::PermissionsExt, path::PathBuf};
 
-    use nix::{
-        sys::signal::{Signal, kill},
-        unistd::Pid,
-    };
     use tokio::{task::LocalSet, time::timeout};
 
     use super::*;
@@ -514,7 +498,7 @@ exec /bin/sleep 60\n";
             let exit_observed = server.exit_observed.as_ref().expect("exit observer");
             assert!(!exit_observed());
             let pid = std::fs::read_to_string(path.with_extension("pid")).expect("CLI PID").parse().expect("numeric PID");
-            kill(Pid::from_raw(pid), Signal::SIGTERM).expect("signal spawned fixture PID");
+            signal_process(pid, TerminationSignal::Sigterm).expect("signal spawned fixture PID");
             let termination = server.termination.clone().expect("termination promise");
             let outcome = timeout(Duration::from_secs(5), termination.clone()).await.expect("observed exit");
             assert!(matches!(outcome, OpenCodeServerTermination::Exit { code: None, signal: Some(signal) } if signal == "SIGTERM"));
@@ -533,7 +517,7 @@ printf '%s %s' \"$$\" \"$child\" > \"$0.pid\"\n\
 wait \"$child\"\n";
 
     #[cfg(target_os = "linux")]
-    fn live_identity(pid: Pid) -> Option<String> {
+    fn live_identity(pid: i32) -> Option<String> {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         let fields = stat
             .rsplit_once(") ")?
@@ -632,7 +616,7 @@ wait \"$child\"\n";
                 let identities = pids
                     .split_whitespace()
                     .map(|pid| {
-                        let pid = Pid::from_raw(pid.parse().unwrap());
+                        let pid = pid.parse().unwrap();
                         (
                             pid,
                             live_identity(pid).expect("owned process is alive before stop"),
@@ -660,7 +644,7 @@ wait \"$child\"\n";
         for (pid, identity) in identities {
             if live_identity(pid).as_deref() == Some(&identity) {
                 survivors.push(pid);
-                let _ = kill(pid, Signal::SIGKILL);
+                let _ = signal_process(pid, TerminationSignal::Sigkill);
             }
         }
         assert!(

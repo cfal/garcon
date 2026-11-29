@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseJunit } from '../../compare-junit.js';
 import { compareSuite, type OriginalOnlyTest } from '../suite-outcomes.js';
-import { parseStack, selectSuites, suiteEnvironment } from '../suites-cli.js';
+import { parseStack, runSuite, selectSuites, suiteEnvironment } from '../suites-cli.js';
 
 const file = 'tests/server/recovery.test.ts';
 const caseXml = (name: string, content = '', classname = '') =>
@@ -94,5 +94,36 @@ test('applies the lane and stack independently of inherited fixture selectors', 
   expect(rust.GARCON_TEST_CONTROLLER).toBe('rust');
   expect(rust.GARCON_TEST_WORKER).toBe('original');
   expect(rust.GARCON_TEST_RUST_CLI_BINARY).toBe(join(process.cwd(), 'custom/cli'));
+  const combined = suiteEnvironment(process.cwd(), 'worker-dials', parseStack('original,rust,original'), {
+    GARCON_TEST_RUST_COMBINED_BINARY: 'custom/combined',
+  });
+  expect(combined.GARCON_TEST_RUST_COMBINED_BINARY).toBe(join(process.cwd(), 'custom/combined'));
+  expect(combined.GARCON_TEST_RUST_EXECUTOR_BINARY).toBeUndefined();
   expect(() => parseStack('rust,original,original,extra')).toThrow('Invalid stack');
+});
+
+test('spawns a server suite on both stacks with the prepared lane environment', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'garcon-suite-lane-'));
+  const file = 'tests/server/websocket-backpressure.test.ts';
+  try {
+    await mkdir(join(cwd, 'tests/server'), { recursive: true });
+    await writeFile(join(cwd, file), `
+import { expect, test } from 'bun:test';
+test('receives the scoped setup', () => {
+  expect(process.env.SYNTHETIC_LANE_SETUP).toBe(process.env.GARCON_TEST_CONTROLLER);
+  expect(process.env.GARCON_TEST_EXECUTION_BACKEND).toBe('in-process');
+});`);
+    for (const controller of ['original', 'rust'] as const) {
+      const env = suiteEnvironment(cwd, 'local', [controller, 'original', 'original']);
+      const run = await runSuite(cwd, file, join(cwd, 'suite.xml'), env, (files, inherited, launch) => {
+        expect(files).toEqual([file]);
+        expect(inherited.GARCON_TEST_CONTROLLER).toBe(controller);
+        return launch({ ...inherited, SYNTHETIC_LANE_SETUP: controller });
+      });
+      expect(run.error).toBeUndefined();
+      expect([...run.outcomes.values()]).toEqual([['pass']]);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 });

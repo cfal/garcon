@@ -159,8 +159,7 @@ impl SearchSurface {
                     if effective_executor_id(session.executor_id.as_deref()) != executor_id {
                         continue;
                     }
-                    let index = index.clone();
-                    tokio::task::spawn_local(async move { index.source_available(&id).await });
+                    index.schedule_source_available(id.to_string());
                 }
             }
         }));
@@ -204,11 +203,11 @@ impl SearchSurface {
         }))
     }
 
-    pub(crate) async fn close(self) {
+    pub(crate) async fn close(self, timeout: std::time::Duration) -> ExecutorResult<()> {
         drop(self.off_availability);
         drop(self.status_subscription);
         drop(self.registry_subscription);
-        self.index.close().await;
+        self.index.close(timeout).await
     }
 }
 

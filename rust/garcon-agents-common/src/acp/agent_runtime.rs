@@ -795,9 +795,9 @@ impl AcpAgentRuntime {
             Rc::clone(&session_fields.client)
         };
         let runtime = Rc::downgrade(&self.0);
-        let session = Rc::downgrade(session);
-        let _ = client.on_exit(move |_| {
-            if let (Some(runtime), Some(session)) = (runtime.upgrade(), session.upgrade()) {
+        let weak_session = Rc::downgrade(session);
+        let subscription = client.on_exit(move |_| {
+            if let (Some(runtime), Some(session)) = (runtime.upgrade(), weak_session.upgrade()) {
                 let inactive = session.borrow().active_turn.is_none();
                 if inactive {
                     AcpAgentRuntime(runtime).retire_session(
@@ -808,6 +808,7 @@ impl AcpAgentRuntime {
                 }
             }
         });
+        session.borrow_mut().exit_subscription = Some(subscription);
     }
 
     fn session(&self, id: &str) -> Option<SessionRef> {

@@ -135,13 +135,23 @@ pub struct ChatExecutionDispatchDeps {
     pub options: ChatExecutionCoordinatorOptions,
 }
 
-pub type RunEndedCommittedListener = Rc<dyn Fn(&str, &str)>;
+pub type RunEndedCommittedCallback = dyn Fn(&str, &str);
+pub type RunEndedCommittedListener = Rc<RunEndedCommittedCallback>;
 
 pub trait RunEndedCommittedSource {
-    fn subscribe_run_ended_committed(
-        &self,
-        listener: RunEndedCommittedListener,
-    ) -> Box<dyn FnOnce()>;
+    fn subscribe_run_ended_committed(&self, listener: RunEndedCommittedListener) -> Subscription;
+}
+
+impl RunEndedCommittedSource for garcon_ledger::service::TranscriptLedgerService {
+    fn subscribe_run_ended_committed(&self, listener: RunEndedCommittedListener) -> Subscription {
+        Self::subscribe_run_ended_committed(
+            self,
+            Rc::new(move |run| {
+                listener(&run.chat_id, &run.run_id);
+                Ok(())
+            }),
+        )
+    }
 }
 
 enum CoordinatorEvent<'a> {
@@ -631,7 +641,7 @@ impl ChatExecutionCoordinator {
     pub fn subscribe_run_ended_committed(
         &self,
         source: &dyn RunEndedCommittedSource,
-    ) -> Box<dyn FnOnce()> {
+    ) -> Subscription {
         let owner = self.self_ref.clone();
         source.subscribe_run_ended_committed(Rc::new(move |chat, run| {
             if let Some(owner) = owner.upgrade() {

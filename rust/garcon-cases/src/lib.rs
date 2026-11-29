@@ -34,6 +34,8 @@
 
 mod arguments;
 mod compare;
+#[cfg(unix)]
+pub mod fixtures;
 mod manifest;
 pub mod markers;
 mod replay;

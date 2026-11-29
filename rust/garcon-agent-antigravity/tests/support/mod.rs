@@ -25,18 +25,7 @@ pub fn environment(binary: &Path, method: Option<&str>, api_key: Option<&str>) -
 }
 
 pub fn executable(path: &Path, script: &str) {
-    use std::fs::{OpenOptions, Permissions, set_permissions};
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o700)
-        .open(path)
-        .unwrap();
-    file.write_all(script.as_bytes()).unwrap();
-    drop(file);
-    set_permissions(path, Permissions::from_mode(0o700)).unwrap();
+    garcon_cases::fixtures::write_executable(path, script, 0o700).unwrap();
 }
 
 pub async fn bounded(test: impl Future<Output = ()>) {

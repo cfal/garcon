@@ -130,10 +130,16 @@ pub struct ExecutionRuntimeHandles {
     pub turn_runner: Rc<RegisteredTurnRunner>,
     pub title_generator: Rc<TitleGenerator>,
     pub session_settings: Rc<AgentSessionSettingsService>,
+    availability_tasks: tokio_util::task::TaskTracker,
     subscriptions: Vec<Subscription>,
 }
 
 impl ExecutionRuntimeHandles {
+    pub async fn drain_availability(&self) {
+        self.availability_tasks.close();
+        self.availability_tasks.wait().await;
+    }
+
     pub fn unsubscribe(&mut self) {
         while let Some(subscription) = self.subscriptions.pop() {
             drop(subscription);
@@ -148,16 +154,18 @@ fn subscribe_availability(
     chats: Rc<ChatRegistry>,
     ownership: Rc<AgentOwnershipJournal>,
     publish_processing: Rc<dyn Fn(&str)>,
+    tasks: tokio_util::task::TaskTracker,
 ) -> Subscription {
     let logger: Rc<dyn Logger> = Rc::new(create_logger("server-events"));
     let queue = Rc::downgrade(coordinator);
     let on_ready = Rc::new({
         let logger = logger.clone();
         let chats: Rc<dyn ExecutorAvailabilityChats> = chats;
+        let tasks = tasks.clone();
         move |id: &str| {
             if let Some(coordinator) = queue.upgrade() {
                 let coordinator: Rc<dyn ExecutorAvailabilityQueue> = coordinator;
-                recover_executor_queue(id, &chats, &coordinator, &logger);
+                recover_executor_queue(id, &chats, &coordinator, &logger, &tasks);
             }
         }
     });
@@ -168,6 +176,7 @@ fn subscribe_availability(
         publish_processing,
         on_ready,
         logger,
+        tasks,
     })
 }
 
@@ -356,15 +365,8 @@ impl ExecutionFoundation {
             Rc::new(SystemClock),
             performance_now_ms,
         );
-        let unsubscribe_run_ended = stores.ledger.subscribe_run_ended_committed(Rc::new({
-            let coordinator = Rc::downgrade(&coordinator);
-            move |run| {
-                if let Some(coordinator) = coordinator.upgrade() {
-                    coordinator.mark_run_terminal_committed(&run.chat_id, &run.run_id);
-                }
-                Ok(())
-            }
-        }));
+        let unsubscribe_run_ended =
+            coordinator.subscribe_run_ended_committed(stores.ledger.as_ref());
         let session_settings = Rc::new(AgentSessionSettingsService::new(
             AgentSessionSettingsServiceOptions {
                 registry: chats.clone(),
@@ -384,6 +386,7 @@ impl ExecutionFoundation {
                 unhandled_rejections,
             },
         ));
+        let availability_tasks = tokio_util::task::TaskTracker::new();
         let availability = subscribe_availability(
             &self.manager,
             &registry,
@@ -391,6 +394,7 @@ impl ExecutionFoundation {
             chats,
             stores.ownership,
             stores.publish_executor_processing,
+            availability_tasks.clone(),
         );
         Ok(ExecutionRuntimeHandles {
             manager: self.manager.clone(),
@@ -406,6 +410,7 @@ impl ExecutionFoundation {
             turn_runner,
             title_generator,
             session_settings,
+            availability_tasks,
             subscriptions: vec![
                 unsubscribe_session_cache,
                 unsubscribe_transcript,

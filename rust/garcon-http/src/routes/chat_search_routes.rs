@@ -5,7 +5,7 @@ use std::{collections::HashSet, error::Error, rc::Rc, time::Instant};
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
-    errors::error_metadata,
+    errors::{abort_error_with_message, error_metadata},
     http_error::json_error,
     log::{Logger, create_logger},
 };
@@ -501,12 +501,7 @@ impl ChatSearchRouteDeps {
 
 fn check_signal(signal: &CancellationToken) -> ExecutorResult<()> {
     if signal.is_cancelled() {
-        return Err(garcon_base::errors::NamedError {
-            name: "AbortError".into(),
-            message: "Aborted".into(),
-            code: None,
-        }
-        .into());
+        return Err(abort_error_with_message("Aborted").into());
     }
     Ok(())
 }

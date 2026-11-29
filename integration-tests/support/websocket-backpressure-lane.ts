@@ -20,8 +20,8 @@ async function tcpAutotuningCanAbsorbBurst(): Promise<boolean> {
   return maxima[0]! + maxima[1]! >= 16 * 1024 * 1024;
 }
 
-export async function withWebSocketBackpressureLane(run: (env: NodeJS.ProcessEnv) => Promise<number>): Promise<number> {
-  if (!await tcpAutotuningCanAbsorbBurst()) return run(process.env);
+export async function withWebSocketBackpressureLane<T>(env: NodeJS.ProcessEnv, run: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
+  if (!await tcpAutotuningCanAbsorbBurst()) return run(env);
   const directory = await mkdtemp(join(tmpdir(), 'garcon-ws-backpressure-'));
   try {
     const library = join(directory, 'socket-buffers.so');
@@ -31,9 +31,9 @@ export async function withWebSocketBackpressureLane(run: (env: NodeJS.ProcessEnv
     });
     if (await compiler.exited !== 0) throw new Error('Failed to build the WebSocket backpressure lane socket preload');
     return await run({
-      ...process.env,
+      ...env,
       [preloadVariable]: library,
-      LD_PRELOAD: [library, process.env.LD_PRELOAD].filter(Boolean).join(' '),
+      LD_PRELOAD: [library, env.LD_PRELOAD].filter(Boolean).join(' '),
     });
   } finally {
     await rm(directory, { recursive: true, force: true });

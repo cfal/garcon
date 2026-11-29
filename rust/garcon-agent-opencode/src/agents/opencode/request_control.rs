@@ -6,6 +6,7 @@ use std::pin::Pin;
 use std::task::Poll;
 
 use futures::future::pending;
+use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_js::{number_to_string, timer_delay};
 use tokio::task::JoinError;
 
@@ -21,6 +22,15 @@ impl OpenCodeTimeoutError {
     pub fn new(label: &str, timeout_ms: f64) -> Self {
         Self {
             message: format!("{label} timed out after {}ms", number_to_string(timeout_ms)),
+        }
+    }
+}
+
+impl DiagnosticError for OpenCodeTimeoutError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata {
+            name: "OpenCodeTimeoutError",
+            code: None,
         }
     }
 }
@@ -76,7 +86,7 @@ where
             .map_err(|joined| error("Error", joined.to_string()))?
             .map_err(Into::into),
         ms = &mut timer => {
-            let failure = SharedError::new(OpenCodeTimeoutError::new(label, ms));
+            let failure = SharedError::from_diagnostic(OpenCodeTimeoutError::new(label, ms));
             controller.abort(failure.clone());
             Err(failure.into())
         }
@@ -162,10 +172,13 @@ mod tests {
                     None,
                 )
                 .await;
+                let error = result.unwrap_err();
+                assert_eq!(error.to_string(), "OpenCode probe timed out after 50ms");
                 assert_eq!(
-                    result.unwrap_err().to_string(),
-                    "OpenCode probe timed out after 50ms"
+                    garcon_base::errors::error_metadata(error.as_ref()).name,
+                    "OpenCodeTimeoutError"
                 );
+                assert!(crate::js::error_of::<OpenCodeTimeoutError>(error.as_ref()).is_some());
                 tokio::task::yield_now().await;
                 assert_eq!(
                     observed.take(),

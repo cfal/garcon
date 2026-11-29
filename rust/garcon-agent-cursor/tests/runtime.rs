@@ -62,11 +62,14 @@ struct Peer {
 
 impl Peer {
     fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join("cursor-agent.ts");
-        std::fs::write(&binary, include_str!("fixtures/cursor-peer.ts")).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        garcon_cases::fixtures::write_executable(
+            &binary,
+            include_bytes!("fixtures/cursor-peer.ts"),
+            0o700,
+        )
+        .unwrap();
         Self { root, binary }
     }
 

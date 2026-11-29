@@ -222,6 +222,7 @@ async fn fixture(config: &Path, workspace: &Path, delivery: Delivery) -> Fixture
         telegram: telegram.clone(),
         settings: settings.clone(),
         remote_settings: Rc::new(Marker),
+        writes: TaskTracker::new(),
     });
     Fixture {
         routes,

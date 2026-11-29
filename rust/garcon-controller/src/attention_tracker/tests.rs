@@ -7,7 +7,8 @@ use garcon_ledger::contracts::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use tokio::task::LocalSet;
+use std::{cell::Cell, time::Duration};
+use tokio::{sync::oneshot, task::LocalSet};
 
 use super::*;
 
@@ -94,6 +95,64 @@ impl AttentionTelegram for Script {
             .push((recipient.to_owned(), html.to_owned(), "HTML"));
         Box::pin(std::future::ready(true))
     }
+}
+
+struct ParkedDelivery {
+    gate: RefCell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+    delivered: Rc<Cell<bool>>,
+}
+
+impl AttentionTelegram for ParkedDelivery {
+    fn is_configured(&self) -> bool {
+        true
+    }
+
+    fn send_html(&self, _: &str, _: &str) -> Pin<Box<dyn Future<Output = bool>>> {
+        let (started, release) = self.gate.take().expect("one delivery");
+        let delivered = self.delivered.clone();
+        Box::pin(async move {
+            started.send(()).unwrap();
+            release.await.unwrap();
+            delivered.set(true);
+            true
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_drains_an_admitted_delivery_and_rejects_new_deliveries() {
+    LocalSet::new()
+        .run_until(async {
+            let (started, entered) = oneshot::channel();
+            let (release, gate) = oneshot::channel();
+            let delivered = Rc::new(Cell::new(false));
+            let tracker = AttentionTracker::new(
+                Rc::new(Settings::default()),
+                Rc::new(ParkedDelivery {
+                    gate: RefCell::new(Some((started, gate))),
+                    delivered: delivered.clone(),
+                }),
+            );
+            tracker.notify("chat", Some("Test prompt"), Some("Test answer"), None);
+            tokio::time::timeout(Duration::from_secs(5), entered)
+                .await
+                .unwrap()
+                .unwrap();
+            tracker.stop();
+            tracker.notify("chat", Some("Too late"), None, None);
+            assert!(
+                tokio::time::timeout(Duration::ZERO, tracker.drain())
+                    .await
+                    .is_err()
+            );
+            assert!(!delivered.get());
+            release.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), tracker.drain())
+                .await
+                .unwrap();
+            assert!(delivered.get());
+        })
+        .await;
 }
 
 #[derive(Deserialize)]

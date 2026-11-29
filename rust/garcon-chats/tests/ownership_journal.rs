@@ -543,8 +543,10 @@ async fn provider_release_does_not_delay_other_controller_deletes_or_touch_recre
                 agents.native.releases.borrow()[0].reason,
                 AgentNativeSessionReleaseReason::Deleted
             );
+            let mut drained = Box::pin(journal.drain());
+            assert!(futures::poll!(&mut drained).is_pending());
             release.send(()).unwrap();
-            journal.wait_for_provider_cleanup().await;
+            drained.await;
             assert_eq!(agents.native.releases.borrow().len(), 2);
             assert_eq!(
                 registry.get_chat(A).unwrap().agent_ownership_epoch,

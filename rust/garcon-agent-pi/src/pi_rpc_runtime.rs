@@ -25,7 +25,7 @@ use garcon_agents_common::{
     spawn_failure::spawn_failure,
 };
 use garcon_base::{
-    errors::{ErrorInput, NamedError, js_string},
+    errors::{ErrorInput, abort_error_with_message, js_string},
     executor_disconnect::as_agent_integration_error,
 };
 use garcon_contract::{
@@ -389,7 +389,7 @@ impl PiRuntime for PiRpcRuntime {
 impl PiRpcRuntime {
     fn accepting_operations(&self) -> ExecutorResult<()> {
         if self.0.shutting_down.get() {
-            return Err(abort_error("Pi runtime is shutting down").into());
+            return Err(abort_error_with_message("Pi runtime is shutting down").into());
         }
         Ok(())
     }
@@ -815,7 +815,9 @@ impl PiRpcRuntime {
         let completion = turn.borrow().completion;
         match completion {
             Completion::Stopped => Ok(()),
-            Completion::Shutdown => Err(abort_error("Pi turn stopped during shutdown").into()),
+            Completion::Shutdown => {
+                Err(abort_error_with_message("Pi turn stopped during shutdown").into())
+            }
             Completion::Failed => Err(provider_failure(
                 turn.borrow()
                     .failure_message
@@ -1511,14 +1513,6 @@ fn fields<const N: usize>(entries: [(&str, Value); N]) -> IndexMap<String, Opaqu
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.into()))
         .collect()
-}
-
-fn abort_error(message: &str) -> NamedError {
-    NamedError {
-        name: "AbortError".to_owned(),
-        message: message.to_owned(),
-        code: None,
-    }
 }
 
 fn provider_failure(message: impl Into<String>) -> AgentIntegrationError {

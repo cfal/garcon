@@ -127,12 +127,15 @@ impl SteerCommands {
         let initial_chat = self.options.support.chats.get_chat(input.chat_id.as_str());
         let deadline = interactive_deadline_at((self.options.support.now)());
         let owner = self.clone();
-        tokio::task::spawn_local(async move {
-            owner
-                .prepare_and_submit(input, request, message, initial_chat, deadline)
-                .await
-        })
-        .await?
+        self.options
+            .support
+            .tasks
+            .spawn_local(async move {
+                owner
+                    .prepare_and_submit(input, request, message, initial_chat, deadline)
+                    .await
+            })
+            .await?
     }
 
     async fn prepare_and_submit(

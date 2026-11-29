@@ -1,4 +1,4 @@
-use std::{future::Future, io, time::Duration};
+use std::{future::Future, io, process::ExitStatus, time::Duration};
 
 #[cfg(unix)]
 use nix::{
@@ -51,6 +51,23 @@ fn unix_signal(signal: TerminationSignal) -> Signal {
     match signal {
         TerminationSignal::Sigterm => Signal::SIGTERM,
         TerminationSignal::Sigkill => Signal::SIGKILL,
+    }
+}
+
+/// Returns the reported Unix termination signal, not the child's exit code.
+pub fn exit_signal_name(status: ExitStatus) -> Option<&'static str> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status
+            .signal()
+            .and_then(|signal| Signal::try_from(signal).ok())
+            .map(|signal| signal.as_str())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
     }
 }
 
@@ -135,6 +152,18 @@ mod tests {
             terminate_gracefully(grace, grace, |_| Err("no signal"), |_| ready(None::<()>)).await,
             Err("no signal")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_signal_name_distinguishes_signal_termination_from_the_exit_code() {
+        use std::os::unix::process::ExitStatusExt;
+
+        assert_eq!(
+            exit_signal_name(ExitStatus::from_raw(Signal::SIGTERM as i32)),
+            Some("SIGTERM")
+        );
+        assert_eq!(exit_signal_name(ExitStatus::from_raw(143 << 8)), None);
     }
 
     #[cfg(unix)]

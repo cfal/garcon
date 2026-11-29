@@ -1,4 +1,7 @@
-use std::time::Duration;
+use std::{
+    cell::{Cell, RefCell},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use garcon_contract::{
@@ -9,7 +12,10 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, SystemClock};
 use garcon_stores::{settings::SettingsStoreOptions, telegram_settings_store::TelegramBotIdentity};
 use serde_json::{Value, json};
-use tokio::{sync::mpsc, task::LocalSet};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::LocalSet,
+};
 
 use super::*;
 
@@ -147,7 +153,7 @@ async fn dropping_the_observer_unsubscribes_from_both_stores() {
         Rc::new(Source(telegram.clone())),
         Rc::new(|_| panic!("detached observer must not broadcast")),
     );
-    let callback = broadcast._callback.clone();
+    let callback = broadcast.callback.clone();
     drop(broadcast);
     // Keeping the callback alive distinguishes unsubscription from a failed weak upgrade.
     settings.set_ui_settings(&Default::default()).await.unwrap();
@@ -164,4 +170,63 @@ async fn dropping_the_observer_unsubscribes_from_both_stores() {
         .unwrap();
     assert!(!notifier.is_configured());
     drop(callback);
+}
+
+struct ParkedSnapshot {
+    source: Source,
+    started: RefCell<Option<oneshot::Sender<()>>>,
+    release: RefCell<Option<oneshot::Receiver<()>>>,
+}
+
+#[async_trait(?Send)]
+impl RemoteSettingsSource for ParkedSnapshot {
+    async fn remote_settings_snapshot(&self) -> ExecutorResult<AppSettingsSnapshot> {
+        self.started.take().unwrap().send(()).unwrap();
+        let release = self.release.take().unwrap();
+        release.await?;
+        self.source.remote_settings_snapshot().await
+    }
+}
+
+#[tokio::test]
+async fn shutdown_drains_a_settings_snapshot_without_publishing_it() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (settings, telegram, notifier) = setup(dir.path()).await;
+            let (started, entered) = oneshot::channel();
+            let (release, gate) = oneshot::channel();
+            let published = Rc::new(Cell::new(false));
+            let mut broadcast = SettingsBroadcast::attach(
+                &settings,
+                &telegram,
+                &notifier,
+                Rc::new(ParkedSnapshot {
+                    source: Source(telegram.clone()),
+                    started: RefCell::new(Some(started)),
+                    release: RefCell::new(Some(gate)),
+                }),
+                Rc::new({
+                    let published = published.clone();
+                    move |_| published.set(true)
+                }),
+            );
+            broadcast.callback.publish();
+            tokio::time::timeout(Duration::from_secs(5), entered)
+                .await
+                .unwrap()
+                .unwrap();
+            broadcast.stop();
+            assert!(
+                tokio::time::timeout(Duration::ZERO, broadcast.drain())
+                    .await
+                    .is_err()
+            );
+            release.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), broadcast.drain())
+                .await
+                .unwrap();
+            assert!(!published.get());
+        })
+        .await;
 }

@@ -576,6 +576,7 @@ after building the SPA and installing the pinned browsers and their system
 dependencies as in the integration-test workflow.
 
 Each file runs in a separate Bun process on each stack with concurrency one.
+Server files use the same lane setup as the regular integration runner.
 The report names missing or changed test outcomes and counts shared test
 failures separately; shared failures do not prove parity. The runner exits 1
 on differences or incomplete suite runs and 2 on an invalid invocation or
