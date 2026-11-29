@@ -115,6 +115,386 @@ fn worker_hello() -> LinkHello {
     }
 }
 
+fn synthetic_hello(role: LinkRole) -> LinkHello {
+    LinkHello {
+        role,
+        session_id: (role == LinkRole::Controller)
+            .then(|| "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into()),
+        ..worker_hello()
+    }
+}
+
+enum HandshakeFault {
+    MalformedHello,
+    Hello(LinkHello),
+    InvalidProof(LinkRole, bool),
+    WrongKey,
+    ShortRecord,
+}
+
+fn faulty_handshake(listener: &Rc<WebSocketLink>, fault: HandshakeFault) -> EncryptedPath {
+    let fault = Rc::new(fault);
+    let send_hello = fault.clone();
+    let receive_proof = fault.clone();
+    let left = NoiseConnection::new(
+        true,
+        NoiseOptions {
+            psk: if matches!(*fault, HandshakeFault::WrongKey) {
+                vec![43; 32]
+            } else {
+                vec![42; 32]
+            },
+            context: EXECUTOR_NOISE_CONTEXT.into(),
+            limits: None,
+            on_open: Some(Rc::new(move |socket, ()| {
+                let hello = match send_hello.as_ref() {
+                    HandshakeFault::MalformedHello => r#"{"type": SYNTHETIC_SENTINEL}"#.to_owned(),
+                    HandshakeFault::Hello(hello) => serde_json::to_string(hello).unwrap(),
+                    HandshakeFault::InvalidProof(role, _) => {
+                        serde_json::to_string(&synthetic_hello(*role)).unwrap()
+                    }
+                    HandshakeFault::WrongKey | HandshakeFault::ShortRecord => return Ok(()),
+                };
+                socket.send(NoiseMessage::Text(hello))?;
+                Ok(())
+            })),
+            on_message: Rc::new(move |socket, message| {
+                if let (HandshakeFault::InvalidProof(_, reflect), NoiseMessage::Text(message)) =
+                    (receive_proof.as_ref(), message)
+                {
+                    let frame = parse(&message).unwrap();
+                    if frame["type"] == "proof" {
+                        let signature = if *reflect {
+                            frame["signature"].as_str().unwrap().to_owned()
+                        } else {
+                            "0".repeat(64)
+                        };
+                        socket.send(NoiseMessage::Text(
+                            json!({"type":"proof","signature":signature}).to_string(),
+                        ))?;
+                    }
+                }
+                Ok(())
+            }),
+            on_error: None,
+            on_close: None,
+        },
+        None,
+    )
+    .unwrap();
+    let right = NoiseConnection::new(false, listener.noise_options(None), None).unwrap();
+    let from_left = Rc::default();
+    let from_right = Rc::default();
+    listener.track_socket(right.clone(), None);
+    right.attach(Rc::new(EncryptedWire {
+        peer: Rc::downgrade(&left),
+        fault: Rc::clone(&from_right),
+        records: None,
+    }));
+    left.attach(Rc::new(EncryptedWire {
+        peer: Rc::downgrade(&right),
+        fault: Rc::clone(&from_left),
+        records: None,
+    }));
+    EncryptedPath {
+        from_left,
+        from_right,
+        left,
+        right,
+    }
+}
+
+fn failures(link: &WebSocketLink) -> (Subscription, mpsc::UnboundedReceiver<LinkFailure>) {
+    let (send, receive) = mpsc::unbounded_channel();
+    let subscription = link.on_error(Rc::new(move |failure| {
+        let _ = send.send(failure.clone());
+    }));
+    (subscription, receive)
+}
+
+fn other_role(role: LinkRole) -> LinkRole {
+    match role {
+        LinkRole::Controller => LinkRole::Worker,
+        LinkRole::Worker => LinkRole::Controller,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn authentication_reports_sanitized_hello_and_proof_failures_for_both_roles() {
+    LocalSet::new()
+        .run_until(async {
+            for role in [LinkRole::Controller, LinkRole::Worker] {
+                let listener = WebSocketLink::new(options(role)).unwrap();
+                let (_off, mut errors) = failures(&listener);
+                let accepted = Rc::new(Cell::new(0));
+                let counter = accepted.clone();
+                let _sessions = listener
+                    .on_session(Rc::new(move |_| {
+                        counter.set(counter.get() + 1);
+                        Ok(())
+                    }))
+                    .unwrap();
+                for (fault, lane, count, reason) in [
+                    (
+                        HandshakeFault::MalformedHello,
+                        None,
+                        1,
+                        "Malformed executor handshake frame",
+                    ),
+                    (
+                        HandshakeFault::InvalidProof(other_role(role), false),
+                        Some(RpcLane::Primary),
+                        1,
+                        "Executor proof is missing or invalid",
+                    ),
+                    (
+                        HandshakeFault::InvalidProof(other_role(role), true),
+                        Some(RpcLane::Primary),
+                        2,
+                        "Executor proof is missing or invalid",
+                    ),
+                ] {
+                    let path = faulty_handshake(&listener, fault);
+                    within(path.left.closed()).await;
+                    let failure = within(errors.recv()).await.unwrap();
+                    assert_eq!(
+                        failure,
+                        LinkFailure {
+                            lane,
+                            count,
+                            reason: Some(reason.into()),
+                            message: "Executor authentication failed".into(),
+                        }
+                    );
+                    assert!(
+                        !serde_json::to_string(&failure)
+                            .unwrap()
+                            .contains("SYNTHETIC_SENTINEL")
+                    );
+                    assert_eq!(accepted.get(), 0);
+                    assert!(listener.current().is_none());
+                }
+                assert!(errors.try_recv().is_err());
+                listener.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn authentication_and_version_counters_restart_when_the_reason_or_build_changes() {
+    LocalSet::new().run_until(async {
+        let listener = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+        let (_off, mut errors) = failures(&listener);
+        for (fault, count, reason) in [
+            (HandshakeFault::MalformedHello, 1, "Malformed executor handshake frame"),
+            (HandshakeFault::MalformedHello, 2, "Malformed executor handshake frame"),
+            (HandshakeFault::Hello(synthetic_hello(LinkRole::Controller)), 1, "Executor handshake mismatch"),
+        ] {
+            let path = faulty_handshake(&listener, fault);
+            within(path.left.closed()).await;
+            assert_eq!(within(errors.recv()).await.unwrap(), LinkFailure {
+                lane: None, message: "Executor authentication failed".into(), count, reason: Some(reason.into()),
+            });
+        }
+        for (version, count) in [("synthetic-old", 1), ("synthetic-old", 2), ("synthetic-other", 1)] {
+            let path = faulty_handshake(&listener, HandshakeFault::Hello(LinkHello {
+                version: version.into(), ..synthetic_hello(LinkRole::Worker)
+            }));
+            within(path.left.closed()).await;
+            assert_eq!(within(errors.recv()).await.unwrap(), LinkFailure {
+                lane: Some(RpcLane::Primary), count, reason: None,
+                message: format!("Executor version mismatch: local {}, peer \"{version}\". Use matching builds.", *LINK_VERSION),
+            });
+        }
+        assert!(errors.try_recv().is_err());
+        listener.dispose().await;
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn both_roles_distinguish_all_incompatible_builds_from_authentication_failures() {
+    LocalSet::new()
+        .run_until(async {
+            let (release, revision) = LINK_VERSION.rsplit_once("+protocol.").unwrap();
+            let revision: u32 = revision.parse().unwrap();
+            for role in [LinkRole::Controller, LinkRole::Worker] {
+                for version in [
+                    "synthetic-incompatible".to_owned(),
+                    release.to_owned(),
+                    format!("{release}+protocol.{}", revision - 1),
+                    format!("{release}+protocol.{}", revision + 1),
+                ] {
+                    let listener = WebSocketLink::new(options(role)).unwrap();
+                    let (_off, mut errors) = failures(&listener);
+                    let path = faulty_handshake(
+                        &listener,
+                        HandshakeFault::Hello(LinkHello {
+                            version: version.clone(),
+                            ..synthetic_hello(other_role(role))
+                        }),
+                    );
+                    within(path.left.closed()).await;
+                    assert_eq!(
+                        within(errors.recv()).await.unwrap(),
+                        LinkFailure {
+                            lane: Some(RpcLane::Primary),
+                            count: 1,
+                            reason: None,
+                            message: format!(
+                                "Executor version mismatch: local {}, peer \"{version}\". Use matching builds.",
+                                *LINK_VERSION
+                            ),
+                        }
+                    );
+                    assert!(errors.try_recv().is_err());
+                    assert!(listener.current().is_none());
+                    listener.dispose().await;
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn alternating_encrypted_failures_count_independently_until_an_authenticated_session() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let (_off, mut errors) = failures(&controller);
+            let wrong_key = || faulty_handshake(&controller, HandshakeFault::WrongKey);
+            for count in 1..=3 {
+                let wrong = wrong_key();
+                within(wrong.left.closed()).await;
+                let auth = within(errors.recv()).await.unwrap();
+                assert_eq!(
+                    auth,
+                    LinkFailure {
+                        lane: None,
+                        count,
+                        reason: None,
+                        message: "Executor encrypted connection failed (AUTHENTICATION_FAILED)"
+                            .into(),
+                    }
+                );
+                let short = faulty_handshake(&controller, HandshakeFault::ShortRecord);
+                short.right.receive(NoiseFrame::Binary(&[0; 8]));
+                within(short.left.closed()).await;
+                assert_eq!(
+                    within(errors.recv()).await.unwrap(),
+                    LinkFailure {
+                        lane: None,
+                        count,
+                        reason: None,
+                        message: "Executor encrypted connection failed (PROTOCOL_ERROR)".into(),
+                    }
+                );
+            }
+            let _path = connect_in_memory(&worker, &controller, primary_target());
+            let ready = within(controller.ready()).await.unwrap();
+            within(worker.ready()).await.unwrap();
+            let wrong = wrong_key();
+            within(wrong.left.closed()).await;
+            assert_eq!(within(errors.recv()).await.unwrap().count, 1);
+            assert!(ready.connected());
+            controller.dispose().await;
+            worker.dispose().await;
+        })
+        .await;
+}
+
+#[test]
+fn redial_delays_reject_empty_lists_and_numbers_that_are_not_safe_integers() {
+    for delays in [vec![], vec![1_u64 << 53], vec![u64::MAX]] {
+        let mut options = options(LinkRole::Worker);
+        options.redial_delays_ms = Some(delays);
+        let error = WebSocketLink::new(options).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "Executor redial delays must be non-negative integers"
+        );
+    }
+}
+
+#[tokio::test]
+async fn authenticated_reconnect_replaces_the_socket_and_does_not_replay_old_messages() {
+    LocalSet::new()
+        .run_until(async {
+            for role in [LinkRole::Controller, LinkRole::Worker] {
+                let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+                let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+                let (send, mut messages) = mpsc::unbounded_channel();
+                let _session = controller
+                    .on_session(Rc::new(move |session| {
+                        let send = send.clone();
+                        let id = session.id.clone();
+                        session.retain_subscription(session.on_message(Rc::new(move |body| {
+                            send.send((id.clone(), body.to_owned())).unwrap();
+                            Ok(())
+                        })));
+                        Ok(())
+                    }))
+                    .unwrap();
+                let (dialer, listener) = if role == LinkRole::Controller {
+                    (&controller, &worker)
+                } else {
+                    (&worker, &controller)
+                };
+                dialer.dial(&listen(listener).await).unwrap();
+                let old = within(controller.ready()).await.unwrap();
+                let outgoing = within(worker.ready()).await.unwrap();
+                outgoing.send("first".into()).unwrap();
+                assert_eq!(
+                    within(messages.recv()).await.unwrap(),
+                    (old.id.clone(), "first".into())
+                );
+                old.close(None);
+                eventually(|| !outgoing.connected()).await;
+                assert!(outgoing.send("not replayed".into()).is_err());
+                eventually(|| {
+                    connected(&worker).is_some_and(|current| current.id != old.id)
+                        && connected(&controller).is_some_and(|current| current.id != old.id)
+                })
+                .await;
+                let next = controller.current().unwrap();
+                let remote = worker.current().unwrap();
+                assert_eq!(next.peer_runtime_id, worker.runtime_id);
+                assert_eq!(next.id, remote.id);
+                remote.send("last".into()).unwrap();
+                assert_eq!(
+                    within(messages.recv()).await.unwrap(),
+                    (next.id.clone(), "last".into())
+                );
+                assert!(messages.try_recv().is_err());
+                worker.dispose().await;
+                controller.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn disposing_an_authenticated_listener_releases_its_port() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let next = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let address = listen(&controller).await;
+            let port = Url::parse(&address).unwrap().port().unwrap();
+            worker.dial(&address).unwrap();
+            assert!(within(controller.ready()).await.unwrap().connected());
+            assert!(within(worker.ready()).await.unwrap().connected());
+            controller.dispose().await;
+            let bound = next.listen(port, "0.0.0.0", None).await.unwrap();
+            assert_eq!(Url::parse(&bound).unwrap().port(), Some(port));
+            worker.dispose().await;
+            next.dispose().await;
+        })
+        .await;
+}
+
 #[derive(Clone, Copy, Default)]
 enum Fault {
     #[default]
@@ -122,15 +502,19 @@ enum Fault {
     Blackhole,
     FirstFrameOnly,
     BlockAfterOneFrame,
+    FailAfterOneFrame,
     Corrupt,
     Short,
     FailWrite,
     FullBuffer,
 }
 
+type WireRecords = Rc<RefCell<Vec<Vec<u8>>>>;
+
 struct EncryptedWire {
     peer: Weak<NoiseConnection>,
     fault: Rc<Cell<Fault>>,
+    records: Option<WireRecords>,
 }
 
 impl NoiseTransport for EncryptedWire {
@@ -147,10 +531,14 @@ impl NoiseTransport for EncryptedWire {
             Fault::Blackhole => return Ok(()),
             Fault::FirstFrameOnly => self.fault.set(Fault::Blackhole),
             Fault::BlockAfterOneFrame => self.fault.set(Fault::FullBuffer),
+            Fault::FailAfterOneFrame => self.fault.set(Fault::FailWrite),
             Fault::Corrupt => frame[0] ^= 1,
             Fault::Short => frame.truncate(8),
             Fault::FailWrite => return Err(RejectedWrite),
             _ => {}
+        }
+        if let Some(records) = &self.records {
+            records.borrow_mut().push(frame.clone());
         }
         let peer = self.peer.upgrade().ok_or(RejectedWrite)?;
         spawn_local(async move { peer.receive(NoiseFrame::Binary(&frame)) });
@@ -189,6 +577,22 @@ fn connect_with_fault(
     target: LinkDialTarget,
     fault: Fault,
 ) -> EncryptedPath {
+    connect_observed(left, right, target, fault, None)
+}
+
+#[derive(Default)]
+struct CapturedRecords {
+    left: WireRecords,
+    right: WireRecords,
+}
+
+fn connect_observed(
+    left: &Rc<WebSocketLink>,
+    right: &Rc<WebSocketLink>,
+    target: LinkDialTarget,
+    fault: Fault,
+    captured: Option<&CapturedRecords>,
+) -> EncryptedPath {
     let a = NoiseConnection::new(true, left.noise_options(Some(target)), None).unwrap();
     let b = NoiseConnection::new(false, right.noise_options(None), None).unwrap();
     left.track_socket(a.clone(), None);
@@ -198,10 +602,12 @@ fn connect_with_fault(
     b.attach(Rc::new(EncryptedWire {
         peer: Rc::downgrade(&a),
         fault: Rc::clone(&from_right),
+        records: captured.map(|captured| captured.right.clone()),
     }));
     a.attach(Rc::new(EncryptedWire {
         peer: Rc::downgrade(&b),
         fault: Rc::clone(&from_left),
+        records: captured.map(|captured| captured.left.clone()),
     }));
     EncryptedPath {
         from_left,
@@ -217,6 +623,289 @@ fn primary_target() -> LinkDialTarget {
         session_id: None,
         primary_session_id: None,
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wire_observer_sees_no_credentials_or_large_application_payload_across_reconnect() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let payload = "synthetic-private-execution-payload/".repeat(8192);
+            let mut prior_id = None;
+            let mut prior_handshake = None;
+            for _ in 0..2 {
+                let records = CapturedRecords::default();
+                let _path = connect_observed(
+                    &controller,
+                    &worker,
+                    primary_target(),
+                    Fault::None,
+                    Some(&records),
+                );
+                eventually(|| connected(&controller).is_some() && connected(&worker).is_some())
+                    .await;
+                let receiving = controller.current().unwrap();
+                let sending = worker.current().unwrap();
+                assert_ne!(Some(receiving.id.as_str()), prior_id.as_deref());
+                let (send, mut messages) = mpsc::unbounded_channel();
+                let _received = receiving.on_message(Rc::new(move |body| {
+                    send.send(body.to_owned()).unwrap();
+                    Ok(())
+                }));
+                sending.send(payload.clone()).unwrap();
+                assert_eq!(within(messages.recv()).await.unwrap(), payload);
+                assert!(messages.try_recv().is_err());
+                {
+                    let left = records.left.borrow();
+                    let right = records.right.borrow();
+                    assert_ne!(prior_handshake.as_ref(), right.first());
+                    prior_handshake = right.first().cloned();
+                    assert!(prior_handshake.is_some());
+                    assert!(
+                        left.iter()
+                            .chain(right.iter())
+                            .all(|frame| frame.len() <= 65_535)
+                    );
+                    let captured: Vec<_> =
+                        left.iter().chain(right.iter()).flatten().copied().collect();
+                    for forbidden in [
+                        controller.options.secret.as_bytes(),
+                        &[42; 32],
+                        b"synthetic-private-execution-payload",
+                        b"\"type\":\"hello\"",
+                    ] {
+                        assert!(
+                            !captured
+                                .windows(forbidden.len())
+                                .any(|window| window == forbidden)
+                        );
+                    }
+                }
+                prior_id = Some(receiving.id.clone());
+                receiving.close(None);
+                eventually(|| !sending.connected()).await;
+            }
+            controller.dispose().await;
+            worker.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_encrypted_binary_hello_cannot_create_a_garcon_session() {
+    LocalSet::new()
+        .run_until(async {
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let raw = NoiseConnection::new(
+                true,
+                NoiseOptions {
+                    psk: vec![42; 32],
+                    context: EXECUTOR_NOISE_CONTEXT.into(),
+                    limits: None,
+                    on_open: Some(Rc::new(|socket, ()| {
+                        socket.send(NoiseMessage::Binary(
+                            br#"{"type":"hello","role":"controller"}"#.to_vec(),
+                        ))?;
+                        Ok(())
+                    })),
+                    on_message: Rc::new(|_, _| Ok(())),
+                    on_error: None,
+                    on_close: None,
+                },
+                None,
+            )
+            .unwrap();
+            let ingress = NoiseConnection::new(false, worker.noise_options(None), None).unwrap();
+            worker.track_socket(ingress.clone(), None);
+            ingress.attach(Rc::new(EncryptedWire {
+                peer: Rc::downgrade(&raw),
+                fault: Rc::default(),
+                records: None,
+            }));
+            raw.attach(Rc::new(EncryptedWire {
+                peer: Rc::downgrade(&ingress),
+                fault: Rc::default(),
+                records: None,
+            }));
+            within(raw.closed()).await;
+            assert!(worker.current().is_none());
+            worker.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_encrypted_fragment_never_replays_on_the_replacement_connection() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let path = connect_in_memory(&controller, &worker, primary_target());
+            let old = within(controller.ready()).await.unwrap();
+            let sending = within(worker.ready()).await.unwrap();
+            let (send, mut received) = mpsc::unbounded_channel();
+            let listen = Rc::new(move |body: &str| {
+                send.send(body.to_owned()).unwrap();
+                Ok(())
+            });
+            let _old_messages = old.on_message(listen.clone());
+            path.from_right.set(Fault::FailAfterOneFrame);
+            assert!(
+                sending
+                    .send("synthetic-large-message/".repeat(8192))
+                    .is_err()
+            );
+            assert!(!sending.connected());
+            eventually(|| !old.connected()).await;
+            let _next_path = connect_in_memory(&controller, &worker, primary_target());
+            eventually(|| connected(&controller).is_some() && connected(&worker).is_some()).await;
+            let replacement = controller.current().unwrap();
+            assert_ne!(replacement.id, old.id);
+            let _new_messages = replacement.on_message(listen);
+            let next = worker.current().unwrap();
+            assert_ne!(next.id, sending.id);
+            next.send("new session".into()).unwrap();
+            assert_eq!(within(received.recv()).await.unwrap(), "new session");
+            assert!(received.try_recv().is_err());
+            controller.dispose().await;
+            worker.dispose().await;
+        })
+        .await;
+}
+
+#[test]
+fn noncanonical_shared_keys_are_rejected_without_echoing_input() {
+    for key in [
+        "short".to_owned(),
+        "test-secret-longer-than-32-characters".into(),
+        "B".repeat(43),
+    ] {
+        let error = WebSocketLink::new(WebSocketLinkOptions::new(LinkRole::Worker, key.clone()))
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("32-byte"));
+        assert!(!error.to_string().contains(&key));
+    }
+}
+
+fn tls_link(role: LinkRole, unverified: bool, secret_byte: u8) -> Rc<WebSocketLink> {
+    let mut config = options(role);
+    config.no_tls = false;
+    config.allow_unverified_tls = unverified;
+    config.secret = URL_SAFE_NO_PAD.encode([secret_byte; 32]);
+    config.redial_delays_ms = Some(vec![60_000]);
+    WebSocketLink::new(config).unwrap()
+}
+
+type InstalledConnection = Rc<RefCell<Option<Rc<ExecutorRpcConnection>>>>;
+
+fn install_tls_connections(link: &Rc<WebSocketLink>) -> (Subscription, InstalledConnection) {
+    let installed: InstalledConnection = Rc::default();
+    let slot = installed.clone();
+    let link_ref = Rc::downgrade(link);
+    let subscription = link
+        .on_session(Rc::new(move |transport| {
+            let link = link_ref.upgrade().unwrap();
+            let connection =
+                ExecutorRpcConnection::new(link.clone(), transport.clone(), Default::default())?;
+            let endpoint = connection.on_endpoint(Rc::new(|endpoint| {
+                endpoint.handle(Rc::new(|_, _, _, _| {
+                    Box::pin(async {
+                        Ok(Some(Opaque::from_value(
+                            json!({"files":[],"truncated":false}),
+                        )))
+                    })
+                }));
+                Ok(())
+            }))?;
+            connection.retain_subscription(endpoint);
+            slot.replace(Some(connection.clone()));
+            if link.role() == LinkRole::Controller {
+                spawn_local(async move {
+                    if transport.ready().await.is_ok() && transport.connected() {
+                        connection.activate().unwrap();
+                    }
+                });
+            }
+            Ok(())
+        }))
+        .unwrap();
+    (subscription, installed)
+}
+
+async fn tls_bulk(slot: &InstalledConnection) -> Rc<ExecutorRpc> {
+    eventually(|| slot.borrow().is_some()).await;
+    let connection = slot.borrow().as_ref().unwrap().clone();
+    within(connection.bulk.wait(None, None)).await.unwrap()
+}
+
+#[tokio::test]
+async fn wss_pairs_both_lanes_with_trusted_or_explicitly_unverified_tls_but_always_requires_noise()
+{
+    const ADDRESS: &str = "GARCON_PAIRED_WSS_TEST_ADDRESS";
+    const ROLE: &str = "GARCON_PAIRED_WSS_TEST_DIALER";
+    LocalSet::new().run_until(async {
+        if let Ok(address) = std::env::var(ADDRESS) {
+            let role = if std::env::var(ROLE).unwrap() == "controller" { LinkRole::Controller } else { LinkRole::Worker };
+            let link = tls_link(role, false, 42);
+            let (_endpoint, connection) = install_tls_connections(&link);
+            link.dial(&address).unwrap();
+            let ready = tls_bulk(&connection).await;
+            assert!(ready.transport.connected());
+            link.dispose().await;
+            return;
+        }
+        let rcgen::CertifiedKey { cert, signing_key } = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+        let certificate = cert.pem().into_bytes();
+        let key = signing_key.serialize_pem().into_bytes();
+        let home = tempfile::tempdir().unwrap();
+        let ca = home.path().join("ca.pem");
+        std::fs::write(&ca, &certificate).unwrap();
+        for (dialer, listener) in [(LinkRole::Controller, LinkRole::Worker), (LinkRole::Worker, LinkRole::Controller)] {
+            let peer = tls_link(listener, false, 42);
+            let (_peer_endpoint, listening) = install_tls_connections(&peer);
+            let address = peer.listen(0, "0.0.0.0", Some(ExecutorListenerTls { cert: certificate.clone(), key: key.clone() })).await.unwrap();
+            for (unverified, key) in [(false, 42), (true, 9)] {
+                let rejected = tls_link(dialer, unverified, key);
+                let (send, mut failures) = mpsc::unbounded_channel();
+                let _failure = rejected.on_error(Rc::new(move |failure| send.send(failure.clone()).unwrap()));
+                rejected.dial(&address).unwrap();
+                within(failures.recv()).await.unwrap();
+                assert!(rejected.current().is_none());
+                assert!(peer.current().is_none());
+                rejected.dispose().await;
+            }
+            let accepted = tls_link(dialer, true, 42);
+            let (_accepted_endpoint, dialing) = install_tls_connections(&accepted);
+            accepted.dial(&address).unwrap();
+            let (left, right) = tokio::join!(tls_bulk(&dialing), tls_bulk(&listening));
+            assert_eq!(left.transport.id, right.transport.id);
+            let caller = if dialer == LinkRole::Controller { left } else { right };
+            assert_eq!(within(files_list(&caller)).await.unwrap().unwrap().as_value(), &json!({"files":[],"truncated":false}));
+            assert!(accepted.current().unwrap().connected());
+            accepted.dispose().await;
+            eventually(|| peer.current().is_none()).await;
+            let mut trusted = tokio::process::Command::new(std::env::current_exe().unwrap());
+            let test = "websocket_link::tests::wss_pairs_both_lanes_with_trusted_or_explicitly_unverified_tls_but_always_requires_noise";
+            let status = timeout(Duration::from_secs(10), trusted
+                .args(["--exact", test, "--test-threads=1"])
+                .env(ADDRESS, address).env(ROLE, dialer.as_str())
+                .env("NODE_EXTRA_CA_CERTS", &ca).env_remove("SSL_CERT_FILE").env("SSL_CERT_DIR", "")
+                .env_remove("NODE_USE_SYSTEM_CA").kill_on_drop(true).output()).await.unwrap().unwrap();
+            assert!(status.status.success(), "trusted TLS child failed: {} {}", String::from_utf8_lossy(&status.stdout), String::from_utf8_lossy(&status.stderr));
+            peer.dispose().await;
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn allowing_unverified_certificates_does_not_authorize_plain_websocket() {
+    let worker = tls_link(LinkRole::Worker, true, 42);
+    let error = worker.dial("ws://127.0.0.1:1/executor").unwrap_err();
+    assert!(error.to_string().contains("require TLS"));
+    assert!(!worker.is_dialer());
+    worker.dispose().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -684,6 +1373,302 @@ async fn slow_bulk_stays_live_and_silent_bulk_retires_without_primary_loss_in_ei
                 assert!(sending.connected() && receiving.connected());
                 left.dispose().await;
                 right.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn authenticated_primary_fragments_preserve_liveness_at_twelve_kib_per_second() {
+    LocalSet::new()
+        .run_until(async {
+            for roles in [
+                (LinkRole::Controller, LinkRole::Worker),
+                (LinkRole::Worker, LinkRole::Controller),
+            ] {
+                let left = WebSocketLink::new(options(roles.0)).unwrap();
+                let right = WebSocketLink::new(options(roles.1)).unwrap();
+                let path = connect_in_memory(&left, &right, primary_target());
+                let sending = within(left.ready()).await.unwrap();
+                let receiving = within(right.ready()).await.unwrap();
+                let (_left_subscription, mut left_closed) = closures(&left);
+                let (_right_subscription, mut right_closed) = closures(&right);
+                let heartbeat = left
+                    .state
+                    .borrow()
+                    .connections
+                    .iter()
+                    .find(|connection| Rc::ptr_eq(&connection.socket, &path.left))
+                    .unwrap()
+                    .clone();
+                heartbeat
+                    .state
+                    .borrow_mut()
+                    .heartbeat
+                    .take()
+                    .unwrap()
+                    .abort();
+                path.from_right.set(Fault::Blackhole);
+                let (send, mut messages) = mpsc::unbounded_channel();
+                let _subscription = receiving.on_message(Rc::new(move |body| {
+                    send.send(body.to_owned()).unwrap();
+                    Ok(())
+                }));
+                let start = Instant::now();
+                for index in 0..8 {
+                    let mut fragment = vec![b'x'; 32 * 1024 + 1];
+                    fragment[0] = u8::from(index == 7);
+                    path.left.send(NoiseMessage::Binary(fragment)).unwrap();
+                    yield_now().await;
+                    if index != 7 {
+                        tokio::time::advance(Duration::from_millis(2730)).await;
+                    }
+                }
+                assert_eq!(
+                    within(messages.recv()).await.unwrap(),
+                    "x".repeat(256 * 1024)
+                );
+                assert!(start.elapsed() > Duration::from_secs(15));
+                assert!(left_closed.try_recv().is_err());
+                assert!(right_closed.try_recv().is_err());
+                assert!(Rc::ptr_eq(&left.current().unwrap(), &sending));
+                assert!(Rc::ptr_eq(&right.current().unwrap(), &receiving));
+                left.dispose().await;
+                right.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_half_open_primary_retires_once_and_does_not_replay_on_a_fresh_link() {
+    LocalSet::new()
+        .run_until(async {
+            for roles in [
+                (LinkRole::Controller, LinkRole::Worker),
+                (LinkRole::Worker, LinkRole::Controller),
+            ] {
+                let left = WebSocketLink::new(options(roles.0)).unwrap();
+                let right = WebSocketLink::new(options(roles.1)).unwrap();
+                let (_left_subscription, mut left_closed) = closures(&left);
+                let (_right_subscription, mut right_closed) = closures(&right);
+                let handled = Rc::new(Cell::new(0));
+                let requests = handled.clone();
+                let endpoints = Rc::new(RefCell::new(Vec::new()));
+                let active = endpoints.clone();
+                let _service = right
+                    .on_session(Rc::new(move |transport| {
+                        let endpoint = ExecutorRpc::new(transport, Default::default());
+                        let requests = requests.clone();
+                        endpoint.handle(Rc::new(move |_, _, _, _| {
+                            requests.set(requests.get() + 1);
+                            Box::pin(async { Ok(Some(Opaque::from_value(json!([])))) })
+                        }));
+                        active.borrow_mut().push(endpoint);
+                        Ok(())
+                    }))
+                    .unwrap();
+                let path = connect_in_memory(&left, &right, primary_target());
+                let sending = within(left.ready()).await.unwrap();
+                let receiving = within(right.ready()).await.unwrap();
+                let failures = Rc::new(Cell::new(0));
+                let add_failure = Rc::new({
+                    let failures = failures.clone();
+                    move |_| failures.set(failures.get() + 1)
+                });
+                let _one = sending.on_failure(add_failure.clone());
+                let _two = receiving.on_failure(add_failure);
+                path.from_left.set(Fault::Blackhole);
+                path.from_right.set(Fault::Blackhole);
+                let start = Instant::now();
+                let pending = ExecutorRpc::new(sending.clone(), Default::default());
+                let answer = pending.call(
+                    "test",
+                    "execution.runningSessions",
+                    Opaque::from_value(Value::Null),
+                    RpcCallOptions::default(),
+                );
+                let (one, two) = timeout(Duration::from_secs(25), async {
+                    let (one, two) = tokio::join!(left_closed.recv(), right_closed.recv());
+                    (one.unwrap(), two.unwrap())
+                })
+                .await
+                .unwrap();
+                assert!(start.elapsed() >= Duration::from_secs(15));
+                assert!(
+                    one.cause == LinkClosureCause::LivenessTimeout
+                        || two.cause == LinkClosureCause::LivenessTimeout
+                );
+                for closure in [one, two] {
+                    assert_eq!(closure.lane, RpcLane::Primary);
+                    assert_eq!(closure.count, 1);
+                    assert_eq!(closure.session_id, sending.id);
+                    assert!(matches!(
+                        closure.cause,
+                        LinkClosureCause::LivenessTimeout | LinkClosureCause::SocketClosed
+                    ));
+                }
+                let error = within(answer).await.unwrap_err();
+                assert_eq!(
+                    garcon_base::executor_disconnect::as_agent_call_error(error.as_ref())
+                        .unwrap()
+                        .outcome,
+                    AgentDeliveryOutcome::Unknown
+                );
+                assert_eq!(handled.get(), 0);
+                assert_eq!(failures.get(), 2);
+                let _next = connect_in_memory(&left, &right, primary_target());
+                eventually(|| connected(&left).is_some() && connected(&right).is_some()).await;
+                let new = left.current().unwrap();
+                assert_ne!(new.id, sending.id);
+                let caller = ExecutorRpc::new(new, Default::default());
+                assert_eq!(
+                    within(caller.call(
+                        "test",
+                        "execution.runningSessions",
+                        Opaque::from_value(Value::Null),
+                        RpcCallOptions::default()
+                    ))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .as_value(),
+                    &json!([])
+                );
+                assert_eq!(handled.get(), 1);
+                assert_eq!(failures.get(), 2);
+                assert!(left_closed.try_recv().is_err());
+                assert!(right_closed.try_recv().is_err());
+                left.dispose().await;
+                right.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn setup_failure_after_proof_is_reported_as_session_loss_not_authentication() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let (send, mut failures) = mpsc::unbounded_channel();
+            let _failure =
+                controller.on_error(Rc::new(move |failure| send.send(failure.clone()).unwrap()));
+            let _session = controller
+                .on_session(Rc::new(|_| {
+                    Err(Rc::new(std::io::Error::other(
+                        "Synthetic post-authentication failure",
+                    )))
+                }))
+                .unwrap();
+            let _path = connect_in_memory(&controller, &worker, primary_target());
+            assert_eq!(
+                within(failures.recv()).await.unwrap(),
+                LinkFailure {
+                    lane: Some(RpcLane::Primary),
+                    count: 1,
+                    message: "Executor connection lost".into(),
+                    reason: Some("Synthetic post-authentication failure".into()),
+                }
+            );
+            controller.dispose().await;
+            worker.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn twelve_mebibytes_of_queued_messages_survive_socket_backpressure() {
+    LocalSet::new()
+        .run_until(async {
+            for roles in [
+                (LinkRole::Controller, LinkRole::Worker),
+                (LinkRole::Worker, LinkRole::Controller),
+            ] {
+                let sender = WebSocketLink::new(options(roles.0)).unwrap();
+                let receiver = WebSocketLink::new(options(roles.1)).unwrap();
+                let path = connect_in_memory(&sender, &receiver, primary_target());
+                let sending = within(sender.ready()).await.unwrap();
+                let receiving = within(receiver.ready()).await.unwrap();
+                let (_failures, mut closed) = closures(&sender);
+                let (send, mut messages) = mpsc::unbounded_channel();
+                let _message = receiving.on_message(Rc::new(move |body| {
+                    send.send(body.to_owned()).unwrap();
+                    Ok(())
+                }));
+                let payload = "r".repeat(512 * 1024);
+                path.from_left.set(Fault::FullBuffer);
+                for _ in 0..24 {
+                    sending.send(payload.clone()).unwrap();
+                }
+                assert_eq!(sending.channel.queued_bytes(), 12 * 1024 * 1024);
+                assert!(messages.try_recv().is_err());
+                path.from_left.set(Fault::None);
+                for _ in 0..24 {
+                    assert_eq!(within(messages.recv()).await.unwrap(), payload);
+                }
+                assert_eq!(sending.channel.queued_frames(), 0);
+                assert!(messages.try_recv().is_err());
+                assert!(closed.try_recv().is_err());
+                assert!(Rc::ptr_eq(&sender.current().unwrap(), &sending));
+                assert!(Rc::ptr_eq(&receiver.current().unwrap(), &receiving));
+                sender.dispose().await;
+                receiver.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_thirteen_mebibyte_message_and_followup_stay_ordered_on_a_slow_link() {
+    LocalSet::new()
+        .run_until(async {
+            for roles in [
+                (LinkRole::Controller, LinkRole::Worker),
+                (LinkRole::Worker, LinkRole::Controller),
+            ] {
+                let sender = WebSocketLink::new(options(roles.0)).unwrap();
+                let receiver = WebSocketLink::new(options(roles.1)).unwrap();
+                let path = connect_in_memory(&sender, &receiver, primary_target());
+                let sending = within(sender.ready()).await.unwrap();
+                let receiving = within(receiver.ready()).await.unwrap();
+                let (_sender_closed, mut sender_closed) = closures(&sender);
+                let (_receiver_closed, mut receiver_closed) = closures(&receiver);
+                let (send, mut messages) = mpsc::unbounded_channel();
+                let _message = receiving.on_message(Rc::new(move |body| {
+                    send.send(body.len()).unwrap();
+                    Ok(())
+                }));
+                let (send, mut reverse) = mpsc::unbounded_channel();
+                let _reverse = sending.on_message(Rc::new(move |body| {
+                    send.send(body.to_owned()).unwrap();
+                    Ok(())
+                }));
+                path.from_left.set(Fault::BlockAfterOneFrame);
+                let start = Instant::now();
+                sending.send("x".repeat(13 * 1024 * 1024)).unwrap();
+                sending.send("second".into()).unwrap();
+                receiving.send("concurrent reverse traffic".into()).unwrap();
+                assert_eq!(
+                    within(reverse.recv()).await.unwrap(),
+                    "concurrent reverse traffic"
+                );
+                let mut lengths = Vec::new();
+                while lengths.len() < 2 && start.elapsed() < Duration::from_secs(50) {
+                    path.from_left.set(Fault::BlockAfterOneFrame);
+                    tokio::time::advance(Duration::from_micros(62_500)).await;
+                    yield_now().await;
+                    lengths.extend(std::iter::from_fn(|| messages.try_recv().ok()));
+                }
+                assert_eq!(lengths, [13 * 1024 * 1024, 6]);
+                assert!(start.elapsed() >= Duration::from_secs(25));
+                assert!(sender_closed.try_recv().is_err());
+                assert!(receiver_closed.try_recv().is_err());
+                assert!(Rc::ptr_eq(&sender.current().unwrap(), &sending));
+                assert!(Rc::ptr_eq(&receiver.current().unwrap(), &receiving));
+                sender.dispose().await;
+                receiver.dispose().await;
             }
         })
         .await;

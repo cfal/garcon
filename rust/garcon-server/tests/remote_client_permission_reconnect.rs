@@ -14,6 +14,7 @@ use garcon_agents_common::execution::runtime_events::{
 };
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
+    executor_disconnect::as_agent_call_error,
     interactive_deadline::interactive_deadline,
     log::create_logger,
     subscription::Subscription,
@@ -36,10 +37,12 @@ use garcon_execution::{
     session_types::PersistedChatExecutionConfig,
 };
 use garcon_interface::{
+    errors::AgentIntegrationErrorCode,
     execution_runtime::ExecutorAvailability,
     integration::AgentIntegration,
     producer::{
-        AgentProducerControlEvent, AgentProducerNotificationEvent, AgentProducerSink,
+        AgentPermissionRespondRequest, AgentProducerControlEvent, AgentProducerEvent,
+        AgentProducerNotificationEvent, AgentProducerPermission, AgentProducerSink,
         AgentProviderPermissionLifecycle, AgentRequestedPermission, AgentTerminalPermission,
     },
     resources::ExecutorResult,
@@ -52,11 +55,12 @@ use garcon_ledger::{
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use remote_faults::{
-    AGENT, Fixture, NativeProvider, assistant_row, context, in_both_directions_with_grace,
-    in_both_directions_with_provider, start,
+    AGENT, Fixture, NativeProvider, assert_unknown, assistant_row, cancelled, context,
+    in_both_directions_with_grace, in_both_directions_with_provider, start,
 };
 use serde_json::json;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
+use tokio_util::sync::CancellationToken;
 
 const CHAT: &str = "1783725900000000";
 const RUN: &str = "synthetic-run";
@@ -136,6 +140,79 @@ impl RuntimePermissionResponse for Decision {
             Ok(())
         }
     }
+}
+
+// Mirrors server/remote/__tests__/resource-lifecycle.test.ts.
+#[tokio::test]
+async fn a_lost_permission_reply_cannot_make_the_native_response_callable_twice() {
+    in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        let integration = fixture.integration().await;
+        let ctx = context(&integration, &fixture.project, RUN).await;
+        integration.execution.start(start(ctx), None).await.unwrap();
+        let (send, delivered) = oneshot::channel();
+        let send = RefCell::new(Some(send));
+        let _listener =
+            Subscription::new(integration.producers.subscribe(Rc::new(move |notice| {
+                if let AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
+                    permission: AgentProducerPermission::Requested { decision, .. },
+                    ..
+                }) = notice.event
+                    && let Some(send) = send.borrow_mut().take()
+                {
+                    send.send(decision.response).unwrap();
+                }
+                Ok(())
+            })));
+        let decision = Rc::new(Decision::default());
+        let request = serde_json::from_value::<AgentRequestedPermission>(json!({
+            "kind":"requested", "permissionOccurrenceId":OCCURRENCE,
+            "requestedTool":{"type":"bash-tool-use","timestamp":"2026-01-01T00:00:00.000Z",
+                "toolId":"synthetic-tool","command":"pwd"},
+            "options":[]
+        }))
+        .unwrap();
+        native.publish(
+            0,
+            AgentRuntimeEvent::Permission {
+                run_id: RUN.into(),
+                lifecycle: AgentProviderPermissionLifecycle::Requested(request),
+                decision: Some(decision.clone()),
+            },
+        );
+        let response = delivered.await.unwrap();
+        let request = AgentPermissionRespondRequest {
+            response,
+            decision: PermissionDecisionPayload {
+                allow: true,
+                always_allow: None,
+                response: None,
+            },
+        };
+        let signal = CancellationToken::new();
+        let mut lost = fixture
+            .from_worker
+            .disconnect_once("result", "permissions.respond");
+        let mut responding = Box::pin(
+            integration
+                .permissions
+                .respond(request.clone(), cancelled(&signal)),
+        );
+        assert!(futures::poll!(&mut responding).is_pending());
+        let old = lost.recv().await.unwrap();
+        assert_eq!(*decision.calls.borrow(), [true]);
+        signal.cancel();
+        assert_unknown(responding.await.unwrap_err().as_ref());
+        fixture.ready_after(Some(&old.session.id)).await;
+        let failure = integration
+            .permissions
+            .respond(request, None)
+            .await
+            .unwrap_err();
+        let failure = as_agent_call_error(failure.as_ref()).unwrap();
+        assert_eq!(failure.code, AgentIntegrationErrorCode::STALE_RESOURCE);
+        assert_eq!(*decision.calls.borrow(), [true]);
+    })
+    .await;
 }
 
 struct Permission {
