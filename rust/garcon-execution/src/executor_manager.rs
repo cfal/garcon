@@ -47,7 +47,7 @@ use garcon_stores::executors::config_store::{
 use indexmap::IndexMap;
 use serde_json::Value;
 use tokio::sync::oneshot;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     directory::ExecutionIntegrationDirectory,
@@ -148,6 +148,7 @@ pub struct ExecutorManager {
     changing: RefCell<HashSet<String>>,
     reference_writes: Rc<ExecutorReferenceWrites>,
     mutations: RefCell<Option<MutationTail>>,
+    mutation_tasks: TaskTracker,
     disposed: Cell<bool>,
     quiescing: Cell<bool>,
     cli_dispatcher: RefCell<Option<Rc<ControllerCliDispatcher>>>,
@@ -199,6 +200,7 @@ impl ExecutorManager {
                     Ok(())
                 })),
                 mutations: RefCell::default(),
+                mutation_tasks: TaskTracker::new(),
                 disposed: Cell::default(),
                 quiescing: Cell::default(),
                 cli_dispatcher: RefCell::default(),
@@ -238,6 +240,13 @@ impl ExecutorManager {
                 && entry.integrations.borrow().is_some()
                 && entry.remote_availability() == Some(ExecutorAvailability::Ready)
         })
+    }
+
+    pub fn local_project_base_path(&self) -> Option<&str> {
+        self.local_info
+            .as_ref()
+            .filter(|_| self.is_ready(LOCAL_EXECUTOR_ID))
+            .map(|info| info.project_base_path.as_str())
     }
 
     pub fn is_reconnecting(&self, executor_id: &str) -> bool {
@@ -520,7 +529,7 @@ impl ExecutorManager {
         ));
         let manager = self.clone();
         // The process owns the mutation through reconciliation even if its HTTP/RPC waiter drops.
-        let task = tokio::task::spawn_local(async move {
+        let task = self.mutation_tasks.spawn_local(async move {
             let _finished = finished;
             if let Some(previous) = previous {
                 previous.await;
@@ -581,10 +590,7 @@ impl ExecutorManager {
         }
         let manager = self.clone();
         tokio::task::spawn_local(async move {
-            let mutations = manager.mutations.borrow().clone();
-            if let Some(mutations) = mutations {
-                mutations.await;
-            }
+            manager.drain_mutations().await;
             let remotes: Vec<_> = manager
                 .remotes
                 .borrow()
@@ -599,6 +605,13 @@ impl ExecutorManager {
             Ok(())
         })
         .await?
+    }
+
+    /// Awaits admitted writes through reconciliation and change notification.
+    /// The controller calls this after quiescing the manager.
+    pub async fn drain_mutations(&self) {
+        self.mutation_tasks.close();
+        self.mutation_tasks.wait().await;
     }
 
     pub fn quiesce(&self) {

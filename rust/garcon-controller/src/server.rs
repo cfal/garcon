@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
+use garcon_base::executor_path::to_executor_path;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::server_runtime::{
     ServerListener, ServerRuntimeState, advertised_server_url, create_server_runtime_state,
@@ -78,7 +79,7 @@ use self::cleanup::{ControllerResources, RunningListener};
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
 use super::config::{HELP_TEXT, ServerConfig};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
-use super::pull_request_reviews::setup::PullRequestReviewHandle;
+use super::pull_request_reviews::setup::PullRequestReviewsRuntime;
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
 use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_features};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
@@ -96,6 +97,8 @@ pub struct LocalExecutorContext<'a> {
 type StartLocal<'a> =
     Box<dyn FnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>> + 'a>;
 
+pub(crate) const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 pub struct Controller {
     pub address: SocketAddr,
     pub runtime_file: String,
@@ -104,7 +107,6 @@ pub struct Controller {
     lease: ControllerLease,
     listener: RunningListener,
     resources: ControllerResources,
-    review_handle: PullRequestReviewHandle,
     lease_lost: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
     logger: ScopedLogger,
@@ -238,7 +240,6 @@ impl Controller {
             address,
             runtime_file,
             instance_id,
-            review_handle,
         } = match result {
             Ok(values) => values,
             Err(error) => {
@@ -273,10 +274,6 @@ impl Controller {
         if let Some(chats) = &resources.chats {
             chats.repair_metadata();
         }
-        // Review chats start only now that the controller's terminal consumers are installed.
-        if let Some(features) = &resources.features {
-            let _ = features.start();
-        }
         Ok(Self {
             address,
             runtime_file,
@@ -288,7 +285,6 @@ impl Controller {
                 stop: listener_shutdown,
             },
             resources,
-            review_handle,
             lease_lost,
             shutting_down,
             logger,
@@ -299,10 +295,13 @@ impl Controller {
         self.local.clone()
     }
 
-    /// The review service as the API provider policy holds it: every provider
-    /// is referenced until the service is composed.
-    pub fn review_handle(&self) -> PullRequestReviewHandle {
-        self.review_handle.clone()
+    pub fn reviews(&self) -> Rc<PullRequestReviewsRuntime> {
+        // INFALLIBLE: successful startup has already installed the workspace features.
+        self.resources
+            .features
+            .as_ref()
+            .expect("workspace features were initialized")
+            .reviews()
     }
 
     pub async fn lease_lost(&self) {
@@ -336,7 +335,6 @@ struct BoundController {
     address: SocketAddr,
     runtime_file: String,
     instance_id: String,
-    review_handle: PullRequestReviewHandle,
 }
 
 async fn bind_controller(
@@ -469,7 +467,6 @@ async fn bind_controller(
             clock: clock.clone(),
         })));
     scheduled.on_invalidated(&browser_sockets);
-    let review_handle = PullRequestReviewHandle::default();
     let features =
         resources
             .features
@@ -484,8 +481,14 @@ async fn bind_controller(
                 telegram,
                 providers: providers.access().store.clone(),
                 clock: clock.clone(),
-                review_handle: review_handle.clone(),
-                project_base_path: config.project_base_path.clone(),
+                project_base_path: chats
+                    .execution
+                    .manager
+                    .local_project_base_path()
+                    .map_or_else(
+                        || to_executor_path(&config.project_base_path, None),
+                        str::to_owned,
+                    ),
                 search_settings: chats.search_settings(),
             })?);
     let executor_sockets = resources
@@ -638,6 +641,7 @@ async fn bind_controller(
             Rc::new(move || shutting_down.get()),
             chats.activities.clone(),
         )));
+    features.start()?;
     let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
     resources.executor_changes = Some(executor_routes::ExecutorChanges::observe(
         &chats.execution.manager,
@@ -653,7 +657,6 @@ async fn bind_controller(
         address,
         runtime_file,
         instance_id: runtime.identity.instance_id.clone(),
-        review_handle,
     })
 }
 
@@ -769,6 +772,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn review_dispatcher_failure_aborts_startup_before_binding() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+        use crate::workspace_features::CLOSE_REVIEWS_ON_START;
+        use garcon_base::domain_error::as_domain_error;
+        use garcon_contract::error_codes::ErrorCode;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let mut config = config(root.path());
+                let runtime_file = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
+                let lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+                let occupied = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+                config.port = occupied.local_addr().unwrap().port();
+                let local = Rc::new(DisposeProbe::default());
+
+                CLOSE_REVIEWS_ON_START.set(true);
+                let result = Controller::start(config, local.clone()).await;
+                CLOSE_REVIEWS_ON_START.set(false);
+                let error = result.err().unwrap();
+                assert_eq!(
+                    as_domain_error(error.as_ref()).map(|error| error.code),
+                    Some(ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE),
+                    "{error}"
+                );
+                assert_eq!(local.0.get(), 1);
+                assert!(!Path::new(&runtime_file).exists());
+                assert!(!lock.exists());
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn failed_listener_bind_closes_every_open_resource() {
         use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
 
@@ -799,9 +835,9 @@ mod tests {
                         "model_catalog_subscriptions",
                         "browser sockets",
                         "auth_routes",
+                        "executors",
                         "chat settings",
                         "providers",
-                        "executors",
                         "catalogs",
                         "chats",
                         "features",
@@ -813,6 +849,56 @@ mod tests {
                 );
                 assert_eq!(local.0.get(), 1);
                 assert!(!workspace_lock.exists());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_drains_executor_changes_before_their_stores_and_local() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let config = config(root.path());
+                let resources = ControllerResources::default();
+                let closed = resources.closed.clone();
+                let local = Rc::new(DisposeProbe::default());
+                let controller =
+                    Controller::start_with_resources(config, |_| Ok(local.clone()), resources)
+                        .await
+                        .unwrap();
+                let (release, hold) = tokio::sync::oneshot::channel();
+                let (entered, started) = tokio::sync::oneshot::channel();
+                controller
+                    .resources
+                    .executor_changes
+                    .as_ref()
+                    .unwrap()
+                    .tasks()
+                    .spawn_local(async move {
+                        entered.send(()).unwrap();
+                        hold.await.unwrap();
+                    });
+                started.await.unwrap();
+
+                let mut shutdown = Box::pin(controller.shutdown());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(100), &mut shutdown)
+                        .await
+                        .is_err()
+                );
+                assert_eq!(local.0.get(), 0);
+                release.send(()).unwrap();
+                shutdown.await.unwrap();
+
+                let closed = closed.borrow();
+                let at = |name| closed.iter().position(|stage| *stage == name).unwrap();
+                assert!(at("executors") < at("executor_changes"));
+                assert!(at("executor_changes") < at("chat settings"));
+                assert!(at("executor_changes") < at("providers"));
+                assert!(at("executor_changes") < at("chats"));
+                assert_eq!(local.0.get(), 1);
             })
             .await;
     }
@@ -845,6 +931,153 @@ mod tests {
                 release.send(()).unwrap();
                 shutdown.await.unwrap();
                 assert_eq!(local.0.get(), 1);
+            })
+            .await;
+    }
+
+    fn add_chat(registry: &Rc<garcon_chats::store::ChatRegistry>, chat: &str) {
+        use garcon_chats::store::NewChatRegistryEntry;
+        use garcon_contract::{chat_id::parse_chat_id, preambles::ChatPreambleSelection};
+
+        registry
+            .add_chat(NewChatRegistryEntry::new(
+                parse_chat_id(&serde_json::json!(chat)).unwrap(),
+                "codex".into(),
+                "fixture-model".into(),
+                "/fixture".into(),
+                ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids: vec![],
+                },
+            ))
+            .unwrap();
+    }
+
+    async fn start_with_chats(
+        chats: &[&str],
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        Rc<super::unavailable_local_executor::rollback_fixture::DisposeProbe>,
+        Controller,
+    ) {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        let root = tempfile::tempdir().unwrap();
+        let config = config(root.path());
+        let workspace = PathBuf::from(&config.workspace_dir);
+        let local = Rc::new(DisposeProbe::default());
+        let controller = Controller::start(config, local.clone()).await.unwrap();
+        let registry = controller.chats().registry();
+        for chat in chats {
+            add_chat(&registry, chat);
+        }
+        (root, workspace, local, controller)
+    }
+
+    /// Holds the chat lock, admits a write and drops its reply, and checks
+    /// that shutdown waits for the write before Local is disposed.
+    async fn assert_shutdown_drains_parked_write(
+        controller: Controller,
+        local: &super::unavailable_local_executor::rollback_fixture::DisposeProbe,
+        chat: &str,
+        reply: impl std::future::Future,
+    ) {
+        use tokio::{sync::oneshot, time::timeout};
+
+        let lock = controller
+            .chats()
+            .execution
+            .session_commands
+            .support
+            .chat_mutation_lock
+            .clone();
+        let key = format!("chat:{chat}");
+        let (entered, held) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        let holder = tokio::task::spawn_local(async move {
+            lock.run_exclusive(
+                &key,
+                || async {
+                    entered.send(()).unwrap();
+                    released.await.unwrap();
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        });
+        held.await.unwrap();
+        // Polls the reply once, which admits the write, then drops it as a disconnected requester does.
+        tokio::select! {
+            biased;
+            _ = reply => unreachable!("the chat lock is held"),
+            () = std::future::ready(()) => {}
+        }
+        let mut shutdown = Box::pin(controller.shutdown());
+        assert!(
+            timeout(Duration::from_millis(100), &mut shutdown)
+                .await
+                .is_err(),
+            "{chat}: shutdown did not wait for the parked write"
+        );
+        assert_eq!(
+            local.0.get(),
+            0,
+            "{chat}: Local was disposed under a parked write"
+        );
+        release.send(()).unwrap();
+        holder.await.unwrap();
+        shutdown.await.unwrap();
+        assert_eq!(local.0.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn shutdown_drains_a_parked_tag_write_before_the_registry_is_flushed() {
+        use garcon_chats::store::ChatRegistry;
+        use garcon_contract::chat_tags_contracts::SetChatTagsRequest;
+
+        const CHAT: &str = "1787000000000001";
+
+        LocalSet::new()
+            .run_until(async {
+                let (_root, workspace, local, controller) = start_with_chats(&[CHAT]).await;
+                let tags = controller.chats().execution.chat_tags.clone();
+                let reply = tags.set(SetChatTagsRequest {
+                    chat_id: CHAT.into(),
+                    tags: vec!["review".into()],
+                });
+                assert_shutdown_drains_parked_write(controller, &local, CHAT, reply).await;
+                let stored = ChatRegistry::open(&workspace).await.unwrap();
+                assert_eq!(stored.get_chat(CHAT).unwrap().tags, ["review"]);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_drains_a_parked_parent_write_before_the_registry_is_flushed() {
+        use garcon_chats::store::ChatRegistry;
+        use garcon_contract::{
+            chat_id::parse_chat_id, chat_parent_contracts::SetChatParentRequest,
+        };
+
+        const CHAT: &str = "1787000000000001";
+        const PARENT: &str = "1787000000000002";
+
+        LocalSet::new()
+            .run_until(async {
+                let (_root, workspace, local, controller) = start_with_chats(&[CHAT, PARENT]).await;
+                let parents = controller.chats().parents.clone();
+                let reply = parents.set(SetChatParentRequest {
+                    chat_id: parse_chat_id(&serde_json::json!(CHAT)).unwrap(),
+                    parent_chat_id: Some(parse_chat_id(&serde_json::json!(PARENT)).unwrap()),
+                });
+                assert_shutdown_drains_parked_write(controller, &local, CHAT, reply).await;
+                let stored = ChatRegistry::open(&workspace).await.unwrap();
+                assert_eq!(
+                    stored.get_chat(CHAT).unwrap().parent_chat_id,
+                    Some(parse_chat_id(&serde_json::json!(PARENT)).unwrap())
+                );
             })
             .await;
     }
@@ -1713,23 +1946,64 @@ mod tests {
             .await;
     }
 
+    async fn get_fixture_route(controller: &Controller, path: &str) -> (String, String) {
+        let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /fixture{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut response = String::new();
+        tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        (head.lines().next().unwrap().to_owned(), body.to_owned())
+    }
+
+    #[tokio::test]
+    async fn settings_snapshot_uses_local_project_base_path_with_an_offline_fallback() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        LocalSet::new()
+            .run_until(async {
+                let configured_path = r"C:\configured\projects";
+                let local_path = "C:/from-local/projects";
+                let fallback = if cfg!(windows) {
+                    "C:/configured/projects"
+                } else {
+                    configured_path
+                };
+                for (reported, expected) in [(Some(local_path), local_path), (None, fallback)] {
+                    let root = tempfile::tempdir().unwrap();
+                    let mut config = config(root.path());
+                    config.auth_disabled = true;
+                    config.project_base_path = configured_path.into();
+                    let local =
+                        Rc::new(reported.map_or_else(
+                            DisposeProbe::default,
+                            DisposeProbe::with_project_base_path,
+                        ));
+                    let controller = Controller::start(config, local).await.unwrap();
+                    let (status, body) =
+                        get_fixture_route(&controller, "/api/v1/app/settings").await;
+                    controller.shutdown().await.unwrap();
+                    assert!(status.starts_with("HTTP/1.1 200 "), "{status}: {body}");
+                    let settings = garcon_js::json::parse(&body).unwrap();
+                    assert_eq!(settings["projectBasePath"], expected);
+                }
+            })
+            .await;
+    }
+
     #[tokio::test]
     async fn serves_the_review_routes_from_the_features_composed_after_the_chat_surface() {
-        async fn get(address: SocketAddr, path: &str) -> (String, String) {
-            let mut stream = TcpStream::connect(address).await.unwrap();
-            stream
-                .write_all(format!("GET /fixture{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes())
-                .await
-                .unwrap();
-            let mut response = String::new();
-            tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut response))
-                .await
-                .unwrap()
-                .unwrap();
-            let (head, body) = response.split_once("\r\n\r\n").unwrap();
-            (head.lines().next().unwrap().to_owned(), body.to_owned())
-        }
-
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
@@ -1738,21 +2012,22 @@ mod tests {
                 let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
                     .await
                     .unwrap();
-                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
-                let (status, body) = get(address, "/api/v1/pull-request-reviews").await;
+                let (status, body) =
+                    get_fixture_route(&controller, "/api/v1/pull-request-reviews").await;
                 assert!(status.starts_with("HTTP/1.1 200 "), "{status}: {body}");
                 let snapshot = garcon_js::json::parse(&body).unwrap();
                 assert_eq!(
                     garcon_js::json::stringify(&snapshot),
                     r#"{"revision":0,"repositories":[],"inbox":[],"recentRuns":[]}"#
                 );
-                let (status, _) = get(address, "/api/v1/pull-request-reviews/runs/recovery").await;
+                let (status, _) =
+                    get_fixture_route(&controller, "/api/v1/pull-request-reviews/runs/recovery")
+                        .await;
                 assert!(status.starts_with("HTTP/1.1 200 "), "{status}");
-                let handle = controller.review_handle();
-                assert!(handle.get().is_some());
-                assert!(!handle.references_api_provider("unused"));
+                let reviews = controller.reviews();
+                assert!(!reviews.references_api_provider("unused"));
                 controller.shutdown().await.unwrap();
-                assert!(handle.references_api_provider("unused"));
+                assert!(reviews.references_api_provider("unused"));
             })
             .await;
     }

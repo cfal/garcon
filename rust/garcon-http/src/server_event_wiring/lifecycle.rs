@@ -77,7 +77,7 @@ impl ServerEventWiring {
         let mut subscriptions = Vec::new();
         let wiring = Rc::downgrade(self);
         let registry = Rc::downgrade(agents);
-        subscriptions.push(self.deps.registry.subscribe_scoped(Rc::new(move |event| {
+        subscriptions.push(self.deps.registry.subscribe(Rc::new(move |event| {
             if let RegistryEvent::ChatRemoved(chat, reason) = event
                 && let Some(wiring) = wiring.upgrade()
             {
@@ -107,7 +107,7 @@ impl ServerEventWiring {
             Ok(())
         })));
         let wiring = Rc::downgrade(self);
-        subscriptions.push(self.deps.registry.subscribe_scoped(Rc::new({
+        subscriptions.push(self.deps.registry.subscribe(Rc::new({
             let mark_search_catalog_dirty = mark_search_catalog_dirty.clone();
             move |event| {
                 let Some(wiring) = wiring.upgrade() else {
