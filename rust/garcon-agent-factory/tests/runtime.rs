@@ -21,7 +21,7 @@ use garcon_interface::{
     host::AgentEnvironmentReader, producer::AgentFinalResponse, resources::ExecutorResult,
 };
 use garcon_js::{Clock, ManualClock};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::{fs, process::Command, task::LocalSet, time::timeout};
 
 struct Environment {
@@ -181,4 +181,62 @@ async fn the_one_shot_returns_visible_text_and_does_not_echo_invalid_output() {
         error.to_string(),
         "Factory emitted invalid JSON for a single query"
     );
+}
+
+fn event_types(events: &[AgentRuntimeEvent]) -> Vec<&'static str> {
+    events
+        .iter()
+        .map(|event| match event {
+            AgentRuntimeEvent::Rows { .. } => "rows",
+            AgentRuntimeEvent::Session { .. } => "session",
+            AgentRuntimeEvent::Notice { .. } => "notice",
+            AgentRuntimeEvent::Permission { .. } => "permission",
+            AgentRuntimeEvent::RunEnded { .. } => "run-ended",
+            AgentRuntimeEvent::Steerable => "steerable",
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        // The name is nowhere on the PATH of a test machine.
+        let missing = "garcon-factory-missing-4e8b1d";
+        let original = Command::new("bun")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles/missing-binary.ts"))
+            .arg(missing)
+            .arg(root.path())
+            .output()
+            .await
+            .unwrap();
+        assert!(original.status.success(), "{}", String::from_utf8_lossy(&original.stderr));
+        let original: Value = garcon_js::json::from_slice(&original.stdout).unwrap();
+
+        let host = conformance_host("factory", root.path()).unwrap();
+        let config = Rc::new(create_factory_config(Rc::new(Environment {
+            binary: missing.to_owned(),
+            home: root.path().to_str().unwrap().to_owned(),
+        })));
+        let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(0));
+        let models = Rc::new(FactoryModelCatalogService::new(config.clone(), clock.clone()));
+        let runtime = FactoryCliRuntime::new(config.clone(), host.logger, models.clone(), clock, Default::default());
+        let options = json!({ "projectPath": root.path(), "thinkingMode": "none", "model": "synthetic/model" });
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let reports = json!([
+            { "label": "single query", "failure": run_single_query(" fixture prompt \n", &options, None, &config, &models).await.err().map(|error| error.to_string()) },
+            { "label": "start", "failure": runtime.start_session(request(root.path(), "fixture prompt", "synthetic-chat", events.clone())).await.err().map(|error| error.to_string()) },
+        ]);
+        let running = runtime.running_sessions();
+        runtime.shutdown();
+
+        assert_eq!(
+            json!({ "reports": reports, "events": event_types(&events.borrow()) }),
+            original
+        );
+        let not_found = format!("Executable not found in $PATH: \"{missing}\"");
+        assert_eq!(original["reports"][0]["failure"], not_found);
+        assert_eq!(original["reports"][1]["failure"], not_found);
+        assert!(running.is_empty());
+    }).await;
 }
