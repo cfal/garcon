@@ -313,6 +313,11 @@ impl Controller {
         self.resources.chats.as_ref().unwrap()
     }
 
+    #[cfg(test)]
+    fn scheduled(&self) -> &crate::scheduled_prompts::ScheduledPrompts {
+        self.resources.scheduled.as_ref().unwrap()
+    }
+
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
         let cleanup = self
@@ -708,6 +713,7 @@ async fn bind_listener(
 
 #[cfg(test)]
 mod tests {
+    mod share_shutdown;
     mod stalled_handoff;
 
     use std::collections::BTreeMap;
@@ -1096,6 +1102,74 @@ mod tests {
                     stored.get_chat(CHAT).unwrap().parent_chat_id,
                     Some(parse_chat_id(&serde_json::json!(PARENT)).unwrap())
                 );
+            })
+            .await;
+    }
+
+    fn parked_schedule_work(
+        scheduled: &crate::scheduled_prompts::ScheduledPrompts,
+    ) -> (
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    ) {
+        let (release, held) = tokio::sync::oneshot::channel();
+        let (entered, started) = tokio::sync::oneshot::channel();
+        scheduled.spawn_tracked(async move {
+            entered.send(()).unwrap();
+            held.await.unwrap();
+        });
+        (release, started)
+    }
+
+    #[tokio::test]
+    async fn shutdown_drains_accepted_schedule_work_before_releasing_the_lease() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let config = config(root.path());
+                let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let (release, started) = parked_schedule_work(controller.scheduled());
+                started.await.unwrap();
+
+                let mut shutdown = Box::pin(controller.shutdown());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(100), &mut shutdown)
+                        .await
+                        .is_err()
+                );
+                assert!(workspace_lock.exists());
+                release.send(()).unwrap();
+                shutdown.await.unwrap();
+                assert!(!workspace_lock.exists());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_bounds_a_schedule_write_that_never_settles() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let config = config(root.path());
+                let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let (_release, started) = parked_schedule_work(controller.scheduled());
+                started.await.unwrap();
+
+                let shutdown = tokio::time::timeout(Duration::from_secs(30), controller.shutdown())
+                    .await
+                    .expect("the bounded drain ends the wait")
+                    .unwrap_err();
+                assert_eq!(
+                    shutdown.to_string(),
+                    "server: scheduled prompt drain timed out"
+                );
+                assert!(!workspace_lock.exists());
             })
             .await;
     }

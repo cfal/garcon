@@ -2,13 +2,13 @@
 
 Build: `native`
 
-Passed: 12730/12767 cases
-Matched natively: 12730/12767 cases
-Matched via fallback: 0/12767 cases
-Unported: 8/12767 cases
-Blocked by an unported step: 0/12767 cases
-After an unported write: 29/12767 cases
-Mismatching: 0/12767 cases
+Passed: 12731/12768 cases
+Matched natively: 12731/12768 cases
+Matched via fallback: 0/12768 cases
+Unported: 8/12768 cases
+Blocked by an unported step: 0/12768 cases
+After an unported write: 29/12768 cases
+Mismatching: 0/12768 cases
 
 ## Scenarios
 
@@ -43,7 +43,7 @@ Mismatching: 0/12767 cases
 | chat-canvases-size-limits | 18/18 | 18/18 | 0 | 0 | 0 | 0 |
 | chat-canvases | 525/525 | 525/525 | 0 | 0 | 0 | 0 |
 | chat-clear-seeded | 8/8 | 8/8 | 0 | 0 | 0 | 0 |
-| chat-controls-seeded | 25/25 | 25/25 | 0 | 0 | 0 | 0 |
+| chat-controls-seeded | 26/26 | 26/26 | 0 | 0 | 0 | 0 |
 | chat-order | 31/31 | 31/31 | 0 | 0 | 0 | 0 |
 | chat-parent | 8/8 | 8/8 | 0 | 0 | 0 | 0 |
 | chat-queue-seeded | 27/27 | 27/27 | 0 | 0 | 0 | 0 |

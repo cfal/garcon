@@ -15,6 +15,7 @@
     { "name": "missing-path", "http": { "method": "GET", "path": "/api/v1/chats/validate-start" } },
     { "name": "unknown-path", "http": { "method": "GET", "path": "/api/v1/chats/validate-start?path={{projectDir}}/missing" } },
     { "name": "valid-project", "http": { "method": "GET", "path": "/api/v1/chats/validate-start?path={{projectDir}}&executorId=local" } },
+    { "name": "validate-chat-explicit-path", "http": { "method": "GET", "path": "/api/v1/chats/validate-start?path={{projectDir}}/nested/example.txt&chatId=1000000000000001" } },
     { "name": "unavailable-executor", "http": { "method": "GET", "path": "/api/v1/chats/validate-start?path={{projectDir}}&executorId=33333333-3333-4333-8333-333333333333" } },
     { "name": "reject-invalid-lookup", "http": { "method": "POST", "path": "/api/v1/chats/lookup-native-session", "json": {} } },
     { "name": "no-native-session", "http": { "method": "POST", "path": "/api/v1/chats/lookup-native-session", "json": { "nativeSessionId": "synthetic-session", "agent": "direct-openai-compatible", "executorId": "local" } } },
