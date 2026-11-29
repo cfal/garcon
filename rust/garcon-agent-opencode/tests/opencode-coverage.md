@@ -344,9 +344,9 @@ another name is named, and still needs the original's name.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| activates after admission and before prompt dispatch | Missing. |
-| deletes the unannounced session when start fails before activation | Missing. |
-| fences session activation when shutdown crosses session creation | Missing. |
+| activates after admission and before prompt dispatch | `src/agents/opencode/opencode/tests/session_activation.rs` `activates_after_admission_and_before_prompt_dispatch`. |
+| deletes the unannounced session when start fails before activation | `src/agents/opencode/opencode/tests/session_activation.rs` `deletes_the_unannounced_session_when_start_fails_before_activation`. |
+| fences session activation when shutdown crosses session creation | `src/agents/opencode/opencode/tests/session_activation.rs` `fences_session_activation_when_shutdown_crosses_session_creation`. |
 ## session-identity-plugin.test.js
 
 | Original title | Rust counterpart or missing assertion |

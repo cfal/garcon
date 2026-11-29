@@ -20,8 +20,8 @@ use tokio::{
 
 use super::{
     abort::{
-        HeldReply, Published, connect, envelope, flush_events, idle, next_prompt, next_request,
-        stream_for,
+        HeldReply, Published, called, calls, connect, envelope, flush_events, idle, next_prompt,
+        next_request, nth_call, stream_for, wait_for,
     },
     idle_retirement::IdleRuntime,
     *,
@@ -413,25 +413,6 @@ fn resolves() -> PrepareDelivery {
     Rc::new(|| async { Ok(()) }.boxed_local())
 }
 
-/// The original's `waitFor`.
-async fn wait_for(mut predicate: impl FnMut() -> bool) {
-    for _ in 0..100 {
-        if predicate() {
-            return;
-        }
-        tokio::task::yield_now().await;
-    }
-    panic!("Timed out waiting for condition");
-}
-
-/// The call logs of each provider process, in the order the runtime used them.
-fn calls(clients: &[&Client]) -> Vec<Call> {
-    clients
-        .iter()
-        .flat_map(|client| client.calls.borrow().clone())
-        .collect()
-}
-
 /// The `promptAsync` calls in order with their positions in the call log: a
 /// turn's prompt submits before its request, and steering submits on its own.
 fn submissions(clients: &[&Client]) -> Vec<(usize, Map<String, Value>)> {
@@ -446,23 +427,6 @@ fn submissions(clients: &[&Client]) -> Vec<(usize, Map<String, Value>)> {
         })
         .map(|(index, (_, parameters))| (index, parameters))
         .collect()
-}
-
-fn called(clients: &[&Client], operation: OpenCodeRequest) -> usize {
-    calls(clients)
-        .iter()
-        .filter(|(called, _)| *called == operation)
-        .count()
-}
-
-fn nth_call(clients: &[&Client], operation: OpenCodeRequest, occurrence: usize) -> usize {
-    calls(clients)
-        .iter()
-        .enumerate()
-        .filter(|(_, (called, _))| *called == operation)
-        .map(|(index, _)| index)
-        .nth(occurrence)
-        .unwrap_or_else(|| panic!("no {operation:?} call {occurrence}"))
 }
 
 fn assert_unconfirmed(result: ExecutorResult<AgentSteerResult>) {

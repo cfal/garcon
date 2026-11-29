@@ -22,10 +22,12 @@ mod fork;
 mod forking;
 mod idle_retirement;
 mod server_death;
+mod session_activation;
 mod steering;
 
 type Reply = (ExecutorResult<OpenCodeSdkResult>, oneshot::Sender<()>);
 type Call = (OpenCodeRequest, Map<String, Value>);
+type RequestObserver = Rc<dyn Fn(OpenCodeRequest)>;
 
 /// What a `session.promptAsync` call answers when no reply is held for it.
 enum PromptAsync {
@@ -70,6 +72,8 @@ struct Client {
     calls: RefCell<Vec<Call>>,
     prompt_async: RefCell<VecDeque<PromptAsync>>,
     prompt_async_reply: Cell<Option<oneshot::Receiver<Reply>>>,
+    // Sees each request as it is made, in call order.
+    on_request: RefCell<Option<RequestObserver>>,
 }
 
 #[async_trait(?Send)]
@@ -99,6 +103,9 @@ impl OpenCodeClient for Client {
         self.calls
             .borrow_mut()
             .push((operation, parameters.clone()));
+        if let Some(on_request) = self.on_request.borrow().clone() {
+            on_request(operation);
+        }
         let _ = self.requests.send(operation);
         if operation == OpenCodeRequest::SessionPrompt {
             self.prompt_parameters.replace(Some(parameters));
@@ -202,6 +209,7 @@ impl InstanceFixture {
             calls: RefCell::default(),
             prompt_async: RefCell::default(),
             prompt_async_reply: Cell::new(None),
+            on_request: RefCell::new(None),
         });
         let (terminate, receive) = oneshot::channel();
         let (observed, wait_observed) = oneshot::channel();

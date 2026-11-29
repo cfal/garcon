@@ -212,6 +212,47 @@ pub(super) async fn next_request(instance: &mut InstanceFixture, expected: OpenC
     );
 }
 
+/// The original's `waitFor`.
+pub(super) async fn wait_for(mut predicate: impl FnMut() -> bool) {
+    for _ in 0..100 {
+        if predicate() {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("Timed out waiting for condition");
+}
+
+/// The call logs of each provider process, in the order the runtime used them.
+pub(super) fn calls(clients: &[&Client]) -> Vec<Call> {
+    clients
+        .iter()
+        .flat_map(|client| client.calls.borrow().clone())
+        .collect()
+}
+
+pub(super) fn called(clients: &[&Client], operation: OpenCodeRequest) -> usize {
+    calls(clients)
+        .iter()
+        .filter(|(called, _)| *called == operation)
+        .count()
+}
+
+/// The position of the `occurrence`-th call of `operation` in the call log.
+pub(super) fn nth_call(
+    clients: &[&Client],
+    operation: OpenCodeRequest,
+    occurrence: usize,
+) -> usize {
+    calls(clients)
+        .iter()
+        .enumerate()
+        .filter(|(_, (called, _))| *called == operation)
+        .map(|(index, _)| index)
+        .nth(occurrence)
+        .unwrap_or_else(|| panic!("no {operation:?} call {occurrence}"))
+}
+
 pub(super) async fn next_prompt(instance: &mut InstanceFixture) -> Map<String, Value> {
     next_request(instance, OpenCodeRequest::SessionPrompt).await;
     instance.client.prompt_parameters.take().unwrap()
