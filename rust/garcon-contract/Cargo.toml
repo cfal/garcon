@@ -10,7 +10,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-async-trait.workspace = true
 garcon-js.workspace = true
 # Pins Unicode 17 normalization, matching Bun 1.4.3 and the collation data generation.
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
@@ -21,7 +20,6 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio-util.workspace = true
 url.workspace = true
 
 [dev-dependencies]

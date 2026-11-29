@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use garcon_base::tls_roots::{client_config_builder, verified_client_config};
+use garcon_tls::{client_config_builder, verified_client_config};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::ring::default_provider;
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};

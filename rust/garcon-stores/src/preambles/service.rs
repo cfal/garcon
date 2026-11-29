@@ -8,10 +8,10 @@ use garcon_contract::{
         PreambleDefinition, PreambleErrorCode, PreambleProjectPathRule, PreambleScope,
         is_preamble_id, normalize_ordered_preamble_ids, normalize_preamble_definition_input,
     },
-    project_resolution::ProjectInspector,
 };
 use serde_json::Value;
 
+pub use super::project_path_service::{ProjectInspectOptions, ProjectInspector};
 use super::{Result, errors::PreambleDomainError, project_path_service::resolve_project_path};
 
 pub fn validate_id(id: &Value) -> Result<(), PreambleDomainError> {

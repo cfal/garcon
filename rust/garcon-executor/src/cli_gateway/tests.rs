@@ -1,8 +1,8 @@
 use std::future::Future;
 
+use garcon_base::executor_connection_url::create_executor_secret;
 use garcon_base::server_runtime::create_server_runtime_proof;
 use garcon_contract::server_runtime::{ServerRuntimeIdentity, parse_cli_runtime_descriptor};
-use garcon_link::connection_url::create_executor_secret;
 use garcon_link::link_handshake::LinkRole;
 use garcon_link::rpc::RpcHandler;
 use garcon_link::websocket_link::{WebSocketLink, WebSocketLinkOptions};

@@ -1,10 +1,11 @@
 //! Ports `server/remote/listener-secret.ts`.
 
+use garcon_base::executor_connection_url::create_executor_secret;
 use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions};
 use garcon_base::private_file::assert_private_file;
+use garcon_contract::executors::is_executor_secret;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json, path::native};
-use garcon_link::connection_url::{create_executor_secret, is_executor_secret};
 use serde::Serialize;
 use serde_json::Value;
 

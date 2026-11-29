@@ -6,7 +6,6 @@
 pub mod bulk_connection;
 pub mod cli_admission;
 pub mod cli_protocol;
-pub mod connection_url;
 pub mod failure_reason;
 pub mod file_protocol;
 pub mod git_protocol;

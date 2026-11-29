@@ -1,8 +1,6 @@
 use std::cell::RefCell;
 
-use garcon_contract::project_resolution::{
-    ProjectInspectOptions, ProjectResolution, ProjectUnavailableReason,
-};
+use garcon_contract::project_resolution::{ProjectResolution, ProjectUnavailableReason};
 use garcon_js::OptionalNullable;
 use serde_json::json;
 
