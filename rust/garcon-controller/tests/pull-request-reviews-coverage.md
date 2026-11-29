@@ -84,28 +84,32 @@ All counterparts are in `src/pull_request_reviews/tests.rs`.
 | successive scans reserve queued reviews within the daily start budget | Missing. |
 | queued reviews interrupted by restart do not consume attempts or daily starts | Missing. |
 | start limits use start time when a run waited in the queue across the daily cutoff | Missing. |
+
 ## scanner.test.ts
 
-| Original title | Rust counterpart or missing assertion |
+All counterparts are in `src/pull_request_reviews/scanner/tests.rs`.
+
+| Original title | Rust counterpart |
 | --- | --- |
-| scans and refreshes a healthy repository while another repository read is deferred | Missing. |
-| rejects a checkout retargeted to the same owner and repository on a different host | Missing. |
-| bounds repository scans and coalesces repeated refreshes of an in-flight repository | Missing. |
-| discards a pending old-head list when a review settles during the read | garcon-controller `src/pull_request_reviews/setup/tests.rs` `scan_started_before_a_review_write_cannot_invalidate_the_review` carries this title under another name; it still needs the original's name. |
-| retains an old review until closure retention elapses and archival succeeds | Missing. |
-| reopening a pull request resets its closure retention | Missing. |
-| does not continue a closed-history archive batch after shutdown and a pending failure | Missing. |
-| does not dispatch remaining archives after %s while an admitted archive completes | Missing. |
-| the initial schema rejects normalized duplicate repository identities | Missing. |
-| repository uniqueness includes the normalized GitHub host on insert and update | Missing. |
-| indexed selection preserves head aliases, attempt counts, and active reviews after a push | Missing. |
-| no-op history maintenance keeps the snapshot revision stable | Missing. |
-| retains unresolved %s posting history past closure retention | Missing. |
-| a run update during a list read repeats the scan without losing its posting result | Missing. |
-| accepts a case-only repository rename and refreshes its display identity | Missing. |
-| prunes closed runs without chats while preserving active work | Missing. |
-| snapshots and scans read bounded payloads with a large retained review history | Missing. |
-| large closed-history maintenance yields during archival and deletion in bounded batches | Missing. |
+| scans and refreshes a healthy repository while another repository read is deferred | `scans_and_refreshes_a_healthy_repository_while_another_repository_read_is_deferred` |
+| rejects a checkout retargeted to the same owner and repository on a different host | `rejects_a_checkout_retargeted_to_the_same_owner_and_repository_on_a_different_host` |
+| bounds repository scans and coalesces repeated refreshes of an in-flight repository | `bounds_repository_scans_and_coalesces_repeated_refreshes_of_an_in_flight_repository` |
+| discards a pending old-head list when a review settles during the read | `discards_a_pending_old_head_list_when_a_review_settles_during_the_read` |
+| retains an old review until closure retention elapses and archival succeeds | `retains_an_old_review_until_closure_retention_elapses_and_archival_succeeds` |
+| reopening a pull request resets its closure retention | `reopening_a_pull_request_resets_its_closure_retention` |
+| does not continue a closed-history archive batch after shutdown and a pending failure | `does_not_continue_a_closed_history_archive_batch_after_shutdown_and_a_pending_failure` |
+| does not dispatch remaining archives after %s while an admitted archive completes | `does_not_dispatch_remaining_archives_after_reopen_or_disconnect_while_an_admitted_archive_completes` |
+| the initial schema rejects normalized duplicate repository identities | `the_initial_schema_rejects_normalized_duplicate_repository_identities` |
+| repository uniqueness includes the normalized GitHub host on insert and update | `repository_uniqueness_includes_the_normalized_github_host_on_insert_and_update` |
+| indexed selection preserves head aliases, attempt counts, and active reviews after a push | `indexed_selection_preserves_head_aliases_attempt_counts_and_active_reviews_after_a_push` |
+| no-op history maintenance keeps the snapshot revision stable | `no_op_history_maintenance_keeps_the_snapshot_revision_stable` |
+| retains unresolved %s posting history past closure retention | `retains_unresolved_unknown_and_posted_history_past_closure_retention` |
+| a run update during a list read repeats the scan without losing its posting result | `a_run_update_during_a_list_read_repeats_the_scan_without_losing_its_posting_result` |
+| accepts a case-only repository rename and refreshes its display identity | `accepts_a_case_only_repository_rename_and_refreshes_its_display_identity` |
+| prunes closed runs without chats while preserving active work | `prunes_closed_runs_without_chats_while_preserving_active_work` |
+| snapshots and scans read bounded payloads with a large retained review history | `snapshots_and_scans_read_bounded_payloads_with_a_large_retained_review_history` |
+| large closed-history maintenance yields during archival and deletion in bounded batches | `large_closed_history_maintenance_yields_during_archival_and_deletion_in_bounded_batches` |
+
 ## selection.test.ts
 
 | Original title | Rust counterpart or missing assertion |
