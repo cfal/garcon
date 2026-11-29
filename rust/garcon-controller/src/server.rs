@@ -35,6 +35,7 @@ use garcon_http::routes::{
     create_edge_routes,
     executors::{create_executor_connection_routes, create_executor_management_routes},
     files::create_files_routes,
+    folders::create_folder_routes,
     gh::create_gh_routes,
     git::create_git_routes,
     project_resolution::create_project_resolution_routes,
@@ -470,6 +471,7 @@ async fn bind_controller(
             move |executor_id| manager.upgrade()?.inbound_link(executor_id)
         })?);
         let settings = chats.settings.clone();
+        let folder_routes = create_folder_routes(&settings, clock.clone());
         let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
             &chats.execution,
@@ -555,6 +557,7 @@ async fn bind_controller(
             &provider_catalog_routes,
             &providers.routes(&browser_sockets, &model_catalog_cache),
             &generation_routes,
+            &folder_routes,
             &saved_search_routes,
             &catalog_routes,
             &create_chat_board_routes(&boards),
