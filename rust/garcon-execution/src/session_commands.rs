@@ -1,8 +1,12 @@
-//! Existing-chat input admission, Stop, Interrupt and Send, and permission decisions.
+//! Existing-chat input admission, deletion, Stop, Interrupt and Send, and permission decisions.
 
+mod compact;
+mod delete;
 mod permission;
+mod project_path;
 mod stop;
 
+pub use delete::DeleteChatCommandResponse;
 pub use permission::PermissionCommandRouter;
 pub use stop::StopCommandResponse;
 

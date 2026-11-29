@@ -13,18 +13,19 @@ use garcon_execution::{
     runtime_router::{
         LaunchContext, RegisteredTurnRunner, RegisteredTurnRunnerOptions, RuntimeTranscriptLedger,
     },
-    session_types::RunAgentTurnOptions,
+    session_types::{CompactSessionOptions, RunAgentTurnOptions},
     types::{AgentTurnRunnerPort, ExecutionOperationResult},
 };
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome},
+    execution::AgentExecutionAdmission,
     execution_v5::{AgentExecutionContextV5, AgentExecutionKind},
     producer::{
         AgentLaunchOutcome, AgentProducerControlEvent, AgentProducerNotificationEvent,
         AgentRunFailureDetail,
     },
     resources::create_agent_resource_ref,
-    services::AgentLiteralExecution,
+    services::{AgentCompaction, AgentLiteralExecution},
 };
 use garcon_js::OptionalNullable;
 use garcon_ledger::{
@@ -38,6 +39,7 @@ use garcon_stores::api_providers::{
     access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
     endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
 };
+use tokio_util::sync::CancellationToken;
 
 use super::*;
 
@@ -134,6 +136,26 @@ impl AgentExecutionV5 for Peer {
 }
 
 #[async_trait(?Send)]
+impl AgentCompaction for Peer {
+    async fn compact(
+        &self,
+        request: AgentResumeRequestV5,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        self.effects
+            .borrow_mut()
+            .push(json!(["native", request.native_session]));
+        self.launch(
+            "compact",
+            request.context,
+            &request.prompt,
+            Some(&request.agent_session_id),
+            options,
+        )
+    }
+}
+
+#[async_trait(?Send)]
 impl AgentProducers for Peer {
     fn scope(&self) -> ExecutorResult<AgentResourceScope> {
         Ok(self.scope())
@@ -187,6 +209,28 @@ impl RuntimeRouterChats for RouterChats {
 struct Setup {
     peer: Rc<Peer>,
     store: Rc<TranscriptLedgerStore>,
+    chats: Rc<ChatRegistry>,
+    admission_signal: CancellationToken,
+}
+
+struct FixtureAdmission(CancellationToken);
+
+#[async_trait(?Send)]
+impl AgentExecutionAdmission for FixtureAdmission {
+    fn signal(&self) -> &CancellationToken {
+        &self.0
+    }
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        Ok(())
+    }
+}
+
+fn native_fixture() -> AgentNativeSessionRef {
+    AgentNativeSessionRef {
+        owner_id: "test".into(),
+        schema_version: 1,
+        value: Opaque::from_value(json!({"id":"native-session"})),
+    }
 }
 
 impl TranscriptViewAdoption for Setup {
@@ -197,6 +241,19 @@ impl TranscriptViewAdoption for Setup {
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
             self.peer.effects.borrow_mut().push(json!(["adopt", chat]));
+            if self.peer.scenario == "compact-repair" {
+                self.chats.update_chat(
+                    chat,
+                    ChatRegistryPatch {
+                        agent_session_id: Some(Some("native-session".into())),
+                        native_session: Some(Some(native_fixture())),
+                        ..Default::default()
+                    },
+                )?;
+            }
+            if self.peer.scenario == "compact-cancel" {
+                self.admission_signal.cancel();
+            }
             Ok(self.store.current_view(chat)?.unwrap())
         })
     }
@@ -265,7 +322,11 @@ async fn trace(scenario: &str) -> Value {
     );
     entry.entry.agent_ownership_epoch = "epoch-a".into();
     entry.entry.executor_id = OptionalNullable::some(REMOTE.into());
-    entry.entry.agent_session_id = (scenario == "resume").then(|| "native-session".into());
+    let compact = scenario.starts_with("compact");
+    if scenario == "resume" || (compact && scenario != "compact-repair") {
+        entry.entry.agent_session_id = Some("native-session".into());
+        entry.entry.native_session = compact.then(native_fixture);
+    }
     chats.add_chat(entry).unwrap();
     let ledger_root = root.path().join("ledger");
     let store = Rc::new(
@@ -292,15 +353,21 @@ async fn trace(scenario: &str) -> Value {
         binding: RefCell::default(),
         listener: RefCell::default(),
     });
+    let admission_signal = CancellationToken::new();
     let setup = Rc::new(Setup {
         peer: peer.clone(),
         store: store.clone(),
+        chats: chats.clone(),
+        admission_signal: admission_signal.clone(),
     });
     let mut integration = fixture_integration(None, None, None);
     {
         let integration = Rc::get_mut(&mut integration).unwrap();
         integration.producers = peer.clone();
         integration.execution = peer.clone();
+        if compact && scenario != "compact-unsupported" {
+            integration.compaction = Some(peer.clone());
+        }
         integration.descriptor.supported_permission_modes = vec![PermissionMode::Default];
         integration.descriptor.supported_thinking_modes = vec![ThinkingMode::Low];
         if scenario == "literal" {
@@ -338,7 +405,7 @@ async fn trace(scenario: &str) -> Value {
     let runner = RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
         chats: chats.clone(),
         directory,
-        registry,
+        registry: registry.clone(),
         ledger: ledger.clone(),
         store: store.clone(),
         file_mentions: setup.clone(),
@@ -352,18 +419,32 @@ async fn trace(scenario: &str) -> Value {
         logger,
         new_id: Rc::new(|| "synthetic-reference".into()),
     });
-    let result = runner
-        .run_agent_turn(
-            CHAT,
-            "synthetic prompt",
-            RunAgentTurnOptions {
-                client_request_id: Some("synthetic-request".into()),
-                turn_id: Some("synthetic-turn".into()),
-                model: Some("override".into()),
-                ..Default::default()
-            },
-        )
-        .await;
+    let result = if compact {
+        runner
+            .compact_session(
+                CHAT,
+                CompactSessionOptions {
+                    instructions: (scenario == "compact").then(|| "  focus on api  ".into()),
+                    client_request_id: Some("synthetic-request".into()),
+                    turn_id: Some("synthetic-turn".into()),
+                    execution_admission: Some(Rc::new(FixtureAdmission(admission_signal))),
+                },
+            )
+            .await
+    } else {
+        runner
+            .run_agent_turn(
+                CHAT,
+                "synthetic prompt",
+                RunAgentTurnOptions {
+                    client_request_id: Some("synthetic-request".into()),
+                    turn_id: Some("synthetic-turn".into()),
+                    model: Some("override".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+    };
     if scenario == "launch-reconciled" {
         let listener = peer.listener.borrow().clone().unwrap();
         listener(AgentProducerNotification {
@@ -391,8 +472,16 @@ async fn trace(scenario: &str) -> Value {
         LedgerRowData::RunEnded { error, .. } => error.as_ref(),
         _ => None,
     });
-    let result = json!({"effects":&*effects.borrow(),"error":failure,"terminal":terminal,
+    let mut result = json!({"effects":&*effects.borrow(),"error":failure,"terminal":terminal,
         "active":ledger.active_run_id(CHAT),"model":chats.get_chat(CHAT).unwrap().model});
+    if compact {
+        result["hasExecutionSnapshot"] = json!(
+            registry
+                .events()
+                .get_active_turn(CHAT)
+                .is_some_and(|turn| turn.execution_snapshot.is_some())
+        );
+    }
     ledger.close().unwrap();
     chats.flush().await.unwrap();
     result
@@ -400,23 +489,32 @@ async fn trace(scenario: &str) -> Value {
 
 #[test]
 fn registered_turn_runner_matches_bun() {
+    replay_runner(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/registered-turn-runner"
+    ));
+}
+
+#[test]
+fn runtime_compaction_matches_bun() {
+    replay_runner(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/cases/runtime-compaction"
+    ));
+}
+
+fn replay_runner(cases: &str) {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     let local = LocalSet::new();
-    replay(
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/cases/registered-turn-runner"
-        ),
-        |function, args| {
-            if function != "registeredTurnRunnerTrace" {
-                return Err(CaseError::unhandled(function));
-            }
-            let scenario = text(function, args.first())?
-                .ok_or_else(|| CaseError::undeliverable("missing scenario"))?;
-            Ok(local.block_on(&runtime, trace(scenario)))
-        },
-    );
+    replay(cases, |function, args| {
+        if function != "registeredTurnRunnerTrace" {
+            return Err(CaseError::unhandled(function));
+        }
+        let scenario = text(function, args.first())?
+            .ok_or_else(|| CaseError::undeliverable("missing scenario"))?;
+        Ok(local.block_on(&runtime, trace(scenario)))
+    });
 }

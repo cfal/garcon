@@ -1,13 +1,14 @@
 use std::{rc::Rc, time::Duration};
 
 use garcon_base::{keyed_lock::KeyedLock, log::Logger};
-use garcon_chats::native_activity::OperationalNotice;
+use garcon_chats::{
+    carryover::compaction::CarryOverCompaction, native_activity::OperationalNotice,
+};
 use garcon_execution::{
     generation_selection::GenerationSelectionService, preamble_selection::StoredPreambleSelection,
-    runtime_router::SingleQueryService,
+    runtime_router::SingleQueryService, session_settings_service::SettingsCommitCallback,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_stores::preambles::store::PreambleStore;
 use indexmap::IndexSet;
 
 use crate::{
@@ -20,16 +21,17 @@ use super::{ChatReadStorage, carryover::CarryoverLifecycle};
 pub(super) struct RuntimeBindingOptions<'a> {
     pub storage: &'a ChatReadStorage,
     pub carryover: &'a CarryoverLifecycle,
-    pub preambles: Rc<PreambleStore>,
+    pub preambles: Rc<StoredPreambleSelection>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub notify_operational_notice: Rc<OperationalNotice>,
+    pub on_settings_committed: Rc<SettingsCommitCallback>,
     pub max_sessions: f64,
 }
 
 pub(super) fn runtime_bindings(
     foundation: &ExecutionFoundation,
     options: RuntimeBindingOptions<'_>,
-) -> ExecutionRuntimeBindings {
+) -> (ExecutionRuntimeBindings, Rc<dyn CarryOverCompaction>) {
     let generation = Rc::new(GenerationSelectionService {
         directory: foundation.directory.clone(),
         catalog: foundation.catalog.clone(),
@@ -38,20 +40,26 @@ pub(super) fn runtime_bindings(
             endpoints: foundation.endpoints.clone(),
         }),
     });
-    ExecutionRuntimeBindings {
-        preamble_selection: Rc::new(StoredPreambleSelection(options.preambles)),
-        chat_mutation_lock: options.chat_mutation_lock,
-        launch_context: Rc::new(CarryoverLaunchContext::new(
-            options.storage.transcript.service.clone(),
-            options.storage.settings.clone(),
-            options.carryover.prepared.clone(),
-            options.carryover.fitting.clone(),
-            generation,
-            options.notify_operational_notice,
-        )),
-        settings: options.storage.settings.clone(),
-        max_sessions: options.max_sessions,
-    }
+    let context = Rc::new(CarryoverLaunchContext::new(
+        options.storage.transcript.service.clone(),
+        options.storage.settings.clone(),
+        options.carryover.prepared.clone(),
+        options.carryover.fitting.clone(),
+        generation,
+        options.notify_operational_notice,
+    ));
+    let compaction = context.compaction();
+    (
+        ExecutionRuntimeBindings {
+            preamble_selection: options.preambles,
+            chat_mutation_lock: options.chat_mutation_lock,
+            launch_context: context,
+            settings: options.storage.settings.clone(),
+            on_settings_committed: Some(options.on_settings_committed),
+            max_sessions: options.max_sessions,
+        },
+        compaction,
+    )
 }
 
 pub(super) async fn abort_execution_on_shutdown(

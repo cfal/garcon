@@ -1,4 +1,6 @@
+mod chat_metadata;
 mod command_responses;
+mod search;
 
 use std::{future::Future, time::Duration};
 
@@ -238,6 +240,21 @@ fn executor_request_body(value: &impl serde::Serialize) -> Result<json::Opaque, 
     let map_error = |error| executor_response_error().with_cause(error);
     let bytes = serde_json::to_vec(value).map_err(map_error)?;
     Ok(json::from_slice(&bytes).map_err(map_error)?)
+}
+
+fn encode_uri_component(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            encoded.push(char::from(HEX[(byte >> 4) as usize]));
+            encoded.push(char::from(HEX[(byte & 15) as usize]));
+        }
+    }
+    encoded
 }
 
 struct CorrelatedSubmission<'a> {
@@ -900,6 +917,7 @@ impl GarconClient {
         signal: Option<&CancellationToken>,
     ) -> Result<Vec<ExecutorListingEntry>, GarconClientError> {
         let body = executor_request_body(request)?;
+        let id = encode_uri_component(id);
         let value = self
             .request(
                 CliErrorPhase::Executors,
@@ -918,6 +936,7 @@ impl GarconClient {
         id: &str,
         signal: Option<&CancellationToken>,
     ) -> Result<Vec<ExecutorListingEntry>, GarconClientError> {
+        let id = encode_uri_component(id);
         let value = self
             .request(
                 CliErrorPhase::Executors,
@@ -936,6 +955,7 @@ impl GarconClient {
         id: &str,
         signal: Option<&CancellationToken>,
     ) -> Result<ExecutorConnection, GarconClientError> {
+        let id = encode_uri_component(id);
         let value = self
             .request(
                 CliErrorPhase::Executors,

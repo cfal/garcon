@@ -1,8 +1,14 @@
 use std::{path::Path, rc::Rc};
 
+use garcon_base::log::Logger;
 use garcon_chats::{
-    chat_list_projector::ChatListProjector, metadata_store::MetadataIndex, store::ChatRegistry,
-    transcript_export::TranscriptExportService, transcript_rendering::TranscriptRenderingWorker,
+    chat_list_projector::ChatListProjector,
+    handoff_artifact::HandoffArtifactService,
+    metadata_store::MetadataIndex,
+    store::{ChatRegistry, RegistryEvent},
+    token_fitting::client::TokenFittingWorker,
+    transcript_export::TranscriptExportService,
+    transcript_rendering::TranscriptRenderingWorker,
 };
 use garcon_http::{
     compose_routes::{DuplicateRoute, RouteMap, compose_routes},
@@ -10,6 +16,7 @@ use garcon_http::{
     rate_limit::RateLimiter,
     routes::{
         chat_export::create_chat_export_routes,
+        chat_handoff_artifact::create_chat_handoff_artifact_routes,
         shares::{
             ShareApiRoutes, ShareClock, SharedPageOptions, create_share_api_routes,
             create_shared_page_routes, shared_chat_limiter,
@@ -71,11 +78,18 @@ impl TranscriptArtifactRoutes {
         metadata: &Rc<MetadataIndex>,
         projector: &Rc<ChatListProjector>,
         reader: &Rc<TranscriptViewReader>,
+        fitting: &Rc<TokenFittingWorker>,
     ) -> Result<RouteMap<Route>, DuplicateRoute> {
         let export = Rc::new(TranscriptExportService::new(
             projector.clone(),
             reader.clone(),
             self.rendering.clone(),
+            self.clock.clone(),
+        ));
+        let handoff = Rc::new(HandoffArtifactService::new(
+            projector.clone(),
+            reader.clone(),
+            fitting.clone(),
             self.clock.clone(),
         ));
         let shares = Rc::new(ShareApiRoutes {
@@ -91,9 +105,35 @@ impl TranscriptArtifactRoutes {
         });
         compose_routes([
             &create_chat_export_routes(&export),
+            &create_chat_handoff_artifact_routes(&handoff),
             &create_share_api_routes(&shares),
             &create_shared_page_routes(&shares, self.page.clone()),
         ])
+    }
+
+    pub(super) fn bind_share_revocation(
+        self: &Rc<Self>,
+        registry: &ChatRegistry,
+        logger: Rc<dyn Logger>,
+    ) {
+        let artifacts = Rc::downgrade(self);
+        registry.subscribe(Rc::new(move |event| {
+            if let RegistryEvent::ChatRemoved(chat, _) = event
+                && let Some(artifacts) = artifacts.upgrade()
+            {
+                let shares = artifacts.shares.clone();
+                let chat = chat.clone();
+                let logger = logger.clone();
+                artifacts.writes.spawn_local(async move {
+                    if let Err(error) = shares.revoke_share_by_chat_id(&chat).await {
+                        logger.warn(&format!(
+                            "share-store: failed to revoke share on chat removal: {error}"
+                        ));
+                    }
+                });
+            }
+            Ok(())
+        }));
     }
 
     pub(super) async fn close(&self) {

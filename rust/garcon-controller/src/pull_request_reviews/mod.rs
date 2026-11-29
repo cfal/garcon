@@ -1,5 +1,4 @@
-//! The controller's pull-request review domain. The HTTP routes stay unported
-//! until the controller can supply scheduled chat start and stop.
+//! The controller's pull-request review domain.
 
 use std::rc::Rc;
 
@@ -7,6 +6,8 @@ use async_trait::async_trait;
 use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::{git::ExecutionGhService, resources::ExecutorResult};
 
+pub mod commands;
+pub mod host;
 pub mod poster;
 pub mod runner;
 pub mod scanner;

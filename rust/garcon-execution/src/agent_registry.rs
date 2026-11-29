@@ -4,6 +4,7 @@
 //! Native launch and registry mutations are ported separately.
 
 mod adoption;
+mod project_path;
 mod transcript_commits;
 mod transcript_source;
 

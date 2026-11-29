@@ -29,7 +29,11 @@ export async function registeredTurnRunnerTrace(scenario: string) {
     await registry.init();
     registry.addChat({ id: CHAT, agentId: 'test', executorId: REMOTE, model: 'saved', projectPath: '/project',
       agentOwnershipEpoch: 'epoch-a', agentSettingsById: {}, parentChatId: null, lineage: null });
-    if (scenario === 'resume') registry.updateChat(CHAT, { agentSessionId: 'native-session' });
+    const compact = scenario.startsWith('compact');
+    const nativeSession = { ownerId: 'test', schemaVersion: 1, value: { id: 'native-session' } };
+    if (scenario === 'resume' || (compact && scenario !== 'compact-repair')) {
+      registry.updateChat(CHAT, { agentSessionId: 'native-session', ...(compact ? { nativeSession } : {}) });
+    }
     const view = ledger.initializeChat(CHAT);
     const effects: unknown[] = [];
     const scope = { executorId: REMOTE, instanceId: 'instance', integrationId: 'test' };
@@ -52,14 +56,26 @@ export async function registeredTurnRunnerTrace(scenario: string) {
       },
       execution: { ...fixture.execution, start: async (req, opts) => launch('start', req, opts?.dispatchDeadline),
         resume: async (req, opts) => launch('resume', req, opts?.dispatchDeadline) },
+      compaction: compact && scenario !== 'compact-unsupported' ? {
+        async compact(req, opts) {
+          effects.push(['native', req.nativeSession]);
+          return launch('compact', req, opts?.dispatchDeadline);
+        },
+      } : null,
     };
     const inventory = new IntegrationRegistry({ instances: [integration] });
     const executors: ExecutionIntegrationDirectory = {
       knownIntegration: () => integration, requireIntegration: () => integration, integrationsFor: () => inventory,
       isReady: () => true,
     };
+    const aborter = new AbortController();
     class ObservedAdoption extends TranscriptAdoptionService {
-      override async ensure(chatId: string) { effects.push(['adopt', chatId]); return view; }
+      override async ensure(chatId: string) {
+        effects.push(['adopt', chatId]);
+        if (scenario === 'compact-repair') registry.updateChat(CHAT, { agentSessionId: 'native-session', nativeSession });
+        if (scenario === 'compact-cancel') aborter.abort(new DOMException('The operation was aborted.', 'AbortError'));
+        return view;
+      }
     }
     const adoption = new ObservedAdoption({ registry, ledger, integrations: new AgentDirectory(executors),
       getCarryOverRevision: () => '', loadFrozenPrefix: async () => { throw new Error('unexpected frozen history'); } });
@@ -80,9 +96,16 @@ export async function registeredTurnRunnerTrace(scenario: string) {
     });
     let error: unknown = null;
     try {
-      await agents.runAgentTurn(CHAT, 'synthetic prompt', {
-        clientRequestId: 'synthetic-request', turnId: 'synthetic-turn', model: 'override',
-      });
+      const ids = { clientRequestId: 'synthetic-request', turnId: 'synthetic-turn' };
+      if (compact) {
+        await agents.compactSession(CHAT, {
+          ...ids,
+          ...(scenario === 'compact' ? { instructions: '  focus on api  ' } : {}),
+          executionAdmission: { signal: aborter.signal, markStarted: async () => {} },
+        });
+      } else {
+        await agents.runAgentTurn(CHAT, 'synthetic prompt', { ...ids, model: 'override' });
+      }
     } catch (e) {
       if (!(e instanceof Error)) throw e;
       error = { message: e.message, outcome: e instanceof AgentCallError ? e.outcome : null };
@@ -93,7 +116,8 @@ export async function registeredTurnRunnerTrace(scenario: string) {
       } });
     }
     const terminal = ledger.currentRows(CHAT).find(row => row.kind === 'run-ended')?.error ?? null;
-    return { effects, error, terminal, active: ledger.activeRunId(CHAT), model: registry.getChat(CHAT)?.model };
+    const outcome = { effects, error, terminal, active: ledger.activeRunId(CHAT), model: registry.getChat(CHAT)?.model };
+    return compact ? { ...outcome, hasExecutionSnapshot: Boolean(agents.getActiveTurn(CHAT)?.executionSnapshot) } : outcome;
   } finally {
     ledger.close();
     await registry.flush();
