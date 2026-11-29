@@ -6,6 +6,11 @@ on:
       - main
   pull_request:
   workflow_dispatch:
+    inputs:
+      native:
+        description: Also build the full Rust workspace and replay the native controller
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,7 +52,12 @@ jobs:
       - name: Run Rust unit tests
         run: cargo test --locked --manifest-path rust/Cargo.toml --release
 
+      - name: Build the Rust workspace
+        if: github.event_name == 'workflow_dispatch' && inputs.native
+        run: cargo build --locked --manifest-path rust/Cargo.toml --release --workspace
+
       - name: Build the front door
+        if: github.event_name != 'workflow_dispatch' || !inputs.native
         run: bun run rust:build
 
       # The original must replay its own recordings, so a TypeScript change to
@@ -62,3 +72,9 @@ jobs:
       # the original, so coverage changes in either direction are reviewed.
       - name: Check the committed replay report
         run: git diff --exit-code rust/parity/replay-report.md
+
+      - name: Replay recordings against the native controller
+        if: github.event_name == 'workflow_dispatch' && inputs.native
+        env:
+          GARCON_RS_CONTROLLER: native
+        run: bun rust/parity/cli.ts replay --build rust/target/release/garcon-server --label native --allow-unported
