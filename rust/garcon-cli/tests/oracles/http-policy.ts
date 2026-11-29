@@ -40,6 +40,11 @@ const paginatedMessages = Array.from({ length: 405 }, (_, index) => ({
   message: { type: [1, 201, 405].includes(index + 1) ? 'assistant-message' : 'thinking-message',
     timestamp: startedAt, content: `Synthetic message ${index + 1}` },
 }));
+const sparseMessages = [
+  messages[0]!,
+  { ordinal: 350, message: { type: 'assistant-message', timestamp: startedAt, content: 'Synthetic next visible row' } },
+  { ordinal: 400, message: { type: 'thinking-message', timestamp: startedAt, content: 'Synthetic latest hidden row' } },
+];
 const connection = { connectionUrl: `wss://synthetic.invalid/executor#secret=${'A'.repeat(43)}`, noTls: false, allowUnverifiedTls: false };
 const settings = {
   version: 2, ui: {}, uiEffective: {}, paths: { pinnedProjectPaths: [], browseStartPath: '', recentProjectPaths: [] },
@@ -308,14 +313,16 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
     case '/api/v1/chats/messages': {
       if (mode === 'read-stale') return Response.json({ error: 'Synthetic stale view', errorCode: 'STALE_TRANSCRIPT_VIEW' }, { status: 409 });
       if (mode === 'read-degraded') return Response.json({ historyState: { kind: 'degraded', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true }, chatId, messages: [] });
-      const rows = mode === 'read-paginated' ? paginatedMessages : messages;
+      const rows = mode === 'read-paginated' ? paginatedMessages : mode === 'read-sparse' ? sparseMessages : messages;
       const limit = Number(url.searchParams.get('limit'));
-      const before = Number(url.searchParams.get('beforeOrdinal') ?? rows.length + 1);
-      const page = rows.filter((entry) => entry.ordinal < before).slice(-limit);
+      const lastOrdinal = rows.at(-1)?.ordinal ?? 0;
+      const before = Math.min(Number(url.searchParams.get('beforeOrdinal') ?? lastOrdinal + 1), lastOrdinal + 1);
+      const lower = Math.max(1, before - limit);
+      const page = rows.filter((entry) => entry.ordinal >= lower && entry.ordinal < before);
       const oldest = page[0]?.ordinal ?? 0;
       return Response.json({ historyState: { kind: 'complete' }, chatId, messages: page, resendCandidates: [], transcriptViewId: 'synthetic-view',
-        lastOrdinal: rows.length, pageOldestOrdinal: oldest, pageNewestOrdinal: page.at(-1)?.ordinal ?? 0,
-        nextBeforeOrdinal: oldest > 1 ? oldest : null, hasMore: oldest > 1, limit });
+        lastOrdinal, pageOldestOrdinal: oldest, pageNewestOrdinal: before - 1,
+        nextBeforeOrdinal: lower > 1 ? lower : null, hasMore: lower > 1, limit });
     }
     case '/api/v1/chats/turn-receipt': {
       if (mode === 'wait-missing' || mode === 'wait-restarted') return Response.json({ error: 'Synthetic missing receipt', errorCode: 'TURN_RECEIPT_NOT_FOUND' }, { status: 404 });
@@ -532,6 +539,7 @@ try {
     ['handoff-refuse-existing', ['handoff', chatId, '--output', target, '--context-window-size', '131072']],
     ['read-json', ['read', chatId, '1', '--json']], ['read-human', ['read', chatId, '1']],
     ['read-paginated', ['read', chatId, '201', '--json']],
+    ['read-sparse', ['read', chatId, '1', '-B', '0', '-A', '1', '--json']],
     ['read-filtered-anchor', ['read', chatId, '2']], ['read-retained-anchor', ['read', chatId, '2', '--include', 'reasoning']],
     ['read-stale', ['read', chatId, '1', '--transcript-view-id', 'old']], ['read-degraded', ['read', chatId, '1']],
   ] as const;
@@ -548,6 +556,10 @@ try {
       return { ...result, file: (await readFile(target)).toString('base64'), permissions: (await stat(target)).mode & 0o777 };
     };
     const original = await observe([...base, ...args]);
+    if (mode === 'read-sparse' && (original.status !== 0
+      || JSON.parse(original.stdout).messages.map(({ ordinal }: { ordinal: number }) => ordinal).join() !== '1,350')) {
+      throw new Error(`Sparse history fixture did not cross the empty interval: ${JSON.stringify(original)}`);
+    }
     output.push(original);
     if (rust) {
       const actual = await observe([...rust, ...args]);
