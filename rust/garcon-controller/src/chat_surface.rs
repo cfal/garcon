@@ -2,6 +2,7 @@
 
 mod artifacts;
 mod carryover;
+mod commands;
 mod fork_handoff;
 mod runtime_binding;
 mod settings_changes;
@@ -57,7 +58,7 @@ use garcon_http::{
         combined_messages::{CombinedMessageRoutes, create_combined_message_routes},
     },
     server_event_wiring::{ServerEventWiring, ServerEventWiringDeps},
-    ws::{BrowserChatServices, BrowserSockets, ChatSessionStateHandler, ChatSubscribeHandler},
+    ws::{BrowserSockets, ChatSessionStateHandler, ChatSubscribeHandler},
 };
 use garcon_interface::{
     host::AgentLogger, resources::ExecutorResult, transcript::AgentTranscriptSourceLocation,
@@ -216,7 +217,8 @@ pub(crate) struct ChatReadSurface {
     pub processing: Rc<ChatProcessingActivity>,
     pub resend_candidates: Rc<ResendCandidates>,
     pub feeds: Rc<ChatTransientFeedStore>,
-    pub socket: BrowserChatServices,
+    pub subscriptions: Rc<ChatSubscribeHandler>,
+    pub session_state: Rc<ChatSessionStateHandler>,
 }
 
 impl ChatReadStartup {
@@ -369,11 +371,6 @@ impl ChatReadStartup {
             feeds: feeds.clone(),
             resend_candidates: resend_candidates.clone(),
         });
-        let socket = BrowserChatServices {
-            subscriptions,
-            session_state,
-            reload: None,
-        };
         Ok(ChatReadSurface {
             routes,
             projector,
@@ -383,7 +380,8 @@ impl ChatReadStartup {
             processing,
             resend_candidates,
             feeds,
-            socket,
+            subscriptions,
+            session_state,
         })
     }
 }
