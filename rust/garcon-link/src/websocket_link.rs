@@ -1,5 +1,6 @@
 //! Ports `server/remote/transport/websocket-link.ts`.
 
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -49,7 +50,7 @@ use crate::noise_ws::{
 use crate::rpc_lane::{RpcLane, is_session_id};
 use crate::rpc_protocol::EXECUTOR_PROTOCOL_REVISION;
 use crate::session_socket::{SESSION_SOCKET_BUFFER_BYTES, SessionSocketFrames};
-use crate::session_transport::{Listeners, SessionTransport, SessionTransportOptions};
+use crate::session_transport::{SessionTransport, SessionTransportOptions};
 use crate::socket_admission::{ExecutorSocketAdmission, SocketAdmissionLease};
 use garcon_contract::executors::is_executor_secret;
 
@@ -245,11 +246,11 @@ pub struct WebSocketLink {
     new_id: Rc<dyn Fn() -> String>,
     ready: Shared<oneshot::Receiver<Ready>>,
     ready_sender: RefCell<Option<oneshot::Sender<Ready>>>,
-    sessions: Rc<Listeners<SessionListener>>,
-    bulk_sessions: Rc<Listeners<SessionListener>>,
-    quiesce_listeners: Rc<Listeners<QuiesceListener>>,
-    errors: Rc<Listeners<FailureListener>>,
-    closures: Rc<Listeners<ClosureListener>>,
+    sessions: ListenerSet<SessionListener>,
+    bulk_sessions: ListenerSet<SessionListener>,
+    quiesce_listeners: ListenerSet<QuiesceListener>,
+    errors: ListenerSet<FailureListener>,
+    closures: ListenerSet<ClosureListener>,
     queue_budget: Rc<MessageQueueBudget>,
     state: RefCell<State>,
 }
@@ -285,11 +286,11 @@ impl WebSocketLink {
             new_id,
             ready: receiver.shared(),
             ready_sender: RefCell::new(Some(sender)),
-            sessions: Listeners::new(),
-            bulk_sessions: Listeners::new(),
-            quiesce_listeners: Listeners::new(),
-            errors: Listeners::new(),
-            closures: Listeners::new(),
+            sessions: ListenerSet::default(),
+            bulk_sessions: ListenerSet::default(),
+            quiesce_listeners: ListenerSet::default(),
+            errors: ListenerSet::default(),
+            closures: ListenerSet::default(),
             queue_budget: Rc::default(),
             state: RefCell::default(),
         }))
@@ -340,19 +341,16 @@ impl WebSocketLink {
             && (state.sockets.len() < MAX_SOCKETS || displaceable_socket(&state).is_some())
     }
 
-    pub fn on_error(&self, listener: Rc<FailureListener>) -> impl Fn() + use<> {
-        self.errors.subscribe(listener)
+    pub fn on_error(&self, listener: Rc<FailureListener>) -> Subscription {
+        self.errors.subscribe_unique(listener)
     }
 
-    pub fn on_closure(&self, listener: Rc<ClosureListener>) -> impl Fn() + use<> {
-        self.closures.subscribe(listener)
+    pub fn on_closure(&self, listener: Rc<ClosureListener>) -> Subscription {
+        self.closures.subscribe_unique(listener)
     }
 
-    pub fn on_session(
-        &self,
-        listener: Rc<SessionListener>,
-    ) -> Result<impl Fn() + use<>, SessionError> {
-        let unsubscribe = self.sessions.subscribe(Rc::clone(&listener));
+    pub fn on_session(&self, listener: Rc<SessionListener>) -> Result<Subscription, SessionError> {
+        let unsubscribe = self.sessions.subscribe_unique(Rc::clone(&listener));
         if let Some(session) = self.current() {
             listener(session)?;
         }
@@ -362,16 +360,16 @@ impl WebSocketLink {
     pub fn on_bulk_session(
         &self,
         listener: Rc<SessionListener>,
-    ) -> Result<impl Fn() + use<>, SessionError> {
-        let unsubscribe = self.bulk_sessions.subscribe(Rc::clone(&listener));
+    ) -> Result<Subscription, SessionError> {
+        let unsubscribe = self.bulk_sessions.subscribe_unique(Rc::clone(&listener));
         if let Some(session) = self.bulk() {
             listener(session)?;
         }
         Ok(unsubscribe)
     }
 
-    pub fn on_quiesce(&self, listener: Rc<QuiesceListener>) -> impl Fn() + use<> {
-        self.quiesce_listeners.subscribe(listener)
+    pub fn on_quiesce(&self, listener: Rc<QuiesceListener>) -> Subscription {
+        self.quiesce_listeners.subscribe_unique(listener)
     }
 
     pub fn upgrade(
@@ -766,10 +764,11 @@ impl WebSocketLink {
                 timer.abort();
             }
         }
-        let _: Result<_, Infallible> = self.quiesce_listeners.notify(|listener| {
-            listener();
-            Ok(())
-        });
+        let _: Result<_, Infallible> =
+            self.quiesce_listeners.iter_live().try_for_each(|listener| {
+                listener();
+                Ok(())
+            });
         let (sockets, connections) = {
             let state = self.state.borrow();
             (
@@ -1275,7 +1274,9 @@ impl WebSocketLink {
             RpcLane::Bulk => &self.bulk_sessions,
         };
         let attach = || {
-            listeners.notify(|listener| listener(Rc::clone(&session)))?;
+            listeners
+                .iter_live()
+                .try_for_each(|listener| listener(Rc::clone(&session)))?;
             let weak_link = Rc::downgrade(self);
             let weak_connection = Rc::downgrade(connection);
             let weak_session = Rc::downgrade(&session);
@@ -1378,7 +1379,7 @@ impl WebSocketLink {
             RpcLane::Primary => {
                 self.state.borrow_mut().current = Some(Rc::clone(&session));
                 let (link, this) = (Rc::downgrade(self), Rc::downgrade(&session));
-                let _unsubscribe = session.on_availability(Rc::new(move |connected| {
+                let availability = session.on_availability(Rc::new(move |connected| {
                     if !connected && let Some((link, this)) = link.upgrade().zip(this.upgrade()) {
                         let detached =
                             clear_if_current(&mut link.state.borrow_mut().current, &this);
@@ -1387,6 +1388,7 @@ impl WebSocketLink {
                         }
                     }
                 }));
+                session.retain_subscription(availability);
             }
             RpcLane::Bulk => self.state.borrow_mut().bulk = Some(Rc::clone(&session)),
         }
@@ -1448,7 +1450,7 @@ impl WebSocketLink {
             state.failures.insert(key, failure.clone());
             failure
         };
-        let _: Result<_, Infallible> = self.errors.notify(|listener| {
+        let _: Result<_, Infallible> = self.errors.iter_live().try_for_each(|listener| {
             listener(&failure);
             Ok(())
         });
@@ -1557,7 +1559,7 @@ impl WebSocketLink {
                 reason,
             }
         };
-        let _: Result<_, Infallible> = self.closures.notify(|listener| {
+        let _: Result<_, Infallible> = self.closures.iter_live().try_for_each(|listener| {
             listener(&closure);
             Ok(())
         });

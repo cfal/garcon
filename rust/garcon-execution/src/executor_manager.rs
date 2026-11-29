@@ -8,6 +8,7 @@ mod snapshot_wire;
 
 pub use snapshot_wire::ExecutorSnapshotWire;
 
+use garcon_base::subscription::Subscription;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -100,6 +101,7 @@ struct ManagedRemote {
     config: RefCell<RemoteExecutorConfig>,
     executor: RefCell<Option<Rc<dyn ManagedRemoteExecutor>>>,
     link: RefCell<Option<Rc<WebSocketLink>>>,
+    subscriptions: RefCell<Vec<Subscription>>,
     integrations: RefCell<Option<Integrations>>,
     known_integrations: RefCell<Option<Integrations>>,
     inventory: RefCell<Option<RemoteExecutorInventory>>,
@@ -116,6 +118,7 @@ impl ManagedRemote {
             config: RefCell::new(config),
             executor: RefCell::default(),
             link: RefCell::default(),
+            subscriptions: RefCell::default(),
             integrations: RefCell::default(),
             known_integrations: RefCell::new(
                 known.and_then(|entry| entry.known_integrations.borrow().clone()),

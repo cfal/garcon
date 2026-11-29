@@ -1,5 +1,6 @@
 //! The process services exposed on one authenticated executor session.
 
+use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -46,7 +47,7 @@ pub(crate) struct ExecutorRpcServer {
     git: GitRpcServer,
     histories: RefCell<HashMap<String, Rc<HistoryRpcServer>>>,
     disposed: Cell<bool>,
-    unsubscribe: RefCell<Vec<Box<dyn Fn()>>>,
+    unsubscribe: RefCell<Vec<Subscription>>,
 }
 
 impl ExecutorRpcServer {
@@ -94,10 +95,10 @@ impl ExecutorRpcServer {
                 }
             }
         }));
-        server.unsubscribe.borrow_mut().extend([
-            Box::new(off_failure) as Box<dyn Fn()>,
-            Box::new(off_availability),
-        ]);
+        server
+            .unsubscribe
+            .borrow_mut()
+            .extend([off_failure, off_availability]);
         primary.on_producer_ack(Rc::new({
             let server = Rc::downgrade(&server);
             move |acknowledgements| {
@@ -142,7 +143,7 @@ impl ExecutorRpcServer {
             self.histories
                 .borrow_mut()
                 .insert(endpoint.transport.id.clone(), Rc::clone(&history));
-            let _off = endpoint.transport.on_failure(Rc::new({
+            let failure = endpoint.transport.on_failure(Rc::new({
                 let server = Rc::downgrade(self);
                 let id = endpoint.transport.id.clone();
                 move |_| {
@@ -154,6 +155,7 @@ impl ExecutorRpcServer {
                     }
                 }
             }));
+            endpoint.retain_subscription(failure);
             Some(history)
         } else {
             None
@@ -181,9 +183,7 @@ impl ExecutorRpcServer {
             return;
         }
         self.relay.suspend(&self.producer_session);
-        for unsubscribe in self.unsubscribe.take() {
-            unsubscribe();
-        }
+        drop(self.unsubscribe.take());
         self.disconnect_terminals();
         for (_, history) in self.histories.take() {
             history.dispose();

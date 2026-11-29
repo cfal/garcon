@@ -153,7 +153,7 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
             resume.send(()).unwrap();
             let controller = start.await.unwrap().unwrap();
             assert_eq!(context["serverInstanceId"], controller.instance_id);
-            off();
+            drop(off);
             controller.shutdown().await.unwrap();
             worker.dispose().await;
         }))
