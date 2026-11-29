@@ -632,7 +632,9 @@ binaries under test. The runner writes the report to `rust/parity/evidence/<SHA>
 even when outcomes differ; `--report` then names the Markdown file in that
 directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
 build-machine mirror has no `.git`. Pull the evidence directory back through
-the wrapper and commit the reports, not the raw test logs or temporary JUnit files.
+the wrapper and commit only the generated Markdown outcome reports (`*.md`).
+Raw test logs (`*.log`) and JUnit results (`*.xml`) are ignored in the evidence
+tree.
 
 Each file runs in a separate Bun process on each stack with concurrency one.
 Server files use the same lane setup as the regular integration runner.
