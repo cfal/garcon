@@ -41,6 +41,8 @@ pub mod worktree_record;
 pub mod worktrees;
 
 #[cfg(test)]
+mod commit_message_tests;
+#[cfg(test)]
 mod comparison_tests;
 #[cfg(test)]
 mod diff_engine_tests;

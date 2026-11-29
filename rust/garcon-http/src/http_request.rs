@@ -105,6 +105,141 @@ pub fn request_url<B>(request: &Request<B>) -> Result<Url, InvalidRequestUrl> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use garcon_js::ManualClock;
+    use garcon_stores::auth::{
+        passwords::BunPasswords, store::AuthAccountStore, token::AuthTokens,
+    };
+    use http::header::{AUTHORIZATION, HeaderValue};
+    use serde_json::json;
+    use tokio_util::sync::CancellationToken;
+
+    use crate::listener::RequestBody;
+
+    const CAPABILITY: &str = "garcon_local_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    async fn authentication(root: &std::path::Path) -> HttpAuthentication {
+        let clock = Rc::new(ManualClock::new(1_700_000_000_000));
+        let store = AuthAccountStore::open(root.to_str().unwrap(), clock.clone())
+            .await
+            .unwrap();
+        HttpAuthentication::new(
+            Rc::new(AuthService::new(
+                store,
+                AuthTokens::new("30d".into(), clock.clone()),
+                Rc::new(BunPasswords),
+                clock,
+            )),
+            CAPABILITY.into(),
+        )
+    }
+
+    fn bearer(token: &[u8]) -> HttpRequest {
+        Request::builder()
+            .header(AUTHORIZATION, HeaderValue::from_bytes(token).unwrap())
+            .body(RequestBody::buffered(
+                Default::default(),
+                CancellationToken::new(),
+            ))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn returns_401_when_bearer_token_is_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = authentication(root.path()).await;
+        let request = Request::new(RequestBody::buffered(
+            Default::default(),
+            CancellationToken::new(),
+        ));
+        let response = auth.authenticate(&request).await.err().unwrap();
+        assert_eq!(response.status(), 401);
+        assert_eq!(
+            response_json(&response)["errorCode"],
+            "AUTH_SESSION_INVALID"
+        );
+    }
+
+    #[tokio::test]
+    async fn returns_401_when_bearer_token_is_invalid() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = authentication(root.path()).await;
+        let response = auth
+            .authenticate(&bearer(b"Bearer malformed-token"))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(response.status(), 401);
+        assert_eq!(response_json(&response)["error"], "Invalid token");
+    }
+
+    fn response_json(response: &RouteResponse) -> serde_json::Value {
+        garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn accepts_the_process_scoped_local_capability_before_jwt_verification() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = authentication(root.path()).await;
+        let request = bearer(format!("Bearer {CAPABILITY}").as_bytes());
+        assert!(matches!(
+            auth.authenticate(&request).await,
+            Ok(ServerPrincipal::Local)
+        ));
+    }
+
+    #[tokio::test]
+    async fn rejects_a_unicode_token_with_equal_character_length_without_throwing() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = authentication(root.path()).await;
+        let token = format!("Bearer garcon_local_\u{e9}{}", "a".repeat(42));
+        assert_eq!(token.chars().count(), "Bearer ".len() + CAPABILITY.len());
+        let header: Vec<u8> = token.chars().map(|ch| u8::try_from(ch).unwrap()).collect();
+        let response = auth.authenticate(&bearer(&header)).await.err().unwrap();
+        assert_eq!(response.status(), 401);
+        assert_eq!(
+            response_json(&response)["errorCode"],
+            "AUTH_SESSION_INVALID"
+        );
+    }
+
+    #[tokio::test]
+    async fn returns_a_trusted_principal_from_verified_claims() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = authentication(root.path()).await;
+        let session = auth
+            .service
+            .register(
+                &json!({
+                    "username": "fixture", "password": "synthetic-passphrase",
+                }),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let claims = auth
+            .service
+            .tokens
+            .verify_auth_token_claims(&auth.service.store, Some(&session.token))
+            .await
+            .unwrap()
+            .unwrap();
+        let request = bearer(format!("Bearer {}", session.token).as_bytes());
+        let Ok(ServerPrincipal::Authenticated {
+            owner_key,
+            credential_revision,
+            session_id,
+            username,
+            expires_at_ms,
+        }) = auth.authenticate(&request).await
+        else {
+            panic!("a current authenticated session must produce a browser principal");
+        };
+        assert_eq!(owner_key, "fixture");
+        assert_eq!(username, "fixture");
+        assert_eq!(credential_revision, 1);
+        assert_eq!(session_id, claims.identity.session_id);
+        assert_eq!(expires_at_ms, claims.expires_at_ms);
+    }
 
     #[test]
     fn takes_the_first_host_and_normalizes_the_handler_url_after_routing() {
