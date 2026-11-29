@@ -2,10 +2,8 @@
 
 use std::future::Future;
 
-use garcon_js::number_to_string;
+use garcon_js::{number_to_string, timer_delay};
 use tokio::task::{JoinError, JoinHandle};
-
-use crate::event_loop_stalls::timer_interval;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
@@ -38,7 +36,7 @@ pub fn with_promise_timeout<T, E>(
     label: impl Into<String>,
 ) -> impl Future<Output = Result<T, TimedWorkError<E>>> {
     let label = label.into();
-    let timer = tokio::time::sleep(timer_interval(timeout_ms));
+    let timer = tokio::time::sleep(timer_delay(timeout_ms));
     async move {
         tokio::select! {
             biased;

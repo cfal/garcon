@@ -16,7 +16,9 @@ use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use tokio::sync::Mutex;
 
-use crate::cancellation::{abort_error, check_cancelled};
+use garcon_base::errors::abort_error;
+
+use crate::cancellation::check_cancelled;
 
 use super::git_domain_error::GitDomainError;
 use super::review_diff_batch::{
@@ -80,7 +82,7 @@ impl GitReviewDocumentOperations {
             let guard = if let Some(signal) = context.signal {
                 tokio::select! {
                     biased;
-                    () = signal.cancelled() => return Err(abort_error("The operation was aborted.").into()),
+                    () = signal.cancelled() => return Err(abort_error()),
                     guard = self.prefetch.lock() => guard,
                 }
             } else {

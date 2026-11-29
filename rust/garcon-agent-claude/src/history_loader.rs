@@ -29,14 +29,13 @@ use garcon_interface::{
 };
 use garcon_js::{
     date_parse::date_parse,
-    json::{Opaque, stringify},
+    json::{Opaque, is_truthy, stringify},
     trim,
 };
 use indexmap::IndexSet;
 use serde_json::Value;
 
 use crate::{
-    cli_protocol::truthy,
     compaction::{CompactionInfo, extract_compaction_summary, parse_compact_metadata},
     tool_result_converter::claude_tool_result_content,
     tool_use_converter::convert_claude_tool_use,
@@ -50,7 +49,7 @@ pub fn parse_claude_jsonl_entry_with_source(
     let JsonlLineResult::Value { value, .. } = parse_first_jsonl_value(line) else {
         return None;
     };
-    truthy(&value["sessionId"]).then(|| sourced_entry(value, line_number))
+    is_truthy(&value["sessionId"]).then(|| sourced_entry(value, line_number))
 }
 
 fn parse_strict_claude_jsonl_entry_with_source(
@@ -66,7 +65,7 @@ fn parse_strict_claude_jsonl_entry_with_source(
         } => value,
         _ => return Err(format!("Claude transcript record {line_number} is invalid").into()),
     };
-    if !truthy(&value["sessionId"]) {
+    if !is_truthy(&value["sessionId"]) {
         return Ok(None);
     }
     assert_importable_claude_entry(&value, line_number)?;
@@ -339,7 +338,7 @@ impl ClaudeEntryConverter {
         if kind == Some("system") {
             return Ok(());
         }
-        if truthy(&value["isCompactSummary"]) {
+        if is_truthy(&value["isCompactSummary"]) {
             let text = get_message_text(content);
             if !text.is_empty() {
                 let info = self.compactions.next().unwrap_or(CompactionInfo {
@@ -357,12 +356,12 @@ impl ClaudeEntryConverter {
             }
             return Ok(());
         }
-        if truthy(&value["isMeta"]) {
+        if is_truthy(&value["isMeta"]) {
             return Ok(());
         }
-        if truthy(&value["isApiErrorMessage"]) {
+        if is_truthy(&value["isApiErrorMessage"]) {
             let error = &value["error"];
-            let text = if truthy(error) {
+            let text = if is_truthy(error) {
                 error
                     .as_str()
                     .map_or_else(|| stringify(error), str::to_owned)
@@ -397,7 +396,7 @@ impl ClaudeEntryConverter {
                                 .as_ref(),
                             metadata.cloned().map(Opaque::from_value).as_ref(),
                         ),
-                        truthy(&part["is_error"]),
+                        is_truthy(&part["is_error"]),
                         None,
                     )));
                 }
@@ -407,7 +406,7 @@ impl ClaudeEntryConverter {
                     push(user(&timestamp, &text));
                 }
             }
-        } else if message["role"] == "assistant" && truthy(content) {
+        } else if message["role"] == "assistant" && is_truthy(content) {
             if let Some(content) = content.as_str() {
                 if !trim(content).is_empty() && !is_system_assistant_message(content) {
                     push(assistant(content));

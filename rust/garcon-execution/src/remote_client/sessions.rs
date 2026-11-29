@@ -15,7 +15,7 @@ use garcon_interface::{
     execution_runtime::{ExecutorAvailability, ExecutorInfo},
     resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult},
 };
-use garcon_js::{json::Opaque, performance_now_ms};
+use garcon_js::{json::Opaque, performance_now_ms, timer_delay};
 use garcon_link::{
     limits::BULK_ACQUIRE_TIMEOUT_MS,
     rpc::{DEFAULT_RPC_TIMEOUT_MS, ExecutorRpc, RpcCallOptions, RpcTimeout},
@@ -397,13 +397,4 @@ fn as_instant(deadline: f64) -> Option<Instant> {
     let delay =
         Duration::try_from_secs_f64(((deadline - performance_now_ms()) / 1_000.0).max(0.0)).ok()?;
     Instant::now().checked_add(delay)
-}
-
-fn timer_delay(ms: f64) -> Duration {
-    let ms = if (1.0..=f64::from(i32::MAX)).contains(&ms) {
-        ms as u64
-    } else {
-        1
-    };
-    Duration::from_millis(ms)
 }

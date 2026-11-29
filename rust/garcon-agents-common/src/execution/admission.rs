@@ -1,6 +1,6 @@
 //! Ports `server-agents/common/src/execution/admission.ts`.
 
-use garcon_base::errors::NamedError;
+use garcon_base::errors::abort_error;
 use garcon_interface::{
     execution::AgentExecutionAdmission,
     resources::{ExecutorCallOptions, ExecutorResult},
@@ -18,12 +18,7 @@ pub async fn mark_execution_started(admission: &dyn AgentExecutionAdmission) -> 
 
 pub(crate) fn check_signal(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
     if signal.is_some_and(CancellationToken::is_cancelled) {
-        return Err(NamedError {
-            name: "AbortError".to_owned(),
-            message: "The operation was aborted.".to_owned(),
-            code: None,
-        }
-        .into());
+        return Err(abort_error());
     }
     Ok(())
 }

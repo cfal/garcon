@@ -17,7 +17,7 @@ use crate::search::{
 use async_trait::async_trait;
 use garcon_base::{
     KeyedLock,
-    errors::NamedError,
+    errors::abort_error,
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_logger},
     unhandled_rejection_policy::install_unhandled_rejection_policy,
@@ -224,12 +224,7 @@ pub(crate) async fn start_chat_surface(
                 let access = provider_access.clone();
                 Box::pin(async move {
                     if request.signal.is_cancelled() {
-                        return Err(NamedError {
-                            name: "AbortError".into(),
-                            message: "The operation was aborted.".into(),
-                            code: None,
-                        }
-                        .into());
+                        return Err(abort_error());
                     }
                     Ok(Some(
                         access.resolve_credential(&executor, &request.reference)?,

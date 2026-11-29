@@ -1,6 +1,6 @@
 use garcon_js::{
     is_safe_integer,
-    json::{Opaque, as_number},
+    json::{Opaque, as_number, is_truthy},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -94,7 +94,7 @@ impl ToolResultMessage {
             .cloned()
             .unwrap_or_else(|| Value::Object(Map::new()))
             .into();
-        let is_error = data.get("isError").is_some_and(truthy);
+        let is_error = data.get("isError").is_some_and(is_truthy);
         Self::new(timestamp, tool_id, content, is_error, primary_text_items)
     }
 }
@@ -122,16 +122,6 @@ fn parse_primary_text_items(
         indices.push(index);
     }
     Some(indices)
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(value) => !value.is_empty(),
-        Value::Number(_) => as_number(value).is_some_and(|value| value != 0.0 && !value.is_nan()),
-        Value::Array(_) | Value::Object(_) => true,
-    }
 }
 
 #[cfg(test)]
