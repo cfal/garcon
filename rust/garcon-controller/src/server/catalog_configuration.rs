@@ -2,7 +2,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{
-    project_resolution::{ProjectInspectOptions, ProjectInspector, ProjectResolution},
+    project_resolution::ProjectResolution,
     ws_events::{PreamblesInvalidatedMessage, SnippetsInvalidatedMessage},
 };
 use garcon_execution::executor_manager::ExecutorManager;
@@ -19,7 +19,10 @@ use garcon_http::{
 };
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_js::{Clock, OptionalNullable};
-use garcon_stores::preambles::service::PreambleService;
+use garcon_stores::preambles::{
+    project_path_service::{ProjectInspectOptions, ProjectInspector},
+    service::PreambleService,
+};
 use garcon_stores::snippets::{
     service::{SnippetChat, SnippetService},
     setup::{SnippetAndPreambleStores, initialize_snippet_and_preamble_stores},
