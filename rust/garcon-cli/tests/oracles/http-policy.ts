@@ -247,9 +247,11 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
     case '/api/v1/chats/permissions/decision': {
       const parsed = JSON.parse(body);
       if (mode === 'control-permission-unknown') return Response.json({ error: 'Synthetic delivery unknown', errorCode: 'PERMISSION_DECISION_OUTCOME_UNKNOWN' }, { status: 503 });
-      if (mode === 'control-permission-invalid') return Response.json({ error: 'Synthetic invalid decision', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
+      if (mode === 'control-permission-invalid' || mode === 'control-permission-answer-invalid') {
+        return Response.json({ error: 'Synthetic invalid decision', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
+      }
       return Response.json({ success: true, commandType: 'permission-decision', chatId, clientRequestId: parsed.clientRequestId,
-        status: 'accepted', acceptedAt: startedAt });
+        status: mode === 'control-permission-answer-text' ? 'duplicate' : 'accepted', acceptedAt: startedAt });
     }
     case '/api/v1/app/session-name': {
       if (mode === 'consult-title-rejected') return Response.json({ error: 'Synthetic title rejection', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
@@ -356,7 +358,7 @@ try {
   const output = [];
   const rust = rustBinary ? [rustBinary, '--config-dir', root, '--runtime', 'controller'] : undefined;
   for (mode of ['argv-help', 'argv-version', 'argv-empty', 'argv-invalid-runtime', 'argv-duplicate', 'argv-unknown-option',
-    'argv-rejected-option', 'argv-remote-cwd', 'argv-invalid-answer', 'argv-bad-categories']) {
+    'argv-rejected-option', 'argv-remote-cwd', 'argv-invalid-answer', 'argv-malformed-answer', 'argv-bad-categories']) {
     const invocation: Record<string, string[]> = {
       'argv-help': ['--help'], 'argv-version': ['--version'], 'argv-empty': [],
       'argv-invalid-runtime': ['--runtime', 'garcon', 'list', 'agents'], 'argv-duplicate': ['list', 'agents', '--agent', 'one', '--agent', 'two'],
@@ -364,6 +366,7 @@ try {
       'argv-remote-cwd': ['--config-dir', root, '--runtime', 'controller', 'start', '--executor', executorId,
         '--cwd', 'relative', '--agent', 'codex', '--model', 'synthetic-model', 'Synthetic prompt'],
       'argv-invalid-answer': ['permission-answer', chatId, 'occurrence', '--answers', '[]'],
+      'argv-malformed-answer': ['permission-answer', chatId, 'occurrence', '--answers', 'not-json'],
       'argv-bad-categories': ['read', chatId, '1', '--include', 'reasoning,'],
     };
     if (rustBinary) {
@@ -600,12 +603,13 @@ try {
     }
   }
   for (mode of ['control-run', 'control-busy', 'control-steer', 'control-steer-definite', 'control-flip', 'control-stop', 'control-stop-failed',
-    'control-permission', 'control-permission-unknown', 'control-permission-invalid', 'control-permission-answer']) {
+    'control-permission', 'control-permission-unknown', 'control-permission-invalid', 'control-permission-answer',
+    'control-permission-answer-text', 'control-permission-answer-invalid']) {
     const args = mode.startsWith('control-permission')
-      ? [...(mode === 'control-permission-answer'
+      ? [...(mode.startsWith('control-permission-answer')
           ? ['permission-answer', chatId, 'permission-1', '--answers', '[{"questionId":"q","selectedOptionIds":[],"text":"Synthetic answer"}]']
-          : ['permission-decision', chatId, 'permission-1', 'deny']),
-        '--run', 'run-1', '--server-instance', instanceId, '--json']
+          : ['permission-decision', chatId, 'permission-1', mode === 'control-permission-invalid' ? 'allow' : 'deny']),
+        '--run', 'run-1', '--server-instance', instanceId, ...(mode.endsWith('-text') ? [] : ['--json'])]
       : mode.startsWith('control-stop') ? ['stop', chatId, '--json'] : ['resume-async', chatId, 'Synthetic follow-up',
         ...(mode !== 'control-busy' ? ['--allow-steer', '--json'] : [])];
     const original = await run([...base, ...args]);
