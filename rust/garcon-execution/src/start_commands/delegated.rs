@@ -39,9 +39,27 @@ use garcon_ledger::{
     store::{TranscriptReadSignal, TranscriptWatermark},
 };
 use tokio::sync::oneshot;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-pub struct DelegatedStartCommands(pub Rc<StartCommands>);
+pub struct DelegatedStartCommands {
+    commands: Rc<StartCommands>,
+    progress_tasks: TaskTracker,
+}
+
+pub(super) struct DelegatedLaunch {
+    pub signal: CancellationToken,
+    pub ready: oneshot::Receiver<()>,
+    pub progress_tasks: TaskTracker,
+}
+
+impl DelegatedStartCommands {
+    pub fn new(commands: Rc<StartCommands>, progress_tasks: TaskTracker) -> Self {
+        Self {
+            commands,
+            progress_tasks,
+        }
+    }
+}
 
 #[async_trait(?Send)]
 impl AgentStartCommands for DelegatedStartCommands {
@@ -51,8 +69,8 @@ impl AgentStartCommands for DelegatedStartCommands {
         signal: &CancellationToken,
         deadline: f64,
     ) -> Result<AcceptedAgentStart, AgentStartFailure> {
-        self.0
-            .submit_agent_command_start_locked(input, signal, deadline)
+        self.commands
+            .submit_agent_command_start_locked(input, signal, deadline, self.progress_tasks.clone())
             .await
             .map_err(start_failure)
     }
@@ -64,6 +82,7 @@ impl StartCommands {
         input: AgentStartRequest<'_>,
         signal: &CancellationToken,
         deadline: f64,
+        progress_tasks: TaskTracker,
     ) -> ExecutionOperationResult<AcceptedAgentStart> {
         check_signal(Some(signal))?;
         self.support.require_chat(input.parent_chat_id)?;
@@ -137,7 +156,15 @@ impl StartCommands {
         check_signal(Some(signal))?;
         let (start, ready) = oneshot::channel();
         let record = self
-            .admit_start(normalized, deadline, Some((signal.clone(), ready)))
+            .admit_start(
+                normalized,
+                deadline,
+                Some(DelegatedLaunch {
+                    signal: signal.clone(),
+                    ready,
+                    progress_tasks,
+                }),
+            )
             .await?;
         let turn_id = record
             .turn_id
@@ -247,7 +274,7 @@ pub(super) async fn dispatch(
     command: String,
     mut options: StartSessionOptions,
     admission: Rc<dyn AgentExecutionAdmission>,
-    ready: oneshot::Receiver<()>,
+    launch: DelegatedLaunch,
 ) -> ExecutionOperationResult<()> {
     let progress = AgentStartProgress::new(
         Rc::new(AgentCommandLedgerNotices {
@@ -261,9 +288,10 @@ pub(super) async fn dispatch(
             .as_deref()
             .ok_or("Accepted start has no turn identity")?,
         admission.signal().clone(),
+        launch.progress_tasks,
     )?;
     let result = async {
-        ready.await.map_err(|_| LockAborted)?;
+        launch.ready.await.map_err(|_| LockAborted)?;
         assert_execution_admission_open(Some(admission.as_ref()), || Box::new(LockAborted))?;
         progress.report(AgentStartProgressPhase::PreparingContext, None)?;
         options.on_context_preparation = Some(Rc::new({

@@ -24,7 +24,7 @@ use garcon_ledger::{
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
     sqlite_operations::LedgerResult,
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::agent_command_replies::{AgentCommandNotice, AgentCommandNotices};
 
@@ -36,7 +36,8 @@ pub struct AgentStartProgress {
     last_phase: Cell<Option<AgentStartProgressPhase>>,
     signal: CancellationToken,
     done: CancellationToken,
-    unsubscribe: RefCell<Option<Subscription>>,
+    tasks: TaskTracker,
+    subscription: RefCell<Option<Subscription>>,
 }
 
 impl AgentStartProgress {
@@ -46,6 +47,7 @@ impl AgentStartProgress {
         chat_id: &str,
         turn_id: &str,
         signal: CancellationToken,
+        tasks: TaskTracker,
     ) -> LedgerResult<Rc<Self>> {
         let view_id = notices
             .existing_current_view(chat_id)?
@@ -58,22 +60,22 @@ impl AgentStartProgress {
             last_phase: Cell::new(None),
             signal,
             done: CancellationToken::new(),
-            unsubscribe: RefCell::default(),
+            tasks,
+            subscription: RefCell::default(),
         });
-        progress.unsubscribe.replace(Some(ledger.subscribe(Rc::new({
-            let weak = Rc::downgrade(&progress);
-            move |event| {
-                if let Some(progress) = weak.upgrade() {
-                    progress.on_commit(&event);
-                }
-                TranscriptCommitWork::Complete(Ok(()))
+        let weak = Rc::downgrade(&progress);
+        let subscription = ledger.subscribe(Rc::new(move |event| {
+            if let Some(progress) = weak.upgrade() {
+                progress.on_commit(&event);
             }
-        }))));
+            TranscriptCommitWork::Complete(Ok(()))
+        }));
+        progress.subscription.replace(Some(subscription));
         if !progress.signal.is_cancelled() {
             let weak = Rc::downgrade(&progress);
             let done = progress.done.clone();
             let signal = progress.signal.clone();
-            tokio::task::spawn_local(async move {
+            progress.tasks.spawn_local(async move {
                 tokio::select! {
                     biased;
                     () = done.cancelled() => {},
@@ -141,7 +143,7 @@ impl AgentStartProgress {
             // Already queued commit notifications precede the abort fallback.
             let progress = self.clone();
             let explanation = explanation.map(str::to_owned);
-            tokio::task::spawn_local(async move {
+            self.tasks.spawn_local(async move {
                 progress
                     .finish_failure(AgentStartProgressPhase::Interrupted, explanation.as_deref());
             });
@@ -196,7 +198,7 @@ impl AgentStartProgress {
 
     pub fn dispose(&self) {
         self.done.cancel();
-        drop(self.unsubscribe.take());
+        drop(self.subscription.take());
     }
 }
 

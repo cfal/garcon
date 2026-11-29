@@ -3,6 +3,7 @@ import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { garconTicketResultContent, parseGarconTicketResult, ticketCommandOutcome, type GarconTicketResult } from '../../../common/garcon-ticket-result.js';
 import { ticketCommandNoticeText } from '../../../common/ticket-command-notice.js';
+import { TICKET_LIMITS } from '../../../common/tickets.js';
 import { escapeGarconXmlText } from '../../../common/garcon-command-envelope.js';
 import { parseTicketWriteResult } from '../../../common/ticket-records.js';
 import { parseTicketBootstrap, parseTicketCommentsPage, parseTicketDetail, parseTicketHistoryPage,
@@ -231,6 +232,27 @@ describe('Garcon ticket commands', () => {
         payload: { action: 'create', input: { title: 'Human ticket', project: 'Explicit group' } },
       }));
       expect(human.ticket.createdBy.kind).toBe('user');
+    });
+  }, 60_000);
+
+  test('pages markup replies by escaped envelope size instead of HTTP JSON size', async () => {
+    await withIntegrationFixture('garcon-tickets-markup-budget', async (fixture) => {
+      const emit = ticketCommands(fixture, fixture.newChatId());
+      const { ticketId } = mutation(await emit('<garcon-ticket-create ref="budget">{"title":"Synthetic budget ticket","project":"Explicit group"}</garcon-ticket-create>'));
+      const { storeId } = parseTicketBootstrap(await fixture.client.get('/api/v1/tickets/bootstrap'));
+      for (const label of ['First', 'Second']) {
+        parseTicketWriteResult(await fixture.client.post('/api/v1/tickets/mutate', {
+          expectedStoreId: storeId, requestId: crypto.randomUUID(),
+          payload: { action: 'comment', ticketId, body: `${label}: ${'&'.repeat(6000)}` },
+        }));
+      }
+      const result = await emit(`<garcon-ticket-read ticket-id="${ticketId}">{"commentLimit":2}</garcon-ticket-read>`);
+      if (result.command !== 'read' || result.status !== 'ok') throw new Error('Expected a bounded read page');
+      expect(Buffer.byteLength(garconTicketResultContent(result))).toBeLessThanOrEqual(TICKET_LIMITS.markupBytes);
+      expect(result.data.comments.items.map(({ sequence }) => sequence)).toEqual([2]);
+      expect(result.data.comments.nextBeforeSequence).toBe(2);
+      const http = parseTicketDetail(await fixture.client.get(`/api/v1/tickets/detail?ticketId=${ticketId}&commentLimit=2`));
+      expect(http.comments.items.map(({ sequence }) => sequence)).toEqual([1, 2]);
     });
   }, 60_000);
 });

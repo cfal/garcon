@@ -19,6 +19,7 @@ use garcon_ledger::{
     sqlite_operations::LedgerResult,
     store::TranscriptLedgerStore,
 };
+use tokio_util::task::TaskTracker;
 
 use crate::{
     agent_child_turn_replies::ChildTurnTerminals,
@@ -127,6 +128,7 @@ struct Controllers {
 pub struct AgentCommandComposition {
     pub inter_agent_messages: InterAgentMessageComposition,
     controllers: OnceCell<Controllers>,
+    tasks: TaskTracker,
 }
 
 impl AgentCommandComposition {
@@ -151,6 +153,7 @@ impl AgentCommandComposition {
             execution: options.control,
             chat_mutation_lock: options.chat_mutation_lock.clone(),
             clock: options.clock,
+            tasks: self.tasks.clone(),
         };
         let context = |setting| AgentCommandContext {
             replies: replies.clone(),
@@ -191,6 +194,7 @@ impl AgentCommandComposition {
                 execution: options.discovery_execution,
                 notices: options.notices.clone(),
                 is_enabled: enabled(|settings| settings.chat_id_discovery),
+                tasks: self.tasks.clone(),
                 on_error: Some(Rc::new(|error, chat_id| {
                     create_logger("agent-commands").warn(&format!(
                         "Chat ID auto-discovery delivery failed: chatId={chat_id} reason={error}"
@@ -206,6 +210,7 @@ impl AgentCommandComposition {
                 notices: options.notices,
                 chat_mutation_lock: options.chat_mutation_lock,
                 is_enabled: enabled(|settings| settings.send_message),
+                tasks: self.tasks.clone(),
                 on_disposition: None,
                 on_error: None,
             })?;
@@ -342,6 +347,7 @@ impl AgentCommandComposition {
     }
 
     pub fn shutdown(&self) {
+        self.tasks.close();
         if let Some(controllers) = self.controllers.get() {
             controllers.starts.shutdown();
             controllers.resumes.shutdown();
@@ -349,6 +355,16 @@ impl AgentCommandComposition {
             controllers.schedules.shutdown();
             controllers.tickets.shutdown();
             controllers.rejections.shutdown();
+            controllers.chat_id_discovery.shutdown();
         }
+        self.inter_agent_messages.shutdown();
+    }
+
+    pub async fn drain(&self) {
+        self.tasks.wait().await;
+    }
+
+    pub fn tasks(&self) -> TaskTracker {
+        self.tasks.clone()
     }
 }

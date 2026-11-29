@@ -488,7 +488,7 @@ async fn bind_controller(
                 workspace: lease.workspace_dir(),
                 execution: &chats.execution,
                 registry: chats.registry(),
-                chat_ids,
+                chat_ids: chat_ids.clone(),
                 settings: chats.settings.clone(),
                 metadata: chats.execution.start_commands.metadata.clone(),
                 sockets: chats.sockets.clone(),
@@ -512,7 +512,6 @@ async fn bind_controller(
             move |executor_id| manager.upgrade()?.inbound_link(executor_id)
         })?));
     let settings = chats.settings.clone();
-    scheduled.start().await?;
     let folder_routes = create_folder_routes(&settings, clock.clone());
     let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
     let session_name_routes = create_session_name_routes(&settings, chats.registry());
@@ -594,9 +593,18 @@ async fn bind_controller(
                 sockets.publish(CHAT_TOPIC, &payload.into());
                 Ok(())
             })),
-            clock,
+            clock: clock.clone(),
         },
     )));
+    chats.bind_agent_commands(
+        clock,
+        chat_ids,
+        scheduled,
+        tickets.clone(),
+        garcon_stores::api_providers::service::ApiProviderService::new(providers.access()),
+    )?;
+    // A due schedule can start a turn as soon as the scheduler starts.
+    scheduled.start().await?;
     let idle = config.http_idle_timeout_seconds.0;
     let git_budget_ms = if idle > 0.0 {
         (idle * 1000.0 - 2000.0).max(1000.0)
