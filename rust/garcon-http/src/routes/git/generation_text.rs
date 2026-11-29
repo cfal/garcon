@@ -361,6 +361,18 @@ mod tests {
     }
 
     #[test]
+    fn keeps_up_to_eighty_thousand_diff_characters_in_generated_commit_message_prompts() {
+        let diff = format!("{}after-limit-marker", "a".repeat(80_000));
+        let prompt = commit_prompt(&["a.txt".into()], &diff, "");
+        let start = prompt.find("Diff excerpt:\n").unwrap() + "Diff excerpt:\n".len();
+        let end = start
+            + prompt[start..]
+                .find("\n\nReturn only the commit message now.")
+                .unwrap();
+        assert_eq!(&prompt[start..end], "a".repeat(80_000));
+    }
+
+    #[test]
     fn strips_presentation_without_accepting_bad_names() {
         assert_eq!(
             normalize_commit_message("Here you go\n```\n# fix(area): repair\n\n\nDetail\n```"),

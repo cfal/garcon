@@ -119,6 +119,7 @@ impl CommitGeneration for Execution {
             "agent": options.agent_id, "executor": options.executor_id, "model": options.model,
             "effort": options.thinking_mode, "prompt": prompt,
             "provider": options.api_provider_id, "endpoint": options.model_endpoint_id,
+            "timeoutMs": options.timeout_ms,
             "protocol": selected.and_then(|endpoint| endpoint.protocol),
         })));
         self.reply.borrow_mut().take().expect("one model query")
@@ -265,6 +266,28 @@ async fn selects_repository_and_explicit_model_executors_independently() {
         query(&calls, REPO, GENERATOR, "codex")["model"],
         "synthetic"
     );
+}
+
+#[tokio::test]
+async fn passes_selected_diff_and_model_options_without_a_repository_path() {
+    let diff = "diff --git a/pkg/sample/a.ts b/pkg/sample/a.ts\n+alpha\n\
+                diff --git a/pkg/sample/b.ts b/pkg/sample/b.ts\n+beta";
+    let (status, body, calls) = post_with_reply(
+        json!({"agentId":"claude","model":"sonnet"}),
+        json!({"executorId": REPO, "thinkingMode":"max"}),
+        false,
+        None,
+        ModelReply {
+            diff,
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let options = query(&calls, REPO, "local", "claude");
+    assert!(options["prompt"].as_str().unwrap().contains(diff));
+    assert_eq!(options["effort"], "max");
+    assert_eq!(options["timeoutMs"].as_f64(), Some(110_000.0));
 }
 
 #[tokio::test]
