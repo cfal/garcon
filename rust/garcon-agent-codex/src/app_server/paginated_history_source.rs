@@ -419,3 +419,100 @@ async fn step(steps: &mut EventLoopSteps) {
         steps.next().await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::protocol::parse_codex_thread_item;
+    use super::*;
+    use std::{cell::Cell, future::poll_fn, pin::pin};
+
+    async fn run_in_bounded_steps<F: Future>(future: F, clock: &Cell<f64>) -> F::Output {
+        let mut future = pin!(future);
+        let mut pauses = 0;
+        let result = poll_fn(|cx| {
+            let before = clock.get();
+            let progress = future.as_mut().poll(cx);
+            assert!(
+                clock.get() - before < 50.0,
+                "a single poll exceeded the work budget"
+            );
+            pauses += usize::from(progress.is_pending());
+            progress
+        })
+        .await;
+        assert!(pauses > 1, "long history must yield throughout the pass");
+        result
+    }
+
+    #[tokio::test]
+    async fn converts_every_item_in_provider_order_without_holding_the_event_loop_for_the_whole_history()
+     {
+        const TURNS: usize = 20_000;
+        const AT: &str = "2026-07-20T00:00:00.000Z";
+        let mut turns = Vec::with_capacity(TURNS);
+        let mut ordinals = HashMap::with_capacity(TURNS);
+        let mut items = Vec::with_capacity(2 * TURNS);
+        for index in 0..TURNS {
+            let turn_id = format!("turn-{index}");
+            ordinals.insert(turn_id.clone(), index);
+            for payload in [
+                json!({
+                    "type": "userMessage", "id": format!("user-{index}"),
+                    "content": [{"type": "text", "text": format!("Synthetic request {index}")}],
+                }),
+                json!({
+                    "type": "agentMessage", "id": format!("agent-{index}"),
+                    "text": format!("Synthetic answer {index}"), "phase": null, "memoryCitation": null,
+                }),
+            ] {
+                items.push(ThreadItemEntry {
+                    turn_id: turn_id.clone(),
+                    item: parse_codex_thread_item(&payload, "synthetic item").unwrap(),
+                });
+            }
+            turns.push(TurnShell {
+                id: turn_id,
+                timestamp: AT.to_owned(),
+            });
+        }
+
+        // The clock makes each pass cross the step budget without relying on host load.
+        let now = Rc::new(Cell::new(0.0));
+        let clock = now.clone();
+        let mut steps = EventLoopSteps::with_clock("codex-paginated-history", move || {
+            let time = clock.get() + 0.25;
+            clock.set(time);
+            time
+        });
+        let converted = run_in_bounded_steps(
+            convert_provider_items(items, &turns, &ordinals, &mut steps),
+            &now,
+        )
+        .await
+        .unwrap();
+        let messages = run_in_bounded_steps(
+            merge_evidence(
+                &turns,
+                &ordinals,
+                converted,
+                CodexPaginatedItemEvidence::default(),
+                &mut steps,
+            ),
+            &now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(messages.len(), TURNS * 2);
+        let (pairs, remainder) = messages.as_chunks::<2>();
+        assert!(remainder.is_empty());
+        for (index, pair) in pairs.iter().enumerate() {
+            let (ChatMessage::User(user), ChatMessage::Assistant(assistant)) =
+                (&pair[0].value, &pair[1].value)
+            else {
+                panic!("unexpected message order at turn {index}");
+            };
+            assert_eq!(user.content, format!("Synthetic request {index}"));
+            assert_eq!(assistant.content, format!("Synthetic answer {index}"));
+        }
+    }
+}

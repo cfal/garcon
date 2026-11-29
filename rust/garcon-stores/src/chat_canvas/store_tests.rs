@@ -227,6 +227,53 @@ async fn isolates_directories_and_symlink_loops_named_as_canvas_files() {
 }
 
 #[tokio::test]
+async fn returns_deletion_404_before_any_canvas_directory_exists() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store =
+                CanvasStore::new(root.path().to_str().unwrap(), Rc::new(ManualClock::new(0)));
+            let error = store.remove("absent".into(), 1).await.unwrap_err();
+            let error = error.downcast_ref::<CanvasError>().unwrap();
+            assert_eq!((error.status, error.code), (404, "CANVAS_NOT_FOUND"));
+            assert!(
+                !fs::try_exists(root.path().join("chat-canvases"))
+                    .await
+                    .unwrap()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn refuses_path_traversal_and_never_overwrites_malformed_or_future_documents() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store =
+                CanvasStore::new(root.path().to_str().unwrap(), Rc::new(ManualClock::new(0)));
+            let error = store.get("../outside").await.unwrap_err();
+            let error = error.downcast_ref::<CanvasError>().unwrap();
+            assert_eq!((error.status, error.code), (400, "CANVAS_INVALID"));
+            store
+                .create("board".into(), content("Canvas"))
+                .await
+                .unwrap();
+            let path = root.path().join("chat-canvases/board.json");
+            for raw in [b"{broken".as_slice(), br#"{"version":99}"#] {
+                fs::write(&path, raw).await.unwrap();
+                let error = store
+                    .update("board".into(), 1, content("Replacement"))
+                    .await
+                    .unwrap_err();
+                assert_eq!(code(error), "CANVAS_CORRUPT");
+                assert_eq!(fs::read(&path).await.unwrap(), raw);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn unavailable_entries_are_preserved_and_count_toward_the_shared_limit() {
     LocalSet::new()
         .run_until(async {

@@ -228,3 +228,41 @@ fn paginated_fork_unsupported() -> AgentIntegrationError {
         ])),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_js::Number;
+
+    #[test]
+    fn matches_only_the_pinned_app_server_missing_rollout_error() {
+        let thread_id = "00000000-0000-4000-8000-000000000001";
+        let missing_rollout = format!("no rollout found for thread id {thread_id}");
+        for (message, code, expected) in [
+            (missing_rollout.clone(), -32600.0, true),
+            (missing_rollout.clone(), -32602.0, false),
+            (format!("thread not found: {thread_id}"), -32600.0, false),
+            (
+                "failed to resolve rollout path `/synthetic/missing.jsonl`: file does not exist"
+                    .to_owned(),
+                -32600.0,
+                true,
+            ),
+            (
+                format!("{missing_rollout}: permission denied"),
+                -32600.0,
+                false,
+            ),
+        ] {
+            let error = CodexAppServerRpcError {
+                message,
+                code: Number(code),
+                data: None,
+            };
+            assert_eq!(is_codex_thread_not_found(&error), expected, "{error}");
+        }
+        assert!(!is_codex_thread_not_found(&io::Error::other(
+            missing_rollout
+        )));
+    }
+}

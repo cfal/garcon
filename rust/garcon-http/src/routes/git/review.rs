@@ -290,3 +290,49 @@ pub(super) fn trace_response(
         .header("server-timing", timing)
         .body(Some(Bytes::from(body)))?)
 }
+
+#[cfg(test)]
+mod tests {
+    use garcon_contract::git_diagnostics::{GitCommandDiagnostics, GitReviewRouteMetrics};
+
+    use super::*;
+
+    #[test]
+    fn reports_safe_total_git_phase_and_serialization_timings() {
+        let result = json!({"status":"ready"});
+        let diagnostics = GitOperationDiagnostics {
+            commands: vec![GitCommandDiagnostics {
+                command: "diff -- synthetic-private-path".into(),
+                duration_ms: Number(4.0),
+                stdout_bytes: Number(12.0),
+                stderr_bytes: Number(0.0),
+            }],
+            metrics: GitReviewRouteMetrics {
+                phases: vec![GitReviewRoutePhase {
+                    name: GitReviewRoutePhaseName::Resolve,
+                    duration_ms: Number(2.5),
+                }],
+                file_count: Some(Number(1.0)),
+                row_count: Some(Number(2.0)),
+                cache_hits: None,
+                batch_count: None,
+                bisection_count: None,
+            },
+        };
+        let reply = trace_response(
+            GitMethod::GetReviewDocumentFileBodies,
+            &result,
+            Some(diagnostics),
+            Instant::now(),
+        )
+        .unwrap();
+        assert_eq!(reply.headers()[CONTENT_TYPE], "application/json");
+        let timing = reply.headers()["server-timing"].to_str().unwrap();
+        let expected = regex::Regex::new(r"^total;dur=[0-9]+\.[0-9], git;dur=4\.0, resolve;dur=2\.5, serialize;dur=[0-9]+\.[0-9]$").unwrap();
+        assert!(expected.is_match(timing), "{timing}");
+        assert_eq!(
+            garcon_js::json::from_slice::<Value>(reply.body().as_ref().unwrap()).unwrap(),
+            result
+        );
+    }
+}

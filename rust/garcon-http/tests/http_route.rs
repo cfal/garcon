@@ -96,6 +96,47 @@ const HOST: &str = "Host: localhost\r\n";
 const AUTHORIZED: &str = "Host: localhost\r\nAuthorization: Bearer fixture\r\n";
 
 #[tokio::test]
+async fn preserves_missing_file_errors_despite_a_range_header() {
+    LocalSet::new()
+        .run_until(async {
+            let missing = Route::new(
+                RouteMetadata {
+                    no_auth: true,
+                    ..Default::default()
+                },
+                |_, _, _| async {
+                    Ok(Response::builder()
+                        .status(404)
+                        .header("content-length", "9")
+                        .body(Some(bytes::Bytes::from_static(b"Not found")))
+                        .unwrap())
+                },
+            );
+            let router = HttpRouter::new(
+                [("/missing.txt".into(), [(Method::GET, missing)].into())].into(),
+                options(Rc::new(Cell::new(false)), false),
+                Rc::new(FixtureAuth),
+            )
+            .unwrap();
+            let (addr, shutdown) = start(router).await;
+            let reply = exchange(
+                addr,
+                "GET",
+                "/tools/missing.txt",
+                "Host: localhost\r\nRange: bytes=0-2\r\n",
+            )
+            .await;
+            shutdown.cancel();
+            let (headers, body) = reply.split_once("\r\n\r\n").unwrap();
+            assert!(headers.starts_with("HTTP/1.1 404 "), "{headers}");
+            assert!(!headers.contains("\r\ncontent-range:"), "{headers}");
+            assert!(!headers.contains("\r\ncontent-encoding:"), "{headers}");
+            assert_eq!(body, "Not found");
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
     use garcon_http::{file_response::FileResponseBody, http_route_types::RouteBody};
     use http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG};
