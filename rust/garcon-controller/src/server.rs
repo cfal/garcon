@@ -3,6 +3,8 @@ mod executor_routes;
 mod generation_routes;
 mod provider_catalog_routes;
 mod provider_utility_routes;
+#[cfg(test)]
+mod reverse_cli_startup_test;
 mod runtime_environment;
 mod unavailable_local_executor;
 
@@ -654,6 +656,8 @@ async fn bind_listener(
         config.http_idle_timeout_seconds.0 as u8,
     )
     .await?;
+    #[cfg(test)]
+    reverse_cli_startup_test::pause_listener_bind().await;
     let address = listener.local_addr()?;
     let origin = config
         .runtime_origin
@@ -682,7 +686,7 @@ mod tests {
     use tokio::net::TcpStream;
     use tokio::task::LocalSet;
 
-    fn config(root: &Path) -> ServerConfig {
+    pub(super) fn config(root: &Path) -> ServerConfig {
         let args = vec![
             "--port=0".to_string(),
             "--base-path=/fixture".to_string(),

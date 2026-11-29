@@ -1374,6 +1374,7 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "garcon-ledger",
+ "garcon-link",
  "garcon-outbound",
  "garcon-search",
  "garcon-stores",
