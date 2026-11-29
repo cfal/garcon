@@ -8,13 +8,16 @@ use garcon_agents_common::shared::history_loader_utils::{
 };
 use garcon_base::errors::{ErrorInput, has_node_error_code};
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{json::from_str, path::native};
+use garcon_js::{
+    json::{from_str, is_truthy},
+    path::native,
+};
 use regex::Regex;
 use serde_json::Value;
 use tokio::fs;
 use url::Url;
 
-use crate::{config::PiConfig, session_projection::truthy};
+use crate::config::PiConfig;
 
 static NATIVE_NAME: LazyLock<Regex> = LazyLock::new(|| {
     // INFALLIBLE: the pattern is static.
@@ -261,7 +264,7 @@ async fn read_session_header(file: &str) -> ExecutorResult<Value> {
     pin_mut!(entries);
     while let Some(entry) = entries.try_next().await? {
         match from_str::<Value>(&entry.line) {
-            Ok(value) if truthy(&value) => return Ok(value),
+            Ok(value) if is_truthy(&value) => return Ok(value),
             Ok(_) => {}
             Err(error) => {
                 parse_error.get_or_insert(error);

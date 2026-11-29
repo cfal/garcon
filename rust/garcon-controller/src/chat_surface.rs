@@ -219,6 +219,7 @@ pub(crate) struct ChatReadSurface {
     pub processing: Rc<ChatProcessingActivity>,
     pub resend_candidates: Rc<ResendCandidates>,
     pub feeds: Rc<ChatTransientFeedStore>,
+    pub last_selected: Rc<InMemoryLastSelectedChatState>,
     pub subscriptions: Rc<ChatSubscribeHandler>,
     pub session_state: Rc<ChatSessionStateHandler>,
 }
@@ -382,6 +383,7 @@ impl ChatReadStartup {
             processing,
             resend_candidates,
             feeds,
+            last_selected: selection,
             subscriptions,
             session_state,
         })

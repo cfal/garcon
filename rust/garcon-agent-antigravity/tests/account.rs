@@ -20,6 +20,8 @@ use garcon_interface::{
 };
 use serde_json::{Value, json};
 use support::{bounded, environment, executable};
+#[cfg(target_os = "linux")]
+use tokio::io::AsyncReadExt;
 use tokio::{fs, process::Command, time::sleep};
 use tokio_util::sync::CancellationToken;
 
@@ -260,10 +262,21 @@ async fn retries_native_discovery_after_the_executable_is_no_longer_busy() {
             &binary,
             "#!/bin/sh\nprintf 'fixture-model\\tFixture Model\\n'\n",
         );
-        let occupied = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&binary)
+        use std::process::Stdio;
+
+        let mut writer = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "exec 3>>\"$1\"; printf '!'; read -r _ || :",
+                "hold-open",
+            ])
+            .arg(&binary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
             .unwrap();
+        assert_eq!(writer.stdout.take().unwrap().read_u8().await.unwrap(), b'!');
         let config = AntigravityConfig::new(environment(&binary, None, None));
         let account = AntigravityAccount::new(config, logger(root.path()));
         assert_eq!(
@@ -284,7 +297,8 @@ async fn retries_native_discovery_after_the_executable_is_no_longer_busy() {
         let error = error.downcast::<AgentIntegrationError>().unwrap();
         assert_eq!(error.code, Code::UNAVAILABLE);
         assert!(error.retryable);
-        drop(occupied);
+        drop(writer.stdin.take());
+        assert!(writer.wait().await.unwrap().success());
         let snapshot = account
             .catalog
             .snapshot(catalog_request(true, true))

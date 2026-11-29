@@ -6,10 +6,10 @@ use std::pin::Pin;
 use std::task::Poll;
 
 use futures::future::pending;
-use garcon_js::number_to_string;
+use garcon_js::{number_to_string, timer_delay};
 use tokio::task::JoinError;
 
-use crate::js::{AbortSignal, SharedError, error, timer_delay};
+use crate::js::{AbortSignal, SharedError, error};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]

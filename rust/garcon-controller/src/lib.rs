@@ -12,6 +12,7 @@ pub mod execution;
 mod provider_configuration;
 pub mod pull_request_reviews;
 mod remote_settings;
+pub mod scheduled_prompts;
 pub mod search;
 pub mod server;
 pub mod telegram;

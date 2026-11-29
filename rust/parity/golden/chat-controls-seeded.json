@@ -1,0 +1,738 @@
+{
+  "scenario": "chat-controls-seeded",
+  "cases": [
+    {
+      "name": "running",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "sessions": {
+              "amp": [],
+              "antigravity": [],
+              "claude": [],
+              "codex": [],
+              "cursor": [],
+              "direct-anthropic-compatible": [],
+              "direct-openai-compatible": [],
+              "direct-openai-responses-compatible": [],
+              "factory": [],
+              "opencode": [],
+              "pi": [],
+              "shell": []
+            }
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/running"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-path",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "path is required",
+            "errorCode": "path_required",
+            "retryable": false,
+            "success": false,
+            "valid": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/validate-start"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "unknown-path",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Path does not exist",
+            "errorCode": "path_not_found",
+            "retryable": false,
+            "success": false,
+            "valid": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/validate-start?path={{projectDir}}/missing"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "valid-project",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "isGitRepo": true,
+            "valid": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/validate-start?path={{projectDir}}&executorId=local"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "unavailable-executor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Executor is unavailable",
+            "errorCode": "EXECUTOR_UNAVAILABLE",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/validate-start?path={{projectDir}}&executorId={{uuid}}"
+        },
+        "status": 503
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-invalid-lookup",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "nativeSessionId is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/lookup-native-session"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "no-native-session",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "No chat matches the native session ID",
+            "errorCode": "NATIVE_SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/lookup-native-session"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-permission-decision",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "control is invalid",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/permissions/decision"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "unknown-compact-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/compact"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "settings",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "agentSettings": {
+              "ownerId": "direct-openai-compatible",
+              "schemaVersion": 1,
+              "values": {}
+            },
+            "chatId": "1000000000000001",
+            "permissionMode": "default",
+            "success": true,
+            "thinkingMode": "none"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PATCH",
+          "path": "/api/v1/chats/execution-settings"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-malformed-settings-patch",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "agentSettingsPatch must be an object",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PATCH",
+          "path": "/api/v1/chats/execution-settings"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-stale-settings",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Chat ownership changed before settings were updated.",
+            "errorCode": "STALE_CHAT_OWNERSHIP",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PATCH",
+          "path": "/api/v1/chats/execution-settings"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "model",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "apiProviderId": "parity_openai",
+            "chatId": "1000000000000001",
+            "model": "synthetic",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PATCH",
+          "path": "/api/v1/chats/model"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "rebind-project",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "effectiveProjectKey": "{{projectDir}}/nested",
+            "previousProjectPath": "{{projectDir}}",
+            "projectPath": "{{projectDir}}/nested",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PATCH",
+          "path": "/api/v1/chats/project-path"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "target",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "success": true,
+            "transcriptViewId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/rows?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "run",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "fixture-run",
+            "commandType": "agent-run",
+            "lineage": null,
+            "parentChatId": null,
+            "status": "accepted",
+            "success": true,
+            "turnId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "location": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{uuid}}",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/run"
+        },
+        "status": 202
+      },
+      "noise": []
+    },
+    {
+      "name": "completed-receipt",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "fixture-run",
+            "output": {
+              "availability": "available",
+              "completeness": "complete",
+              "text": "Synthetic assistant reply"
+            },
+            "settledAt": "{{timestamp}}",
+            "state": "completed",
+            "turnId": "{{run.body.turnId}}",
+            "updatedAt": "{{timestamp}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{run.body.turnId}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "session-details",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "agentSessionId": "{{uuid}}",
+            "carryOver": {
+              "archivedMessageCount": 0,
+              "revision": "carry-v1:0",
+              "segments": []
+            },
+            "chatId": "1000000000000001",
+            "createdAt": "{{timestamp}}",
+            "firstMessage": "Synthetic prompt for native session lookup",
+            "lastActivityAt": "{{timestamp}}",
+            "transcriptSource": {
+              "kind": "filesystem-path",
+              "value": "{{workspaceDir}}/agent-data/direct-openai-compatible/direct-sessions-v1/{{uuid}}.jsonl"
+            }
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/details?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "lookup-bound-session",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/lookup-native-session"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "stop-idle-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "stop-idle",
+            "commandType": "agent-stop",
+            "control": {
+              "queue": {
+                "entries": [],
+                "pause": null,
+                "recentlyDispatched": [],
+                "reorderRevision": 0,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": null,
+              "version": 0
+            },
+            "lineage": null,
+            "outcome": "already-idle",
+            "parentChatId": null,
+            "status": "accepted",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/stop"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "repeat-stop",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "stop-idle",
+            "commandType": "agent-stop",
+            "control": {
+              "queue": {
+                "entries": [],
+                "pause": null,
+                "recentlyDispatched": [],
+                "reorderRevision": 0,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": null,
+              "version": 0
+            },
+            "lineage": null,
+            "outcome": "already-idle",
+            "parentChatId": null,
+            "status": "duplicate",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/stop"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "interrupt-idle-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "interrupt-idle",
+            "commandType": "agent-interrupt-and-send",
+            "control": {
+              "queue": {
+                "entries": [],
+                "pause": null,
+                "recentlyDispatched": [],
+                "reorderRevision": 0,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": null,
+              "version": 0
+            },
+            "outcome": "already-idle",
+            "status": "accepted",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/interrupt-and-send"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "remember-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "lastSelectedChatId": "1000000000000001",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/last-selected"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "delete-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "DELETE",
+          "path": "/api/v1/chats?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "list-after-delete",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "lastSelectedChatId": null,
+            "sessions": [],
+            "total": 0
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats"
+        },
+        "status": 200
+      },
+      "noise": []
+    }
+  ]
+}

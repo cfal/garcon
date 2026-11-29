@@ -9,7 +9,7 @@ use crate::search::startup::{SearchSurface, SearchSurfaceOptions};
 use async_trait::async_trait;
 use garcon_base::{
     KeyedLock,
-    errors::NamedError,
+    errors::abort_error,
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_logger},
     subscription::Subscription,
@@ -25,6 +25,8 @@ use garcon_chats::{
         transcript_store::{CarryOverTranscriptStore, CarryOverTranscriptStoreOptions},
     },
     chat_parent_mutation_service::ChatParentMutationService,
+    chat_transient_feed::ChatTransientFeedStore,
+    last_selected_chat_state::InMemoryLastSelectedChatState,
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
     native_activity::OperationalNotice,
     store::{ChatRegistry, ChatRegistryOptions, ReferenceLease, RetainReferences},
@@ -42,8 +44,8 @@ use garcon_http::{
     compose_routes::{DuplicateRoute, RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
-        chat_archive::create_chat_archive_routes, chat_commands::ForkHandoffRoutes,
-        shares::SharedPageOptions,
+        chat_commands::ForkHandoffRoutes, chat_order::ChatOrderRoutes,
+        chat_read::create_chat_read_routes, shares::SharedPageOptions,
     },
     server_event_wiring::ServerEventWiring,
     terminal_controller::TerminalController,
@@ -54,6 +56,7 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, clock::performance_now_ms, json::Opaque};
 use garcon_ledger::{
+    clear::TranscriptClearService,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
     store::TranscriptLedgerStore,
     view_reader::TranscriptViewReader,
@@ -70,7 +73,10 @@ use tokio_util::task::TaskTracker;
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
     carryover::CarryoverLifecycle,
-    commands::{ChatReloadOptions, chat_command_routes, chat_reload_handler},
+    commands::{
+        ChatControlServices, ChatReloadOptions, chat_clear_service, chat_command_routes,
+        chat_reload_handler,
+    },
     fork_handoff::{ForkHandoffOptions, bind_fork_handoff},
     runtime_binding::{RuntimeBindingOptions, abort_execution_on_shutdown, runtime_bindings},
     startup_events::{ChatSurfaceEvent, ChatSurfaceEvents},
@@ -123,6 +129,9 @@ pub(crate) struct StartedChatSurface {
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
+    clear: Rc<TranscriptClearService>,
+    feeds: Rc<ChatTransientFeedStore>,
+    last_selected: Rc<InMemoryLastSelectedChatState>,
     carryover: Rc<CarryoverLifecycle>,
     metadata: Rc<MetadataIndex>,
     reader: Rc<TranscriptViewReader>,
@@ -198,12 +207,7 @@ pub(crate) async fn start_chat_surface(
             let access = provider_access.clone();
             Box::pin(async move {
                 if request.signal.is_cancelled() {
-                    return Err(NamedError {
-                        name: "AbortError".into(),
-                        message: "The operation was aborted.".into(),
-                        code: None,
-                    }
-                    .into());
+                    return Err(abort_error());
                 }
                 Ok(Some(
                     access.resolve_credential(&executor, &request.reference)?,
@@ -328,12 +332,15 @@ pub(crate) async fn start_chat_surface(
         let surface = surface?;
         let routes = compose_routes([
             &surface.routes,
-            &create_chat_archive_routes(
-                &chats,
-                &settings,
-                &opened.chat_mutation_lock,
-                &order_tasks,
-            ),
+            &Rc::new(ChatOrderRoutes {
+                registry: chats.clone(),
+                settings: settings.clone(),
+                metadata: opened.metadata.clone(),
+                chat_mutation_lock: opened.chat_mutation_lock.clone(),
+                pending: order_tasks.clone(),
+            })
+            .routes(),
+            &create_chat_read_routes(&chats, clock.clone()),
         ])?;
         let sockets = bind_browser(
             BrowserChatServices {
@@ -349,7 +356,7 @@ pub(crate) async fn start_chat_surface(
                     registry: execution.registry.clone(),
                     coordinator: execution.coordinator.clone(),
                     chat_mutation_lock: opened.chat_mutation_lock.clone(),
-                    unhandled_rejections,
+                    unhandled_rejections: unhandled_rejections.clone(),
                     clock: clock.clone(),
                 })),
             },
@@ -457,6 +464,12 @@ pub(crate) async fn start_chat_surface(
         },
     };
     let execution = execution.bind_commands(commands);
+    let clear = chat_clear_service(
+        &execution,
+        ledger.clone(),
+        opened.ownership.clone(),
+        unhandled_rejections,
+    );
     let parents = Rc::new(ChatParentMutationService::new(
         chats.clone(),
         opened.chat_mutation_lock,
@@ -544,6 +557,9 @@ pub(crate) async fn start_chat_surface(
         chats,
         ownership: opened.ownership,
         ledger,
+        clear,
+        feeds: surface.feeds,
+        last_selected: surface.last_selected,
         carryover: opened.carryover,
         metadata: surface.metadata,
         reader: surface.reader,
@@ -681,10 +697,18 @@ impl StartedChatSurface {
             &self.chats,
             &self.execution,
             self.fork_handoff.handoff.clone(),
+            ChatControlServices {
+                ownership: &self.ownership,
+                settings: &self.settings,
+                feeds: &self.feeds,
+                last_selected: &self.last_selected,
+                clear: &self.clear,
+            },
         )
     }
 
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
+        self.order_tasks.close();
         self.startup_tasks.close();
         self.carryover.quiesce();
         let reserved = self.execution.coordinator.begin_shutdown();
@@ -712,11 +736,12 @@ impl StartedChatSurface {
         &self.startup_tasks
     }
 
+    #[cfg(test)]
+    pub(crate) fn order_tasks(&self) -> &TaskTracker {
+        &self.order_tasks
+    }
+
     pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
-        self.order_tasks.close();
-        self.order_tasks.wait().await;
-        drop(self.settings_changes);
-        drop(self.metadata_changes);
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.reader.close();
@@ -729,6 +754,7 @@ impl StartedChatSurface {
         );
         self.artifacts.close().await;
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            self.order_tasks.wait().await;
             self.startup_tasks.wait().await;
             self.execution.handoffs.wait_for_recovery().await;
             record_error(
@@ -747,6 +773,8 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         );
         (self.off_permissions)();
+        drop(self.settings_changes);
+        drop(self.metadata_changes);
         self.execution.unsubscribe();
         self.search.close().await;
         self.carryover.close();

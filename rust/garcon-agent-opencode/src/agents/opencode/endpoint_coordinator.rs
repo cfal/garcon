@@ -14,6 +14,7 @@ use garcon_interface::{
     host::AgentLogger,
     resources::ExecutorResult,
 };
+use garcon_js::timer_delay;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 use tokio::{
@@ -31,7 +32,7 @@ use super::{
         throw_open_code_result_error, with_open_code_request_scope,
     },
 };
-use crate::js::{AbortSignal, error, log_fields, prop, timer_delay};
+use crate::js::{AbortSignal, error, log_fields, prop};
 
 type Settled = Shared<LocalBoxFuture<'static, ()>>;
 type EnsureUnlocked = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<Rc<OpenCodeInstance>>>>;

@@ -134,5 +134,11 @@ if (request.jsonReplaceUnpairedValues) {
 if (request.defaultSort) {
   reply.defaultSort = (request.defaultSort as string[][]).map((values) => [...values].sort());
 }
+if (request.truthy) {
+  reply.truthy = (request.truthy as string[]).map((text) => outcome(() => Boolean(JSON.parse(text))));
+}
+if (request.encodeURIComponent) {
+  reply.encodeURIComponent = (request.encodeURIComponent as string[]).map((text) => outcome(() => encodeURIComponent(text)));
+}
 
 process.stdout.write(JSON.stringify(reply));
