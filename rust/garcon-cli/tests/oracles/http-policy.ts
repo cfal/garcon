@@ -1,10 +1,10 @@
 import { createHmac } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { cliRuntimeFile } from '../../../../common/cli-runtime-paths.ts';
 import { runtimeProofPayload } from '../../../../common/server-runtime.ts';
-import { scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from '../../../../cli/__tests__/schedule-fixtures.ts';
+import { newChatDefinition, scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from '../../../../cli/__tests__/schedule-fixtures.ts';
 import catalog from '../fixtures/catalog-query.json';
 import chatCatalog from '../fixtures/chat-catalog.json';
 import { searchCatalog, searchFixture } from './search-fixtures.ts';
@@ -32,6 +32,14 @@ const ticket = { id: 'G-1', number: 1, revision: 1, title: 'Synthetic task', des
   project: 'Release', status: 'open', resolution: null, priority: 2, labels: [], assignee: null, parentId: null,
   createdAt: startedAt, updatedAt: startedAt, createdBy: { kind: 'user', username: 'local', principalMode: 'local', declaredChatId: null } };
 const document = 'Synthetic transcript.\n\n';
+const documentTarget = join(root, 'artifact.txt');
+const credentialTarget = join(root, 'connection.txt');
+const unsafeTitle = 'Synthetic\x1b[2J\x07\u009b\u202e\u2066';
+const tagOutcomes = {
+  'consult-tags-applied': { status: 'applied', addedTags: ['follow-up'] },
+  'consult-tags-not-applied': { status: 'not-applied', errorCode: 'CHAT_TAG_SAVE_FAILED', retryable: true },
+  'consult-tags-unknown': { status: 'unknown', errorCode: 'CHAT_TAG_SAVE_UNKNOWN', recoveryRequired: true },
+} as const;
 const messages = [
   { ordinal: 1, message: { type: 'user-message', timestamp: startedAt, content: 'Synthetic request' } },
   { ordinal: 2, message: { type: 'thinking', timestamp: startedAt, content: 'Synthetic reasoning' } },
@@ -78,6 +86,7 @@ let proxyRequests = 0;
 let submission: { chatId: string; clientRequestId: string } | undefined;
 let submittedBody: string | undefined;
 let submissionCount = 0;
+let hold: { path: string; method: string; entered: () => void; wait: Promise<void> } | undefined;
 const proxy = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() {
   proxyRequests++;
   return new Response('Synthetic proxy', { status: 502 });
@@ -88,6 +97,11 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
   targetRequests.push({ path: url.pathname, query: url.pathname.endsWith('/runtime') ? '' : url.search,
     bearer: request.headers.get('authorization'), instance: request.headers.get('x-garcon-server-instance'),
     method: request.method, body });
+  if (hold && url.pathname === hold.path && request.method === hold.method) {
+    hold.entered();
+    await hold.wait;
+    return new Response(null, { status: 503 });
+  }
   if (mode.startsWith('one-shot-') && request.method !== 'GET') {
     if (mode.endsWith('invalid-json')) return new Response('invalid JSON');
     if (mode.endsWith('invalid-result')) return Response.json({ unexpected: true });
@@ -122,7 +136,7 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       if (mode === 'consult-handoff') return Response.json({ catalog: { ...catalog.catalog,
         agents: [...catalog.catalog.agents, { ...catalog.catalog.agents[0], id: 'synthetic-agent',
           defaultSettings: { ownerId: 'synthetic-agent', schemaVersion: 1, values: {} } }] } });
-      if (mode.startsWith('consult-')) return Response.json(catalog);
+      if (mode.startsWith('consult-') || mode === 'gateway-start') return Response.json(catalog);
       if (mode === 'redirect') return new Response(null, { status: 302, headers: { Location: '/unexpected' } });
       if (mode === 'redirect-without-location') return new Response(null, { status: 302 });
       if (mode === 'controller-changed') return Response.json({ error: 'Synthetic controller changed', errorCode: 'CLI_CONTROLLER_CHANGED' }, { status: 409 });
@@ -130,34 +144,44 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       if (mode.startsWith('list-')) return Response.json(catalog);
       return Response.json({ catalog: { agents: [], apiProviders: [] } });
     case '/api/v1/preambles':
-      return Response.json({ revision: 1, preambles: [] });
+      return Response.json({ revision: mode === 'list-preambles-malformed' ? -1 : 1, preambles: mode === 'list-preambles' ? [{
+        id: '3502b645-222b-49d2-ac39-1c91f9fb1174', enabled: true, title: 'Synthetic guidance', content: 'Synthetic guidance content',
+        scope: { type: 'global' }, agentIds: [], tagFilter: { mode: 'all', tags: [] }, createdAt: startedAt, updatedAt: startedAt,
+      }] : [] });
     case '/api/v1/app/settings':
       if (request.method === 'PUT') {
         const { features } = JSON.parse(body);
-        return Response.json({ success: true, settings: { ...settings, features } });
+        return Response.json({ success: true, settings: { ...settings, features: mode === 'search-bad-enable' ? undefined : features } });
       }
       return Response.json(settings);
     case '/api/v1/chats':
-      return Response.json(searchCatalog(mode, chatCatalog));
+      return Response.json(mode === 'chats-malformed' ? { ...chatCatalog, total: chatCatalog.total + 1 } : searchCatalog(mode, chatCatalog));
     case '/api/v1/chats/search': {
       if (mode === 'search-disabled') return Response.json({ error: 'Synthetic disabled', errorCode: 'TRANSCRIPT_SEARCH_DISABLED' }, { status: 409 });
       if (mode === 'search-timeout') return Response.json({ error: 'Synthetic timeout', errorCode: 'SEARCH_TIMEOUT' }, { status: 503 });
       if (mode === 'search-unavailable') return Response.json({ error: 'Synthetic unavailable', errorCode: 'SEARCH_INDEX_UNAVAILABLE', retryable: true }, { status: 503 });
+      if (mode === 'search-validation') return Response.json({ error: 'Synthetic validation', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
       const { query, offset, limit, snippetLimit } = JSON.parse(body);
       const outOfRange = mode === 'search-offset';
-      return Response.json(searchFixture(mode, { query, mode: 'page', snippetLimit, results: outOfRange ? [] : [{
+      return Response.json(searchFixture(mode, { query: mode === 'search-wrong-query' ? 'different' : query, mode: 'page', snippetLimit, results: outOfRange ? [] : [{
         chatId, transcriptViewId: 'synthetic-view', score: 1, matchedMessageCount: 1,
         snippets: [{ ordinal: 2, role: 'assistant', timestamp: startedAt, text: 'Synthetic\n search result' }],
-      }], page: { offset, limit, total: 1, hasMore: false, nextOffset: null },
+      }], page: { offset: mode === 'search-wrong-offset' ? offset + 1 : offset, limit, total: 1, hasMore: false, nextOffset: null },
         index: { indexedChatCount: 1, pendingChatCount: outOfRange ? 0 : 1, failedChatCount: 0, unindexedChatCount: 0,
           unsupportedChatCount: 0, resultsTruncated: false, failedChats: [], failedChatsOmittedCount: 0 },
         removedStaleResultCount: 0 }));
     }
     case '/api/v1/chats/search/status':
-      return Response.json(searchStatus);
+      return Response.json(mode === 'search-bad-status' ? { ...searchStatus, queryStats: {} } : searchStatus);
     case '/api/v1/chats/search/rebuild':
-      return Response.json({ success: true, status: { ...searchStatus, phase: 'rebuilding' } });
+      return Response.json({ success: true, status: { ...searchStatus, phase: mode === 'search-bad-rebuild' ? 'nonsense' : 'rebuilding' } });
     case '/api/v1/chats/lookup-native-session':
+      if (mode === 'lookup-ambiguous') return Response.json({ error: 'Synthetic ambiguous', errorCode: 'NATIVE_SESSION_AMBIGUOUS' }, { status: 409 });
+      if (mode === 'lookup-unsupported') return Response.json({ error: 'Synthetic unsupported', errorCode: 'UNSUPPORTED_AGENT' }, { status: 422 });
+      if (mode === 'lookup-auth') return Response.json({ error: 'Synthetic denied', errorCode: 'VALIDATION_FAILED' }, { status: 401 });
+      if (mode === 'lookup-invalid-missing') return Response.json({});
+      if (mode === 'lookup-invalid-short') return Response.json({ chatId: '123' });
+      if (mode === 'lookup-invalid-type') return Response.json({ chatId: Number(chatId) });
       return mode === 'lookup-missing' ? Response.json({ error: 'Synthetic missing', errorCode: 'NATIVE_SESSION_NOT_FOUND' }, { status: 404 })
         : Response.json({ chatId });
     case '/api/v1/chats/pin':
@@ -166,7 +190,7 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       const isPinned = supplied.isPinned ?? false;
       const isArchived = supplied.isArchived ?? false;
       return Response.json({ success: true, chatId, orderGroup: isPinned ? 'pinned' : isArchived ? 'archived' : 'normal',
-        isPinned, isArchived, changed: true });
+        isPinned, isArchived, changed: mode !== 'metadata-pin-unchanged' });
     }
     case '/api/v1/chats/parent': {
       const { parentChatId } = JSON.parse(body);
@@ -183,11 +207,12 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       if (submittedBody !== undefined && submittedBody !== body) throw new Error('Row retry changed its wire body');
       return Response.json({ success: true, commandType: 'chat-row-add', chatId, clientRequestId: submitted.clientRequestId,
         clientMessageId: mode === 'metadata-row-recover' && submissionCount === 1 ? 'other-message' : submitted.clientMessageId,
-        transcriptViewId: 'view-1', ordinal: 4, presentation: submitted.presentation, format: submitted.format,
+        transcriptViewId: 'view-1', ordinal: 4, presentation: submitted.presentation, format: submitted.format, title: submitted.title,
         disclosure: submitted.disclosure, status: 'appended', timestamp: startedAt });
     }
     case '/api/v1/chats/snapshot': {
       if (mode.endsWith('status-missing')) return Response.json({ error: 'Synthetic missing chat', errorCode: 'SESSION_NOT_FOUND' }, { status: 404 });
+      if (mode === 'status-invalid') return Response.json({});
       const limit = Number(url.searchParams.get('limit'));
       const tool = mode === 'status-question' ? {
         type: 'ask-user-question-tool-use', timestamp: startedAt, toolId: 'tool-1', questions: [
@@ -207,7 +232,8 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
           permissionMode: 'default', thinkingMode: 'none', projectPath: '/synthetic', tags: [], activityStatus: null,
           canReloadFromNativeHistory: false, activity: { createdAt: null, lastActivityAt: null } },
         processingPhase: mode === 'status-question' ? 'stopping' : null,
-        control: { serverInstanceId: instanceId, queue: { entries: [], steeringEntryId: null, recentlyDispatched: [], pause: null, reorderRevision: 0 }, version: 0, updatedAt: null },
+        control: { serverInstanceId: mode === 'status-wrong-instance' ? 'synthetic-replacement' : instanceId,
+          queue: { entries: [], steeringEntryId: null, recentlyDispatched: [], pause: null, reorderRevision: 0 }, version: 0, updatedAt: null },
         transientFeed: { serverInstanceId: instanceId, chatId, transcriptViewId: 'view-1', transientRevision: rows.length, rows },
         transcript: limit === 0 ? { availability: 'not-requested' } : ['consult-degraded', 'status-degraded', 'status-render-queue'].includes(mode)
           ? { availability: 'unavailable', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true, message: 'Synthetic unavailable transcript' }
@@ -263,7 +289,8 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       if (mode === 'consult-uncertain' && submissionCount === 2) return Response.json({ error: 'Synthetic busy', errorCode: 'SESSION_BUSY' }, { status: 409 });
       const accepted = { success: true, commandType: start ? 'chat-start' : 'agent-run',
         chatId: parsed.chatId, clientRequestId: mode === 'consult-fenced' && submissionCount === 1 ? 'wrong-request' : parsed.clientRequestId,
-        turnId, status: 'accepted', acceptedAt: startedAt, parentChatId: null, lineage: null };
+        turnId, status: 'accepted', acceptedAt: startedAt, parentChatId: null, lineage: null,
+        tagMutation: tagOutcomes[mode as keyof typeof tagOutcomes] };
       return Response.json(start ? { ...accepted, chat: null } : accepted);
     }
     case '/api/v1/chats/steer': {
@@ -310,31 +337,77 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
         status: mode === 'control-permission-answer-text' ? 'duplicate' : 'accepted', acceptedAt: startedAt });
     }
     case '/api/v1/app/session-name': {
-      if (mode === 'consult-title-rejected') return Response.json({ error: 'Synthetic title rejection', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
+      if (mode.endsWith('-title-rejected')) return Response.json({ error: 'Synthetic title rejection', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
       const { chatId, title } = JSON.parse(body);
-      return Response.json({ success: true, chatId, title, changed: true });
+      return Response.json({ success: true, chatId, title: mode.startsWith('metadata-rename-unsafe') ? unsafeTitle : title, changed: true });
     }
     case '/unexpected':
       redirected++;
       return Response.json({ catalog: { agents: [], apiProviders: [] } });
     case '/api/v1/scheduled-prompts':
     case '/api/v1/scheduled-prompts/enabled': {
-      if (request.method === 'GET') return Response.json(scheduleSnapshot);
-      if (mode === 'schedule-conflict') return Response.json({ error: 'Synthetic conflict', errorCode: 'SCHEDULED_PROMPT_REVISION_CONFLICT' }, { status: 409 });
-      if (mode === 'schedule-executor-unavailable') return Response.json({ error: 'Synthetic executor unavailable', errorCode: 'EXECUTOR_UNAVAILABLE' }, { status: 503 });
+      if (request.method === 'GET') {
+        if (mode === 'schedule-read-failure') return Response.json({ error: 'Synthetic read failure' }, { status: 503 });
+        if (mode === 'schedule-history-deleted' || mode === 'schedule-show-deleted') {
+          const entry = { at: startedAt, scheduledPromptId: scheduleId, promptLabel: 'Synthetic', outcome: 'missed',
+            chatId: null, message: 'Synthetic missed occurrence' };
+          return Response.json({ revision: 2, prompts: [], runLog: [entry, { ...entry, scheduledPromptId: null, promptLabel: null },
+            { ...entry, at: '2026-01-02T00:00:00.000Z' }, { ...entry, at: '2026-01-03T00:00:00.000Z' }] });
+        }
+        if (mode === 'schedule-list-unsafe') return Response.json({ ...scheduleSnapshot, prompts: [{ ...schedulePrompt, name: '\x1b[31mSynthetic' }] });
+        return Response.json(scheduleSnapshot);
+      }
+      if (mode.includes('-conflict')) return Response.json({ error: 'Synthetic conflict', errorCode: 'SCHEDULED_PROMPT_REVISION_CONFLICT' }, { status: 409 });
+      if (mode.includes('-executor-unavailable')) return Response.json({ error: 'Synthetic executor unavailable', errorCode: 'EXECUTOR_UNAVAILABLE' }, { status: 503 });
       if (mode === 'schedule-invalid-confirmation') return Response.json({ success: true, snapshot: scheduleSnapshot });
       const submitted = JSON.parse(body);
       const updated = { ...schedulePrompt, enabled: submitted.enabled ?? schedulePrompt.enabled };
       const snapshot = { ...scheduleSnapshot, revision: submitted.expectedRevision + 1,
         prompts: request.method === 'DELETE' ? [] : [updated] };
+      if (mode === 'schedule-enable-no-state') return Response.json({ success: true,
+        snapshot: { ...snapshot, prompts: [{ ...updated, enabled: undefined }] } });
+      if (mode === 'schedule-disable-unconfirmed' || mode === 'schedule-delete-retained') {
+        return Response.json({ success: true, snapshot: { ...snapshot, prompts: [schedulePrompt] } });
+      }
+      if (mode.startsWith('schedule-create-malformed-')) {
+        const result = [
+          {}, { success: false, snapshot, scheduledPrompt: updated }, { success: true, snapshot },
+          { success: true, snapshot: { ...snapshot, prompts: [] }, scheduledPrompt: updated },
+          { success: true, snapshot, scheduledPrompt: { ...updated, prompt: 'Wrong record' } },
+          { success: true, snapshot: { ...snapshot, runLog: ['invalid'] }, scheduledPrompt: updated },
+          { success: true, snapshot, scheduledPrompt: { ...updated, enabled: undefined } },
+          { success: true, snapshot: scheduleSnapshot, scheduledPrompt: updated },
+        ];
+        return Response.json(result[Number(mode.split('-').at(-1))]);
+      }
+      if (mode.startsWith('schedule-delete-http-')) return Response.json({ error: 'Synthetic failure',
+        errorCode: 'SCHEDULED_PROMPT_REVISION_CONFLICT', retryable: true }, { status: Number(mode.split('-').at(-1)) });
+      if (mode.startsWith('schedule-create-domain-')) {
+        const status = Number(mode.split('-').at(-1));
+        const errorCode = status === 404 ? 'SESSION_NOT_FOUND' : status === 422 ? 'UNSUPPORTED_AGENT' : 'SCHEDULED_PROMPT_VALIDATION_FAILED';
+        return Response.json({ error: 'Synthetic domain rejection', errorCode, retryable: false }, { status });
+      }
       if (request.method === 'POST') return Response.json({ success: true, scheduledPrompt: updated, snapshot });
       return Response.json({ success: true, snapshot });
     }
     case '/api/v1/executors':
       if (request.method === 'POST') return Response.json({ id: executorId, ...connection });
+      if (mode === 'executor-list-malformed' || mode === 'executor-wait-malformed') return Response.json({});
+      if (mode === 'executor-wait-disabled') return Response.json({ executors: [{ ...executor, enabled: false, availability: 'offline' }] });
+      if (mode === 'executor-wait-missing') return Response.json({ executors: [] });
+      if (mode === 'executor-wait-timeout') return Response.json({ executors: [{ ...executor, availability: 'offline',
+        lastError: { code: 'EXECUTOR_UNAVAILABLE', message: 'Synthetic unavailable' } }] });
+      if (mode === 'executor-wait-transient' && targetRequests.filter(({ path }) => path === url.pathname).length < 3) {
+        return Response.json({ error: 'Synthetic connecting', errorCode: 'CLI_CONTROLLER_UNAVAILABLE', retryable: true }, { status: 503 });
+      }
+      if (mode === 'executor-wait-denied') return Response.json({ error: 'Synthetic denied', errorCode: 'CLI_ACCESS_DENIED', retryable: true }, { status: 403 });
+      if (mode === 'executor-wait-replaced') return Response.json({ error: 'Synthetic changed', errorCode: 'CLI_CONTROLLER_CHANGED', retryable: true }, { status: 409 });
+      if (mode === 'executor-list-bulk-offline') return Response.json({ executors: [{ ...executor,
+        bulk: { availability: 'offline', lastError: null } }] });
       return Response.json({ executors: [executor] });
     case `/api/v1/executors/${executorId}/connection`:
     case `/api/v1/executors/${encodeURIComponent(reservedExecutorId)}/connection`:
+      if (mode === 'executor-connection-race') await writeFile(credentialTarget, 'Other writer', { mode: 0o600 });
       return Response.json(connection);
     case `/api/v1/executors/${executorId}`:
     case `/api/v1/executors/${encodeURIComponent(reservedExecutorId)}`:
@@ -343,6 +416,10 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       if (request.method === 'DELETE') return Response.json({ executors: [] });
       return Response.json({ executors: [{ ...executor, ...JSON.parse(body) }] });
     case '/api/v1/api-provider-assignments':
+      if (mode === 'executor-providers-malformed') return Response.json({});
+      if (mode === 'executor-providers-duplicate') return Response.json({ providers: [{ id: 'synthetic', label: 'One' },
+        { id: 'synthetic', label: 'Two' }], assignments: { revision: 1, assignments: {} } });
+      if (mode === 'executor-providers-invalid-assignment') return Response.json({ providers: [], assignments: { revision: 1, assignments: { bad: [] } } });
       return Response.json({ providers: [{ id: 'synthetic', label: 'Synthetic' }], assignments: {
         revision: 1, assignments: request.method === 'DELETE' ? {} : { [executorId]: ['synthetic'] },
       } });
@@ -359,8 +436,10 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       return Response.json({ ...ticketVersion, items: [], nextBeforeSequence: null });
     case '/api/v1/tickets/mutate':
       if (mode === 'ticket-unknown') return new Response('Synthetic intermediary failure', { status: 503 });
-      if (mode === 'ticket-conflict') return Response.json({ error: 'Synthetic conflict', errorCode: 'TICKET_REVISION_CONFLICT' }, { status: 409 });
-      return Response.json({ success: true, ...ticketVersion, storeId: mode === 'ticket-wrong-store' ? ticketRequest : ticketStore, ticket });
+      if (mode.startsWith('ticket-ambiguous-')) return new Response('Synthetic intermediary failure', { status: Number(mode.split('-').at(-1)) });
+      if (mode === 'ticket-conflict') return Response.json({ error: unsafeTitle, errorCode: 'TICKET_REVISION_CONFLICT' }, { status: 409 });
+      return Response.json({ success: true, ...ticketVersion, storeId: mode === 'ticket-wrong-store' ? ticketRequest : ticketStore,
+        ticket: mode === 'ticket-wrong-target' ? { ...ticket, id: 'G-2', number: 2 } : ticket });
     case '/api/v1/chats/messages': {
       if (mode === 'read-stale') return Response.json({ error: 'Synthetic stale view', errorCode: 'STALE_TRANSCRIPT_VIEW' }, { status: 409 });
       if (mode === 'read-degraded') return Response.json({ historyState: { kind: 'degraded', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true }, chatId, messages: [] });
@@ -372,7 +451,8 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       const lower = Math.max(1, before - limit);
       const page = rows.filter((entry) => entry.ordinal >= lower && entry.ordinal < before);
       const oldest = page[0]?.ordinal ?? 0;
-      return Response.json({ historyState: { kind: 'complete' }, chatId, messages: page, resendCandidates: [], transcriptViewId: 'synthetic-view',
+      return Response.json({ historyState: { kind: 'complete' }, chatId, messages: page, resendCandidates: [],
+        transcriptViewId: mode === 'read-wrong-view' ? 'other-view' : 'synthetic-view',
         lastOrdinal, pageOldestOrdinal: oldest, pageNewestOrdinal: before - 1,
         nextBeforeOrdinal: lower > 1 ? lower : null, hasMore: lower > 1, limit });
     }
@@ -384,20 +464,32 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       const read = targetRequests.filter((entry) => (entry as { path: string }).path === url.pathname).length;
       if (mode === 'wait-retry' && read === 1) return Response.json({ error: 'Synthetic timeout' }, { status: 425, headers: { 'Retry-After': '0.3' } });
       if ((mode === 'wait-pending' || mode === 'wait-changed') && read === 1) return Response.json({ ...base, state: 'pending' });
-      if (mode === 'wait-failed') return Response.json({ ...base, state: 'failed', settledAt: startedAt, error: 'Synthetic failure',
+      if (mode === 'wait-failed' || mode === 'consult-failed') return Response.json({ ...base, state: 'failed', settledAt: startedAt, error: 'Synthetic failure',
         errorCode: 'INTERNAL_ERROR', output: { availability: 'unavailable', reason: 'no-final-response' } });
+      if (mode === 'consult-retention-pressure') return Response.json({ ...base, state: 'completed', settledAt: startedAt,
+        output: { availability: 'unavailable', reason: 'retention-pressure' } });
       return Response.json({ ...base, clientRequestId: mode === 'wait-changed' ? 'request-2' : base.clientRequestId,
         state: 'completed', settledAt: startedAt, output: { availability: 'available', completeness: 'complete', text: 'Synthetic done' } });
     }
     case '/api/v1/chats/export':
+      if (mode === 'export-file-race') await writeFile(documentTarget, 'Other writer', { mode: 0o600 });
+      if (mode === 'export-validation') return Response.json({ error: 'Invalid filter', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
       return Response.json({ success: true, chatId: mode === 'export-uncorrelated' ? '1785337200123457' : chatId,
         format: 'markdown', transcriptViewId: 'synthetic-view', lastOrdinal: 3, generatedAt: startedAt, entryCount: 1,
-        totalEntryCount: 2, exclusions: ['tool-calls'], omitted: [{ category: 'tool-calls', count: 1 }], document });
+        totalEntryCount: 2, exclusions: mode === 'export-wrong-filters' ? ['reasoning'] : ['tool-calls'],
+        omitted: [{ category: mode === 'export-wrong-filters' ? 'reasoning' : 'tool-calls', count: 1 }],
+        document: mode === 'export-invalid' ? 'Synthetic missing newline' : document });
     case '/api/v1/chats/handoff-artifact':
-      return Response.json({ success: true, chatId, transcriptViewId: 'synthetic-view', lastOrdinal: 8, generatedAt: startedAt,
-        contextWindowTokens: 131_072, usableTokenBudget: 98_304, estimatedTokens: 20, fold: 'handoff-v1', gapUnit: 'eligible-entry',
+      if (mode === 'handoff-file-race') await writeFile(documentTarget, 'Other writer', { mode: 0o600 });
+      if (mode === 'handoff-validation') return Response.json({ error: 'Invalid context window', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
+      return Response.json({ success: true, chatId: mode === 'handoff-wrong-chat' ? '1785337200123457' : chatId,
+        transcriptViewId: 'synthetic-view', lastOrdinal: 8, generatedAt: startedAt,
+        contextWindowTokens: mode === 'handoff-wrong-window' ? 200_000 : 131_072,
+        usableTokenBudget: mode === 'handoff-wrong-window' ? 150_000 : 98_304, estimatedTokens: 20, fold: 'handoff-v1', gapUnit: 'eligible-entry',
         sourceEntryCount: 8, eligibleEntryCount: 5, excludedEntryCounts: [{ category: 'diagnostics', count: 3 }], includedEntryCount: 2,
-        budgetOmittedEntryCount: 3, abridgedEntryCount: 1, gapCount: 2, projectionTruncated: true, documentCodeUnits: document.length, document });
+        budgetOmittedEntryCount: 3, abridgedEntryCount: 1, gapCount: 2, projectionTruncated: true,
+        documentCodeUnits: mode === 'handoff-invalid' ? document.trimEnd().length : document.length,
+        document: mode === 'handoff-invalid' ? document.trimEnd() : document });
     default:
       return new Response(null, { status: 404 });
   }
@@ -459,11 +551,21 @@ try {
   }
   await writeFile(descriptorPath, JSON.stringify(descriptor));
   const base = [process.execPath, 'cli/main.ts', '--config-dir', root, '--runtime', 'controller'];
-  for (mode of ['gateway-list', 'gateway-lookup', 'gateway-denied']) {
+  for (mode of ['gateway-list', 'gateway-lookup', 'gateway-ticket-default', 'gateway-denied']) {
     const args = ['--config-dir', gatewayRoot, '--runtime', 'executor',
-      ...(mode === 'gateway-lookup' ? ['lookup-native-session', 'synthetic-native'] : ['list', 'agents', '--json'])];
+      ...(mode === 'gateway-lookup' ? ['lookup-native-session', 'synthetic-native']
+        : mode === 'gateway-ticket-default' ? ['ticket', 'create', '--title', 'Synthetic task', '--cwd', root, '--json']
+        : ['list', 'agents', '--json'])];
     const expected = await run([process.execPath, 'cli/main.ts', ...args]);
     output.push(expected);
+    if (mode !== 'gateway-denied') {
+      const path = mode === 'gateway-list' ? '/api/v1/models' : mode === 'gateway-lookup' ? '/api/v1/chats/lookup-native-session' : '/api/v1/tickets/project-default';
+      const target = expected.targetRequests.find((entry) => entry.path === path);
+      const selected = target?.body ? JSON.parse(target.body).executorId : new URLSearchParams(target?.query).get('executorId');
+      if (expected.status !== 0 || selected !== executorId || target?.instance !== instanceId) {
+        throw new Error(`Executor context did not fence the authenticated project or catalog target: ${JSON.stringify(expected)}`);
+      }
+    }
     if (rustBinary) {
       const actual = await run([rustBinary, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -557,10 +659,44 @@ try {
     ['schedule-conflict', 'delete', scheduleId, '--expected-revision', '1'],
     ['schedule-executor-unavailable', 'delete', scheduleId, '--expected-revision', '1'],
     ['schedule-invalid-confirmation', 'delete', scheduleId, '--expected-revision', '1'],
+    ['schedule-create-conflict', 'create', '--definition', definition, '--expected-revision', '0'],
+    ['schedule-create-stdin', 'create', '--definition', '-', '--json'],
+    ['schedule-create-stdin-invalid', 'create', '--definition', '-', '--json'],
+    ['schedule-create-stdin-oversize', 'create', '--definition', '-', '--json'],
+    ['schedule-update-executor-unavailable', 'update', scheduleId, '--expected-revision', '0', '--definition', JSON.stringify(newChatDefinition)],
+    ['schedule-create-executor-unavailable', 'create', '--expected-revision', '0', '--definition', JSON.stringify(newChatDefinition)],
+    ['schedule-enable-no-state', 'enable', scheduleId, '--expected-revision', '1'],
+    ['schedule-disable-unconfirmed', 'disable', scheduleId, '--expected-revision', '1'],
+    ['schedule-delete-retained', 'delete', scheduleId, '--expected-revision', '1'],
+    ['schedule-list-unsafe', 'list'], ['schedule-read-failure', 'list'],
+    ['schedule-history-deleted', 'history', scheduleId, '--limit', '2', '--json'],
+    ['schedule-show-deleted', 'show', scheduleId],
+    ...Array.from({ length: 8 }, (_, index) => [`schedule-create-malformed-${index}`, 'create', '--definition', definition, '--expected-revision', '1']),
+    ...[400, 409, 500, 503].map((status) => [`schedule-delete-http-${status}`, 'delete', scheduleId, '--expected-revision', '1']),
+    ...[400, 404, 422].map((status) => [`schedule-create-domain-${status}`, 'create', '--definition', definition, '--expected-revision', '0']),
   ];
   for (const [which, ...args] of scheduleCases) {
     mode = which!;
     const original = await run([...base, 'schedule', ...args]);
+    const calls = original.targetRequests.filter(({ path }) => path.startsWith('/api/v1/scheduled-prompts'));
+    const mutations = calls.filter(({ method }) => method !== 'GET');
+    if (mode.includes('-stdin-') && (original.status !== 2 || original.targetRequests.length !== 0)) {
+      throw new Error(`Invalid schedule stdin reached discovery: ${JSON.stringify(original)}`);
+    }
+    if (args.includes('--expected-revision') && (calls.length !== 1 || mutations.length !== 1)) {
+      throw new Error(`Explicit schedule revision fetched a baseline or retried: ${JSON.stringify(original)}`);
+    }
+    if ((mode.includes('-malformed-') || ['schedule-enable-no-state', 'schedule-disable-unconfirmed', 'schedule-delete-retained'].includes(mode))
+      && (original.status !== 3 || original.stdout || !original.stderr.includes('outcome is unknown'))) {
+      throw new Error(`Schedule accepted an unconfirmed mutation: ${JSON.stringify(original)}`);
+    }
+    if (mode === 'schedule-history-deleted') {
+      const result = JSON.parse(original.stdout);
+      if (result.retention !== 'controller-process' || result.capacity !== 200
+        || result.runLog.map(({ at }: { at: string }) => at).join(',') !== '2026-01-03T00:00:00.000Z,2026-01-02T00:00:00.000Z') {
+        throw new Error(`Schedule retained the wrong history: ${JSON.stringify(original)}`);
+      }
+    }
     output.push(original);
     if (rust) {
       const actual = await run([...rust, 'schedule', ...args]);
@@ -579,10 +715,32 @@ try {
     ['executor-delete', 'delete', executorId], ['executor-conflict', 'delete', executorId], ['executor-unknown', 'delete', executorId],
     ['executor-assign', 'assign-provider', executorId, '--provider', 'synthetic'],
     ['executor-unassign', 'unassign-provider', executorId, '--provider', 'synthetic'],
+    ['executor-list-malformed', 'list'], ['executor-list-bulk-offline', 'list'],
+    ['executor-providers-malformed', 'providers'], ['executor-providers-duplicate', 'providers'],
+    ['executor-providers-invalid-assignment', 'providers'],
+    ['executor-wait-disabled', 'wait', executorId, '--ready'], ['executor-wait-missing', 'wait', executorId, '--ready'],
+    ['executor-wait-timeout', 'wait', executorId, '--ready', '--timeout', '1'],
+    ['executor-wait-transient', 'wait', executorId, '--ready'],
+    ['executor-wait-denied', 'wait', executorId, '--ready'], ['executor-wait-replaced', 'wait', executorId, '--ready'],
+    ['executor-wait-malformed', 'wait', executorId, '--ready'],
+    ['executor-create-stdin', 'create', '--direction', 'controller-connects', '--label', 'Synthetic', '--connection-url', '-'],
   ];
   for (const [which, ...args] of executorCases) {
     mode = which!;
     const original = await run([...base, 'executor', ...args]);
+    if (mode === 'executor-create-stdin') {
+      const created = original.targetRequests.find(({ path, method }) => path === '/api/v1/executors' && method === 'POST');
+      const request = JSON.parse(created?.body ?? '{}');
+      if (original.status !== 0 || request.connectionUrl !== connection.connectionUrl || original.stdout.includes('secret=')) {
+        throw new Error(`Executor credential escaped its connection field: ${JSON.stringify(original)}`);
+      }
+    }
+    if (['executor-wait-transient', 'executor-wait-denied', 'executor-wait-replaced', 'executor-wait-malformed'].includes(mode)) {
+      const reads = original.targetRequests.filter(({ path }) => path === '/api/v1/executors').length;
+      if (mode === 'executor-wait-transient' ? reads !== 3 || original.status !== 0 : reads !== 1 || original.status === 0) {
+        throw new Error(`Executor wait used the wrong recovery path: ${JSON.stringify(original)}`);
+      }
+    }
     output.push(original);
     if (rust) {
       const actual = await run([...rust, 'executor', ...args]);
@@ -600,14 +758,22 @@ try {
       throw new Error(`Executor path mismatch: ${JSON.stringify({ expected, actual })}`);
     }
   }
-  const target = join(root, 'artifact.txt');
+  const target = documentTarget;
   const documentCases = [
     ['export-stdout', ['export', chatId, '--exclude', 'tool-calls']],
     ['export-file', ['export', chatId, '--exclude', 'tool-calls', '--output', target]],
+    ['export-file-race', ['export', chatId, '--exclude', 'tool-calls', '--output', target]],
+    ['export-refuse-existing', ['export', chatId, '--exclude', 'tool-calls', '--output', target]],
+    ['export-file-force', ['export', chatId, '--exclude', 'tool-calls', '--output', target, '--force']],
     ['export-uncorrelated', ['export', chatId, '--exclude', 'tool-calls']],
+    ...['export-validation', 'export-wrong-filters', 'export-invalid'].map((mode) => [mode, ['export', chatId, '--exclude', 'tool-calls']] as const),
     ['handoff-stdout', ['handoff', chatId, '--context-window-size', '131072']],
     ['handoff-file', ['handoff', chatId, '--output', target, '--context-window-size', '131072']],
+    ['handoff-file-race', ['handoff', chatId, '--output', target, '--context-window-size', '131072']],
     ['handoff-refuse-existing', ['handoff', chatId, '--output', target, '--context-window-size', '131072']],
+    ['handoff-file-force', ['handoff', chatId, '--output', target, '--context-window-size', '131072', '--force']],
+    ...['handoff-validation', 'handoff-wrong-chat', 'handoff-wrong-window', 'handoff-invalid'].map((mode) =>
+      [mode, ['handoff', chatId, '--context-window-size', '131072']] as const),
     ['read-json', ['read', chatId, '1', '--json']], ['read-human', ['read', chatId, '1']],
     ['read-paginated', ['read', chatId, '201', '--json']],
     ['read-sparse', ['read', chatId, '1', '-B', '0', '-A', '1', '--json']],
@@ -615,6 +781,7 @@ try {
     ['read-tool-results', ['read', chatId, '5', '--include', 'tool-results', '--json']],
     ['read-filtered-anchor', ['read', chatId, '2']], ['read-retained-anchor', ['read', chatId, '2', '--include', 'reasoning']],
     ['read-stale', ['read', chatId, '1', '--transcript-view-id', 'old']], ['read-degraded', ['read', chatId, '1']],
+    ['read-wrong-view', ['read', chatId, '1', '--transcript-view-id', 'synthetic-view']],
   ] as const;
   for (const [which, args] of documentCases) {
     mode = which;
@@ -622,13 +789,29 @@ try {
     const observe = async (argv: string[]) => {
       if (withFile) {
         await rm(target, { force: true });
-        if (mode === 'handoff-refuse-existing') await writeFile(target, 'Existing bytes', { mode: 0o600 });
+        if (mode.endsWith('-refuse-existing') || mode.endsWith('-force')) await writeFile(target, 'Existing bytes', { mode: 0o600 });
       }
       const result = await run(argv);
       if (!withFile) return result;
-      return { ...result, file: (await readFile(target)).toString('base64'), permissions: (await stat(target)).mode & 0o777 };
+      return { ...result, file: (await readFile(target)).toString('base64'), permissions: (await stat(target)).mode & 0o777,
+        temporaryFiles: (await readdir(root)).filter((entry) => entry.startsWith('.artifact.txt.')) };
     };
     const original = await observe([...base, ...args]);
+    if (['export-validation', 'export-wrong-filters', 'export-invalid', 'handoff-validation', 'handoff-wrong-chat',
+      'handoff-wrong-window', 'handoff-invalid', 'read-wrong-view'].includes(mode)
+      && (original.stdout || original.status !== (mode.endsWith('-validation') ? 2 : 3))) {
+      throw new Error(`Invalid or uncorrelated document unexpectedly succeeded: ${JSON.stringify(original)}`);
+    }
+    if (mode.endsWith('-refuse-existing')) {
+      if (original.status !== 2 || original.targetRequests.some(({ path }) => path.endsWith('/export') || path.endsWith('/handoff-artifact'))
+        || !('file' in original) || original.file !== btoa('Existing bytes')) {
+        throw new Error(`Document preflight contacted the server or replaced the file: ${JSON.stringify(original)}`);
+      }
+    }
+    if (mode.endsWith('-file-race') && (original.status !== 2 || !('file' in original)
+      || original.file !== btoa('Other writer') || original.temporaryFiles.length)) {
+      throw new Error(`Document race overwrote the winner or leaked a temporary file: ${JSON.stringify(original)}`);
+    }
     if (mode === 'read-sparse' && (original.status !== 0
       || JSON.parse(original.stdout).messages.map(({ ordinal }: { ordinal: number }) => ordinal).join() !== '1,350')) {
       throw new Error(`Sparse history fixture did not cross the empty interval: ${JSON.stringify(original)}`);
@@ -649,6 +832,31 @@ try {
       }
     }
   }
+  for (mode of ['executor-connection-file', 'executor-connection-existing', 'executor-connection-race']) {
+    const args = ['executor', 'connection', executorId, '--output', credentialTarget];
+    const observe = async (argv: string[]) => {
+      await rm(credentialTarget, { force: true });
+      if (mode === 'executor-connection-existing') await writeFile(credentialTarget, 'Other writer', { mode: 0o600 });
+      const result = await run(argv);
+      return { ...result, file: await readFile(credentialTarget, 'utf8'), permissions: (await stat(credentialTarget)).mode & 0o777,
+        temporaryFiles: (await readdir(root)).filter((entry) => entry.startsWith('.connection.txt.')) };
+    };
+    const original = await observe([...base, ...args]);
+    const success = mode === 'executor-connection-file';
+    if (original.file !== (success ? `${connection.connectionUrl}\n` : 'Other writer')
+      || original.stdout || original.stderr.includes('secret=') || original.temporaryFiles.length
+      || original.status !== (success ? 0 : 2)
+      || (!success && (!original.stderr.includes('choose a new output path') || original.stderr.includes('--force')))) {
+      throw new Error(`Unexpected credential file publication: ${JSON.stringify(original)}`);
+    }
+    output.push(original);
+    if (rust) {
+      const actual = await observe([...rust, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Credential file mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+  }
   for (mode of ['wait-complete', 'wait-pending', 'wait-missing', 'wait-restarted', 'wait-expired', 'wait-failed', 'wait-changed', 'wait-retry']) {
     const args = ['wait', chatId, '--turn', turnId, ...(mode === 'wait-failed' || mode === 'wait-pending' ? ['--json'] : [])];
     const original = await run([...base, ...args]);
@@ -665,15 +873,40 @@ try {
     ['consult-start-json', 'start'], ['consult-async-json', 'start-async'], ['consult-resume-json', 'resume'],
     ['consult-resume', 'resume'], ['consult-handoff', 'resume'], ['consult-degraded', 'resume'], ['consult-retry', 'resume'], ['consult-fenced', 'resume'],
     ['consult-restarted', 'resume'], ['consult-uncertain', 'resume'], ['consult-title-rejected', 'resume'],
+    ['consult-async-title-rejected', 'start-async'], ['consult-minimal', 'resume'], ['consult-same-agent', 'resume'],
+    ['consult-failed', 'resume'], ['consult-retention-pressure', 'resume'],
+    ['consult-tags-applied', 'resume'], ['consult-tags-not-applied', 'resume'], ['consult-tags-unknown', 'resume'],
   ] as const;
   for (const [which, verb] of consultCases) {
     mode = which;
     const args = verb === 'resume'
-      ? [verb, chatId, '--model', 'synthetic-model', '--tag', 'cli', '--tag', 'review', '--title', 'Synthetic title',
-        ...(mode === 'consult-handoff' ? ['--agent', 'synthetic-agent'] : []), 'Synthetic prompt']
+      ? [verb, chatId, ...(mode === 'consult-minimal' || mode.startsWith('consult-tags-')
+        ? ['--tag', 'follow-up', '--message-style', 'error']
+        : ['--model', 'synthetic-model', '--tag', 'cli', '--tag', 'review']),
+        '--title', 'Synthetic title',
+        ...(mode === 'consult-handoff' ? ['--agent', 'synthetic-agent'] : mode === 'consult-same-agent' ? ['--agent', 'codex'] : []),
+        'Synthetic prompt']
       : [verb, '--cwd', root, '--agent', 'codex', '--model', 'synthetic-model', '--tag', 'review', '--title', 'Synthetic title', 'Synthetic prompt'];
     if (mode.endsWith('-json')) args.push('--json');
     const original = await run([...base, ...args]);
+    const runRequest = original.targetRequests.find(({ path }) => path === '/api/v1/chats/run');
+    if (mode === 'consult-minimal' || mode === 'consult-same-agent' || mode.startsWith('consult-tags-')) {
+      const submitted = JSON.parse(runRequest?.body ?? '{}');
+      if (mode === 'consult-same-agent' ? submitted.expectedAgentId !== 'codex' || !!submitted.handoff
+        : submitted.permissionFallbackPolicy !== 'require-explicit-bypass' || !!submitted.model || !!submitted.expectedAgentId
+          || submitted.tagsToAdd?.join() !== 'follow-up' || submitted.userMessagePresentation?.style !== 'error') {
+        throw new Error(`Unexpected resume admission: ${JSON.stringify(original)}`);
+      }
+    }
+    if (verb === 'start-async' && original.targetRequests.some(({ path }) => path === '/api/v1/chats/turn-receipt')) {
+      throw new Error(`Asynchronous start read a receipt: ${JSON.stringify(original)}`);
+    }
+    if (mode === 'consult-failed' && (original.status !== 1 || original.stdout.includes('Synthetic done'))) {
+      throw new Error(`Consultation exposed failed output: ${JSON.stringify(original)}`);
+    }
+    if (mode === 'consult-retention-pressure' && !original.stderr.includes('server retention pressure')) {
+      throw new Error(`Consultation obscured retention pressure: ${JSON.stringify(original)}`);
+    }
     output.push(original);
     if (rust) {
       const actual = await run([...rust, ...args]);
@@ -756,7 +989,7 @@ try {
     }
   }
   const questionShapes = ['options', 'text', 'text-options', 'notes', 'all', 'empty', 'mixed-options', 'mixed-text'];
-  for (mode of ['status-missing', 'gateway-status-missing', 'status-json', 'status-degraded', 'status-permission',
+  for (mode of ['status-missing', 'gateway-status-missing', 'status-json', 'status-degraded', 'status-invalid', 'status-wrong-instance', 'status-permission',
     'gateway-status-permission', 'status-question', 'status-render-messages', 'status-render-queue',
     ...questionShapes.flatMap((shape) => [`controller-status-question-${shape}`, `gateway-status-question-${shape}`])]) {
     const executor = mode.startsWith('gateway-');
@@ -767,8 +1000,9 @@ try {
     const connection = ['--config-dir', executor ? gatewayRoot : root, '--runtime', executor ? 'executor' : 'controller'];
     const original = await run([process.execPath, 'cli/main.ts', ...connection, ...args]);
     const snapshotReads = original.targetRequests.filter(({ path }) => path === '/api/v1/chats/snapshot');
+    const status = mode.endsWith('status-missing') ? 2 : ['status-invalid', 'status-wrong-instance'].includes(mode) ? 3 : 0;
     if (snapshotReads.length !== 1 || !snapshotReads[0]?.query.includes(`chatId=${chatId}`)
-      || (mode.endsWith('status-missing') ? original.status !== 2 : original.status !== 0)
+      || original.status !== status
       || (templates && (!original.stdout.includes('command template:') || original.stdout.includes('allow command:')))) {
       throw new Error(`Status fixture did not exercise the expected snapshot: ${JSON.stringify(original)}`);
     }
@@ -800,11 +1034,32 @@ try {
     ['ticket-comment-delete', 'comment-delete', ...ticketEdit, ...ticketComment],
     ['ticket-link', 'link', ...ticketEdit, ...ticketLink], ['ticket-unlink', 'unlink', ...ticketEdit, ...ticketLink],
     ['ticket-unknown', 'claim', ...ticketEdit], ['ticket-conflict', 'claim', ...ticketEdit],
-    ['ticket-wrong-store', 'claim', ...ticketEdit],
+    ['ticket-wrong-store', 'claim', ...ticketEdit], ['ticket-wrong-target', 'claim', ...ticketEdit],
+    ['ticket-bad-stdin', 'comment', 'G-1', '--stdin', ...ticketRetry],
+    ['ticket-encoded-limit', 'comment', 'G-1', '--stdin', ...ticketRetry],
+    ...[408, 425, 429, 500, 502, 503, 504].map((status) => [`ticket-ambiguous-${status}`, 'comment', 'G-1',
+      '--body', 'Synthetic comment', ...ticketRetry]),
   ] as const;
   for (const [which, ...args] of ticketCases) {
     mode = which;
     const original = await run([...base, 'ticket', ...args]);
+    if (mode.startsWith('ticket-ambiguous-') || mode === 'ticket-wrong-target' || mode === 'ticket-wrong-store') {
+      if (original.status !== 3 || original.stdout || !original.stderr.includes('Save not confirmed')
+        || original.targetRequests.filter(({ method }) => method === 'POST').length !== 1) {
+        throw new Error(`Ticket uncertainty lost its retry identity or was retried: ${JSON.stringify(original)}`);
+      }
+    }
+    if (['ticket-bad-stdin', 'ticket-encoded-limit'].includes(mode)
+      && (original.status !== 2 || original.stdout || original.targetRequests.some(({ method }) => method === 'POST'))) {
+      throw new Error(`Invalid ticket body reached submission: ${JSON.stringify(original)}`);
+    }
+    if (['ticket-create', 'ticket-stdin', 'ticket-retry'].includes(mode)) {
+      const domainCalls = original.targetRequests.filter(({ path }) => path.startsWith('/api/v1/tickets/'));
+      const expected = mode === 'ticket-retry' ? 'mutate' : 'bootstrap,project-default,mutate';
+      if (domainCalls.map(({ path }) => path.split('/').at(-1)).join(',') !== expected) {
+        throw new Error(`Ticket project and identity were not frozen before submission: ${JSON.stringify(original)}`);
+      }
+    }
     output.push(original);
     if (rust) {
       const actual = await run([...rust, 'ticket', ...args]);
@@ -820,7 +1075,9 @@ try {
     ['list-permissions', 'list', 'permissions', '--agent', 'codex'],
     ['list-reasoning', 'list', 'reasoning-efforts', '--agent', 'codex', '--json'],
     ['list-preambles', 'list', 'preambles', '--json'],
+    ['list-preambles-malformed', 'list', 'preambles', '--json'],
     ['chats-human', 'chats'], ['chats-json', 'chats', '--filter', `id:${chatId}`, '--json'],
+    ['chats-malformed', 'chats', '--json'],
     ['search-human', 'search', 'synthetic', '--snippets', '1'], ['search-json', 'search', 'synthetic', '--json'],
     ['search-filter', 'search', 'synthetic', '--filter', `id:${chatId}`],
     ['search-parent-dates', 'search', 'synthetic', '--filter', 'parent:1785337200123457 created-before:2026-09-02 updated-after:2026-09-02'],
@@ -831,24 +1088,46 @@ try {
     ['search-coverage', 'search', '#731'], ['search-stale', 'search', 'synthetic'], ['search-unavailable', 'search', 'synthetic'],
     ['search-offset', 'search', 'synthetic', '--offset', '2'], ['search-timeout', 'search', 'synthetic'],
     ['search-disabled', 'search', 'synthetic'], ['search-status', 'transcript-search', 'status'],
+    ['search-wrong-offset', 'search', 'synthetic', '--json'], ['search-wrong-query', 'search', 'synthetic', '--json'],
+    ['search-validation', 'search', 'synthetic'],
+    ['search-bad-status', 'transcript-search', 'status'], ['search-bad-rebuild', 'transcript-search', 'rebuild'],
+    ['search-bad-enable', 'transcript-search', 'enable'],
     ['search-status-json', 'transcript-search', 'status', '--json'],
     ['search-rebuild', 'transcript-search', 'rebuild'], ['search-rebuild-json', 'transcript-search', 'rebuild', '--json'],
     ['search-enable', 'transcript-search', 'enable'],
     ['search-disable', 'transcript-search', 'disable', '--json'],
     ['lookup-found', 'lookup-native-session', 'synthetic-native-id', '--agent', 'codex'],
     ['lookup-missing', 'lookup-native-session', 'synthetic-native-id'],
+    ...['lookup-ambiguous', 'lookup-unsupported', 'lookup-auth', 'lookup-invalid-missing', 'lookup-invalid-short',
+      'lookup-invalid-type'].map((mode) => [mode, 'lookup-native-session', 'synthetic-native-id']),
     ['metadata-pin', 'pin', chatId], ['metadata-unpin', 'unpin', chatId, '--json'],
+    ['metadata-pin-unchanged', 'pin', chatId, '--json'],
     ['metadata-archive', 'archive', chatId], ['metadata-unarchive', 'unarchive', chatId, '--json'],
     ['metadata-parent', 'set-parent', chatId, '1785337200123457'], ['metadata-clear-parent', 'set-parent', chatId, '--clear'],
     ['metadata-rename', 'rename', chatId, 'Synthetic title', '--json'],
-    ['metadata-tags', 'set-tags', chatId, '--tag', 'ready'], ['metadata-wrong-tags', 'set-tags', chatId, '--clear'],
-    ['metadata-row', 'add-row', chatId, '--type', 'notice', 'Synthetic row'],
+    ['metadata-rename-unsafe', 'rename', chatId, unsafeTitle],
+    ['metadata-rename-unsafe-json', 'rename', chatId, unsafeTitle, '--json'],
+    ['metadata-tags', 'set-tags', chatId, '--tag', 'cli', '--tag', 'review'], ['metadata-wrong-tags', 'set-tags', chatId, '--clear'],
+    ['metadata-row', 'add-row', chatId, '--type', 'info', '--markdown', '--collapsible', '--title', 'Synthetic title', 'Synthetic row'],
+    ['metadata-row-empty', 'add-row', chatId, '--type', 'info', '-'],
     ['metadata-row-recover', 'add-row', chatId, '--type', 'notice', '--json', 'Synthetic row'],
   ] as const;
   for (const [which, ...args] of chatCases) {
     mode = which;
     const original = await run([...base, ...args]);
     const searchRequest = original.targetRequests.find(({ path }) => path === '/api/v1/chats/search');
+    if (['list-preambles-malformed', 'chats-malformed', 'search-wrong-offset', 'search-wrong-query', 'search-bad-status',
+      'search-bad-rebuild', 'search-bad-enable', 'lookup-auth', 'lookup-invalid-missing', 'lookup-invalid-short', 'lookup-invalid-type'].includes(mode)
+      && (original.status !== 3 || original.stdout)) {
+      throw new Error(`Invalid CLI reply was not rejected: ${JSON.stringify(original)}`);
+    }
+    if (mode === 'metadata-row' && (original.status !== 0 || original.stdout.includes('Synthetic row')
+      || original.stdout.includes('Synthetic title') || !original.stdout.includes('disclosure: collapsed'))) {
+      throw new Error(`Unexpected row acknowledgement: ${JSON.stringify(original)}`);
+    }
+    if (mode === 'metadata-row-empty' && (original.status !== 2 || original.targetRequests.length !== 0)) {
+      throw new Error(`Empty row reached discovery: ${JSON.stringify(original)}`);
+    }
     if (mode === 'search-candidate-limit' && (searchRequest || original.status !== 2 || !original.stderr.includes('10000 or fewer'))) {
       throw new Error(`Search exceeded its candidate bound: ${JSON.stringify(original)}`);
     }
@@ -930,6 +1209,58 @@ try {
       }
     }
   }
+  if (rust && process.platform !== 'win32') {
+    const interruptCases = [
+      { name: 'fork', args: ['fork', chatId], path: '/api/v1/chats/fork', method: 'POST', diagnosis: 'may have reached Garcon as chat <target>' },
+      { name: 'row', args: ['add-row', chatId, '--type', 'notice', 'Synthetic row'], path: '/api/v1/chats/rows', method: 'POST',
+        diagnosis: 'add-row command may have reached Garcon' },
+      { name: 'handoff', args: ['handoff', chatId, '--output', documentTarget, '--context-window-size', '131072'],
+        path: '/api/v1/chats/handoff-artifact', method: 'GET', diagnosis: 'no handoff artifact was written' },
+      { name: 'schedule-before', args: ['schedule', 'create', '--definition', definition], path: '/api/v1/scheduled-prompts', method: 'GET',
+        diagnosis: 'no schedule mutation was submitted' },
+      { name: 'schedule-after', args: ['schedule', 'delete', scheduleId, '--expected-revision', '1'], path: '/api/v1/scheduled-prompts', method: 'DELETE',
+        diagnosis: 'schedule mutation may have committed' },
+      { name: 'ticket-before', args: ['ticket', 'list'], path: '/api/v1/tickets', method: 'GET', diagnosis: 'no ticket mutation was submitted' },
+      { name: 'ticket-after', args: ['ticket', 'comment', 'G-1', '--body', 'Synthetic comment', ...ticketRetry],
+        path: '/api/v1/tickets/mutate', method: 'POST', diagnosis: 'the ticket save is not confirmed' },
+      { name: 'executor-before', args: ['executor', 'wait', executorId, '--ready'], path: '/api/v1/executors', method: 'GET',
+        diagnosis: 'no executor mutation was submitted' },
+    ];
+    for (const test of interruptCases) {
+      mode = `interrupt-${test.name}`;
+      const observe = async (argv: string[]) => {
+        if (test.name === 'handoff') await rm(documentTarget, { force: true });
+        const result = await interruptAtRequest(argv, test.path, test.method);
+        const request = targetRequests.find(({ path, method }) => path === test.path && method === test.method);
+        let stderr = result.stderr.replaceAll(root, '<root>');
+        let body = request?.body.replaceAll(root, '<root>');
+        if (test.name === 'fork' || test.name === 'row') {
+          const parsed = JSON.parse(body ?? '{}');
+          for (const field of ['chatId', 'clientRequestId', 'clientMessageId']) {
+            const id = parsed[field];
+            if (typeof id === 'string' && id !== chatId) {
+              const replacement = field === 'chatId' ? '<target>' : `<${field}>`;
+              stderr = stderr.replaceAll(id, replacement);
+              parsed[field] = replacement;
+            }
+          }
+          body = JSON.stringify(parsed, Object.keys(parsed).sort());
+        }
+        if (test.name === 'handoff' && (await readdir(root)).some((entry) => entry === 'artifact.txt' || entry.startsWith('.artifact.txt.'))) {
+          throw new Error('Interrupted handoff published an artifact or left temporary files');
+        }
+        return { ...result, stderr, body, requests: targetRequests.map(({ method, path }) => `${method} ${path}`) };
+      };
+      const original = await observe([...base, ...test.args]);
+      if (original.status !== 130 || original.stdout || !original.stderr.includes(test.diagnosis)) {
+        throw new Error(`Expected an interrupted ${test.name}: ${JSON.stringify(original)}`);
+      }
+      const actual = await observe([...rust, ...test.args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Interruption mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+  }
   console.log(JSON.stringify(output));
 } finally {
   endpoint.stop(true);
@@ -950,13 +1281,19 @@ async function run(args: string[]) {
     HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl, ALL_PROXY: proxyUrl, all_proxy: proxyUrl, NO_PROXY: noProxy, no_proxy: noProxy };
   const child = Bun.spawn(args, {
     env, stdout: 'pipe', stderr: 'pipe', stdin: mode === 'ticket-stdin' ? new Blob(['Synthetic stdin'])
-      : mode === 'fork-empty' ? new Blob([' \n ']) : 'ignore',
+      : mode === 'fork-empty' || mode === 'metadata-row-empty' ? new Blob([' \n '])
+      : mode === 'schedule-create-stdin' ? new Blob([JSON.stringify(scheduleDefinition)])
+      : mode === 'schedule-create-stdin-invalid' ? new Blob(['{}'])
+      : mode === 'schedule-create-stdin-oversize' ? new Blob([' '.repeat(256 * 1024 + 1)])
+      : mode === 'executor-create-stdin' ? new Blob([`${connection.connectionUrl}\n`])
+      : mode === 'ticket-bad-stdin' ? new Blob([new Uint8Array([0xff])])
+      : mode === 'ticket-encoded-limit' ? new Blob(['\0'.repeat(12000)]) : 'ignore',
   });
   const [stdout, stderr, status] = await Promise.all([
     new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
   ]);
   let clean = (text: string) => text.replaceAll(root, '<root>').replaceAll(proxy.url.origin, '<other-runtime-url>');
-  if (mode.startsWith('ticket-')) {
+  if (mode.startsWith('ticket-') || mode === 'gateway-ticket-default') {
     for (const entry of targetRequests as { path: string; body: string }[]) {
       if (entry.path === '/api/v1/tickets/mutate') {
         const { requestId } = JSON.parse(entry.body);
@@ -996,6 +1333,31 @@ async function run(args: string[]) {
     }
   }
   return { mode, stdout: clean(stdout), stderr: clean(stderr), status, targetRequests, redirected, proxyRequests };
+}
+
+async function interruptAtRequest(argv: string[], path: string, method: string) {
+  targetRequests = [];
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  hold = { path, method, entered: entered.resolve, wait: release.promise };
+  const child = Bun.spawn(argv, { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
+  const completed = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  const deadline = Promise.withResolvers<never>();
+  const timer = setTimeout(() => deadline.reject(new Error(`Timed out interrupting ${method} ${path}`)), 5_000);
+  try {
+    await Promise.race([entered.promise, deadline.promise, completed.then(([stdout, stderr, status]) => {
+      throw new Error(`CLI exited before ${method} ${path}: ${JSON.stringify({ stdout, stderr, status })}`);
+    })]);
+    child.kill('SIGINT');
+    const [stdout, stderr, status] = await Promise.race([completed, deadline.promise]);
+    return { stdout, stderr, status };
+  } finally {
+    clearTimeout(timer);
+    hold = undefined;
+    release.resolve();
+    if (child.exitCode === null) child.kill();
+    await child.exited;
+  }
 }
 
 async function interruptStdin(args: string[]) {
