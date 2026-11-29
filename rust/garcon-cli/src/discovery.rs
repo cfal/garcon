@@ -292,7 +292,7 @@ struct RuntimeCandidate {
 
 async fn select_runtime(
     options: &RuntimeDiscoveryOptions<'_>,
-    warn: &dyn Fn(&str),
+    warn: &mut dyn FnMut(&str),
 ) -> Result<(RuntimeCandidate, Option<RuntimeKind>), CliError> {
     use RuntimeKind::{Controller, Executor};
     let kinds: &[RuntimeKind] = match options.runtime {
@@ -373,9 +373,9 @@ async fn select_runtime(
 
 pub async fn discover_runtime(
     options: RuntimeDiscoveryOptions<'_>,
-    warn: impl Fn(&str),
+    mut warn: impl FnMut(&str),
 ) -> Result<DiscoveredRuntime, CliError> {
-    let (candidate, alternative) = select_runtime(&options, &warn).await?;
+    let (candidate, alternative) = select_runtime(&options, &mut warn).await?;
     match connect_runtime(&candidate, &options).await {
         Ok(connection) => Ok(DiscoveredRuntime {
             connection,
