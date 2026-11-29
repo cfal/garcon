@@ -215,23 +215,27 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             if (!traces?.goldens.has(suite)) return runSuite(cwd, file, xml, env);
             const traceDir = join(directory, 'trace');
             await rm(traceDir, { recursive: true, force: true });
-            const result = await runSuite(cwd, file, xml, { ...env, GARCON_TEST_TRACE_DIR: traceDir });
+            const result = await runSuite(cwd, file, xml, { ...env, GARCON_TEST_TRACE_DIR: traceDir, GARCON_TEST_TRACE_STABLE_BROADCASTS: '1' });
             const actual = await readTraces(traceDir, 'jsonl', true);
             const comparison = compareSuiteTrace(suite, traces, actual, stack[0]);
             const tracked = trackTraceRegressions(comparison, suite, traces, stack[0]);
             counters.traced += comparison.total;
             counters.traceDifferences += tracked.unexpected.length + tracked.stale.length;
-            counters.openTraces += tracked.open.length;
+            counters.openTraces += tracked.open.length + tracked.intermittentMatches.length;
             traceFailed ||= tracked.unexpected.length > 0 || tracked.stale.length > 0;
-            traceRegression ||= tracked.open.length > 0;
+            traceRegression ||= tracked.open.length > 0 || tracked.intermittentMatches.length > 0;
             const open = new Set(tracked.open);
+            const moved = new Set(tracked.moved);
             for (const problem of comparison.problems) {
               const { suite: tracedSuite, test, difference } = problem;
-              const category = open.has(problem) ? 'OPEN TRACE REGRESSION' : 'TRACE DIFFERS';
+              const category = moved.has(problem) ? 'MOVED TRACE REGRESSION' : open.has(problem) ? 'OPEN TRACE REGRESSION' : 'TRACE DIFFERS';
               details.push(`${category} ${lane} ${tracedSuite} :: ${test} (${side}) ${difference.path}: expected ${difference.expected}, got ${difference.actual}`);
             }
             for (const entry of tracked.stale) {
               details.push(`STALE TRACE REGRESSION ${location} :: ${entry.test} (${side}): remove the listed divergence at ${entry.path}`);
+            }
+            for (const entry of tracked.intermittentMatches) {
+              details.push(`INTERMITTENT TRACE REGRESSION ${location} :: ${entry.test} (${side}): matched this run; listed divergence at ${entry.path}`);
             }
             const { excludedTests, excludedPaths, excludedBroadcasts } = comparison;
             if (excludedTests || excludedPaths || excludedBroadcasts) {
