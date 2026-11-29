@@ -329,7 +329,7 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
             assert!(
                 inline_releases
                     .borrow_mut()
-                    .insert(chat.clone(), TerminalPhaseSource::Captured)
+                    .insert(chat.clone(), TerminalPhaseSource::InterruptedWhileIdle)
                     .is_none()
             );
             release.send(()).unwrap();
@@ -413,6 +413,127 @@ async fn interrupted_terminal_keeps_its_phase_when_a_successor_activates_before_
                 matches!(event, ServerWsMessage::AgentRunFinished(_))
             }).unwrap();
             assert!(phase < terminal);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn provider_interruption_retires_running_before_publishing() {
+    assert_interrupted_terminal_clears_processing(false).await;
+}
+
+#[tokio::test]
+async fn terminal_during_stop_retires_stopping_before_abort_returns() {
+    assert_interrupted_terminal_clears_processing(true).await;
+}
+
+async fn assert_interrupted_terminal_clears_processing(stop_requested: bool) {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let (release_abort, abort_return) = oneshot::channel();
+            let fixture = Fixture::build(
+                workspace.path(),
+                |_, _| FixturePorts {
+                    abort_commits_terminal: stop_requested,
+                    abort_return: Some(abort_return),
+                    ..Default::default()
+                },
+                |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
+            )
+            .await;
+            fixture.initialize_empty_view();
+            fixture
+                .coordinator
+                .reserve_direct_turn(
+                    CHAT,
+                    &TurnIdentity {
+                        turn_id: Some(TURN.into()),
+                        client_request_id: None,
+                    },
+                )
+                .unwrap();
+            let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
+            fixture.ledger.begin_run(CHAT, Some(TURN)).unwrap();
+            fixture
+                .agents
+                .events()
+                .track_turn(
+                    CHAT,
+                    &TurnEventMetadata {
+                        turn_id: Some(TURN.into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            fixture.events.borrow_mut().clear();
+            let initial_phase = Rc::new(Cell::new(None));
+            let _observed = fixture.agents.subscribe_transcript_commits(Rc::new({
+                let initial_phase = initial_phase.clone();
+                let wiring = Rc::downgrade(&fixture.wiring);
+                move |event| {
+                    if matches!(event.as_ref(), TranscriptCommitEvent::RunEnded { .. }) {
+                        initial_phase.set(wiring.upgrade().unwrap().deps.processing.phase(CHAT));
+                    }
+                    ListenerWork::Synchronous(Ok(()))
+                }
+            }));
+            let (done, finished) = oneshot::channel();
+            let done = RefCell::new(Some(done));
+            let _terminal =
+                fixture
+                    .agents
+                    .events()
+                    .on_finished(Rc::new(move |_, _, _, outcome| {
+                        assert_eq!(outcome, AgentRunCompletionOutcome::Interrupted);
+                        done.take().unwrap().send(()).unwrap();
+                        ListenerWork::Synchronous(Ok(()))
+                    }));
+            let stopping = if stop_requested {
+                let coordinator = fixture.coordinator.clone();
+                Some(tokio::task::spawn_local(async move {
+                    coordinator.stop_active_turn(CHAT).await.unwrap().outcome
+                }))
+            } else {
+                producer
+                    .sink()
+                    .publish(AgentProducerEvent::RunEnded {
+                        run_id: TURN.into(),
+                        working_directory: None,
+                        outcome: AgentRunOutcome::Interrupted,
+                    })
+                    .unwrap();
+                None
+            };
+            timeout(WAIT, finished).await.unwrap().unwrap();
+            assert_eq!(
+                initial_phase.get(),
+                Some(if stop_requested {
+                    ChatProcessingPhase::Stopping
+                } else {
+                    ChatProcessingPhase::Running
+                })
+            );
+            assert_eq!(fixture.wiring.deps.processing.phase(CHAT), None);
+            assert!(matches!(
+                fixture.events.borrow().last(),
+                Some(ServerWsMessage::AgentRunFinished(_))
+            ));
+            assert!(
+                matches!(fixture.events.borrow().iter().rev().find(|event| matches!(
+                    event, ServerWsMessage::ChatProcessingUpdated(_)
+                )), Some(ServerWsMessage::ChatProcessingUpdated(update)) if update.phase.is_none())
+            );
+            if let Some(stopping) = stopping {
+                assert!(!stopping.is_finished());
+                release_abort.send(()).unwrap();
+                assert_eq!(
+                    timeout(WAIT, stopping).await.unwrap().unwrap(),
+                    ChatStopOutcome::InterruptRequested
+                );
+            }
+            fixture.wiring.wait_for_idle().await.unwrap();
         })
         .await;
 }
