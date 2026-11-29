@@ -3,6 +3,7 @@ pub mod agents;
 pub mod api_provider_discovery;
 pub mod api_providers;
 pub mod auth;
+pub mod chat_archive;
 pub mod chat_boards;
 pub mod chat_canvases;
 pub mod chat_commands;
