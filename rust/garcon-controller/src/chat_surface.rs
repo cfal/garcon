@@ -4,6 +4,7 @@ mod artifacts;
 mod carryover;
 mod commands;
 mod fork_handoff;
+mod metadata_changes;
 mod preamble_changes;
 mod runtime_binding;
 mod settings_changes;
@@ -218,6 +219,7 @@ pub(crate) struct ChatReadSurface {
     pub processing: Rc<ChatProcessingActivity>,
     pub resend_candidates: Rc<ResendCandidates>,
     pub feeds: Rc<ChatTransientFeedStore>,
+    pub last_selected: Rc<InMemoryLastSelectedChatState>,
     pub subscriptions: Rc<ChatSubscribeHandler>,
     pub session_state: Rc<ChatSessionStateHandler>,
 }
@@ -381,6 +383,7 @@ impl ChatReadStartup {
             processing,
             resend_candidates,
             feeds,
+            last_selected: selection,
             subscriptions,
             session_state,
         })

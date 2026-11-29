@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use garcon_js::json::{self as js_json, Opaque, contains_unpaired_surrogate_escape, from_str};
 use garcon_js::{
-    Number, math_round, number_to_string, parse_int, string_to_number, to_fixed, utf16,
+    Number, encode_uri_component, math_round, number_to_string, parse_int, string_to_number,
+    to_fixed, utf16,
 };
 
 /// A deterministic xorshift64* generator, so a failing run can be repeated.
@@ -1104,4 +1105,122 @@ fn number_classes_match_bun() {
         }
     }
     mismatches.finish("Number.isInteger, isSafeInteger, isFinite", values.len());
+}
+
+/// A JSON number text without a leading zero, in one of the forms a producer
+/// may write.
+fn random_json_number(rng: &mut Rng) -> String {
+    let digits = 1 + rng.below(24);
+    let mut number: String = std::iter::once(char::from(b'1' + rng.below(9) as u8))
+        .chain((1..digits).map(|_| char::from(b'0' + rng.below(10) as u8)))
+        .collect();
+    if rng.below(2) == 0 {
+        number.insert(0, '-');
+    }
+    if rng.below(3) != 0 {
+        number.push('.');
+        number.push(char::from(b'0' + rng.below(10) as u8));
+    }
+    if rng.below(3) != 0 {
+        let exponent = rng.below(420) as i64 - 210;
+        number.push('e');
+        number.push_str(&exponent.to_string());
+    }
+    number
+}
+
+#[test]
+fn conditions_read_json_values_as_bun_reads_them() {
+    let mut rng = Rng(0x25A1_9E3C_7D40_B6F8);
+    let mut texts: Vec<String> = [
+        "null",
+        "false",
+        "true",
+        "0",
+        "-0",
+        "0.0",
+        "5e-324",
+        "1e308",
+        "-1",
+        "0.1",
+        "18446744073709551616",
+        "9007199254740993",
+        "\"\"",
+        "\"0\"",
+        "\"-0\"",
+        "\"false\"",
+        "\" \"",
+        "\"NaN\"",
+        "[]",
+        "{}",
+        "[0]",
+        "[null]",
+        "{\"a\":null}",
+        "{\"a\":0}",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for _ in 0..8_000 {
+        let number = random_json_number(&mut rng);
+        texts.push(match rng.below(10) {
+            0 => number,
+            1 => format!("\"{number}\""),
+            2 => format!("[{number}]"),
+            3 => format!("{{\"a\":{number}}}"),
+            4 => ["true", "false"][rng.below(2)].to_owned(),
+            5 => "null".to_owned(),
+            6 => format!("\"{}\"", ["", "0", " ", "false", "x"][rng.below(5)]),
+            7 => "[]".to_owned(),
+            8 => "{}".to_owned(),
+            _ => format!("[{number},{}]", random_json_number(&mut rng)),
+        });
+    }
+    let reply = ask(json!({ "truthy": texts }));
+    let expected = section(&reply, "truthy");
+    assert_eq!(texts.len(), expected.len());
+    let mut mismatches = Mismatches::new();
+    for (text, expected) in texts.iter().zip(expected) {
+        // INFALLIBLE: every text is a JSON document.
+        let value = js_json::parse(text).unwrap();
+        if js_json::is_truthy(&value) != expected["value"].as_bool().unwrap() {
+            mismatches.add(text, js_json::is_truthy(&value), expected);
+        }
+    }
+    mismatches.finish("Boolean(JSON.parse(text))", texts.len());
+}
+
+#[test]
+fn uri_components_encode_as_bun_encodes_them() {
+    let mut rng = Rng(0x77C4_9B2E_1F0A_3D58);
+    let mut texts: Vec<String> = [
+        "",
+        "ABCXYZabcxyz0123456789",
+        "-_.!~*'()",
+        "a=b&c/d",
+        "你好, мир",
+        "x\u{1}y\u{7f}",
+        "line\nbreak\ttab \"quote\" 'apos'",
+        "%20%2F",
+        "\u{fffd}\u{10000}\u{d7ff}\u{e000}\u{10ffff}",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let alphabet: Vec<char> = (0..128)
+        .filter_map(char::from_u32)
+        .chain(['é', '中', '😀', '\u{7f}'])
+        .collect();
+    for _ in 0..4_000 {
+        texts.push((0..rng.below(12)).map(|_| *rng.pick(&alphabet)).collect());
+    }
+    let reply = ask(json!({ "encodeURIComponent": texts }));
+    let expected = section(&reply, "encodeURIComponent");
+    assert_eq!(texts.len(), expected.len());
+    let mut mismatches = Mismatches::new();
+    for (text, expected) in texts.iter().zip(expected) {
+        let ours = encode_uri_component(text);
+        if ours != expected["value"].as_str().unwrap() {
+            mismatches.add(format!("{text:?}"), ours, expected);
+        }
+    }
+    mismatches.finish("encodeURIComponent", texts.len());
 }

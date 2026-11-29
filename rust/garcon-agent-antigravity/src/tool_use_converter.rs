@@ -6,7 +6,7 @@ use garcon_agents_common::acp::event_converter::{as_object, as_string};
 use garcon_contract::chat_plan::{PlanStep, PlanStepStatus};
 use garcon_contract::chat_types::{ToolUseChatMessage, parse_tool_use_message};
 use garcon_contract::tool_schedule::parse_tool_schedule_request;
-use garcon_js::json::{Opaque, as_number};
+use garcon_js::json::{Opaque, as_number, is_truthy};
 use garcon_js::{Number, OptionalNullable};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -136,7 +136,7 @@ pub fn antigravity_tool_call(raw: &Map<String, Value>) -> Option<AntigravityTool
         == Some(true);
     let kind = raw.get("kind");
     let plan_title =
-        if is_mcp || kind.is_some_and(|kind| truthy(kind) && kind.as_str() != Some("other")) {
+        if is_mcp || kind.is_some_and(|kind| is_truthy(kind) && kind.as_str() != Some("other")) {
             Some(PlanTitle::Excluded)
         } else if raw.get("title").and_then(Value::as_str) == Some("Run update_steps") {
             Some(PlanTitle::Matched)
@@ -159,15 +159,6 @@ pub fn antigravity_tool_call(raw: &Map<String, Value>) -> Option<AntigravityTool
         input: raw_input.map(as_object).cloned().unwrap_or_default(),
         raw_input: raw_input.cloned().map(Opaque::from_value),
     })
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null | Value::Bool(false) => false,
-        Value::Number(_) => as_number(value) != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        _ => true,
-    }
 }
 
 pub fn reports_plan_or_schedule(name: Option<&str>) -> bool {

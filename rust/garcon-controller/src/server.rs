@@ -21,10 +21,12 @@ use garcon_base::server_runtime::{
     log_server_ready, publish_server_runtime, remove_server_runtime,
 };
 use garcon_base::subscription::Subscription;
+use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
 use garcon_execution::remote_client::cli_dispatcher::ControllerCliDispatcher;
+use garcon_execution::scheduled_prompts::registered_commands::RegisteredScheduledPromptCommands;
 use garcon_http::app_title::resolve_public_app_title;
 use garcon_http::compose_routes::compose_routes;
 use garcon_http::controller_cli_routes::HttpControllerCliRoutes;
@@ -36,6 +38,8 @@ use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
     auth::AuthRoutes,
     chat_commands::create_fork_handoff_routes,
+    chat_parent::create_chat_parent_routes,
+    chat_tags::create_chat_tag_routes,
     create_edge_routes,
     executors::{create_executor_connection_routes, create_executor_management_routes},
     files::create_files_routes,
@@ -75,6 +79,7 @@ use super::chat_surface::{ChatSurfaceOptions, StartedChatSurface, start_chat_sur
 use super::config::{HELP_TEXT, ServerConfig};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::pull_request_reviews::setup::PullRequestReviewHandle;
+use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
 use super::workspace_features::{
     WorkspaceFeatures, WorkspaceFeaturesOptions, compose_workspace_features,
 };
@@ -104,6 +109,7 @@ pub struct Controller {
     browser_sockets: Rc<BrowserSockets>,
     executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
+    scheduled: Rc<ScheduledPrompts>,
     features: WorkspaceFeatures,
     review_handle: PullRequestReviewHandle,
     providers: ProviderConfiguration,
@@ -241,6 +247,7 @@ impl Controller {
             browser_sockets,
             executor_sockets,
             chats,
+            scheduled,
             features,
             review_handle,
             providers,
@@ -292,6 +299,7 @@ impl Controller {
             browser_sockets,
             executor_sockets,
             chats,
+            scheduled,
             features,
             review_handle,
             providers,
@@ -325,6 +333,7 @@ impl Controller {
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
+        self.scheduled.stop();
         self.features.stop();
         let reserved = self.chats.quiesce_execution();
         self.providers.stop_observing();
@@ -366,6 +375,7 @@ struct BoundController {
     browser_sockets: Rc<BrowserSockets>,
     executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
+    scheduled: Rc<ScheduledPrompts>,
     features: WorkspaceFeatures,
     review_handle: PullRequestReviewHandle,
     providers: ProviderConfiguration,
@@ -475,11 +485,32 @@ async fn bind_controller(
         }),
     })
     .await?;
+    let browser_sockets = chats.sockets.clone();
+    let boards = chats.boards.clone();
+    let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));
+    let scheduled = Rc::new(ScheduledPrompts::initialize(ScheduledPromptDeps {
+        workspace: lease.workspace_dir(),
+        chats: chats.registry(),
+        directory: chats.execution.directory.clone(),
+        inspect_project: chats.execution.manager.clone(),
+        preambles: catalogs.stores.preambles.clone(),
+        commands: RegisteredScheduledPromptCommands::new(
+            chats.execution.start_commands.clone(),
+            chats.execution.queue_commands.clone(),
+            chats.execution.session_commands.clone(),
+        ),
+        chat_ids: chat_ids.clone(),
+        retain_executor_references: chats.execution.retain_executor_references.clone(),
+        retain_provider_references: providers.settings_options().retain_provider_references,
+        clock: clock.clone(),
+    }));
+    scheduled.on_invalidated(&browser_sockets);
     let review_handle = PullRequestReviewHandle::default();
     let features = match compose_workspace_features(WorkspaceFeaturesOptions {
         workspace: lease.workspace_dir(),
         execution: &chats.execution,
         registry: chats.registry(),
+        chat_ids,
         settings: chats.settings.clone(),
         metadata: chats.execution.start_commands.metadata.clone(),
         sockets: chats.sockets.clone(),
@@ -499,14 +530,13 @@ async fn bind_controller(
             return Err(error);
         }
     };
-    let browser_sockets = chats.sockets.clone();
-    let boards = chats.boards.clone();
     let bound = async {
         let executor_sockets = Rc::new(ExecutorSockets::new({
             let manager = Rc::downgrade(&chats.execution.manager);
             move |executor_id| manager.upgrade()?.inbound_link(executor_id)
         })?);
         let settings = chats.settings.clone();
+        scheduled.start().await?;
         let folder_routes = create_folder_routes(&settings, clock.clone());
         let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
         let session_name_routes = create_session_name_routes(&settings, chats.registry());
@@ -588,6 +618,8 @@ async fn bind_controller(
             &create_ticket_routes(&tickets),
             &chats.routes,
             &chats.command_routes()?,
+            &create_chat_tag_routes(&chats.execution.chat_tags),
+            &create_chat_parent_routes(chats.parents.clone()),
             &create_fork_handoff_routes(chats.fork_handoff.clone()),
             &chats.search_routes,
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
@@ -605,6 +637,7 @@ async fn bind_controller(
             &folder_routes,
             &saved_search_routes,
             &session_name_routes,
+            &scheduled.routes(),
             &catalog_routes,
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),
@@ -663,6 +696,7 @@ async fn bind_controller(
     ) = match bound {
         Ok(bound) => bound,
         Err(error) => {
+            scheduled.stop();
             features.close();
             let reserved = chats.quiesce_execution();
             if let Err(dispose) = chats.dispose(reserved).await {
@@ -690,6 +724,7 @@ async fn bind_controller(
         browser_sockets,
         executor_sockets,
         chats,
+        scheduled,
         features,
         review_handle,
         providers,
@@ -842,6 +877,116 @@ mod tests {
                 release.send(()).unwrap();
                 shutdown.await.unwrap();
                 assert_eq!(local.0.get(), 1);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn broadcasts_chat_added_and_pinned_settings_changes() {
+        LocalSet::new()
+            .run_until(async {
+                const CHAT: &str = "1787000000000001";
+                let root = tempfile::tempdir().unwrap();
+                let mut config = config(root.path());
+                config.auth_disabled = true;
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    let mut socket = TcpStream::connect(address).await.unwrap();
+                    socket.write_all(b"GET /fixture/ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").await.unwrap();
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        head.push(socket.read_u8().await.unwrap());
+                    }
+                    assert!(head.starts_with(b"HTTP/1.1 101 "));
+                    controller.chats.settings.ensure_in_normal(CHAT).await.unwrap();
+                    controller.chats.settings.toggle_pin(CHAT).await.unwrap();
+                    for reason in ["chat-added", "pinned-toggled"] {
+                        assert_eq!(socket.read_u8().await.unwrap(), 0x81);
+                        let size = socket.read_u8().await.unwrap();
+                        assert!(size < 126);
+                        let mut bytes = vec![0; usize::from(size)];
+                        socket.read_exact(&mut bytes).await.unwrap();
+                        let event: Value = garcon_js::json::from_slice(&bytes).unwrap();
+                        assert_eq!(event, serde_json::json!({
+                            "type": "chat-list-refresh-requested",
+                            "reason": reason,
+                            "chatId": CHAT,
+                        }));
+                    }
+                })
+                .await
+                .unwrap();
+                controller.shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_bounds_archive_toggles_waiting_for_a_chat_mutation() {
+        use tokio::sync::oneshot;
+        use tokio::time::timeout;
+
+        LocalSet::new()
+            .run_until(async {
+                const CHAT: &str = "1787000000000001";
+                let root = tempfile::tempdir().unwrap();
+                let mut config = config(root.path());
+                config.auth_disabled = true;
+                let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let lock = controller
+                    .chats
+                    .execution
+                    .session_commands
+                    .support
+                    .chat_mutation_lock
+                    .clone();
+                let pending = controller.chats.order_tasks().clone();
+                let (entered, held) = oneshot::channel();
+                let (release, released) = oneshot::channel();
+                let holder = tokio::task::spawn_local(async move {
+                    lock.run_exclusive(
+                        &format!("chat:{CHAT}"),
+                        || async {
+                            entered.send(()).unwrap();
+                            released.await.unwrap();
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                });
+                held.await.unwrap();
+
+                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+                let mut socket = TcpStream::connect(address).await.unwrap();
+                let body = format!(r#"{{"chatId":"{CHAT}"}}"#);
+                let request = format!(
+                    "POST /fixture/api/v1/chats/archive HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len(),
+                );
+                socket.write_all(request.as_bytes()).await.unwrap();
+                timeout(Duration::from_secs(2), async {
+                    while pending.is_empty() {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap();
+
+                let shutdown = timeout(Duration::from_secs(5), controller.shutdown()).await;
+                release.send(()).unwrap();
+                holder.await.unwrap();
+                pending.wait().await;
+                let error = shutdown.expect("archive toggle blocked shutdown").unwrap_err();
+                assert!(!workspace_lock.exists());
+                assert!(pending.is_closed());
+                assert_eq!(error.to_string(), "server: shutdown background phases timed out");
             })
             .await;
     }

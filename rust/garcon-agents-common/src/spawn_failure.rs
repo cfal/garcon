@@ -19,7 +19,7 @@
 
 use std::{ffi::OsStr, io};
 
-use crate::which::which;
+use crate::which::which_in;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
@@ -33,6 +33,16 @@ struct MissingExecutable {
 /// `binary`: the one Bun reports for an executable it cannot find, or
 /// `error` unchanged. A translated error keeps the original OS error as its source.
 pub fn spawn_failure(binary: impl AsRef<OsStr>, error: io::Error) -> io::Error {
+    let path = std::env::var_os("PATH");
+    spawn_failure_in(binary, path.as_deref(), error)
+}
+
+/// Classifies a launch failure against the PATH supplied to the child.
+pub fn spawn_failure_in(
+    binary: impl AsRef<OsStr>,
+    path: Option<&OsStr>,
+    error: io::Error,
+) -> io::Error {
     let binary = binary.as_ref();
     let name = binary.to_string_lossy();
     let explicit = binary.as_encoded_bytes().contains(&b'/')
@@ -40,7 +50,8 @@ pub fn spawn_failure(binary: impl AsRef<OsStr>, error: io::Error) -> io::Error {
     let missing = if explicit {
         error.kind() == io::ErrorKind::NotFound
     } else {
-        which(binary).is_none()
+        let cwd = std::env::current_dir().unwrap_or_default();
+        which_in(binary, path, &cwd).is_none()
     };
     if !missing {
         return error;

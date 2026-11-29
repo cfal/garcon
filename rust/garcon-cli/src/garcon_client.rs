@@ -53,7 +53,9 @@ use garcon_contract::{
         TicketPage, TicketProjectDefault, TicketReadQuery, TicketSequencePage, TicketWriteResult,
     },
 };
-use garcon_js::{Clock, SystemClock, date_parse::date_parse, json, string_to_number};
+use garcon_js::{
+    Clock, SystemClock, date_parse::date_parse, encode_uri_component, json, string_to_number,
+};
 use garcon_outbound::provider_http::{
     Method, header, send_cli_request, sensitive_header, text_body,
 };
@@ -240,21 +242,6 @@ fn executor_request_body(value: &impl serde::Serialize) -> Result<json::Opaque, 
     let map_error = |error| executor_response_error().with_cause(error);
     let bytes = serde_json::to_vec(value).map_err(map_error)?;
     Ok(json::from_slice(&bytes).map_err(map_error)?)
-}
-
-fn encode_uri_component(value: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut encoded = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            encoded.push(char::from(byte));
-        } else {
-            encoded.push('%');
-            encoded.push(char::from(HEX[(byte >> 4) as usize]));
-            encoded.push(char::from(HEX[(byte & 15) as usize]));
-        }
-    }
-    encoded
 }
 
 struct CorrelatedSubmission<'a> {

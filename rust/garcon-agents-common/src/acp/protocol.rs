@@ -10,11 +10,11 @@ use std::fmt;
 use std::ops::Deref;
 
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::json::Opaque;
+use garcon_js::json::{Opaque, is_truthy};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::json_values::{is_truthy, member};
+use super::json_values::member;
 
 /// The capabilities Garcon announces to the agent.
 pub type AcpClientCapabilities = Map<String, Value>;

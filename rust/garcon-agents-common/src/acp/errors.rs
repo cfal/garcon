@@ -7,9 +7,10 @@ use std::rc::Rc;
 use garcon_base::errors::{
     ErrorInput, NamedError, SharedDiagnosticError, error_metadata, js_string,
 };
+use garcon_js::json::is_truthy;
 use serde_json::Value;
 
-use super::json_values::{is_number, is_truthy};
+use super::json_values::is_number;
 
 /// The error the agent answered a request with.
 #[derive(Debug, Clone, PartialEq)]

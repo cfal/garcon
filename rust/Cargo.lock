@@ -1711,7 +1711,6 @@ dependencies = [
  "indexmap",
  "jsonwebtoken",
  "libc",
- "percent-encoding",
  "regex",
  "rusqlite",
  "serde",

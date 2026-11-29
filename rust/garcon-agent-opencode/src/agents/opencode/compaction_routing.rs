@@ -4,7 +4,7 @@ use std::error::Error;
 
 use garcon_contract::chat_types::{CompactionMessage, CompactionTrigger};
 use garcon_interface::host::AgentLogger;
-use garcon_js::to_iso_string;
+use garcon_js::{json::is_truthy, to_iso_string};
 use serde_json::Value;
 
 use super::operation_routes::{OpenCodeCompactionPartAdoption, OpenCodeOperationRoutes, Route};
@@ -12,7 +12,7 @@ use super::sse_events::{
     OpenCodeAssistantTerminal, SseEvent, is_compaction_assistant, open_code_assistant_terminal,
 };
 use super::turn_events::{OpenCodeSession, OpenCodeTurnContext, SessionStatus};
-use crate::js::{error, log_fields, prop, truthy};
+use crate::js::{error, log_fields, prop};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenCodeCompactionPartDropCode {
@@ -78,7 +78,7 @@ pub fn adopt_open_code_compaction_part_route(
     // adopting it supplies the provider identity the summarize route never returns.
     let manual_source = {
         let turn = turn.borrow();
-        truthy(part) && prop(part, "auto") != &Value::Bool(true) && turn.compaction
+        is_truthy(part) && prop(part, "auto") != &Value::Bool(true) && turn.compaction
     };
     if manual_source {
         if turn.borrow().provider_message_id.is_some() {

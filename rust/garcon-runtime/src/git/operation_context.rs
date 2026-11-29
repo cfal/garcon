@@ -10,6 +10,7 @@ use garcon_base::path_boundary::resolve_real_within_base;
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use garcon_contract::git_execution::GIT_OPERATION_TIMEOUT_MS;
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_js::timer_delay;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
@@ -105,7 +106,7 @@ where
     let timeout = options
         .timeout_ms
         .unwrap_or(GIT_OPERATION_TIMEOUT_MS as f64);
-    let deadline = Instant::now() + super::run::timer_delay(timeout);
+    let deadline = Instant::now() + timer_delay(timeout);
     let signal = options
         .signal
         .map_or_else(CancellationToken::new, |caller| caller.child_token());
@@ -161,7 +162,7 @@ impl Drop for StopTimer {
     }
 }
 
-pub(super) fn check_git_cancelled(signal: &CancellationToken) -> Result<(), NamedError> {
+pub(super) fn check_git_cancelled(signal: &CancellationToken) -> ExecutorResult<()> {
     check_cancelled(Some(signal))
 }
 

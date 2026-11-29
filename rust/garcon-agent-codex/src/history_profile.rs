@@ -5,7 +5,7 @@ use garcon_agents_common::{
     jsonl::{JsonlLineResult, parse_first_jsonl_value},
     shared::history_loader_utils::{JsonlLineReadOptions, read_jsonl_line_entries},
 };
-use garcon_base::errors::{NamedError, error_metadata};
+use garcon_base::errors::{abort_error, error_metadata};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     resources::ExecutorResult,
@@ -277,12 +277,7 @@ fn transcript_unavailable(
 
 pub(super) fn check_aborted(signal: &CancellationToken) -> ExecutorResult<()> {
     if signal.is_cancelled() {
-        return Err(NamedError {
-            name: "AbortError".into(),
-            message: "The operation was aborted.".into(),
-            code: None,
-        }
-        .into());
+        return Err(abort_error());
     }
     Ok(())
 }

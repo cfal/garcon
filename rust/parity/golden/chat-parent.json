@@ -1,0 +1,213 @@
+{
+  "scenario": "chat-parent",
+  "cases": [
+    {
+      "name": "missing-parent-field",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Valid chatId and parentChatId (or null) are required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/parent"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "unknown-child",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/parent"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "unknown-parent",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Parent chat not found",
+            "errorCode": "PARENT_CHAT_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/parent"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "set-parent",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "changed": true,
+            "chatId": "1000000000000001",
+            "parentChatId": "1000000000000002",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/parent"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "repeat-parent",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "changed": false,
+            "chatId": "1000000000000001",
+            "parentChatId": "1000000000000002",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/parent"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-cycle",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "The parent relationship would contain a cycle",
+            "errorCode": "CHAT_PARENT_CYCLE",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/parent"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "clear-parent",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "changed": true,
+            "chatId": "1000000000000001",
+            "parentChatId": null,
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/parent"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "repeat-clear",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "changed": false,
+            "chatId": "1000000000000001",
+            "parentChatId": null,
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/parent"
+        },
+        "status": 200
+      },
+      "noise": []
+    }
+  ]
+}

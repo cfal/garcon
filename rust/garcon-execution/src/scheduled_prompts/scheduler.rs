@@ -1132,6 +1132,7 @@ fn prompt_from_definition(
         prompt: definition.prompt,
         created_at: created_at.unwrap_or_else(|| timestamp.clone()),
         updated_at: timestamp,
+        from_definition: true,
     })
 }
 

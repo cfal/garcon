@@ -10,7 +10,7 @@ use garcon_interface::{
 };
 use garcon_js::{
     Number,
-    json::{Opaque, as_number},
+    json::{Opaque, as_number, is_truthy},
     trim,
 };
 use serde::Serialize;
@@ -103,18 +103,6 @@ fn scalar_text(value: &Value) -> String {
         garcon_js::number_to_string(number)
     } else {
         value.to_string()
-    }
-}
-
-pub(crate) fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(value) => !value.is_empty(),
-        Value::Number(_) => {
-            as_number(value).is_some_and(|number| number != 0.0 && !number.is_nan())
-        }
-        Value::Array(_) | Value::Object(_) => true,
     }
 }
 
@@ -347,7 +335,7 @@ impl ClaudeTurnState {
         let inputs = message["user_message_uuids"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
-        if (!truthy(singular) && inputs.is_empty())
+        if (!is_truthy(singular) && inputs.is_empty())
             || singular.as_str() == Some(&self.input_uuid)
             || inputs
                 .iter()
@@ -360,7 +348,7 @@ impl ClaudeTurnState {
     }
 
     pub fn record_accepted_result(&mut self, message: &Value) {
-        let is_error = truthy(&message["is_error"]);
+        let is_error = is_truthy(&message["is_error"]);
         self.final_response = (!is_error)
             .then(|| message["result"].as_str())
             .flatten()
@@ -493,7 +481,7 @@ pub fn convert_cli_message_to_chat_messages(
                     timestamp.to_owned(),
                     part["tool_use_id"].as_str().unwrap_or_default().to_owned(),
                     claude_tool_result_content(content.as_ref(), result_metadata.as_ref()),
-                    truthy(&part["is_error"]),
+                    is_truthy(&part["is_error"]),
                     None,
                 ))
             }

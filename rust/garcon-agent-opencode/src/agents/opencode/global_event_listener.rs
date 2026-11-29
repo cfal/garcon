@@ -10,6 +10,7 @@ use futures::{
     future::{LocalBoxFuture, Shared, pending},
 };
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_js::timer_delay;
 use indexmap::IndexMap;
 use serde_json::json;
 use tokio::{
@@ -23,7 +24,7 @@ use super::{
     sdk_client::OpenCodeClient,
     sse_events::{SseEvent, stream_global_events},
 };
-use crate::js::{AbortSignal, SharedError, error, error_of, log_fields, shared_error, timer_delay};
+use crate::js::{AbortSignal, SharedError, error, error_of, log_fields, shared_error};
 
 type ReadyResult = Result<(), SharedError>;
 type Ready = Shared<LocalBoxFuture<'static, ReadyResult>>;
