@@ -1,4 +1,5 @@
 mod http_control;
+mod http_files;
 mod http_fork;
 mod http_project;
 mod http_queue;
@@ -6,6 +7,7 @@ mod http_runs;
 mod http_settings;
 mod http_start;
 mod http_steer;
+mod project_path_publication;
 mod provider;
 mod transcript_publication;
 

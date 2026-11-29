@@ -17,6 +17,8 @@
   "tests/server/executor-scheduler-isolation.test.ts": "rust/garcon-server/tests/remote_client/scheduler_isolation.rs",
   "tests/server/executor-session-setup.test.ts": "rust/garcon-link/src/websocket_link/tests/session_setup.rs",
   "tests/server/executor-terminal-pressure.test.ts": "rust/garcon-executor/src/terminal_rpc_server/terminal_pressure.rs",
+  "tests/server/files-cancellation.test.ts": "rust/garcon-controller/src/server/tests/agent_command_faults/http_files.rs",
   "tests/server/garcon-agent-command-reload.test.js": "rust/garcon-controller/src/server/tests/agent_command_faults.rs",
-  "tests/server/pi-session-projection.test.ts": "rust/garcon-agent-pi/src/session_projection/tests.rs"
+  "tests/server/pi-session-projection.test.ts": "rust/garcon-agent-pi/src/session_projection/tests.rs",
+  "tests/server/project-path-publication.test.ts": "rust/garcon-controller/src/server/tests/agent_command_faults/project_path_publication.rs"
 }
