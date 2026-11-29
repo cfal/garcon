@@ -48,10 +48,21 @@ pub use provider::{
 const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 pub const LIMIT: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct FixtureLimits {
+    pub timeout: Duration,
     pub reconnect_grace_ms: Option<u64>,
     pub relay: WorkerFixtureRelayOptions,
+}
+
+impl Default for FixtureLimits {
+    fn default() -> Self {
+        Self {
+            timeout: LIMIT,
+            reconnect_grace_ms: None,
+            relay: WorkerFixtureRelayOptions::default(),
+        }
+    }
 }
 
 pub struct Fixture {
@@ -158,17 +169,28 @@ impl Fixture {
     }
 
     pub async fn ready_after(&self, prior: Option<&str>) {
+        self.wait_for_ready(prior, true).await;
+    }
+
+    pub async fn primary_ready_after(&self, prior: &str) {
+        self.wait_for_ready(Some(prior), false).await;
+    }
+
+    async fn wait_for_ready(&self, prior: Option<&str>, include_bulk: bool) {
         let changed = Rc::new(Notify::new());
         let _availability = Subscription::new(self.client.on_availability_changed(Rc::new({
             let changed = changed.clone();
             move |_| changed.notify_one()
         })));
-        let _bulk = self.client.on_bulk_changed(Rc::new({
-            let changed = changed.clone();
-            move |_| changed.notify_one()
-        }));
+        let _bulk = include_bulk.then(|| {
+            self.client.on_bulk_changed(Rc::new({
+                let changed = changed.clone();
+                move |_| changed.notify_one()
+            }))
+        });
         while self.client.availability() != ExecutorAvailability::Ready
-            || self.client.bulk_status().availability != ExecutorBulkAvailability::Ready
+            || include_bulk
+                && self.client.bulk_status().availability != ExecutorBulkAvailability::Ready
             || !self
                 .controller
                 .current()
@@ -319,6 +341,7 @@ pub async fn in_both_directions_with_grace<T>(
                 grace_ms,
                 ..Default::default()
             },
+            ..Default::default()
         },
         configure,
         test,
@@ -412,7 +435,7 @@ async fn run_from_dial<T>(
     LocalSet::new()
         .run_until(async {
             for controller_dials in [true, false] {
-                timeout(LIMIT, async {
+                timeout(limits.timeout, async {
                     let (fixture, data) = Fixture::start(
                         controller_dials,
                         limits,
