@@ -369,6 +369,34 @@ runs.
 | 031 | Provider requests identify as Garcon and never follow a redirect to another origin |
 | 032 | Provider integrations are ported in parallel sessions, on a second build machine |
 
+## Architecture review follow-ups
+
+A one-off architecture review of the tree at 2eb812ba1 (2026-11-29) found the
+controller and executor wall, provider isolation, the single-threaded runtime
+discipline, and the oracle layout sound. Its findings are split by when they
+are paid.
+
+Before the lift, each as its own commit with no behavior change:
+
+| Item | Owner |
+| --- | --- |
+| Composition root: startup rollback and shutdown of everything started, subscriptions kept and released, detached startup tasks tracked; then one explicit construction order instead of the three `Deref`-chained handle structs and the unused read-only stage | research |
+| The native static route serves through `AssetCache`, and no response compresses on the core thread | link |
+| Children receive their environment through `ChildEnvironment`; `run_native` stops mutating the process environment and stops being `unsafe` | link |
+| Convenience edges removed: `garcon-runtime` to `garcon-agents-common`, `garcon-contract` to `async-trait` and `tokio-util`, `garcon-stores` to `garcon-link`, `rustls` out of `garcon-base` | link |
+| One implementation each of JavaScript truthiness, timer delay clamping, URI component encoding, abort and timeout errors, process-group termination, and the logger adapter; the unused `garcon-base` WebSocket capacity module deleted | agent-pi |
+| Every production `expect` carries its `INFALLIBLE` reason | agent-pi, link |
+| `garcon_interface::testing` compiled only for tests | interface |
+| Half-wired seams: the Telegram settings store opened and dropped, tickets without the chat predicate, Reload unset | agent-opencode, scenarios, harness |
+
+In the reshape pass after the lift, because each moves code that sessions are
+still mounting into:
+
+- Typed errors across crates in place of `Box<dyn Error>` with a downcast table in `garcon-base`.
+- `garcon-controller` back to a composition root: pull-request reviews, search, Telegram and attention tracking into their own crates; `remote_client` out of `garcon-execution`; Git generation and the terminal controller out of `garcon-http`; shares in one crate.
+- Module visibility: about 260 modules are `pub` only for `tests/*.rs`.
+- Single-implementation traits without a test double, the carryover type parameter threaded through the ledger, chat identifiers passed as `&str`.
+
 ## Open questions
 
 The six questions of 2026-11-28 are decided in ADR-029, ADR-030, and

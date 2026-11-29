@@ -1,6 +1,7 @@
 mod catalog_configuration;
 mod executor_routes;
 mod generation_routes;
+mod provider_catalog_routes;
 mod provider_utility_routes;
 mod runtime_environment;
 mod unavailable_local_executor;
@@ -483,6 +484,17 @@ async fn bind_controller(
             chats.execution.title_generator.clone(),
             config.trust_proxy_enabled,
         )?;
+        let model_catalog_cache = provider_catalog_routes::create_model_catalog_cache(
+            &chats.execution,
+            clock.clone(),
+            Rc::new(logger.clone()),
+        );
+        let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
+            &chats.execution,
+            providers.access(),
+            model_catalog_cache.clone(),
+            clock.clone(),
+        )?;
         let title_settings = settings.clone();
         let edge_routes = create_edge_routes(
             Rc::clone(&runtime),
@@ -541,7 +553,8 @@ async fn bind_controller(
             &create_git_routes(chats.execution.manager.clone(), git_budget_ms),
             &create_terminal_routes(chats.terminals.clone()),
             &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
-            &providers.routes(&browser_sockets),
+            &provider_catalog_routes,
+            &providers.routes(&browser_sockets, &model_catalog_cache),
             &generation_routes,
             &saved_search_routes,
             &catalog_routes,
@@ -566,7 +579,8 @@ async fn bind_controller(
         )?
         .with_browser_sockets(browser_sockets.clone())
         .with_executor_sockets(executor_sockets.clone());
-        let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
+        // Installed before the listener binds, as in the original: remote executors are already
+        // dialing and must not find the controller CLI still initializing.
         chats
             .execution
             .manager
@@ -577,6 +591,7 @@ async fn bind_controller(
                 Rc::new(move || shutting_down.get()),
                 chats.activities.clone(),
             )));
+        let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
         Ok::<_, Box<dyn Error>>((
             router,
             listener,

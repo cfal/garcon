@@ -4,7 +4,9 @@ use std::{cell::RefCell, error::Error, path::Path, rc::Rc};
 
 use garcon_base::subscription::Subscription;
 use garcon_contract::{executors::LOCAL_EXECUTOR_ID, ws_events::ApiProvidersInvalidatedMessage};
-use garcon_execution::reference_writes::RetainExecutorReferences;
+use garcon_execution::{
+    model_catalog_cache::ModelCatalogResponseCache, reference_writes::RetainExecutorReferences,
+};
 use garcon_http::{
     compose_routes::RouteMap, http_route_types::Route,
     routes::api_providers::create_api_provider_routes, ws::BrowserSockets,
@@ -82,10 +84,19 @@ impl ProviderConfiguration {
         }
     }
 
-    pub(crate) fn routes(&self, sockets: &Rc<BrowserSockets>) -> RouteMap<Route> {
+    /// Provider changes clear the model catalog before browsers refetch it.
+    pub(crate) fn routes(
+        &self,
+        sockets: &Rc<BrowserSockets>,
+        catalog_cache: &Rc<ModelCatalogResponseCache>,
+    ) -> RouteMap<Route> {
         let notify = Rc::new({
             let sockets = Rc::downgrade(sockets);
+            let catalog_cache = Rc::downgrade(catalog_cache);
             move || {
+                if let Some(catalog_cache) = catalog_cache.upgrade() {
+                    catalog_cache.clear(None);
+                }
                 if let Some(sockets) = sockets.upgrade() {
                     let payload = serde_json::to_vec(&ApiProvidersInvalidatedMessage::new())?;
                     sockets.publish("chat", &payload.into());
