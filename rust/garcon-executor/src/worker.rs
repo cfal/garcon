@@ -1022,7 +1022,7 @@ mod tests {
     async fn authenticated_worker_describes_its_services_and_resolves_credentials() {
         LocalSet::new()
             .run_until(async {
-                let secret = create_executor_secret();
+                let secret = create_executor_secret().unwrap();
                 let project = tempfile::tempdir().unwrap();
                 let root = project.path().to_str().unwrap();
                 let mut listener = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());

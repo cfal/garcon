@@ -598,6 +598,11 @@ trace even when each chat's preamble order is correct.
 
 ## Known differences
 
+The [lift inventory](parity/known-differences.md) lists the recorded
+exceptions and the decisions outside the recordings. Update its matching row
+when adding, changing, or removing a fixture exception. The inventory test
+checks the linked source line and its fingerprint against the fixture.
+
 Only user-approved exceptions under ADR-015 go into
 `rust/parity/known-differences.json`. An entry names either a `scenario` or
 a repo-relative `suite`, and includes `case`, `path`, the exact Rust

@@ -1,8 +1,10 @@
 use std::{
     cell::{Cell, RefCell},
     error::Error,
+    future::Future,
     io,
     path::{Path, PathBuf},
+    pin::pin,
     rc::Rc,
 };
 
@@ -512,6 +514,74 @@ async fn cancelled_transition_keeps_the_catalog_and_chat_locks_until_the_write_s
         .await;
 }
 
+/// Pauses the next registry write, starts it and drops its requester, and
+/// checks that `drain` returns only once the paused write settles.
+async fn assert_drain_waits_for_a_detached_write(
+    fixture: &Fixture,
+    request: impl Future + 'static,
+    drain: impl Future,
+) {
+    let (at_write, release) = fixture.hold_write();
+    let request = tokio::task::spawn_local(request);
+    at_write.await.unwrap();
+    request.abort();
+    assert!(request.await.err().unwrap().is_cancelled());
+    let mut drain = pin!(drain);
+    assert!(
+        drain.as_mut().now_or_never().is_none(),
+        "drain returned while the registry write was paused"
+    );
+    release.send(()).unwrap();
+    drain.await;
+}
+
+#[tokio::test]
+async fn tag_drain_waits_for_a_write_whose_requester_left() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &["ready"]);
+            fixture.registry.flush().await.unwrap();
+            let tags = fixture.tag_service(
+                Boards::new(ChatBoardMatchMode::All),
+                Rc::new(Archive::default()),
+            );
+            let request = tags.clone();
+            assert_drain_waits_for_a_detached_write(
+                &fixture,
+                async move { request.set(set_tags(&["review"])).await },
+                tags.drain(),
+            )
+            .await;
+            assert_eq!(fixture.registry.get_chat(A).unwrap().tags, ["review"]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn parent_drain_waits_for_a_write_whose_requester_left() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &[]);
+            add(&fixture.registry, B, None, &[]);
+            fixture.registry.flush().await.unwrap();
+            let parents = fixture.parent_service();
+            let request = parents.clone();
+            assert_drain_waits_for_a_detached_write(
+                &fixture,
+                async move { request.set(parent(A, Some(B))).await },
+                parents.drain(),
+            )
+            .await;
+            assert_eq!(
+                fixture.registry.get_chat(A).unwrap().parent_chat_id,
+                Some(id(B))
+            );
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn parent_updates_report_durability_then_recover_and_emit_only_retained_changes() {
     LocalSet::new()
@@ -523,7 +593,7 @@ async fn parent_updates_report_durability_then_recover_and_emit_only_retained_ch
             fixture.registry.flush().await.unwrap();
             let events = Rc::new(RefCell::new(Vec::new()));
             let listener = events.clone();
-            fixture.registry.subscribe(Rc::new(move |event| {
+            let _subscription = fixture.registry.subscribe(Rc::new(move |event| {
                 if let RegistryEvent::ChatParentUpdated(id) = event {
                     listener.borrow_mut().push(id.clone());
                 }
@@ -639,7 +709,7 @@ async fn service_errors_preserve_domain_subclasses_thrown_by_a_registry_listener
             add(&fixture.registry, B, None, &[]);
             let next = Rc::new(RefCell::new(None::<BoxError>));
             let listener = next.clone();
-            fixture.registry.subscribe(Rc::new(move |event| {
+            let _subscription = fixture.registry.subscribe(Rc::new(move |event| {
                 if matches!(
                     event,
                     RegistryEvent::ChatParentUpdated(_) | RegistryEvent::ChatTagsUpdated(_)

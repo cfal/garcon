@@ -1,5 +1,6 @@
 use std::{cell::Cell, rc::Rc};
 
+use garcon_base::subscription::Subscription;
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     carryover::{
@@ -12,6 +13,7 @@ use garcon_chats::{
 };
 
 pub(super) struct CarryoverLifecycle {
+    _subscription: Subscription,
     collector: CarryOverGarbageCollector,
     pub(super) prepared: Rc<PreparedCarryoverStore>,
     pub(super) fitting: Rc<TokenFittingWorker>,
@@ -42,24 +44,27 @@ impl CarryoverLifecycle {
             store: archive.clone(),
         });
         collector.initialize().await?;
-        let lifecycle = Rc::new(Self {
-            collector,
-            prepared: Rc::default(),
-            fitting: Rc::default(),
-            quiescing: Cell::new(false),
-        });
-        let weak = Rc::downgrade(&lifecycle);
-        registry.subscribe(Rc::new(move |event| {
-            if let RegistryEvent::ChatRemoved(id, _) = event
-                && let Some(lifecycle) = weak.upgrade()
-            {
-                lifecycle.prepared.discard(id.as_str());
-                if !lifecycle.quiescing.get() {
-                    lifecycle.collector.schedule();
+        let lifecycle = Rc::new_cyclic(|owner: &std::rc::Weak<Self>| {
+            let weak = owner.clone();
+            let subscription = registry.subscribe(Rc::new(move |event| {
+                if let RegistryEvent::ChatRemoved(id, _) = event
+                    && let Some(lifecycle) = weak.upgrade()
+                {
+                    lifecycle.prepared.discard(id.as_str());
+                    if !lifecycle.quiescing.get() {
+                        lifecycle.collector.schedule();
+                    }
                 }
+                Ok(())
+            }));
+            Self {
+                _subscription: subscription,
+                collector,
+                prepared: Rc::default(),
+                fitting: Rc::default(),
+                quiescing: Cell::new(false),
             }
-            Ok(())
-        }));
+        });
         Ok(lifecycle)
     }
 

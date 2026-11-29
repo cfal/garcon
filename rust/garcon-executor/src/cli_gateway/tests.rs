@@ -74,7 +74,7 @@ async fn pair(
     Rc<ExecutorRpcConnection>,
     Rc<ExecutorRpcConnection>,
 ) {
-    let secret = create_executor_secret();
+    let secret = create_executor_secret().unwrap();
     let worker = link(LinkRole::Worker, secret.clone());
     let controller = link(LinkRole::Controller, secret);
     let mut worker_sessions = sessions(&worker);

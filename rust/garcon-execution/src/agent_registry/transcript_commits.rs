@@ -28,15 +28,11 @@ impl AgentRegistry {
         &self.events
     }
 
-    pub fn on_transcript_committed(&self, listener: Rc<RegistryTranscriptListener>) {
-        self.transcript_listeners.add_unscoped(listener);
-    }
-
     pub fn subscribe_transcript_commits(
         &self,
         listener: Rc<RegistryTranscriptListener>,
     ) -> Subscription {
-        self.transcript_listeners.add(listener)
+        self.transcript_listeners.subscribe_unique(listener)
     }
 
     pub fn bind_transcript_commits(
@@ -142,7 +138,7 @@ impl AgentRegistry {
             | TranscriptCommitEvent::ViewReplaced { chat_id, .. } => chat_id,
         };
         dispatch_listeners_sequentially(
-            self.transcript_listeners.iter(),
+            self.transcript_listeners.iter_live(),
             |listener| listener(event),
             |error| {
                 self.logger
