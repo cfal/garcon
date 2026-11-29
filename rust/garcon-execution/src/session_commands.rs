@@ -1,7 +1,9 @@
-//! Existing-chat input admission, Stop, and Interrupt and Send.
+//! Existing-chat input admission, Stop, Interrupt and Send, and permission decisions.
 
+mod permission;
 mod stop;
 
+pub use permission::PermissionCommandRouter;
 pub use stop::StopCommandResponse;
 
 use std::{error::Error, rc::Rc};

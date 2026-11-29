@@ -58,6 +58,8 @@ use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
+#[path = "support/permission_commands.rs"]
+mod permission_commands;
 #[path = "support/queue_commands.rs"]
 mod queue_commands;
 #[path = "support/session_commands.rs"]
