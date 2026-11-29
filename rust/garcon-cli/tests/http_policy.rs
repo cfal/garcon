@@ -10,7 +10,10 @@ use tokio::process::Command;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    if let [config, id] = args.as_slice() {
+    // The probe mode is named explicitly so that test-runner flags are never read as its arguments.
+    if let [mode, config, id] = args.as_slice()
+        && mode == "probe-reserved-executor-id"
+    {
         return match probe_reserved_executor_id(config, id).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

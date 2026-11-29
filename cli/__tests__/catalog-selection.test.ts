@@ -59,8 +59,8 @@ function agent(overrides: Partial<AgentCatalogEntry> = {}): AgentCatalogEntry {
 const provider: ApiProviderCatalogEntry = {
   id: 'acme',
   label: 'Acme',
-  createdAt: new Date().toISOString(),
-  updatedAt: new Date().toISOString(),
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
   endpoints: [
     {
       id: 'east',
