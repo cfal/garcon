@@ -190,7 +190,7 @@ Parallel after the core milestone.
 
 | Unit | Scope | State |
 | --- | --- | --- |
-| quadrants | Four quadrants at 100%; E2E and Chromium identical under the Rust controller; parity replay native with no fallback; restart and crash suites | in progress: the native controller replays 12,774 of 12,774 recorded cases with nothing unported (76cae63e7). Server suites under the Rust controller are split by area across the sessions; areas reported so far are equal to the original except where they wait for the agent command composition (agent-pi), for native counterparts of faults that exist only as Bun preloads (interface, foundation), or restart from an older workspace version (refused by ADR-014). Lightpanda 71 of 76 files equal; Chromium, restart and crash suites pending |
+| quadrants | Four quadrants at 100%; E2E and Chromium identical under the Rust controller; parity replay native with no fallback; restart and crash suites | superseded by the lift gate below: reported area results came from hand runs with a comparer that counted failed-in-both, skipped-in-both and TypeScript-only in-process files as equal, so they are indications, not evidence |
 | known-differences | Every remaining difference listed with its reason and accepted or fixed | inventory in rust/parity/known-differences.md with a completeness test (link d6940e047); each owner is checking whether its entries can be removed instead of listed; the user's review is pending |
 | remove-fallback | Delete the proxy, the shadow mode, and the kill switches; native becomes the only mode | planned (link): native-only garcon-server, the seven front-door modules deleted, single-threaded AssetCache, fixtures and replay without fallback. Kept on a private branch until the quadrants are at 100% and the user approves the lift |
 | packaging | `build-exe`, Docker, `scripts/start.js`, CI lanes, benchmarks rerun | in progress (link): opt-in Rust bundle, launcher, Docker target and native CI replay lane e803cf2b3; native static assets through the asset cache with compression off the core thread fe3f3f63e. Docker build not run (no daemon on the build host); benchmark rerun waits for a quiet window |
@@ -317,9 +317,10 @@ suites do not enumerate.
 
 Some server suite files inject their faults inside the TypeScript process
 (patched methods, Bun preloads, in-process construction) and so cannot drive a
-Rust binary. They stay untouched as the original's coverage, and each has a
-named Rust counterpart with the same barrier and the same asserted outcome,
-compiled only for tests:
+Rust binary. They stay untouched as the original's coverage. The Rust files
+below are compiled only for tests; file-level links do not imply scenario
+parity. See the [remote executor title audit](parity/remote-executor-scenarios.md)
+for the individual barriers and remaining gaps:
 
 | Original suite file | Rust counterpart |
 | --- | --- |
@@ -383,6 +384,30 @@ runs.
 | 030 | A controller without a Local executor lists Local as unavailable |
 | 031 | Provider requests identify as Garcon and never follow a redirect to another origin |
 | 032 | Provider integrations are ported in parallel sessions, on a second build machine |
+
+## Lift gate
+
+An independent test audit at aaefa1e62 (2026-11-29) found the HTTP edge of
+stores and catalogs and the on-disk formats well evidenced, and the execution
+core's asynchronous behavior (broadcasts and their order, reconnect, uncertain
+outcomes, restart, effects after a reply) without reproducible evidence: the
+replay proves each recorded response on a fresh server and nothing else. The
+lift waits for all of the following, with artifacts committed under
+`rust/parity/evidence/<commit>/`:
+
+| Check | Owner | State |
+| --- | --- | --- |
+| Native replay of every recorded case without `--allow-unported`, as a required CI job with the report diffed; the Rust-worker interop test and one parallel `cargo test` in CI | link | in progress; the manager's gate already runs all three |
+| Suite runner counts failed-in-both, skipped-in-both and in-process (TypeScript-only) files separately, never as equal; outcome reports committed | harness | in progress |
+| All server suite files on three lanes for the Rust controller with the original worker and for the all-Rust stack, plus e2e and Chromium on Local: zero differing; every in-process file has a reviewed Rust counterpart covering each titled scenario | harness, every owner | waits for the runner |
+| Replay compares a workspace and SQLite snapshot after each scenario and supports a restart step; recorded cases for the Git mutation routes and more for the chat execution routes | scenarios | in progress |
+| Broadcast traces recorded from the original and compared with the Rust controller on the core suites, goldens committed | harness | in progress |
+| A disposition table per domain mapping every original unit-test file to its Rust tests, recording, suite, or a reason, with a checker that fails on a missing row; missing reconnect, event-wiring and ledger conformance tests written | agent-codex (checker), every owner | in progress |
+| Mutation sample on ledger, execution, link and stores with every survivor killed or justified | test-warden, owners | waits for a build lane |
+| Protocol review gate covers the Rust wire sources; protocol revision equality test; Rust counterpart of the CLI allowlist accounting test | link, interface | in progress |
+
+After the lift: Windows and macOS smoke beyond the CI job, broader mutation
+and coverage trends, pinning the Bun version of the live oracle tests.
 
 ## Architecture review follow-ups
 

@@ -29,6 +29,7 @@ impl<F: FnOnce(AgentResourceScope) -> AgentIntegration> AgentIntegrationClass
 pub struct WorkerFixture {
     _session: Subscription,
     worker: Rc<Worker>,
+    gateway: RefCell<Option<CliGateway>>,
 }
 
 impl WorkerFixture {
@@ -75,10 +76,37 @@ impl WorkerFixture {
         Ok(Self {
             _session: session,
             worker,
+            gateway: RefCell::default(),
         })
     }
 
+    pub async fn start_cli_gateway(&self, data_dir: &str) -> ExecutorResult<()> {
+        assert!(
+            self.gateway.borrow().is_none(),
+            "fixture gateway already started"
+        );
+        let worker = Rc::downgrade(&self.worker);
+        let gateway = CliGateway::start(
+            data_dir,
+            Rc::new(move || {
+                worker.upgrade().and_then(|worker| {
+                    worker
+                        .serving
+                        .borrow()
+                        .as_ref()
+                        .map(|serving| serving.connection.clone())
+                })
+            }),
+        )
+        .await?;
+        self.gateway.replace(Some(gateway));
+        Ok(())
+    }
+
     pub async fn dispose(self) {
+        if let Some(gateway) = self.gateway.into_inner() {
+            gateway.dispose().await.unwrap();
+        }
         self.worker.link.dispose().await;
         if let Some(serving) = self.worker.serving.take() {
             serving.server.dispose();

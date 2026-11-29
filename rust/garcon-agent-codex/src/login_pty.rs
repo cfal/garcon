@@ -130,6 +130,59 @@ mod tests {
             assert_eq!(status, 7);
         }).await;
     }
+
+    #[tokio::test]
+    async fn kill_ends_a_device_login_that_waits_for_input() {
+        LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let command = CliLoginCommand {
+                    executable: "sh".into(),
+                    args: vec![
+                        "-c".into(),
+                        "printf 'https://example.invalid/device\\n  TEST-CODE\\n'; read -r unused"
+                            .into(),
+                    ],
+                };
+                let config = CliLoginProcessOptions {
+                    cwd: directory.path().into(),
+                    env: IndexMap::from([(
+                        OsString::from("PATH"),
+                        std::env::var_os("PATH").unwrap(),
+                    )]),
+                };
+                let CliLoginPty { mut events, kill } =
+                    spawn_codex_login_pty(command, config).await.unwrap();
+                let printed = async {
+                    let mut output = String::new();
+                    while !output.contains("TEST-CODE") {
+                        match events.recv().await.unwrap() {
+                            CliLoginPtyEvent::Data(chunk) => output.push_str(&chunk),
+                            CliLoginPtyEvent::Exit { .. } => {
+                                panic!("the login ended before it was killed")
+                            }
+                        }
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs(5), printed)
+                    .await
+                    .unwrap();
+                kill().unwrap();
+                let exit = tokio::time::timeout(Duration::from_secs(5), events.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(
+                    matches!(exit, CliLoginPtyEvent::Exit { .. }),
+                    "a killed login reports its exit"
+                );
+                assert!(
+                    events.recv().await.is_none(),
+                    "the PTY reader and the exit watcher both end"
+                );
+            })
+            .await;
+    }
 }
 
 fn drain_output(reader: &mut dyn Read, events: &mpsc::UnboundedSender<CliLoginPtyEvent>) {

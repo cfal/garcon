@@ -29,6 +29,7 @@ futures.workspace = true
 garcon-agents-common = { path = "../garcon-agents-common" }
 garcon-base.workspace = true
 garcon-chats = { path = "../garcon-chats" }
+garcon-cli = { path = "../garcon-cli" }
 garcon-contract.workspace = true
 garcon-execution = { workspace = true, features = ["test-support"] }
 garcon-executor = { workspace = true, features = ["test-support"] }
@@ -44,6 +45,7 @@ url.workspace = true
 uuid = { version = "1", features = ["v4"] }
 ruzstd = "0.8"
 serde_json.workspace = true
+syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
 tokio-util.workspace = true
 tower-service = "0.3"
