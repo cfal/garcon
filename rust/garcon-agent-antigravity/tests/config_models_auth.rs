@@ -97,3 +97,170 @@ fn recorded_antigravity_config_models_auth_and_prompt_cases_match() {
         dispatch,
     );
 }
+
+#[test]
+fn prefers_an_explicit_auth_method_then_an_api_key_then_google_sign_in() {
+    assert_eq!(
+        resolve_auth_method(Some("oauth-business"), true).unwrap(),
+        "oauth-business"
+    );
+    assert_eq!(resolve_auth_method(None, true).unwrap(), "gemini-api-key");
+    assert_eq!(resolve_auth_method(None, false).unwrap(), "oauth-personal");
+    assert!(
+        resolve_auth_method(Some("password"), false)
+            .unwrap_err()
+            .to_string()
+            .contains("GARCON_ANTIGRAVITY_AUTH_METHOD must be one of")
+    );
+}
+
+#[test]
+fn reads_tab_separated_ids_and_labels_and_ignores_status_lines() {
+    let models = parse_antigravity_models(concat!(
+        "Fetching available models...\n",
+        "gemini-test-pro-high\tGemini Test Pro (High)\n",
+        "gemini-test-pro-low\tGemini Test Pro (Low)\n",
+        "gemini-test-pro-low\tDuplicate\n"
+    ));
+    assert_eq!(
+        models
+            .iter()
+            .map(|m| (m.value.as_str(), m.label.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("gemini-test-pro-high", "Gemini Test Pro (High)"),
+            ("gemini-test-pro-low", "Gemini Test Pro (Low)"),
+        ]
+    );
+}
+
+#[test]
+fn accepts_a_bare_code_or_the_final_callback_url() {
+    assert_eq!(validate_antigravity_login_code("4/synthetic-code"), None);
+    assert_eq!(
+        validate_antigravity_login_code("https://antigravity.google/oauth-callback?code=synthetic"),
+        None
+    );
+    assert!(validate_antigravity_login_code("two words").is_some());
+}
+
+#[cfg(unix)]
+mod environment {
+    use std::{env, os::unix::fs::symlink, process::Command, rc::Rc};
+
+    use garcon_agent_antigravity::{
+        antigravity_auth::antigravity_login_environment,
+        config::{AntigravityConfig, child_environment},
+    };
+    use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
+
+    struct Environment {
+        binary: Option<String>,
+        method: Option<&'static str>,
+    }
+
+    impl AgentEnvironmentReader for Environment {
+        fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
+            Ok(match name {
+                "GARCON_ANTIGRAVITY_BINARY" => self.binary.clone(),
+                "GARCON_ANTIGRAVITY_AUTH_METHOD" => self.method.map(str::to_owned),
+                "GEMINI_API_KEY" => Some("configured-key".into()),
+                _ => None,
+            })
+        }
+    }
+
+    fn config(binary: Option<String>, method: Option<&'static str>) -> AntigravityConfig {
+        AntigravityConfig::new(Rc::new(Environment { binary, method }))
+    }
+
+    fn with_executor_env(test: &str) -> bool {
+        if env::var_os("GARCON_TEST_AGY_ENV_CHILD").is_some() {
+            return true;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let executable = env::current_exe().unwrap();
+        let result = Command::new(&executable)
+            .args(["--exact", test, "--nocapture"])
+            .current_dir(root.path())
+            .env("GARCON_TEST_AGY_ENV_CHILD", &executable)
+            .env("PATH", root.path())
+            .env("DISPLAY", ":0")
+            .env("WAYLAND_DISPLAY", "wayland-0")
+            .env("GEMINI_API_KEY", "ambient-key")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+        false
+    }
+
+    #[test]
+    fn resolves_relative_overrides_and_the_current_path_against_the_executor_not_the_chat_project()
+    {
+        if !with_executor_env(
+            "environment::resolves_relative_overrides_and_the_current_path_against_the_executor_not_the_chat_project",
+        ) {
+            return;
+        }
+        let configured = config(Some("./agy".into()), None);
+        assert!(
+            configured
+                .binary()
+                .unwrap_err()
+                .to_string()
+                .contains("Install agy")
+        );
+        let directory = env::current_dir().unwrap();
+        let expected = directory.join("agy");
+        symlink(env::var_os("GARCON_TEST_AGY_ENV_CHILD").unwrap(), &expected).unwrap();
+        assert_eq!(configured.binary().unwrap(), expected.to_str().unwrap());
+        assert_eq!(configured.auth_method().unwrap(), "gemini-api-key");
+        assert_eq!(
+            config(None, None).binary().unwrap(),
+            expected.to_str().unwrap()
+        );
+    }
+
+    #[test]
+    fn removes_display_variables_so_the_cli_prints_its_sign_in_link() {
+        if !with_executor_env(
+            "environment::removes_display_variables_so_the_cli_prints_its_sign_in_link",
+        ) {
+            return;
+        }
+        let config = config(None, Some("gemini-api-key"));
+        let normal = child_environment(&config, &Default::default()).unwrap();
+        assert_eq!(normal["DISPLAY"].as_deref(), Some(":0"));
+        assert_eq!(normal["WAYLAND_DISPLAY"].as_deref(), Some("wayland-0"));
+        let login = antigravity_login_environment(&config).unwrap();
+        assert!(!login.contains_key(std::ffi::OsStr::new("DISPLAY")));
+        assert!(!login.contains_key(std::ffi::OsStr::new("WAYLAND_DISPLAY")));
+        assert_eq!(
+            login[std::ffi::OsStr::new("AGY_CLI_DISABLE_AUTO_UPDATE")],
+            "true"
+        );
+        assert_eq!(
+            login[std::ffi::OsStr::new("GEMINI_API_KEY")],
+            "configured-key"
+        );
+    }
+
+    #[test]
+    fn gives_agy_a_gemini_key_only_under_the_api_key_method() {
+        if !with_executor_env("environment::gives_agy_a_gemini_key_only_under_the_api_key_method") {
+            return;
+        }
+        let api =
+            child_environment(&config(None, Some("gemini-api-key")), &Default::default()).unwrap();
+        assert_eq!(api["GEMINI_API_KEY"].as_deref(), Some("configured-key"));
+        let personal =
+            child_environment(&config(None, Some("oauth-personal")), &Default::default()).unwrap();
+        assert!(!personal.contains_key("GEMINI_API_KEY"));
+    }
+}
