@@ -642,16 +642,18 @@ Each file runs in a separate Bun process on each stack with concurrency one.
 Server files use the same lane setup as the regular integration runner.
 The report names missing or changed outcomes, shared failures, and shared
 skips. To count as equal, a file must have comparable tests, all passing, and
-both sides must have launched at least one component under comparison. The
-fixtures log controller, worker, and CLI launches, so an unchanged original
-controller cannot count as evidence for a worker-only comparison. A suite
+both sides must have launched the requested implementation of every role
+that changes between the stacks. For identical stacks, at least one paired
+launch is required. The report lists the paired and missing roles per file.
+A passing controller-only suite in an all-Rust comparison is partial stack
+evidence, not a worker or CLI pass. A suite
 that starts the CLI itself does so through `spawnCli` in
 `integration-tests/support/cli-fixture.ts`, which honors the CLI binary
 override and records the launch; spawning `cliCommand()` directly leaves no
-launch evidence. If a file
-runs but has no paired launch, it is listed separately with its [native test
+launch evidence. A file without a paired launch for any compared role is
+listed separately with its [native test
 counterpart](parity/suite-native-counterparts.json) or `none`. Differences,
-shared failures, incomplete suite runs, and missing counterparts exit 1;
+shared failures, incomplete suite runs, partial stacks, and missing counterparts exit 1;
 invalid invocation or setup errors exit 2.
 [`suite-original-only.json`](parity/suite-original-only.json)
 lists exact JUnit identities for original-only controller tests, with the

@@ -18,13 +18,19 @@ export interface SuiteRun {
 }
 
 const roles = ['controller', 'worker', 'cli'] as const;
+type StackCoverage = 'complete' | 'partial' | 'none';
 
-export function hasStackEvidence(left: SuiteRun, right: SuiteRun, leftStack: readonly string[], rightStack: readonly string[]): boolean {
+export function stackEvidence(left: SuiteRun, right: SuiteRun, leftStack: readonly string[], rightStack: readonly string[]) {
   const changed = roles.filter((_, index) => leftStack[index] !== rightStack[index]);
-  return (changed.length > 0 ? changed : roles).some((role) => {
-    const index = roles.indexOf(role);
+  const paired = roles.filter((role, index) => {
     return left.launches?.has(`${role}:${leftStack[index]}`) && right.launches?.has(`${role}:${rightStack[index]}`);
   });
+  const missing = changed.filter(role => !paired.includes(role));
+  const coverage: StackCoverage = changed.length === 0 ? (paired.length > 0 ? 'complete' : 'none')
+    : missing.length === 0 ? 'complete'
+    : missing.length === changed.length ? 'none'
+    : 'partial';
+  return { paired, missing, coverage };
 }
 
 export function originalOnlyKey(test: OriginalOnlyTest): string {
@@ -47,7 +53,7 @@ export function compareSuite(
   left: SuiteRun,
   right: SuiteRun,
   originalController?: { side: 'left' | 'right'; tests: readonly OriginalOnlyTest[] },
-  exercised = true,
+  coverage: StackCoverage = 'complete',
 ) {
   const leftOutcomes = new Map(left.outcomes);
   const rightOutcomes = new Map(right.outcomes);
@@ -81,12 +87,12 @@ export function compareSuite(
     && !compared.differences.length && !originalOnly.length && !errors.length) {
     errors.push('Neither run reported any tests.');
   }
-  const inProcess = !exercised && (compared.passedBoth > 0 || compared.failedBoth.length > 0 || compared.differences.length > 0);
+  const inProcess = coverage === 'none' && (compared.passedBoth > 0 || compared.failedBoth.length > 0 || compared.differences.length > 0);
   const status = errors.length || compared.differences.length ? 'differing' as const
     : compared.failedBoth.length ? 'failed-in-both' as const
     : inProcess ? 'in-process' as const
     : compared.skippedBoth.length ? 'skipped-in-both' as const
-    : compared.passedBoth > 0 ? 'equal' as const
+    : compared.passedBoth > 0 ? (coverage === 'partial' ? 'partial-stack' as const : 'equal' as const)
     : 'original-only' as const;
   return { status, errors, originalOnly, inProcess, ...compared };
 }

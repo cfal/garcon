@@ -43,11 +43,12 @@ await Bun.write(process.env.GARCON_TEST_SUITE_LAUNCH_LOG!, 'controller:' + contr
     await writeFile(join(repo, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
     await writeFile(join(testDir, 'stop.test.ts'), fixture + "test('Stop settles', () => expect(controller).toBe('original'));");
     await writeFile(join(testDir, 'quiet.test.ts'), fixture + "test('Both pass', () => expect(true).toBe(true));");
-    const args = ['--left', 'original,original,original', '--right', 'rust,original,original',
+    const args = ['--left', 'original,original,original', '--right', 'rust,rust,rust',
       '--lanes', 'local,controller-dials', '--evidence', commit, '--report', 'recovery.md', 'tests/e2e'];
     const child = Bun.spawn([process.execPath, '-e',
       `import { suitesCli } from ${JSON.stringify(cli)}; process.exitCode = await suitesCli(${JSON.stringify(args)}, ${JSON.stringify(repo)});`], {
-      env: { ...process.env, GARCON_TEST_RUST_CONTROLLER_BINARY: process.execPath },
+      env: { ...process.env, GARCON_TEST_RUST_CONTROLLER_BINARY: process.execPath,
+        GARCON_TEST_RUST_EXECUTOR_BINARY: process.execPath, GARCON_TEST_RUST_CLI_BINARY: process.execPath },
       stdout: 'ignore', stderr: 'pipe',
     });
     const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
@@ -55,7 +56,15 @@ await Bun.write(process.env.GARCON_TEST_SUITE_LAUNCH_LOG!, 'controller:' + contr
 
     const root = join(repo, 'rust/parity/evidence', commit);
     const report = await readFile(join(root, 'recovery.md'), 'utf8');
+    const [heading] = report.split('\n').filter(line => line.startsWith('| Lane |'));
+    const partial = heading!.split('|').indexOf(' Partial stack files ');
+    const equal = heading!.split('|').indexOf(' Equal files ');
+    expect(partial).toBeGreaterThan(0);
     for (const lane of ['local', 'controller-dials']) {
+      const totals = report.split('\n').find(line => line.startsWith(`| ${lane} |`))!.split('|');
+      expect(totals[equal]?.trim()).toBe('0');
+      expect(totals[partial]?.trim()).toBe('1');
+      expect(report).toContain(`STACK EVIDENCE ${lane} integration-tests/tests/e2e/quiet.test.ts: paired=controller; missing changed=worker,cli`);
       const location = `${lane} integration-tests/tests/e2e/stop.test.ts`;
       expect(report).toContain(`DIFFERS ${location} :: Stop settles: left=pass, right=fail`);
       expect(report).toContain(`ASSERTION ${location} :: Stop settles (right):`);
