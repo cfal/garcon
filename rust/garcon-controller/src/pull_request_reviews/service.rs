@@ -2,6 +2,7 @@
 
 use std::{collections::HashMap, rc::Rc};
 
+use garcon_chats::store::ReferenceLease;
 use garcon_contract::{
     agents::AgentExecutionPolicy,
     gh::{ListPullRequestsRequest, PullRequestListResult, PullRequestSummary},
@@ -19,12 +20,9 @@ use garcon_contract::{
 use garcon_execution::reference_writes::RetainExecutorReferences;
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_js::{Clock, Number, clock::to_iso_string, date_parse::date_parse, trim};
-use garcon_stores::{
-    api_providers::reference_writes::ReferenceWrite,
-    pull_request_reviews::{
-        errors::{review_conflict, review_invalid, review_not_found},
-        store::{PullRequestReviewStore, StoredRepository, StoredRun, StoredRunDetail},
-    },
+use garcon_stores::pull_request_reviews::{
+    errors::{review_conflict, review_invalid, review_not_found},
+    store::{PullRequestReviewStore, StoredRepository, StoredRun, StoredRunDetail},
 };
 use serde_json::Value;
 
@@ -44,7 +42,7 @@ pub trait ReviewRepositoryHost {
         &self,
         next: &[String],
         current: &[String],
-    ) -> ExecutorResult<Option<ReferenceWrite>>;
+    ) -> ExecutorResult<Option<ReferenceLease>>;
 }
 
 pub struct PullRequestReviewRepositoriesDeps {
