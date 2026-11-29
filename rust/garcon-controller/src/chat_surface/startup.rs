@@ -38,13 +38,14 @@ use garcon_chats::{
 };
 use garcon_contract::{chat_id::parse_chat_id, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
-    command_support::CommandSupport, directory::AgentDirectory,
-    preamble_selection::StoredPreambleSelection, session_settings_service::SettingsCommitCallback,
+    command_chat_projection::CommandChatProjection, command_support::CommandSupport,
+    directory::AgentDirectory, preamble_selection::StoredPreambleSelection,
+    session_settings_service::SettingsCommitCallback,
 };
 use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    routes::shares::SharedPageOptions,
+    routes::{chat_commands::ForkHandoffRoutes, shares::SharedPageOptions},
     server_event_wiring::ServerEventWiring,
     terminal_controller::TerminalController,
     ws::{BrowserChatServices, BrowserSockets},
@@ -69,6 +70,7 @@ use indexmap::IndexMap;
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
     carryover::CarryoverLifecycle,
+    fork_handoff::{ForkHandoffOptions, bind_fork_handoff},
     runtime_binding::{RuntimeBindingOptions, abort_execution_on_shutdown, runtime_bindings},
 };
 
@@ -105,6 +107,7 @@ struct OpenedChatStores {
 
 pub(crate) struct StartedChatSurface {
     pub(crate) routes: RouteMap<Route>,
+    pub(crate) fork_handoff: ForkHandoffRoutes,
     pub(crate) search_routes: RouteMap<Route>,
     pub(crate) settings: Rc<SettingsStore>,
     pub(crate) sockets: Rc<BrowserSockets>,
@@ -468,7 +471,14 @@ pub(crate) async fn start_chat_surface(
         transcripts: store.clone(),
         settings: settings.clone(),
         metadata: surface.metadata.clone(),
-        projector: surface.projector.clone(),
+        projector: Rc::new(CommandChatProjection {
+            projector: surface.projector.clone(),
+            capture_fanout: Rc::new({
+                let wiring = wiring.clone();
+                let ledger = ledger.clone();
+                move |chat| wiring.capture_commit_fanout(&ledger, chat)
+            }),
+        }),
         preambles,
         boards: boards.clone(),
         handoffs: HandoffSurface {
@@ -506,8 +516,16 @@ pub(crate) async fn start_chat_surface(
     })
     .await;
     search_index.replace(Rc::downgrade(&search.index));
+    let fork_handoff = bind_fork_handoff(ForkHandoffOptions {
+        execution: &execution,
+        settings: settings.clone(),
+        metadata: surface.metadata.clone(),
+        ownership: opened.ownership.clone(),
+        clock,
+    });
     Ok(StartedChatSurface {
         routes: surface.routes,
+        fork_handoff,
         search_routes: search.routes(chats.clone(), surface.projector),
         settings,
         sockets,
