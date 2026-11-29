@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::log::Logger;
 use garcon_js::json::Opaque;
 use garcon_stores::settings::SettingsStore;
 
@@ -54,7 +53,6 @@ pub struct GenerationServices {
     pub settings: Rc<dyn GenerationUiSettings>,
     pub discovery: Rc<dyn GenerationDiscoveryAgents>,
     pub query: Rc<dyn GenerationQuery>,
-    pub refinement_log: Option<Rc<dyn Logger>>,
 }
 
 pub(crate) fn query_options<'a>(

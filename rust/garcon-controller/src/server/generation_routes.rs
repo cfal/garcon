@@ -31,7 +31,6 @@ pub(super) fn create_generation_routes(
         settings,
         discovery: title_generator.discovery.clone(),
         query: title_generator.query.clone(),
-        refinement_log: None,
     });
     Ok(compose_routes([
         &create_generation_model_test_routes(generation.clone()),
