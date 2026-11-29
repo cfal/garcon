@@ -418,6 +418,15 @@ impl WebSocketLink {
         admitted
     }
 
+    /// Hands off a Hyper upgrade to this link's Noise server.
+    pub fn upgrade_http<B>(
+        self: &Rc<Self>,
+        request: Request<B>,
+        noise: &NoiseServer,
+    ) -> Response<()> {
+        upgrade_http(request, self, noise)
+    }
+
     fn track_socket(&self, socket: Rc<NoiseConnection>, lease: Option<SocketAdmissionLease>) {
         self.state
             .borrow_mut()
@@ -1761,16 +1770,24 @@ async fn listener_connection(
 }
 
 fn respond_to_upgrade(
-    mut request: Request<Incoming>,
+    request: Request<Incoming>,
     link: &Weak<WebSocketLink>,
     noise: &NoiseServer,
 ) -> HttpResponse {
     if request.uri().path() != "/executor" {
-        return empty_response(StatusCode::NOT_FOUND);
+        return empty_response(StatusCode::NOT_FOUND).map(|()| Full::default());
     }
     let Some(link) = link.upgrade() else {
-        return empty_response(StatusCode::SERVICE_UNAVAILABLE);
+        return empty_response(StatusCode::SERVICE_UNAVAILABLE).map(|()| Full::default());
     };
+    link.upgrade_http(request, noise).map(|()| Full::default())
+}
+
+fn upgrade_http<B>(
+    mut request: Request<B>,
+    link: &Rc<WebSocketLink>,
+    noise: &NoiseServer,
+) -> Response<()> {
     let is_upgrade = is_web_socket_upgrade(&request);
     let mut response = None;
     let mut native_upgrade_called = false;
@@ -1788,7 +1805,7 @@ fn respond_to_upgrade(
                 hyper::header::HeaderValue::from_static("Upgrade"),
             );
         }
-        response = create_response_with_body(&head, Full::default).ok();
+        response = create_response_with_body(&head, || ()).ok();
         response.is_some()
     });
     match pending {
@@ -1852,8 +1869,8 @@ fn header<'a, T>(request: &'a Request<T>, name: &str) -> Option<&'a str> {
     request.headers().get(name)?.to_str().ok()
 }
 
-fn empty_response(status: StatusCode) -> HttpResponse {
-    let mut response = Response::new(Full::default());
+fn empty_response(status: StatusCode) -> Response<()> {
+    let mut response = Response::new(());
     *response.status_mut() = status;
     response
 }

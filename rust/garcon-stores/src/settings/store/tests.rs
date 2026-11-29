@@ -4,9 +4,74 @@ use garcon_base::errors::error_metadata;
 use garcon_base::json_file_store::ReadJsonStateError;
 use garcon_contract::settings::TranscriptSearchFeatureSettings;
 use serde_json::json;
+use tokio::{sync::Notify, task::LocalSet};
 
 use super::super::SettingsFeaturePatch;
 use super::*;
+
+#[tokio::test]
+async fn a_cancelled_catalog_waiter_does_not_cancel_the_settings_write() {
+    #[derive(Default)]
+    struct PausedWriter {
+        pause: Cell<bool>,
+        started: Notify,
+        proceed: Notify,
+        real: JsonFileStore,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl SettingsWriter for PausedWriter {
+        async fn write(&self, path: &str, settings: &ProjectSettings) -> Result<(), WriteFailure> {
+            if self.pause.get() {
+                self.started.notify_one();
+                self.proceed.notified().await;
+            }
+            self.real.write(path, settings).await
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let writer = Rc::new(PausedWriter::default());
+            let store = SettingsStore::open_with_writer(
+                root.path().to_str().unwrap(),
+                Default::default(),
+                writer.clone(),
+            )
+            .await
+            .unwrap();
+            writer.pause.set(true);
+            let waiter = tokio::task::spawn_local({
+                let store = store.clone();
+                async move {
+                    store
+                        .add_saved_search(SavedChatSearch {
+                            id: "fixture".into(),
+                            title: None,
+                            query: "tag:fixture".into(),
+                            show_as_sidebar_pill: true,
+                            show_in_sidebar_menu: false,
+                            show_in_search_dialog: false,
+                            created_at: "2026-11-28T00:00:00.000Z".into(),
+                            updated_at: "2026-11-28T00:00:00.000Z".into(),
+                        })
+                        .await
+                }
+            });
+            writer.started.notified().await;
+            assert!(store.saved_searches().is_empty());
+            waiter.abort();
+            assert!(waiter.await.unwrap_err().is_cancelled());
+            writer.proceed.notify_one();
+            store.drain_catalog_mutations().await;
+            let reopened = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
+            assert_eq!(reopened.saved_searches()[0].id, "fixture");
+        })
+        .await;
+}
 
 #[derive(Default)]
 struct FaultWriter {

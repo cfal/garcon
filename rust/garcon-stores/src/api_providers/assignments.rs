@@ -1,6 +1,6 @@
 //! Workspace-local assignment authority. Profile credentials never enter this file.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
 use std::io;
 use std::path::Path;
@@ -97,7 +97,6 @@ fn parse_assignments(raw: &Value) -> Result<AssignmentFile> {
 
 struct Publication {
     assert_current: Option<AssertAssignmentCurrent>,
-    retain: RetainExecutorReferences,
     executors: Vec<String>,
 }
 
@@ -118,6 +117,7 @@ pub struct ApiProviderAssignmentStore {
     tasks: TaskTracker,
     listeners: Listeners,
     writer: Rc<dyn SnapshotWriter<AssignmentFile>>,
+    retain: OnceCell<RetainExecutorReferences>,
 }
 
 impl ApiProviderAssignmentStore {
@@ -180,7 +180,14 @@ impl ApiProviderAssignmentStore {
             tasks: TaskTracker::new(),
             listeners: Listeners::default(),
             writer,
+            retain: OnceCell::new(),
         }))
+    }
+
+    pub fn bind_executor_retention(&self, retain: RetainExecutorReferences) -> Result<()> {
+        self.retain
+            .set(retain)
+            .map_err(|_| "Provider executor retention is already bound".into())
     }
 
     pub async fn drain(&self) {
@@ -218,11 +225,10 @@ impl ApiProviderAssignmentStore {
         self: &Rc<Self>,
         executor: String,
         provider: String,
-        retain: RetainExecutorReferences,
         assert_current: Option<AssertAssignmentCurrent>,
     ) -> Result<()> {
         self.change(
-            Some(publication(&executor, retain, assert_current)?),
+            Some(publication(&executor, assert_current)?),
             move |state| {
                 let providers = state.assignments.entry(executor).or_default();
                 if !providers.contains(&provider) {
@@ -237,12 +243,11 @@ impl ApiProviderAssignmentStore {
         self: &Rc<Self>,
         executor: String,
         provider: String,
-        retain: RetainExecutorReferences,
         assert_current: Option<AssertAssignmentCurrent>,
     ) -> Result<()> {
         check_provider_id(&provider)?;
         self.change(
-            Some(publication(&executor, retain, assert_current)?),
+            Some(publication(&executor, assert_current)?),
             move |state| {
                 state
                     .assignments
@@ -267,7 +272,6 @@ impl ApiProviderAssignmentStore {
         self: &Rc<Self>,
         provider: String,
         executors: Vec<String>,
-        retain: RetainExecutorReferences,
     ) -> Result<()> {
         check_provider_id(&provider)?;
         validate_provider_executor_ids(&Value::Array(
@@ -275,7 +279,6 @@ impl ApiProviderAssignmentStore {
         ))?;
         let guard = Publication {
             assert_current: None,
-            retain,
             executors: executors.clone(),
         };
         self.change(Some(guard), move |state| {
@@ -320,7 +323,6 @@ impl ApiProviderAssignmentStore {
                         || async {
                             let _retained = if let Some(Publication {
                                 assert_current,
-                                retain,
                                 executors,
                             }) = publication
                             {
@@ -329,6 +331,7 @@ impl ApiProviderAssignmentStore {
                                 }
                                 let next: Vec<_> =
                                     executors.iter().map(|id| Some(id.as_str())).collect();
+                                let retain = store.retain.get().ok_or_else(storage_unavailable)?;
                                 Retention(Some(retain(&next, &[])?))
                             } else {
                                 Retention(None)
@@ -380,7 +383,6 @@ impl ApiProviderAssignmentStore {
 
 fn publication(
     executor: &str,
-    retain: RetainExecutorReferences,
     assert_current: Option<AssertAssignmentCurrent>,
 ) -> Result<Publication> {
     if !is_executor_id(&Value::String(executor.into())) {
@@ -388,7 +390,6 @@ fn publication(
     }
     Ok(Publication {
         assert_current,
-        retain,
         executors: vec![executor.into()],
     })
 }

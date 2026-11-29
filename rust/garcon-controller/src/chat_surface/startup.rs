@@ -111,6 +111,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) terminals: Rc<TerminalController>,
     pub(crate) boards: Rc<ChatBoardService>,
     pub(crate) execution: ExecutionHandles,
+    pub(crate) activities: Rc<ActivityTracker>,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
@@ -502,7 +503,7 @@ pub(crate) async fn start_chat_surface(
         executors: &execution.manager,
         sockets: &sockets,
         logger: Rc::new(ControllerAgentLogger(create_logger("transcript-search"))),
-        activities,
+        activities: activities.clone(),
     })
     .await;
     search_index.replace(Rc::downgrade(&search.index));
@@ -514,6 +515,7 @@ pub(crate) async fn start_chat_surface(
         terminals,
         boards,
         execution,
+        activities,
         chats,
         ownership: opened.ownership,
         ledger,

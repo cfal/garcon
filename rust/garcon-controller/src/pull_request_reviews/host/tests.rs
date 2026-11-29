@@ -157,7 +157,6 @@ async fn holds_provider_references_only_for_the_duration_of_the_write() {
                         "apiKey":"RustSyntheticKey","defaultModel":"base","models":[]
                     }}),
                     "local",
-                    Rc::new(|_, _| Ok(Box::new(|| {}))),
                 )
                 .await
                 .unwrap()

@@ -14,6 +14,7 @@ import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   withCliFixture,
   cliConnectionArguments,
+  cliCommand,
   cliRuntime,
   type IntegrationFixture,
 } from '../../support/cli-fixture.js';
@@ -24,7 +25,7 @@ const WORKSPACE = 'cli-integration';
 
 function spawnCli(arguments_: string[]) {
   return Bun.spawn({
-    cmd: [process.execPath, 'cli/main.ts', ...arguments_],
+    cmd: [...cliCommand(), ...arguments_],
     cwd: REPO_ROOT,
     env: cliEnvironment(),
     stdout: 'pipe',

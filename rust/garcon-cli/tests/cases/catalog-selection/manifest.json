@@ -1,0 +1,35 @@
+{
+  "module": "cli/catalog-selection.ts",
+  "tests": [
+    "cli/__tests__/catalog-selection.test.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "resolveStartSelection",
+      "argument": 1,
+      "guard": "rust/garcon-cli/tests/oracles/catalog-selection-guards.ts#hasExecutionDefaults",
+      "dropped": 4,
+      "kept": 1
+    },
+    {
+      "fn": "resolveHandoffSelection",
+      "argument": 1,
+      "guard": "rust/garcon-cli/tests/oracles/catalog-selection-guards.ts#hasExecutionDefaults",
+      "dropped": 4,
+      "kept": 1
+    },
+    {
+      "fn": "resolveStartSelection",
+      "argument": 2,
+      "guard": "rust/garcon-cli/tests/oracles/catalog-selection-guards.ts#hasTypedModes",
+      "dropped": 1,
+      "kept": 3
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 330,
+  "sha256": "fb6c0014aaea13889b9e9824470c8b0a60ff993929a01eca77d60534bc0cc6f0"
+}
