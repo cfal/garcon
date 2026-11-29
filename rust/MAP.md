@@ -324,9 +324,10 @@ for the individual barriers and remaining gaps:
 
 | Original suite file | Rust counterpart |
 | --- | --- |
-| `executor-git-prefetch-cancellation`, `executor-history-cancellation`, `executor-launch-cancellation`, `executor-launch-reconnect`, `executor-permission-reconnect`, `executor-project-cancellation`, `executor-resource-retention`, `executor-scheduler-isolation`, `executor-session-setup` | `garcon-server/tests/remote_client_<name>.rs` |
+| `executor-git-prefetch-cancellation`, `executor-history-cancellation`, `executor-launch-cancellation`, `executor-launch-reconnect`, `executor-permission-reconnect`, `executor-project-cancellation`, `executor-resource-retention`, `executor-scheduler-isolation` | `garcon-server/tests/remote_client/<name>.rs` |
+| `executor-session-setup` | `garcon-link/src/websocket_link/tests/session_setup.rs` |
 | `executor-terminal-pressure` | `garcon-executor/src/terminal_rpc_server/terminal_pressure.rs` |
-| `executor-cli-response-limits` | `garcon-server/tests/remote_client_cli_response_limits.rs` |
+| `executor-cli-response-limits` | `garcon-server/tests/remote_client/cli_response_limits.rs` |
 | `chat-activity-recovery` (delayed launch rejection, startup contention, held replacement) | foundation 26204d896 |
 | `chat-canvases-durability` (directory sync fault on POST, PUT, DELETE retries) | foundation fce79e288 |
 | `delegated-start-interleavings`, `garcon-agent-command-reload` | agent-pi ba063a7d1 |
@@ -464,7 +465,7 @@ A structure review at ed2c7afb3 (303,000 production lines, 193,000 test lines,
 284 test binaries) adds to that pass, with the test layout rule in
 `RULES.md` applying to new files now:
 
-- Before the lift: the 29 `remote_client_*.rs` binaries of `garcon-server` become one, and the link-only one moves to `garcon-link` (interface); the remaining tests that write an executable in the test process use `garcon_cases::fixtures::write_executable` (link, agent-codex); raw evidence logs are ignored (harness).
+- Before the lift: the remote-client scenarios now share one `garcon-server` test binary, and session setup runs in `garcon-link`'s WebSocket link tests (interface). The remaining tests that write an executable in the test process use `garcon_cases::fixtures::write_executable` (link, agent-codex); raw evidence logs are ignored (harness).
 - At the lift, with the front door: the unported-route scaffolding in `garcon-http`, the front-door replay report, and the benchmark's front-door mode.
 - After the lift: about 264 `tests/*.rs` binaries consolidated to at most two per crate; one shared Bun oracle helper in `garcon-cases` in place of 165 copies of the spawn; the four thread-local test hooks replaced by constructor hooks; `garcon-agent-opencode`'s nested `src/agents/opencode` flattened; 57 `mod.rs` files converted; the crates grouped into role directories that match the structure test; the seven sidecar coverage inventories retired in favour of the tables.
 
