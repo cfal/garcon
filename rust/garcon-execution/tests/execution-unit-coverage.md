@@ -121,8 +121,8 @@ where control dispatch or queue ownership is tested at its own boundary.
 | does not restore a committed queue input when provider dispatch fails | `queueDrainerTrace#18`. |
 | pauses the remaining queue before releasing a failed queued turn | `pauses_the_remaining_queue_before_releasing_a_failed_queued_turn` holds the provider waiter while terminal settlement clears its processing reservation. |
 | holds direct ownership until the matching run-ended signal | `holds_direct_ownership_until_the_matching_run_ended_signal` tests both unrelated and matching terminals. |
-| preserves a direct-turn failure when the follow-on drain also fails | Missing: both failures in the same run. |
-| releases direct ownership when the follow-on drain fails | Missing. |
+| preserves a direct-turn failure when the follow-on drain also fails | `follow_on_drain_failure_neither_masks_a_direct_failure_nor_holds_ownership`, provider failure variant. |
+| releases direct ownership when the follow-on drain fails | `follow_on_drain_failure_neither_masks_a_direct_failure_nor_holds_ownership`, explicit release variant. |
 | delivers control steering without admitting or cleaning up user input | `execution_delivery.rs::uses_the_captured_emitting_turn_steer_exactly_once` and `controlDeliveryTrace`; missing coordinator-level input-admission counters. |
 | falls back once when the emitting turn settles during asynchronous target capture | Missing: the control-delivery fallback tests wait for the captured attempt, but do not retire it mid-capture. |
 | queues server control input instead of steering a successor after target capture | Missing: delivery's mismatched-successor refusal does not observe the queued control entry. |
@@ -145,7 +145,7 @@ where control dispatch or queue ownership is tested at its own boundary.
 | drops stale-view controls before receipt admission (${receipt === null ? 'null' : 'received'} receipt) | `coordinatorTrace#10` (`stale`) and `drops_a_stale_view_control_without_a_receipt_before_dispatch`. |
 | preserves a control entry when view validation fails with a storage error | Missing: error is distinct from a false validation result. |
 | continues the control lane after dispatch failure without pausing the user queue | Missing. |
-| [TLV5-CHAT-ID-DISCOVERY.04-CORE-HIDDEN-RUN-UNIT-01] schedules a control turn without admitting user input | `coordinatorTrace#5` (`hidden`). |
+| [TLV5-CHAT-ID-DISCOVERY.04-CORE-HIDDEN-RUN-UNIT-01] schedules a control turn without admitting user input | `coordinatorTrace#5` (`hidden`); `hidden_control_run_uses_a_client_message_identity_without_admitting_user_input` also pins transcript identity. |
 | rejects a hidden control run when the project is unavailable and releases ownership | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, project case. |
 | releases hidden control ownership when run options cannot be resolved | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, run options case. |
 | blocks hidden control delivery when pause state exists without entries | `coordinatorTrace#6` (`hidden-paused`). |

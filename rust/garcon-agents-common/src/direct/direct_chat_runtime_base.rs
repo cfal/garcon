@@ -26,7 +26,7 @@ use crate::shared::idle_session_purger::{
     purge_idle_sessions,
 };
 
-use super::native_session::{direct_session_unavailable, load_direct_session_required};
+use super::native_session::{direct_session_unavailable, load_direct_session_checked};
 use super::runtime_types::{
     DirectExecutionRequest, DirectResumeRequest, DirectStartRequest, DirectStartedSession,
     assert_direct_execution_open, mark_direct_execution_started,
@@ -356,17 +356,11 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
         &self,
         request: &DirectResumeRequest,
     ) -> ExecutorResult<Vec<DirectSessionRecordV1>> {
-        let signal = request
-            .execution
-            .execution_admission
-            .as_ref()
-            .map(|admission| admission.signal().clone())
-            .unwrap_or_default();
-        Ok(load_direct_session_required(
+        Ok(load_direct_session_checked(
             &self.0.config.sessions,
             &request.agent_session_id,
             request.native_session.as_ref(),
-            &signal,
+            || assert_direct_execution_open(&request.execution),
         )
         .await?
         .records)

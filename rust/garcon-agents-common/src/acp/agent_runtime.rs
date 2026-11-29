@@ -8,7 +8,7 @@ use futures::FutureExt;
 use futures::future::LocalBoxFuture;
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
-use garcon_interface::execution::AgentRunningSession;
+use garcon_interface::execution::{AgentExecutionAdmission, AgentRunningSession};
 use garcon_interface::host::AgentLogger;
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::{AgentSteerRejectionReason as Rejection, AgentSteerResult};
@@ -19,7 +19,7 @@ use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, spawn_local};
 use tokio_util::sync::CancellationToken;
 
-use crate::execution::admission::check_signal;
+use crate::execution::admission::assert_execution_open;
 use crate::execution::runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget};
 use crate::shared::idle_session_purger::{
     DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
@@ -580,10 +580,7 @@ impl AcpAgentRuntime {
         }
         Ok(RuntimeSignal::new(SignalReasons {
             lifetime,
-            admission: request
-                .execution_admission
-                .as_ref()
-                .map(|admission| admission.signal().clone()),
+            admission: request.execution_admission.clone(),
             pending: pending.cloned(),
             agent_id: self.0.policy.agent_id.clone(),
         }))
@@ -927,7 +924,7 @@ impl Drop for RestoreReservation {
 #[derive(Clone)]
 struct SignalReasons {
     lifetime: CancellationToken,
-    admission: Option<CancellationToken>,
+    admission: Option<Rc<dyn AgentExecutionAdmission>>,
     pending: Option<Rc<PendingResume>>,
     agent_id: String,
 }
@@ -940,7 +937,9 @@ impl SignalReasons {
                 self.agent_id
             )));
         }
-        check_signal(self.admission.as_ref())?;
+        if let Some(admission) = &self.admission {
+            assert_execution_open(admission.as_ref())?;
+        }
         if let Some(pending) = &self.pending
             && pending.release.is_cancelled()
         {
@@ -964,7 +963,10 @@ impl RuntimeSignal {
         let token = reasons.lifetime.child_token();
         let forward = spawn_local({
             let token = token.clone();
-            let admission = reasons.admission.clone();
+            let admission = reasons
+                .admission
+                .as_ref()
+                .map(|admission| admission.signal().clone());
             let release = reasons
                 .pending
                 .as_ref()

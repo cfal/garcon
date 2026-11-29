@@ -286,6 +286,61 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn an_exact_bulk_frame_limit_still_leaves_primary_capacity() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let budget = MessageQueueBudget::new(MessageQueueLimits {
+                    bytes: 100,
+                    messages: 8,
+                    bulk_bytes: 50,
+                    bulk_messages: 2,
+                    control_bytes: 10,
+                    control_messages: 1,
+                });
+                let bulk = [
+                    budget.reserve(RpcLane::Bulk, 1).unwrap(),
+                    budget.reserve(RpcLane::Bulk, 1).unwrap(),
+                ];
+                assert!(budget.reserve(RpcLane::Bulk, 1).is_err());
+                let primary = budget.reserve(RpcLane::Primary, 1).unwrap();
+                bulk[0].release();
+                let next = budget.reserve(RpcLane::Bulk, 1).unwrap();
+                bulk[1].release();
+                next.release();
+                primary.release();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn releasing_controls_restores_the_entire_control_reserve_once() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let budget = MessageQueueBudget::new(MessageQueueLimits {
+                    bytes: 1000,
+                    messages: 8,
+                    bulk_bytes: 600,
+                    bulk_messages: 4,
+                    control_bytes: 200,
+                    control_messages: 1,
+                });
+                let ordinary = budget.reserve(RpcLane::Primary, 800).unwrap();
+                for _ in 0..3 {
+                    let control = budget.reserve_control(200).unwrap();
+                    assert!(!budget.can_admit_control(1));
+                    control.release();
+                    control.release();
+                    assert!(budget.can_admit_control(200));
+                    assert!(!budget.can_admit_control(201));
+                }
+                assert_eq!(budget.queued_bytes(), 800);
+                assert_eq!(budget.queued_messages(), 1);
+                ordinary.release();
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn ordinary_capacity_leaves_room_for_controls_and_notifies_once_per_turn() {
         tokio::task::LocalSet::new()
             .run_until(async {

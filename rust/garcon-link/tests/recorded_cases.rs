@@ -7,11 +7,13 @@ use garcon_cases::{
     CaseError, markers::undefined, replay, replay_with_expected_wildcards, round_tripped, text,
     unknown,
 };
+use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::{executors::is_executor_secret, terminal_error::TerminalError};
 use garcon_interface::errors::AgentCallError;
 use garcon_link::cli_protocol::{
-    CliOperation, cli_operation, cli_policy, cli_reply_bytes, cli_request_bytes,
-    cli_request_too_large, cli_route, parse_cli_http_response, parse_controller_cli_request,
+    CLI_ENVELOPE_BYTES, CliOperation, CliPool, cli_operation, cli_policy, cli_reply_bytes,
+    cli_request_bytes, cli_request_too_large, cli_route, parse_cli_http_response,
+    parse_controller_cli_request,
 };
 use garcon_link::failure_reason::{Failure, failure_reason};
 use garcon_link::file_protocol::{decode_file_data, decode_file_text, validate_file_rpc_request};
@@ -325,6 +327,138 @@ fn recorded_rpc_continuity_matches_every_classified_method() {
         },
     );
     assert_eq!(stats.with_wildcards, 0);
+}
+
+#[test]
+fn cli_documents_and_search_rebuild_keep_their_long_pool_and_deadlines() {
+    for (method, path, timeout, mutation) in [
+        ("GET", "/api/v1/chats/export", Some(120_000), false),
+        (
+            "GET",
+            "/api/v1/chats/handoff-artifact",
+            Some(120_000),
+            false,
+        ),
+        ("POST", "/api/v1/chats/search/rebuild", None, true),
+    ] {
+        let route = cli_route(method, path).unwrap();
+        let policy = cli_policy(route.operation, &Value::Null);
+        assert_eq!(policy.pool, CliPool::Long, "{method} {path}");
+        assert_eq!(policy.timeout_ms, timeout, "{method} {path}");
+        assert_eq!(policy.mutation, mutation, "{method} {path}");
+        assert_eq!(policy.lane, RpcLane::Bulk, "{method} {path}");
+    }
+}
+
+#[test]
+fn only_chat_run_with_a_truthy_handoff_gets_the_extended_policy() {
+    for (operation, body, timeout, pool) in [
+        (
+            "POST /api/v1/chats/run",
+            json!({"handoff":{}}),
+            600_000,
+            CliPool::Long,
+        ),
+        (
+            "POST /api/v1/chats/run",
+            json!({"handoff":false}),
+            30_000,
+            CliPool::Short,
+        ),
+        (
+            "POST /api/v1/chats/run",
+            Value::Null,
+            30_000,
+            CliPool::Short,
+        ),
+        (
+            "POST /api/v1/chats/start",
+            json!({"handoff":{}}),
+            30_000,
+            CliPool::Short,
+        ),
+    ] {
+        let operation = CliOperation::parse(operation).unwrap();
+        let policy = cli_policy(operation, &body);
+        assert_eq!(policy.timeout_ms, Some(timeout), "{operation:?}: {body}");
+        assert_eq!(policy.pool, pool, "{operation:?}: {body}");
+    }
+}
+
+#[test]
+fn cli_requests_allow_exactly_the_lane_byte_limit_and_get_never_accepts_a_body() {
+    let mut request = json!({
+        "expectedServerInstanceId":"fixture",
+        "http":{"operation":"POST /api/v1/chats/run","query":[],"body":{"payload":""}}
+    });
+    let limit = cli_request_bytes(RpcLane::Bulk);
+    let overhead = garcon_js::json::stringify(&request).len() + CLI_ENVELOPE_BYTES;
+    for extra in [0, 1] {
+        request["http"]["body"]["payload"] = json!("x".repeat(limit - overhead + extra));
+        let result = parse_controller_cli_request(&request);
+        if extra == 0 {
+            assert!(result.is_ok());
+        } else {
+            assert_eq!(result.unwrap_err().code, ErrorCode::CLI_REQUEST_TOO_LARGE);
+        }
+    }
+
+    request["http"]["operation"] = json!("GET /api/v1/chats");
+    request["http"]["body"] = json!({});
+    assert_eq!(
+        parse_controller_cli_request(&request).unwrap_err().code,
+        ErrorCode::VALIDATION_FAILED
+    );
+    request["http"]["body"] = Value::Null;
+    assert!(parse_controller_cli_request(&request).is_ok());
+}
+
+#[test]
+fn provider_assignment_queries_require_both_valid_ids() {
+    for operation in [
+        "PUT /api/v1/api-provider-assignments",
+        "DELETE /api/v1/api-provider-assignments",
+    ] {
+        for (executor, profile, valid) in [
+            ("local", "fixture-provider", true),
+            ("not-an-executor", "fixture-provider", false),
+            ("local", "Not a Profile", false),
+        ] {
+            let request = json!({
+                "expectedServerInstanceId":"fixture",
+                "http":{
+                    "operation":operation,"query":[["executorId",executor],["apiProviderId",profile]],
+                    "body":null,
+                }
+            });
+            let result = parse_controller_cli_request(&request);
+            if valid {
+                assert!(result.is_ok(), "{operation}");
+            } else {
+                assert_eq!(
+                    result.unwrap_err().code,
+                    ErrorCode::VALIDATION_FAILED,
+                    "{operation}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn cli_replies_reserve_envelope_bytes_at_the_hard_limit() {
+    let mut reply = json!({"status":200,"body":""});
+    let limit = cli_reply_bytes(RpcLane::Bulk);
+    let overhead = garcon_js::json::stringify(&reply).len() + CLI_ENVELOPE_BYTES;
+    for extra in [0, 1] {
+        reply["body"] = json!("x".repeat(limit - overhead + extra));
+        let result = parse_cli_http_response(&reply);
+        if extra == 0 {
+            assert!(result.is_ok());
+        } else {
+            assert_eq!(result.unwrap_err().code, ErrorCode::CLI_OUTCOME_UNKNOWN);
+        }
+    }
 }
 
 #[test]
