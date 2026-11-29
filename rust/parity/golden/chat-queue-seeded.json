@@ -752,6 +752,198 @@
       "noise": []
     },
     {
+      "name": "steer-unknown-entry",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "control": {
+              "queue": {
+                "entries": [
+                  {
+                    "attachments": [],
+                    "content": "second",
+                    "createdAt": "{{timestamp}}",
+                    "id": "{{create-second.body.entryId}}",
+                    "kind": "steer",
+                    "revision": 1,
+                    "updatedAt": "{{timestamp}}"
+                  },
+                  {
+                    "attachments": [],
+                    "content": "first edited",
+                    "createdAt": "{{timestamp}}",
+                    "id": "{{create-first.body.entryId}}",
+                    "kind": "steer",
+                    "revision": 2,
+                    "updatedAt": "{{timestamp}}"
+                  }
+                ],
+                "pause": {
+                  "id": "{{uuid}}",
+                  "kind": "manual",
+                  "pausedAt": "{{timestamp}}"
+                },
+                "recentlyDispatched": [],
+                "reorderRevision": 1,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": "{{timestamp}}",
+              "version": 5
+            },
+            "deliveryOutcome": "not-sent",
+            "error": "This queued message is no longer available",
+            "errorCode": "QUEUE_ENTRY_NOT_FOUND",
+            "retryable": false,
+            "serverInstanceId": "{{uuid}}",
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/queue/entries/steer"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "steer-with-stale-order",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "control": {
+              "queue": {
+                "entries": [
+                  {
+                    "attachments": [],
+                    "content": "second",
+                    "createdAt": "{{timestamp}}",
+                    "id": "{{create-second.body.entryId}}",
+                    "kind": "steer",
+                    "revision": 1,
+                    "updatedAt": "{{timestamp}}"
+                  },
+                  {
+                    "attachments": [],
+                    "content": "first edited",
+                    "createdAt": "{{timestamp}}",
+                    "id": "{{create-first.body.entryId}}",
+                    "kind": "steer",
+                    "revision": 2,
+                    "updatedAt": "{{timestamp}}"
+                  }
+                ],
+                "pause": {
+                  "id": "{{uuid}}",
+                  "kind": "manual",
+                  "pausedAt": "{{timestamp}}"
+                },
+                "recentlyDispatched": [],
+                "reorderRevision": 1,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": "{{timestamp}}",
+              "version": 5
+            },
+            "deliveryOutcome": "not-sent",
+            "error": "The queue order changed before the item could be moved",
+            "errorCode": "QUEUE_ENTRY_REORDER_CONFLICT",
+            "retryable": false,
+            "serverInstanceId": "{{uuid}}",
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/queue/entries/steer"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "steer-already-queued-entry",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "steer-queued-entry",
+            "commandType": "steer",
+            "control": {
+              "queue": {
+                "entries": [
+                  {
+                    "attachments": [],
+                    "content": "second",
+                    "createdAt": "{{timestamp}}",
+                    "id": "{{create-second.body.entryId}}",
+                    "kind": "steer",
+                    "revision": 1,
+                    "updatedAt": "{{timestamp}}"
+                  },
+                  {
+                    "attachments": [],
+                    "content": "first edited",
+                    "createdAt": "{{timestamp}}",
+                    "id": "{{create-first.body.entryId}}",
+                    "kind": "steer",
+                    "revision": 2,
+                    "updatedAt": "{{timestamp}}"
+                  }
+                ],
+                "pause": {
+                  "id": "{{uuid}}",
+                  "kind": "manual",
+                  "pausedAt": "{{timestamp}}"
+                },
+                "recentlyDispatched": [],
+                "reorderRevision": 1,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": "{{timestamp}}",
+              "version": 5
+            },
+            "delivery": "queued",
+            "entryId": "{{create-second.body.entryId}}",
+            "serverInstanceId": "{{uuid}}",
+            "status": "accepted",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/queue/entries/steer"
+        },
+        "status": 202
+      },
+      "noise": []
+    },
+    {
       "name": "delete-first",
       "expected": {
         "body": {

@@ -11,6 +11,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { reloadFromNativeHistory } from '../../support/live-agent.js';
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { droppedTranscriptSinkWarnings } from '../../support/transcript-sink-warnings.js';
 
 const FAKE_CODEX = fileURLToPath(new URL(
   '../../support/fake-codex-app-server.ts',
@@ -453,11 +454,9 @@ describe('Codex producer routing', () => {
 
       const dropLogLines = fixture.executionLogs.slice(dropLogCursor);
       const dropLogs = dropLogLines.join('\n');
-      expect(dropLogLines.filter((line) => line.includes(
-        '[agent-integration:codex] Dropped a provider event for an unavailable transcript sink',
-      ))).toHaveLength(1);
-      expect(dropLogs).toContain(`chatId: "${staleChatId}"`);
-      expect(dropLogs).toContain('eventType: "rows"');
+      const warnings = droppedTranscriptSinkWarnings(dropLogLines, 'codex');
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatchObject({ chatId: staleChatId, eventType: 'rows' });
       expect(dropLogs).not.toContain(staleContent);
 
       await writeFile(turnReleasePath, 'release');

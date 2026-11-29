@@ -4,3 +4,6 @@
 {"fn":"generationSelectionTrace","args":[{"enabled":true},{"generationByAgent":{"alpha":{"priority":9,"model":"alpha-default"},"beta":{"priority":2,"model":"beta-default"},"gamma":{"priority":1,"model":"gamma-default"}},"authByAgent":{"alpha":{"authenticated":true},"gamma":{"authenticated":false}},"readinessByAgent":{"beta":{"ready":true}}}]}
 {"fn":"generationSelectionTrace","args":[{"enabled":true,"model":"unlisted","apiProviderId":"provider","modelEndpointId":"endpoint","modelProtocol":"openai-compatible"},{"modelsByAgent":{"alpha":[{"value":"first","label":"First"}]}}]}
 {"fn":"generationSelectionTrace","args":[{"enabled":true},{}]}
+{"fn":"generationSelectionTrace","args":[{"enabled":true,"agentId":"invalid agent!"},{"generationByAgent":{"alpha":{"priority":1,"model":"alpha-default"}},"authByAgent":{"alpha":{"authenticated":true}}}]}
+{"fn":"generationSelectionTrace","args":[{"enabled":true},{"generationByAgent":{"a-z":{"priority":1,"model":"hyphen-default"},"a_z":{"priority":1,"model":"underscore-default"}},"authByAgent":{"a-z":{"authenticated":true},"a_z":{"authenticated":true}}}]}
+{"fn":"generationSelectionTrace","args":[{"enabled":true},{"generationByAgent":{"\ue000":{"priority":1,"model":"bmp-default"},"\ud800\udc00":{"priority":1,"model":"astral-default"}}}]}

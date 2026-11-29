@@ -1,6 +1,7 @@
 //! Controller composition for the ledger-backed chat read surface.
 
 mod artifacts;
+mod carryover;
 mod startup;
 
 pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};

@@ -546,7 +546,7 @@ chat_event_messages! {
     }
     SettingsChangedMessage(SettingsChanged, "settings-changed") { settings: Box<RemoteSettingsSnapshot>, }
     ApiProvidersInvalidatedMessage(ApiProvidersInvalidated, "api-providers-invalidated") {}
-    ExecutorsChangedMessage(ExecutorsChanged, "executors-changed") { executors: Vec<ExecutorSnapshot>, }
+    ExecutorsChangedMessage<Snapshot = ExecutorSnapshot>(ExecutorsChanged, "executors-changed") { executors: Vec<Snapshot>, }
     ScheduledPromptsInvalidatedMessage(ScheduledPromptsInvalidated, "scheduled-prompts-invalidated") {
         reason: ScheduledPromptsInvalidationReason,
     }
@@ -954,9 +954,9 @@ pub fn parse_server_ws_message(
             }
             Message::ApiProvidersInvalidated(ApiProvidersInvalidatedMessage::new())
         }
-        ExecutorsChangedMessage::TYPE => Message::ExecutorsChanged(ExecutorsChangedMessage::new(
-            take!(parse_executors(&data["executors"])),
-        )),
+        ExecutorsChangedMessage::<ExecutorSnapshot>::TYPE => Message::ExecutorsChanged(
+            ExecutorsChangedMessage::new(take!(parse_executors(&data["executors"]))),
+        ),
         TranscriptSearchStatusMessage::TYPE => Message::TranscriptSearchStatus(take!(
             TranscriptSearchStatusMessage::from_wire(&data["status"])
         )),

@@ -1,0 +1,438 @@
+use std::{path::Path, process::Command};
+
+use garcon_chats::{
+    agent_ownership_journal::{
+        OwnershipAgent, OwnershipAgentDirectory, OwnershipJournalOptions, OwnershipLedger,
+    },
+    carryover::outcome::CarryOverOutcome,
+    store::NewChatRegistryEntry,
+};
+use garcon_contract::{
+    agent_integration::AgentSettingsEnvelope,
+    chat_id::parse_chat_id,
+    chat_modes::{PermissionMode, ThinkingMode},
+    preambles::ChatPreambleSelection,
+};
+use garcon_interface::integration::AgentIntegration;
+use garcon_js::clock::ManualClock;
+use garcon_ledger::{
+    contracts::{LedgerNoticeDetail, LedgerRowDraft},
+    service::TranscriptLedgerServiceOptions,
+    store::TranscriptLedgerStoreOptions,
+};
+use garcon_stores::api_providers::{
+    access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
+    endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
+};
+use serde_json::json;
+use tokio::{sync::Notify, task::LocalSet};
+
+use crate::{
+    catalog_service::AgentCatalogService,
+    directory::{AgentDirectory, ExecutionIntegrationDirectory},
+};
+
+use super::*;
+
+const CHAT: &str = "1795810498301000";
+const AT: &str = "2026-11-28T09:00:00.000Z";
+const VIEW: &str = "handoff-view";
+const EXECUTOR: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
+
+struct Offline;
+impl OwnershipAgentDirectory for Offline {
+    fn get(&self, _: &str, _: Option<&str>) -> Option<OwnershipAgent> {
+        None
+    }
+}
+impl ExecutionIntegrationDirectory for Offline {
+    fn require_integration(
+        &self,
+        _: &garcon_contract::executors::AgentExecutionTarget,
+    ) -> ExecutionOperationResult<Rc<AgentIntegration>> {
+        Err("Recovery must not contact an executor".into())
+    }
+    fn known_integration(
+        &self,
+        _: &garcon_contract::executors::AgentExecutionTarget,
+    ) -> Option<Rc<AgentIntegration>> {
+        None
+    }
+    fn integrations_for(&self, _: &str) -> ExecutionOperationResult<Vec<Rc<AgentIntegration>>> {
+        Err("Recovery must not list integrations".into())
+    }
+    fn is_ready(&self, _: &str) -> bool {
+        false
+    }
+}
+
+struct LedgerDirectory(Rc<TranscriptLedgerStore>);
+#[async_trait(?Send)]
+impl OwnershipLedger for LedgerDirectory {
+    async fn delete_chat(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        self.0.delete_chat(chat_id)
+    }
+}
+
+struct Runtime {
+    journal: Rc<AgentOwnershipJournal>,
+    reopen_failures: Cell<usize>,
+    reopen_attempts: Cell<usize>,
+    committed: Notify,
+}
+#[async_trait(?Send)]
+impl CarryOverCompaction for Offline {
+    async fn plan_for(
+        &self,
+        _: CarryOverCompactionInput<'_>,
+    ) -> ExecutionOperationResult<CarryOverOutcome> {
+        panic!("Recovery must not plan carryover");
+    }
+}
+
+#[async_trait(?Send)]
+impl HandoffRuntimePorts for Runtime {
+    async fn reopen_producer(&self, chat: &str) -> ExecutionOperationResult<()> {
+        assert!(!self.journal.has_pending(chat));
+        self.reopen_attempts.set(self.reopen_attempts.get() + 1);
+        if self.reopen_failures.get() > 0 {
+            self.reopen_failures.set(self.reopen_failures.get() - 1);
+            return Err("Synthetic producer reopen failure".into());
+        }
+        Ok(())
+    }
+    async fn on_committed(&self, _: &str) -> ExecutionOperationResult<()> {
+        self.committed.notify_one();
+        Ok(())
+    }
+}
+
+async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
+    let clock = Rc::new(ManualClock::new(1_795_856_400_000));
+    let store = Rc::new(
+        TranscriptLedgerStore::new(
+            root.join("ledger").to_str().unwrap(),
+            TranscriptLedgerStoreOptions {
+                now: Some(Rc::new(|| Ok(AT.into()))),
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    );
+    let registry = ChatRegistry::open(root).await.unwrap();
+    let ownership = AgentOwnershipJournal::open(
+        root,
+        registry.clone(),
+        Rc::new(Offline),
+        Rc::new(LedgerDirectory(store.clone())),
+        Rc::new(|_| true),
+        OwnershipJournalOptions {
+            clock: clock.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let api_providers = ApiProviderStore::open(root.to_str().unwrap(), clock.clone())
+        .await
+        .unwrap();
+    if !root.join("api-provider-assignments.json").exists() {
+        ApiProviderAssignmentStore::initialize_fresh_workspace(root)
+            .await
+            .unwrap();
+    }
+    let assignments = ApiProviderAssignmentStore::open(root.to_str().unwrap())
+        .await
+        .unwrap();
+    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+        ApiProviderAccess::new(api_providers, assignments, Rc::new(|_| true)),
+        Rc::new(|_, _| Vec::new()),
+    ));
+    let integrations = Rc::new(AgentDirectory::new(Rc::new(Offline)));
+    let catalog = Rc::new(AgentCatalogService::new(
+        integrations.clone(),
+        endpoints.clone(),
+    ));
+    let resolver = AgentHandoffTargetResolver::new(
+        integrations,
+        Rc::new(|_, _, _| panic!("Recovery must not inspect a destination project")),
+        endpoints,
+        catalog,
+    );
+    let ledger = Rc::new(TranscriptLedgerService::new(
+        store.clone(),
+        TranscriptLedgerServiceOptions {
+            clock: Some(clock),
+            ..Default::default()
+        },
+    ));
+    let runtime = Rc::new(Runtime {
+        journal: ownership.clone(),
+        reopen_failures: Cell::new(0),
+        reopen_attempts: Cell::new(0),
+        committed: Notify::new(),
+    });
+    (
+        AgentHandoffService::new(AgentHandoffOptions {
+            registry,
+            resolver,
+            ownership,
+            ledger,
+            store,
+            carryover: Rc::new(Offline),
+            prepared: Rc::new(PreparedCarryoverStore::default()),
+            runtime: runtime.clone(),
+            new_ownership_epoch: Some(Rc::new(|| "target-epoch".into())),
+        }),
+        runtime,
+    )
+}
+
+fn notice() -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: "Synthetic diagnostic".into(),
+            detail: LedgerNoticeDetail::Other(json!({}).into()),
+        },
+    }
+}
+
+async fn decide(svc: &AgentHandoffService) -> AgentHandoffIntent {
+    let mut entry = NewChatRegistryEntry::new(
+        parse_chat_id(&json!(CHAT)).unwrap(),
+        "codex".into(),
+        "source-model".into(),
+        "/source".into(),
+        ChatPreambleSelection {
+            revision: 3,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    entry.entry.agent_ownership_epoch = "source-epoch".into();
+    entry.entry.agent_session_id = Some("source-native".into());
+    svc.deps.registry.add_chat(entry).unwrap();
+    svc.deps.registry.flush().await.unwrap();
+    svc.deps
+        .store
+        .initialize_current_view(
+            CHAT,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id(VIEW).unwrap()),
+                content_start_ordinal: 1,
+                rows: &[notice()],
+            },
+        )
+        .unwrap();
+    svc.deps
+        .ownership
+        .decide_handoff(DecideHandoff {
+            operation_id: operation_id(CHAT, "fixture"),
+            client_request_id: "fixture".into(),
+            submitted_target_hash: "a".repeat(64),
+            chat_id: CHAT.into(),
+            source: HandoffSource {
+                executor_id: OptionalNullable::ABSENT,
+                agent_id: "codex".into(),
+                agent_ownership_epoch: "source-epoch".into(),
+            },
+            target: ResolvedAgentHandoffTarget {
+                executor_id: OptionalNullable::some(EXECUTOR.into()),
+                project_path: Some("/target".into()),
+                agent_id: "codex".into(),
+                model: "target-model".into(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                model_protocol: None,
+                permission_mode: PermissionMode::Default,
+                thinking_mode: ThinkingMode::None,
+                agent_settings: AgentSettingsEnvelope {
+                    owner_id: "codex".into(),
+                    schema_version: 1,
+                    values: json!({}).into(),
+                },
+            },
+            target_agent_ownership_epoch: "target-epoch".into(),
+            watermark: JournalWatermark {
+                view_id: VIEW.into(),
+                ordinal: 1,
+            },
+        })
+        .await
+        .unwrap()
+}
+
+fn assert_recovered(service: &AgentHandoffService, boundary: u64) {
+    let entry = service.deps.registry.get_chat(CHAT).unwrap();
+    assert_eq!(entry.executor_id.as_deref(), Some(EXECUTOR));
+    assert_eq!(entry.agent_ownership_epoch, "target-epoch");
+    assert_eq!(entry.project_path, "/target");
+    assert_eq!(entry.preamble_selection.revision, 3);
+    assert!(entry.agent_session_id.is_none());
+    assert!(!service.deps.ownership.has_pending(CHAT));
+    assert_eq!(
+        service
+            .deps
+            .store
+            .current_view(CHAT)
+            .unwrap()
+            .unwrap()
+            .content_start_ordinal,
+        boundary + 1
+    );
+    let rows = service
+        .deps
+        .store
+        .rows_after(
+            CHAT,
+            &transcript_view_id(VIEW).unwrap(),
+            1,
+            Some("agent-switch"),
+        )
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].ordinal, boundary);
+}
+
+fn bun(root: &Path, mode: &str) -> Value {
+    let out = Command::new("bun")
+        .env("GARCON_LOG_LEVEL", "silent")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/oracles/agent-handoff.ts"
+        ))
+        .arg(mode)
+        .arg(root)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    garcon_js::json::from_slice(&out.stdout).unwrap()
+}
+
+async fn snapshot(service: &AgentHandoffService) -> Value {
+    let chat = service.deps.registry.get_chat(CHAT).unwrap();
+    let store = &service.deps.store;
+    store.with_stored_rows_through(
+        CHAT, &store.high_watermark(CHAT).unwrap(),
+        |rows| async move {
+            Ok(json!({
+                "agentId": chat.agent_id, "agentSessionId": chat.agent_session_id,
+                "projectPath": chat.project_path, "agentOwnershipEpoch": chat.agent_ownership_epoch,
+                "pending": service.deps.ownership.has_pending(CHAT),
+                "view": store.current_view(CHAT).unwrap(), "rows": rows,
+            }))
+        },
+        None,
+    ).await.unwrap()
+}
+
+#[tokio::test]
+async fn handoff_decisions_recover_across_both_implementations_with_identical_stored_rows() {
+    LocalSet::new()
+        .run_until(async {
+            let bun_source = tempfile::tempdir().unwrap();
+            let pending = bun(bun_source.path(), "decide");
+            let (rust, _) = service(bun_source.path()).await;
+            assert_eq!(snapshot(&rust).await, pending);
+            rust.recover_pending_handoffs().await;
+            let recovered = snapshot(&rust).await;
+            rust.deps.store.close().unwrap();
+            assert_eq!(bun(bun_source.path(), "read"), recovered);
+
+            let rust_source = tempfile::tempdir().unwrap();
+            let (rust, _) = service(rust_source.path()).await;
+            decide(&rust).await;
+            assert_eq!(snapshot(&rust).await, pending);
+            rust.deps.store.close().unwrap();
+            assert_eq!(bun(rust_source.path(), "recover"), recovered);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_handoff_03_rolls_a_persisted_decision_forward_with_both_executors_offline() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (first, _) = service(dir.path()).await;
+            decide(&first).await;
+            first.deps.store.close().unwrap();
+            let (restarted, runtime) = service(dir.path()).await;
+            assert!(restarted.deps.ownership.has_pending(CHAT));
+            restarted.recover_pending_handoffs().await;
+            assert_recovered(&restarted, 2);
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_handoff_06_adopts_one_existing_marker_after_unrelated_rows_but_fences_duplicates() {
+    LocalSet::new()
+        .run_until(async {
+            for duplicate in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let (service, runtime) = service(dir.path()).await;
+                let intent = decide(&service).await;
+                let view = transcript_view_id(VIEW).unwrap();
+                service.deps.store.append(CHAT, &view, &[notice()]).unwrap();
+                let detail = LedgerAgentSwitchDetail {
+                    from_executor_id: Some("local".into()),
+                    to_executor_id: Some(EXECUTOR.into()),
+                    from_agent_id: "codex".into(),
+                    to_agent_id: "codex".into(),
+                    from_model: Some("source-model".into()),
+                    to_model: Some("target-model".into()),
+                };
+                service
+                    .deps
+                    .ledger
+                    .append_agent_switch(CHAT, &view, detail.clone())
+                    .unwrap();
+                if duplicate {
+                    service
+                        .deps
+                        .ledger
+                        .append_agent_switch(CHAT, &view, detail)
+                        .unwrap();
+                }
+                let result = service.roll_forward(intent).await;
+                if duplicate {
+                    assert!(result.unwrap_err().is::<HandoffBoundaryCorruption>());
+                    assert!(service.deps.ownership.has_pending(CHAT));
+                    assert_eq!(runtime.reopen_attempts.get(), 0);
+                } else {
+                    result.unwrap();
+                    assert_recovered(&service, 3);
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn resumes_background_recovery_at_producer_reopen_after_the_journal_is_discharged() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            runtime.reopen_failures.set(REQUEST_ATTEMPTS);
+            let error = service.roll_forward(intent).await.unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::OWNERSHIP_TRANSFER_PENDING
+            );
+            assert_eq!(runtime.reopen_attempts.get(), REQUEST_ATTEMPTS);
+            assert_recovered(&service, 2);
+            runtime.committed.notified().await;
+            assert_eq!(runtime.reopen_attempts.get(), REQUEST_ATTEMPTS + 1);
+            assert_recovered(&service, 2);
+        })
+        .await;
+}

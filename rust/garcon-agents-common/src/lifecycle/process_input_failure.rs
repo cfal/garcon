@@ -40,13 +40,18 @@ mod tests {
             .unwrap();
         let mut stdout = child.stdout.take().unwrap();
         assert_eq!(stdout.read_u8().await.unwrap(), b'!');
-        let error = child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"prompt")
-            .await
-            .unwrap_err();
+        let mut stdin = child.stdin.take().unwrap();
+        // A concurrent fork may briefly retain the read end until it execs.
+        let error = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Err(error) = stdin.write_all(&[b'x'; 4096]).await {
+                    break error;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the stdin pipe closed while the child was still alive");
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
 
         assert_eq!(

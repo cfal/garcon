@@ -55,7 +55,10 @@ use garcon_ledger::{
 use garcon_stores::{executors::config_store::ExecutorConfigStore, settings::SettingsStore};
 use indexmap::IndexMap;
 
-use super::{ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes};
+use super::{
+    ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
+    carryover::CarryoverLifecycle,
+};
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -79,6 +82,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
 struct OpenedChatStores {
     storage: ChatReadStorage,
     ownership: Rc<AgentOwnershipJournal>,
+    carryover: Rc<CarryoverLifecycle>,
     metadata: Rc<MetadataIndex>,
     metadata_source: Rc<LedgerMetadataSource>,
     chat_mutation_lock: Rc<KeyedLock>,
@@ -92,7 +96,9 @@ pub(crate) struct StartedChatSurface {
     pub(crate) terminals: Rc<TerminalController>,
     pub(crate) execution: ExecutionReadHandles,
     chats: Rc<ChatRegistry>,
+    pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
+    carryover: Rc<CarryoverLifecycle>,
     metadata: Rc<MetadataIndex>,
     reader: Rc<TranscriptViewReader>,
     artifacts: Rc<TranscriptArtifactRoutes>,
@@ -223,6 +229,8 @@ pub(crate) async fn start_chat_surface(
                     },
                 )
                 .await?;
+                let carryover_lifecycle =
+                    CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await?;
                 let adoption = storage.transcript_adoption(
                     foundation.directory,
                     carryover,
@@ -261,6 +269,7 @@ pub(crate) async fn start_chat_surface(
                 *opened = Some(OpenedChatStores {
                     storage,
                     ownership,
+                    carryover: carryover_lifecycle,
                     metadata,
                     metadata_source,
                     chat_mutation_lock,
@@ -297,7 +306,7 @@ pub(crate) async fn start_chat_surface(
         settings: settings.clone(),
         transcript: opened.storage.transcript,
         adoption: execution.adoption.clone(),
-        ownership_journal: opened.ownership,
+        ownership_journal: opened.ownership.clone(),
         metadata: opened.metadata.clone(),
         metadata_source: opened.metadata_source,
         chat_mutation_lock: opened.chat_mutation_lock,
@@ -389,7 +398,9 @@ pub(crate) async fn start_chat_surface(
         terminals,
         execution,
         chats,
+        ownership: opened.ownership,
         ledger,
+        carryover: opened.carryover,
         metadata: surface.metadata,
         reader: surface.reader,
         artifacts,
@@ -401,6 +412,10 @@ pub(crate) async fn start_chat_surface(
 }
 
 impl StartedChatSurface {
+    pub(crate) fn quiesce_carryover(&self) {
+        self.carryover.quiesce();
+    }
+
     pub(crate) fn registry(&self) -> Rc<ChatRegistry> {
         self.chats.clone()
     }
@@ -416,6 +431,7 @@ impl StartedChatSurface {
     }
 
     pub(crate) async fn dispose(mut self) -> ExecutorResult<()> {
+        self.quiesce_carryover();
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.execution.manager.quiesce();
@@ -430,6 +446,7 @@ impl StartedChatSurface {
         );
         (self.off_permissions)();
         self.execution.unsubscribe();
+        self.carryover.close();
         self.search.close().await;
         record_error(
             &mut error,
