@@ -54,7 +54,7 @@ impl TranscriptProducerLease for ProducerLease {
     fn on_closed(self: Rc<Self>, listener: Box<dyn FnOnce()>) {
         let listener = RefCell::new(Some(listener));
         // INFALLIBLE: only this one-shot callback runs here and it returns Ok.
-        let _off = ProducerLease::on_closed(
+        let subscription = ProducerLease::on_closed(
             &self,
             Rc::new(move || {
                 if let Some(listener) = listener.take() {
@@ -64,6 +64,7 @@ impl TranscriptProducerLease for ProducerLease {
             }),
         )
         .expect("infallible binding close listener");
+        self.retain_close_subscription(subscription);
     }
 
     fn close(&self) -> ExecutorResult<()> {

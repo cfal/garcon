@@ -27,6 +27,7 @@ use garcon_interface::{
     resources::{AgentProducerBinding, AgentResourceScope, ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::performance_now_ms;
+use garcon_ledger::producer_lease::ProducerLease;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
@@ -638,6 +639,22 @@ async fn concurrent_waiters_keep_the_concrete_session_loss_after_exhausted_retri
             }
             assert_eq!(fixture.producers.requests.borrow().len(), 3);
             lease.close().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn closing_a_real_ledger_lease_closes_its_executor_binding() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new("dedup");
+            let lease: Rc<dyn TranscriptProducerLease> =
+                ProducerLease::new(|_, _| Ok(()), |_| Ok(()));
+            fixture.bind("chat", &lease).await.unwrap();
+            lease.close().unwrap();
+            tokio::time::timeout(Duration::from_secs(2), fixture.producers.closed.notified())
+                .await
+                .expect("executor binding cleanup did not run");
         })
         .await;
 }

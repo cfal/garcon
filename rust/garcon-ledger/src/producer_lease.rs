@@ -20,6 +20,7 @@ pub struct ProducerLease {
     publish: Box<Publish>,
     on_close: RefCell<Option<Box<OnClose>>>,
     listeners: ListenerSet<ProducerClosedListener>,
+    close_subscriptions: RefCell<Vec<Subscription>>,
 }
 
 impl ProducerLease {
@@ -32,6 +33,7 @@ impl ProducerLease {
             publish: Box::new(publish),
             on_close: RefCell::new(Some(Box::new(on_close))),
             listeners: ListenerSet::default(),
+            close_subscriptions: RefCell::default(),
         })
     }
 
@@ -52,10 +54,18 @@ impl ProducerLease {
         }
     }
 
+    /// Keeps binding cleanup attached even if its registration fails before close.
+    pub fn retain_close_subscription(&self, subscription: Subscription) {
+        if !self.closed() {
+            self.close_subscriptions.borrow_mut().push(subscription);
+        }
+    }
+
     pub fn close(&self) -> ExecutorResult<()> {
         if self.closed.replace(true) {
             return Ok(());
         }
+        let subscriptions = self.close_subscriptions.take();
         let on_close = self.on_close.borrow_mut().take();
         if let Some(on_close) = on_close {
             on_close(self)?;
@@ -64,6 +74,7 @@ impl ProducerLease {
             listener()?;
         }
         self.listeners.clear();
+        drop(subscriptions);
         Ok(())
     }
 }
