@@ -408,6 +408,19 @@ Before the lift, each as its own commit with no behavior change:
 | One JSON body reader and one unknown-error reply in `garcon-http` in place of the per-route copies | foundation | in progress |
 | Half-wired seams: reviews started before the listener with failures propagated, tickets with the chat predicate, weak socket captures in catalog publishers | agent-opencode, agent-codex, agent-claude | in progress |
 
+A third review (825a9f52e) confirmed the route set, the dependency edges, the
+shared retention type, the embedded handles, the test-only conformance kit and
+the JSON route helpers as complete, and found these still open before the lift:
+
+| Item | Owner |
+| --- | --- |
+| Pull-request reviews, attention delivery and the settings broadcast run undrained detached tasks | agent-opencode |
+| Carryover sweep and provider cleanup not awaited at shutdown; chat stores leak on a failed startup step | research |
+| Share rendering closed before in-flight share writes, outside the bounded phase | foundation |
+| The combined binary rejects `executor` in native mode; the link's TLS connector is built on the core thread | link |
+| Listener registrations not yet on `ListenerSet` in the Codex, ACP and Shell crates, the coordinator and the RPC link | agent-codex, agent-pi, research |
+| Fault-injection hooks reachable in production paths must be test-only | agent-opencode, research, foundation |
+
 Children still inherit the process environment rather than receiving it
 through `ChildEnvironment`, as the reviews proposed: most provider launchers
 read the process environment directly, the original relies on the same
