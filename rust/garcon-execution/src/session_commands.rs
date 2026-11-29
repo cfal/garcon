@@ -1,8 +1,10 @@
-//! Existing-chat input admission, Stop, Interrupt and Send, and permission decisions.
+//! Existing-chat input admission, deletion, Stop, Interrupt and Send, and permission decisions.
 
+mod delete;
 mod permission;
 mod stop;
 
+pub use delete::DeleteChatCommandResponse;
 pub use permission::PermissionCommandRouter;
 pub use stop::StopCommandResponse;
 
