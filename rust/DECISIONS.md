@@ -302,6 +302,14 @@ Consequences: The migration ladder is not ported. The version marker, its
 check, and the on-disk formats of the current version are, and both
 implementations must read each other's files.
 
+A first startup that is interrupted before the marker is renamed into place
+leaves a workspace without a marker, which is not an older format. Such a
+workspace is fresh when it holds no data: only the assignments seed or an
+interrupted prefix of it, a marker temporary file, and empty directories.
+Anything else unversioned is refused. The original's integration cases that
+restart from workspaces of earlier versions therefore fail against the Rust
+controller by design and are listed for the user at the lift.
+
 ## ADR-015: Accidental behavior becomes a listed difference
 
 Status: accepted (2026-11-27)

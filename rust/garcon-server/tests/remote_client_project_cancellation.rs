@@ -83,6 +83,7 @@ async fn manager(project: &str, fixture: Option<&Fixture>) -> (Rc<ExecutorManage
         child_environment: None,
         integrations: None,
     })
+    .await
     .unwrap();
     let manager = ExecutorManager::start(ExecutorManagerOptions {
         local: local.api(),

@@ -567,7 +567,11 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     ));
     let routes = compose_routes::compose_routes([
         &edge_routes,
-        &routes::api_providers::create_api_provider_routes(providers),
+        &routes::api_providers::create_api_provider_routes(
+            providers,
+            Rc::new(|_| true),
+            Rc::new(|| {}),
+        ),
         &Rc::new(routes::chat_order::ChatOrderRoutes {
             registry: registry.clone(),
             settings: settings.clone(),

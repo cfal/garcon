@@ -19,6 +19,7 @@ export interface HttpStep {
   json?: Json;
   body?: string;
   auth?: RequestAuth;
+  waitForModelRequest?: true;
   waitForTurnReceipt?: true;
 }
 
@@ -98,6 +99,10 @@ function assertScenario(value: unknown, file: string): asserts value is Scenario
     if (step.http?.waitForTurnReceipt !== undefined && (step.http.waitForTurnReceipt !== true
       || step.http.method !== 'GET' || step.http.path?.split('?')[0] !== '/api/v1/chats/turn-receipt')) {
       throw new Error(`${file}: ${step.name}: waitForTurnReceipt applies only to GET /api/v1/chats/turn-receipt`);
+    }
+    if (step.http?.waitForModelRequest !== undefined
+      && (step.http.waitForModelRequest !== true || modelFixture !== 'openai-sse')) {
+      throw new Error(`${file}: ${step.name}: waitForModelRequest requires the openai-sse fixture`);
     }
     if (names.has(step.name)) throw new Error(`${file}: duplicate step ${step.name}`);
     names.add(step.name);

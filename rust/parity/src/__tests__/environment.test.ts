@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 
 describe('startServer', () => {
-  test('seeds the model fixture with a loopback-only endpoint and no provider credential', async () => {
+  test('observes a request to the credential-free model fixture without releasing its response', async () => {
     const server = await start({ account: 'none', modelFixture: 'openai-sse' });
     const stored = JSON.parse(await readFile(join(server.dirs.configDir, 'api-providers.json'), 'utf8')) as {
       apiProviders: [{ endpoints: [{ baseUrl: string; apiKey: string }] }];
@@ -28,9 +28,13 @@ describe('startServer', () => {
     const endpoint = stored.apiProviders[0].endpoints[0];
     expect(endpoint.apiKey).toBe('');
     expect(new URL(endpoint.baseUrl).hostname).toBe('127.0.0.1');
-    expect(server.releaseModelResponse).toBeDefined();
-    server.releaseModelResponse?.();
-    const reply = await fetch(`${endpoint.baseUrl}/chat/completions`, {
+    if (!server.waitForModelRequest || !server.releaseModelResponse) throw new Error('Missing held model turn');
+    let requested = false;
+    let responded = false;
+    const observed = server.waitForModelRequest().then(() => { requested = true; });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(requested).toBeFalse();
+    const response = fetch(`${endpoint.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -38,7 +42,14 @@ describe('startServer', () => {
         messages: [{ role: 'user', content: 'Synthetic prompt' }],
       }),
       signal: AbortSignal.timeout(1_000),
+    }).then((reply) => {
+      responded = true;
+      return reply;
     });
+    await observed;
+    expect(responded).toBeFalse();
+    server.releaseModelResponse();
+    const reply = await response;
     expect(reply.status).toBe(200);
     expect(await reply.text()).toContain('Synthetic assistant reply');
   });

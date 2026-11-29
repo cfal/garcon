@@ -48,6 +48,7 @@ async fn dispatches_git_against_the_selected_executor_and_keeps_the_wire_scope()
                 child_environment: None,
                 integrations: None,
             })
+            .await
             .unwrap();
             let api = executor.api();
             let info = api.get_info(None).await.unwrap();
@@ -96,6 +97,7 @@ async fn validates_the_deadline_before_the_operation_and_uses_the_github_detail_
                 child_environment: None,
                 integrations: None,
             })
+            .await
             .unwrap();
             let server = GitRpcServer::new(executor.api());
             for input in [
@@ -208,6 +210,7 @@ async fn serves_github_reads_and_writes_from_the_executor_environment() {
                 ),
                 integrations: None,
             })
+            .await
             .unwrap();
             let api = executor.api();
             let info = api.get_info(None).await.unwrap();
@@ -266,6 +269,7 @@ fn records_deadline_and_input_rejections_against_the_original() {
             child_environment: None,
             integrations: None,
         })
+        .await
         .unwrap()
     });
     let server = GitRpcServer::new(executor.api());

@@ -60,7 +60,7 @@ fn unexpected<T>() -> ExecutionOperationResult<T> {
     Err("unexpected fixture operation".into())
 }
 
-fn local_executor(project: &str) -> Executor {
+async fn local_executor(project: &str) -> Executor {
     Executor::start(ExecutorOptions {
         executor_id: "local".into(),
         project_base_path: project.into(),
@@ -69,6 +69,7 @@ fn local_executor(project: &str) -> Executor {
         child_environment: None,
         integrations: None,
     })
+    .await
     .unwrap()
 }
 
@@ -239,7 +240,7 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
         .run_until(async {
             let workspace = tempfile::tempdir().unwrap();
             let root = workspace.path();
-            let executor = local_executor(root.to_str().unwrap());
+            let executor = local_executor(root.to_str().unwrap()).await;
             let local = executor.api();
             let executor_config = ExecutorConfigStore::open(root.to_str().unwrap())
                 .await
