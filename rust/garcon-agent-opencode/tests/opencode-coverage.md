@@ -379,13 +379,13 @@ All counterparts are in `src/agents/opencode/opencode/tests/operation_routing.rs
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| releases an %s session without stopping the shared server | Missing. |
-| keeps failed native cleanup retryable without restarting the shared server | Missing. |
-| publishes one titled retry notice per scheduled attempt | Missing. the notice builder is recorded in `sse-events` (`openCodeRetryNotice`); its publication per attempt is not. |
-| ignores busy and idle statuses, foreign sessions, and completed turns | recording `sse-events` (`openCodeSessionRetryStatus`). |
-| reads the typed retry arm and rejects everything else | recording `sse-events` (`openCodeSessionRetryStatus`). |
-| tolerates a missing attempt and an unusable next timestamp | recording `sse-events` (`openCodeRetryNoticeText`). |
-| composes attempt and next-attempt clauses without duplicated periods | recording `sse-events` (`openCodeRetryNoticeText`). |
+| releases an %s session without stopping the shared server | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `releases_an_idle_or_active_session_without_stopping_the_shared_server`. |
+| keeps failed native cleanup retryable without restarting the shared server | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `keeps_failed_native_cleanup_retryable_without_restarting_the_shared_server`. |
+| publishes one titled retry notice per scheduled attempt | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `publishes_one_titled_retry_notice_per_scheduled_attempt`. |
+| ignores busy and idle statuses, foreign sessions, and completed turns | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `ignores_busy_and_idle_statuses_foreign_sessions_and_completed_turns`. |
+| reads the typed retry arm and rejects everything else | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `reads_the_typed_retry_arm_and_rejects_everything_else`. |
+| tolerates a missing attempt and an unusable next timestamp | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `tolerates_a_missing_attempt_and_an_unusable_next_timestamp`. |
+| composes attempt and next-attempt clauses without duplicated periods | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `composes_attempt_and_next_attempt_clauses_without_duplicated_periods`. |
 ## single-query-effort.test.js
 
 | Original title | Rust counterpart or missing assertion |
