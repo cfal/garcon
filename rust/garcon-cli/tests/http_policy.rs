@@ -4,6 +4,7 @@ use garcon_cli::{
     chat_export::{ExportCliCommand, run_chat_export},
     chat_handoff::{HandoffCliCommand, run_chat_handoff},
     chat_read::{ReadCliCommand, run_chat_read},
+    chat_wait::{WaitCliCommand, run_chat_wait},
     connection_options::CliConnectionOptions,
     discovery::{RuntimeDiscoveryOptions, discover_runtime},
     errors::CliError,
@@ -12,6 +13,7 @@ use garcon_cli::{
     garcon_client::GarconClient,
     output::CliOutput,
     parse_options::{OptionSpec, OptionType, parse_options},
+    receipt_poller::SystemReceiptPollerDependencies,
     schedule_args::parse_schedule_cli_command,
     schedule_commands::run_schedule_command,
     shared_options::SHARED_PARSE_OPTIONS,
@@ -70,6 +72,38 @@ async fn run_child(config: &str, args: &[String]) -> ExitCode {
                 runtime: RuntimeSelection::Controller,
                 server_url: None,
             };
+            if argv[0] == "wait" {
+                let parsed = parse_options(
+                    &argv,
+                    &[
+                        OptionSpec::new("turn", OptionType::String),
+                        OptionSpec::new("json", OptionType::Boolean),
+                    ],
+                )
+                .unwrap();
+                run_chat_wait(
+                    &WaitCliCommand {
+                        connection,
+                        chat_id: parse_chat_id(&serde_json::json!(parsed.positionals[1])).unwrap(),
+                        turn_id: parsed.text("turn").unwrap().into(),
+                        json: parsed.flag("json"),
+                    },
+                    &client,
+                    &mut CliOutput::for_process(),
+                    None,
+                    &SystemReceiptPollerDependencies,
+                )
+                .await
+                .map_err(|error| {
+                    let diagnostic = error.diagnostic();
+                    CliError::new(
+                        diagnostic.phase,
+                        diagnostic.message.clone(),
+                        diagnostic.exit_code,
+                    )
+                })?;
+                return Ok(false);
+            }
             if matches!(argv[0], "export" | "handoff" | "read") {
                 let parsed = parse_options(
                     &argv,

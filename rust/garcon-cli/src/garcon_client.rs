@@ -1,6 +1,7 @@
 use std::{future::Future, time::Duration};
 
 use garcon_contract::{
+    agent_turn_receipt::{AgentTurnReceipt, parse_agent_turn_receipt},
     chat_export_contracts::{
         TranscriptExportCategory, TranscriptExportFormat, TranscriptExportResponse,
         parse_transcript_export_response,
@@ -718,6 +719,37 @@ impl GarconClient {
             .into());
         }
         Ok(value)
+    }
+
+    pub async fn get_turn_receipt(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+        signal: Option<&CancellationToken>,
+    ) -> Result<AgentTurnReceipt, GarconClientError> {
+        let phase = CliErrorPhase::ReceiptPolling;
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("chatId", chat_id)
+            .append_pair("turnId", turn_id)
+            .finish();
+        let value = self
+            .request(
+                phase,
+                Method::GET,
+                &format!("/api/v1/chats/turn-receipt?{query}"),
+                None,
+                signal,
+                Some(REQUEST_TIMEOUT),
+            )
+            .await?;
+        Ok(parse_agent_turn_receipt(&value).map_err(|error| {
+            CliError::new(
+                phase,
+                "server returned an invalid turn receipt",
+                CliExitCode::ConnectionFailure,
+            )
+            .with_cause(error)
+        })?)
     }
 
     pub async fn verify_runtime(
