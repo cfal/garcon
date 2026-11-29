@@ -64,6 +64,10 @@ pub(crate) struct SearchSurface {
 }
 
 impl SearchSurface {
+    pub(crate) fn settings(&self) -> Rc<TranscriptSearchSettingsCoordinator> {
+        self.settings.clone()
+    }
+
     pub(crate) async fn start(options: SearchSurfaceOptions<'_>) -> Self {
         let registry = options.registry;
         let service = TranscriptSearchService::new(TranscriptSearchServiceOptions {
