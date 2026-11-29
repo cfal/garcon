@@ -146,6 +146,7 @@ describe('chat status', () => {
             id: 'queued-1',
             content: 'Later',
             kind: 'turn',
+            attachments: [],
             revision: 1,
             createdAt: TIMESTAMP,
             updatedAt: TIMESTAMP,
