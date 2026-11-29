@@ -96,7 +96,6 @@ pub(crate) struct StartedChatSurface {
     pub(crate) terminals: Rc<TerminalController>,
     pub(crate) execution: ExecutionReadHandles,
     chats: Rc<ChatRegistry>,
-    pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
     carryover: Rc<CarryoverLifecycle>,
     metadata: Rc<MetadataIndex>,
@@ -306,7 +305,7 @@ pub(crate) async fn start_chat_surface(
         settings: settings.clone(),
         transcript: opened.storage.transcript,
         adoption: execution.adoption.clone(),
-        ownership_journal: opened.ownership.clone(),
+        ownership_journal: opened.ownership,
         metadata: opened.metadata.clone(),
         metadata_source: opened.metadata_source,
         chat_mutation_lock: opened.chat_mutation_lock,
@@ -398,7 +397,6 @@ pub(crate) async fn start_chat_surface(
         terminals,
         execution,
         chats,
-        ownership: opened.ownership,
         ledger,
         carryover: opened.carryover,
         metadata: surface.metadata,
@@ -446,8 +444,8 @@ impl StartedChatSurface {
         );
         (self.off_permissions)();
         self.execution.unsubscribe();
-        self.carryover.close();
         self.search.close().await;
+        self.carryover.close();
         record_error(
             &mut error,
             self.execution.manager.dispose().await,
