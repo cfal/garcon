@@ -62,7 +62,7 @@ pub(crate) struct SearchSurface {
     settings: Rc<TranscriptSearchSettingsCoordinator>,
     status_subscription: SearchStatusSubscription,
     registry_subscription: Subscription,
-    off_availability: Box<dyn Fn()>,
+    off_availability: Subscription,
 }
 
 impl SearchSurface {
@@ -205,7 +205,7 @@ impl SearchSurface {
     }
 
     pub(crate) async fn close(self) {
-        (self.off_availability)();
+        drop(self.off_availability);
         drop(self.status_subscription);
         drop(self.registry_subscription);
         self.index.close().await;

@@ -40,6 +40,7 @@ struct Log {
     errors: RefCell<Vec<Value>>,
     scopes: Cell<usize>,
     subscriptions: Cell<usize>,
+    unsubscriptions: Cell<usize>,
 }
 
 impl Log {
@@ -237,7 +238,8 @@ impl AgentProducers for Producers {
     fn subscribe(&self, listener: Listener) -> Box<dyn Fn()> {
         self.log.subscriptions.set(self.log.subscriptions.get() + 1);
         self.listeners.borrow_mut().push(listener);
-        Box::new(|| {})
+        let log = self.log.clone();
+        Box::new(move || log.unsubscriptions.set(log.unsubscriptions.get() + 1))
     }
 }
 
@@ -342,6 +344,22 @@ impl Fixture {
             )
             .await
     }
+}
+
+#[tokio::test]
+async fn subscription_stays_live_until_the_binding_owner_drops() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new("dedup");
+            let lease = fixture.lease("chat");
+            fixture.bind("chat", &lease).await.unwrap();
+            fixture.bind("chat", &lease).await.unwrap();
+            assert_eq!(fixture.log.subscriptions.get(), 1);
+            assert_eq!(fixture.log.unsubscriptions.get(), 0);
+            drop(fixture.bindings);
+            assert_eq!(fixture.log.unsubscriptions.get(), 1);
+        })
+        .await;
 }
 
 async fn trace(scenario: &str) -> Value {

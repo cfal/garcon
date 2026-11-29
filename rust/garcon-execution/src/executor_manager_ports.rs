@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use garcon_base::log::Logger;
+use garcon_base::{log::Logger, subscription::Subscription};
 use garcon_contract::executors::ExecutorBulkStatus;
 use garcon_interface::execution_runtime::ExecutionRuntimeApi;
 use garcon_link::{
@@ -38,7 +38,7 @@ pub struct CreateRemoteExecutor {
 pub trait ManagedRemoteExecutor: ExecutionRuntimeApi {
     fn inventory(&self) -> Option<RemoteExecutorInventory>;
     fn bulk_status(&self) -> ExecutorBulkStatus;
-    fn on_bulk_changed(&self, listener: RemoteBulkListener) -> Box<dyn Fn()>;
+    fn on_bulk_changed(&self, listener: RemoteBulkListener) -> Subscription;
     fn diagnostics(&self) -> Option<RpcConnectionDiagnostics>;
 }
 

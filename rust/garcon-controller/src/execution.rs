@@ -176,16 +176,14 @@ fn subscribe_availability(
             }
         }
     });
-    Subscription::new(wire_executor_availability_observers(
-        ExecutorAvailabilityObservers {
-            executors: manager.clone(),
-            sessions: registry.clone(),
-            ownership,
-            publish_processing,
-            on_ready,
-            logger,
-        },
-    ))
+    wire_executor_availability_observers(ExecutorAvailabilityObservers {
+        executors: manager.clone(),
+        sessions: registry.clone(),
+        ownership,
+        publish_processing,
+        on_ready,
+        logger,
+    })
 }
 
 impl ExecutionFoundation {
