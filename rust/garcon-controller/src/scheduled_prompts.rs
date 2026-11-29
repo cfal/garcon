@@ -1,9 +1,9 @@
 //! Ports the scheduled-prompt composition of `server/controller/server.ts`.
 
-use std::{path::Path, rc::Rc};
+use std::{cell::RefCell, path::Path, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_base::domain_error::DomainError;
+use garcon_base::{domain_error::DomainError, subscription::Subscription};
 use garcon_chats::{
     agent_schedule_controller::{AgentCommandScheduler, AgentScheduleError},
     chat_id_allocator::ChatIdAllocator,
@@ -72,6 +72,7 @@ pub struct ScheduledPrompts {
     store: Rc<ScheduledPromptStore>,
     scheduler: Rc<ScheduledPromptScheduler>,
     clock: Rc<dyn Clock>,
+    subscriptions: RefCell<Vec<Subscription>>,
 }
 
 impl ScheduledPrompts {
@@ -116,6 +117,7 @@ impl ScheduledPrompts {
             store,
             scheduler,
             clock: deps.clock,
+            subscriptions: RefCell::default(),
         }
     }
 
@@ -124,6 +126,7 @@ impl ScheduledPrompts {
     }
 
     pub fn stop(&self) {
+        self.subscriptions.borrow_mut().clear();
         self.scheduler.stop();
     }
 
@@ -151,12 +154,13 @@ impl ScheduledPrompts {
 
     pub fn on_invalidated(&self, sockets: &Rc<BrowserSockets>) {
         let sockets = Rc::downgrade(sockets);
-        self.scheduler.on_invalidated(Rc::new(move |reason| {
+        let subscription = self.scheduler.on_invalidated(Rc::new(move |reason| {
             let payload = serde_json::to_vec(&ScheduledPromptsInvalidatedMessage::new(reason));
             if let (Some(sockets), Ok(payload)) = (sockets.upgrade(), payload) {
                 sockets.publish(CHAT_TOPIC, &payload.into());
             }
         }));
+        self.subscriptions.borrow_mut().push(subscription);
     }
 
     pub fn agent_scheduler(self: &Rc<Self>) -> Rc<dyn AgentCommandScheduler> {

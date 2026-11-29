@@ -8,6 +8,7 @@ use std::rc::Rc;
 use garcon_base::errors::NamedError;
 use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions};
 use garcon_base::keyed_lock::KeyedLock;
+use garcon_base::listener_set::ListenerSet;
 use garcon_base::subscription::Subscription;
 use garcon_contract::settings::RemoteTelegramStatus;
 use garcon_js::clock::to_iso_string;
@@ -17,7 +18,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 type BoxError = Box<dyn Error>;
-type ChangeListener = Rc<dyn Fn() -> Result<(), BoxError>>;
+type ChangeListener = dyn Fn() -> Result<(), BoxError>;
 const LINK_TTL_MS: i64 = 10 * 60 * 1000;
 const WRITE_LOCK: &str = "telegram-settings";
 
@@ -102,7 +103,7 @@ pub struct TelegramSettingsStore {
     snapshot: RefCell<TelegramSecrets>,
     write_lock: KeyedLock,
     writer: Rc<dyn NotificationWriter>,
-    listeners: RefCell<Vec<ChangeListener>>,
+    listeners: ListenerSet<ChangeListener>,
 }
 
 impl TelegramSettingsStore {
@@ -133,7 +134,7 @@ impl TelegramSettingsStore {
             snapshot: RefCell::new(snapshot.telegram),
             write_lock: KeyedLock::new(),
             writer,
-            listeners: RefCell::default(),
+            listeners: ListenerSet::default(),
         })
     }
 
@@ -176,22 +177,8 @@ impl TelegramSettingsStore {
         }
     }
 
-    pub fn on_changed(&self, listener: ChangeListener) {
-        self.listeners.borrow_mut().push(listener);
-    }
-
-    pub fn subscribe_changes(self: &Rc<Self>, listener: ChangeListener) -> Subscription {
-        let listener: ChangeListener = Rc::new(move || listener());
-        self.on_changed(listener.clone());
-        let (owner, listener) = (Rc::downgrade(self), Rc::downgrade(&listener));
-        Subscription::new(move || {
-            if let (Some(owner), Some(listener)) = (owner.upgrade(), listener.upgrade()) {
-                owner
-                    .listeners
-                    .borrow_mut()
-                    .retain(|other| !Rc::ptr_eq(other, &listener));
-            }
-        })
+    pub fn subscribe_changes(&self, listener: Rc<ChangeListener>) -> Subscription {
+        self.listeners.subscribe(listener)
     }
 
     pub async fn set_bot_token(
@@ -317,7 +304,7 @@ impl TelegramSettingsStore {
             )
             .await??;
         if changed {
-            let listeners = self.listeners.borrow().clone();
+            let listeners = self.listeners.snapshot();
             for listener in listeners {
                 listener()?;
             }

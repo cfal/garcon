@@ -25,7 +25,6 @@ pub mod log;
 pub mod path_boundary;
 pub mod portable_path;
 pub mod private_file;
-pub mod promise_timeout;
 pub mod provider_discovery;
 pub mod runtime_proof;
 pub mod server_runtime;
@@ -34,10 +33,8 @@ pub mod subscription;
 pub mod task_worker;
 pub mod terminal_framing;
 pub mod ticket_error;
-pub mod unavailable_service;
 pub mod unhandled_rejection_policy;
 pub mod user_shell;
-pub mod websocket_capacity;
 pub mod workspace_lease;
 
 pub use keyed_lock::KeyedLock;

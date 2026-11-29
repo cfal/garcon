@@ -1,3 +1,4 @@
 pub mod integration_lifecycle;
+pub mod process_control;
 pub mod process_exit_fence;
 pub mod process_input_failure;

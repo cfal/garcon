@@ -9,6 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 base64 = "0.23"
 bytes.workspace = true
@@ -21,6 +24,7 @@ hmac = "0.12"
 http = "1"
 http-body = "1"
 http-body-util = "0.1"
+indexmap.workspace = true
 libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true

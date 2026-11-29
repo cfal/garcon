@@ -1,7 +1,8 @@
 use garcon_base::ticket_error::validate_ticket_input;
 use garcon_contract::{
+    ticket_commands::MarkupTicketMutationPayload,
     ticket_validation::{TicketValidationError, ticket_actor, ticket_owner},
-    tickets::{TicketActor, TicketOwner, TicketPrincipalMode, TicketSource},
+    tickets::{TicketActor, TicketChatProvenance, TicketOwner, TicketPrincipalMode, TicketSource},
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -34,6 +35,34 @@ pub struct TicketMutationContext {
     pub source: Option<TicketSource>,
     pub operation_key: String,
     pub fingerprint: String,
+}
+
+pub fn markup_ticket_context(
+    store_id: String,
+    source: TicketSource,
+    reference: &str,
+    payload: &MarkupTicketMutationPayload,
+) -> Result<TicketMutationContext> {
+    let chat_id = &source.chat_id;
+    let caller = TicketCaller {
+        authority: TicketAuthority::Chat {
+            chat_id: chat_id.clone(),
+        },
+        actor: TicketActor::Chat {
+            chat_id: chat_id.clone(),
+            provenance: TicketChatProvenance::Observed,
+        },
+        owner: TicketOwner::Chat {
+            chat_id: chat_id.clone(),
+        },
+    };
+    Ok(TicketMutationContext {
+        expected_store_id: store_id,
+        operation_key: json!(["markup", chat_id, reference]).to_string(),
+        fingerprint: ticket_fingerprint(payload, &caller)?,
+        caller,
+        source: Some(source),
+    })
 }
 
 pub fn ticket_authority_key(authority: &TicketAuthority) -> String {

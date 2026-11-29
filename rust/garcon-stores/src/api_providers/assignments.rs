@@ -11,6 +11,7 @@ use garcon_base::{
     json_file_store::{JsonFileStore, sync_directory},
     keyed_lock::KeyedLock,
 };
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::{
     api_providers::{ApiProviderAssignments, is_api_provider_id},
     error_codes::ErrorCode,
@@ -23,7 +24,7 @@ use serde_json::Value;
 use tokio::{fs, io::AsyncWriteExt};
 use tokio_util::task::TaskTracker;
 
-use super::{Listener, Listeners, Result, SnapshotWriter, renamed_write, revision};
+use super::{Listener, Result, SnapshotWriter, publish, renamed_write, revision};
 
 const WRITE_LOCK: &str = "assignments";
 pub const ASSIGNMENT_FILE: &str = "api-provider-assignments.json";
@@ -116,7 +117,7 @@ pub struct ApiProviderAssignmentStore {
     state: RefCell<Option<AssignmentFile>>,
     lock: KeyedLock,
     tasks: TaskTracker,
-    listeners: Listeners,
+    listeners: ListenerSet<Listener>,
     writer: Rc<dyn SnapshotWriter<AssignmentFile>>,
     retain: OnceCell<RetainExecutorReferences>,
 }
@@ -178,7 +179,7 @@ impl ApiProviderAssignmentStore {
             state: RefCell::new(Some(state)),
             lock: KeyedLock::new(),
             tasks: TaskTracker::new(),
-            listeners: Listeners::default(),
+            listeners: ListenerSet::default(),
             writer,
             retain: OnceCell::new(),
         }))
@@ -195,8 +196,8 @@ impl ApiProviderAssignmentStore {
         self.tasks.wait().await;
     }
 
-    pub fn on_changed(&self, listener: Listener) -> impl FnOnce() + use<> {
-        self.listeners.subscribe(listener)
+    pub fn on_changed(&self, listener: Rc<Listener>) -> Subscription {
+        self.listeners.subscribe_unique(listener)
     }
 
     pub fn snapshot(&self) -> Result<ApiProviderAssignments> {
@@ -372,12 +373,12 @@ impl ApiProviderAssignmentStore {
         if let Err(error) = self.writer.write(&self.path, &candidate).await {
             if renamed_write(error.as_ref()) {
                 self.state.replace(None);
-                self.listeners.publish()?;
+                publish(&self.listeners)?;
             }
             return Err(error);
         }
         self.state.replace(Some(candidate));
-        self.listeners.publish()
+        publish(&self.listeners)
     }
 }
 

@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::subscription::Subscription;
 use garcon_js::{Clock, Number};
 use garcon_stores::auth::service::AuthService;
 use hyper::upgrade::OnUpgrade;
@@ -107,7 +108,7 @@ pub struct BrowserSockets {
     primary: Rc<dyn PrimaryRequests>,
     pending_upgrades: CancellationToken,
     tasks: TaskTracker,
-    unsubscribe: RefCell<Option<Box<dyn FnOnce()>>>,
+    unsubscribe: RefCell<Option<Subscription>>,
     logger: ScopedLogger,
 }
 
@@ -175,7 +176,7 @@ impl BrowserSockets {
             }
             Ok(())
         }));
-        *sockets.unsubscribe.borrow_mut() = Some(Box::new(stop));
+        *sockets.unsubscribe.borrow_mut() = Some(stop);
         Ok(sockets)
     }
 
@@ -336,9 +337,7 @@ impl BrowserSockets {
 
 impl Drop for BrowserSockets {
     fn drop(&mut self) {
-        if let Some(stop) = self.unsubscribe.get_mut().take() {
-            stop();
-        }
+        drop(self.unsubscribe.get_mut().take());
     }
 }
 

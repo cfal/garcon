@@ -29,6 +29,8 @@ use tokio::{
     task::AbortHandle,
 };
 
+#[cfg(unix)]
+use crate::lifecycle::process_control::{TerminationSignal, signal_process};
 use crate::spawn_failure::spawn_failure_in;
 
 const INITIAL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -737,13 +739,7 @@ fn spawn_login_process(
             let Some(pid) = kill_pid.get() else {
                 return Ok(());
             };
-            // SAFETY: The unreaped child owns this positive PID; wait clears it before yielding.
-            let result = unsafe { libc::kill(pid, libc::SIGTERM) };
-            if result == 0 {
-                Ok(())
-            } else {
-                Err(io::Error::last_os_error())
-            }
+            signal_process(pid, TerminationSignal::Sigterm)
         });
         let exited: LocalBoxFuture<'static, _> = Box::pin(async move {
             let result = process.wait().await;

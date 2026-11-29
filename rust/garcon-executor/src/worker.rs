@@ -12,6 +12,7 @@ use futures::future::join_all;
 use garcon_base::errors::{SharedDiagnosticError, abort_error, error_metadata};
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
+use garcon_base::listener_set::ListenerSet;
 use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
@@ -101,12 +102,12 @@ pub struct ExecutorIntegrationOptions {
     pub resolve_credential: Rc<ResolveIntegrationCredential>,
 }
 
-type AvailabilityListener = Rc<dyn Fn(ExecutorAvailability)>;
+type AvailabilityListener = dyn Fn(ExecutorAvailability);
 
 #[derive(Default)]
 struct ExecutorLifetime {
     disposed: Cell<bool>,
-    listeners: RefCell<Vec<AvailabilityListener>>,
+    listeners: ListenerSet<AvailabilityListener>,
 }
 
 impl ExecutorLifetime {
@@ -167,19 +168,16 @@ impl ExecutorApi {
         self.git.dispose();
         self.terminals.dispose();
         self.terminal_runtime.shutdown();
-        let listeners = self.lifetime.listeners.borrow().clone();
-        for listener in listeners {
-            if self
-                .lifetime
-                .listeners
-                .borrow()
-                .iter()
-                .any(|registered| Rc::ptr_eq(registered, &listener))
+        let listeners = &self.lifetime.listeners;
+        for listener in listeners.snapshot() {
+            if listeners
+                .iter_live()
+                .any(|registered| Rc::ptr_eq(&registered, &listener))
             {
                 listener(ExecutorAvailability::Disposed);
             }
         }
-        self.lifetime.listeners.borrow_mut().clear();
+        listeners.clear();
         true
     }
 }
@@ -261,28 +259,11 @@ impl ExecutionRuntimeApi for ExecutorApi {
         Ok(self.terminals())
     }
 
-    fn on_availability_changed(&self, listener: AvailabilityListener) -> Box<dyn Fn()> {
-        if !self
-            .lifetime
+    fn on_availability_changed(&self, listener: Rc<AvailabilityListener>) -> Box<dyn Fn()> {
+        self.lifetime
             .listeners
-            .borrow()
-            .iter()
-            .any(|registered| Rc::ptr_eq(registered, &listener))
-        {
-            self.lifetime
-                .listeners
-                .borrow_mut()
-                .push(Rc::clone(&listener));
-        }
-        let lifetime = Rc::downgrade(&self.lifetime);
-        Box::new(move || {
-            if let Some(lifetime) = lifetime.upgrade() {
-                lifetime
-                    .listeners
-                    .borrow_mut()
-                    .retain(|registered| !Rc::ptr_eq(registered, &listener));
-            }
-        })
+            .subscribe_unique(listener)
+            .into_unsubscribe()
     }
 
     async fn dispose(&self) -> ExecutorResult<()> {
@@ -466,6 +447,10 @@ struct Worker {
     admission: Rc<RpcAdmissionBudgets>,
     activity: Rc<ActivityTracker>,
 }
+
+#[cfg(feature = "test-support")]
+#[path = "worker_fixture.rs"]
+pub mod testing;
 
 impl Worker {
     fn new(

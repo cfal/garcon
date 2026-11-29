@@ -7,6 +7,7 @@ use garcon_base::domain_error::DomainError;
 use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_js::{Clock, is_safe_integer, json::as_number, path::native};
 use serde::Serialize;
@@ -174,7 +175,7 @@ struct StoredState {
     unavailable: bool,
 }
 
-type AuthListener = Rc<dyn Fn(AuthChange) -> Result<(), BoxError>>;
+type AuthListener = dyn Fn(AuthChange) -> Result<(), BoxError>;
 
 pub struct AuthAccountStore {
     file_path: String,
@@ -183,7 +184,7 @@ pub struct AuthAccountStore {
     lock: KeyedLock,
     writer: Rc<dyn AuthWriter>,
     clock: Rc<dyn Clock>,
-    listeners: RefCell<Vec<AuthListener>>,
+    listeners: ListenerSet<AuthListener>,
     logger: ScopedLogger,
 }
 
@@ -235,7 +236,7 @@ impl AuthAccountStore {
             lock: KeyedLock::new(),
             writer,
             clock,
-            listeners: RefCell::new(Vec::new()),
+            listeners: ListenerSet::default(),
             logger: create_logger("auth:store"),
         });
         if parsed.initialize {
@@ -291,20 +292,8 @@ impl AuthAccountStore {
             })
     }
 
-    pub fn on_change(self: &Rc<Self>, listener: AuthListener) -> impl FnOnce() + use<> {
-        let mut listeners = self.listeners.borrow_mut();
-        if !listeners.iter().any(|other| Rc::ptr_eq(other, &listener)) {
-            listeners.push(Rc::clone(&listener));
-        }
-        let store = Rc::downgrade(self);
-        move || {
-            if let Some(store) = store.upgrade() {
-                store
-                    .listeners
-                    .borrow_mut()
-                    .retain(|other| !Rc::ptr_eq(other, &listener));
-            }
-        }
+    pub fn on_change(&self, listener: Rc<AuthListener>) -> Subscription {
+        self.listeners.subscribe_unique(listener)
     }
 
     pub async fn open_session<T>(
@@ -518,7 +507,7 @@ impl AuthAccountStore {
     }
 
     fn publish(&self, change: AuthChange) {
-        let listeners = self.listeners.borrow().clone();
+        let listeners = self.listeners.snapshot();
         for listener in listeners {
             if listener(change).is_err() {
                 self.logger.error("Browser authorization cleanup failed.");
@@ -736,7 +725,7 @@ mod tests {
                     &[]
                 }
             );
-            stop();
+            drop(stop);
         }
     }
 }

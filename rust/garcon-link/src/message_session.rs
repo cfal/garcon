@@ -6,6 +6,7 @@ use std::error::Error;
 use std::rc::Rc;
 use std::time::Duration;
 
+use garcon_base::subscription::Subscription;
 use garcon_js::is_safe_integer;
 use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::{Instant, sleep_until};
@@ -20,6 +21,8 @@ pub type SessionError = Rc<dyn Error>;
 pub type DeliverMessage = Rc<dyn Fn(String) -> Result<(), SessionError>>;
 pub type SessionFailed = Rc<dyn Fn(SessionError)>;
 pub type AvailabilityChanged = Rc<dyn Fn(bool)>;
+#[cfg(feature = "test-support")]
+pub type TestSendHook = Rc<dyn Fn(&str) -> bool>;
 
 pub trait SessionSocket {
     fn send(&self, encoded: String) -> Result<(), SessionError>;
@@ -86,6 +89,10 @@ pub struct MessageSession {
     options: MessageSessionOptions,
     limits: Limits,
     state: RefCell<State>,
+    #[cfg(feature = "test-support")]
+    test_send_hook: RefCell<Option<TestSendHook>>,
+    #[cfg(feature = "test-support")]
+    test_attach_failure: RefCell<Option<SessionError>>,
 }
 
 impl MessageSession {
@@ -105,6 +112,10 @@ impl MessageSession {
             options,
             limits,
             state: RefCell::default(),
+            #[cfg(feature = "test-support")]
+            test_send_hook: RefCell::default(),
+            #[cfg(feature = "test-support")]
+            test_attach_failure: RefCell::default(),
         }))
     }
 
@@ -172,17 +183,11 @@ impl MessageSession {
         self.connected()
     }
 
-    pub fn on_capacity(&self, listener: Rc<dyn Fn()>) -> impl Fn() + use<> {
-        let unsubscribe = self
-            .options
+    pub fn on_capacity(&self, listener: Rc<dyn Fn()>) -> Option<Subscription> {
+        self.options
             .budget
             .as_ref()
-            .map(|budget| budget.on_capacity(listener));
-        move || {
-            if let Some(unsubscribe) = &unsubscribe {
-                unsubscribe();
-            }
-        }
+            .map(|budget| budget.on_capacity(listener))
     }
 
     pub fn offer(self: &Rc<Self>, body: String) -> bool {
@@ -214,6 +219,32 @@ impl MessageSession {
     }
 
     pub fn send(self: &Rc<Self>, body: String) -> Result<(), SessionError> {
+        #[cfg(feature = "test-support")]
+        if self.failure().is_none() {
+            let hook = self.test_send_hook.borrow().clone();
+            if hook.is_some_and(|hook| hook(&body)) {
+                return Ok(());
+            }
+        }
+        self.send_frame(body)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn set_test_send_hook(&self, hook: TestSendHook) {
+        self.test_send_hook.replace(Some(hook));
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn send_test_held(self: &Rc<Self>, body: String) -> Result<(), SessionError> {
+        self.send_frame(body)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_test_attachment(&self, error: SessionError) {
+        self.test_attach_failure.replace(Some(error));
+    }
+
+    fn send_frame(self: &Rc<Self>, body: String) -> Result<(), SessionError> {
         if let Some(error) = self.failure() {
             return Err(error);
         }
@@ -260,6 +291,10 @@ impl MessageSession {
                 return Err(Rc::new(AlreadyAttached));
             }
             state.socket = Some(Rc::clone(&socket));
+        }
+        #[cfg(feature = "test-support")]
+        if let Some(error) = self.test_attach_failure.take() {
+            return Err(error);
         }
         if let Some(changed) = &self.options.availability_changed {
             changed(true);
@@ -538,7 +573,7 @@ mod tests {
                 assert_eq!(notifications.get(), 1);
                 assert!(primary.connected());
                 assert!(primary.can_admit("p"));
-                unsubscribe();
+                drop(unsubscribe);
                 primary.close(None);
                 assert_eq!(budget.queued_bytes(), 0);
                 assert_eq!(budget.queued_messages(), 0);

@@ -39,7 +39,7 @@ impl AgentRegistry {
         self: &Rc<Self>,
         ledger: &TranscriptLedgerService,
         command_ledger: Rc<CommandLedger>,
-    ) -> Box<dyn Fn()> {
+    ) -> Subscription {
         let owner = Rc::downgrade(self);
         let off_abandoned = ledger.subscribe_run_abandoned(Rc::new({
             let owner = owner.clone();
@@ -123,9 +123,9 @@ impl AgentRegistry {
                 Ok(())
             }))
         }));
-        Box::new(move || {
-            off_transcript();
-            off_abandoned();
+        Subscription::new(move || {
+            drop(off_transcript);
+            drop(off_abandoned);
         })
     }
 

@@ -116,8 +116,8 @@ impl ServerEventWiring {
                 })
             }));
         Subscription::new(move || {
-            off_actionability();
-            off_retired();
+            drop(off_actionability);
+            drop(off_retired);
             drop(transcript);
         })
     }

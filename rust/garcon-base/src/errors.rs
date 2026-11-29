@@ -27,7 +27,6 @@ use crate::{
     },
     keyed_lock::LockAborted,
     path_boundary::{ProjectBoundaryError, ProjectPathError},
-    promise_timeout::PromiseTimeoutError,
     stored_json::MalformedStoredJsonError,
     workspace_lease::{
         AcquireWorkspaceLeaseError, LockHeldError, WorkspaceInUseError, WorkspaceLeaseCompromised,
@@ -285,7 +284,6 @@ pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a>
     named!(
         MalformedJsonError => "MalformedJsonError",
         MalformedStoredJsonError => "MalformedStoredJsonError",
-        PromiseTimeoutError => "PromiseTimeoutError",
         ServerRuntimeContractError => "ServerRuntimeContractError",
         InvalidChatIdError => "InvalidChatIdError",
         TicketValidationError => "TicketValidationError",

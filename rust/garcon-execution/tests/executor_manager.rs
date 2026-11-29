@@ -201,8 +201,8 @@ impl ManagedRemoteExecutor for Runtime {
             last_error: None,
         }
     }
-    fn on_bulk_changed(&self, _: RemoteBulkListener) -> Box<dyn Fn()> {
-        Box::new(|| ())
+    fn on_bulk_changed(&self, _: RemoteBulkListener) -> Subscription {
+        Subscription::new(|| ())
     }
     fn diagnostics(&self) -> Option<RpcConnectionDiagnostics> {
         None
@@ -471,8 +471,7 @@ async fn trace(scenario: &str) -> Value {
         "reconnecting":manager.is_reconnecting(ID),"known":manager.known_integration(&AgentExecutionTarget {agent_id:"test".into(),executor_id:ID.into()}).is_some(),
         "retainedLink":manager.inbound_link(ID).is_some_and(|link| Rc::ptr_eq(&link,&initial_link)),
     });
-    off();
-    off_availability();
+    drop((off, off_availability));
     manager.dispose().await.unwrap();
     result
 }
@@ -607,7 +606,7 @@ async fn reverse_cli_dispatch_checks_initialization_grant_revocation_and_quiesce
                 worker.dial(&address).unwrap();
                 let rpc = await_rpc.await.unwrap();
                 ready.notified().await;
-                off_ready();
+                drop(off_ready);
                 let describe = || {
                     rpc.call(
                         "",

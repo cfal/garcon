@@ -22,9 +22,9 @@ use garcon_agents_common::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, runtime_rows,
     },
     lifecycle::{
+        process_control::TerminationSignal,
         process_exit_fence::{
-            DEFAULT_TIMINGS, ProcessExitFence, TerminatingProcess, TerminationSignal,
-            TerminationTimings,
+            DEFAULT_TIMINGS, ProcessExitFence, TerminatingProcess, TerminationTimings,
         },
         process_input_failure::exit_code_after_input_failure,
     },
@@ -1237,15 +1237,10 @@ impl TerminatingProcess for FactoryChild {
         }
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            use nix::{
-                sys::signal::{Signal, kill},
-                unistd::Pid,
-            };
-            let signal = match signal {
-                TerminationSignal::Sigterm => Signal::SIGTERM,
-                TerminationSignal::Sigkill => Signal::SIGKILL,
-            };
-            kill(Pid::from_raw(pid as i32), signal)?;
+            garcon_agents_common::lifecycle::process_control::signal_process(
+                i32::try_from(pid).map_err(io::Error::other)?,
+                signal,
+            )?;
         }
         #[cfg(windows)]
         {

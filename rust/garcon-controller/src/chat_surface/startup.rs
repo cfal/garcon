@@ -12,7 +12,7 @@ use garcon_base::{
     KeyedLock,
     errors::abort_error,
     event_loop_stalls::ActivityTracker,
-    log::{Logger, create_logger},
+    log::{Logger, create_agent_logger},
     subscription::Subscription,
     unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
@@ -25,6 +25,7 @@ use garcon_chats::{
         segments::{archived_logical_count, carry_over_revision},
         transcript_store::{CarryOverTranscriptStore, CarryOverTranscriptStoreOptions},
     },
+    chat_id_allocator::ChatIdAllocator,
     chat_parent_mutation_service::ChatParentMutationService,
     chat_transient_feed::ChatTransientFeedStore,
     last_selected_chat_state::InMemoryLastSelectedChatState,
@@ -52,27 +53,29 @@ use garcon_http::{
     terminal_controller::TerminalController,
     ws::{BrowserChatServices, BrowserSockets, CHAT_TOPIC},
 };
-use garcon_interface::{
-    execution_runtime::ExecutionRuntimeApi, host::AgentLogger, resources::ExecutorResult,
-};
-use garcon_js::{Clock, clock::performance_now_ms, json::Opaque};
+use garcon_interface::{execution_runtime::ExecutionRuntimeApi, resources::ExecutorResult};
+use garcon_js::{Clock, clock::performance_now_ms};
 use garcon_ledger::{
     clear::TranscriptClearService,
-    service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
+    service::{GarconCommandSink, TranscriptLedgerService, TranscriptLedgerServiceOptions},
     store::TranscriptLedgerStore,
     view_reader::TranscriptViewReader,
 };
 use garcon_stores::{
+    api_providers::service::ApiProviderService,
     chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service},
     executors::config_store::ExecutorConfigStore,
     preambles::store::PreambleStore,
     settings::SettingsStore,
+    tickets::setup::TicketRuntime,
 };
-use indexmap::IndexMap;
 use tokio_util::task::TaskTracker;
+
+use crate::scheduled_prompts::ScheduledPrompts;
 
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
+    agent_commands::{AgentCommandRuntime, AgentCommandRuntimeOptions},
     carryover::CarryoverLifecycle,
     commands::{
         ChatControlServices, ChatReloadOptions, chat_clear_service, chat_command_routes,
@@ -128,6 +131,8 @@ pub(crate) struct StartedChatSurface {
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
+    agent_commands: Rc<AgentCommandRuntime>,
+    agent_command_subscriptions: Option<[Subscription; 2]>,
     clear: Rc<TranscriptClearService>,
     feeds: Rc<ChatTransientFeedStore>,
     last_selected: Rc<InMemoryLastSelectedChatState>,
@@ -222,6 +227,7 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
+    let agent_commands = Rc::new(AgentCommandRuntime::default());
     let opened = open_chat_stores(
         &foundation,
         OpenChatStores {
@@ -232,6 +238,7 @@ pub(crate) async fn start_chat_surface(
             clock: clock.clone(),
             logger: logger.clone(),
             events: events.clone(),
+            command_sink: agent_commands.sink(),
         },
     )
     .await;
@@ -528,7 +535,7 @@ pub(crate) async fn start_chat_surface(
         adoption: execution.adoption.clone(),
         executors: &execution.manager,
         sockets: &sockets,
-        logger: Rc::new(ControllerAgentLogger(create_logger("transcript-search"))),
+        logger: create_agent_logger("transcript-search"),
         activities: activities.clone(),
     })
     .await;
@@ -567,6 +574,8 @@ pub(crate) async fn start_chat_surface(
         chats,
         ownership: opened.ownership,
         ledger,
+        agent_commands,
+        agent_command_subscriptions: None,
         clear,
         feeds: surface.feeds,
         last_selected: surface.last_selected,
@@ -593,6 +602,7 @@ struct OpenChatStores<'a> {
     clock: Rc<dyn Clock>,
     logger: Rc<dyn Logger>,
     events: Rc<ChatSurfaceEvents>,
+    command_sink: Rc<GarconCommandSink>,
 }
 
 async fn open_chat_stores(
@@ -607,6 +617,7 @@ async fn open_chat_stores(
         clock,
         logger,
         events,
+        command_sink,
     } = options;
     providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
     let mut settings_options = providers.settings_options();
@@ -645,6 +656,7 @@ async fn open_chat_stores(
         TranscriptLedgerServiceOptions {
             clock: Some(clock.clone()),
             server_instance_id: Some(instance_id),
+            command_sink: Some(command_sink),
             on_listener_error: Some(Rc::new({
                 let logger = logger.clone();
                 move |error| logger.warn(&format!("Transcript commit listener failed: {error}"))
@@ -678,7 +690,7 @@ async fn open_chat_stores(
         Some(Rc::new(move |chat_id| {
             events.publish(ChatSurfaceEvent::CatalogChanged(chat_id))
         })),
-        Rc::new(ControllerAgentLogger(create_logger("transcript-adoption"))),
+        create_agent_logger("transcript-adoption"),
         clock.clone(),
     );
     let (metadata, metadata_source) = storage.open_metadata(workspace, clock).await?;
@@ -696,6 +708,30 @@ async fn open_chat_stores(
 }
 
 impl StartedChatSurface {
+    pub(crate) fn bind_agent_commands(
+        &mut self,
+        clock: Rc<dyn Clock>,
+        chat_ids: Rc<ChatIdAllocator>,
+        scheduled: &Rc<ScheduledPrompts>,
+        tickets: Rc<TicketRuntime>,
+        providers: Rc<ApiProviderService>,
+    ) -> ExecutorResult<()> {
+        self.agent_command_subscriptions =
+            Some(self.agent_commands.initialize(AgentCommandRuntimeOptions {
+                execution: &self.execution,
+                settings: &self.settings,
+                ownership: self.ownership.clone(),
+                store: self.execution.start_commands.transcript_store.clone(),
+                ledger: self.ledger.clone(),
+                clock,
+                chat_ids,
+                scheduled,
+                tickets,
+                providers,
+            })?);
+        Ok(())
+    }
+
     pub(crate) fn search_settings(
         &self,
     ) -> Rc<crate::search::settings_coordinator::TranscriptSearchSettingsCoordinator> {
@@ -718,6 +754,7 @@ impl StartedChatSurface {
     }
 
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
+        self.agent_commands.shutdown();
         self.order_tasks.close();
         self.startup_tasks.close();
         self.carryover.quiesce();
@@ -784,6 +821,7 @@ impl StartedChatSurface {
                 self.logger.as_ref(),
             );
             self.execution.coordinator.wait_for_execution_owners().await;
+            self.agent_commands.drain().await;
             self.preamble_selection.drain().await;
             // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
             self.parents.drain().await;
@@ -800,6 +838,7 @@ impl StartedChatSurface {
         drop(self.event_subscriptions);
         drop(self.settings_changes);
         drop(self.metadata_changes);
+        drop(self.agent_command_subscriptions.take());
         self.execution.unsubscribe();
         self.search.close().await;
         self.carryover.close();
@@ -836,35 +875,6 @@ fn record_error(
     if let Err(error) = result {
         logger.warn(&format!("server: shutdown cleanup error: {error}"));
         first.get_or_insert(error);
-    }
-}
-
-struct ControllerAgentLogger(garcon_base::log::ScopedLogger);
-
-type AgentLogFields = IndexMap<String, Opaque>;
-
-impl AgentLogger for ControllerAgentLogger {
-    fn debug(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.debug(&format_agent_log(message, fields));
-    }
-
-    fn info(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.info(&format_agent_log(message, fields));
-    }
-
-    fn warn(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.warn(&format_agent_log(message, fields));
-    }
-
-    fn error(&self, message: &str, fields: Option<&AgentLogFields>) {
-        self.0.error(&format_agent_log(message, fields));
-    }
-}
-
-fn format_agent_log(message: &str, fields: Option<&AgentLogFields>) -> String {
-    match fields.and_then(|fields| serde_json::to_string(fields).ok()) {
-        Some(fields) => format!("{message} {fields}"),
-        None => message.into(),
     }
 }
 

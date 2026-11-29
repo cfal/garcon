@@ -22,7 +22,7 @@ use garcon_ledger::{
     sqlite_operations::LedgerResult, store::TranscriptReadSignal,
 };
 use indexmap::IndexMap;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::agent_command_replies::{
     AgentCommandNotice, AgentCommandNotices, ServerControlInput, ServerControlReceipt,
@@ -102,6 +102,7 @@ pub struct InterAgentMessageControllerOptions {
     pub is_enabled: Rc<dyn Fn() -> bool>,
     pub on_disposition: Option<Rc<OnDisposition>>,
     pub on_error: Option<Rc<OnRoutingError>>,
+    pub tasks: TaskTracker,
 }
 
 pub struct InterAgentMessageController {
@@ -140,12 +141,20 @@ impl InterAgentMessageController {
         });
         // The original begins target admission before returning from request.
         if delivery.as_mut().now_or_never().is_none() {
-            tokio::task::spawn_local(delivery);
+            self.options.tasks.spawn_local(delivery);
         }
     }
 
     pub fn discard_source(&self, chat_id: &str) {
         if let Some(attempts) = self.attempts.borrow_mut().shift_remove(chat_id) {
+            for attempt in attempts {
+                attempt.cancel();
+            }
+        }
+    }
+
+    pub(crate) fn shutdown(&self) {
+        for (_, attempts) in std::mem::take(&mut *self.attempts.borrow_mut()) {
             for attempt in attempts {
                 attempt.cancel();
             }
