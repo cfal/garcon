@@ -100,6 +100,120 @@ fn typed_worker_frames_match_bun() {
     assert_eq!(cases.with_wildcards, 0);
 }
 
+fn search_start(query: ChatSearchQueryV1) -> ReaderRequest {
+    ReaderRequest::Search(ReaderFrame::SearchStart(ReaderSearch {
+        query,
+        order: TranscriptSearchOrder::Relevance,
+        mode: ChatSearchResultMode::Page,
+        offset: 0,
+        limit: 20,
+        snippet_limit: 3,
+    }))
+}
+
+#[test]
+fn bounds_expanded_literal_queries_by_encoded_bytes() {
+    for punctuation in ["", "?"] {
+        let line = format!(
+            "{}{punctuation}",
+            "\u{754c}".repeat(1_024 - punctuation.len())
+        );
+        let query = compile_chat_search_query("", Some(&vec![line; 8]));
+        let over_budget =
+            serde_json::to_vec(&query).unwrap().len() > CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES;
+        assert_eq!(over_budget, punctuation == "?");
+        assert_eq!(
+            valid_reader_request(&search_start(query)),
+            punctuation.is_empty()
+        );
+    }
+}
+
+#[test]
+fn accepts_typed_literal_queries_and_rejects_malformed_literal_clauses() {
+    let query = compile_chat_search_query("#731", None);
+    assert!(valid_reader_request(&search_start(query.clone())));
+    let mut empty = query.clone();
+    let Some(ChatSearchClauseV1::Literal { text, .. }) = empty.clauses.first_mut() else {
+        panic!("expected a literal clause");
+    };
+    text.clear();
+    assert!(!valid_reader_request(&search_start(empty)));
+
+    let mut prefix = query;
+    let ChatSearchClauseV1::Literal { tokens, .. } = &mut prefix.clauses[0] else {
+        panic!("expected a literal clause");
+    };
+    tokens[0].match_kind = ChatSearchTokenMatch::Prefix;
+    assert!(!valid_reader_request(&search_start(prefix)));
+}
+
+#[test]
+fn validates_every_indexer_event_tuple() {
+    use IndexerEvent::*;
+    let state = SearchChatState {
+        chat_id: "chat-0001".into(),
+        transcript_view_id: "view-0001".into(),
+        status: SearchChatStatus::Indexed,
+        indexed_through: 4,
+        target_through: 4,
+        last_error_code: None,
+    };
+    for event in [
+        Opened { recreated: false },
+        ChatStates {
+            states: vec![state.clone()],
+        },
+        SyncAccepted {
+            indexed_through: 0,
+            current: false,
+            stale_rows: true,
+        },
+        CleanupProgress {
+            deleted_rows: 8,
+            remaining: true,
+        },
+        SyncProgress {
+            frame_index: 0,
+            indexed_through: 4,
+        },
+        SyncComplete {
+            state: state.clone(),
+        },
+        DeleteProgress { deleted_rows: 8 },
+        Status {
+            counts: SearchStatusCounts {
+                indexed: 1,
+                pending: 0,
+                failed: 0,
+                backlog_rows: 0,
+            },
+        },
+        CheckpointComplete { busy: 0 },
+        Ack,
+        Closed,
+    ] {
+        assert!(valid_indexer_event(&event), "{event:?}");
+    }
+    for event in [
+        ChatStates {
+            states: vec![SearchChatState {
+                indexed_through: 3,
+                ..state
+            }],
+        },
+        SyncAccepted {
+            indexed_through: 0,
+            current: true,
+            stale_rows: true,
+        },
+        DeleteProgress { deleted_rows: 0 },
+        CheckpointComplete { busy: 2 },
+    ] {
+        assert!(!valid_indexer_event(&event), "{event:?}");
+    }
+}
+
 #[test]
 fn frame_split_preserves_every_entry_in_order() {
     let input: Vec<_> = (1..=2_001)
