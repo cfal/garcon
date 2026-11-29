@@ -53,14 +53,11 @@ async fn provider_storage_failure_omits_model_options_but_denies_selection_and_r
                     ApiProviderAssignmentStore::open_with_writer(dir, assignment_writer.clone())
                         .await
                         .unwrap();
+                assignments.bind_executor_retention(retain_local()).unwrap();
                 let access =
                     ApiProviderAccess::new(profiles, assignments, Rc::new(|id| id == "local"));
                 let service = ApiProviderService::new(access.clone());
-                let provider = service
-                    .create(create_input(), "local", retain_local())
-                    .await
-                    .unwrap()
-                    .entry;
+                let provider = service.create(create_input(), "local").await.unwrap().entry;
                 let resolver = ApiProviderEndpointResolver::new(
                     access,
                     Rc::new(|_, _| {
@@ -80,11 +77,7 @@ async fn provider_storage_failure_omits_model_options_but_denies_selection_and_r
                     profile_writer.fail.set(Some(true));
                     assert!(
                         service
-                            .update(
-                                provider.id.clone(),
-                                json!({"label":"After rename"}),
-                                retain_local()
-                            )
+                            .update(provider.id.clone(), json!({"label":"After rename"}))
                             .await
                             .is_err()
                     );
@@ -92,7 +85,7 @@ async fn provider_storage_failure_omits_model_options_but_denies_selection_and_r
                     assignment_writer.fail.set(Some(true));
                     assert!(
                         service
-                            .unassign("local".into(), provider.id.clone(), retain_local(), None)
+                            .unassign("local".into(), provider.id.clone(), None)
                             .await
                             .is_err()
                     );
@@ -213,8 +206,9 @@ async fn original_and_rust_round_trip_both_provider_files() {
                 )
                 .await
                 .unwrap();
+            assignments.bind_executor_retention(retain_local()).unwrap();
             assignments
-                .unassign("local".into(), id.into(), retain_local(), None)
+                .unassign("local".into(), id.into(), None)
                 .await
                 .unwrap();
             let reread = oracle("check-and-change", &config, &workspace).await;
@@ -297,9 +291,10 @@ async fn metadata_revision_assignment_and_provider_identity_are_checked_at_crede
         seed_assignments(root.path()).await;
         let profiles = ApiProviderStore::open(dir, Rc::new(SystemClock)).await.unwrap();
         let assignments = ApiProviderAssignmentStore::open(dir).await.unwrap();
+        assignments.bind_executor_retention(retain_local()).unwrap();
         let access = ApiProviderAccess::new(profiles, assignments, Rc::new(|id| matches!(id, "local" | REMOTE)));
         let service = ApiProviderService::new(access.clone());
-        let created = service.create(create_input(), "local", retain_local()).await.unwrap();
+        let created = service.create(create_input(), "local").await.unwrap();
         assert_eq!(created.assignment.status, ApiProviderAssignmentStatus::Assigned);
         let id = created.entry.id;
         let reference = AgentCredentialReference {
@@ -323,14 +318,14 @@ async fn metadata_revision_assignment_and_provider_identity_are_checked_at_crede
         assert_eq!(request.api_key.as_deref(), Some("RustSyntheticKey"));
         assert!(service.prepare_discovery(&discovery, REMOTE).is_err());
 
-        let updated = service.update(id.clone(), json!({"revision":1,"endpoint":{"clearApiKey":true}}), retain_local()).await.unwrap();
+        let updated = service.update(id.clone(), json!({"revision":1,"endpoint":{"clearApiKey":true}})).await.unwrap();
         assert_eq!(updated.entry.revision, 2);
         let stale = access.resolve_credential("local", &reference).err().unwrap();
         assert_eq!(stale.downcast_ref::<AgentCallError>().unwrap().code, AgentIntegrationErrorCode::API_PROVIDER_CONFIGURATION_CHANGED);
         let mut reference = reference;
         reference.revision = 2;
         assert!(access.resolve_credential("local", &reference).unwrap().value.is_empty());
-        service.unassign("local".into(), id, retain_local(), None).await.unwrap();
+        service.unassign("local".into(), id, None).await.unwrap();
         assert!(access.resolve_credential("local", &reference).is_err());
     }).await;
 }
@@ -358,6 +353,31 @@ impl<T: Serialize> SnapshotWriter<T> for FaultWriter {
 }
 
 #[tokio::test]
+async fn assignments_fail_closed_until_executor_reference_retention_is_bound() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            seed_assignments(root.path()).await;
+            let assignments = ApiProviderAssignmentStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let path = root.path().join("api-provider-assignments.json");
+            let before = tokio::fs::read(&path).await.unwrap();
+            let error = assignments
+                .assign("local".into(), "fixture_provider".into(), None)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE,
+            );
+            assert_eq!(tokio::fs::read(path).await.unwrap(), before);
+            assert!(!assignments.allows("local", "fixture_provider").unwrap());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn create_distinguishes_an_uncertain_assignment_from_a_definite_unassigned_profile() {
     LocalSet::new()
         .run_until(async {
@@ -375,6 +395,7 @@ async fn create_distinguishes_an_uncertain_assignment_from_a_definite_unassigned
                 let assignments = ApiProviderAssignmentStore::open_with_writer(dir, writer.clone())
                     .await
                     .unwrap();
+                assignments.bind_executor_retention(retain_local()).unwrap();
                 let notified = Rc::new(Cell::new(0));
                 let _off = assignments.on_changed({
                     let notified = notified.clone();
@@ -387,10 +408,7 @@ async fn create_distinguishes_an_uncertain_assignment_from_a_definite_unassigned
                     ApiProviderAccess::new(profiles, assignments, Rc::new(|id| id == "local"));
                 let service = ApiProviderService::new(access.clone());
                 writer.fail.set(Some(renamed));
-                let made = service
-                    .create(create_input(), "local", retain_local())
-                    .await
-                    .unwrap();
+                let made = service.create(create_input(), "local").await.unwrap();
                 assert_eq!(made.assignment.status, expected);
                 assert_eq!(notified.get(), usize::from(renamed));
                 assert!(
@@ -463,6 +481,7 @@ async fn queued_assignment_changes_recheck_authority_and_hold_references_through
                     Ok(Box::new(move || assert!(protected.replace(false))))
                 }
             });
+            store.bind_executor_retention(retain).unwrap();
             let notifications = Rc::new(Cell::new(0));
             let _off = store.on_changed({
                 let protected = protected.clone();
@@ -475,13 +494,11 @@ async fn queued_assignment_changes_recheck_authority_and_hold_references_through
             });
             let first = tokio::task::spawn_local({
                 let store = store.clone();
-                let retain = retain.clone();
                 async move {
                     store
                         .set_provider_executors(
                             "provider_a".into(),
                             vec!["local".into(), REMOTE.into()],
-                            retain,
                         )
                         .await
                 }
@@ -501,7 +518,6 @@ async fn queued_assignment_changes_recheck_authority_and_hold_references_through
                         .assign(
                             "local".into(),
                             "provider_b".into(),
-                            retain,
                             Some(Box::new(move || {
                                 checked.set(checked.get() + 1);
                                 if current.get() {
@@ -545,15 +561,13 @@ async fn reference_writes_block_deletion_and_uncertain_profiles_are_not_publishe
                     .await
                     .unwrap();
             let assignments = ApiProviderAssignmentStore::open(dir).await.unwrap();
+            assignments.bind_executor_retention(retain_local()).unwrap();
             let service = ApiProviderService::new(ApiProviderAccess::new(
                 store.clone(),
                 assignments,
                 Rc::new(|id| id == "local"),
             ));
-            let made = service
-                .create(create_input(), "local", retain_local())
-                .await
-                .unwrap();
+            let made = service.create(create_input(), "local").await.unwrap();
             let id = made.entry.id;
             let release = store
                 .retain_references(std::slice::from_ref(&id), &[])
@@ -576,7 +590,7 @@ async fn reference_writes_block_deletion_and_uncertain_profiles_are_not_publishe
             writer.fail.set(Some(false));
             assert!(
                 service
-                    .update(id.clone(), json!({"label":"definite"}), retain_local())
+                    .update(id.clone(), json!({"label":"definite"}))
                     .await
                     .is_err()
             );
@@ -587,7 +601,7 @@ async fn reference_writes_block_deletion_and_uncertain_profiles_are_not_publishe
             writer.fail.set(Some(true));
             assert!(
                 service
-                    .update(id.clone(), json!({"label":"uncertain"}), retain_local())
+                    .update(id.clone(), json!({"label":"uncertain"}))
                     .await
                     .is_err()
             );

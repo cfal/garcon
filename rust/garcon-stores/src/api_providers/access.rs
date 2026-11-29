@@ -15,9 +15,7 @@ use garcon_js::is_safe_integer;
 use serde_json::Value;
 
 use super::Result;
-use super::assignments::{
-    ApiProviderAssignmentStore, AssertAssignmentCurrent, RetainExecutorReferences,
-};
+use super::assignments::{ApiProviderAssignmentStore, AssertAssignmentCurrent};
 use super::store::{
     ApiProviderStore, StoredApiProvider, StoredApiProviderEndpoint, configuration_changed,
 };
@@ -148,7 +146,6 @@ impl ApiProviderAccess {
         self: &Rc<Self>,
         executor: String,
         provider: String,
-        retain: RetainExecutorReferences,
         assert_current: Option<AssertAssignmentCurrent>,
     ) -> Result<()> {
         let access = self.clone();
@@ -160,7 +157,7 @@ impl ApiProviderAccess {
                 }
                 access
                     .assignments
-                    .assign(executor, provider, retain, assert_current)
+                    .assign(executor, provider, assert_current)
                     .await
             })
             .await
@@ -171,7 +168,6 @@ impl ApiProviderAccess {
         provider: String,
         executors: Vec<String>,
         revision: i64,
-        retain: RetainExecutorReferences,
     ) -> Result<()> {
         let access = self.clone();
         self.store
@@ -187,7 +183,7 @@ impl ApiProviderAccess {
                 }
                 access
                     .assignments
-                    .set_provider_executors(provider, executors, retain)
+                    .set_provider_executors(provider, executors)
                     .await
             })
             .await
@@ -197,7 +193,6 @@ impl ApiProviderAccess {
         self: &Rc<Self>,
         executor: String,
         provider: String,
-        retain: RetainExecutorReferences,
         assert_current: Option<AssertAssignmentCurrent>,
     ) -> Result<()> {
         let access = self.clone();
@@ -206,7 +201,7 @@ impl ApiProviderAccess {
                 access.assert_executor(&executor)?;
                 access
                     .assignments
-                    .unassign(executor, provider, retain, assert_current)
+                    .unassign(executor, provider, assert_current)
                     .await
             })
             .await
