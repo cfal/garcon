@@ -317,9 +317,10 @@ suites do not enumerate.
 
 Some server suite files inject their faults inside the TypeScript process
 (patched methods, Bun preloads, in-process construction) and so cannot drive a
-Rust binary. They stay untouched as the original's coverage, and each has a
-named Rust counterpart with the same barrier and the same asserted outcome,
-compiled only for tests:
+Rust binary. They stay untouched as the original's coverage. The Rust files
+below are compiled only for tests; file-level links do not imply scenario
+parity. See the [remote executor title audit](parity/remote-executor-scenarios.md)
+for the individual barriers and remaining gaps:
 
 | Original suite file | Rust counterpart |
 | --- | --- |
