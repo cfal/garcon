@@ -1,0 +1,343 @@
+{
+  "name": "git-worktrees",
+  "description": "Worktrees of an isolated deterministic repository: create, list, stage a selection in a review document, and remove, with validation branches.",
+  "server": {
+    "projectFixture": "git",
+    "files": {
+      "project/untracked.txt": "untracked\n"
+    }
+  },
+  "steps": [
+    {
+      "name": "worktrees",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/worktrees?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "remove-missing-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/remove",
+        "json": {}
+      }
+    },
+    {
+      "name": "remove-missing-path",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/remove",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "remove-unregistered",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/remove",
+        "json": {
+          "project": "{{projectDir}}",
+          "worktreePath": "absent-worktree"
+        }
+      }
+    },
+    {
+      "name": "create-missing-path",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/create",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "create-both-branch-and-new",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/create",
+        "json": {
+          "project": "{{projectDir}}",
+          "worktreePath": "feature-worktree",
+          "branch": "fixture-base",
+          "newBranch": "parity-feature"
+        }
+      }
+    },
+    {
+      "name": "create-detached-with-branch",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/create",
+        "json": {
+          "project": "{{projectDir}}",
+          "worktreePath": "feature-worktree",
+          "newBranch": "parity-feature",
+          "detach": true
+        }
+      }
+    },
+    {
+      "name": "create-unknown-base",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/create",
+        "json": {
+          "project": "{{projectDir}}",
+          "worktreePath": "feature-worktree",
+          "newBranch": "parity-feature",
+          "baseRef": "no-such-ref"
+        }
+      }
+    },
+    {
+      "name": "create-unsafe-branch",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/create",
+        "json": {
+          "project": "{{projectDir}}",
+          "worktreePath": "feature-worktree",
+          "newBranch": "bad..name"
+        }
+      }
+    },
+    {
+      "name": "create",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/create",
+        "json": {
+          "project": "{{projectDir}}",
+          "worktreePath": "feature-worktree",
+          "newBranch": "parity-feature"
+        }
+      }
+    },
+    {
+      "name": "create-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/create",
+        "json": {
+          "project": "{{projectDir}}",
+          "worktreePath": "feature-worktree",
+          "newBranch": "parity-feature"
+        }
+      }
+    },
+    {
+      "name": "worktrees-after-create",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/worktrees?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "status-in-worktree",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}/feature-worktree"
+      }
+    },
+    {
+      "name": "workbench",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/workbench/snapshot",
+        "json": {
+          "project": "{{projectDir}}",
+          "mode": "working",
+          "context": 2,
+          "selectedFile": "example.txt"
+        }
+      }
+    },
+    {
+      "name": "bodies",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/review-documents/files",
+        "json": {
+          "project": "{{projectDir}}",
+          "document": {
+            "executorId": "local",
+            "instanceId": "{{workbench.body.instanceId}}",
+            "documentId": "{{workbench.body.reviewSummary.documentId}}"
+          },
+          "files": [
+            "example.txt"
+          ],
+          "purpose": "visible"
+        }
+      }
+    },
+    {
+      "name": "stage-selection-missing-selection",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stage-selection",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "example.txt",
+          "mode": "stage"
+        }
+      }
+    },
+    {
+      "name": "stage-selection-bad-mode",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stage-selection",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "example.txt",
+          "mode": "all",
+          "selection": {
+            "lineIndices": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "stage-selection-negative-line",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stage-selection",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "example.txt",
+          "mode": "stage",
+          "selection": {
+            "lineIndices": [
+              -1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "stage-selection-expired-document",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stage-selection",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "example.txt",
+          "mode": "stage",
+          "contextLines": 2,
+          "selection": {
+            "lineIndices": [
+              1
+            ]
+          },
+          "document": {
+            "executorId": "local",
+            "instanceId": "{{workbench.body.instanceId}}",
+            "documentId": "00000000-0000-4000-8000-000000000000"
+          },
+          "bodyFingerprint": "{{bodies.body.files[example.txt].bodyFingerprint}}",
+          "patchDigest": "{{bodies.body.files[example.txt].patchDigest}}"
+        }
+      }
+    },
+    {
+      "name": "stage-selection",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stage-selection",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "example.txt",
+          "mode": "stage",
+          "contextLines": 2,
+          "selection": {
+            "lineIndices": [
+              1
+            ]
+          },
+          "document": {
+            "executorId": "local",
+            "instanceId": "{{workbench.body.instanceId}}",
+            "documentId": "{{workbench.body.reviewSummary.documentId}}"
+          },
+          "bodyFingerprint": "{{bodies.body.files[example.txt].bodyFingerprint}}",
+          "patchDigest": "{{bodies.body.files[example.txt].patchDigest}}"
+        }
+      }
+    },
+    {
+      "name": "status-after-selection",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "worktree-file",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/files/text?projectPath={{projectDir}}/feature-worktree&path=example.txt"
+      }
+    },
+    {
+      "name": "edit-worktree-file",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/files/text?projectPath={{projectDir}}/feature-worktree&path=example.txt",
+        "json": {
+          "content": "edited in the linked worktree\n",
+          "expectedRevision": "{{worktree-file.body.revision}}",
+          "conflictResolution": "reject"
+        }
+      }
+    },
+    {
+      "name": "remove-dirty",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/remove",
+        "json": {
+          "project": "{{projectDir}}",
+          "worktreePath": "feature-worktree"
+        }
+      }
+    },
+    {
+      "name": "remove-forced",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/remove",
+        "json": {
+          "project": "{{projectDir}}",
+          "worktreePath": "feature-worktree",
+          "force": true
+        }
+      }
+    },
+    {
+      "name": "worktrees-after-remove",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/worktrees?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "remove-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/worktrees/remove",
+        "json": {
+          "project": "{{projectDir}}",
+          "worktreePath": "feature-worktree",
+          "force": true
+        }
+      }
+    }
+  ]
+}

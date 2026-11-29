@@ -611,6 +611,10 @@
       }
     },
     {
+      "name": "restart",
+      "restart": true
+    },
+    {
       "name": "assignments-after-reassign",
       "http": {
         "method": "GET",

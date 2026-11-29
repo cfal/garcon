@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ModelFixture, ProjectFixture } from './environment.js';
+import { PROJECT_FIXTURES, type ModelFixture, type ProjectFixture } from './environment.js';
 import type { Json } from './wildcard.js';
 
 // `auth` selects the credential a request carries: the parity session token
@@ -41,6 +41,9 @@ export interface ScenarioStep {
   name: string;
   http?: HttpStep;
   ws?: WebSocketStep;
+  // Stops the server and starts it again on the same directories. Its case
+  // holds what the stopped server left, and later steps read it back.
+  restart?: true;
 }
 
 // The case after a scenario's steps that holds what the stopped server left
@@ -80,8 +83,8 @@ export function assertScenario(value: unknown, file: string): asserts value is S
     throw new Error(`${file}: server.auth is "enabled" or "disabled"`);
   }
   const fixture = scenario.server?.projectFixture;
-  if (fixture !== undefined && fixture !== 'git' && fixture !== 'gh') {
-    throw new Error(`${file}: server.projectFixture is "git" or "gh"`);
+  if (fixture !== undefined && !PROJECT_FIXTURES.includes(fixture)) {
+    throw new Error(`${file}: server.projectFixture must be one of ${PROJECT_FIXTURES.join(', ')}`);
   }
   if (scenario.server?.terminalFixture !== undefined && scenario.server.terminalFixture !== 'quiet-shell') {
     throw new Error(`${file}: server.terminalFixture is "quiet-shell"`);
@@ -92,8 +95,11 @@ export function assertScenario(value: unknown, file: string): asserts value is S
   }
   const names = new Set<string>();
   for (const step of scenario.steps) {
-    if (typeof step?.name !== 'string' || (!step.http === !step.ws)) {
-      throw new Error(`${file}: every step needs a name and exactly one of http or ws`);
+    if (typeof step?.name !== 'string' || [step.http, step.ws, step.restart].filter((part) => part !== undefined).length !== 1) {
+      throw new Error(`${file}: every step needs a name and exactly one of http, ws, or restart`);
+    }
+    if (step.restart !== undefined && step.restart !== true) {
+      throw new Error(`${file}: ${step.name}: restart is true or absent`);
     }
     const rawHeaders = step.http?.rawHeaders;
     if (rawHeaders !== undefined && (!Array.isArray(rawHeaders)
