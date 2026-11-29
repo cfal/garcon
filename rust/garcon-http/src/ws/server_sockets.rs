@@ -26,7 +26,9 @@ use crate::websocket_capacity::{Reservation, WebSocketAdmissionController};
 use super::primary_delivery::{PrimaryPeer, PrimarySocketDelivery};
 use super::terminal_stream::TerminalStreams;
 use super::transport::{BrowserTransport, PrimaryTransport};
-use super::{chat_session_state::BrowserChatServices, primary::PrimaryHandler};
+use super::{
+    BroadcastTopic, CHAT_TOPIC, chat_session_state::BrowserChatServices, primary::PrimaryHandler,
+};
 
 // Bun applies the shared listener's Noise ceiling first, then the browser limit.
 const SHARED_MESSAGE_FLOOR: usize = 65_535;
@@ -249,7 +251,7 @@ impl BrowserSockets {
         let id = reservation.id();
         let peer = self.delivery.add(reservation, principal, transport.clone());
         if peer.is_open() {
-            peer.subscribe("chat");
+            peer.subscribe(CHAT_TOPIC);
             self.drive(&peer, &transport).await;
         }
         self.delivery.remove(id);
@@ -327,7 +329,7 @@ impl BrowserSockets {
         self.tasks.wait().await;
     }
 
-    pub fn publish(&self, topic: &str, payload: &Bytes) -> isize {
+    pub fn publish(&self, topic: BroadcastTopic, payload: &Bytes) -> isize {
         self.delivery.publish(topic, payload)
     }
 }

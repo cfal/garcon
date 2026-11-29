@@ -16,7 +16,7 @@ use garcon_chats::{
     chat_transient_feed::ChatTransientFeedStore,
 };
 use garcon_contract::{
-    chat_id::{ChatId, parse_chat_id_input},
+    chat_id::ChatId,
     chat_snapshot::{
         CHAT_SNAPSHOT_DEFAULT_MESSAGE_LIMIT, CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT,
         ChatSnapshotTranscript, UnavailableChatSnapshotTranscript,
@@ -31,7 +31,6 @@ use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode}
 use garcon_js::{Clock, to_iso_string};
 use garcon_ledger::view_reader::TranscriptHistoryUnavailableError;
 use http::{HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
-use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
@@ -127,9 +126,9 @@ fn parse_snapshot_query(url: &Url) -> Result<SnapshotQuery, DomainError> {
         url.query_pairs()
             .find_map(|(key, value)| (key == name).then_some(value))
     };
-    let raw_chat_id = query_value("chatId").map(|id| Value::String(id.into_owned()));
-    let chat_id = parse_chat_id_input(raw_chat_id.as_ref())
-        .map_err(|_| DomainError::new_validation("chatId must be a canonical Garcon chat ID"))?;
+    let chat_id = query_value("chatId")
+        .and_then(|id| ChatId::parse_str(&id).ok())
+        .ok_or_else(|| DomainError::new_validation("chatId must be a canonical Garcon chat ID"))?;
     let message_limit = match query_value("limit") {
         None => CHAT_SNAPSHOT_DEFAULT_MESSAGE_LIMIT,
         Some(raw) => {

@@ -12,7 +12,7 @@ use std::{
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{
-    json::{self, Opaque},
+    json::{self, Opaque, is_truthy},
     trim,
 };
 use indexmap::IndexMap;
@@ -556,23 +556,13 @@ fn handle_stdout_line(
         return Ok(());
     }
     match json::from_str::<Value>(line) {
-        Ok(value) if truthy(&value) => on_message(value.into()),
+        Ok(value) if is_truthy(&value) => on_message(value.into()),
         Err(_) if line.starts_with(['{', '[']) => {
             return Err("Claude CLI emitted malformed JSON".into());
         }
         _ => on_noise(),
     }
     Ok(())
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(text) => !text.is_empty(),
-        Value::Number(_) => json::as_number(value).is_some_and(|value| value != 0.0),
-        Value::Array(_) | Value::Object(_) => true,
-    }
 }
 
 async fn drain_stderr(mut stream: ProcessOutput, on_chunk: impl Fn(&str)) -> io::Result<()> {

@@ -441,10 +441,55 @@ pub fn as_number(value: &Value) -> Option<f64> {
     value.as_number()?.as_f64()
 }
 
+/// Whether a JavaScript condition treats `value` as true. Zero and `NaN` are
+/// the numbers it treats as false. No JSON value holds `NaN`: a double that is
+/// not finite never becomes a `Value::Number`.
+pub fn is_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(_) => {
+            as_number(value).is_some_and(|number| number != 0.0 && !number.is_nan())
+        }
+        Value::String(value) => !value.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_condition_reads_the_json_values_as_javascript_does() {
+        for (text, truthy) in [
+            ("null", false),
+            ("false", false),
+            ("true", true),
+            ("0", false),
+            ("-0", false),
+            ("0.0", false),
+            ("5e-324", true),
+            ("1e308", true),
+            ("-1", true),
+            ("18446744073709551616", true),
+            ("9007199254740993", true),
+            ("\"\"", false),
+            ("\"0\"", true),
+            ("\"false\"", true),
+            ("\" \"", true),
+            ("[]", true),
+            ("{}", true),
+            ("[0]", true),
+            ("{\"a\":null}", true),
+        ] {
+            assert_eq!(is_truthy(&parse(text).unwrap()), truthy, "{text}");
+        }
+        // A double that is not finite is no JSON number.
+        assert_eq!(Value::from(f64::NAN), Value::Null);
+        assert_eq!(Value::from(f64::INFINITY), Value::Null);
+    }
 
     #[test]
     fn parses_and_keeps_json_shapes() {

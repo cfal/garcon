@@ -7,7 +7,11 @@ use garcon_js::{clock::to_iso_string, date_parse::date_parse, json::Opaque};
 use serde_json::Value;
 
 use crate::{
-    contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft, TranscriptViewId},
+    contracts::{
+        AppendSelectionChangeNoticeResult, LedgerNoticeDetail,
+        LedgerPreambleSelectionChangedNoticeDetail, LedgerRow, LedgerRowData, LedgerRowDraft,
+        TranscriptViewId,
+    },
     sqlite_operations::LedgerResult,
 };
 
@@ -49,6 +53,27 @@ fn normalize_notice<'a>(input: TranscriptNoticeInput<'a>) -> LedgerResult<Normal
 }
 
 impl TranscriptLedgerService {
+    /// Ports `appendSelectionChangeNotice` in `server/controller/ledger/service.ts`.
+    pub fn append_selection_change_notice(
+        &self,
+        chat_id: &str,
+        view_id: &TranscriptViewId,
+        at: &str,
+        detail: &LedgerPreambleSelectionChangedNoticeDetail,
+    ) -> LedgerResult<AppendSelectionChangeNoticeResult> {
+        let result = self
+            .store
+            .append_selection_change_notice(chat_id, view_id, at, detail)?;
+        if result.inserted {
+            self.notifications.notify(TranscriptCommitEvent::Rows {
+                chat_id: chat_id.into(),
+                view_id: view_id.clone(),
+                rows: vec![result.row.clone()],
+            });
+        }
+        Ok(result)
+    }
+
     pub fn append_notice(
         &self,
         chat_id: &str,

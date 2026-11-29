@@ -8,7 +8,7 @@ use std::rc::Rc;
 use garcon_base::errors::NamedError;
 use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions};
 use garcon_base::keyed_lock::KeyedLock;
-use garcon_base::subscription::{ListenerRegistration, unsubscribe_from};
+use garcon_base::subscription::Subscription;
 use garcon_contract::settings::RemoteTelegramStatus;
 use garcon_js::clock::to_iso_string;
 use garcon_js::date_parse::date_parse;
@@ -102,7 +102,7 @@ pub struct TelegramSettingsStore {
     snapshot: RefCell<TelegramSecrets>,
     write_lock: KeyedLock,
     writer: Rc<dyn NotificationWriter>,
-    listeners: Rc<RefCell<Vec<ChangeListener>>>,
+    listeners: RefCell<Vec<ChangeListener>>,
 }
 
 impl TelegramSettingsStore {
@@ -133,7 +133,7 @@ impl TelegramSettingsStore {
             snapshot: RefCell::new(snapshot.telegram),
             write_lock: KeyedLock::new(),
             writer,
-            listeners: Rc::default(),
+            listeners: RefCell::default(),
         })
     }
 
@@ -176,10 +176,22 @@ impl TelegramSettingsStore {
         }
     }
 
-    pub fn on_changed(&self, listener: ChangeListener) -> ListenerRegistration {
-        let unsubscribe = unsubscribe_from(&self.listeners, &listener);
+    pub fn on_changed(&self, listener: ChangeListener) {
         self.listeners.borrow_mut().push(listener);
-        unsubscribe
+    }
+
+    pub fn subscribe_changes(self: &Rc<Self>, listener: ChangeListener) -> Subscription {
+        let listener: ChangeListener = Rc::new(move || listener());
+        self.on_changed(listener.clone());
+        let (owner, listener) = (Rc::downgrade(self), Rc::downgrade(&listener));
+        Subscription::new(move || {
+            if let (Some(owner), Some(listener)) = (owner.upgrade(), listener.upgrade()) {
+                owner
+                    .listeners
+                    .borrow_mut()
+                    .retain(|other| !Rc::ptr_eq(other, &listener));
+            }
+        })
     }
 
     pub async fn set_bot_token(

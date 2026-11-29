@@ -18,7 +18,7 @@ use garcon_base::{
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, create_logger},
     stored_json::parse_stored_json,
-    subscription::{ListenerRegistration, unsubscribe_from},
+    subscription::Subscription,
 };
 use garcon_contract::{
     chat_id::ChatId, executors::LOCAL_EXECUTOR_ID, ws_events::ChatProjectPathUpdatedPayload,
@@ -210,7 +210,7 @@ pub struct ChatRegistry {
     loaded_from_disk: bool,
     options: ChatRegistryOptions,
     write_lock: Mutex<()>,
-    listeners: Rc<RefCell<Vec<RegistryListener>>>,
+    listeners: RefCell<Vec<RegistryListener>>,
 }
 
 struct State {
@@ -272,7 +272,7 @@ impl ChatRegistry {
             loaded_from_disk,
             options,
             write_lock: Mutex::new(()),
-            listeners: Rc::default(),
+            listeners: RefCell::new(Vec::new()),
             state: RefCell::new(State {
                 snapshot,
                 revision: 0,
@@ -384,10 +384,23 @@ impl ChatRegistry {
                 .any(|stored| stored.entry.api_provider_id.as_deref() == Some(id))
     }
 
-    pub fn subscribe(&self, listener: RegistryListener) -> ListenerRegistration {
-        let unsubscribe = unsubscribe_from(&self.listeners, &listener);
+    pub fn subscribe_scoped(self: &Rc<Self>, listener: RegistryListener) -> Subscription {
+        // A separate registration preserves the registry's duplicate-listener semantics.
+        let listener: RegistryListener = Rc::new(move |event| listener(event));
+        self.subscribe(listener.clone());
+        let (owner, listener) = (Rc::downgrade(self), Rc::downgrade(&listener));
+        Subscription::new(move || {
+            if let (Some(owner), Some(listener)) = (owner.upgrade(), listener.upgrade()) {
+                owner
+                    .listeners
+                    .borrow_mut()
+                    .retain(|other| !Rc::ptr_eq(other, &listener));
+            }
+        })
+    }
+
+    pub fn subscribe(&self, listener: RegistryListener) {
         self.listeners.borrow_mut().push(listener);
-        unsubscribe
     }
 
     fn emit(&self, event: RegistryEvent) -> Result<(), RegistryError> {

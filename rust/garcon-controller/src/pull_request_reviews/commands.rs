@@ -8,7 +8,7 @@ use garcon_chats::{chat_id_allocator::ChatIdAllocator, store::ChatRegistry};
 use garcon_contract::{
     agent_integration::parse_agent_settings_by_id,
     chat_command_contracts::{AgentStopCommandRequest, ChatStartOrigin, CommandRoutingOverrides},
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     chat_stop::ChatStopOutcome,
     preambles::PreambleSelectionChoice,
 };
@@ -18,7 +18,6 @@ use garcon_execution::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_stores::settings::SettingsStore;
-use serde_json::Value;
 
 use super::runner::{ReviewCommands, ScheduledReviewStart};
 
@@ -59,7 +58,7 @@ impl ReviewCommands for WorkspaceReviewCommands {
             .submit_stop(
                 AgentStopCommandRequest {
                     client_request_id: client_request_id.to_owned(),
-                    chat_id: parse_chat_id(&Value::String(chat_id.to_owned()))?,
+                    chat_id: ChatId::parse_str(chat_id)?,
                     agent_id: None,
                 },
                 self.cancel_handoff.as_ref(),
@@ -86,8 +85,7 @@ fn scheduled_start(input: ScheduledReviewStart) -> ExecutorResult<ChatStartInput
         target,
     } = input;
     // INFALLIBLE: the runner passes back the ID the allocator produced.
-    let chat_id =
-        parse_chat_id(&Value::String(chat_id)).expect("an allocated chat ID is canonical");
+    let chat_id = ChatId::parse_str(&chat_id).expect("an allocated chat ID is canonical");
     let agent_settings = parse_agent_settings_by_id(target.agent_settings_by_id.as_value())
         .and_then(|mut settings| settings.shift_remove(&target.agent_id));
     let ordered_preamble_ids = match target.preamble_choice {

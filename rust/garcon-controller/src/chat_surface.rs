@@ -2,7 +2,10 @@
 
 mod artifacts;
 mod carryover;
+mod commands;
 mod fork_handoff;
+mod metadata_changes;
+mod preamble_changes;
 mod runtime_binding;
 mod settings_changes;
 mod startup;
@@ -13,6 +16,7 @@ pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surf
 use std::{collections::HashSet, path::Path, rc::Rc};
 
 use async_trait::async_trait;
+use garcon_base::subscription::Subscription;
 use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
@@ -57,7 +61,7 @@ use garcon_http::{
         combined_messages::{CombinedMessageRoutes, create_combined_message_routes},
     },
     server_event_wiring::{ServerEventWiring, ServerEventWiringDeps},
-    ws::{BrowserChatServices, BrowserSockets, ChatSessionStateHandler, ChatSubscribeHandler},
+    ws::{BrowserSockets, CHAT_TOPIC, ChatSessionStateHandler, ChatSubscribeHandler},
 };
 use garcon_interface::{
     host::AgentLogger, resources::ExecutorResult, transcript::AgentTranscriptSourceLocation,
@@ -216,7 +220,9 @@ pub(crate) struct ChatReadSurface {
     pub processing: Rc<ChatProcessingActivity>,
     pub resend_candidates: Rc<ResendCandidates>,
     pub feeds: Rc<ChatTransientFeedStore>,
-    pub socket: BrowserChatServices,
+    pub last_selected: Rc<InMemoryLastSelectedChatState>,
+    pub subscriptions: Rc<ChatSubscribeHandler>,
+    pub session_state: Rc<ChatSessionStateHandler>,
 }
 
 impl ChatReadStartup {
@@ -369,11 +375,6 @@ impl ChatReadStartup {
             feeds: feeds.clone(),
             resend_candidates: resend_candidates.clone(),
         });
-        let socket = BrowserChatServices {
-            subscriptions,
-            session_state,
-            reload: None,
-        };
         Ok(ChatReadSurface {
             routes,
             projector,
@@ -383,7 +384,9 @@ impl ChatReadStartup {
             processing,
             resend_candidates,
             feeds,
-            socket,
+            last_selected: selection,
+            subscriptions,
+            session_state,
         })
     }
 }
@@ -396,7 +399,7 @@ impl ChatReadSurface {
         agents: &Rc<AgentRegistry>,
         sockets: &Rc<BrowserSockets>,
         activities: Rc<ActivityTracker>,
-    ) -> (Rc<ServerEventWiring>, Box<dyn Fn()>) {
+    ) -> (Rc<ServerEventWiring>, Subscription) {
         let wiring = ServerEventWiring::new(ServerEventWiringDeps {
             registry,
             metadata: self.metadata.clone(),
@@ -417,7 +420,7 @@ impl ChatReadSurface {
                 let sockets = Rc::downgrade(sockets);
                 Rc::new(move |event| {
                     if let Some(sockets) = sockets.upgrade() {
-                        sockets.publish("chat", &serde_json::to_vec(&event)?.into());
+                        sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
                     }
                     Ok(())
                 })
@@ -426,7 +429,7 @@ impl ChatReadSurface {
                 let sockets = Rc::downgrade(sockets);
                 Rc::new(move |event| {
                     if let Some(sockets) = sockets.upgrade() {
-                        sockets.publish("chat", &serde_json::to_vec(&event)?.into());
+                        sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
                     }
                     Ok(())
                 })

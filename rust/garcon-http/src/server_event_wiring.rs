@@ -6,7 +6,7 @@ mod task_queue;
 use std::rc::Rc;
 
 use futures::future::{FutureExt, LocalBoxFuture};
-use garcon_base::event_loop_stalls::ActivityTracker;
+use garcon_base::{event_loop_stalls::ActivityTracker, subscription::Subscription};
 use garcon_chats::{
     chat_activity_status::project_chat_activity_status,
     chat_message_reader::ResendCandidates,
@@ -17,7 +17,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_activity::ChatRunOutcome,
-    chat_id::{ChatId, parse_chat_id},
+    chat_id::ChatId,
     chat_transient_feed::ChatTransientFeedMutation,
     chat_types::{ChatMessage, ChatProcessingPhase},
     ws_events::{
@@ -41,7 +41,6 @@ use garcon_ledger::{
         TranscriptCommitEvent, TranscriptLedgerService,
     },
 };
-use serde_json::Value;
 
 use task_queue::ChatTaskQueue;
 
@@ -84,9 +83,9 @@ impl ServerEventWiring {
         self: &Rc<Self>,
         agents: &AgentRegistry,
         ledger: &TranscriptLedgerService,
-    ) -> Box<dyn Fn()> {
+    ) -> Subscription {
         let events = Rc::downgrade(self);
-        agents.on_transcript_committed(Rc::new(move |event| {
+        let transcript = agents.subscribe_transcript_commits(Rc::new(move |event| {
             ListenerWork::Synchronous(
                 events
                     .upgrade()
@@ -116,9 +115,10 @@ impl ServerEventWiring {
                     )
                 })
             }));
-        Box::new(move || {
+        Subscription::new(move || {
             off_actionability();
             off_retired();
+            drop(transcript);
         })
     }
 
@@ -143,7 +143,7 @@ impl ServerEventWiring {
         control: &PermissionControl<'_>,
     ) -> ExecutorResult<()> {
         if let Some(mutation) = self.deps.feeds.retire_permission(control) {
-            let chat_id = parse_chat_id(&Value::String(mutation.chat_id.clone()))?;
+            let chat_id = ChatId::parse_str(&mutation.chat_id)?;
             self.schedule_transient_mutation(chat_id, mutation);
         }
         Ok(())
@@ -159,7 +159,7 @@ impl ServerEventWiring {
             .feeds
             .apply_permission_actionability(control, actionability)
         {
-            let chat_id = parse_chat_id(&Value::String(control.chat_id.into()))?;
+            let chat_id = ChatId::parse_str(control.chat_id)?;
             let wiring = Rc::clone(self);
             drop(self.queue.schedule(
                 chat_id.as_str(),
@@ -216,7 +216,7 @@ impl ServerEventWiring {
             | TranscriptCommitEvent::RunEnded { chat_id, .. }
             | TranscriptCommitEvent::ViewReplaced { chat_id, .. } => chat_id,
         };
-        let chat_id = parse_chat_id(&Value::String(chat_id.clone()))?;
+        let chat_id = ChatId::parse_str(chat_id)?;
         if let TranscriptCommitEvent::Rows { rows, .. } = event.as_ref()
             && rows.iter().any(|row| {
                 matches!(

@@ -1,17 +1,25 @@
 use std::{error::Error, rc::Rc};
 
 use garcon_base::log::{Logger, create_logger};
-use garcon_contract::ws_events::SnippetsInvalidatedMessage;
+use garcon_contract::{
+    project_resolution::{ProjectInspectOptions, ProjectInspector, ProjectResolution},
+    ws_events::{PreamblesInvalidatedMessage, SnippetsInvalidatedMessage},
+};
+use garcon_execution::executor_manager::ExecutorManager;
+use garcon_http::ws::CHAT_TOPIC;
 use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
+        chat_preambles::create_chat_preamble_routes,
         commands::create_commands_routes,
-        preambles::create_preamble_routes,
+        preambles::{create_preamble_mutation_routes, create_preamble_routes},
         snippets::{create_snippet_mutation_routes, create_snippet_routes},
     },
 };
-use garcon_js::Clock;
+use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_js::{Clock, OptionalNullable};
+use garcon_stores::preambles::service::PreambleService;
 use garcon_stores::snippets::{
     service::{SnippetChat, SnippetService},
     setup::{SnippetAndPreambleStores, initialize_snippet_and_preamble_stores},
@@ -68,16 +76,36 @@ impl CatalogConfiguration {
                     })
                 }
             }),
-            clock,
+            clock: clock.clone(),
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
             on_invalidated: Rc::new({
                 let sockets = chats.sockets.clone();
                 move |reason| match serde_json::to_vec(&SnippetsInvalidatedMessage::new(reason)) {
                     Ok(payload) => {
-                        sockets.publish("chat", &payload.into());
+                        sockets.publish(CHAT_TOPIC, &payload.into());
                     }
                     Err(error) => create_logger("snippets").error(&format!(
                         "Failed to serialize snippets invalidation: {error}"
+                    )),
+                }
+            }),
+        });
+        let inspect = Rc::new(CatalogProjectInspector(chats.execution.manager.clone()));
+        let preambles = Rc::new(PreambleService {
+            store: self.stores.preambles.clone(),
+            inspect_project: inspect.clone(),
+            short_names: self.short_names.clone(),
+            retain: chats.execution.retain_executor_references.clone(),
+            clock,
+            new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
+            on_invalidated: Rc::new({
+                let sockets = chats.sockets.clone();
+                move |reason| match serde_json::to_vec(&PreamblesInvalidatedMessage::new(reason)) {
+                    Ok(payload) => {
+                        sockets.publish(CHAT_TOPIC, &payload.into());
+                    }
+                    Err(error) => create_logger("preambles").error(&format!(
+                        "Failed to serialize preambles invalidation: {error}"
                     )),
                 }
             }),
@@ -91,11 +119,39 @@ impl CatalogConfiguration {
             &create_snippet_routes(&self.stores.snippets),
             &create_snippet_mutation_routes(&snippets),
             &create_preamble_routes(&self.stores.preambles),
+            &create_preamble_mutation_routes(&preambles),
+            &create_chat_preamble_routes(
+                &chats.preamble_selection,
+                self.stores.preambles.clone(),
+                inspect,
+            ),
         ])?)
     }
 
     pub async fn drain(&self) {
         self.short_names.drain().await;
         self.stores.snippets.drain().await;
+        self.stores.preambles.drain().await;
+    }
+}
+
+struct CatalogProjectInspector(Rc<ExecutorManager>);
+
+#[async_trait::async_trait(?Send)]
+impl ProjectInspector for CatalogProjectInspector {
+    async fn inspect(
+        &self,
+        path: String,
+        executor: OptionalNullable<String>,
+        options: Option<ProjectInspectOptions>,
+    ) -> ExecutorResult<ProjectResolution> {
+        let options = options.map(|options| ExecutorCallOptions {
+            signal: options.signal,
+            timeout_ms: options.timeout_ms,
+            dispatch_deadline: options.dispatch_deadline,
+        });
+        self.0
+            .inspect_project(path, executor.as_deref(), options)
+            .await
     }
 }

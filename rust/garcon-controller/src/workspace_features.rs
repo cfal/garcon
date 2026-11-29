@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, create_logger},
-    subscription::{ListenerRegistration, Subscription},
+    subscription::Subscription,
 };
 use garcon_chats::{
     chat_id_allocator::ChatIdAllocator,
@@ -27,7 +27,7 @@ use garcon_http::{
         pull_request_reviews::create_pull_request_review_routes,
         telegram::{TelegramRouteServices, create_telegram_routes},
     },
-    ws::BrowserSockets,
+    ws::{BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::Clock;
@@ -62,6 +62,7 @@ pub struct WorkspaceFeaturesOptions<'a> {
     pub workspace: &'a Path,
     pub execution: &'a ExecutionHandles,
     pub registry: Rc<ChatRegistry>,
+    pub chat_ids: Rc<ChatIdAllocator>,
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub sockets: Rc<BrowserSockets>,
@@ -83,7 +84,6 @@ pub struct WorkspaceFeatures {
 
 struct Observers {
     _reviews: [Subscription; 2],
-    _attention: [Subscription; 5],
     _tracker: Rc<AttentionTracker>,
     _settings_broadcast: SettingsBroadcast,
 }
@@ -95,6 +95,7 @@ pub fn compose_workspace_features(
         workspace,
         execution,
         registry,
+        chat_ids,
         settings,
         metadata,
         sockets,
@@ -116,7 +117,7 @@ pub fn compose_workspace_features(
             commands: Rc::new(WorkspaceReviewCommands {
                 start: execution.start_commands.clone(),
                 session: execution.session_commands.clone(),
-                chat_ids: Rc::new(ChatIdAllocator::new(clock.clone())),
+                chat_ids,
                 chats: registry.clone(),
                 settings: settings.clone(),
                 cancel_handoff: Rc::new({
@@ -136,7 +137,7 @@ pub fn compose_workspace_features(
         },
     ));
     // Reviews are unavailable while their storage is, so a failed read is not a failed commit.
-    let off_transcript = execution.registry.on_transcript_committed(Rc::new({
+    let off_transcript = execution.registry.subscribe_transcript_commits(Rc::new({
         let reviews = Rc::downgrade(&reviews);
         move |event| {
             if let Some(reviews) = reviews.upgrade() {
@@ -146,7 +147,7 @@ pub fn compose_workspace_features(
         }
     }));
     let notifier = Rc::new(TelegramNotifier::new(telegram.bot_token()));
-    let (tracker, attention) = AttentionTracker::attach(
+    let tracker = AttentionTracker::attach(
         WorkspaceAttentionHost {
             settings: settings.clone(),
             telegram_settings: telegram.clone(),
@@ -178,14 +179,14 @@ pub fn compose_workspace_features(
             let sockets = Rc::downgrade(&sockets);
             move |payload| {
                 if let Some(sockets) = sockets.upgrade() {
-                    sockets.publish("chat", &payload.into());
+                    sockets.publish(CHAT_TOPIC, &payload.into());
                 }
             }
         }),
     );
     // The original settles a review's chat removal in a background task, so a
     // failed read is logged and never fails the removal itself.
-    let off_chat_removed = registry.subscribe(Rc::new({
+    let off_chat_removed = registry.subscribe_scoped(Rc::new({
         let reviews = Rc::downgrade(&reviews);
         move |event| {
             if let RegistryEvent::ChatRemoved(chat, _) = event
@@ -199,8 +200,7 @@ pub fn compose_workspace_features(
         }
     }));
     let observers = Observers {
-        _reviews: [off_transcript, off_chat_removed].map(ListenerRegistration::into_subscription),
-        _attention: attention,
+        _reviews: [off_transcript, off_chat_removed],
         _tracker: tracker,
         _settings_broadcast: settings_broadcast,
     };
@@ -259,7 +259,7 @@ fn invalidated(sockets: &Rc<BrowserSockets>) -> Rc<dyn Fn(u64) -> ExecutorResult
     Rc::new(move |revision| {
         if let Some(sockets) = sockets.upgrade() {
             let payload = serde_json::to_vec(&PullRequestReviewsInvalidatedMessage::new(revision))?;
-            sockets.publish("chat", &payload.into());
+            sockets.publish(CHAT_TOPIC, &payload.into());
         }
         Ok(())
     })

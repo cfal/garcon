@@ -12,7 +12,7 @@ pub use adoption::AdoptionChatRegistry;
 pub(crate) use adoption::registered_transcript_chat;
 pub use transcript_commits::RegistryTranscriptListener;
 
-use std::{cell::RefCell, rc::Rc};
+use std::rc::Rc;
 
 use garcon_base::log::Logger;
 use garcon_chats::registry_contracts::ChatRegistryEntry;
@@ -48,7 +48,7 @@ pub struct AgentRegistry {
     get_carry_over_revision: Rc<RegistryCarryOverRevision>,
     logger: Rc<dyn Logger>,
     events: AgentEventBus,
-    transcript_listeners: Rc<RefCell<Vec<Rc<RegistryTranscriptListener>>>>,
+    transcript_listeners: crate::listener_dispatch::LiveListeners<RegistryTranscriptListener>,
 }
 
 impl AgentRegistry {
@@ -66,7 +66,7 @@ impl AgentRegistry {
             get_carry_over_revision: options.get_carry_over_revision,
             logger: options.logger,
             events: AgentEventBus::new(),
-            transcript_listeners: Rc::default(),
+            transcript_listeners: Default::default(),
         }
     }
 

@@ -2,7 +2,7 @@
 
 use garcon_base::{
     log::{Logger, create_logger},
-    subscription::{ListenerRegistration, Subscription},
+    subscription::Subscription,
 };
 use garcon_chats::{
     chat_title::resolve_chat_title,
@@ -11,7 +11,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     agents::AgentExecutionPolicy,
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     chat_stop::{ChatStopOutcome, is_abort_acknowledged},
     chat_types::{ChatMessage, ToolUseChatMessage},
 };
@@ -27,7 +27,6 @@ use garcon_ledger::{
 };
 use garcon_stores::{settings::SettingsStore, telegram_settings_store::TelegramSettingsStore};
 use indexmap::{IndexMap, IndexSet};
-use serde_json::Value;
 use std::{borrow::Cow, cell::RefCell, error::Error, future::Future, pin::Pin, rc::Rc};
 use tokio::task::spawn_local;
 
@@ -102,7 +101,7 @@ impl AttentionHost for WorkspaceAttentionHost {
     }
 
     fn first_message(&self, id: &str) -> Option<String> {
-        let id = parse_chat_id(&Value::String(id.to_owned())).ok()?;
+        let id = ChatId::parse_str(id).ok()?;
         self.metadata
             .get_chat_metadata(&id)
             .map(|metadata| metadata.first_message)
@@ -163,6 +162,7 @@ pub struct AttentionTracker {
     telegram: Rc<dyn AttentionTelegram>,
     logger: Rc<dyn Logger>,
     state: RefCell<State>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl AttentionTracker {
@@ -172,49 +172,53 @@ impl AttentionTracker {
             telegram,
             logger: Rc::new(create_logger("notifications:attention-tracker")),
             state: RefCell::default(),
+            _subscriptions: Vec::new(),
         }
     }
 
+    /// Returns the tracker that the controller retains for its workspace lifetime.
     pub fn attach(
         host: WorkspaceAttentionHost,
         telegram: Rc<TelegramNotifier>,
         agents: &AgentRegistry,
         queue: &ChatExecutionCoordinator,
-    ) -> (Rc<Self>, [Subscription; 5]) {
+    ) -> Rc<Self> {
         let chats = host.chats.clone();
-        let tracker = Rc::new(Self::new(Rc::new(host), telegram));
-        let subscriptions = tracker.subscribe(agents, queue, &chats);
-        (tracker, subscriptions)
+        Rc::new_cyclic(|owner| {
+            let mut tracker = Self::new(Rc::new(host), telegram);
+            tracker._subscriptions = Self::subscribe(owner, agents, queue, &chats).into();
+            tracker
+        })
     }
 
     fn subscribe(
-        self: &Rc<Self>,
+        owner: &std::rc::Weak<Self>,
         agents: &AgentRegistry,
         queue: &ChatExecutionCoordinator,
-        chats: &ChatRegistry,
+        chats: &Rc<ChatRegistry>,
     ) -> [Subscription; 5] {
-        let tracker = Rc::downgrade(self);
-        let transcript = agents.on_transcript_committed(Rc::new(move |event| {
+        let tracker = owner.clone();
+        let transcript = agents.subscribe_transcript_commits(Rc::new(move |event| {
             if let Some(tracker) = tracker.upgrade() {
                 tracker.transcript_committed(event);
             }
             ListenerWork::Synchronous(Ok(()))
         }));
-        let tracker = Rc::downgrade(self);
+        let tracker = owner.clone();
         let idle = queue.on_chat_idle(move |chat| {
             if let Some(tracker) = tracker.upgrade() {
                 tracker.chat_idle(chat);
             }
             Ok(())
         });
-        let tracker = Rc::downgrade(self);
+        let tracker = owner.clone();
         let failed = queue.on_turn_failed(move |chat, message, options| {
             if let Some(tracker) = tracker.upgrade() {
                 tracker.turn_failed(chat, message, options.turn_id.as_deref());
             }
             Ok(())
         });
-        let tracker = Rc::downgrade(self);
+        let tracker = owner.clone();
         let stopped = queue.on_session_stopped(move |chat, outcome, _, turn| {
             if let Some(tracker) = tracker.upgrade() {
                 tracker.session_stopped(
@@ -225,8 +229,8 @@ impl AttentionTracker {
             }
             Ok(())
         });
-        let tracker = Rc::downgrade(self);
-        let removed = chats.subscribe(Rc::new(move |event| {
+        let tracker = owner.clone();
+        let removed = chats.subscribe_scoped(Rc::new(move |event| {
             if let RegistryEvent::ChatRemoved(chat, _) = event
                 && let Some(tracker) = tracker.upgrade()
             {
@@ -234,7 +238,7 @@ impl AttentionTracker {
             }
             Ok(())
         }));
-        [transcript, idle, failed, stopped, removed].map(ListenerRegistration::into_subscription)
+        [transcript, idle, failed, stopped, removed]
     }
 
     pub fn transcript_committed(&self, event: &TranscriptCommitEvent) {

@@ -1,11 +1,14 @@
 use std::rc::Rc;
 
-use garcon_base::subscription::Subscription;
-use garcon_contract::ws_events::{
-    ChatListInvalidationReason, ChatListRefreshRequestedMessage, ChatTitleUpdatedMessage,
-    ServerWsMessage,
+use garcon_base::{
+    log::{Logger, create_logger},
+    subscription::Subscription,
 };
-use garcon_http::ws::BrowserSockets;
+use garcon_contract::ws_events::{
+    ChatListRefreshRequestedMessage, ChatTitleUpdatedMessage, ServerWsMessage,
+    is_chat_list_invalidation_reason,
+};
+use garcon_http::ws::{BrowserSockets, CHAT_TOPIC};
 use garcon_stores::settings::{SettingsChange, SettingsStore};
 
 pub(super) fn wire_settings_changes(
@@ -13,11 +16,20 @@ pub(super) fn wire_settings_changes(
     sockets: &Rc<BrowserSockets>,
 ) -> Subscription {
     let sockets = Rc::downgrade(sockets);
+    let logger = create_logger("server");
     Subscription::new(settings.on_change(Rc::new(move |change| {
         let event = match change {
-            SettingsChange::List { reason, chat_id } if reason == "archive-toggled" => {
+            SettingsChange::List { reason, chat_id } => {
+                let Some(reason) =
+                    is_chat_list_invalidation_reason(&serde_json::Value::String(reason.clone()))
+                else {
+                    logger.warn(&format!(
+                        "server: skipped unknown chat list invalidation reason: {reason}"
+                    ));
+                    return Ok(());
+                };
                 ServerWsMessage::ChatListRefreshRequested(ChatListRefreshRequestedMessage::new(
-                    ChatListInvalidationReason::ArchiveToggled,
+                    reason,
                     Some(chat_id.clone()),
                 ))
             }
@@ -27,7 +39,7 @@ pub(super) fn wire_settings_changes(
             _ => return Ok(()),
         };
         if let Some(sockets) = sockets.upgrade() {
-            sockets.publish("chat", &serde_json::to_vec(&event)?.into());
+            sockets.publish(CHAT_TOPIC, &serde_json::to_vec(&event)?.into());
         }
         Ok(())
     })))

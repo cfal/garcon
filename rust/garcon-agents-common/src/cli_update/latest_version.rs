@@ -12,7 +12,7 @@ use futures::{
 };
 use garcon_js::{
     clock::{Clock, SystemClock},
-    json,
+    encode_uri_component, json,
 };
 use serde_json::Value;
 
@@ -160,24 +160,6 @@ async fn fetch_npm_registry_version(package_name: &str) -> Option<String> {
     .await?;
     let body: Value = json::from_str(&body).ok()?;
     body.get("version")?.as_str().map(str::to_owned)
-}
-
-fn encode_uri_component(value: &str) -> String {
-    use std::fmt::Write;
-    let mut encoded = String::new();
-    for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric()
-            || matches!(
-                byte,
-                b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
-            )
-        {
-            encoded.push(char::from(byte));
-        } else {
-            let _ = write!(encoded, "%{byte:02X}");
-        }
-    }
-    encoded
 }
 
 pub fn homebrew_latest_version(

@@ -21,7 +21,11 @@ use garcon_contract::{
 use garcon_execution::scheduled_prompts::scheduler::{
     ScheduledPromptCreationResult, ScheduledPromptScheduler,
 };
-use garcon_js::{Clock, is_safe_integer, json::as_number, trim};
+use garcon_js::{
+    Clock, is_safe_integer,
+    json::{as_number, is_truthy},
+    trim,
+};
 use garcon_stores::scheduled_prompts::store::ScheduledPromptDomainError;
 use http::{Method, StatusCode};
 use serde_json::Value;
@@ -181,18 +185,6 @@ pub fn create_scheduled_prompt_routes(
     routes
 }
 
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::Number(_) => {
-            as_number(value).is_some_and(|number| number != 0.0 && !number.is_nan())
-        }
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 async fn mutate(
     scheduler: &Rc<ScheduledPromptScheduler>,
     action: ScheduledPromptRoute,
@@ -203,7 +195,7 @@ async fn mutate(
     let definition = &body["scheduledPrompt"];
     let snapshot = match action {
         ScheduledPromptRoute::Create => {
-            let Some(revision) = revision.filter(|_| truthy(definition)) else {
+            let Some(revision) = revision.filter(|_| is_truthy(definition)) else {
                 return validation_failed("expectedRevision and scheduledPrompt are required");
             };
             return created(scheduler.create(revision, definition).await?);
@@ -215,7 +207,8 @@ async fn mutate(
             return created(scheduler.schedule_in(body, None).await?);
         }
         ScheduledPromptRoute::Update => {
-            let (Some(revision), Some(id)) = (revision.filter(|_| truthy(definition)), id) else {
+            let (Some(revision), Some(id)) = (revision.filter(|_| is_truthy(definition)), id)
+            else {
                 return validation_failed("expectedRevision, id, and scheduledPrompt are required");
             };
             scheduler.update(id, revision, definition).await?

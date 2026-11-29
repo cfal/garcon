@@ -17,12 +17,11 @@ use garcon_contract::{
         ChatCarryOverDetailsDto, ChatCarryOverHandoffDto, ChatCarryOverSegmentDto,
         ChatDetailsResponse, ChatTranscriptSourceDto,
     },
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     error_codes::ErrorCode,
 };
 use garcon_interface::{resources::ExecutorResult, transcript::AgentTranscriptSourceLocation};
 use http::{Method, StatusCode};
-use serde_json::Value;
 use url::Url;
 
 use crate::{
@@ -78,7 +77,7 @@ impl ChatDetailsRoutes {
                 false,
             )
         })?;
-        let chat_id = parse_chat_id(&Value::String(raw_id))?;
+        let chat_id = ChatId::parse_str(&raw_id)?;
         let metadata = self.metadata.get_chat_metadata(&chat_id);
         let source = self
             .sources

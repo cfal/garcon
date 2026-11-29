@@ -1,17 +1,20 @@
 use std::{cell::RefCell, rc::Rc};
 
-use garcon_base::log::{Logger, create_logger};
+use garcon_base::{
+    log::{Logger, create_logger},
+    subscription::Subscription,
+};
 use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
 use garcon_contract::ws_events::ExecutorsChangedMessage;
 use garcon_execution::executor_manager::ExecutorManager;
-use garcon_http::ws::BrowserSockets;
+use garcon_http::ws::{BrowserSockets, CHAT_TOPIC};
 use garcon_stores::{
     api_providers::assignments::ApiProviderAssignmentStore, settings::SettingsStore,
 };
 use tokio_util::task::TaskTracker;
 
 pub(super) struct ExecutorChanges {
-    unsubscribe: Box<dyn Fn()>,
+    subscription: Subscription,
     tasks: TaskTracker,
 }
 
@@ -86,7 +89,7 @@ impl ExecutorChanges {
                 if let Some(sockets) = sockets.upgrade() {
                     match serde_json::to_vec(&ExecutorsChangedMessage::new(manager.list_wire())) {
                         Ok(payload) => {
-                            sockets.publish("chat", &payload.into());
+                            sockets.publish(CHAT_TOPIC, &payload.into());
                         }
                         Err(error) => {
                             logger.error(&format!("Could not serialize executor changes: {error}"))
@@ -95,11 +98,14 @@ impl ExecutorChanges {
                 }
             }
         }));
-        Self { unsubscribe, tasks }
+        Self {
+            subscription: Subscription::new(unsubscribe),
+            tasks,
+        }
     }
 
     pub(super) async fn stop(self) {
-        (self.unsubscribe)();
+        drop(self.subscription);
         self.tasks.close();
         self.tasks.wait().await;
     }

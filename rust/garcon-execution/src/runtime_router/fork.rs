@@ -5,8 +5,8 @@ use std::{error::Error, rc::Rc};
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::{DomainError, transcript_unavailable_message},
+    errors::abort_error,
     executor_disconnect::as_agent_integration_error,
-    generation_limits::abort_error,
 };
 use garcon_chats::carryover::segments::carry_over_revision;
 use garcon_contract::error_codes::ErrorCode;

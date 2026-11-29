@@ -4,6 +4,7 @@ use std::{future::Future, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
+use garcon_base::errors::abort_error;
 use garcon_chats::carryover::compaction::{CarryOverCompactionAgents, CompactionSelection};
 use garcon_contract::settings::GenerationSelectionUiSettings;
 use tokio_util::sync::CancellationToken;
@@ -13,7 +14,7 @@ use crate::{
     directory::AgentDirectory,
     generation_config_source::{AgentGenerationSource, resolve_generation_context_for_selection},
     generation_effective::{EffectiveGenerationConfig, resolve_effective_generation_config},
-    generation_limits::{GenerationRequestSignal, abort_error, create_generation_request_signal},
+    generation_limits::{GenerationRequestSignal, create_generation_request_signal},
     runtime_router::{SingleQueryOptions, SingleQueryService},
     session_loss_retry::{SessionLossRetrySignal, retry_after_session_loss},
     types::ExecutionOperationResult,

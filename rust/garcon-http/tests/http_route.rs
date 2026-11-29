@@ -258,16 +258,11 @@ async fn only_recognized_unported_routes_return_the_marker_and_are_logged() {
             let log = root.path().join("unported.log");
             let mut config = options(Rc::new(Cell::new(false)), false);
             config.unported_log = Some(log.clone());
-            let router = HttpRouter::new(
-                compose_routes::RouteMap::new(),
-                config,
-                Rc::new(FixtureAuth),
-            )
-            .unwrap();
+            let router = HttpRouter::new(unported_fixture(), config, Rc::new(FixtureAuth)).unwrap();
             let (addr, shutdown) = start(router).await;
             for (method, path) in [
-                ("POST", "/wrong/api/v1/tickets/project-default"),
-                ("PUT", "/tools/api/v1/tickets/project-default"),
+                ("POST", "/wrong/api/v1/unported-fixture"),
+                ("PUT", "/tools/api/v1/unported-fixture"),
                 ("GET", "/tools/unknown"),
             ] {
                 let result = exchange(addr, method, path, HOST).await;
@@ -275,25 +270,18 @@ async fn only_recognized_unported_routes_return_the_marker_and_are_logged() {
                 assert!(result.ends_with("\r\n\r\nNot found"), "{result}");
                 assert!(!result.contains("x-garcon-rs-unported:"), "{result}");
             }
-            let result =
-                exchange(addr, "POST", "/tools/api/v1/tickets/project-default", HOST).await;
+            let result = exchange(addr, "POST", "/tools/api/v1/unported-fixture", HOST).await;
             assert!(result.starts_with("HTTP/1.1 401 "), "{result}");
             assert!(result.contains("cache-control: no-store"), "{result}");
             let duplicate = format!("{AUTHORIZED}Authorization: Bearer surplus\r\n");
-            let result = exchange(
-                addr,
-                "POST",
-                "/tools/api/v1/tickets/project-default",
-                &duplicate,
-            )
-            .await;
+            let result = exchange(addr, "POST", "/tools/api/v1/unported-fixture", &duplicate).await;
             assert!(result.starts_with("HTTP/1.1 401 "), "{result}");
             assert!(result.contains("AUTH_SESSION_INVALID"), "{result}");
             assert!(!log.exists());
             let result = exchange(
                 addr,
                 "POST",
-                "/tools/api/v1/tickets/project-default?project=default",
+                "/tools/api/v1/unported-fixture?project=default",
                 AUTHORIZED,
             )
             .await;
@@ -302,11 +290,25 @@ async fn only_recognized_unported_routes_return_the_marker_and_are_logged() {
             assert!(result.ends_with(r#"{"error":"not ported"}"#), "{result}");
             assert_eq!(
                 tokio::fs::read_to_string(log).await.unwrap(),
-                "POST /tools/api/v1/tickets/project-default\n"
+                "POST /tools/api/v1/unported-fixture\n"
             );
             shutdown.cancel();
         })
         .await;
+}
+
+fn unported_fixture() -> compose_routes::RouteMap<Route> {
+    compose_routes::RouteMap::from([(
+        "/api/v1/unported-fixture".into(),
+        [(
+            Method::POST,
+            Route::Unported(RouteMetadata {
+                no_store: true,
+                ..Default::default()
+            }),
+        )]
+        .into(),
+    )])
 }
 
 #[tokio::test]
@@ -326,10 +328,8 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
                 assert!(context.principal.is_none());
                 Ok(Response::new(Some(Bytes::from_static(b"public"))))
             });
-            let routes = compose_routes::RouteMap::from([(
-                "/fixture".into(),
-                [(Method::GET, public)].into(),
-            )]);
+            let mut routes = unported_fixture();
+            routes.insert("/fixture".into(), [(Method::GET, public)].into());
             let router = HttpRouter::new(
                 routes,
                 options(closing.clone(), false),
@@ -353,7 +353,7 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
             let result = exchange(
                 addr,
                 "POST",
-                "/tools/api/v1/tickets/project-default",
+                "/tools/api/v1/unported-fixture",
                 "Host: a b\r\n",
             )
             .await;
@@ -361,7 +361,7 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
             let result = exchange(
                 addr,
                 "POST",
-                "/tools/api/v1/tickets/project-default",
+                "/tools/api/v1/unported-fixture",
                 &format!("{AUTHORIZED}{CLI_SERVER_INSTANCE_HEADER}: obsolete\r\n"),
             )
             .await;
@@ -512,6 +512,23 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     let registry = garcon_chats::store::ChatRegistry::open(config.path())
         .await
         .unwrap();
+    let metadata = LocalSet::new()
+        .run_until(garcon_chats::metadata_store::MetadataIndex::open(
+            registry.clone(),
+            Rc::new(
+                garcon_chats::metadata_store::ledger_transcript_source::LedgerMetadataSource::new(
+                    Rc::new(
+                        garcon_ledger::store::TranscriptLedgerStore::new(
+                            directory,
+                            Default::default(),
+                        )
+                        .unwrap(),
+                    ),
+                ),
+            ),
+            Default::default(),
+        ))
+        .await;
     let settings = garcon_stores::settings::SettingsStore::open(directory, Default::default())
         .await
         .unwrap();
@@ -551,12 +568,15 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     let routes = compose_routes::compose_routes([
         &edge_routes,
         &routes::api_providers::create_api_provider_routes(providers),
-        &routes::chat_archive::create_chat_archive_routes(
-            &registry,
-            &settings,
-            &Rc::new(garcon_base::KeyedLock::new()),
-            &tokio_util::task::TaskTracker::new(),
-        ),
+        &Rc::new(routes::chat_order::ChatOrderRoutes {
+            registry: registry.clone(),
+            settings: settings.clone(),
+            metadata,
+            chat_mutation_lock: Rc::new(garcon_base::KeyedLock::new()),
+            pending: tokio_util::task::TaskTracker::new(),
+        })
+        .routes(),
+        &routes::chat_read::create_chat_read_routes(&registry, Rc::new(garcon_js::SystemClock)),
         &routes::chat_boards::create_chat_board_routes(&boards),
         &routes::chat_canvases::create_canvas_routes(&canvases),
         &routes::executors::create_executor_connection_routes(&executors, None, "/tools".into()),
@@ -599,10 +619,43 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/chats/export",
             "GET /api/v1/chats/handoff-artifact",
             "GET /api/v1/chats/messages",
+            "GET /api/v1/chats/preambles",
+            "GET /api/v1/chats/queue",
             "GET /api/v1/chats/rows",
             "GET /api/v1/chats/search/status",
             "GET /api/v1/chats/share/status",
             "GET /api/v1/chats/snapshot",
+            "GET /api/v1/chats/tags",
+            "GET /api/v1/chats/ticket-source",
+            "PATCH /api/v1/chats/tags",
+            "PATCH /api/v1/chats/tags/delta",
+            "POST /api/v1/chats/tag-transition",
+            "PUT /api/v1/chats/parent",
+            "PUT /api/v1/chats/tags",
+            "GET /api/v1/chats/turn-receipt",
+            "GET /api/v1/chats/running",
+            "GET /api/v1/chats/validate-start",
+            "POST /api/v1/chats/lookup-native-session",
+            "POST /api/v1/chats/permissions/decision",
+            "POST /api/v1/chats/stop",
+            "POST /api/v1/chats/interrupt-and-send",
+            "POST /api/v1/chats/compact",
+            "POST /api/v1/chats/clear",
+            "DELETE /api/v1/chats",
+            "PATCH /api/v1/chats/execution-settings",
+            "PATCH /api/v1/chats/model",
+            "PATCH /api/v1/chats/project-path",
+            "POST /api/v1/chats/start",
+            "POST /api/v1/chats/run",
+            "POST /api/v1/chats/steer",
+            "POST /api/v1/chats/queue/entries",
+            "PUT /api/v1/chats/queue/entries",
+            "DELETE /api/v1/chats/queue/entries",
+            "PUT /api/v1/chats/queue/entries/move",
+            "POST /api/v1/chats/queue/entries/steer",
+            "POST /api/v1/chats/queue/clear",
+            "POST /api/v1/chats/queue/pause",
+            "POST /api/v1/chats/queue/resume",
             "GET /api/v1/commands",
             "GET /api/v1/executors",
             "GET /api/v1/files/browse",
@@ -665,9 +718,17 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /shared/:token",
             "GET /shared/llm/:token",
             "GET /api/v1/terminals",
+            "POST /api/v1/tickets/project-default",
             "POST /api/v1/terminals",
             "PATCH /api/v1/terminals",
             "DELETE /api/v1/terminals",
+            "GET /api/v1/scheduled-prompts",
+            "POST /api/v1/scheduled-prompts",
+            "PUT /api/v1/scheduled-prompts",
+            "DELETE /api/v1/scheduled-prompts",
+            "PUT /api/v1/scheduled-prompts/enabled",
+            "PUT /api/v1/scheduled-prompts/reorder",
+            "POST /api/v1/scheduled-prompts/in",
             "POST /api/v1/chats/combined-messages",
             "POST /api/v1/chats/fork",
             "POST /api/v1/chats/fork-run",
@@ -678,6 +739,12 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "POST /api/v1/chats/search/navigate",
             "POST /api/v1/chats/search/rebuild",
             "POST /api/v1/chats/share",
+            "DELETE /api/v1/preambles",
+            "POST /api/v1/preambles",
+            "PUT /api/v1/preambles",
+            "PUT /api/v1/preambles/reorder",
+            "PUT /api/v1/chats/preambles",
+            "POST /api/v1/preambles/selection-preview",
             "DELETE /api/v1/snippets",
             "POST /api/v1/snippets",
             "POST /api/v1/snippets/expand",

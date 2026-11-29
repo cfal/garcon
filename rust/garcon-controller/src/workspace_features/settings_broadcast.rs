@@ -46,7 +46,7 @@ impl SettingsBroadcast {
                 Ok(())
             }
         }));
-        let off_telegram = telegram.on_changed(Rc::new({
+        let off_telegram = telegram.subscribe_changes(Rc::new({
             let weak = Rc::downgrade(&callback);
             let telegram = Rc::downgrade(telegram);
             let notifier = Rc::downgrade(notifier);
@@ -61,10 +61,7 @@ impl SettingsBroadcast {
             }
         }));
         Self {
-            _subscriptions: [
-                Subscription::new(off_settings),
-                off_telegram.into_subscription(),
-            ],
+            _subscriptions: [Subscription::new(off_settings), off_telegram],
             _callback: callback,
         }
     }

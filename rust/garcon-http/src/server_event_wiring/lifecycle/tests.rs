@@ -279,7 +279,7 @@ struct Fixture {
     commands: Rc<CommandLedger>,
     processing: Rc<Processing>,
     clock: Rc<ManualClock>,
-    unsubscribe: [Box<dyn Fn()>; 2],
+    subscriptions: [Subscription; 3],
 }
 
 impl Fixture {
@@ -348,7 +348,7 @@ impl Fixture {
         let agents = agents(ledger.clone());
         let coordinator = coordinator(clock.clone());
         let commands = Rc::new(CommandLedger::new(Default::default(), clock.clone()).unwrap());
-        wiring
+        let execution_events = wiring
             .wire_execution(
                 &coordinator,
                 &agents,
@@ -357,9 +357,10 @@ impl Fixture {
                 Rc::new(|_| {}),
             )
             .unwrap();
-        let unsubscribe = [
+        let subscriptions = [
             wiring.wire_transcript(&agents, &ledger),
-            agents.bind_transcript_commits(&ledger, commands.clone()),
+            execution_events,
+            Subscription::new(agents.bind_transcript_commits(&ledger, commands.clone())),
         ];
         Self {
             events,
@@ -372,7 +373,7 @@ impl Fixture {
             commands,
             processing,
             clock,
-            unsubscribe,
+            subscriptions,
         }
     }
 
@@ -444,12 +445,74 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        for unsubscribe in &self.unsubscribe {
-            unsubscribe();
-        }
-    }
+#[tokio::test]
+async fn releasing_event_subscriptions_stops_fanout_while_the_sources_stay_live() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            let view = fixture
+                .store
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .unwrap();
+            let append = |id| {
+                fixture
+                    .ledger
+                    .append_chat_row(
+                        CHAT,
+                        AppendChatRowInput {
+                            view_id: &view.view_id,
+                            client_message_id: id,
+                            presentation: &CliPresentation::Info,
+                            format: CliRowFormat::Plain,
+                            disclosure: CliBodyDisclosure::Expanded,
+                            title: None,
+                            content: "Synthetic transcript row",
+                        },
+                    )
+                    .unwrap();
+            };
+            append("observed");
+            fixture
+                .wiring
+                .capture_commit_fanout(&fixture.ledger, CHAT)
+                .await;
+            fixture.agents.events().publish_session(CHAT).await;
+            assert!(
+                fixture
+                    .events
+                    .borrow()
+                    .iter()
+                    .any(|event| { matches!(event, ServerWsMessage::ChatMessages(_)) })
+            );
+            assert!(
+                fixture
+                    .events
+                    .borrow()
+                    .iter()
+                    .any(|event| { matches!(event, ServerWsMessage::ChatSessionCreated(_)) })
+            );
+
+            let [transcript, execution, _bridge] = fixture.subscriptions;
+            drop((transcript, execution));
+            fixture.events.borrow_mut().clear();
+            append("unobserved");
+            fixture
+                .wiring
+                .capture_commit_fanout(&fixture.ledger, CHAT)
+                .await;
+            fixture.agents.events().publish_session(CHAT).await;
+            fixture.wiring.wait_for_idle().await.unwrap();
+            assert!(fixture.events.borrow().is_empty());
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -691,7 +754,7 @@ async fn committed_message_fanout_precedes_terminal_processing_and_finished_even
             }
         }));
         let terminal = Rc::new(Notify::new());
-        agents.events().on_finished(Rc::new({
+        let _finished = agents.events().on_finished(Rc::new({
             let terminal = terminal.clone();
             move |_, _, _, _| {
                 terminal.notify_one();

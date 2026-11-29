@@ -176,14 +176,14 @@ Parallel after the core milestone.
 | --- | --- | --- | --- |
 | service-routes | Files, Git, GH, terminal routes, terminal stream, git generation, project resolution | `git-*`, `executor-files`, `executor-terminals` suites on all lanes | claimed by harness 2026-11-28. Native: Files and project resolution, GH reads; in the gate: Git reads and mutations (native replay 6,845 matched, 0 mismatching, with deterministic Git and fake-gh scenario fixtures). Open: Git generation (waits for the shared generation modules of catalog-surface), terminal HTTP and stream, the Local and remote suites once executor CRUD and chat commands are native |
 | carryover | Carryover store, compaction, token fitting, garbage collection | `carryover-*` suites; token estimates equal to `tokenx` on golden inputs | in progress: store, notices and token fitting worker merged (foundation); native compaction admission 4c30d94b9 (research). The carryover-* suites under the Rust controller are not yet run (interface) |
-| fork-handoff | Fork, agent handoff, handoff artifact, self-handoff | `fork-*`, `cross-executor-handoff`, `self-*` suites | routes mounted (foundation 4adb1f021): fork, fork-run, handoff-run and agent-handoff answer natively behind the shared command projection barrier; live handoff cancellation 3733bc646 (research). The fork-*, cross-executor-handoff and self-* suites under the Rust controller wait for the start, run and receipt mounts |
+| fork-handoff | Fork, agent handoff, handoff artifact, self-handoff | `fork-*`, `cross-executor-handoff`, `self-*` suites | routes mounted (foundation 4adb1f021, 029d069d3): fork, fork-run, handoff-run and agent-handoff answer natively behind the shared command projection barrier; live handoff cancellation 3733bc646 (research). Suites under the Rust controller pending the quadrant baseline |
 | shares-export | Share snapshots and pages, Markdown and XML export, rendering off the core thread | Suites for shares and export; `long-chat-responsiveness` | claimed by foundation 2026-11-28: the `TaskWorker` supervisor first (also used by token fitting), then transcript rendering, export (Markdown, XML), shares (snapshot, page, store), and handoff-artifact rendering. Plan requested |
 | search-surface | Search controller, settings coordinator, routes | `search-*` suites; search gate | in progress (agent-acp): search routes mounted natively; search gate pending |
-| schedules | Scheduled-prompt scheduler, dispatcher, run log, routes | `scheduled-*`, `garcon-schedule-*` suites | in progress (agent-acp): scheduled start and send admission 2efad047b; scheduler, dispatcher, run log and routes not yet mounted |
-| agent-commands | Inter-agent messages, start, resume, stop, schedule, and ticket commands, replies | `garcon-agent-*`, `delegated-*` suites | in progress (agent-pi): delegated resume and stop merged; follow-ups remain |
-| pull-request-reviews | Scanner, runner, poster, routes | `pull-request-reviews` suite | in progress (agent-opencode): domain bound to the workspace bb8b2433d; routes not yet mounted |
-| notifications | Telegram notifier, attention tracker | Ported unit tests | in progress (agent-opencode): Telegram routes ported 26a6e5289, not mounted until the settings snapshot is native |
-| catalog-surface | Agents, models, API-provider, usage, CLI-update, prompt-refinement routes, title generation | `provider-*`, `usage-*`, `agent-*` suites | routes mounted (agent-claude, scenarios): agents, models, provider utility, generation, provider profile and assignment mutations, saved searches, folders, archive, session name, Git generation. Profile DELETE stays marked until the schedule and review reference owners are composed; app settings in progress (agent-opencode); pin, read, reorder, sort (scenarios) and commands, snippets, preambles, tags, parent (agent-claude) queued |
+| schedules | Scheduled-prompt scheduler, dispatcher, run log, routes | `scheduled-*`, `garcon-schedule-*` suites | routes mounted (agent-acp c434dbb18): the seven schedule routes answer natively, 926/926; schedules and reviews share one allocator. The shell and CLI schedule suites under the Rust controller are next |
+| agent-commands | Inter-agent messages, start, resume, stop, schedule, and ticket commands, replies | `garcon-agent-*`, `delegated-*` suites | in progress (agent-pi): the command controllers are ported in garcon-chats but not yet composed into the controller, so an agent's command gets no acknowledgment under the native controller (found on ticket-source-navigation). Composition and the garcon-agent-*, delegated-* and schedule command suites under the Rust controller are next |
+| pull-request-reviews | Scanner, runner, poster, routes | `pull-request-reviews` suite | routes mounted (agent-opencode 6a653d709), 17/17 native; start-before-listen and subscription ownership fixes in progress |
+| notifications | Telegram notifier, attention tracker | Ported unit tests | routes mounted (agent-opencode 428c8538a): Telegram 164/164 native with app settings; one Telegram store owned by the controller |
+| catalog-surface | Agents, models, API-provider, usage, CLI-update, prompt-refinement routes, title generation | `provider-*`, `usage-*`, `agent-*` suites | routes mounted (agent-claude, scenarios, agent-opencode): agents, models, provider utility, generation, provider profile and assignment mutations, saved searches, folders, archive, chat order, session name, Git generation, commands, snippets, preambles, app settings. Provider DELETE is the last one (scenarios); catalog suites pass under the Rust controller on Local and both dial directions except four workspace-migration cases refused by design (ADR-014) |
 | controller-only | The `garcon-controller` binary (ADR-023): a controller whose Local executor is absent. New behavior with no original to mirror; its semantics need the user's confirmation before the unit starts (see open questions) | New server suites for startup, chat admission, catalogs, and the SPA with only remote executors | claimed by interface 2026-11-29; semantics in ADR-030 with its consequences (an unavailable Local is a full runtime handle; the manager lists it from availability) |
 
 ### Wave 4: lift
@@ -371,31 +371,41 @@ runs.
 
 ## Architecture review follow-ups
 
-A one-off architecture review of the tree at 2eb812ba1 (2026-11-29) found the
-controller and executor wall, provider isolation, the single-threaded runtime
-discipline, and the oracle layout sound. Its findings are split by when they
-are paid.
+Two read-only architecture reviews (2eb812ba1 and 6356d14f9, 2026-11-29)
+found the controller and executor wall, provider isolation, the
+single-threaded runtime discipline, off-thread heavy work, and the oracle
+layout sound. Their findings are split by when they are paid.
 
 Before the lift, each as its own commit with no behavior change:
 
-| Item | Owner |
-| --- | --- |
-| Composition root: startup rollback and shutdown of everything started, subscriptions kept and released, detached startup tasks tracked; then one explicit construction order instead of the three `Deref`-chained handle structs and the unused read-only stage | research |
-| The native static route serves through `AssetCache`, and no response compresses on the core thread | link |
-| Children receive their environment through `ChildEnvironment`; `run_native` stops mutating the process environment and stops being `unsafe` | link |
-| Convenience edges removed: `garcon-runtime` to `garcon-agents-common`, `garcon-contract` to `async-trait` and `tokio-util`, `garcon-stores` to `garcon-link`, `rustls` out of `garcon-base` | link |
-| One implementation each of JavaScript truthiness, timer delay clamping, URI component encoding, abort and timeout errors, process-group termination, and the logger adapter; the unused `garcon-base` WebSocket capacity module deleted | agent-pi |
-| Every production `expect` carries its `INFALLIBLE` reason | agent-pi, link |
-| `garcon_interface::testing` compiled only for tests | interface |
-| Half-wired seams: the Telegram settings store opened and dropped, tickets without the chat predicate, Reload unset | agent-opencode, scenarios, harness |
+| Item | Owner | State |
+| --- | --- | --- |
+| Linear controller startup, startup rollback, tracked startup tasks, bounded shutdown waits | research | done |
+| One cleanup shared by startup rollback and shutdown in `server.rs`; every subscription in `garcon-controller` and `garcon-http` held as a `Subscription` | research, agent-opencode | in progress |
+| One `ListenerSet` returning a must-use `Subscription` for the hand-rolled listener registries; one reference-retention type; runtime handles embedded in `ExecutionHandles` | research | after the last mounts |
+| The native static route serves through `AssetCache`; no response compresses on the core thread | link | done |
+| The process environment is installed once in `main` before any thread exists; `run_native` is safe | link | done |
+| Convenience edges removed: `garcon-runtime` to `garcon-agents-common`, `garcon-contract` to `async-trait` and `tokio-util`, `garcon-stores` to `garcon-link`, `rustls` out of `garcon-base`; one Zstandard implementation in `garcon-http` | link | in progress |
+| One implementation each of JavaScript truthiness, timer delay clamping, URI component encoding, abort and timeout errors | agent-pi | done |
+| One process-group termination helper and logger adapter; unused `garcon-base` modules deleted; every production `expect` carries its `INFALLIBLE` reason | agent-pi | in progress |
+| `garcon_interface::testing` compiled only for tests | interface | done |
+| `ChatId` parsed from `&str` without a throwaway JSON value; one typed chat topic constant | interface | in progress |
+| One JSON body reader and one unknown-error reply in `garcon-http` in place of the per-route copies | foundation | in progress |
+| Half-wired seams: reviews started before the listener with failures propagated, tickets with the chat predicate, weak socket captures in catalog publishers | agent-opencode, agent-codex, agent-claude | in progress |
+
+Children still inherit the process environment rather than receiving it
+through `ChildEnvironment`, as the reviews proposed: most provider launchers
+read the process environment directly, the original relies on the same
+inheritance, and threading a snapshot through every launcher is reshape work.
 
 In the reshape pass after the lift, because each moves code that sessions are
 still mounting into:
 
-- Typed errors across crates in place of `Box<dyn Error>` with a downcast table in `garcon-base`.
+- Typed errors across crates in place of `Box<dyn Error>` with a downcast table in `garcon-base` and per-route `downcast_ref` ladders. Pulled forward only if a remaining route fails its replay on an unmapped domain error.
 - `garcon-controller` back to a composition root: pull-request reviews, search, Telegram and attention tracking into their own crates; `remote_client` out of `garcon-execution`; Git generation and the terminal controller out of `garcon-http`; shares in one crate.
-- Module visibility: about 260 modules are `pub` only for `tests/*.rs`.
-- Single-implementation traits without a test double, the carryover type parameter threaded through the ledger, chat identifiers passed as `&str`.
+- Module visibility: about 260 modules are `pub` only for the 235 `tests/*.rs` binaries.
+- Single-implementation traits without a test double, the carryover type parameter threaded through the ledger, chat identifiers passed as `&str` in signatures.
+- At `remove-fallback`: the seven front-door modules of `garcon-server` go, and `AssetCache` becomes single-threaded.
 
 ## Open questions
 

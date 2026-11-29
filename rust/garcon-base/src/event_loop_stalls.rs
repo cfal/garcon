@@ -8,24 +8,14 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::rc::Rc;
-use std::time::Duration;
 
-use garcon_js::{math_round, performance_now_ms};
+use garcon_js::{math_round, performance_now_ms, timer_delay};
 
 const SAMPLE_INTERVAL_MS: f64 = 100.0;
 const REPORT_THRESHOLD_MS: f64 = 250.0;
 // Finished activities kept so a stall can name work that ended while the loop was held.
 const RECENT_ACTIVITY_LIMIT: usize = 64;
 const REPORTED_ACTIVITY_LIMIT: usize = 8;
-
-pub(crate) fn timer_interval(interval_ms: f64) -> Duration {
-    const MAX_DELAY_MS: f64 = i32::MAX as f64;
-    let fallback = Duration::from_millis(1);
-    if !(1.0..=MAX_DELAY_MS).contains(&interval_ms) {
-        return fallback;
-    }
-    Duration::try_from_secs_f64(interval_ms.trunc() / 1000.0).unwrap_or(fallback)
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct EventLoopStallOptions {
@@ -176,7 +166,7 @@ impl ActivityTracker {
     ) -> impl Fn() + 'static {
         let interval_ms = options.interval_ms.unwrap_or(SAMPLE_INTERVAL_MS);
         let threshold_ms = options.threshold_ms.unwrap_or(REPORT_THRESHOLD_MS);
-        let interval = timer_interval(interval_ms);
+        let interval = timer_delay(interval_ms);
         let tracker = Rc::clone(self);
         let mut expected = (self.now_ms)() + interval_ms;
         let sampler = tokio::task::spawn_local(async move {
@@ -250,28 +240,6 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-
-    #[test]
-    fn normalizes_timer_delays_as_bun_does() {
-        let one = Duration::from_millis(1);
-        for delay in [
-            0.0,
-            -2.0,
-            0.5,
-            1.9,
-            f64::NAN,
-            f64::INFINITY,
-            2_147_483_648.0,
-            1e99,
-        ] {
-            assert_eq!(timer_interval(delay), one, "{delay}");
-        }
-        assert_eq!(timer_interval(20.0), Duration::from_millis(20));
-        assert_eq!(
-            timer_interval(2_147_483_647.0),
-            Duration::from_millis(2_147_483_647)
-        );
-    }
 
     #[tokio::test(start_paused = true)]
     async fn sampler_measures_stall_with_the_injected_clock() {
