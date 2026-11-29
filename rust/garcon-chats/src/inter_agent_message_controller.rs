@@ -1,0 +1,480 @@
+//! Ports `server/controller/chats/inter-agent-message-controller.ts`.
+
+use std::{cell::RefCell, error::Error, future::Future, rc::Rc};
+
+use async_trait::async_trait;
+use futures::{FutureExt, future::LocalBoxFuture, future::join_all};
+use garcon_base::{
+    domain_error::as_domain_error,
+    interactive_deadline::interactive_deadline,
+    keyed_lock::{KeyedLock, LockAborted},
+};
+use garcon_contract::{
+    chat_id::{ChatId, parse_chat_id},
+    garcon_commands::{INTER_AGENT_MESSAGE_NOTICE_TITLE, garcon_message_content},
+    transcript_notice_details::{
+        InterAgentMessageFailureReason as Failure, InterAgentMessageResult as DeliveryResult,
+        TranscriptNoticeDetail,
+    },
+};
+use garcon_ledger::{
+    adoption::TranscriptAdoptionService, contracts::TranscriptViewId,
+    sqlite_operations::LedgerResult, store::TranscriptReadSignal,
+};
+use indexmap::IndexMap;
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use crate::agent_command_replies::{
+    AgentCommandNotice, AgentCommandNotices, ServerControlInput, ServerControlReceipt,
+};
+
+pub struct InterAgentMessageRequest {
+    pub source_chat_id: String,
+    pub source_view_id: TranscriptViewId,
+    pub request_at: String,
+    pub recipients: Vec<ChatId>,
+    pub hide_sender: bool,
+    pub body: String,
+}
+
+pub enum InterAgentControlOffer {
+    Delivered,
+    Queued,
+    /// Observes the active turn settling; dropping the waiter does not cancel the turn.
+    AfterTurn(LocalBoxFuture<'static, LedgerResult<()>>),
+}
+
+#[async_trait(?Send)]
+pub trait InterAgentMessageExecution {
+    async fn offer_server_control_input(
+        &self,
+        chat_id: &str,
+        input: ServerControlInput,
+        signal: &CancellationToken,
+        deadline: f64,
+    ) -> LedgerResult<InterAgentControlOffer>;
+    async fn queue_server_control_input(
+        &self,
+        chat_id: &str,
+        input: ServerControlInput,
+        signal: &CancellationToken,
+    ) -> LedgerResult<()>;
+}
+
+#[async_trait(?Send)]
+pub trait InterAgentMessageAdoption {
+    async fn ensure(
+        &self,
+        chat_id: &str,
+        signal: &CancellationToken,
+    ) -> LedgerResult<TranscriptViewId>;
+}
+
+#[async_trait(?Send)]
+impl<C> InterAgentMessageAdoption for TranscriptAdoptionService<C> {
+    async fn ensure(
+        &self,
+        chat_id: &str,
+        signal: &CancellationToken,
+    ) -> LedgerResult<TranscriptViewId> {
+        Ok(self
+            .ensure(chat_id, Some(TranscriptReadSignal::new(signal)))
+            .await?
+            .view_id)
+    }
+}
+
+pub struct InterAgentMessageErrorContext<'a> {
+    pub source_chat_id: &'a str,
+    pub target_chat_id: Option<&'a ChatId>,
+    pub phase: &'static str,
+}
+
+pub type OnDisposition = dyn Fn(&str, &DeliveryResult);
+pub type OnRoutingError = dyn Fn(&(dyn Error + 'static), InterAgentMessageErrorContext<'_>);
+
+pub struct InterAgentMessageControllerOptions {
+    pub chat_exists: Rc<dyn Fn(&str) -> bool>,
+    pub adoption: Rc<dyn InterAgentMessageAdoption>,
+    pub execution: Rc<dyn InterAgentMessageExecution>,
+    pub notices: Rc<dyn AgentCommandNotices>,
+    pub chat_mutation_lock: Rc<KeyedLock>,
+    pub is_enabled: Rc<dyn Fn() -> bool>,
+    pub on_disposition: Option<Rc<OnDisposition>>,
+    pub on_error: Option<Rc<OnRoutingError>>,
+}
+
+pub struct InterAgentMessageController {
+    options: InterAgentMessageControllerOptions,
+    attempts: RefCell<IndexMap<String, Vec<Rc<CancellationToken>>>>,
+    // Delivery order survives a turn wait without holding the target's mutation lock.
+    deliveries: KeyedLock,
+}
+
+impl InterAgentMessageController {
+    pub fn new(options: InterAgentMessageControllerOptions) -> Rc<Self> {
+        Rc::new(Self {
+            options,
+            attempts: RefCell::default(),
+            deliveries: KeyedLock::new(),
+        })
+    }
+
+    pub fn request(self: &Rc<Self>, input: InterAgentMessageRequest) {
+        let attempt = Rc::new(CancellationToken::new());
+        self.attempts
+            .borrow_mut()
+            .entry(input.source_chat_id.clone())
+            .or_default()
+            .push(attempt.clone());
+        let controller = self.clone();
+        let mut delivery = Box::pin(async move {
+            controller.deliver(&input, &attempt).await;
+            let mut by_chat = controller.attempts.borrow_mut();
+            if let Some(attempts) = by_chat.get_mut(&input.source_chat_id) {
+                attempts.retain(|other| !Rc::ptr_eq(other, &attempt));
+                if attempts.is_empty() {
+                    by_chat.shift_remove(&input.source_chat_id);
+                }
+            }
+        });
+        // The original begins target admission before returning from request.
+        if delivery.as_mut().now_or_never().is_none() {
+            tokio::task::spawn_local(delivery);
+        }
+    }
+
+    pub fn discard_source(&self, chat_id: &str) {
+        if let Some(attempts) = self.attempts.borrow_mut().shift_remove(chat_id) {
+            for attempt in attempts {
+                attempt.cancel();
+            }
+        }
+    }
+
+    async fn deliver(&self, input: &InterAgentMessageRequest, signal: &CancellationToken) {
+        let results = if !(self.options.is_enabled)() {
+            failed_recipients(input, Failure::Disabled)
+        } else {
+            match parse_chat_id(&Value::String(input.source_chat_id.clone())) {
+                Ok(source) => {
+                    let settled = join_all(
+                        input
+                            .recipients
+                            .iter()
+                            .map(|target| self.deliver_to_target(input, &source, target, signal)),
+                    )
+                    .await;
+                    tokio::task::yield_now().await;
+                    if signal.is_cancelled() {
+                        return;
+                    }
+                    settled
+                        .into_iter()
+                        .zip(&input.recipients)
+                        .map(|(result, target)| match result {
+                            Ok(result) => result,
+                            Err(error) => {
+                                self.report(error.as_ref(), input, Some(target), "target-delivery");
+                                self.failed(input, target, Failure::DeliveryFailed)
+                            }
+                        })
+                        .collect()
+                }
+                Err(error) => {
+                    self.report(&error, input, None, "source-validation");
+                    failed_recipients(input, Failure::DeliveryFailed)
+                }
+            }
+        };
+        if signal.is_cancelled() {
+            return;
+        }
+        if let Err(error) = self.options.notices.append_notice(
+            &input.source_chat_id,
+            &input.source_view_id,
+            AgentCommandNotice {
+                title: INTER_AGENT_MESSAGE_NOTICE_TITLE.to_owned(),
+                content: input.body.clone(),
+                detail: TranscriptNoticeDetail::InterAgentMessageOutcome { results },
+                at: Some(input.request_at.clone()),
+            },
+        ) {
+            self.report(error.as_ref(), input, None, "source-outcome");
+        }
+    }
+
+    async fn deliver_to_target(
+        &self,
+        input: &InterAgentMessageRequest,
+        source: &ChatId,
+        target: &ChatId,
+        signal: &CancellationToken,
+    ) -> LedgerResult<DeliveryResult> {
+        if target == source {
+            return Ok(self.failed(input, target, Failure::SelfSend));
+        }
+        self.deliveries
+            .run_exclusive(
+                target.as_str(),
+                || async {
+                    let offered = self
+                        .with_target(
+                            input,
+                            source,
+                            target,
+                            signal,
+                            |control, deadline| async move {
+                                let offer = self
+                                    .options
+                                    .execution
+                                    .offer_server_control_input(
+                                        target.as_str(),
+                                        control.clone(),
+                                        signal,
+                                        deadline,
+                                    )
+                                    .await?;
+                                check_signal(signal)?;
+                                match offer {
+                                    InterAgentControlOffer::AfterTurn(turn) => {
+                                        Ok(TargetStep::AfterTurn(turn))
+                                    }
+                                    InterAgentControlOffer::Queued => {
+                                        Ok(TargetStep::Done(self.result(
+                                            input,
+                                            DeliveryResult::Queued {
+                                                chat_id: target.clone(),
+                                            },
+                                        )))
+                                    }
+                                    InterAgentControlOffer::Delivered => {
+                                        self.append_receipt(input, target, control);
+                                        Ok(TargetStep::Done(self.result(
+                                            input,
+                                            DeliveryResult::Delivered {
+                                                chat_id: target.clone(),
+                                            },
+                                        )))
+                                    }
+                                }
+                            },
+                        )
+                        .await?;
+                    let turn = match offered {
+                        TargetStep::Done(result) => return Ok(result),
+                        TargetStep::AfterTurn(turn) => turn,
+                    };
+                    tokio::select! {
+                        biased;
+                        () = signal.cancelled() => return Err(LockAborted.into()),
+                        settled = turn => settled?,
+                    }
+                    let result = self
+                        .with_target(input, source, target, signal, |control, _| async move {
+                            self.options
+                                .execution
+                                .queue_server_control_input(target.as_str(), control, signal)
+                                .await?;
+                            check_signal(signal)?;
+                            Ok(self.result(
+                                input,
+                                DeliveryResult::Queued {
+                                    chat_id: target.clone(),
+                                },
+                            ))
+                        })
+                        .await?;
+                    Ok(result)
+                },
+                Some(signal),
+            )
+            .await?
+    }
+
+    async fn with_target<T, F, Fut>(
+        &self,
+        input: &InterAgentMessageRequest,
+        source: &ChatId,
+        target: &ChatId,
+        signal: &CancellationToken,
+        step: F,
+    ) -> LedgerResult<T>
+    where
+        T: From<DeliveryResult>,
+        F: FnOnce(ServerControlInput, f64) -> Fut,
+        Fut: Future<Output = LedgerResult<T>>,
+    {
+        let deadline = interactive_deadline();
+        self.options
+            .chat_mutation_lock
+            .run_exclusive(
+                &format!("chat:{target}"),
+                || async {
+                    check_signal(signal)?;
+                    let exists = || (self.options.chat_exists)(target.as_str());
+                    if !exists() {
+                        return Ok(self.failed(input, target, Failure::TargetNotFound).into());
+                    }
+                    let adopted = self.options.adoption.ensure(target.as_str(), signal).await;
+                    tokio::task::yield_now().await;
+                    check_signal(signal)?;
+                    if !exists() {
+                        return Ok(self.failed(input, target, Failure::TargetNotFound).into());
+                    }
+                    let view = match adopted {
+                        Ok(view) => view,
+                        Err(error) => {
+                            self.report(error.as_ref(), input, Some(target), "target-adoption");
+                            return Ok(self
+                                .failed(input, target, Failure::TargetUnavailable)
+                                .into());
+                        }
+                    };
+                    let from = (!input.hide_sender).then_some(source);
+                    let control = ServerControlInput {
+                        content: garcon_message_content(from, &input.body),
+                        transcript_view_id: view,
+                        created_at: input.request_at.clone(),
+                        receipt: Some(received_message_notice(from, &input.body)),
+                    };
+                    match step(control, deadline).await {
+                        Ok(result) => Ok(result),
+                        Err(error) => {
+                            check_signal(signal)?;
+                            Ok(self
+                                .failed(input, target, classify_delivery_failure(error.as_ref()))
+                                .into())
+                        }
+                    }
+                },
+                Some(signal),
+            )
+            .await?
+    }
+
+    fn append_receipt(
+        &self,
+        input: &InterAgentMessageRequest,
+        target: &ChatId,
+        control: ServerControlInput,
+    ) {
+        if let Some(receipt) = control.receipt
+            && let Err(error) = self.options.notices.append_notice(
+                target.as_str(),
+                &control.transcript_view_id,
+                AgentCommandNotice {
+                    title: receipt.title,
+                    content: receipt.content,
+                    detail: *receipt.detail,
+                    at: Some(input.request_at.clone()),
+                },
+            )
+        {
+            self.report(error.as_ref(), input, Some(target), "target-receipt");
+        }
+    }
+
+    fn failed(
+        &self,
+        input: &InterAgentMessageRequest,
+        target: &ChatId,
+        reason: Failure,
+    ) -> DeliveryResult {
+        self.result(
+            input,
+            DeliveryResult::Failed {
+                chat_id: target.clone(),
+                reason,
+            },
+        )
+    }
+
+    fn result(&self, input: &InterAgentMessageRequest, result: DeliveryResult) -> DeliveryResult {
+        if let Some(observe) = &self.options.on_disposition {
+            observe(&input.source_chat_id, &result);
+        }
+        result
+    }
+
+    fn report(
+        &self,
+        error: &(dyn Error + 'static),
+        input: &InterAgentMessageRequest,
+        target: Option<&ChatId>,
+        phase: &'static str,
+    ) {
+        if let Some(report) = &self.options.on_error {
+            report(
+                error,
+                InterAgentMessageErrorContext {
+                    source_chat_id: &input.source_chat_id,
+                    target_chat_id: target,
+                    phase,
+                },
+            );
+        }
+    }
+}
+
+enum TargetStep {
+    Done(DeliveryResult),
+    AfterTurn(LocalBoxFuture<'static, LedgerResult<()>>),
+}
+
+impl From<DeliveryResult> for TargetStep {
+    fn from(result: DeliveryResult) -> Self {
+        Self::Done(result)
+    }
+}
+
+fn check_signal(signal: &CancellationToken) -> Result<(), LockAborted> {
+    if signal.is_cancelled() {
+        Err(LockAborted)
+    } else {
+        Ok(())
+    }
+}
+
+fn failed_recipients(input: &InterAgentMessageRequest, reason: Failure) -> Vec<DeliveryResult> {
+    input
+        .recipients
+        .iter()
+        .cloned()
+        .map(|chat_id| DeliveryResult::Failed { chat_id, reason })
+        .collect()
+}
+
+fn received_message_notice(from: Option<&ChatId>, body: &str) -> ServerControlReceipt {
+    ServerControlReceipt {
+        title: from.map_or_else(
+            || INTER_AGENT_MESSAGE_NOTICE_TITLE.to_owned(),
+            |id| format!("Message from chat {id}"),
+        ),
+        content: body.to_owned(),
+        detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
+            from_chat_id: from.cloned(),
+        }),
+    }
+}
+
+fn classify_delivery_failure(error: &(dyn Error + 'static)) -> Failure {
+    let Some(error) = as_domain_error(error) else {
+        return Failure::DeliveryFailed;
+    };
+    match error.code.as_str() {
+        "SESSION_NOT_FOUND" | "CHAT_DELETED" => Failure::TargetNotFound,
+        "CONTROL_INPUT_QUEUE_FULL" => Failure::QueueFull,
+        "STEER_PROVIDER_REJECTED" => Failure::ProviderRejected,
+        "STEER_OUTCOME_UNKNOWN" => Failure::DeliveryUnknown,
+        "SERVER_SHUTTING_DOWN" => Failure::ServerShuttingDown,
+        "SESSION_BUSY"
+        | "PROJECT_UNAVAILABLE"
+        | "STALE_TRANSCRIPT_VIEW"
+        | "TRANSCRIPT_UNAVAILABLE"
+        | "TRANSCRIPT_DEFERRED"
+        | "OWNERSHIP_TRANSFER_PENDING" => Failure::TargetUnavailable,
+        _ => Failure::DeliveryFailed,
+    }
+}

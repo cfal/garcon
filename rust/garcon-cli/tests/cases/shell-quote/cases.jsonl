@@ -1,0 +1,6 @@
+{"id":"shellQuote#0","fn":"shellQuote","args":[""],"result":"''","origin":"rust/garcon-cli/tests/inputs/shell-quote.jsonl:1"}
+{"id":"shellQuote#1","fn":"shellQuote","args":["plain"],"result":"'plain'","origin":"rust/garcon-cli/tests/inputs/shell-quote.jsonl:2"}
+{"id":"shellQuote#2","fn":"shellQuote","args":["a'b''c'"],"result":"'a'\"'\"'b'\"'\"''\"'\"'c'\"'\"''","origin":"rust/garcon-cli/tests/inputs/shell-quote.jsonl:3"}
+{"id":"shellQuote#3","fn":"shellQuote","args":["$HOME; $(echo 'text')\nnext line"],"result":"'$HOME; $(echo '\"'\"'text'\"'\"')\nnext line'","origin":"rust/garcon-cli/tests/inputs/shell-quote.jsonl:4"}
+{"id":"shellQuote#4","fn":"shellQuote","args":["C:\\with space\\\"file\""],"result":"'C:\\with space\\\"file\"'","origin":"rust/garcon-cli/tests/inputs/shell-quote.jsonl:5"}
+{"id":"shellQuote#5","fn":"shellQuote","args":["K🚀\t\u0000"],"result":"'K🚀\t\u0000'","origin":"rust/garcon-cli/tests/inputs/shell-quote.jsonl:6"}

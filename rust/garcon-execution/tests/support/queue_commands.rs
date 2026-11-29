@@ -11,7 +11,7 @@ use garcon_contract::{
     chat_command_contracts::{
         parse_queue_entry_create_command_request, parse_queue_entry_delete_command_request,
         parse_queue_entry_move_command_request, parse_queue_entry_replace_command_request,
-        parse_steer_command_request,
+        parse_queue_entry_steer_command_request, parse_steer_command_request,
     },
     chat_id::{ChatId, parse_chat_id},
     executors::AgentExecutionTarget,
@@ -24,6 +24,7 @@ use garcon_execution::{
     directory::{AgentDirectory, ExecutionIntegrationDirectory},
     file_mentions_port::ResolveFileMentions,
     queue_commands::{QueueAction, QueueCommands},
+    queue_steer_error::QueueEntrySteerError,
     steer_commands::{SteerCommandOptions, SteerCommands},
     types::{ExecutionOperationResult, QueueEntryMutationError, QueuePauseChangedError},
 };
@@ -298,6 +299,11 @@ async fn run_step(
     input: Value,
 ) -> ExecutionOperationResult<Value> {
     Ok(match op {
+        "steer-entry" => serde_json::to_value(
+            steer
+                .submit_queue_entry(parse_queue_entry_steer_command_request(&input)?)
+                .await?,
+        )?,
         "steer" => serde_json::to_value(steer.submit(parse_steer_command_request(&input)?).await?)?,
         "create" => serde_json::to_value(
             commands
@@ -364,7 +370,14 @@ async fn run_step(
 }
 
 fn error_response(error: &(dyn Error + 'static)) -> Value {
-    let response = if let Some(error) = error.downcast_ref::<QueueEntryMutationError>() {
+    let response = if let Some(error) = error.downcast_ref::<QueueEntrySteerError>() {
+        let mut output = json!({"name":"QueueEntrySteerError","code":error.domain.code.as_str(),
+          "status":error.domain.status,"message":error.to_string(),"deliveryOutcome":error.delivery_outcome});
+        if let Some(control) = &error.control {
+            output["control"] = json!(to_client_chat_execution_control_state(control));
+        }
+        output
+    } else if let Some(error) = error.downcast_ref::<QueueEntryMutationError>() {
         json!({"name":"QueueEntryMutationError","code":error.domain.code.as_str(),"status":error.domain.status,
             "message":error.to_string(),"control":to_client_chat_execution_control_state(&error.control)})
     } else if let Some(error) = error.downcast_ref::<QueuePauseChangedError>() {

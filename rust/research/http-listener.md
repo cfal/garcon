@@ -38,6 +38,21 @@ at the routing boundary; only counting received body bytes cannot
 reproduce the early declared-size rejection. No hyper wire comparison
 was run for this note.
 
+## Early replies to uploads
+
+`garcon-http/tests/oracles/rejected-upload.ts` compares Bun 1.4.3 and
+the native listener. For a 512 KiB upload with fixed or chunked framing,
+Bun sends the full 401 with only the first 1 KiB sent.
+It discards the rest through the request boundary, handles the next request
+on the same connection, and closes cleanly when that request asks to close.
+The native listener keeps the limited body alive to discard those bytes
+after returning the reply without assembling the upload or extending the
+configured body limit.
+
+A separate raw probe with `Expect: 100-continue` saw Bun send the interim
+100 immediately, then the 401 before any upload. The canvas cases do not
+send `Expect`; this change leaves Hyper's interim-response policy alone.
+
 Sources: installed `bun-types@1.4.3/serve.d.ts`,
 [Bun HTTP parser](https://github.com/oven-sh/bun/blob/bun-v1.4.3/packages/bun-uws/src/HttpParser.h),
 [uSockets timer sweep](https://github.com/oven-sh/bun/blob/bun-v1.4.3/packages/bun-usockets/src/loop.c),
