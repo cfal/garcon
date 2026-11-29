@@ -1,0 +1,21 @@
+{
+  "name": "commands",
+  "description": "Slash-command discovery validates the executor and project before the agent; an agent without a command catalog returns no commands.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}"
+    }
+  },
+  "steps": [
+    { "name": "missing-project", "http": { "method": "GET", "path": "/api/v1/commands" } },
+    { "name": "invalid-executor", "http": { "method": "GET", "path": "/api/v1/commands?executorId=invalid" } },
+    { "name": "duplicate-executor", "http": { "method": "GET", "path": "/api/v1/commands?executorId=local&executorId=local" } },
+    { "name": "missing-chat", "http": { "method": "GET", "path": "/api/v1/commands?chatId=1000000000000001&projectPath={{projectDir}}&agent=unknown" } },
+    { "name": "unavailable-executor", "http": { "method": "GET", "path": "/api/v1/commands?projectPath={{projectDir}}&executorId=33333333-3333-4333-8333-333333333333&agent=unknown" } },
+    { "name": "missing-directory", "http": { "method": "GET", "path": "/api/v1/commands?projectPath={{projectDir}}/absent" } },
+    { "name": "blank-agent", "http": { "method": "GET", "path": "/api/v1/commands?projectPath={{projectDir}}&agent=%20" } },
+    { "name": "empty-catalog", "http": { "method": "GET", "path": "/api/v1/commands?projectPath={{projectDir}}&agent=unknown" } },
+    { "name": "shell-catalog", "http": { "method": "GET", "path": "/api/v1/commands?projectPath={{projectDir}}&agent=%20shell%20" } }
+  ]
+}
