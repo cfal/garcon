@@ -1,4 +1,9 @@
-use std::{cell::RefCell, future::Future, time::Duration};
+use std::{
+    cell::RefCell,
+    future::{Future, poll_fn},
+    thread,
+    time::{Duration, Instant},
+};
 
 use garcon_base::{
     event_loop::report_slow_steps,
@@ -9,7 +14,7 @@ use tokio::task::LocalSet;
 use super::*;
 
 const PAIRS: usize = 20_000;
-const MAX_GAP_MS: f64 = 50.0;
+const MAX_CORE_STEP: Duration = Duration::from_millis(50);
 const SAMPLE_MS: f64 = 1.0;
 const SOURCE: &str = "synthetic-source";
 const TARGET: &str = "synthetic-target";
@@ -41,7 +46,7 @@ fn transcript() -> ForkTranscriptTransformInput {
     }
 }
 
-async fn track<F: Future>(label: &str, work: F) -> (F::Output, f64) {
+async fn track<F: Future>(label: &str, work: F) -> F::Output {
     let tracker = Rc::new(ActivityTracker::default());
     let max = Rc::new(RefCell::new(None::<EventLoopStall>));
     let record = max.clone();
@@ -68,19 +73,34 @@ async fn track<F: Future>(label: &str, work: F) -> (F::Output, f64) {
             .push((operation.to_owned(), elapsed));
     }));
     tokio::time::sleep(Duration::from_millis(5)).await;
-    let result = tracker.with_activity(label, work).await;
+    // The original asserts the timer gap; parallel build load can delay that
+    // timer while the operation is idle. Bound each core poll and log the gap.
+    let mut longest_poll = Duration::ZERO;
+    tokio::pin!(work);
+    let result = tracker
+        .with_activity(
+            label,
+            poll_fn(|context| {
+                let start = Instant::now();
+                let result = work.as_mut().poll(context);
+                longest_poll = longest_poll.max(start.elapsed());
+                result
+            }),
+        )
+        .await;
     tokio::time::sleep(Duration::from_millis(5)).await;
     stop();
     stop_steps();
     let max = max.borrow();
     eprintln!(
-        "{label}: longest tracker sample {max:?}; slow steps {:?}",
+        "{label}: longest core step {longest_poll:?}; longest timer sample {max:?}; slow steps {:?}",
         slow_steps.borrow()
     );
-    (
-        result,
-        max.as_ref().map_or(0.0, |sample| sample.stall_ms) + SAMPLE_MS,
-    )
+    assert!(
+        longest_poll < MAX_CORE_STEP,
+        "{label}: longest core step {longest_poll:?} crossed the 50 ms bound"
+    );
+    result
 }
 
 #[tokio::test]
@@ -89,18 +109,26 @@ async fn transforms_and_digests_the_transcript_without_holding_the_event_loop_fo
     LocalSet::new()
         .run_until(async {
             let sequence = Cell::new(0_u64);
+            let core = thread::current().id();
+            let transform_thread = Arc::new(std::sync::OnceLock::new());
+            let observed = transform_thread.clone();
             let fresh_id = move || {
+                observed.get_or_init(|| thread::current().id());
                 let next = sequence.get() + 1;
                 sequence.set(next);
                 format!("10000000-0000-4000-8000-{next:012}")
             };
             let clock = ManualClock::new(date_parse("2026-02-01T00:00:00.000Z").unwrap());
-            let (forked, transform_gap) = track(
+            let forked = track(
                 "claude-fork-transform",
                 transform_entries(transcript(), fresh_id, &clock),
             )
-            .await;
-            let forked = forked.unwrap();
+            .await
+            .unwrap();
+            assert_ne!(
+                *transform_thread.get().expect("observed the transform"),
+                core
+            );
             assert_eq!(forked.entries.len(), PAIRS * 2);
             assert!(
                 forked
@@ -112,14 +140,17 @@ async fn transforms_and_digests_the_transcript_without_holding_the_event_loop_fo
             let rendered = convert_claude_entries(&sort_claude_entries(sourced)).unwrap();
             let messages: Vec<_> = rendered.into_iter().map(|row| row.value).collect();
             assert_eq!(messages.len(), PAIRS * 2);
-            let (digest, digest_gap) =
-                track("claude-fork-digest", claude_fork_semantic_digest(&messages)).await;
-            assert_eq!(forked.expected_semantic_digest.unwrap(), digest.unwrap());
-            assert!(
-                transform_gap < MAX_GAP_MS,
-                "fork transform gap: {transform_gap} ms"
-            );
-            assert!(digest_gap < MAX_GAP_MS, "fork digest gap: {digest_gap} ms");
+            let (started, worker_thread) = tokio::sync::oneshot::channel();
+            let digest = track(
+                "claude-fork-digest",
+                digest_on_worker(&messages, move || {
+                    started.send(thread::current().id()).unwrap();
+                }),
+            )
+            .await
+            .unwrap();
+            assert_ne!(worker_thread.await.unwrap(), core);
+            assert_eq!(forked.expected_semantic_digest.unwrap(), digest);
         })
         .await;
 }

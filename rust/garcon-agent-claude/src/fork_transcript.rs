@@ -276,9 +276,17 @@ fn transform_owned_entries(
 }
 
 pub async fn claude_fork_semantic_digest(messages: &[ChatMessage]) -> ExecutorResult<String> {
+    digest_on_worker(messages, || {}).await
+}
+
+async fn digest_on_worker(
+    messages: &[ChatMessage],
+    on_start: impl FnOnce() + Send + 'static,
+) -> ExecutorResult<String> {
     let mut steps = EventLoopSteps::new("claude-fork-digest");
     let (sender, mut receiver) = tokio::sync::mpsc::channel::<Vec<ChatMessage>>(1);
     let worker = tokio::task::spawn_blocking(move || {
+        on_start();
         semantic_digest(std::iter::from_fn(|| receiver.blocking_recv()).flatten())
     });
     // Bound queued clones while the digest worker owns the serialized rows.
