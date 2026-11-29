@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ModelFixture, ProjectFixture } from './environment.js';
+import { PROJECT_FIXTURES, type ModelFixture, type ProjectFixture } from './environment.js';
 import type { Json } from './wildcard.js';
 
 // `auth` selects the credential a request carries: the parity session token
@@ -83,8 +83,8 @@ export function assertScenario(value: unknown, file: string): asserts value is S
     throw new Error(`${file}: server.auth is "enabled" or "disabled"`);
   }
   const fixture = scenario.server?.projectFixture;
-  if (fixture !== undefined && fixture !== 'git' && fixture !== 'gh') {
-    throw new Error(`${file}: server.projectFixture is "git" or "gh"`);
+  if (fixture !== undefined && !PROJECT_FIXTURES.includes(fixture)) {
+    throw new Error(`${file}: server.projectFixture must be one of ${PROJECT_FIXTURES.join(', ')}`);
   }
   if (scenario.server?.terminalFixture !== undefined && scenario.server.terminalFixture !== 'quiet-shell') {
     throw new Error(`${file}: server.terminalFixture is "quiet-shell"`);

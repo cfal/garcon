@@ -1,10 +1,20 @@
 # Edge recording coverage gaps
 
-The pinned Bun 1.4.3 replay covers 12,236 cases over 59 scenarios. Every
-declared method and path in the assigned edge route groups has a scenario
-step. That is not a claim that every branch behind those routes is covered.
-This inventory records what needs a unit test, an integration fixture, or a
-separate scenario. The [replay report](replay-report.md) has per-scenario counts.
+The [replay report](replay-report.md) has per-scenario counts against the
+pinned Bun reference. Having a scenario for a route does not mean every
+branch is covered. This inventory records what needs a unit test, an
+integration fixture, or a separate scenario.
+
+The Git scenarios cover all 17 routes identified as unrecorded by the lift
+audit. Follow-up reads check refs and tracking state, conflict details,
+stash entries, staged changes, worktree removal, and commit history. The
+repositories and remotes are local fixtures; hosted auth and transport
+failures still need separate tests.
+
+Held loopback-model turns exercise busy compaction, Stop, interrupt,
+queue mutations, and fork-run through terminal receipts. Permission decision
+recordings cover validation and stale occurrences; actionable permission
+delivery still relies on the scripted permission suites.
 
 ## Storage and startup
 

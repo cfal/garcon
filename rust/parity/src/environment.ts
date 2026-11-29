@@ -16,7 +16,8 @@ const WEB_BUILD_FIXTURE = 'rust/parity/fixtures/web-build';
 const SERVER_TOOLS = ['sh', 'bash', 'git'];
 const SYSTEM_PATH = '/usr/bin:/bin';
 const FIXTURE_COMMIT_DATE = '2026-01-03T12:00:00Z';
-export type ProjectFixture = 'git' | 'gh';
+export const PROJECT_FIXTURES = ['git', 'gh', 'git-empty', 'git-remote'] as const;
+export type ProjectFixture = typeof PROJECT_FIXTURES[number];
 export type ModelFixture = 'openai-sse' | 'openai-sse-git';
 
 export interface ParityDirectories {
@@ -174,6 +175,7 @@ async function seedProjectFixture(repoRoot: string, dirs: ParityDirectories, bin
   await runFixtureGit(project, 'init', '-b', 'main', '--template=', '--object-format=sha1');
   await runFixtureGit(project, 'config', 'user.name', 'Parity Fixture');
   await runFixtureGit(project, 'config', 'user.email', 'parity@example.invalid');
+  if (fixture === 'git-empty') return;
   await writeFile(join(project, 'example.txt'), 'initial\n');
   await runFixtureGit(project, 'add', '--', 'example.txt');
   await runFixtureGitAt(project, FIXTURE_COMMIT_DATE, 'commit', '-m', 'Initial synthetic commit');
@@ -186,6 +188,37 @@ async function seedProjectFixture(repoRoot: string, dirs: ParityDirectories, bin
     await chmod(join(bin, 'gh'), 0o700);
     await symlink(process.execPath, join(bin, 'bun'));
   }
+  if (fixture === 'git-remote') await seedRemoteFixture(dirs);
+}
+
+async function seedRemoteFixture({ root, projectDir: project }: ParityDirectories): Promise<void> {
+  const remote = join(root, 'remote.git');
+  const clone = join(root, 'remote-work');
+  const base = (await runFixtureGit(project, 'rev-parse', 'HEAD')).trim();
+  const remoteCommitDate = '2026-01-04T12:00:00Z';
+
+  await mkdir(remote);
+  await runFixtureGit(remote, 'init', '--bare', '-b', 'main', '--template=', '--object-format=sha1');
+  await runFixtureGit(project, 'remote', 'add', 'origin', remote);
+  await runFixtureGit(project, 'config', 'pull.rebase', 'false');
+  await runFixtureGit(project, 'push', '--set-upstream', 'origin', 'main');
+  await runFixtureGit(root, 'clone', '--no-hardlinks', remote, clone);
+  await runFixtureGit(clone, 'config', 'user.name', 'Parity Fixture');
+  await runFixtureGit(clone, 'config', 'user.email', 'parity@example.invalid');
+
+  await writeFile(join(clone, 'remote.txt'), 'from the remote\n');
+  await runFixtureGit(clone, 'add', '--', 'remote.txt');
+  await runFixtureGitAt(clone, remoteCommitDate, 'commit', '-m', 'Remote synthetic commit');
+  await runFixtureGit(clone, 'push', '--quiet', 'origin', 'main');
+
+  await runFixtureGit(clone, 'checkout', '--quiet', '-b', 'diverged', base);
+  await writeFile(join(clone, 'example.txt'), 'initial\nremote\n');
+  await runFixtureGitAt(clone, remoteCommitDate, 'commit', '-am', 'Diverged synthetic commit');
+  await runFixtureGit(clone, 'push', '--quiet', 'origin', 'diverged');
+  await rm(clone, { recursive: true, force: true });
+  await runFixtureGit(project, 'branch', 'diverged-local', base);
+  await runFixtureGit(project, 'config', 'branch.diverged-local.remote', 'origin');
+  await runFixtureGit(project, 'config', 'branch.diverged-local.merge', 'refs/heads/diverged');
 }
 
 async function seedModelFixture(dirs: ParityDirectories, model: FakeChatCompletionsModel,

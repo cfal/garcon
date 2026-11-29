@@ -2,14 +2,14 @@
 
 Build: `garcon-server`
 
-Passed: 12888/12888 cases
-Matched natively: 123/12888 cases
-Matched via fallback: 12765/12888 cases
-Unported: 0/12888 cases
-Blocked by an unported step: 0/12888 cases
-After an unported write: 0/12888 cases
-Mismatching: 0/12888 cases
-Disk snapshots matched: 95/95 scenarios
+Passed: 13173/13173 cases
+Matched natively: 123/13173 cases
+Matched via fallback: 13050/13173 cases
+Unported: 0/13173 cases
+Blocked by an unported step: 0/13173 cases
+After an unported write: 0/13173 cases
+Mismatching: 0/13173 cases
+Disk snapshots matched: 107/107 scenarios
 
 ## Scenarios
 
@@ -46,14 +46,20 @@ Disk snapshots matched: 95/95 scenarios
 | chat-canvases | 527/527 | 0/527 | 0 | 0 | 0 | 0 |
 | chat-clear-seeded | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
 | chat-controls-seeded | 27/27 | 0/27 | 0 | 0 | 0 | 0 |
+| chat-fork-run | 16/16 | 0/16 | 0 | 0 | 0 | 0 |
 | chat-order | 33/33 | 0/33 | 0 | 0 | 0 | 0 |
 | chat-parent | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
+| chat-permission-decision | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
+| chat-queue-entries | 44/44 | 0/44 | 0 | 0 | 0 | 0 |
 | chat-queue-seeded | 28/28 | 0/28 | 0 | 0 | 0 | 0 |
 | chat-read-seeded | 22/22 | 0/22 | 0 | 0 | 0 | 0 |
 | chat-run-reload-seeded | 18/18 | 0/18 | 0 | 0 | 0 | 0 |
+| chat-settings-patches | 29/29 | 0/29 | 0 | 0 | 0 | 0 |
 | chat-start-seeded | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
 | chat-tags | 549/549 | 0/549 | 0 | 0 | 0 | 0 |
 | chat-transcript-seeded | 32/32 | 0/32 | 0 | 0 | 0 | 0 |
+| chat-turn-interrupt | 7/7 | 0/7 | 0 | 0 | 0 | 0 |
+| chat-turn-stop | 21/21 | 0/21 | 0 | 0 | 0 | 0 |
 | commands | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
 | duplicate-http-headers | 6/6 | 0/6 | 0 | 0 | 0 | 0 |
 | executor-files | 37/37 | 0/37 | 0 | 0 | 0 | 0 |
@@ -67,9 +73,15 @@ Disk snapshots matched: 95/95 scenarios
 | fork-handoff | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
 | generation-actions | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
 | gh | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
+| git-checkout-discard | 24/24 | 0/24 | 0 | 0 | 0 | 0 |
+| git-conflicts | 28/28 | 0/28 | 0 | 0 | 0 | 0 |
 | git-generation | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
+| git-initial-commit | 26/26 | 0/26 | 0 | 0 | 0 | 0 |
+| git-remote | 28/28 | 0/28 | 0 | 0 | 0 | 0 |
 | git-repository | 30/30 | 0/30 | 0 | 0 | 0 | 0 |
 | git-review | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
+| git-stash | 22/22 | 0/22 | 0 | 0 | 0 | 0 |
+| git-worktrees | 28/28 | 0/28 | 0 | 0 | 0 | 0 |
 | handoff-artifact | 15/15 | 0/15 | 0 | 0 | 0 | 0 |
 | handoff-continuation | 6/6 | 0/6 | 0 | 0 | 0 | 0 |
 | models | 300/300 | 0/300 | 0 | 0 | 0 | 0 |

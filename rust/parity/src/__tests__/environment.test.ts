@@ -65,6 +65,24 @@ describe('startServer', () => {
     expect(Bun.which('gh', { PATH: join(gh.dirs.root, 'bin') })).toBe(join(gh.dirs.root, 'bin', 'gh'));
   });
 
+  test('seeds an unborn main branch for initial commits', async () => {
+    const { dirs } = await start({ account: 'none', projectFixture: 'git-empty' });
+    expect(await runFixtureGit(dirs.projectDir, 'symbolic-ref', '--short', 'HEAD')).toBe('main\n');
+    await expect(runFixtureGit(dirs.projectDir, 'rev-parse', '--verify', 'HEAD')).rejects.toThrow('Needed a single revision');
+    expect(await readdir(dirs.projectDir)).toEqual(['.git']);
+  });
+
+  test('seeds a local remote with an unseen fast-forward and a divergent change', async () => {
+    const { dirs } = await start({ account: 'none', projectFixture: 'git-remote' });
+    const git = (...args: string[]) => runFixtureGit(dirs.projectDir, ...args);
+    expect(await git('remote', 'get-url', 'origin')).toBe(`${join(dirs.root, 'remote.git')}\n`);
+    expect(await git('rev-parse', 'main')).toBe(await git('rev-parse', 'origin/main'));
+    await git('fetch', 'origin');
+    expect(await git('diff', '--name-only', 'main', 'origin/main')).toBe('remote.txt\n');
+    expect(await git('diff', '--name-only', 'diverged-local', 'origin/diverged')).toBe('example.txt\n');
+    expect(await git('rev-parse', '--symbolic-full-name', 'diverged-local@{upstream}')).toBe('refs/remotes/origin/diverged\n');
+  });
+
   test('exposes only private links to sh, bash and git, regardless of the parent PATH', async () => {
     const harnessPath = process.env.PATH;
     process.env.PATH = '/agent-clis-on-this-machine:/usr/bin:/bin';
