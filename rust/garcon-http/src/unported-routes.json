@@ -65,12 +65,5 @@
   {"method":"GET","path":"/api/v1/pull-request-reviews/runs/detail"},
   {"method":"GET","path":"/api/v1/pull-request-reviews/runs/recovery"},
   {"method":"POST","path":"/api/v1/pull-request-reviews/runs/stop"},
-  {"method":"POST","path":"/api/v1/pull-request-reviews/runs/post"},
-  {"method":"POST","path":"/api/v1/preambles"},
-  {"method":"PUT","path":"/api/v1/preambles"},
-  {"method":"DELETE","path":"/api/v1/preambles"},
-  {"method":"PUT","path":"/api/v1/preambles/reorder"},
-  {"method":"GET","path":"/api/v1/chats/preambles"},
-  {"method":"PUT","path":"/api/v1/chats/preambles"},
-  {"method":"POST","path":"/api/v1/preambles/selection-preview"}
+  {"method":"POST","path":"/api/v1/pull-request-reviews/runs/post"}
 ]

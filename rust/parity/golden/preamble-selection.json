@@ -1,0 +1,497 @@
+{
+  "scenario": "preamble-selection",
+  "cases": [
+    {
+      "name": "target-missing-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId query parameter is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/preambles"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "target-missing-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/preambles?chatId=1000000000000002"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "target",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "canonicalProjectPath": "/srv/synthetic-project",
+            "chatId": "1000000000000001",
+            "projection": {
+              "catalogRevision": 2,
+              "eligiblePreambles": [],
+              "unavailable": []
+            },
+            "selection": {
+              "orderedPreambleIds": [],
+              "revision": 0
+            },
+            "success": true,
+            "transcriptViewId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/preambles?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-view",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "transcriptViewId must be a transcript view UUID",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/preambles"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "stale-view",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "The transcript changed before the selection was saved.",
+            "errorCode": "STALE_TRANSCRIPT_VIEW",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/preambles"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "unchanged",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "clientMessageId": "unchanged-selection",
+            "clientRequestId": "unchanged-request",
+            "commandType": "chat-preambles-update",
+            "mutationRevision": 0,
+            "noticeOrdinal": null,
+            "projection": {
+              "catalogRevision": 2,
+              "eligiblePreambles": [],
+              "unavailable": []
+            },
+            "selection": {
+              "orderedPreambleIds": [],
+              "revision": 0
+            },
+            "status": "unchanged",
+            "success": true,
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/preambles"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "update",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "clientMessageId": "update-selection",
+            "clientRequestId": "update-request",
+            "commandType": "chat-preambles-update",
+            "mutationRevision": 1,
+            "noticeOrdinal": 1,
+            "projection": {
+              "catalogRevision": 2,
+              "eligiblePreambles": [
+                {
+                  "id": "{{uuid}}",
+                  "title": "Synthetic preamble"
+                }
+              ],
+              "unavailable": [
+                {
+                  "id": "{{uuid}}",
+                  "reason": "missing"
+                }
+              ]
+            },
+            "selection": {
+              "orderedPreambleIds": [
+                "{{uuid}}",
+                "{{uuid}}"
+              ],
+              "revision": 1
+            },
+            "status": "updated",
+            "success": true,
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/preambles"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "duplicate",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "clientMessageId": "update-selection",
+            "clientRequestId": "retry-request",
+            "commandType": "chat-preambles-update",
+            "mutationRevision": 1,
+            "noticeOrdinal": 1,
+            "projection": {
+              "catalogRevision": 2,
+              "eligiblePreambles": [
+                {
+                  "id": "{{uuid}}",
+                  "title": "Synthetic preamble"
+                }
+              ],
+              "unavailable": [
+                {
+                  "id": "{{uuid}}",
+                  "reason": "missing"
+                }
+              ]
+            },
+            "selection": {
+              "orderedPreambleIds": [
+                "{{uuid}}",
+                "{{uuid}}"
+              ],
+              "revision": 1
+            },
+            "status": "duplicate",
+            "success": true,
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/preambles"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "identity-conflict",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "The selection notice identity was already used for a different request.",
+            "errorCode": "IDEMPOTENCY_CONFLICT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/preambles"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "revision-conflict",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "The chat preamble selection changed in another client; refresh and try again.",
+            "errorCode": "PREAMBLE_SELECTION_REVISION_CONFLICT",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "PUT",
+          "path": "/api/v1/chats/preambles"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "updated-target",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "canonicalProjectPath": "/srv/synthetic-project",
+            "chatId": "1000000000000001",
+            "projection": {
+              "catalogRevision": 2,
+              "eligiblePreambles": [
+                {
+                  "id": "{{uuid}}",
+                  "title": "Synthetic preamble"
+                }
+              ],
+              "unavailable": [
+                {
+                  "id": "{{uuid}}",
+                  "reason": "missing"
+                }
+              ]
+            },
+            "selection": {
+              "orderedPreambleIds": [
+                "{{uuid}}",
+                "{{uuid}}"
+              ],
+              "revision": 1
+            },
+            "success": true,
+            "transcriptViewId": "{{target.body.transcriptViewId}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/preambles?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "default-preview",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "canonicalProjectPath": "{{projectDir}}",
+            "orderedPreambleIds": [
+              "{{uuid}}"
+            ],
+            "projection": {
+              "catalogRevision": 2,
+              "eligiblePreambles": [
+                {
+                  "id": "{{uuid}}",
+                  "title": "Synthetic preamble"
+                }
+              ],
+              "unavailable": []
+            },
+            "success": true
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/preambles/selection-preview"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "explicit-empty-preview",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "canonicalProjectPath": "{{projectDir}}",
+            "orderedPreambleIds": [],
+            "projection": {
+              "catalogRevision": 2,
+              "eligiblePreambles": [],
+              "unavailable": []
+            },
+            "success": true
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/preambles/selection-preview"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-project-preview",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Internal server error",
+            "errorCode": "INTERNAL_ERROR",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/preambles/selection-preview"
+        },
+        "status": 500
+      },
+      "noise": []
+    }
+  ]
+}
