@@ -26,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 use super::*;
 use crate::{
     http_request::request_url,
+    http_route::invoke_raw_route,
     http_route_types::{HttpRouteContext, RouteBody, ServerPrincipal},
     listener::RequestBody,
 };
@@ -261,11 +262,9 @@ async fn call(routes: &RouteMap<Route>, method: &str, path: &str, sent: Sent<'_>
         ))
         .unwrap();
     let url = request_url(&request).unwrap();
-    let Route::Ported { handler, .. } = &routes[path][&method] else {
-        panic!("{method} {path} is mounted");
-    };
     let peer = "127.0.0.1:1".parse().unwrap();
-    let response = handler(
+    let response = invoke_raw_route(
+        &routes[path][&method],
         request,
         url,
         HttpRouteContext::new(Some(ServerPrincipal::Local), peer),

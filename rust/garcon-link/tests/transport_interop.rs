@@ -1,3 +1,4 @@
+use garcon_base::subscription::Subscription;
 use std::process::Stdio;
 use std::rc::Rc;
 use std::time::Duration;
@@ -52,7 +53,9 @@ fn link(role: LinkRole) -> Rc<WebSocketLink> {
     WebSocketLink::new(options).unwrap()
 }
 
-fn install(rust: &Rc<WebSocketLink>) -> UnboundedReceiver<Rc<ExecutorRpcConnection>> {
+fn install(
+    rust: &Rc<WebSocketLink>,
+) -> (Subscription, UnboundedReceiver<Rc<ExecutorRpcConnection>>) {
     let (send, recv) = unbounded_channel();
     let weak = Rc::downgrade(rust);
     let role = rust.role();
@@ -61,7 +64,7 @@ fn install(rust: &Rc<WebSocketLink>) -> UnboundedReceiver<Rc<ExecutorRpcConnecti
     let primary = Rc::new(ParkedRpcCalls::default());
     let bulk = Rc::new(ParkedRpcCalls::default());
     let admission = Rc::default();
-    let _unsubscribe = rust
+    let subscription = rust
         .on_session(Rc::new(move |session| {
             let link = weak.upgrade().expect("the test link is alive");
             let connection = ExecutorRpcConnection::new(
@@ -81,7 +84,7 @@ fn install(rust: &Rc<WebSocketLink>) -> UnboundedReceiver<Rc<ExecutorRpcConnecti
                     ..RpcConnectionOptions::default()
                 },
             )?;
-            let _endpoint = connection.on_endpoint(Rc::new(move |rpc| {
+            let endpoint = connection.on_endpoint(Rc::new(move |rpc| {
                 rpc.handle(Rc::new(move |frame, _, _, _| {
                     Box::pin(async move {
                         Ok(Some(Opaque::from_value(
@@ -91,6 +94,7 @@ fn install(rust: &Rc<WebSocketLink>) -> UnboundedReceiver<Rc<ExecutorRpcConnecti
                 }));
                 Ok(())
             }))?;
+            connection.retain_subscription(endpoint);
             let send = send.clone();
             tokio::task::spawn_local(async move {
                 session.ready().await.expect("the native session attaches");
@@ -107,7 +111,7 @@ fn install(rust: &Rc<WebSocketLink>) -> UnboundedReceiver<Rc<ExecutorRpcConnecti
             Ok(())
         }))
         .unwrap();
-    recv
+    (subscription, recv)
 }
 
 async fn next_connection(
@@ -125,7 +129,7 @@ async fn interoperates(role: LinkRole, dialer: bool) {
         LinkRole::Worker => LinkRole::Controller,
     };
     let rust = link(role);
-    let mut connections = install(&rust);
+    let (_install, mut connections) = install(&rust);
     let (mut bun, mut lines) = if dialer {
         let mut peer = bun(peer_role, "serve", None);
         let mut lines = BufReader::new(peer.stdout.take().unwrap()).lines();

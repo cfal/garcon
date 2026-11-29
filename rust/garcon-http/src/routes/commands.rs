@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use garcon_base::{errors::ErrorInput, http_error::json_error_from_unknown};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
     project_resolution::ProjectResolution, slash_commands::SlashCommandsResponse,
@@ -16,7 +15,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, unknown_error_response},
 };
 
 use super::{
@@ -77,13 +76,7 @@ pub fn create_commands_routes(
                 Err(_) if signal.is_cancelled() => {
                     Ok(Response::builder().status(499).body(None)?)
                 }
-                Err(error) => Ok(json_error_from_unknown(
-                    ErrorInput::Error(error.as_ref()),
-                    None,
-                    None,
-                    None,
-                )?
-                .map(Some)),
+                Err(error) => unknown_error_response(error.as_ref()),
             }
         }
     });

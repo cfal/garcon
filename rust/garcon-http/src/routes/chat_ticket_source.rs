@@ -2,9 +2,7 @@
 
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError, errors::ErrorInput, http_error::json_error_from_unknown,
-};
+use garcon_base::domain_error::DomainError;
 use garcon_chats::{chat_message_reader::TicketSourceReader, store::ChatRegistry};
 use garcon_contract::{
     error_codes::ErrorCode, ticket_validation::ticket_source, tickets::TicketSource,
@@ -18,7 +16,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route::response,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, unknown_error_response},
 };
 
 pub fn create_chat_ticket_source_routes(
@@ -42,13 +40,7 @@ pub fn create_chat_ticket_source_routes(
                 } else {
                     match result {
                         Ok(reply) => reply,
-                        Err(error) => json_error_from_unknown(
-                            ErrorInput::Error(error.as_ref()),
-                            None,
-                            None,
-                            None,
-                        )?
-                        .map(Some),
+                        Err(error) => unknown_error_response(error.as_ref())?,
                     }
                 };
                 reply

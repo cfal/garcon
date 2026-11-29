@@ -3,11 +3,6 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::{
-    errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
-};
 use garcon_contract::pull_request_reviews::{
     PullRequestReviewMutationResponse, PullRequestReviewRecoveryResponse,
     PullRequestReviewRepository, PullRequestReviewRun, PullRequestReviewRunDetail,
@@ -25,7 +20,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteMetadata, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 #[async_trait(?Send)]
@@ -94,27 +89,11 @@ pub fn create_pull_request_review_routes(
                 let body = if matches!(action, Snapshot | Runs | Detail | Recovery) {
                     Value::Null
                 } else {
-                    match parse_json_body(request).await {
-                        Ok(body) => body,
-                        Err(JsonBodyError::Malformed(_)) => {
-                            return Ok(
-                                json_error("Malformed JSON", 400.0, None, None, None)?.map(Some)
-                            );
-                        }
-                        Err(JsonBodyError::Read(error)) => {
-                            return Err(error as Box<dyn std::error::Error>);
-                        }
-                    }
+                    read_json_body(request).await?
                 };
                 match handle(reviews.as_ref(), action, &body, &url).await {
                     Ok(response) => Ok(response),
-                    Err(error) => Ok(json_error_from_unknown(
-                        ErrorInput::Error(error.as_ref()),
-                        None,
-                        None,
-                        None,
-                    )?
-                    .map(Some)),
+                    Err(error) => unknown_error_response(error.as_ref()),
                 }
             }
         });

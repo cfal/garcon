@@ -3,7 +3,7 @@ use std::error::Error;
 use garcon_base::{
     domain_error::DomainError,
     errors::{ErrorInput, js_string},
-    http_body::{JsonBodyError, parse_json_body},
+    http_body::MalformedJsonError,
 };
 use garcon_contract::{
     executors::parse_executor_id,
@@ -21,7 +21,8 @@ use serde_json::{Map, Value, json};
 use url::Url;
 
 use crate::{
-    http_route::malformed_json_response, http_route_types::RouteResult, listener::HttpRequest,
+    http_route::malformed_json_response, http_route_types::RouteResult, json_route::read_json_body,
+    listener::HttpRequest,
 };
 
 use super::git_route_failure;
@@ -32,7 +33,6 @@ pub(super) struct GitInput {
 }
 
 pub(super) enum GitInputError {
-    Malformed,
     Validation(&'static str),
     Message(String),
     Failure(Box<dyn Error>),
@@ -47,7 +47,9 @@ impl From<GitServiceError> for GitInputError {
 impl GitInputError {
     pub(super) fn response(self) -> RouteResult {
         let message = match self {
-            Self::Malformed => return Ok(malformed_json_response()),
+            Self::Failure(error) if error.is::<MalformedJsonError>() => {
+                return Ok(malformed_json_response());
+            }
             Self::Failure(error) => return git_route_failure(error.as_ref()),
             Self::Validation(message) => message.to_owned(),
             Self::Message(message) => message,
@@ -74,12 +76,9 @@ pub(super) async fn read_input(
         }
         fields
     } else {
-        let body = parse_json_body(request)
+        let body = read_json_body(request)
             .await
-            .map_err(|error| match error {
-                JsonBodyError::Malformed(_) => GitInputError::Malformed,
-                JsonBodyError::Read(error) => GitInputError::Failure(error as Box<dyn Error>),
-            })?;
+            .map_err(GitInputError::Failure)?;
         if url.query().is_some_and(|query| !query.is_empty()) {
             return Err(invalid(
                 "Git body-routed requests do not accept query parameters",

@@ -1,12 +1,8 @@
 //! Ports `server/controller/routes/saved-searches.ts`.
 
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_base::{
-    errors::{ErrorInput, js_string},
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error_from_unknown,
-};
+use garcon_base::errors::{ErrorInput, js_string};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_js::{Clock, clock::to_iso_string, json::as_number, trim};
 use garcon_stores::settings::{SavedChatSearch, SavedSearchPatch, SettingsStore};
@@ -17,9 +13,9 @@ use uuid::Uuid;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{malformed_json_response, route_error},
+    http_route::route_error,
     http_route_types::{Route, RouteResponse, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 pub fn create_saved_search_routes(
@@ -46,24 +42,14 @@ pub fn create_saved_search_routes(
                 let body = if matches!(action, Mutation::Remove) {
                     Value::Null
                 } else {
-                    match parse_json_body(request).await {
-                        Ok(body) => body,
-                        Err(JsonBodyError::Malformed(_)) => return Ok(malformed_json_response()),
-                        Err(JsonBodyError::Read(error)) => return Err::<_, Box<dyn Error>>(error),
-                    }
+                    read_json_body(request).await?
                 };
                 let id = url
                     .query_pairs()
                     .find_map(|(key, value)| (key == "id").then_some(value));
                 match mutate(&settings, clock.as_ref(), action, &body, id.as_deref()).await {
                     Ok(response) => Ok(response),
-                    Err(error) => Ok(json_error_from_unknown(
-                        ErrorInput::Error(error.as_ref()),
-                        None,
-                        None,
-                        None,
-                    )?
-                    .map(Some)),
+                    Err(error) => unknown_error_response(error.as_ref()),
                 }
             }
         })
