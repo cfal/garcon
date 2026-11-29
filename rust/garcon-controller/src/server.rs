@@ -35,6 +35,7 @@ use garcon_http::routes::{
     create_edge_routes,
     executors::{create_executor_connection_routes, create_executor_management_routes},
     files::create_files_routes,
+    folders::create_folder_routes,
     gh::create_gh_routes,
     git::create_git_routes,
     project_resolution::create_project_resolution_routes,
@@ -470,6 +471,7 @@ async fn bind_controller(
             move |executor_id| manager.upgrade()?.inbound_link(executor_id)
         })?);
         let settings = chats.settings.clone();
+        let folder_routes = create_folder_routes(&settings, clock.clone());
         let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
             &chats.execution,
@@ -555,6 +557,7 @@ async fn bind_controller(
             &provider_catalog_routes,
             &providers.routes(&browser_sockets, &model_catalog_cache),
             &generation_routes,
+            &folder_routes,
             &saved_search_routes,
             &catalog_routes,
             &create_chat_board_routes(&boards),
@@ -724,6 +727,38 @@ mod tests {
                     assert_eq!(local.0.get(), 1, "failed before manager: {fail_artifacts}");
                     assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
                 }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_waits_for_tracked_startup_work_before_disposing_local() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let local = Rc::new(DisposeProbe::default());
+                let controller = Controller::start(config(root.path()), local.clone())
+                    .await
+                    .unwrap();
+                let (release, held) = tokio::sync::oneshot::channel();
+                let (entered, started) = tokio::sync::oneshot::channel();
+                controller.chats.startup_tasks().spawn_local(async move {
+                    entered.send(()).unwrap();
+                    held.await.unwrap();
+                });
+                started.await.unwrap();
+                let mut shutdown = Box::pin(controller.shutdown());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(100), &mut shutdown)
+                        .await
+                        .is_err()
+                );
+                assert_eq!(local.0.get(), 0);
+                release.send(()).unwrap();
+                shutdown.await.unwrap();
+                assert_eq!(local.0.get(), 1);
             })
             .await;
     }
