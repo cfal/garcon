@@ -323,9 +323,14 @@ async fn trace(scenario: &str) -> Value {
     entry.entry.agent_ownership_epoch = "epoch-a".into();
     entry.entry.executor_id = OptionalNullable::some(REMOTE.into());
     let compact = scenario.starts_with("compact");
-    if scenario == "resume" || (compact && scenario != "compact-repair") {
+    let omitted_resume_options = scenario == "resume-options-omitted";
+    if scenario == "resume" || omitted_resume_options || (compact && scenario != "compact-repair") {
         entry.entry.agent_session_id = Some("native-session".into());
         entry.entry.native_session = compact.then(native_fixture);
+    }
+    if omitted_resume_options {
+        entry.entry.permission_mode = PermissionMode::AcceptEdits;
+        entry.entry.thinking_mode = ThinkingMode::Medium;
     }
     chats.add_chat(entry).unwrap();
     let ledger_root = root.path().join("ledger");
@@ -370,6 +375,16 @@ async fn trace(scenario: &str) -> Value {
         }
         integration.descriptor.supported_permission_modes = vec![PermissionMode::Default];
         integration.descriptor.supported_thinking_modes = vec![ThinkingMode::Low];
+        if omitted_resume_options {
+            integration
+                .descriptor
+                .supported_permission_modes
+                .push(PermissionMode::AcceptEdits);
+            integration
+                .descriptor
+                .supported_thinking_modes
+                .push(ThinkingMode::Medium);
+        }
         if scenario == "literal" {
             integration.literal_execution = Some(AgentLiteralExecution {
                 selection_label: "Mode".into(),
@@ -439,7 +454,7 @@ async fn trace(scenario: &str) -> Value {
                 RunAgentTurnOptions {
                     client_request_id: Some("synthetic-request".into()),
                     turn_id: Some("synthetic-turn".into()),
-                    model: Some("override".into()),
+                    model: (!omitted_resume_options).then(|| "override".into()),
                     ..Default::default()
                 },
             )
@@ -493,6 +508,36 @@ fn registered_turn_runner_matches_bun() {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/cases/registered-turn-runner"
     ));
+}
+
+#[tokio::test]
+async fn preserves_existing_resume_options_when_the_caller_omits_unchanged_fields() {
+    LocalSet::new()
+        .run_until(async {
+            let result = trace("resume-options-omitted").await;
+            assert!(result["error"].is_null(), "{result}");
+            assert_eq!(result["model"], "saved");
+            let effects = result["effects"].as_array().unwrap();
+            assert!(effects.iter().all(|effect| effect[0] != "start"));
+            let resumes: Vec<_> = effects
+                .iter()
+                .filter(|effect| effect[0] == "resume")
+                .collect();
+            assert_eq!(
+                resumes,
+                [&json!([
+                    "resume",
+                    "synthetic-turn",
+                    "saved",
+                    "resolved: synthetic prompt",
+                    "native-session",
+                    "acceptEdits",
+                    "medium",
+                    null,
+                ])]
+            );
+        })
+        .await;
 }
 
 #[test]

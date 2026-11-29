@@ -414,7 +414,7 @@ async fn uncertain_write_fences_all_mutations_and_retains_both_provider_referenc
     }
 }
 
-fn domain(error: &Box<dyn Error>) -> &ScheduledPromptDomainError {
+fn domain<'a>(error: &'a (dyn Error + 'static)) -> &'a ScheduledPromptDomainError {
     error.downcast_ref::<ScheduledPromptDomainError>().unwrap()
 }
 
@@ -432,7 +432,7 @@ fn messages(result: &ReconciliationResult) -> Vec<&str> {
 
 #[cfg(unix)]
 async fn read_json(path: &str) -> Value {
-    serde_json::from_slice(&fs::read(path).await.unwrap()).unwrap()
+    garcon_js::json::from_slice(&fs::read(path).await.unwrap()).unwrap()
 }
 
 #[cfg(unix)]
@@ -475,7 +475,7 @@ async fn persists_ordered_mutations_with_revision_conflicts_and_private_permissi
     assert_eq!(store.revision(), 3);
     assert_eq!(ids(&store), ["b", "a"]);
     let error = store.remove("a", 2).await.unwrap_err();
-    let conflict = domain(&error);
+    let conflict = domain(error.as_ref());
     assert_eq!(
         (conflict.code.as_str(), conflict.status),
         ("SCHEDULED_PROMPT_REVISION_CONFLICT", 409)
@@ -596,7 +596,7 @@ async fn rejects_a_reorder_that_would_drop_a_prompt() {
 
         let ordered: Vec<String> = ordered.into_iter().map(String::from).collect();
         let error = store.reorder(&ordered, 3).await.unwrap_err();
-        let invalid = domain(&error);
+        let invalid = domain(error.as_ref());
         assert_eq!(
             (invalid.code.as_str(), invalid.status),
             ("SCHEDULED_PROMPT_VALIDATION_FAILED", 400)

@@ -34,3 +34,6 @@ pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> Rout
     });
     RouteMap::from([("/api/v1/chats/parent".into(), [(Method::PUT, route)].into())])
 }
+
+#[cfg(test)]
+mod tests;

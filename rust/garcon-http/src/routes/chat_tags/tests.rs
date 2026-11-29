@@ -1,0 +1,269 @@
+use std::cell::RefCell;
+
+use garcon_base::{KeyedLock, json_file_store::testing::fail_directory_sync};
+use garcon_chats::{
+    chat_tag_mutation_service::{TagArchiveState, TagBoardCatalog, TagCatalogLease},
+    store::ChatRegistry,
+};
+use garcon_contract::chat_tags_contracts::SetChatTagsResponse;
+use http::Request;
+use serde_json::json;
+use tokio::task::LocalSet;
+use url::Url;
+
+use crate::{
+    http_route::invoke_raw_route,
+    http_route_types::{HttpRouteContext, RouteBody},
+    listener::RequestBody,
+};
+
+use super::*;
+
+const TAGS: &str = "/api/v1/chats/tags";
+const DELTA: &str = "/api/v1/chats/tags/delta";
+const TRANSITION: &str = "/api/v1/chats/tag-transition";
+const BOARD: &str = "11111111-1111-4111-8111-111111111111";
+const SOURCE: &str = "22222222-2222-4222-8222-222222222222";
+const TARGET: &str = "33333333-3333-4333-8333-333333333333";
+const CHAT: &str = "1000000000000001";
+
+async fn call(route: &Route, method: Method, path: &str, body: Value) -> (StatusCode, Value) {
+    let url = Url::parse(&format!("http://localhost{path}")).unwrap();
+    let request = Request::builder()
+        .method(method)
+        .uri(url.as_str())
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(RequestBody::buffered(
+            serde_json::to_vec(&body).unwrap().into(),
+            Default::default(),
+        ))
+        .unwrap();
+    let reply = invoke_raw_route(
+        route,
+        request,
+        url,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+    )
+    .await
+    .unwrap();
+    let RouteBody::Buffered(Some(body)) = reply.body() else {
+        panic!("expected JSON");
+    };
+    (reply.status(), garcon_js::json::from_slice(body).unwrap())
+}
+
+#[tokio::test]
+async fn accepts_a_desired_set_without_weakening_patch_baseline_validation() {
+    let set = mutation_route(Mutation::Set, async |input| {
+        let TagWrite::Set(input) = input else {
+            panic!("wrong command");
+        };
+        assert_eq!(input.tags, ["review"]);
+        reply(Ok(SetChatTagsResponse {
+            success: true,
+            chat_id: input.chat_id,
+            tags: input.tags,
+            changed: true,
+        }))
+    });
+    let replace = mutation_route(Mutation::Replace, async |_| {
+        panic!("PATCH without a baseline")
+    });
+    let input = json!({"chatId":CHAT,"tags":["Review"]});
+    assert_eq!(
+        call(&set, Method::PUT, TAGS, input.clone()).await,
+        (
+            StatusCode::OK,
+            json!({"success":true,"chatId":CHAT,"tags":["review"],"changed":true})
+        ),
+    );
+    assert_eq!(call(&replace, Method::PATCH, TAGS, input).await.0, 400);
+    let invalid_set = mutation_route(Mutation::Set, async |_| panic!("PUT accepted a baseline"));
+    assert_eq!(
+        call(
+            &invalid_set,
+            Method::PUT,
+            TAGS,
+            json!({"chatId":CHAT,"tags":["Review"],"expectedTags":[]})
+        )
+        .await
+        .0,
+        400,
+    );
+}
+
+#[tokio::test]
+async fn normalizes_replacement_and_delta_input_at_the_boundary() {
+    let replace = mutation_route(Mutation::Replace, async |input| {
+        let TagWrite::Replace(input) = input else {
+            panic!("wrong command");
+        };
+        assert_eq!(
+            serde_json::to_value(input).unwrap(),
+            json!({"chatId":CHAT,"expectedTags":["ready"],"tags":["in-review"]})
+        );
+        reply(Ok(json!({"success":true})))
+    });
+    let delta = mutation_route(Mutation::Delta, async |input| {
+        let TagWrite::Delta(input) = input else {
+            panic!("wrong command");
+        };
+        assert_eq!(
+            serde_json::to_value(input).unwrap(),
+            json!({"chatId":CHAT,"addTags":["needs-review"],"removeTags":["ready"]})
+        );
+        reply(Ok(json!({"success":true})))
+    });
+    assert_eq!(
+        call(
+            &replace,
+            Method::PATCH,
+            TAGS,
+            json!({"chatId":CHAT,"expectedTags":["Ready"],"tags":["In Review"]})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        call(
+            &delta,
+            Method::PATCH,
+            DELTA,
+            json!({"chatId":CHAT,"addTags":["Needs Review"],"removeTags":["Ready"]})
+        )
+        .await
+        .0,
+        200
+    );
+}
+
+fn transition_input(target: Value) -> Value {
+    json!({"chatId":CHAT,"boardId":BOARD,"sourceColumnId":SOURCE,"target":target,
+        "expectedCatalogRevision":4,"expectedTags":["ready"]})
+}
+
+fn transition_route(calls: Rc<RefCell<Vec<Value>>>) -> Route {
+    mutation_route(Mutation::Transition, async move |input| {
+        let TagWrite::Transition(input) = input else {
+            panic!("wrong command");
+        };
+        calls
+            .borrow_mut()
+            .push(serde_json::to_value(input).unwrap());
+        reply(Ok(json!({"success":true})))
+    })
+}
+
+#[tokio::test]
+async fn forwards_transition_identities_and_selected_any_tags() {
+    let calls = Rc::new(RefCell::new(vec![]));
+    let route = transition_route(calls.clone());
+    assert_eq!(
+        call(
+            &route,
+            Method::POST,
+            TRANSITION,
+            transition_input(
+                json!({"kind":"column","columnId":TARGET,"selectedTargetTags":["Review"]})
+            )
+        )
+        .await
+        .0,
+        200,
+    );
+    assert_eq!(
+        *calls.borrow(),
+        [transition_input(
+            json!({"kind":"column","columnId":TARGET,"selectedTargetTags":["review"]})
+        )]
+    );
+}
+
+#[tokio::test]
+async fn forwards_the_explicit_none_target_and_rejects_mixed_target_intent() {
+    let calls = Rc::new(RefCell::new(vec![]));
+    let route = transition_route(calls.clone());
+    let valid = transition_input(json!({"kind":"none"}));
+    assert_eq!(
+        call(&route, Method::POST, TRANSITION, valid.clone())
+            .await
+            .0,
+        200
+    );
+    for target in [
+        json!({"kind":"none","columnId":TARGET}),
+        json!({"kind":"unknown"}),
+        json!({"kind":"none","selectedTargetTags":[]}),
+    ] {
+        assert_eq!(
+            call(&route, Method::POST, TRANSITION, transition_input(target))
+                .await
+                .0,
+            400
+        );
+    }
+    assert_eq!(*calls.borrow(), [valid]);
+}
+
+struct UnusedTransitionPorts;
+
+#[async_trait::async_trait(?Send)]
+impl TagBoardCatalog for UnusedTransitionPorts {
+    async fn acquire_revision(
+        &self,
+        _: u64,
+    ) -> Result<Box<dyn TagCatalogLease + '_>, Box<dyn Error>> {
+        panic!("replacement must not acquire a board revision");
+    }
+}
+
+#[async_trait::async_trait(?Send)]
+impl TagArchiveState for UnusedTransitionPorts {
+    async fn confirm_archive_state(&self, _: &str) -> Result<bool, Box<dyn Error>> {
+        panic!("replacement must not inspect archive state");
+    }
+}
+
+#[tokio::test]
+async fn rejects_empty_deltas_and_preserves_unknown_durability_recovery_metadata() {
+    let invalid = mutation_route(Mutation::Delta, async |_| {
+        panic!("empty delta reached the writer")
+    });
+    assert_eq!(
+        call(
+            &invalid,
+            Method::PATCH,
+            DELTA,
+            json!({"chatId":CHAT,"addTags":[]})
+        )
+        .await
+        .0,
+        400
+    );
+
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("chats.json");
+        tokio::fs::write(&file, json!({"version":6,"sessions":{(CHAT):{
+            "agentId":"shell","agentOwnershipEpoch":"epoch","agentSettingsById":{},
+            "projectPath":"/synthetic","tags":["ready"],"carryOverSegments":[],
+            "parentChatId":null,"lineage":null,"nativeSeedReceipt":null,"carryOverMigrationQuarantine":null
+        }}}).to_string()).await.unwrap();
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let ports = Rc::new(UnusedTransitionPorts);
+        let service = ChatTagMutationService::new(registry, Rc::new(KeyedLock::new()), ports.clone(), ports);
+        let routes = create_chat_tag_routes(&service);
+        let failure = fail_directory_sync(root.path());
+        let (status, body) = call(&routes[TAGS][&Method::PATCH], Method::PATCH, TAGS,
+            json!({"chatId":CHAT,"expectedTags":["ready"],"tags":["review"]})).await;
+        drop(failure);
+        assert_eq!(status, 503, "{body}");
+        assert_eq!(body["errorCode"], "CHAT_TAG_SAVE_UNKNOWN");
+        assert_eq!(body["retryable"], false);
+        assert_eq!(body["recoveryRequired"], true);
+        let disk: Value = garcon_js::json::from_slice(&tokio::fs::read(file).await.unwrap()).unwrap();
+        assert_eq!(disk["sessions"][CHAT]["tags"], json!(["review"]));
+        service.drain().await;
+    }).await;
+}

@@ -245,7 +245,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn caches_available_versions_retries_failed_probes_and_invalidates_in_place_updates() {
-        use std::os::unix::fs::PermissionsExt;
+        use garcon_cases::fixtures::write_executable;
         use tokio::{fs, task::LocalSet};
 
         LocalSet::new().run_until(async {
@@ -254,8 +254,7 @@ mod tests {
             let log = directory.path().join("calls");
             let version = directory.path().join("version");
             let write_binary = format!("#!/bin/sh\nprintf 'probe\\n' >> '{}'\nif [ ! -f '{}' ]; then printf 'transient failure\\n' >&2; exit 1; fi\ncat '{}'\n", log.display(), version.display(), version.display());
-            fs::write(&binary, write_binary.as_bytes()).await.unwrap();
-            fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).await.unwrap();
+            write_executable(&binary, write_binary, 0o700).unwrap();
             let probe = ClaudeCliVersionProbe::default();
             assert_eq!(probe.assert_compatible(binary.as_os_str()).await.unwrap_err().to_string(), "Claude CLI version probe exited with code 1: transient failure");
             fs::write(&version, b"2.1.238 (Claude Code)").await.unwrap();

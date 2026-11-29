@@ -1,4 +1,4 @@
-use std::{ffi::OsString, rc::Rc};
+use std::{ffi::OsString, rc::Rc, sync::Arc};
 
 use async_trait::async_trait;
 use futures::FutureExt;
@@ -276,7 +276,7 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
                     create_rewrite_entry: None,
                     fork_whole_session: None,
                     transform_entries: Some(create_claude_fork_transcript_transformer(
-                        new_id.clone(),
+                        Arc::new(|| uuid::Uuid::new_v4().to_string()),
                         Rc::new(SystemClock),
                     )),
                     create_target_path: None,

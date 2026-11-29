@@ -47,15 +47,26 @@ pub struct ChatSnapshotRoutes {
 }
 
 pub fn create_chat_snapshot_routes(deps: &Rc<ChatSnapshotRoutes>) -> RouteMap<Route> {
+    snapshot_routes(deps, |message| {
+        create_logger("routes:chat-snapshot").error(message);
+    })
+}
+
+fn snapshot_routes(
+    deps: &Rc<ChatSnapshotRoutes>,
+    log_error: impl Fn(&str) + 'static,
+) -> RouteMap<Route> {
     let deps = Rc::clone(deps);
+    let log_error = Rc::new(log_error);
     let get = Route::new(Default::default(), move |_, url, _| {
         let deps = Rc::clone(&deps);
+        let log_error = log_error.clone();
         async move {
             let mut reply = match parse_snapshot_query(&url) {
                 Ok(query) => match deps.snapshot(&query).await {
                     Ok(reply) => Ok(reply),
                     Err(error) => {
-                        create_logger("routes:chat-snapshot").error(&format!(
+                        log_error(&format!(
                             "snapshot failed for chat {}: {error}",
                             query.chat_id
                         ));
@@ -187,6 +198,8 @@ async fn read_snapshot_transcript(
 
 #[cfg(test)]
 mod tests {
+    mod http_boundary;
+
     use super::*;
     use async_trait::async_trait;
     use garcon_chats::chat_list_projector::{ChatSummaryProjection, ProjectedChatSnapshot};

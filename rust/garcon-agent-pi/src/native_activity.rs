@@ -53,7 +53,42 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn preserves_native_drift_evidence_for_rendered_aborted_output_only() {
+    async fn reports_the_newest_rendered_pi_session_entry_rather_than_the_session_header() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("session.jsonl");
+        let sessions = Rc::new(PathNativeSessionCodec::new("pi"));
+        let reference = sessions
+            .encode(PathNativeSessionValue {
+                path: Some(path.to_str().unwrap().to_owned()),
+                agent_session_id: Some("synthetic".to_owned()),
+                model_endpoint_id: None,
+            })
+            .unwrap();
+        let probe = create_pi_native_activity_probe(sessions).unwrap();
+        let at = "2026-08-12T00:00:01.000Z";
+        let header = json!({"type":"session", "timestamp":"2026-08-12T00:00:02.000Z"});
+        let row = json!({
+            "type":"message", "timestamp":at,
+            "message":{"role":"assistant", "content":[{"type":"text", "text":"answer"}]},
+        });
+        tokio::fs::write(&path, format!("{header}\n{row}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            probe
+                .last_activity(reference, CancellationToken::new())
+                .await
+                .unwrap(),
+            AgentNativeActivityResult::Ready {
+                value: AgentNativeActivity {
+                    last_entry_at: Some(at.into())
+                },
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn preserves_native_drift_evidence_for() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("session.jsonl");
         let sessions = Rc::new(PathNativeSessionCodec::new("pi"));

@@ -19,7 +19,8 @@ use futures::{
 };
 use garcon_agents_common::{
     execution::runtime_events::{
-        AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, runtime_rows,
+        AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, publish_contained,
+        runtime_event_type, runtime_rows,
     },
     lifecycle::{
         process_control::TerminationSignal,
@@ -827,6 +828,7 @@ impl FactoryCliRuntime {
                 self.complete_turn(&session, &turn);
                 if !turn.aborted.get() {
                     self.publish_end(
+                        &session,
                         &turn,
                         ProviderRunOutcome::Failed {
                             error: Some(AgentRunFailureDetail {
@@ -930,14 +932,15 @@ impl FactoryCliRuntime {
                         _ => Vec::new(),
                     };
                     if !messages.is_empty() {
-                        publish_messages(turn, messages);
+                        self.publish_messages(session, turn, messages);
                     }
                 }
             }
             Some("tool_call") => {
                 let timestamp = to_iso_string(self.0.clock.now_ms())?;
                 let part = json!({ "id": event["id"], "parameters": event["parameters"], "toolId": event["toolId"], "toolName": event["toolName"] });
-                publish_messages(
+                self.publish_messages(
+                    session,
                     turn,
                     [ChatMessage::ToolUse(convert_factory_tool_use(
                         &timestamp, &part,
@@ -945,7 +948,8 @@ impl FactoryCliRuntime {
                 );
             }
             Some("tool_result") => {
-                publish_messages(
+                self.publish_messages(
+                    session,
                     turn,
                     [ChatMessage::ToolResult(ToolResultMessage::new(
                         to_iso_string(self.0.clock.now_ms())?,
@@ -968,19 +972,65 @@ impl FactoryCliRuntime {
                     .map(|text| AgentFinalResponse::Text {
                         text: visible_factory_assistant_text(text).to_owned(),
                     });
-                self.publish_end(turn, ProviderRunOutcome::Finished { final_response });
+                self.publish_end(
+                    session,
+                    turn,
+                    ProviderRunOutcome::Finished { final_response },
+                );
             }
             _ => {}
         }
         Ok(())
     }
 
-    fn publish_end(&self, turn: &Turn, outcome: ProviderRunOutcome) {
-        (turn.operation.publish)(AgentRuntimeEvent::RunEnded {
-            run_id: turn.operation.run_id.clone(),
-            outcome,
-            working_directory: None,
-        });
+    fn publish_end(&self, session: &Session, turn: &Turn, outcome: ProviderRunOutcome) {
+        self.publish(
+            session,
+            turn,
+            AgentRuntimeEvent::RunEnded {
+                run_id: turn.operation.run_id.clone(),
+                outcome,
+                working_directory: None,
+            },
+        );
+    }
+
+    fn publish_messages(
+        &self,
+        session: &Session,
+        turn: &Turn,
+        messages: impl IntoIterator<Item = ChatMessage>,
+    ) {
+        self.publish(
+            session,
+            turn,
+            AgentRuntimeEvent::Rows {
+                rows: runtime_rows(messages.into_iter().map(NativeSourced::new)),
+            },
+        );
+    }
+
+    // A publisher failure must not leave a turn waiting for settlement.
+    fn publish(&self, session: &Session, turn: &Turn, event: AgentRuntimeEvent) {
+        let event_type = runtime_event_type(&event);
+        if let Some(error) = publish_contained(&turn.operation.publish, event) {
+            let session_id = session.id.borrow().clone();
+            self.0.logger.warn(
+                "Factory publisher rejected an event.",
+                Some(&fields([
+                    (
+                        "sessionId",
+                        json!(if session_id.is_empty() {
+                            "pending"
+                        } else {
+                            session_id.as_str()
+                        }),
+                    ),
+                    ("eventType", json!(event_type)),
+                    ("error", json!(error)),
+                ])),
+            );
+        }
     }
 
     fn complete_turn(&self, session: &Session, turn: &Turn) {
@@ -1164,12 +1214,6 @@ fn retire_source(session: &Session, turn: &Turn) {
 
 async fn remove_images(directory: tempfile::TempDir) {
     let _ = fs::remove_dir_all(directory.keep()).await;
-}
-
-fn publish_messages(turn: &Turn, messages: impl IntoIterator<Item = ChatMessage>) {
-    (turn.operation.publish)(AgentRuntimeEvent::Rows {
-        rows: runtime_rows(messages.into_iter().map(NativeSourced::new)),
-    });
 }
 
 fn fields<const N: usize>(entries: [(&str, Value); N]) -> IndexMap<String, Opaque> {

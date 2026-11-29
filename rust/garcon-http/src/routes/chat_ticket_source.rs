@@ -23,18 +23,25 @@ pub fn create_chat_ticket_source_routes(
     registry: Rc<ChatRegistry>,
     reader: Rc<dyn TicketSourceReader>,
 ) -> RouteMap<Route> {
+    ticket_source_routes(move |id| registry.has_chat(id), reader)
+}
+
+fn ticket_source_routes(
+    has_chat: impl Fn(&str) -> bool + 'static,
+    reader: Rc<dyn TicketSourceReader>,
+) -> RouteMap<Route> {
+    let has_chat = Rc::new(has_chat);
     let get = Route::new(
         RouteMetadata {
             no_store: true,
             ..Default::default()
         },
         move |request, url, _| {
-            let registry = registry.clone();
+            let has_chat = has_chat.clone();
             let reader = reader.clone();
             async move {
                 let signal = request.body().cancellation();
-                let result =
-                    resolve(&url, signal, |id| registry.has_chat(id), reader.as_ref()).await;
+                let result = resolve(&url, signal, &*has_chat, reader.as_ref()).await;
                 let mut reply = if signal.is_cancelled() {
                     response(StatusCode::from_u16(499)?, None)
                 } else {
@@ -114,6 +121,7 @@ fn parse_source_query(url: &Url) -> Result<TicketSource, DomainError> {
 
 #[cfg(test)]
 mod tests {
+    mod http_boundary;
     use std::cell::Cell;
 
     use garcon_contract::ticket_source_navigation::TicketSourceResolution;

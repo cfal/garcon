@@ -1,0 +1,206 @@
+//! Ports `server-agents/opencode/src/agents/opencode/__tests__/session-activation.test.js`.
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use async_trait::async_trait;
+use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
+use serde_json::{Value, json};
+use tokio::{sync::oneshot, task::LocalSet};
+use tokio_util::sync::CancellationToken;
+
+use super::{
+    abort::{HeldReply, Published, called, calls, next_request, wait_for},
+    *,
+};
+
+type Order = Rc<RefCell<Vec<&'static str>>>;
+
+/// An execution admission that records when it starts and may refuse.
+struct StartAdmission {
+    signal: CancellationToken,
+    order: Order,
+    failure: Option<&'static str>,
+}
+
+#[async_trait(?Send)]
+impl AgentExecutionAdmission for StartAdmission {
+    fn signal(&self) -> &CancellationToken {
+        &self.signal
+    }
+
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        self.order.borrow_mut().push("started");
+        match self.failure {
+            Some(message) => Err(error("Error", message)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The original's `createRuntime` and `startRequest`: a start whose prompt is
+/// never answered. The returned sender answers session creation.
+struct Starting {
+    instance: InstanceFixture,
+    runtime: Rc<OpenCodeRuntime>,
+    activations: Rc<Cell<usize>>,
+    request: OpenCodeStartRequest,
+    prompt: HeldReply,
+}
+
+fn starting(
+    instance: InstanceFixture,
+    order: &Order,
+    admission: Option<StartAdmission>,
+) -> (Starting, oneshot::Sender<Value>) {
+    let prompt = HeldReply::install(&instance.client.prompt_reply);
+    let (created, wait_created) = oneshot::channel();
+    instance.client.create.replace(Some(wait_created));
+    let runtime = runtime(&[&instance]);
+    let activations = Rc::new(Cell::new(0));
+    let published = Published::default();
+    let mut request = published.start("run-default");
+    request.on_session_activated = Some(Rc::new({
+        let activations = activations.clone();
+        let order = order.clone();
+        move |_| {
+            order.borrow_mut().push("activated");
+            activations.set(activations.get() + 1);
+        }
+    }));
+    request.execution.execution_admission =
+        admission.map(|admission| Rc::new(admission) as Rc<dyn AgentExecutionAdmission>);
+    (
+        Starting {
+            instance,
+            runtime,
+            activations,
+            request,
+            prompt,
+        },
+        created,
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn activates_after_admission_and_before_prompt_dispatch() {
+    LocalSet::new()
+        .run_until(async {
+            let order: Order = Rc::new(RefCell::new(Vec::new()));
+            let instance = InstanceFixture::new(true);
+            {
+                let order = order.clone();
+                instance
+                    .client
+                    .on_request
+                    .replace(Some(Rc::new(move |operation| {
+                        if operation == OpenCodeRequest::SessionPrompt {
+                            order.borrow_mut().push("prompt");
+                        }
+                    })));
+            }
+            let (starting, created) = starting(
+                instance,
+                &order,
+                Some(StartAdmission {
+                    signal: CancellationToken::new(),
+                    order: order.clone(),
+                    failure: None,
+                }),
+            );
+            created.send(json!({"id": "session-1"})).unwrap();
+            let Starting {
+                mut instance,
+                runtime,
+                request,
+                prompt: _prompt,
+                ..
+            } = starting;
+
+            let agent_session_id = runtime.start_session(request).await.unwrap();
+            next_request(&mut instance, OpenCodeRequest::SessionCreate).await;
+            next_request(&mut instance, OpenCodeRequest::SessionPrompt).await;
+
+            assert_eq!(agent_session_id, "session-1");
+            assert_eq!(*order.borrow(), ["started", "activated", "prompt"]);
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn deletes_the_unannounced_session_when_start_fails_before_activation() {
+    LocalSet::new()
+        .run_until(async {
+            let (starting, created) = starting(
+                InstanceFixture::new(true),
+                &Rc::default(),
+                Some(StartAdmission {
+                    signal: CancellationToken::new(),
+                    order: Rc::default(),
+                    failure: Some("execution admission closed"),
+                }),
+            );
+            created.send(json!({"id": "session-1"})).unwrap();
+            let Starting {
+                instance,
+                runtime,
+                activations,
+                request,
+                prompt: _prompt,
+                ..
+            } = starting;
+
+            let failure = runtime.start_session(request).await.unwrap_err();
+            assert_eq!(failure.to_string(), "execution admission closed");
+            assert_eq!(activations.get(), 0);
+            let client: &Client = &instance.client;
+            assert_eq!(called(&[client], OpenCodeRequest::SessionPrompt), 0);
+            assert_eq!(called(&[client], OpenCodeRequest::SessionDelete), 1);
+            let deleted = calls(&[client]).remove(1).1;
+            assert_eq!(deleted["sessionID"], "session-1");
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn fences_session_activation_when_shutdown_crosses_session_creation() {
+    LocalSet::new()
+        .run_until(async {
+            let (starting, created) = starting(InstanceFixture::new(true), &Rc::default(), None);
+            let Starting {
+                mut instance,
+                runtime,
+                activations,
+                request,
+                prompt: _prompt,
+                ..
+            } = starting;
+            let closed = instance.closed.clone();
+            let start = spawn_local({
+                let runtime = runtime.clone();
+                async move { runtime.start_session(request).await }
+            });
+            next_request(&mut instance, OpenCodeRequest::SessionCreate).await;
+            let client: &Client = &instance.client;
+
+            let shutdown = runtime.shutdown();
+            // The instance is retired before the creation reply arrives.
+            wait_for(|| runtime.get_client_if_initialized().is_none()).await;
+            created.send(json!({"id": "session-1"})).unwrap();
+            assert_eq!(
+                start.await.unwrap().unwrap_err().to_string(),
+                "OpenCode server process was retired while the request was in flight"
+            );
+            shutdown.await;
+            assert_eq!(activations.get(), 0);
+            assert_eq!(called(&[client], OpenCodeRequest::SessionPrompt), 0);
+            assert_eq!(called(&[client], OpenCodeRequest::SessionDelete), 0);
+            assert!(!runtime.is_running("session-1"));
+            assert_eq!(closed.get(), 1);
+        })
+        .await;
+}
