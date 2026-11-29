@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 assert.equal(Bun.version, '1.4.3');
 const [binary, root] = Bun.argv.slice(2) as [string, string];
+const failShutdown = Bun.argv[4] === 'fail-shutdown';
 const config = join(root, 'config');
 const workspace = join(root, 'workspace');
 const build = join(root, 'web');
@@ -108,15 +109,26 @@ try {
     assert.match(html, /Controller-only fixture/);
     assert.match(html, /src="\/fixture\/_app\/fixture\.js"/);
   }
+  if (failShutdown) {
+    const registry = join(workspace, 'chats.json');
+    await rm(registry, { force: true });
+    await mkdir(registry);
+  }
   passed = true;
 } finally {
   child.kill(process.platform === 'win32' ? 'SIGKILL' : 'SIGTERM');
   const terminator = setTimeout(() => child.kill('SIGKILL'), 4000);
   const exit = await child.exited;
   clearTimeout(terminator);
-  if (!passed || exit !== 0) console.error((await logs).join('\n'));
+  const expectedExit = failShutdown ? 1 : 0;
+  if (!passed || exit !== expectedExit) console.error((await logs).join('\n'));
   if (passed && process.platform !== 'win32') {
-    assert.equal(exit, 0);
+    assert.equal(exit, expectedExit);
     assert.equal(await Bun.file(runtimePath).exists(), false);
+    if (failShutdown) {
+      assert.ok((await stat(join(workspace, 'chats.json'))).isDirectory());
+      await assert.rejects(stat(join(workspace, '.garcon-workspace.lock')), { code: 'ENOENT' });
+      assert.match((await logs).join('\n'), /shutdown cleanup error:.*Atomic write of chats\.json failed before rename/);
+    }
   }
 }
