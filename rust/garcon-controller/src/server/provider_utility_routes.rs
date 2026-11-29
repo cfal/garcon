@@ -33,15 +33,15 @@ pub(super) fn create_provider_utility_routes(
     compose_routes([
         &create_api_provider_discovery_routes(Rc::new(ApiProviderDiscoveryService {
             providers: ApiProviderService::new(providers),
-            executors: execution.manager.clone(),
+            executors: execution.runtime.manager.clone(),
         })),
         &create_cli_update_routes(Rc::new(AgentCliUpdateService {
-            executors: execution.directory.clone(),
+            executors: execution.runtime.directory.clone(),
             status_timeout_ms: CLI_UPDATE_STATUS_TIMEOUT_MS,
         })),
         &create_usage_routes(
             Rc::new(UsageService {
-                executors: execution.directory.clone(),
+                executors: execution.runtime.directory.clone(),
                 clock,
             }),
             usage_timeout_ms,

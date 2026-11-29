@@ -31,7 +31,7 @@ use garcon_chats::{
     last_selected_chat_state::InMemoryLastSelectedChatState,
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
     native_activity::OperationalNotice,
-    store::{ChatRegistry, ChatRegistryOptions, ReferenceLease, RetainReferences},
+    store::{ChatRegistry, ChatRegistryOptions},
 };
 use garcon_contract::{chat_id::ChatId, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
@@ -532,8 +532,8 @@ pub(crate) async fn start_chat_surface(
         settings: settings.clone(),
         store,
         ledger: ledger.clone(),
-        adoption: execution.adoption.clone(),
-        executors: &execution.manager,
+        adoption: execution.runtime.adoption.clone(),
+        executors: &execution.runtime.manager,
         sockets: &sockets,
         logger: create_agent_logger("transcript-search"),
         activities: activities.clone(),
@@ -621,22 +621,9 @@ async fn open_chat_stores(
     } = options;
     providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
     let mut settings_options = providers.settings_options();
-    let retain_executors = foundation.retain_chat_executor_references();
-    let retain_providers: Option<RetainReferences> = settings_options
-        .retain_provider_references
-        .clone()
-        .map(|retain| {
-            Rc::new(move |next: &[String], current: &[String]| {
-                retain(next, current).map(ReferenceLease::new)
-            }) as RetainReferences
-        });
-    settings_options.retain_executor_references = Some(Rc::new({
-        let retain = retain_executors.clone();
-        move |next, current| {
-            let lease = retain(next, current)?;
-            Ok(Box::new(move || drop(lease)))
-        }
-    }));
+    let retain_executors = foundation.retain_executor_references.clone();
+    let retain_providers = settings_options.retain_provider_references.clone();
+    settings_options.retain_executor_references = Some(retain_executors.clone());
     let carryover = Rc::new(CarryOverTranscriptStore::new(
         workspace,
         CarryOverTranscriptStoreOptions {
@@ -758,8 +745,8 @@ impl StartedChatSurface {
         self.order_tasks.close();
         self.startup_tasks.close();
         self.carryover.quiesce();
-        let reserved = self.execution.coordinator.begin_shutdown();
-        self.execution.manager.quiesce();
+        let reserved = self.execution.runtime.coordinator.begin_shutdown();
+        self.execution.runtime.manager.quiesce();
         self.execution.handoffs.shutdown();
         reserved
     }
@@ -807,8 +794,13 @@ impl StartedChatSurface {
         let mut error = None;
         record_error(
             &mut error,
-            abort_execution_on_shutdown(&self.execution, reserved, SHUTDOWN_TIMEOUT, &self.logger)
-                .await,
+            abort_execution_on_shutdown(
+                &self.execution.runtime,
+                reserved,
+                SHUTDOWN_TIMEOUT,
+                &self.logger,
+            )
+            .await,
             self.logger.as_ref(),
         );
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
@@ -817,10 +809,18 @@ impl StartedChatSurface {
             self.execution.handoffs.wait_for_recovery().await;
             record_error(
                 &mut error,
-                self.execution.coordinator.wait_for_dispatches().await,
+                self.execution
+                    .runtime
+                    .coordinator
+                    .wait_for_dispatches()
+                    .await,
                 self.logger.as_ref(),
             );
-            self.execution.coordinator.wait_for_execution_owners().await;
+            self.execution
+                .runtime
+                .coordinator
+                .wait_for_execution_owners()
+                .await;
             self.agent_commands.drain().await;
             self.preamble_selection.drain().await;
             // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
@@ -839,12 +839,12 @@ impl StartedChatSurface {
         drop(self.settings_changes);
         drop(self.metadata_changes);
         drop(self.agent_command_subscriptions.take());
-        self.execution.unsubscribe();
+        self.execution.runtime.unsubscribe();
         self.search.close().await;
         self.carryover.close();
         record_error(
             &mut error,
-            self.execution.manager.dispose().await,
+            self.execution.runtime.manager.dispose().await,
             self.logger.as_ref(),
         );
         record_error(&mut error, self.ledger.close(), self.logger.as_ref());

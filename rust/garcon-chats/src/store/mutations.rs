@@ -1,6 +1,7 @@
 use std::{future::Future, rc::Rc};
 
 use garcon_base::domain_error::DomainError;
+use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     api_providers::ApiProtocol,
@@ -20,8 +21,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    ChatRegistry, ChatRegistrySnapshot, ChatRemovalReason, IdLookup, ReferenceLease, RegistryError,
-    RegistryEvent, RetainReferences, State, provider_ids,
+    ChatRegistry, ChatRegistrySnapshot, ChatRemovalReason, IdLookup, RegistryError, RegistryEvent,
+    State, provider_ids,
 };
 use crate::{
     registry_contracts::{

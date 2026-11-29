@@ -1,5 +1,6 @@
 //! Ports `server/controller/pull-request-reviews/setup.ts`.
 
+use garcon_base::reference_retention::RetainReferences;
 use std::{cell::Cell, path::Path, rc::Rc};
 
 use async_trait::async_trait;
@@ -9,7 +10,7 @@ use garcon_contract::pull_request_reviews::{
     PullRequestReviewRunDetail, PullRequestReviewRunsResponse, PullRequestReviewTrigger,
     PullRequestReviewsSnapshot,
 };
-use garcon_execution::{command_ledger::CommandLedger, reference_writes::RetainExecutorReferences};
+use garcon_execution::command_ledger::CommandLedger;
 use garcon_http::routes::pull_request_reviews::PullRequestReviewRoutes;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, Number, clock::to_iso_string};
@@ -37,7 +38,7 @@ pub struct PullRequestReviewsDeps {
     pub commands: Rc<dyn ReviewCommands>,
     pub turns: Rc<CommandLedger>,
     pub archive: Rc<dyn ArchiveReviewChat>,
-    pub retain_executor_references: Option<RetainExecutorReferences>,
+    pub retain_executor_references: Option<RetainReferences>,
     pub on_invalidated: Rc<dyn Fn(u64) -> ExecutorResult<()>>,
     pub clock: Rc<dyn Clock>,
 }

@@ -1,37 +1,21 @@
 //! Prevents deletion while a saved selection is being published.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
+use garcon_base::{
+    domain_error::DomainError,
+    reference_retention::{ReferenceLease, ReferenceWrites},
+};
 use garcon_contract::error_codes::ErrorCode;
 
 use super::Result;
 
 #[derive(Default)]
 pub struct ApiProviderReferenceWrites {
-    writers: RefCell<HashMap<String, usize>>,
+    writers: ReferenceWrites,
     deleting: RefCell<HashSet<String>>,
-}
-
-pub struct ReferenceWrite {
-    owner: Rc<ApiProviderReferenceWrites>,
-    ids: HashSet<String>,
-}
-
-impl Drop for ReferenceWrite {
-    fn drop(&mut self) {
-        let mut writers = self.owner.writers.borrow_mut();
-        for id in &self.ids {
-            if let Some(count) = writers.get_mut(id) {
-                *count -= 1;
-                if *count == 0 {
-                    writers.remove(id);
-                }
-            }
-        }
-    }
 }
 
 pub struct ProviderDeletion {
@@ -47,11 +31,11 @@ impl Drop for ProviderDeletion {
 
 impl ApiProviderReferenceWrites {
     pub fn retain(
-        self: &Rc<Self>,
+        &self,
         next: &[String],
         current: &[String],
         exists: impl Fn(&str) -> Result<bool>,
-    ) -> Result<ReferenceWrite> {
+    ) -> Result<ReferenceLease> {
         let mut ids: HashSet<_> = current
             .iter()
             .filter(|id| !id.is_empty())
@@ -69,14 +53,7 @@ impl ApiProviderReferenceWrites {
             }
         }
         ids.extend(next.iter().filter(|id| !id.is_empty()).cloned());
-        let mut writers = self.writers.borrow_mut();
-        for id in &ids {
-            *writers.entry(id.clone()).or_default() += 1;
-        }
-        Ok(ReferenceWrite {
-            owner: Rc::clone(self),
-            ids,
-        })
+        Ok(self.writers.retain(ids))
     }
 
     pub fn deleting(
@@ -84,7 +61,7 @@ impl ApiProviderReferenceWrites {
         id: &str,
         is_referenced: impl FnOnce() -> Result<bool>,
     ) -> Result<ProviderDeletion> {
-        let writing = self.writers.borrow().contains_key(id);
+        let writing = self.writers.contains(id);
         if writing || is_referenced()? {
             return Err(DomainError::new(
                 ErrorCode::API_PROVIDER_IN_USE,
