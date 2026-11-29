@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { Capture, CapturedExchange } from '../capture.js';
 import type { StartedServer } from '../environment.js';
-import { normalizeCapture } from '../normalize.js';
+import { diskNormalizer, normalizeCapture } from '../normalize.js';
 import {
   dayOf, dayPlaceholders, dayPattern, expandJson, expandPlaceholders, placeholderNames, resolvePlaceholders,
+  responseIdentifiers,
 } from '../placeholders.js';
 import type { ScenarioStep } from '../scenario.js';
 import type { Json } from '../wildcard.js';
@@ -22,9 +23,12 @@ const server = {
     homeDir: '/tmp/garcon-parity-1/home',
   },
   fallbackLogPath: '/tmp/garcon-parity-1/fallback.log',
+  fixture: [],
   pid: 4100,
   startupMs: 1,
   logs: () => '',
+  shutdown: async () => true,
+  dispose: async () => undefined,
   stop: async () => undefined,
 } satisfies StartedServer;
 
@@ -248,5 +252,55 @@ describe('normalizeCapture', () => {
   test('ignores an empty value, such as the token of a server without an account', () => {
     const bare = { ...server, token: '', credentials: { username: 'parity', password: '' } };
     expect(normalizeCapture(text('/api/v1/auth/status session-token secret-password'), bare)).toMatchObject({ body: { value: '/api/v1/auth/status session-token secret-password' } });
+  });
+});
+
+describe('diskNormalizer', () => {
+  const secrets = { ...server, fixture: [['$2b$04$fixture-hash', '{{passwordHash}}'], ['a'.repeat(64), '{{jwtSecret}}']] as Array<readonly [string, string]> };
+
+  test('compares a value the scenario fixed as written, where one the server made shows a placeholder', () => {
+    const normalize = diskNormalizer(server, { fixed: ['2026-01-03T12:00:00.000Z', '00000000-0000-4000-8000-000000000001'] });
+    expect(normalize({
+      seeded: '2026-01-03T12:00:00.000Z', made: '2026-11-27T10:04:31.123Z',
+      requestId: '00000000-0000-4000-8000-000000000001', commentId: 'f4e1d2c3-b5a6-4789-9abc-def012345678',
+      path: '{{projectDir}}',
+    })).toEqual({
+      seeded: '2026-01-03T12:00:00.000Z', made: '{{timestamp}}',
+      requestId: '00000000-0000-4000-8000-000000000001', commentId: '{{uuid}}',
+      path: '{{projectDir}}',
+    });
+    // A response's placeholder names a made identifier, and the name a request gave it comes first.
+    const named = diskNormalizer(server, {
+      carried: [['f4e1d2c3-b5a6-4789-9abc-def012345678', '{{show.body.comment.id}}'], ['f4e1d2c3-b5a6-4789-9abc-def012345678', '{{make.body.id}}']],
+    });
+    expect(named({ id: 'f4e1d2c3-b5a6-4789-9abc-def012345678' })).toEqual({ id: '{{show.body.comment.id}}' });
+  });
+
+  test('shows a number that holds a day in epoch milliseconds under that day, unless the scenario fixed it', () => {
+    const normalize = diskNormalizer(server, { clock: new Date('2026-11-27T23:30:00.000Z'), fixed: [1762243200000] });
+    expect(normalize({ expiresAtMs: 1798414200000, seededAtMs: 1762243200000, outside: 10000000000000, revision: 42 }))
+      .toEqual({ expiresAtMs: '{{todayPlus30}}', seededAtMs: 1762243200000, outside: 10000000000000, revision: 42 });
+    // Without a clock a number compares as it is.
+    expect(diskNormalizer(server)({ expiresAtMs: 1798414200000 })).toEqual({ expiresAtMs: 1798414200000 });
+  });
+
+  test('shows the secrets the harness wrote under their placeholders, and any other hash as it is', () => {
+    const normalize = diskNormalizer(secrets);
+    expect(normalize({ passwordHash: '$2b$04$fixture-hash', jwtSecret: 'a'.repeat(64), changed: '$2b$04$another-hash' }))
+      .toEqual({ passwordHash: '{{passwordHash}}', jwtSecret: '{{jwtSecret}}', changed: '$2b$04$another-hash' });
+  });
+});
+
+describe('responseIdentifiers', () => {
+  test('name each identifier a response made by its step and the first path it appears at, whatever the key order', () => {
+    const chatId = '1798556000123456';
+    const names: Array<[string, string]> = [
+      [chatId, '{{start.body.chatId}}'], [storeId, '{{start.body.nested[0].id}}'], [executorId, '{{start.body.nested[1].id}}'],
+    ];
+    const sorted = { chatId, nested: [{ id: storeId }, { id: executorId }], token: 'session-token', turnId: executorId };
+    const otherOrder = { turnId: executorId, token: 'session-token', nested: [{ id: storeId }, { id: executorId }], chatId };
+    expect(responseIdentifiers('start', sorted)).toEqual(names);
+    // Two builds may answer with the same fields in another order.
+    expect(responseIdentifiers('start', otherOrder)).toEqual(names);
   });
 });

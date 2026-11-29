@@ -25,9 +25,12 @@ const server = {
     homeDir: '/tmp/garcon-parity-1/home',
   },
   fallbackLogPath: '/tmp/garcon-parity-1/fallback.log',
+  fixture: [],
   pid: 4100,
   startupMs: 1,
   logs: () => '',
+  shutdown: async () => true,
+  dispose: async () => undefined,
   stop: async () => undefined,
 } satisfies StartedServer;
 

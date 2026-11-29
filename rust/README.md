@@ -151,7 +151,8 @@ count as matches. This includes missing placeholders that are not directly
 blocked; otherwise a missing placeholder is a mismatch.
 
 The report counts native matches, unported cases, blocked cases, differences
-after an unported write, and mismatches per scenario and in total. It names
+after an unported write, and mismatches per scenario and in total, and the
+scenarios whose disk snapshot matched. It names
 the supplier of each blocked step and the first unavailable write for each
 affected later step. These cases are not matches and do not use known
 differences. A partial port may use `replay --build "<command>" --allow-unported`
@@ -190,6 +191,35 @@ What is compared, per case:
   `base64url` name the other alphabets. `record` prints every wildcard it
   creates; review each one, since order and count differences are exactly what
   a port can get wrong for real.
+
+The last case of every scenario is `disk-snapshot`: what the stopped server
+left in `config/` and `workspace/`. A response only shows what a route
+answers, and a route can answer every recorded case correctly while writing
+the wrong thing or never flushing. After the last step the harness waits
+1.2 s for deferred writes to land on their own, stops the server with SIGTERM,
+and fails the scenario if the server has to be killed. Every file is recorded
+by its path from the parity root and its mode: a JSON file structurally, other
+text exactly, a SQLite database by its `user_version`, its schema, and the
+sorted rows of every table, and any other file by its SHA-256. A database is
+read from a copy, together with any write-ahead log beside it, so nothing is
+checkpointed; side-car files are recorded by name. The server runs under a
+fixed umask of 022, so the mode of a file it writes with default permissions
+does not depend on the machine. The placeholders above apply, and on disk:
+
+- An identifier a response made (a UUID or a chat ID) is shown under that
+  response's placeholder wherever the server stores it, whether or not a later
+  request named it. A row must then keep the identifier its reply gave.
+- A value the scenario fixed itself, such as a request's `requestId` or a
+  seed's timestamp, compares as written.
+- A number that holds a day in epoch milliseconds shows that day's
+  placeholder: `{{todayPlus30}}` for a session that expires in thirty days.
+- The bcrypt hash and the JWT secret the fixture account was written with
+  compare as themselves wherever the server keeps them, unless a route
+  replaced them.
+
+A golden recorded before snapshots existed fails its replay until it is
+recorded again. The report's `Disk snapshots matched` line counts the
+scenarios whose snapshot matched.
 
 An HTTP step can append `rawHeaders`, an ordered array of `[name, value]` pairs,
 to its regular `headers`. Unlike Fetch, this writes each pair as a separate
