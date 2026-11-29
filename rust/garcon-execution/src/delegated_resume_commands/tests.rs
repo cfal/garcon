@@ -81,7 +81,7 @@ async fn fixture(
     let chats = ChatRegistry::open(path).await.unwrap();
     for id in [PARENT, CHILD] {
         let mut entry = NewChatRegistryEntry::new(
-            parse_chat_id(&json!(id)).unwrap(),
+            ChatId::parse_str(id).unwrap(),
             "codex".into(),
             "fixture-model".into(),
             "/fixture".into(),
@@ -91,7 +91,7 @@ async fn fixture(
             },
         );
         if id == CHILD && delegated {
-            entry.entry.parent_chat_id = Some(parse_chat_id(&json!(PARENT)).unwrap());
+            entry.entry.parent_chat_id = Some(ChatId::parse_str(PARENT).unwrap());
         }
         chats.add_chat(entry).unwrap();
     }

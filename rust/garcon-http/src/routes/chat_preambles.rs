@@ -9,7 +9,7 @@ use garcon_base::{
     http_error::{json_error, json_error_from_unknown},
 };
 use garcon_contract::{
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     chat_preamble_selection_contracts::{
         CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES, PreambleSelectionCommandType,
         PreambleSelectionPartialErrorCode, PreambleSelectionPreviewResponse,
@@ -62,7 +62,7 @@ pub fn create_chat_preamble_routes(
                         .ok_or_else(|| {
                             DomainError::new_validation("chatId query parameter is required")
                         })?;
-                    let id = parse_chat_id(&Value::String(id.into_owned())).map_err(validation)?;
+                    let id = ChatId::parse_str(&id).map_err(validation)?;
                     let target = service
                         .target(
                             &id,

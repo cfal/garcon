@@ -1,0 +1,378 @@
+{
+  "scenario": "ticket-source",
+  "cases": [
+    {
+      "name": "no-address",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId must be a valid 16-digit chat ID.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "bad-chat-id",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId must be a valid 16-digit chat ID.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=invalid&transcriptViewId={{uuid}}&ordinal=1"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "more-than-one-ordinal",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Duplicate source field",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId={{uuid}}&ordinal=1&ordinal=2"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "extra-property",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Unexpected ticket field.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId={{uuid}}&ordinal=1&other=1"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "fractional-ordinal",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "ordinal must be an integer from 1 to 9007199254740991.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId={{uuid}}&ordinal=1.5"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "zero-ordinal",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "ordinal must be an integer from 1 to 9007199254740991.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId={{uuid}}&ordinal=0"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "leading-zero",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "ordinal must be an integer from 1 to 9007199254740991.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId={{uuid}}&ordinal=01"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "oversized-ordinal",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "ordinal must be an integer from 1 to 9007199254740991.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId={{uuid}}&ordinal=9007199254740992"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-view",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "transcriptViewId must be a canonical UUIDv4.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId=invalid&ordinal=1"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "missing-chat",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Session not found",
+            "errorCode": "SESSION_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=1999999999999999&transcriptViewId={{uuid}}&ordinal=1"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "without-auth",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid token",
+            "errorCode": "AUTH_SESSION_INVALID",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "none",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId={{uuid}}&ordinal=1"
+        },
+        "status": 401
+      },
+      "noise": []
+    },
+    {
+      "name": "target",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "success": true,
+            "transcriptViewId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/rows?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "unavailable-outcome",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "kind": "outcome-unavailable"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId={{target.body.transcriptViewId}}&ordinal=1"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "reloaded-transcript",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "kind": "transcript-reloaded"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId={{uuid}}&ordinal=1"
+        },
+        "status": 200
+      },
+      "noise": []
+    }
+  ]
+}

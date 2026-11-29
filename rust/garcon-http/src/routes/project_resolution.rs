@@ -7,7 +7,7 @@ use garcon_base::{
 };
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     error_codes::ErrorCode,
     executors::effective_executor_id,
     project_resolution::{ProjectResolutionResponse, ProjectTarget},
@@ -16,7 +16,6 @@ use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::resources::ExecutorCallOptions;
 use garcon_js::{OptionalNullable, trim};
 use http::{HeaderValue, Method, Response, StatusCode, header::CACHE_CONTROL};
-use serde_json::Value;
 use url::Url;
 
 use crate::{
@@ -113,7 +112,7 @@ fn parse_target(url: &Url) -> Result<ProjectTarget, DomainError> {
                     && !id.is_empty()
                     && !trim(&path).is_empty()
                 {
-                    let chat_id = parse_chat_id(&Value::String(id.into_owned())).map_err(|_| {
+                    let chat_id = ChatId::parse_str(&id).map_err(|_| {
                         DomainError::new_validation("chatId must be a canonical Garcon chat ID")
                     })?;
                     return Ok(ProjectTarget::Chat {
