@@ -33,6 +33,7 @@ members = [
   "garcon-search",
   "garcon-server",
   "garcon-stores",
+  "garcon-tls",
 ]
 
 [workspace.package]
@@ -55,6 +56,7 @@ garcon-ledger = { path = "garcon-ledger" }
 garcon-link = { path = "garcon-link" }
 garcon-outbound = { path = "garcon-outbound" }
 garcon-stores = { path = "garcon-stores" }
+garcon-tls = { path = "garcon-tls" }
 async-trait = "0.1"
 bytes = "1"
 futures = "0.3"

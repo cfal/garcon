@@ -6,7 +6,13 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::{errors::NamedError, log::create_logger};
+use garcon_base::{
+    errors::NamedError,
+    executor_connection_url::{
+        create_executor_secret, executor_connection_url, parse_connection_url,
+    },
+    log::create_logger,
+};
 use garcon_contract::executors::ExecutorBulkAvailability;
 use garcon_contract::file_contracts::{FileSaveConflictResolution, SaveTextRequest};
 use garcon_contract::git::{GitQuickSummaryResponse, ProjectOptions};
@@ -23,7 +29,6 @@ use garcon_interface::{
 };
 use garcon_js::json::parse;
 use garcon_link::{
-    connection_url::{create_executor_secret, executor_connection_url, parse_connection_url},
     link_handshake::LinkRole,
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
 };

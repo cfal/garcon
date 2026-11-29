@@ -1,12 +1,10 @@
 //! Ports `common/project-resolution.ts`.
 
-use std::{error::Error, fmt};
+use std::fmt;
 
-use async_trait::async_trait;
 use garcon_js::{OptionalNullable, trim};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use tokio_util::sync::CancellationToken;
 
 use crate::chat_id::parse_chat_id;
 use crate::executor_path::ExecutorPath;
@@ -77,27 +75,6 @@ impl fmt::Display for ProjectUnavailableReason {
 pub enum ProjectResolution {
     Available { effective_project_key: ExecutorPath },
     Unavailable { reason: ProjectUnavailableReason },
-}
-
-/// The options a project inspection takes.
-#[derive(Debug, Clone, Default)]
-pub struct ProjectInspectOptions {
-    /// Cancels the inspection.
-    pub signal: Option<CancellationToken>,
-    pub timeout_ms: Option<f64>,
-    pub dispatch_deadline: Option<f64>,
-}
-
-/// Resolves a project path on an executor (`ProjectInspector`). The executor
-/// is the Local one when `executor_id` is absent or `null`.
-#[async_trait(?Send)]
-pub trait ProjectInspector {
-    async fn inspect(
-        &self,
-        project_path: ExecutorPath,
-        executor_id: OptionalNullable<ExecutorId>,
-        options: Option<ProjectInspectOptions>,
-    ) -> Result<ProjectResolution, Box<dyn Error>>;
 }
 
 /// What an executor answered about a project path.

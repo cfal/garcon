@@ -1220,7 +1220,6 @@ dependencies = [
  "murmur3",
  "rcgen",
  "regress",
- "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1250,8 +1249,6 @@ dependencies = [
  "http-body",
  "http-body-util",
  "libc",
- "rustls",
- "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1261,7 +1258,6 @@ dependencies = [
  "tokio-util",
  "url",
  "uuid",
- "webpki-roots 1.0.12",
  "windows-sys 0.61.2",
 ]
 
@@ -1345,7 +1341,6 @@ dependencies = [
 name = "garcon-contract"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "garcon-cases",
  "garcon-js",
  "icu_normalizer",
@@ -1356,7 +1351,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
- "tokio-util",
  "url",
 ]
 
@@ -1569,6 +1563,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-tls",
  "hkdf",
  "hmac 0.12.1",
  "http-body-util",
@@ -1602,6 +1597,7 @@ dependencies = [
  "garcon-base",
  "garcon-interface",
  "garcon-js",
+ "garcon-tls",
  "ipnet",
  "reqwest",
  "serde",
@@ -1619,12 +1615,12 @@ dependencies = [
  "base64 0.23.1",
  "encoding_rs",
  "futures",
- "garcon-agents-common",
  "garcon-base",
  "garcon-cases",
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-outbound",
  "indexmap",
  "libc",
  "portable-pty",
@@ -1711,7 +1707,6 @@ dependencies = [
  "garcon-interface",
  "garcon-js",
  "garcon-ledger",
- "garcon-link",
  "getrandom 0.4.3",
  "indexmap",
  "jsonwebtoken",
@@ -1728,6 +1723,16 @@ dependencies = [
  "url",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "garcon-tls"
+version = "0.0.0"
+dependencies = [
+ "garcon-base",
+ "rustls",
+ "rustls-pki-types",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

@@ -9,7 +9,6 @@ use garcon_contract::{
         PreamblesInvalidationReason, PreamblesSnapshot, is_preamble_id,
         normalize_ordered_preamble_ids, normalize_preamble_definition_input,
     },
-    project_resolution::ProjectInspector,
 };
 use garcon_js::{Clock, to_iso_string};
 use serde_json::Value;
@@ -22,7 +21,7 @@ use crate::{
 use super::{
     Result,
     errors::PreambleDomainError,
-    project_path_service::resolve_project_path,
+    project_path_service::{ProjectInspector, resolve_project_path},
     store::{PreambleCatalogCommittedUnknownError, PreambleStore},
 };
 

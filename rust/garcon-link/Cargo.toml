@@ -18,6 +18,7 @@ garcon-base.workspace = true
 garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
+garcon-tls.workspace = true
 hkdf = "0.12"
 hmac = "0.12"
 http-body-util = "0.1"
