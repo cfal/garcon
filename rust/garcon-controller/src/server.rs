@@ -20,8 +20,10 @@ use garcon_base::server_runtime::{
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
+use garcon_execution::remote_client::cli_dispatcher::ControllerCliDispatcher;
 use garcon_http::app_title::resolve_public_app_title;
 use garcon_http::compose_routes::compose_routes;
+use garcon_http::controller_cli_routes::HttpControllerCliRoutes;
 use garcon_http::http_request::HttpAuthentication;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter};
 use garcon_http::listener::Listener;
@@ -543,6 +545,7 @@ async fn bind_controller(
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),
         ])?;
+        let cli_routes = Rc::new(HttpControllerCliRoutes::new(&routes, unported_log.clone()));
         let router = HttpRouter::new(
             routes,
             HttpRouteOptions {
@@ -550,7 +553,7 @@ async fn bind_controller(
                 auth_disabled: config.auth_disabled,
                 compression_enabled: config.http_compression_enabled,
                 server_instance_id: Some(runtime.identity.instance_id.clone()),
-                shutting_down,
+                shutting_down: shutting_down.clone(),
                 unported_log,
             },
             Rc::new(HttpAuthentication::new(
@@ -560,6 +563,16 @@ async fn bind_controller(
         )?
         .with_browser_sockets(browser_sockets.clone());
         let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
+        chats
+            .execution
+            .manager
+            .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
+                cli_routes,
+                runtime.identity.instance_id.clone(),
+                config.workspace_name.clone(),
+                Rc::new(move || shutting_down.get()),
+                chats.activities.clone(),
+            )));
         Ok::<_, Box<dyn Error>>((router, listener, address, runtime_file, tickets, boards))
     }
     .await;
