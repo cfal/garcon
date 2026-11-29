@@ -24,6 +24,8 @@ use tokio::{
     time::timeout,
 };
 
+#[path = "catalog_routes/chat_command_boundaries.rs"]
+mod chat_command_boundaries;
 #[path = "catalog_routes/chat_deletion.rs"]
 mod chat_deletion;
 #[path = "catalog_routes/providers.rs"]
@@ -75,6 +77,22 @@ async fn request_with_headers(
     payload: Value,
     extra: &str,
 ) -> (u16, String, Value) {
+    let (status, header, body) = exchange_http(address, method, path, payload, extra).await;
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        garcon_js::json::from_str(&body).unwrap()
+    };
+    (status, header, body)
+}
+
+async fn exchange_http(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    payload: Value,
+    extra: &str,
+) -> (u16, String, String) {
     let mut connection = TcpStream::connect(address).await.unwrap();
     let (content_type, body) = if payload.is_null() {
         ("", String::new())
@@ -93,12 +111,7 @@ async fn request_with_headers(
         .unwrap()
         .parse()
         .unwrap();
-    let body = if body.is_empty() {
-        Value::Null
-    } else {
-        garcon_js::json::from_str(body).unwrap()
-    };
-    (status, header.to_owned(), body)
+    (status, header.to_owned(), body.to_owned())
 }
 
 async fn subscription(address: SocketAddr) -> TcpStream {

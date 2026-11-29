@@ -5,7 +5,7 @@ use super::*;
 const CHATS: &str = "/api/v1/chats";
 const NATIVE_CONTENT: &str = "{\"type\":\"message\"}\n";
 
-async fn seed(workspace: &Path, native: Option<&Path>) {
+pub(super) async fn seed(workspace: &Path, native: Option<&Path>) {
     fs::create_dir(workspace).await.unwrap();
     fs::write(
         workspace.join("workspace-version.json"),
