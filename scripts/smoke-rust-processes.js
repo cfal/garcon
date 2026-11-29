@@ -1,0 +1,104 @@
+#!/usr/bin/env bun
+
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pumpLines } from '../integration-tests/support/garcon-process.js';
+
+const [directory] = Bun.argv.slice(2);
+if (!directory || Bun.argv.length !== 3) {
+  throw new Error('Usage: bun scripts/smoke-rust-processes.js <binary directory>');
+}
+const extension = process.platform === 'win32' ? '.exe' : '';
+const executor = resolve(directory, `garcon-executor${extension}`);
+const controller = resolve(directory, `garcon-controller${extension}`);
+const root = await mkdtemp(join(tmpdir(), 'garcon-rust-smoke-'));
+const project = process.platform === 'win32' ? root.replaceAll('\\', '/') : root;
+const processes = [];
+
+async function start(executable, args, readiness) {
+  const child = Bun.spawn([executable, ...args], { stdout: 'pipe', stderr: 'pipe' });
+  processes.push(child);
+  const ready = Promise.withResolvers();
+  let log = '';
+  function line(value) {
+    log += `${value}\n`;
+    const url = readiness(value);
+    if (url) ready.resolve(url);
+  }
+  for (const [name, stream] of [['stdout', child.stdout], ['stderr', child.stderr]]) {
+    void pumpLines(stream, name, () => {}, value => line(value.slice(name.length + 3)));
+  }
+  const exited = child.exited.then(code => {
+    throw new Error(`${executable} exited (${code}) before it was ready:\n${log}`);
+  });
+  let timer;
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${executable} did not start:\n${log}`)), 30_000);
+    });
+    const address = new URL(await Promise.race([ready.promise, exited, deadline]));
+    address.hostname = '127.0.0.1';
+    return address;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+try {
+  const workerConfig = join(root, 'worker');
+  const workerUrl = await start(executor, [
+    '--listen', '0', '--bind-address', '0.0.0.0', '--no-tls',
+    '--config-dir', workerConfig, '--project-base-dir', root,
+  ], line => {
+    if (!line.startsWith('{')) return undefined;
+    const frame = JSON.parse(line);
+    return frame.type === 'executor-listening' ? frame.url : undefined;
+  });
+  const connection = Bun.spawnSync([executor, 'connection-url', '--no-tls',
+    '--config-dir', workerConfig, '--advertise-url', workerUrl.href]);
+  assert.equal(connection.exitCode, 0, connection.stderr.toString());
+
+  const origin = await start(controller, [
+    '--port', '0', '--bind-address', '0.0.0.0', '--disable-auth',
+    '--config-dir', join(root, 'controller'), '--workspace-dir', join(root, 'workspace'),
+    '--project-base-dir', root,
+  ], line => /Started at (http:\/\/\S+)/.exec(line)?.[1]);
+
+  async function api(path, method = 'GET', body) {
+    const reply = await fetch(new URL(`/api/v1/${path}`, origin), {
+      method, signal: AbortSignal.timeout(5_000),
+      ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    });
+    const text = await reply.text();
+    assert.ok(reply.ok, `${method} ${path}: HTTP ${reply.status}: ${text}`);
+    return text ? JSON.parse(text) : null;
+  }
+
+  const { id } = await api('executors', 'POST', {
+    label: 'Smoke worker', direction: 'controller-connects', noTls: true,
+    connectionUrl: connection.stdout.toString().trim(),
+  });
+  const deadline = performance.now() + 15_000;
+  while (true) {
+    const worker = (await api('executors')).executors.find(executor => executor.id === id);
+    if (worker?.availability === 'ready') break;
+    assert.ok(performance.now() < deadline, 'The controller did not connect to the worker');
+    await Bun.sleep(50);
+  }
+  const { terminalRuntimeId } = await api(`terminals?executorId=${id}`);
+  const { terminal } = await api('terminals', 'POST', {
+    executorId: id, expectedTerminalRuntimeId: terminalRuntimeId, requestId: 'smoke-create',
+    requestedInitialWorkingDirectory: project,
+  });
+  assert.ok(terminal.terminalId);
+  await api('terminals', 'DELETE', { terminalId: terminal.terminalId, requestId: 'smoke-close' });
+  console.log('Controller and executor started, connected, and created and closed an executor PTY.');
+} finally {
+  for (const child of processes.reverse()) {
+    if (child.exitCode === null) child.kill();
+    await child.exited;
+  }
+  await rm(root, { recursive: true, force: true });
+}
