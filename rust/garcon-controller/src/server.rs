@@ -720,26 +720,44 @@ mod tests {
     async fn failed_start_awaits_local_disposal_before_and_after_manager_ownership() {
         use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
 
+        #[derive(Debug)]
+        enum FailedStage {
+            Artifacts,
+            Stores,
+            Listener,
+        }
+
         LocalSet::new()
             .run_until(async {
-                for fail_artifacts in [true, false] {
+                for stage in [
+                    FailedStage::Artifacts,
+                    FailedStage::Stores,
+                    FailedStage::Listener,
+                ] {
                     let root = tempfile::tempdir().unwrap();
                     let mut config = config(root.path());
                     let occupied = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
                     let workspace = PathBuf::from(&config.workspace_dir);
-                    if !fail_artifacts {
+                    if matches!(stage, FailedStage::Listener) {
                         config.port = occupied.local_addr().unwrap().port();
                     }
                     let local = Rc::new(DisposeProbe::default());
                     let result = Controller::start_with_local(config, |_| {
-                        if fail_artifacts {
-                            std::fs::write(workspace.join("shares"), "not a directory").unwrap();
+                        match stage {
+                            FailedStage::Artifacts => {
+                                std::fs::write(workspace.join("shares"), "not a directory")
+                                    .unwrap();
+                            }
+                            FailedStage::Stores => {
+                                std::fs::write(workspace.join("chats.json"), "not json").unwrap();
+                            }
+                            FailedStage::Listener => {}
                         }
                         Ok(local.clone())
                     })
                     .await;
                     assert!(result.is_err());
-                    assert_eq!(local.0.get(), 1, "failed before manager: {fail_artifacts}");
+                    assert_eq!(local.0.get(), 1, "failed stage: {stage:?}");
                     assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
                 }
             })

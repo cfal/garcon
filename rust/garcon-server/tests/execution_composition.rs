@@ -24,8 +24,8 @@ use garcon_contract::{
     preambles::{ChatPreambleSelection, Preamble},
 };
 use garcon_controller::execution::{
-    ExecutionAdoption, ExecutionFoundation, ExecutionReadBindings, ExecutionRuntimeBindings,
-    ExecutionStartup, start_execution, start_execution_reads,
+    ExecutionAdoption, ExecutionFoundation, ExecutionRuntimeBindings, ExecutionStartup,
+    ExecutionStores,
 };
 use garcon_execution::{
     agent_registry::AdoptionChatRegistry,
@@ -149,19 +149,15 @@ async fn options(
     ExecutionStartup {
         executor_config,
         provider_access,
-        server_instance_id: "process-instance".into(),
         local,
         resolve_credential: Rc::new(|_, _, _| Box::pin(async { unexpected() })),
-        unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
-            "test",
-        )))),
     }
 }
 
 async fn bind_stores(
     workspace: &Path,
-    foundation: ExecutionFoundation,
-) -> ExecutionOperationResult<ExecutionReadBindings> {
+    foundation: &ExecutionFoundation,
+) -> ExecutionOperationResult<ExecutionStores> {
     let fixture = Rc::new(Idle);
     let id = foundation
         .manager
@@ -219,13 +215,13 @@ async fn bind_stores(
     let adoption = Rc::new(ExecutionAdoption::new(TranscriptAdoptionOptions {
         store: ledger_store.clone(),
         registry: Rc::new(AdoptionChatRegistry::new(chats.clone())),
-        integrations: foundation.directory,
+        integrations: foundation.directory.clone(),
         frozen_history: fixture.clone(),
         on_adopted: None,
         logger: None,
         clock: None,
     }));
-    Ok(ExecutionReadBindings {
+    Ok(ExecutionStores {
         chats,
         ownership,
         ledger,
@@ -249,43 +245,54 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                 .await
                 .unwrap();
             let instance = local.get_info(None).await.unwrap().instance_id;
-            let mut provider_services = None;
-            let mut transcript_stores = None;
-            let reads = start_execution_reads(
+            let foundation = ExecutionFoundation::start(
                 options(executor_config.clone(), local.clone(), root).await,
-                |foundation| {
-                    assert!(Rc::ptr_eq(&foundation.manager.config, &executor_config));
-                    provider_services =
-                        Some((foundation.catalog.clone(), foundation.endpoints.clone()));
-                    let transcript_stores = &mut transcript_stores;
-                    async move {
-                        let bindings = bind_stores(root, foundation).await?;
-                        *transcript_stores = Some((
-                            bindings.chats.clone(),
-                            bindings.ledger_store.clone(),
-                            bindings.ledger.clone(),
-                        ));
-                        Ok(bindings)
-                    }
-                },
             )
             .await
             .unwrap();
-            assert!(reads.manager.is_ready("local"));
-            assert!(Rc::ptr_eq(&reads.manager.config, &executor_config));
-            assert_eq!(reads.manager.ready_instance_id("local").unwrap(), instance);
+            assert!(Rc::ptr_eq(&foundation.manager.config, &executor_config));
+            let stores = bind_stores(root, &foundation).await.unwrap();
+            let adoption = stores.adoption.clone();
+            let registry = stores.chats.clone();
+            let store = stores.ledger_store.clone();
+            let ledger = stores.ledger.clone();
+            let settings = SettingsStore::open(root.to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
+            let fixture = Rc::new(Idle);
+            let mut handles = foundation
+                .build_execution(
+                    "process-instance".into(),
+                    Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
+                        "test",
+                    )))),
+                    stores,
+                    ExecutionRuntimeBindings {
+                        preamble_selection: fixture.clone(),
+                        chat_mutation_lock: Rc::default(),
+                        launch_context: fixture,
+                        settings,
+                        on_settings_committed: None,
+                        max_sessions: 50.0,
+                    },
+                )
+                .unwrap();
+            assert!(handles.manager.is_ready("local"));
+            assert!(Rc::ptr_eq(&handles.manager.config, &executor_config));
+            assert_eq!(
+                handles.manager.ready_instance_id("local").unwrap(),
+                instance
+            );
+            assert!(handles.registry.get_running_chat_ids_snapshot().is_empty());
+            assert!(Rc::ptr_eq(&handles.adoption, &adoption));
+            assert!(Rc::ptr_eq(&handles.catalog, &foundation.catalog));
+            assert!(Rc::ptr_eq(&handles.endpoints, &foundation.endpoints));
             let chat_id = "1767225600000000";
-            assert!(reads.registry.get_running_chat_ids_snapshot().is_empty());
-            let queries = reads.queries.clone();
+            let queries = handles.queries.clone();
             assert!(!queries.owns_execution(chat_id));
             let controls = queries.read_chat_execution_control(chat_id).await.unwrap();
             assert_eq!(controls.server_instance_id, "process-instance");
             assert!(controls.entries.is_empty());
-            let adoption = reads.adoption.clone();
-            let (catalog, endpoints) = provider_services.unwrap();
-            assert!(Rc::ptr_eq(&reads.catalog, &catalog));
-            assert!(Rc::ptr_eq(&reads.endpoints, &endpoints));
-            let (registry, store, ledger) = transcript_stores.unwrap();
             let session_chat = parse_chat_id(&json!("1767225600000001")).unwrap();
             registry
                 .add_chat(NewChatRegistryEntry::new(
@@ -328,32 +335,6 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                     .as_deref(),
                 Some("synthetic-session")
             );
-            let settings = SettingsStore::open(root.to_str().unwrap(), Default::default())
-                .await
-                .unwrap();
-            let mut handles = reads
-                .bind_runtime(Box::new({
-                    let adoption = adoption.clone();
-                    move |registry, _command_ledger, runtime_adoption| {
-                        assert!(Rc::ptr_eq(&runtime_adoption, &adoption));
-                        assert!(registry.get_running_chat_ids_snapshot().is_empty());
-                        let fixture = Rc::new(Idle);
-                        Ok(ExecutionRuntimeBindings {
-                            preamble_selection: fixture.clone(),
-                            chat_mutation_lock: Rc::default(),
-                            launch_context: fixture,
-                            settings,
-                            on_settings_committed: None,
-                            max_sessions: 50.0,
-                        })
-                    }
-                }))
-                .await
-                .unwrap();
-            assert!(Rc::ptr_eq(&handles.adoption, &adoption));
-            assert!(Rc::ptr_eq(&handles.queries, &queries));
-            assert!(Rc::ptr_eq(&handles.catalog, &catalog));
-            assert!(Rc::ptr_eq(&handles.endpoints, &endpoints));
             let reservation = handles
                 .coordinator
                 .reserve_transcript_snapshot(chat_id)
@@ -368,27 +349,6 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
             assert!(!queries.owns_execution(chat_id));
             handles.unsubscribe();
             handles.manager.dispose().await.unwrap();
-            assert_eq!(local.availability(), ExecutorAvailability::Disposed);
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn a_store_binding_failure_disposes_the_started_local_runtime() {
-    LocalSet::new()
-        .run_until(async {
-            let workspace = tempfile::tempdir().unwrap();
-            let executor = local_executor(workspace.path().to_str().unwrap());
-            let local = executor.api();
-            let executor_config = ExecutorConfigStore::open(workspace.path().to_str().unwrap())
-                .await
-                .unwrap();
-            let result = start_execution(
-                options(executor_config, local.clone(), workspace.path()).await,
-                |_| async { Err("synthetic store failure".into()) },
-            )
-            .await;
-            assert_eq!(result.err().unwrap().to_string(), "synthetic store failure");
             assert_eq!(local.availability(), ExecutorAvailability::Disposed);
         })
         .await;

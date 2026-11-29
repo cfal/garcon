@@ -4,6 +4,7 @@ mod artifacts;
 mod carryover;
 mod runtime_binding;
 mod startup;
+mod startup_events;
 
 pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
 
@@ -72,7 +73,7 @@ use garcon_ledger::{
 };
 use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
 
-use crate::execution::{ExecutionAdoption, ExecutionReadHandles};
+use crate::execution::ExecutionAdoption;
 
 use self::artifacts::TranscriptArtifactRoutes;
 
@@ -99,7 +100,7 @@ impl ChatReadStorage {
         })
     }
 
-    // The execution binder builds this once, before the agent registry.
+    // Startup builds this once, before the agent registry.
     pub(crate) fn transcript_adoption(
         &self,
         directory: Rc<AgentDirectory>,
@@ -390,7 +391,7 @@ impl ChatReadSurface {
         &self,
         registry: Rc<ChatRegistry>,
         ledger: &TranscriptLedgerService,
-        execution: &ExecutionReadHandles,
+        agents: &Rc<AgentRegistry>,
         sockets: &Rc<BrowserSockets>,
         activities: Rc<ActivityTracker>,
     ) -> (Rc<ServerEventWiring>, Box<dyn Fn()>) {
@@ -429,7 +430,7 @@ impl ChatReadSurface {
                 })
             },
         });
-        let unsubscribe = wiring.wire_transcript(&execution.registry, ledger);
+        let unsubscribe = wiring.wire_transcript(agents, ledger);
         (wiring, unsubscribe)
     }
 }
