@@ -15,6 +15,9 @@ use tokio::{
 use super::*;
 use crate::cli_process_transport::ClaudeSubprocess;
 
+mod cli_runtime;
+mod fake_process;
+
 struct Logger;
 impl AgentLogger for Logger {
     fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
