@@ -37,6 +37,13 @@ type RequestObserver = Rc<dyn Fn(OpenCodeRequest)>;
 enum Answer {
     Failure(OpenCodeSdkResult),
     Reject(String),
+    Held(oneshot::Receiver<Reply>),
+}
+
+async fn receive_reply(reply: oneshot::Receiver<Reply>) -> ExecutorResult<OpenCodeSdkResult> {
+    let (result, consumed) = reply.await?;
+    let _ = consumed.send(());
+    result
 }
 
 struct ObservedRequest {
@@ -125,9 +132,7 @@ impl OpenCodeClient for Client {
             _ => None,
         };
         if let Some(reply) = pending {
-            let (result, consumed) = reply.await?;
-            let _ = consumed.send(());
-            return result;
+            return receive_reply(reply).await;
         }
         let answer = {
             let mut answers = self.answers.borrow_mut();
@@ -141,6 +146,7 @@ impl OpenCodeClient for Client {
             return match answer {
                 Answer::Failure(result) => Ok(result),
                 Answer::Reject(message) => Err(error("Error", &message)),
+                Answer::Held(reply) => receive_reply(reply).await,
             };
         }
         if operation == OpenCodeRequest::SessionPrompt {

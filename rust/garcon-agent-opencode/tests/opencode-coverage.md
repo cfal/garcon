@@ -299,10 +299,10 @@ All counterparts are in `src/agents/opencode/opencode/tests/operation_routing.rs
 | emits ask rules for default mode | `tests/pure/permissions.rs`: `emits_ask_rules_for_default_mode`. |
 | emits default ask rules for manual bypass mode | `tests/pure/permissions.rs`: `emits_default_ask_rules_for_manual_bypass_mode`. |
 | falls back to default mode for unknown mode | `tests/pure/permissions.rs`: `falls_back_to_default_mode_for_unknown_mode`. |
-| passes comprehensive bypass permission rules at session creation | `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "emits no permission request in bypassPermissions mode". |
-| auto-replies once for manual bypass permission events without emitting a permission row | `src/agents/opencode/permissions/tests.rs` `manual_bypass_answers_once_without_creating_a_pending_occurrence` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "auto-replies once in manualBypass without emitting a user permission row". |
-| drops and warns for a permission naming a message outside its turn | Missing. |
-| isolates a failed manual bypass reply without stalling the global event stream | Missing. |
+| passes comprehensive bypass permission rules at session creation | `src/agents/opencode/opencode/tests/operation_routing/permissions.rs`: `passes_comprehensive_bypass_permission_rules_at_session_creation`. |
+| auto-replies once for manual bypass permission events without emitting a permission row | `src/agents/opencode/opencode/tests/operation_routing/permissions.rs`: `auto_replies_once_for_manual_bypass_permission_events_without_emitting_a_permission_row`. |
+| drops and warns for a permission naming a message outside its turn | `src/agents/opencode/opencode/tests/operation_routing/permissions.rs`: `drops_and_warns_for_a_permission_naming_a_message_outside_its_turn`. |
+| isolates a failed manual bypass reply without stalling the global event stream | `src/agents/opencode/opencode/tests/operation_routing/permissions.rs`: `isolates_a_failed_manual_bypass_reply_without_stalling_the_global_event_stream`. |
 ## project-path.test.js
 
 | Original title | Rust counterpart or missing assertion |
