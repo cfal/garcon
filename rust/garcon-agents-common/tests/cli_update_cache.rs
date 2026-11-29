@@ -129,6 +129,139 @@ async fn shares_a_lookup_after_one_caller_leaves_and_forgets_failures() {
 }
 
 #[tokio::test]
+async fn shares_an_in_flight_lookup_and_forgets_one_that_throws() {
+    LocalSet::new()
+        .run_until(async {
+            let cache = LatestVersionCache::default();
+            let calls = Rc::new(Cell::new(0));
+            let (release, gate) = oneshot::channel();
+            let first = cache.get(
+                "shared".into(),
+                Box::new({
+                    let calls = calls.clone();
+                    move || {
+                        async move {
+                            calls.set(calls.get() + 1);
+                            Ok(Some(gate.await.unwrap()))
+                        }
+                        .boxed_local()
+                    }
+                }),
+                false,
+            );
+            let second = cache.get(
+                "shared".into(),
+                Box::new({
+                    let calls = calls.clone();
+                    move || {
+                        async move {
+                            calls.set(calls.get() + 1);
+                            Ok(Some("2.0.0".into()))
+                        }
+                        .boxed_local()
+                    }
+                }),
+                false,
+            );
+            release.send("1.0.0".into()).unwrap();
+            let result = tokio::join!(first, second);
+            assert_eq!(result, (Some("1.0.0".into()), Some("1.0.0".into())));
+            assert_eq!(calls.get(), 1);
+            for _ in 0..2 {
+                let failed = cache
+                    .get(
+                        "failing".into(),
+                        Box::new({
+                            let calls = calls.clone();
+                            move || {
+                                async move {
+                                    calls.set(calls.get() + 1);
+                                    Err("aborted".into())
+                                }
+                                .boxed_local()
+                            }
+                        }),
+                        false,
+                    )
+                    .await;
+                assert_eq!(failed, None);
+            }
+            assert_eq!(calls.get(), 3);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn keys_a_native_release_by_its_channel() {
+    LocalSet::new()
+        .run_until(async {
+            let cache = LatestVersionCache::default();
+            let latest = cache
+                .get(
+                    "https://example.test/latest".into(),
+                    version(Some("2.1.300")),
+                    false,
+                )
+                .await;
+            let stable = cache
+                .get(
+                    "https://example.test/stable".into(),
+                    version(Some("2.1.250")),
+                    false,
+                )
+                .await;
+            assert_eq!(
+                [latest.as_deref(), stable.as_deref()],
+                [Some("2.1.300"), Some("2.1.250")]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn gives_every_caller_sharing_a_failed_lookup_no_version() {
+    LocalSet::new()
+        .run_until(async {
+            let cache = LatestVersionCache::default();
+            let (release, gate) = oneshot::channel();
+            let first = cache.get(
+                "shared".into(),
+                Box::new(move || {
+                    async move {
+                        gate.await.unwrap();
+                        Err("npm could not start".into())
+                    }
+                    .boxed_local()
+                }),
+                false,
+            );
+            let second = cache.get("shared".into(), version(Some("2.0.0")), false);
+            release.send(()).unwrap();
+            assert_eq!(tokio::join!(first, second), (None, None));
+            let calls = Rc::new(Cell::new(0));
+            let resolved = cache
+                .get(
+                    "shared".into(),
+                    Box::new({
+                        let calls = calls.clone();
+                        move || {
+                            async move {
+                                calls.set(calls.get() + 1);
+                                Ok(Some("1.0.0".into()))
+                            }
+                            .boxed_local()
+                        }
+                    }),
+                    false,
+                )
+                .await;
+            assert_eq!(resolved.as_deref(), Some("1.0.0"));
+            assert_eq!(calls.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn reads_a_local_release_channel_and_times_out_during_the_body() {
     let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
