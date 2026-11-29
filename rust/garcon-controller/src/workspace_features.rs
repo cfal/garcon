@@ -186,7 +186,7 @@ pub fn compose_workspace_features(
     );
     // The original settles a review's chat removal in a background task, so a
     // failed read is logged and never fails the removal itself.
-    let off_chat_removed = registry.subscribe_scoped(Rc::new({
+    let off_chat_removed = registry.subscribe(Rc::new({
         let reviews = Rc::downgrade(&reviews);
         move |event| {
             if let RegistryEvent::ChatRemoved(chat, _) = event

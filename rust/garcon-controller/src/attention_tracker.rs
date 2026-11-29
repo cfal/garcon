@@ -230,7 +230,7 @@ impl AttentionTracker {
             Ok(())
         });
         let tracker = owner.clone();
-        let removed = chats.subscribe_scoped(Rc::new(move |event| {
+        let removed = chats.subscribe(Rc::new(move |event| {
             if let RegistryEvent::ChatRemoved(chat, _) = event
                 && let Some(tracker) = tracker.upgrade()
             {

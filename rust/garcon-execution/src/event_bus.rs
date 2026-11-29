@@ -4,6 +4,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use garcon_base::{
+    listener_set::ListenerSet,
     log::{Logger, ScopedLogger, create_logger},
     subscription::Subscription,
 };
@@ -11,7 +12,7 @@ use garcon_contract::command_output::CommandWorkingDirectory;
 use garcon_interface::producer::AgentRunFailureDetail;
 
 use crate::{
-    listener_dispatch::{ListenerWork, LiveListeners, dispatch_listeners_sequentially},
+    listener_dispatch::{ListenerWork, dispatch_listeners_sequentially},
     turn_identity::matches_turn_identity,
 };
 
@@ -48,10 +49,10 @@ type FailedListener =
 pub struct AgentEventBus {
     active: RefCell<HashMap<String, TurnEventMetadata>>,
     settled: RefCell<HashMap<String, TurnEventMetadata>>,
-    sessions: LiveListeners<ChatListener>,
-    steerable: LiveListeners<ChatListener>,
-    finished: LiveListeners<FinishedListener>,
-    failed: LiveListeners<FailedListener>,
+    sessions: ListenerSet<ChatListener>,
+    steerable: ListenerSet<ChatListener>,
+    finished: ListenerSet<FinishedListener>,
+    failed: ListenerSet<FailedListener>,
     logger: ScopedLogger,
 }
 
@@ -66,10 +67,10 @@ impl AgentEventBus {
         Self {
             active: RefCell::default(),
             settled: RefCell::default(),
-            sessions: LiveListeners::default(),
-            steerable: LiveListeners::default(),
-            finished: LiveListeners::default(),
-            failed: LiveListeners::default(),
+            sessions: ListenerSet::default(),
+            steerable: ListenerSet::default(),
+            finished: ListenerSet::default(),
+            failed: ListenerSet::default(),
             logger: create_logger("agents:event-bus"),
         }
     }
@@ -120,19 +121,19 @@ impl AgentEventBus {
     }
 
     pub fn on_session_created(&self, listener: Rc<ChatListener>) -> Subscription {
-        self.sessions.add(listener)
+        self.sessions.subscribe_unique(listener)
     }
 
     pub fn on_run_steerable(&self, listener: Rc<ChatListener>) -> Subscription {
-        self.steerable.add(listener)
+        self.steerable.subscribe_unique(listener)
     }
 
     pub fn on_finished(&self, listener: Rc<FinishedListener>) -> Subscription {
-        self.finished.add(listener)
+        self.finished.subscribe_unique(listener)
     }
 
     pub fn on_failed(&self, listener: Rc<FailedListener>) -> Subscription {
-        self.failed.add(listener)
+        self.failed.subscribe_unique(listener)
     }
 
     pub async fn publish_session(&self, chat_id: &str) {
@@ -227,10 +228,10 @@ impl AgentEventBus {
         &self,
         event: &str,
         chat_id: &str,
-        listeners: &LiveListeners<T>,
+        listeners: &ListenerSet<T>,
         invoke: impl FnMut(Rc<T>) -> ListenerWork<'a>,
     ) {
-        dispatch_listeners_sequentially(listeners.iter(), invoke, |error| {
+        dispatch_listeners_sequentially(listeners.iter_live(), invoke, |error| {
             self.logger.error(&format!(
                 "Agent event listener failed ({chat_id}, {event}): {error}"
             ));
