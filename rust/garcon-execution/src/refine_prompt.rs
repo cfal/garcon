@@ -3,9 +3,9 @@
 use std::{borrow::Cow, error::Error};
 
 use garcon_base::{
+    abort_signal::AbortSignal,
     domain_error::DomainError,
     executor_disconnect::as_agent_integration_error,
-    keyed_lock::LockAborted,
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -26,7 +26,6 @@ use garcon_interface::errors::{
 };
 use garcon_js::{Number, math_round, performance_now_ms, trim, utf16};
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     generation_config_source::resolve_generation_context_for_selection,
@@ -193,7 +192,7 @@ fn classify(error: Box<dyn Error>) -> PromptRefinementError {
 pub async fn refine_prompt(
     request: &Value,
     services: &GenerationServices,
-    external: Option<&CancellationToken>,
+    external: Option<&AbortSignal>,
 ) -> ExecutionOperationResult<RefinePromptResponse> {
     if let (Some(draft), Some(target)) = (
         request["draft"].as_str(),
@@ -218,7 +217,10 @@ pub async fn refine_prompt(
     })?;
 
     let started = performance_now_ms();
-    let signal = create_generation_request_signal(external, GENERATION_PROVIDER_TIMEOUT_MS);
+    let signal = create_generation_request_signal(
+        external.map(AbortSignal::token),
+        GENERATION_PROVIDER_TIMEOUT_MS,
+    );
     let ui = services.settings.ui_settings();
     let persisted = &ui["promptRefinement"];
     let mut selection = None;
@@ -299,7 +301,13 @@ pub async fn refine_prompt(
     .await;
     let duration_ms = Number(math_round(performance_now_ms() - started));
     let target = request["target"].as_str().unwrap_or_default();
-    let logger = create_logger("prompt-refinement");
+    let default_logger;
+    let logger: &dyn Logger = if let Some(logger) = services.refinement_log.as_deref() {
+        logger
+    } else {
+        default_logger = create_logger("prompt-refinement");
+        &default_logger
+    };
     let diagnostic = |selection: Option<&EffectiveGenerationConfig>, outcome: &str| {
         let (agent, model, thinking) =
             selection.map_or(("unresolved", "unresolved", "none"), |selection| {
@@ -321,8 +329,10 @@ pub async fn refine_prompt(
             ));
             Ok(response)
         }
-        Err(_) if external.is_some_and(CancellationToken::is_cancelled) => Err(LockAborted.into()),
         Err(error) => {
+            if let Some(reason) = external.and_then(AbortSignal::reason) {
+                return Err(reason.into());
+            }
             let failure = classify(error);
             let outcome = failure
                 .0

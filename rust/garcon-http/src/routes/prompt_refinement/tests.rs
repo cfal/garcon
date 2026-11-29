@@ -86,6 +86,7 @@ fn route(provider: &Rc<Provider>) -> Route {
             settings: provider.clone(),
             discovery: provider.clone(),
             query: provider.clone(),
+            refinement_log: None,
         }),
         false,
         ManualClock::new(0),
