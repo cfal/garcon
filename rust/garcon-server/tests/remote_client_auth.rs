@@ -135,7 +135,7 @@ async fn verify(auth: &dyn AgentAuth) {
     );
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn login_status_and_provider_validation_survive_local_and_remote_calls() {
     verify(&Auth(Rc::default())).await;
     in_both_directions_with_provider(
@@ -148,4 +148,5 @@ async fn login_status_and_provider_validation_survive_local_and_remote_calls() {
         },
     )
     .await;
+}
 }

@@ -54,7 +54,7 @@ fn observe_deadlines() -> (BindReverseRequests, ObservedTimeouts) {
     (bind, calls)
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn start_resume_and_compaction_keep_provider_outcomes_without_an_implicit_deadline() {
     let (bind, calls) = observe_deadlines();
     in_both_directions_with_reverse_requests(bind, async |fixture| {
@@ -121,8 +121,9 @@ async fn start_resume_and_compaction_keep_provider_outcomes_without_an_implicit_
         assert_eq!(fixture.provider.launches.get(), 9);
     }).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn offline_facades_return_definite_errors_asynchronously() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -171,6 +172,7 @@ async fn offline_facades_return_definite_errors_asynchronously() {
     })
     .await;
 }
+}
 
 struct QueryPause {
     setup_entered: oneshot::Sender<()>,
@@ -211,7 +213,7 @@ impl AgentSingleQuery for Query {
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn single_query_preserves_the_provider_result_and_timeout_after_setup() {
     let (bind, calls) = observe_deadlines();
     in_both_directions_with_ports(
@@ -270,4 +272,5 @@ async fn single_query_preserves_the_provider_result_and_timeout_after_setup() {
         },
     )
     .await;
+}
 }

@@ -44,7 +44,7 @@ fn domain(error: &(dyn std::error::Error + 'static), code: ErrorCode, status: u1
     assert_eq!(error.status, status);
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn an_oversized_save_revision_fails_before_accessing_the_session() {
     in_both_directions(async |fixture| {
         let files = fixture.client.get_files_service(None).await.unwrap();
@@ -71,8 +71,9 @@ async fn an_oversized_save_revision_fails_before_accessing_the_session() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn bounded_inline_reads_and_saves_preserve_content_and_revisions_on_the_bulk_lane() {
     in_both_directions(async |fixture| {
         let files = fixture.client.get_files_service(None).await.unwrap();
@@ -190,8 +191,9 @@ async fn bounded_inline_reads_and_saves_preserve_content_and_revisions_on_the_bu
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn file_save_is_definite_before_dispatch_and_unknown_after_a_lost_commit_reply() {
     for committed in [false, true] {
         in_both_directions(async |fixture| {
@@ -248,9 +250,10 @@ async fn file_save_is_definite_before_dispatch_and_unknown_after_a_lost_commit_r
         .await;
     }
 }
+}
 
 #[cfg(target_os = "linux")]
-#[tokio::test]
+remote_fault_test! {
 async fn directory_creation_is_definite_before_dispatch_and_unknown_after_a_lost_reply() {
     use garcon_interface::files::{ExecutionDirectoryCreation, ExecutionDirectoryRequest};
 
@@ -308,4 +311,5 @@ async fn directory_creation_is_definite_before_dispatch_and_unknown_after_a_lost
         })
         .await;
     }
+}
 }

@@ -101,7 +101,7 @@ async fn wait_journal(fixture: &Fixture, size: usize) {
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn the_worker_releases_a_journaled_reply_once_the_controller_acknowledges_it() {
     in_both_directions_with_provider(Probe::install, async |fixture, probe| {
         wait_journal(fixture, 0).await;
@@ -128,16 +128,18 @@ async fn the_worker_releases_a_journaled_reply_once_the_controller_acknowledges_
     })
     .await;
 }
-
-#[tokio::test]
-async fn a_reply_lost_with_its_session_arrives_on_the_replacement_session_without_running_the_call_again()
- {
-    lose_query_frame(true).await;
 }
 
-#[tokio::test]
+remote_fault_test! {
+async fn a_reply_lost_with_its_session_arrives_on_the_replacement_session_without_running_the_call_again() {
+    lose_query_frame(true).await;
+}
+}
+
+remote_fault_test! {
 async fn a_request_the_worker_never_received_is_sent_again_on_the_replacement_session() {
     lose_query_frame(false).await;
+}
 }
 
 async fn lose_query_frame(reply: bool) {
@@ -172,7 +174,7 @@ async fn lose_query_frame(reply: bool) {
     .await;
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_call_running_when_its_session_is_lost_finishes_and_answers_on_the_replacement_session() {
     in_both_directions_with_provider(Probe::install, async |fixture, probe| {
         let integration = fixture.integration().await;
@@ -196,17 +198,18 @@ async fn a_call_running_when_its_session_is_lost_finishes_and_answers_on_the_rep
     })
     .await;
 }
-
-#[tokio::test]
-async fn a_call_its_caller_abandons_while_parked_is_cancelled_on_the_worker_at_the_next_reconcile()
-{
-    abandon_parked(1).await;
 }
 
-#[tokio::test]
-async fn a_replacement_session_installs_while_its_worker_runs_a_full_budget_of_abandoned_calls_and_cancels_them()
- {
+remote_fault_test! {
+async fn a_call_its_caller_abandons_while_parked_is_cancelled_on_the_worker_at_the_next_reconcile() {
+    abandon_parked(1).await;
+}
+}
+
+remote_fault_test! {
+async fn a_replacement_session_installs_while_its_worker_runs_a_full_budget_of_abandoned_calls_and_cancels_them() {
     abandon_parked(RPC_CALL_LIMIT).await;
+}
 }
 
 async fn abandon_parked(count: usize) {
@@ -240,7 +243,7 @@ async fn abandon_parked(count: usize) {
     .await;
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn calls_a_replacement_session_adopts_do_not_keep_it_from_installing() {
     in_both_directions_with_provider(Probe::install, async |fixture, probe| {
         let integration = fixture.integration().await;
@@ -276,8 +279,9 @@ async fn calls_a_replacement_session_adopts_do_not_keep_it_from_installing() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_parked_call_survives_a_replacement_session_lost_while_it_reconciles() {
     in_both_directions_with_provider(Probe::install, async |fixture, probe| {
         let integration = fixture.integration().await;
@@ -318,10 +322,10 @@ async fn a_parked_call_survives_a_replacement_session_lost_while_it_reconciles()
     })
     .await;
 }
+}
 
-#[tokio::test]
-async fn disposing_the_executor_settles_a_parked_call_as_unknown_and_a_held_call_as_not_dispatched()
-{
+remote_fault_test! {
+async fn disposing_the_executor_settles_a_parked_call_as_unknown_and_a_held_call_as_not_dispatched() {
     in_both_directions_with_provider(Probe::install, async |fixture, probe| {
         let integration = fixture.integration().await;
         probe.blocked.set(true);
@@ -345,8 +349,9 @@ async fn disposing_the_executor_settles_a_parked_call_as_unknown_and_a_held_call
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_restarted_worker_leaves_a_parked_call_unknown_and_a_held_call_not_dispatched() {
     in_both_directions_with_provider(Probe::install, async |fixture, probe| {
         let integration = fixture.integration().await;
@@ -397,6 +402,7 @@ async fn a_restarted_worker_leaves_a_parked_call_unknown_and_a_held_call_not_dis
         replacement.dispose().await;
     })
     .await;
+}
 }
 
 fn assert_not_dispatched(error: &(dyn std::error::Error + 'static)) {

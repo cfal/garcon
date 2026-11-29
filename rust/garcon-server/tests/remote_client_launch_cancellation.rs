@@ -16,7 +16,7 @@ use remote_faults::{
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-#[tokio::test]
+remote_fault_test! {
 async fn stop_cancels_a_resumed_native_turn_before_mark_started_after_the_rpc_returns() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -45,15 +45,18 @@ async fn stop_cancels_a_resumed_native_turn_before_mark_started_after_the_rpc_re
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn cancelling_during_native_path_preparation_still_returns_its_rollback_resource() {
     cancel_path_preparation(true).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn cancelled_path_preparations_roll_back_before_a_new_path_decision() {
     cancel_path_preparation(false).await;
+}
 }
 
 async fn cancel_path_preparation(pending_in_provider: bool) {
@@ -120,19 +123,22 @@ async fn cancel_path_preparation(pending_in_provider: bool) {
     .await;
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn stop_aborts_the_eventual_execution_start_handle_when_its_reply_is_in_transit() {
     abort_late_handle("execution.start").await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn stop_aborts_the_eventual_execution_resume_handle_when_its_reply_is_in_transit() {
     abort_late_handle("execution.resume").await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn stop_aborts_the_eventual_compaction_compact_handle_when_its_reply_is_in_transit() {
     abort_late_handle("compaction.compact").await;
+}
 }
 
 async fn abort_late_handle(method: &'static str) {
@@ -178,7 +184,7 @@ async fn abort_late_handle(method: &'static str) {
     .await;
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn cancelled_native_forks_discard_their_late_materialized_session() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -214,4 +220,5 @@ async fn cancelled_native_forks_discard_their_late_materialized_session() {
         assert_eq!(fixture.provider.discards.get(), 1);
     })
     .await;
+}
 }

@@ -1,4 +1,4 @@
-//! Native counterpart to server/remote/__tests__/terminals-rpc.test.js.
+//! Native counterparts to terminals-rpc.test.js and terminal-pressure.test.js.
 
 #![cfg(unix)]
 
@@ -7,17 +7,23 @@ mod remote_faults;
 
 use std::{cell::RefCell, rc::Rc};
 
+use futures::{future::join_all, poll};
+use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_contract::{
     terminal::{
         TerminalAttachIntent, TerminalCreateRequest, TerminalErrorCode,
-        TerminalStreamServerMessage, TerminalStreamServerPayload,
+        TerminalServerAttachmentStatus, TerminalStreamServerMessage, TerminalStreamServerPayload,
     },
     terminal_error::TerminalError,
 };
 use garcon_interface::terminals::{
     TerminalAttachKind, TerminalAttachRequest, TerminalAuthority, TerminalPeer,
 };
+use garcon_interface::{
+    errors::AgentIntegrationErrorCode, execution_runtime::ExecutionProjectInspectRequest,
+};
 use garcon_js::Number;
+use garcon_link::limits::RPC_CALL_LIMIT;
 use indexmap::IndexSet;
 use remote_faults::in_both_directions;
 use tokio::sync::Notify;
@@ -72,7 +78,129 @@ fn terminal_error(error: &(dyn std::error::Error + 'static), code: TerminalError
     assert_eq!(error.downcast_ref::<TerminalError>().unwrap().code, code);
 }
 
-#[tokio::test]
+remote_fault_test! {
+async fn terminal_detach_bypasses_saturated_rpc_admission_even_before_the_attach_reply() {
+    for pending_attach in [false, true] {
+        in_both_directions(async |fixture| {
+            let authority = TerminalAuthority {
+                key: "synthetic-user".into(),
+                expires_at_ms: None,
+            };
+            let terminals = fixture.client.get_terminal_service(None).await.unwrap();
+            let projects = fixture.client.get_project_service(None).await.unwrap();
+            let inventory = terminals.list(authority.clone(), None).await.unwrap();
+            let id = terminals
+                .create(
+                    authority.clone(),
+                    TerminalCreateRequest {
+                        request_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc".into(),
+                        executor_id: Some(fixture.client.id().into()),
+                        expected_terminal_runtime_id: inventory.terminal_runtime_id,
+                        requested_initial_working_directory: None,
+                    },
+                    None,
+                )
+                .await
+                .unwrap()
+                .terminal
+                .terminal_id;
+            let peer = Peer::new("browser");
+            let mut reply =
+                pending_attach.then(|| fixture.from_worker.hold("result", "terminals.attach"));
+            let mut attaching = Box::pin(terminals.attach(
+                authority.clone(),
+                peer.clone(),
+                TerminalAttachRequest {
+                    r#type: TerminalAttachKind::TerminalAttach,
+                    terminal_id: id.clone(),
+                    client_id: "browser".into(),
+                    after_sequence: Number(0.0),
+                    intent: TerminalAttachIntent::Restore,
+                    attachment_epoch: inventory.attachment_epoch,
+                    attachment_id: None,
+                },
+            ));
+            let attach_reply = if let Some(reply) = reply.as_mut() {
+                assert!(poll!(&mut attaching).is_pending());
+                let held = reply.recv().await.unwrap();
+                assert_eq!(
+                    terminals.list(authority.clone(), None).await.unwrap().terminals[0]
+                        .attachment_status,
+                    TerminalServerAttachmentStatus::Attached
+                );
+                Some(held)
+            } else {
+                attaching.as_mut().await.unwrap();
+                assert!(peer.owned.borrow().contains(&id));
+                None
+            };
+            let request = ExecutionProjectInspectRequest {
+                project_path: fixture.project.clone(),
+                include_git_repository: None,
+            };
+            let mut held = fixture.from_worker.hold("result", "projects.inspect");
+            let count = RPC_CALL_LIMIT - usize::from(pending_attach);
+            let mut calls = Box::pin(join_all(
+                (0..count).map(|_| projects.inspect(request.clone(), None)),
+            ));
+            let replies = tokio::select! {
+                _ = &mut calls => panic!("calls completed before their replies were released"),
+                replies = async {
+                    let mut replies = Vec::with_capacity(count);
+                    for _ in 0..count {
+                        replies.push(held.recv().await.unwrap());
+                    }
+                    replies
+                } => replies,
+            };
+            let busy = projects.inspect(request, None).await.unwrap_err();
+            assert_eq!(
+                as_agent_call_error(busy.as_ref()).unwrap().code,
+                AgentIntegrationErrorCode::EXECUTOR_BUSY
+            );
+            let mut detaches = fixture.from_controller.observe("terminal-detach", "");
+            let session = fixture.controller.current().unwrap();
+            terminals.detach_peer(authority.clone(), peer.clone());
+            let detach = detaches.recv().await.unwrap();
+            assert_eq!(detach.session.id, session.id);
+            assert_eq!(detach.body["request"]["terminalId"], id);
+            assert!(peer.owned.borrow().is_empty());
+            if let Some(attach_reply) = attach_reply {
+                attach_reply.release();
+                attaching.await.unwrap();
+            }
+            for reply in replies {
+                reply.release();
+            }
+            for result in calls.await {
+                result.unwrap();
+            }
+            let after = terminals.list(authority.clone(), None).await.unwrap();
+            assert_eq!(after.terminals[0].terminal_id, id);
+            assert_eq!(
+                after.terminals[0].attachment_status,
+                TerminalServerAttachmentStatus::Detached
+            );
+            assert!(peer.owned.borrow().is_empty());
+            assert!(Rc::ptr_eq(&fixture.controller.current().unwrap(), &session));
+            assert!(fixture.worker_link.current().unwrap().connected());
+            assert!(detaches.try_recv().is_err());
+            terminals
+                .terminate(
+                    authority,
+                    id,
+                    "dddddddd-dddd-4ddd-8ddd-dddddddddddd".into(),
+                    None,
+                )
+                .await
+                .unwrap();
+        })
+        .await;
+    }
+}
+}
+
+remote_fault_test! {
 async fn terminal_lifetime_and_replay_survive_replacement_in_both_dial_directions() {
     in_both_directions(async |fixture| {
         let authority = TerminalAuthority {
@@ -273,4 +401,5 @@ async fn terminal_lifetime_and_replay_survive_replacement_in_both_dial_direction
         );
     })
     .await;
+}
 }

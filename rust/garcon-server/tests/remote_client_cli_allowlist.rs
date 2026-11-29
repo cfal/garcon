@@ -80,7 +80,7 @@ impl ControllerCliRoutes for RecordingRoutes {
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn every_rust_client_operation_is_forwarded_and_nothing_else_is_allowlisted() {
     let routes = Rc::new(RecordingRoutes::default());
     remote_faults::in_both_directions_with_reverse_requests(
@@ -107,6 +107,7 @@ async fn every_rust_client_operation_is_forwarded_and_nothing_else_is_allowliste
         },
     )
     .await;
+}
 }
 
 async fn exercise(client: &GarconClient, routes: &RecordingRoutes) -> BTreeSet<String> {

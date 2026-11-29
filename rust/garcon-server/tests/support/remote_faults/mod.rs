@@ -3,6 +3,7 @@
 pub mod cli;
 mod native_provider;
 mod provider;
+mod watchdog;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
@@ -37,7 +38,6 @@ use serde_json::Value;
 use tokio::{
     sync::{Notify, mpsc},
     task::LocalSet,
-    time::timeout,
 };
 
 #[allow(unused_imports)]
@@ -47,16 +47,16 @@ pub use provider::{
     AGENT, Provider, assert_unknown, cancelled, chat, context, context_for_chat, resume, session,
     start,
 };
+use watchdog::enter;
+pub use watchdog::{mark, run_guarded};
 
 const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-// A watchdog for one dial direction (start, test body, disposal), not a deadline
-// the product must meet: the tests assert through barriers and explicit signals.
-// The original allows its Bun process 30 seconds per test; a debug build with a
-// real worker and Noise link on a shared build machine needs more headroom.
+// This bounds one dial direction (setup, body, and disposal), not a product deadline.
 pub const LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy)]
 pub struct FixtureLimits {
+    /// The budget of the original test a counterpart mirrors, which the watchdog never undercuts.
     pub timeout: Duration,
     pub reconnect_grace_ms: Option<u64>,
     pub relay: WorkerFixtureRelayOptions,
@@ -65,7 +65,7 @@ pub struct FixtureLimits {
 impl Default for FixtureLimits {
     fn default() -> Self {
         Self {
-            timeout: LIMIT,
+            timeout: Duration::ZERO,
             reconnect_grace_ms: None,
             relay: WorkerFixtureRelayOptions::default(),
         }
@@ -127,6 +127,7 @@ impl Fixture {
             bind_reverse_requests,
             logger,
         };
+        mark("creating the remote client");
         let client = match (after_initialize, limits.reconnect_grace_ms) {
             (Some(barrier), None) => {
                 test_client_with_initialization_barrier(client_options, barrier)
@@ -147,6 +148,7 @@ impl Fixture {
             .into_iter()
             .filter_map(|name| std::env::var_os(name).map(|value| (name.into(), value)))
             .collect();
+        mark("building the worker");
         let worker = WorkerFixture::start(
             worker_link.clone(),
             ID,
@@ -164,6 +166,7 @@ impl Fixture {
             },
         )
         .unwrap();
+        mark("listening and dialing");
         let (listener, dialer) = if controller_dials {
             (&worker_link, &controller)
         } else {
@@ -203,20 +206,39 @@ impl Fixture {
             let changed = changed.clone();
             move |_| changed.notify_one()
         })));
+        let _session = self
+            .controller
+            .on_session(Rc::new({
+                let changed = changed.clone();
+                move |_| {
+                    changed.notify_one();
+                    Ok(())
+                }
+            }))
+            .unwrap();
         let _bulk = include_bulk.then(|| {
             self.client.on_bulk_changed(Rc::new({
                 let changed = changed.clone();
                 move |_| changed.notify_one()
             }))
         });
-        while self.client.availability() != ExecutorAvailability::Ready
-            || include_bulk
-                && self.client.bulk_status().availability != ExecutorBulkAvailability::Ready
-            || !self
+        loop {
+            let step = if !self
                 .controller
                 .current()
                 .is_some_and(|transport| Some(transport.id.as_str()) != prior)
-        {
+            {
+                "waiting for the expected primary session"
+            } else if self.client.availability() != ExecutorAvailability::Ready {
+                "waiting for primary readiness"
+            } else if include_bulk
+                && self.client.bulk_status().availability != ExecutorBulkAvailability::Ready
+            {
+                "waiting for bulk readiness"
+            } else {
+                break;
+            };
+            mark(step);
             changed.notified().await;
         }
     }
@@ -229,6 +251,7 @@ impl Fixture {
     }
 
     pub async fn round_trip(&self) {
+        mark("waiting for the primary running-sessions round trip");
         self.integration()
             .await
             .execution
@@ -296,6 +319,7 @@ impl Fixture {
     }
 
     pub async fn restart_controller(&self) -> (Rc<dyn ManagedRemoteExecutor>, Rc<WebSocketLink>) {
+        mark("disposing the controller link for a restart");
         self.controller.dispose().await;
         let mut options = WebSocketLinkOptions::new(LinkRole::Controller, self.secret.clone());
         options.executor_id = Some(ID.into());
@@ -313,6 +337,7 @@ impl Fixture {
                 logger: default_logger(),
             })
             .unwrap();
+        mark("dialing the replacement controller");
         if self.controller_dials {
             link.dial(&self.listener_address).unwrap();
         } else {
@@ -327,6 +352,7 @@ impl Fixture {
             let changed = changed.clone();
             move |_| changed.notify_one()
         })));
+        mark("waiting for the replacement controller to be ready");
         while client.availability() != ExecutorAvailability::Ready {
             changed.notified().await;
         }
@@ -334,7 +360,9 @@ impl Fixture {
     }
 
     async fn dispose(self) {
+        mark("disposing the remote client");
         self.client.dispose().await.unwrap();
+        mark("disposing the worker");
         self.worker.dispose().await;
     }
 }
@@ -434,6 +462,7 @@ async fn run_both_directions<T>(
         configure,
         async |fixture, data| {
             fixture.ready_after(None).await;
+            watchdog::phase("body");
             test(fixture, data).await;
         },
     )
@@ -448,6 +477,7 @@ pub async fn in_both_directions_from_dial(mut test: impl AsyncFnMut(&Fixture)) {
         None,
         |_, _| (),
         async |fixture, ()| {
+            watchdog::phase("body");
             test(fixture).await;
         },
     )
@@ -464,7 +494,10 @@ pub async fn in_both_directions_with_initialization_barrier(
         default_logger(),
         Some(barrier),
         |_, _| (),
-        async |fixture, ()| test(fixture).await,
+        async |fixture, ()| {
+            watchdog::phase("body");
+            test(fixture).await;
+        },
     )
     .await;
 }
@@ -477,29 +510,35 @@ async fn run_from_dial<T>(
     mut configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     mut test: impl AsyncFnMut(&Fixture, T),
 ) {
-    LocalSet::new()
+    let local = LocalSet::new();
+    local
         .run_until(async {
             for controller_dials in [true, false] {
-                timeout(limits.timeout, async {
-                    let (fixture, data) = Fixture::start(
-                        controller_dials,
-                        limits,
-                        bind.clone(),
-                        logger.clone(),
-                        after_initialize.clone(),
-                        &mut configure,
-                    )
-                    .await;
-                    test(&fixture, data).await;
-                    fixture.dispose().await;
-                })
-                .await
-                .unwrap_or_else(|_| {
-                    panic!("remote fault test timed out (controller dials: {controller_dials})")
-                });
+                enter(
+                    format!(
+                        "direction {} of 2 (controller dials: {controller_dials})",
+                        usize::from(!controller_dials) + 1
+                    ),
+                    limits.timeout,
+                );
+                let (fixture, data) = Fixture::start(
+                    controller_dials,
+                    limits,
+                    bind.clone(),
+                    logger.clone(),
+                    after_initialize.clone(),
+                    &mut configure,
+                )
+                .await;
+                test(&fixture, data).await;
+                watchdog::phase("dispose");
+                fixture.dispose().await;
             }
         })
         .await;
+    watchdog::teardown();
+    mark("dropping the LocalSet");
+    drop(local);
 }
 
 type Rule = Box<dyn Fn(&Frame) -> Option<Action>>;
@@ -508,6 +547,26 @@ type Rule = Box<dyn Fn(&Frame) -> Option<Action>>;
 enum Action {
     Hold,
     Disconnect,
+}
+
+pub struct Frames {
+    kind: &'static str,
+    method: &'static str,
+    receive: mpsc::UnboundedReceiver<Frame>,
+}
+
+impl Frames {
+    pub async fn recv(&mut self) -> Option<Frame> {
+        mark(format!(
+            "waiting for a '{}' frame for '{}'",
+            self.kind, self.method
+        ));
+        self.receive.recv().await
+    }
+
+    pub fn try_recv(&mut self) -> Result<Frame, mpsc::error::TryRecvError> {
+        self.receive.try_recv()
+    }
 }
 
 pub struct Frame {
@@ -613,23 +672,15 @@ impl Wire {
         }
     }
 
-    pub fn observe(
-        &self,
-        kind: &'static str,
-        method: &'static str,
-    ) -> mpsc::UnboundedReceiver<Frame> {
+    pub fn observe(&self, kind: &'static str, method: &'static str) -> Frames {
         self.watch(None, kind, method, usize::MAX, None)
     }
 
-    pub fn hold(&self, kind: &'static str, method: &'static str) -> mpsc::UnboundedReceiver<Frame> {
+    pub fn hold(&self, kind: &'static str, method: &'static str) -> Frames {
         self.watch(Some(Action::Hold), kind, method, usize::MAX, None)
     }
 
-    pub fn hold_bulk(
-        &self,
-        kind: &'static str,
-        method: &'static str,
-    ) -> mpsc::UnboundedReceiver<Frame> {
+    pub fn hold_bulk(&self, kind: &'static str, method: &'static str) -> Frames {
         self.watch(
             Some(Action::Hold),
             kind,
@@ -639,20 +690,11 @@ impl Wire {
         )
     }
 
-    pub fn disconnect_once(
-        &self,
-        kind: &'static str,
-        method: &'static str,
-    ) -> mpsc::UnboundedReceiver<Frame> {
+    pub fn disconnect_once(&self, kind: &'static str, method: &'static str) -> Frames {
         self.disconnect(kind, method, 1)
     }
 
-    pub fn disconnect(
-        &self,
-        kind: &'static str,
-        method: &'static str,
-        times: usize,
-    ) -> mpsc::UnboundedReceiver<Frame> {
+    pub fn disconnect(&self, kind: &'static str, method: &'static str, times: usize) -> Frames {
         self.watch(Some(Action::Disconnect), kind, method, times, None)
     }
 
@@ -663,7 +705,7 @@ impl Wire {
         method: &'static str,
         times: usize,
         lane: Option<RpcLane>,
-    ) -> mpsc::UnboundedReceiver<Frame> {
+    ) -> Frames {
         let (send, receive) = mpsc::unbounded_channel();
         let remaining = std::cell::Cell::new(times);
         self.rules.borrow_mut().push(Box::new(move |frame| {
@@ -684,6 +726,10 @@ impl Wire {
             remaining.set(remaining.get() - 1);
             action
         }));
-        receive
+        Frames {
+            kind,
+            method,
+            receive,
+        }
     }
 }

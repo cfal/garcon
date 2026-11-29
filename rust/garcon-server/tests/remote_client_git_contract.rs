@@ -1,4 +1,4 @@
-//! Native counterparts to git-rpc.test.ts and git-dispatch-deadline.test.ts.
+//! Native counterparts to git-rpc.test.ts, gh-rpc.test.ts and git-dispatch-deadline.test.ts.
 
 #[path = "support/remote_faults/mod.rs"]
 mod remote_faults;
@@ -208,7 +208,7 @@ async fn assert_bounded_batches(git: &dyn ExecutionGitService, project: &str) {
     ));
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn large_review_batches_defer_without_exceeding_the_result_cap() {
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -238,8 +238,9 @@ async fn large_review_batches_defer_without_exceeding_the_result_cap() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn incomplete_review_summaries_fail_without_retiring_the_remote() {
     in_both_directions(async |fixture| {
         repository(fixture).await;
@@ -273,8 +274,9 @@ async fn incomplete_review_summaries_fail_without_retiring_the_remote() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn git_and_gh_read_deadlines_stay_typed_but_an_admitted_mutation_is_uncertain() {
     in_both_directions(async |fixture| {
         let target = repository(fixture).await;
@@ -324,6 +326,7 @@ async fn git_and_gh_read_deadlines_stay_typed_but_an_admitted_mutation_is_uncert
     })
     .await;
 }
+}
 
 async fn git_command_with_change(fixture: &Fixture) {
     fs::write(
@@ -335,7 +338,7 @@ async fn git_command_with_change(fixture: &Fixture) {
     git(&fixture.project, &["add", "example.txt"]).await;
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn review_proofs_and_mutations_are_evaluated_on_the_worker_repository() {
     in_both_directions(async |fixture| {
         let target = repository(fixture).await;
@@ -752,8 +755,9 @@ async fn review_proofs_and_mutations_are_evaluated_on_the_worker_repository() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn losing_a_push_reply_reports_uncertainty_and_directs_the_caller_to_the_remote() {
     in_both_directions(async |fixture| {
         repository(fixture).await;
@@ -800,8 +804,9 @@ async fn losing_a_push_reply_reports_uncertainty_and_directs_the_caller_to_the_r
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn lost_commit_confirmation_never_replays_the_completed_commit() {
     in_both_directions(async |fixture| {
         repository(fixture).await;
@@ -840,8 +845,9 @@ async fn lost_commit_confirmation_never_replays_the_completed_commit() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn oversized_or_invalid_mutation_replies_are_unknown_but_pre_dispatch_loss_is_definite() {
     in_both_directions(async |fixture| {
         repository(fixture).await;
@@ -911,8 +917,9 @@ async fn oversized_or_invalid_mutation_replies_are_unknown_but_pre_dispatch_loss
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn invalid_git_and_gh_requests_fail_before_acquiring_a_remote_session() {
     in_both_directions(async |fixture| {
         let git = fixture.client.get_git_service(None).await.unwrap();
@@ -940,8 +947,9 @@ async fn invalid_git_and_gh_requests_fail_before_acquiring_a_remote_session() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn git_rejects_oversized_escaped_or_foreign_query_results_without_retiring_the_lane() {
     in_both_directions(async |fixture| {
         let target = repository(fixture).await;
@@ -985,8 +993,39 @@ async fn git_rejects_oversized_escaped_or_foreign_query_results_without_retiring
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
+async fn github_rejects_missing_or_mismatched_payload_scope_inside_a_valid_rpc_envelope() {
+    in_both_directions(async |fixture| {
+        let gh = fixture.client.get_gh_service(None).await.unwrap();
+        let bulk = fixture.controller.bulk().unwrap();
+        let mut replies = fixture.from_worker.hold("result", "gh.getStatus");
+        for field in ["executorId", "instanceId"] {
+            for missing in [false, true] {
+                let mut status = Box::pin(gh.get_status(None));
+                assert!(poll!(&mut status).is_pending());
+                let reply = replies.recv().await.unwrap();
+                assert_eq!(reply.session.id, bulk.id);
+                reply.release_edited(|frame| {
+                    let payload = frame["value"].as_object_mut().unwrap();
+                    if missing {
+                        assert!(payload.shift_remove(field).is_some());
+                    } else {
+                        assert!(payload.insert(field.into(), json!("wrong")).is_some());
+                    }
+                });
+                git_error(status.await.unwrap_err().as_ref(), Code::GIT_INVALID_RESULT);
+            }
+        }
+        drop(replies);
+        assert_eq!(gh.get_status(None).await.unwrap().scope.executor_id, fixture.client.id());
+        assert_eq!(fixture.controller.bulk().unwrap().id, bulk.id);
+    }).await;
+}
+}
+
+remote_fault_test! {
 async fn git_and_gh_dispatch_deadlines_reach_rpc_and_bound_acquiring_a_replacement() {
     let calls = Rc::new(RefCell::new(Vec::new()));
     let observed = calls.clone();
@@ -1072,4 +1111,5 @@ async fn git_and_gh_dispatch_deadlines_reach_rpc_and_bound_acquiring_a_replaceme
         assert_eq!(calls.borrow().len(), 3);
     })
     .await;
+}
 }

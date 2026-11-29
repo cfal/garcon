@@ -101,7 +101,7 @@ fn watch_sessions(fixture: &Fixture) -> (Rc<Cell<usize>>, Subscription) {
     (sessions, subscription)
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn completion_preserves_the_executors_windows_cwd() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = running(fixture).await;
@@ -142,8 +142,9 @@ async fn completion_preserves_the_executors_windows_cwd() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn malformed_and_inherited_message_types_remain_publication_gaps() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = running(fixture).await;
@@ -177,8 +178,9 @@ async fn malformed_and_inherited_message_types_remain_publication_gaps() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_steerable_run_reaches_the_controller_with_its_run_id() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = running(fixture).await;
@@ -199,8 +201,9 @@ async fn a_steerable_run_reaches_the_controller_with_its_run_id() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn unreadable_row_batches_deliver_one_gap_per_streak_and_keep_the_session() {
     let log = Rc::new(Log::default());
     in_both_directions_with_logger(log.clone(), NativeProvider::install, async |fixture, native| {
@@ -232,8 +235,9 @@ async fn unreadable_row_batches_deliver_one_gap_per_streak_and_keep_the_session(
         }
     }).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn an_unreadable_control_fails_only_its_binding_as_unknown() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -273,8 +277,9 @@ async fn an_unreadable_control_fails_only_its_binding_as_unknown() {
         assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);
     }).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn failed_and_owner_closed_bindings_close_through_the_installing_session() {
     for unreadable in [false, true] {
         in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
@@ -332,8 +337,9 @@ async fn failed_and_owner_closed_bindings_close_through_the_installing_session()
         .await;
     }
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_listener_error_neither_retires_the_session_nor_starves_later_listeners() {
     let log = Rc::new(Log::default());
     in_both_directions_with_logger(log.clone(), NativeProvider::install, async |fixture, native| {
@@ -353,8 +359,9 @@ async fn a_listener_error_neither_retires_the_session_nor_starves_later_listener
         ]);
     }).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_listener_error_while_installing_does_not_retire_the_replacement_session() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = running(fixture).await;
@@ -382,4 +389,5 @@ async fn a_listener_error_while_installing_does_not_retire_the_replacement_sessi
         assert_eq!(sessions.get(), 2);
     })
     .await;
+}
 }

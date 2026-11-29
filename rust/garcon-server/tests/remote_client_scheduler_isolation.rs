@@ -138,14 +138,16 @@ impl ScheduledPromptDispatch for SchedulerPorts {
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_slow_remote_project_check_does_not_delay_local_schedules_during_create() {
     a_slow_remote_project_check(false).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_slow_remote_project_check_does_not_delay_local_schedules_during_update() {
     a_slow_remote_project_check(true).await;
+}
 }
 
 async fn a_slow_remote_project_check(update: bool) {

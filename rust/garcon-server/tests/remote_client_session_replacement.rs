@@ -72,7 +72,7 @@ async fn start_turn(fixture: &Fixture) -> Rc<AgentIntegration> {
     integration
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_short_disconnect_resumes_one_binding_and_delivers_gap_output_once() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = start_turn(fixture).await;
@@ -139,8 +139,9 @@ async fn a_short_disconnect_resumes_one_binding_and_delivers_gap_output_once() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_nested_unknown_start_error_rejects_definitely_without_a_late_outcome() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -168,6 +169,7 @@ async fn a_nested_unknown_start_error_rejects_definitely_without_a_late_outcome(
     })
     .await;
 }
+}
 
 async fn next_outcome(
     notes: &mut mpsc::UnboundedReceiver<AgentProducerNotification>,
@@ -182,7 +184,7 @@ async fn next_outcome(
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_in_flight_when_the_link_drops_keeps_running_and_reports_its_handle() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -211,8 +213,9 @@ async fn a_start_in_flight_when_the_link_drops_keeps_running_and_reports_its_han
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_in_flight_recovers_its_handle_without_releasing_chat_admission() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -265,8 +268,9 @@ async fn a_start_in_flight_recovers_its_handle_without_releasing_chat_admission(
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_binding_closed_before_start_disconnect_is_not_cancelled_through_the_replacement() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -294,6 +298,7 @@ async fn a_binding_closed_before_start_disconnect_is_not_cancelled_through_the_r
     })
     .await;
 }
+}
 
 fn refuse_launch_reply(fixture: &Fixture, failure: Option<&'static str>) -> Rc<Cell<bool>> {
     let refused = Rc::new(Cell::new(false));
@@ -319,7 +324,7 @@ fn refuse_launch_reply(fixture: &Fixture, failure: Option<&'static str>) -> Rc<C
     refused
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn an_undeliverable_start_reply_reports_its_handle_on_the_live_session() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -350,8 +355,9 @@ async fn an_undeliverable_start_reply_reports_its_handle_on_the_live_session() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn an_undeliverable_start_error_reports_the_sanitized_provider_failure() {
     for parse_failure in [false, true] {
         in_both_directions(async |fixture| {
@@ -390,8 +396,9 @@ async fn an_undeliverable_start_error_reports_the_sanitized_provider_failure() {
         .await;
     }
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_cancelled_start_recovers_one_handle_after_an_undeliverable_or_lost_reply() {
     for disconnect in [false, true] {
         in_both_directions(async |fixture| {
@@ -433,8 +440,9 @@ async fn a_cancelled_start_recovers_one_handle_after_an_undeliverable_or_lost_re
         .await;
     }
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_cancelled_start_that_fails_on_the_live_session_has_no_late_settlement() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -465,6 +473,7 @@ async fn a_cancelled_start_that_fails_on_the_live_session_has_no_late_settlement
     })
     .await;
 }
+}
 
 #[derive(Default)]
 struct Warnings(RefCell<Vec<String>>);
@@ -478,7 +487,7 @@ impl Logger for Warnings {
     fn error(&self, _: &str) {}
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_replacement_lost_while_resuming_logs_its_own_reason() {
     let log = Rc::new(Warnings::default());
     in_both_directions_with_logger(log.clone(), |_, _| (), async |fixture, ()| {
@@ -494,6 +503,7 @@ async fn a_replacement_lost_while_resuming_logs_its_own_reason() {
         let [warning] = logs.as_slice() else { panic!("expected a setup warning, got {logs:?}"); };
         assert!(warning.contains(&format!("stage=resume-bindings, lane=primary, session={}): Synthetic replacement connection loss", failed.session.id)), "{warning}");
     }).await;
+}
 }
 
 #[derive(Default)]
@@ -512,7 +522,7 @@ impl AgentLifecycle for LifecycleFailure {
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_replacement_that_cannot_start_integrations_logs_the_stage_and_safe_reason() {
     for parse_error in [false, true] {
         let log = Rc::new(Warnings::default());
@@ -564,8 +574,9 @@ async fn a_replacement_that_cannot_start_integrations_logs_the_stage_and_safe_re
         .await;
     }
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn an_unreadable_resume_report_fails_its_binding_without_retiring_the_session() {
     let log = Rc::new(Warnings::default());
     in_both_directions_with_logger(log.clone(), NativeProvider::install, async |fixture, native| {
@@ -607,8 +618,9 @@ async fn an_unreadable_resume_report_fails_its_binding_without_retiring_the_sess
         assert!(warning.contains(&format!("Executor producer resume report could not be read (fixture, binding=Some(\"{}\"))", binding.id)), "{warning}");
     }).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_lost_relaunch_settles_once_after_its_earlier_replay_is_replaced() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -671,8 +683,9 @@ async fn a_lost_relaunch_settles_once_after_its_earlier_replay_is_replaced() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_restarted_worker_reports_old_bindings_lost_before_publishing_ready() {
     in_both_directions(async |fixture| {
         let integration = start_turn(fixture).await;
@@ -709,8 +722,9 @@ async fn a_restarted_worker_reports_old_bindings_lost_before_publishing_ready() 
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_close_held_or_parked_across_a_restart_never_reaches_the_new_worker() {
     for parked in [false, true] {
         in_both_directions(async |fixture| {
@@ -766,22 +780,25 @@ async fn a_close_held_or_parked_across_a_restart_never_reaches_the_new_worker() 
         .await;
     }
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn output_beyond_retention_arrives_as_one_gap_before_the_newest_rows() {
     replay_backlog(true).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn output_beyond_the_session_queue_replays_in_order_without_replacing_the_link() {
     replay_backlog(false).await;
+}
 }
 
 async fn replay_backlog(bounded_retention: bool) {
     let limits = FixtureLimits {
         // The original gives the unbounded replay twice its ordinary test budget.
         timeout: if bounded_retention {
-            remote_faults::LIMIT
+            Duration::ZERO
         } else {
             remote_faults::LIMIT * 2
         },
@@ -862,7 +879,7 @@ async fn replay_backlog(bounded_retention: bool) {
     .await;
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_worker_released_binding_fails_only_its_publication_and_keeps_native_busy_guards() {
     let limits = FixtureLimits {
         relay: WorkerFixtureRelayOptions {
@@ -936,8 +953,9 @@ async fn a_worker_released_binding_fails_only_its_publication_and_keeps_native_b
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn the_controller_abandons_bindings_at_its_own_grace_before_the_worker_expires_them() {
     let limits = FixtureLimits {
         reconnect_grace_ms: Some(5),
@@ -992,8 +1010,9 @@ async fn the_controller_abandons_bindings_at_its_own_grace_before_the_worker_exp
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn bindings_a_restarted_controller_cannot_resume_expire_after_the_short_grace() {
     let limits = FixtureLimits {
         relay: WorkerFixtureRelayOptions {
@@ -1012,4 +1031,5 @@ async fn bindings_a_restarted_controller_cannot_resume_expire_after_the_short_gr
         link.dispose().await;
     })
     .await;
+}
 }

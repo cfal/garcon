@@ -66,7 +66,7 @@ async fn hold_reconnect(fixture: &Fixture) -> (String, remote_faults::Frame) {
     (session.id.clone(), setup.recv().await.unwrap())
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_turn_admitted_while_the_executor_reconnects_starts_once_it_is_ready() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -84,8 +84,9 @@ async fn a_turn_admitted_while_the_executor_reconnects_starts_once_it_is_ready()
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn stop_cancels_a_turn_held_for_a_reconnecting_executor_without_starting_it() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -111,8 +112,9 @@ async fn stop_cancels_a_turn_held_for_a_reconnecting_executor_without_starting_i
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_turn_held_past_the_reconnect_grace_fails_before_it_starts_not_with_an_unknown_outcome() {
     in_both_directions_with_grace(
         Some(300),
@@ -147,8 +149,9 @@ async fn a_turn_held_past_the_reconnect_grace_fails_before_it_starts_not_with_an
     )
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_still_waiting_for_the_executor_at_its_dispatch_deadline_fails_before_it_starts() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -176,8 +179,9 @@ async fn a_start_still_waiting_for_the_executor_at_its_dispatch_deadline_fails_b
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_whose_executor_reconnects_before_its_dispatch_deadline_runs_once() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -195,8 +199,9 @@ async fn a_start_whose_executor_reconnects_before_its_dispatch_deadline_runs_onc
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_link_lost_as_a_turn_binds_its_producer_retries_with_a_fresh_binding_and_starts_once() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -219,10 +224,10 @@ async fn a_link_lost_as_a_turn_binds_its_producer_retries_with_a_fresh_binding_a
     })
     .await;
 }
+}
 
-#[tokio::test]
-async fn a_start_that_fails_on_its_own_after_its_session_was_lost_fails_its_turn_with_that_failure()
-{
+remote_fault_test! {
+async fn a_start_that_fails_on_its_own_after_its_session_was_lost_fails_its_turn_with_that_failure() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
         let (entered, entry) = oneshot::channel();
@@ -252,8 +257,9 @@ async fn a_start_that_fails_on_its_own_after_its_session_was_lost_fails_its_turn
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_that_fails_with_a_nested_unknown_outcome_fails_its_turn() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -273,10 +279,10 @@ async fn a_start_that_fails_with_a_nested_unknown_outcome_fails_its_turn() {
     })
     .await;
 }
+}
 
-#[tokio::test]
-async fn a_start_whose_credential_read_the_controller_could_not_answer_fails_its_turn_and_can_be_retried()
- {
+remote_fault_test! {
+async fn a_start_whose_credential_read_the_controller_could_not_answer_fails_its_turn_and_can_be_retried() {
     const KEY: &str = "synthetic-key";
     let reads = Rc::new(Cell::new(0));
     in_both_directions_with_reverse_requests(
@@ -325,10 +331,10 @@ async fn a_start_whose_credential_read_the_controller_could_not_answer_fails_its
         },
     ).await;
 }
+}
 
-#[tokio::test]
-async fn a_stop_on_a_live_link_whose_start_reply_is_then_lost_stops_the_turn_once_after_the_reconnect()
- {
+remote_fault_test! {
+async fn a_stop_on_a_live_link_whose_start_reply_is_then_lost_stops_the_turn_once_after_the_reconnect() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
         let admission = Rc::new(Admission::default());
@@ -359,10 +365,10 @@ async fn a_stop_on_a_live_link_whose_start_reply_is_then_lost_stops_the_turn_onc
     })
     .await;
 }
+}
 
-#[tokio::test]
-async fn a_start_in_flight_when_the_link_drops_keeps_running_and_stop_reaches_it_after_the_reconnect()
- {
+remote_fault_test! {
+async fn a_start_in_flight_when_the_link_drops_keeps_running_and_stop_reaches_it_after_the_reconnect() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
         let (entered, entry) = oneshot::channel();
@@ -386,6 +392,7 @@ async fn a_start_in_flight_when_the_link_drops_keeps_running_and_stop_reaches_it
         assert_interrupted(&turns);
     })
     .await;
+}
 }
 
 async fn stop_after_lost_reply(during_gap: bool) {
@@ -421,17 +428,19 @@ async fn stop_after_lost_reply(during_gap: bool) {
     .await;
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_stop_sent_while_a_start_reply_was_lost_reaches_the_worker_after_it_reconnects() {
     stop_after_lost_reply(true).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_whose_reply_was_lost_keeps_running_and_stops_after_the_executor_reconnects() {
     stop_after_lost_reply(false).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_whose_reply_the_worker_could_not_deliver_keeps_running_and_stop_reaches_it() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -461,8 +470,9 @@ async fn a_start_whose_reply_the_worker_could_not_deliver_keeps_running_and_stop
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_lost_as_it_is_sent_runs_once_after_the_executor_reconnects_and_stop_reaches_it() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -496,8 +506,9 @@ async fn a_start_lost_as_it_is_sent_runs_once_after_the_executor_reconnects_and_
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_the_worker_received_is_not_sent_again_when_its_failure_reply_is_lost() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -529,8 +540,9 @@ async fn a_start_the_worker_received_is_not_sent_again_when_its_failure_reply_is
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_whose_relaunch_is_lost_as_well_fails_before_it_starts() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -558,6 +570,7 @@ async fn a_start_whose_relaunch_is_lost_as_well_fails_before_it_starts() {
         );
     })
     .await;
+}
 }
 
 async fn stop_while_native_admission_is_unsettled(after_reconnect: bool) {
@@ -606,17 +619,19 @@ async fn stop_while_native_admission_is_unsettled(after_reconnect: bool) {
     .await;
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn stop_during_the_gap_cancels_a_start_still_in_native_admission_whose_call_was_lost() {
     stop_while_native_admission_is_unsettled(false).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn stop_after_the_reconnect_cancels_a_start_still_in_native_admission_whose_call_was_lost() {
     stop_while_native_admission_is_unsettled(true).await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_new_turn_cancels_an_earlier_start_still_in_admission_whose_call_was_lost() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -659,8 +674,9 @@ async fn a_new_turn_cancels_an_earlier_start_still_in_admission_whose_call_was_l
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn stop_during_the_gap_suppresses_the_relaunch_of_a_start_the_worker_never_received() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
@@ -693,6 +709,7 @@ async fn stop_during_the_gap_suppresses_the_relaunch_of_a_start_the_worker_never
         assert_interrupted(&turns);
     })
     .await;
+}
 }
 
 struct UnansweredPermission;
@@ -727,9 +744,8 @@ fn assert_unreadable_outcome(turns: &Turns) {
     assert!(!turns.running());
 }
 
-#[tokio::test]
-async fn a_permission_request_the_controller_cannot_read_fails_the_turn_as_an_unknown_outcome_and_stops_it()
- {
+remote_fault_test! {
+async fn a_permission_request_the_controller_cannot_read_fails_the_turn_as_an_unknown_outcome_and_stops_it() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let turns = Turns::new(fixture).await;
         turns.start(start_options()).await.unwrap();
@@ -771,10 +787,10 @@ async fn a_permission_request_the_controller_cannot_read_fails_the_turn_as_an_un
     })
     .await;
 }
+}
 
-#[tokio::test]
-async fn a_launch_outcome_the_controller_cannot_read_during_a_reconnect_fails_the_turn_and_stops_it()
- {
+remote_fault_test! {
+async fn a_launch_outcome_the_controller_cannot_read_during_a_reconnect_fails_the_turn_and_stops_it() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let turns = Turns::new(fixture).await;
         turns.start(start_options()).await.unwrap();
@@ -802,21 +818,28 @@ async fn a_launch_outcome_the_controller_cannot_read_during_a_reconnect_fails_th
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_turn_started_while_a_replay_drains_keeps_running_until_its_own_reply_arrives() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        const ROWS: usize = 1_500;
         let turns = Turns::new(fixture).await;
         let integration = fixture.integration().await;
         let rows_received = Rc::new(Cell::new(0));
+        let (drained, replay_drained) = oneshot::channel();
         let _rows = integration.producers.subscribe(Rc::new({
             let rows_received = rows_received.clone();
+            let drained = Cell::new(Some(drained));
             move |event| {
                 if matches!(
                     event.event,
                     AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows { .. })
                 ) {
                     rows_received.update(|count| count + 1);
+                    if rows_received.get() == ROWS {
+                        drained.take().unwrap().send(()).unwrap();
+                    }
                 }
                 Ok(())
             }
@@ -825,7 +848,7 @@ async fn a_turn_started_while_a_replay_drains_keeps_running_until_its_own_reply_
         let (old, description) = hold_reconnect(fixture).await;
         // The worker can finish the resume RPC while producer rows are still in flight.
         let mut replay = fixture.from_worker.hold("producer", "rows");
-        const ROWS: usize = 1_500;
+        remote_faults::mark("building the retained replay");
         let suffix = "x".repeat(9_000);
         for index in 0..ROWS {
             native.publish(
@@ -836,10 +859,11 @@ async fn a_turn_started_while_a_replay_drains_keeps_running_until_its_own_reply_
             );
         }
         description.release();
-        fixture.ready_after(Some(&old)).await;
+        fixture.primary_ready_after(&old).await;
         let mut aborted = fixture.from_worker.observe("result", "execution.abort");
         turns.stop();
         aborted.recv().await.unwrap();
+        turns.drain_commits().await;
         let (entered, entry) = oneshot::channel();
         let (release, wait) = oneshot::channel();
         native.start_pause.set(Some(remote_faults::StartPause {
@@ -847,12 +871,18 @@ async fn a_turn_started_while_a_replay_drains_keeps_running_until_its_own_reply_
             entered,
             release: wait,
         }));
-        let second = turns.spawn_start(start_options());
-        entry.await.unwrap();
+        let mut second = turns.spawn_start(start_options());
+        remote_faults::mark("waiting for the second turn to enter native admission");
+        tokio::select! {
+            result = &mut second => panic!("second turn settled before native admission: {result:?}"),
+            entered = entry => entered.unwrap(),
+        }
         assert!(rows_received.get() < ROWS);
         for _ in 0..ROWS {
             replay.recv().await.unwrap().release();
         }
+        remote_faults::mark("waiting for the controller to deliver all replayed rows");
+        replay_drained.await.unwrap();
         fixture.round_trip().await;
         assert_eq!(rows_received.get(), ROWS);
         assert!(turns.running());
@@ -874,8 +904,9 @@ async fn a_turn_started_while_a_replay_drains_keeps_running_until_its_own_reply_
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_waiting_for_reconnect_respects_its_dispatch_deadline() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -924,8 +955,9 @@ async fn a_start_waiting_for_reconnect_respects_its_dispatch_deadline() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_start_whose_relaunch_is_also_lost_fails_without_running() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -966,8 +998,9 @@ async fn a_start_whose_relaunch_is_also_lost_fails_without_running() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn stop_during_the_gap_suppresses_relaunch_of_a_start_the_worker_never_received() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -997,8 +1030,9 @@ async fn stop_during_the_gap_suppresses_relaunch_of_a_start_the_worker_never_rec
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn lost_start_is_sent_again_only_if_the_worker_did_not_receive_it() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -1071,8 +1105,9 @@ async fn lost_start_is_sent_again_only_if_the_worker_did_not_receive_it() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn stop_cancels_a_lost_start_still_in_native_admission() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -1125,8 +1160,9 @@ async fn stop_cancels_a_lost_start_still_in_native_admission() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twice() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
@@ -1194,4 +1230,5 @@ async fn lost_success_recovers_the_original_handle_and_replay_cannot_publish_twi
         assert!(notifications.try_recv().is_err());
     })
     .await;
+}
 }

@@ -94,7 +94,7 @@ fn producer_target(integration: &AgentIntegration) -> ProducerBindingTarget {
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn publication_failure_closes_its_lease_and_aborts_late_startup_only() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
         let integration = fixture.integration().await;
@@ -175,20 +175,29 @@ async fn publication_failure_closes_its_lease_and_aborts_late_startup_only() {
     })
     .await;
 }
+}
 
 #[derive(Default)]
 struct History {
     rows: RefCell<Option<Vec<AgentImportedTranscriptRow>>>,
     keep_open: Cell<bool>,
     closed: Rc<Cell<usize>>,
-    opened: Cell<Option<oneshot::Sender<CancellationToken>>>,
+    probe: Cell<Option<HistoryProbe>>,
 }
 
-struct MarkClosed(Rc<Cell<usize>>);
+struct HistoryProbe {
+    entered: oneshot::Sender<CancellationToken>,
+    finished: oneshot::Sender<()>,
+}
+
+struct MarkClosed(Rc<Cell<usize>>, Option<oneshot::Sender<()>>);
 
 impl Drop for MarkClosed {
     fn drop(&mut self) {
         self.0.set(self.0.get() + 1);
+        if let Some(finished) = self.1.take() {
+            let _ = finished.send(());
+        }
     }
 }
 
@@ -199,26 +208,28 @@ impl AgentHistoryImport for History {
         _: Option<AgentInstanceCallOptions>,
     ) -> AgentHistoryStream<'_> {
         let batch = self.rows.borrow_mut().take();
-        let closed = MarkClosed(self.closed.clone());
-        let keep_open = self.keep_open.get();
-        // The held read ends when the request is cancelled, as the original's reader
-        // resolves on the signal's abort event; a read that never ends would leave the
-        // worker's close waiting on it whenever the page request arrives before the cancel.
-        let signal = request.signal.clone();
-        if let Some(opened) = self.opened.take() {
-            opened.send(request.signal).unwrap();
+        if let Some(HistoryProbe { entered, finished }) = self.probe.take() {
+            let closed = MarkClosed(self.closed.clone(), Some(finished));
+            return stream::once(async move {
+                let _closed = closed;
+                entered.send(request.signal.clone()).unwrap();
+                request.signal.cancelled().await;
+                Err(garcon_base::errors::abort_error())
+            })
+            .boxed_local();
         }
+        let keep_open = self.keep_open.get();
+        let closed = MarkClosed(self.closed.clone(), None);
         stream::unfold(
-            (batch, closed, signal),
+            (batch, closed, request.signal),
             move |(batch, closed, signal)| async move {
                 if let Some(rows) = batch {
-                    Some((Ok(rows), (None, closed, signal)))
-                } else if keep_open {
-                    signal.cancelled().await;
-                    None
-                } else {
-                    None
+                    return Some((Ok(rows), (None, closed, signal)));
                 }
+                if keep_open {
+                    signal.cancelled().await;
+                }
+                None
             },
         )
         .boxed_local()
@@ -243,14 +254,14 @@ fn install_history(
 }
 
 // Mirrors server/remote/__tests__/resource-lifecycle.test.ts.
-#[tokio::test]
+remote_fault_test! {
 async fn cancelling_history_reaches_and_closes_the_worker_reader() {
     in_both_directions_with_provider(install_history, async |fixture, source| {
         let integration = fixture.integration().await;
         let history = integration.native_history_import.as_ref().unwrap();
-        let (opened, entered) = oneshot::channel();
-        source.opened.set(Some(opened));
-        source.keep_open.set(true);
+        let (entered, reading) = oneshot::channel();
+        let (finished, closed) = oneshot::channel();
+        source.probe.set(Some(HistoryProbe { entered, finished }));
         let caller = CancellationToken::new();
         let mut requests = fixture.from_controller.observe("request", "history.next");
         let mut rows = history.load(
@@ -264,7 +275,8 @@ async fn cancelling_history_reaches_and_closes_the_worker_reader() {
         let worker = tokio::select! {
             result = &mut next => panic!("reader finished before cancellation: {result:?}"),
             worker = async {
-                let worker = entered.await.unwrap();
+                remote_faults::mark("waiting for the provider to begin reading history");
+                let worker = reading.await.unwrap();
                 for page in 0..4 {
                     assert_eq!(requests.recv().await.unwrap().body["request"]["page"].as_f64(), Some(f64::from(page)));
                 }
@@ -273,19 +285,21 @@ async fn cancelling_history_reaches_and_closes_the_worker_reader() {
         };
         assert!(!worker.is_cancelled());
         caller.cancel();
+        remote_faults::mark("waiting for the caller's cancellation result");
         assert_unknown(next.await.unwrap().unwrap_err().as_ref());
+        remote_faults::mark("waiting for cancellation to reach the worker history reader");
         worker.cancelled().await;
-        while source.closed.get() == 0 {
-            tokio::task::yield_now().await;
-        }
+        remote_faults::mark("waiting for the worker history reader to close");
+        closed.await.unwrap();
         assert_eq!(source.closed.get(), 1);
         assert!(requests.try_recv().is_err());
         assert_eq!(fixture.client.availability(), ExecutorAvailability::Ready);
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn history_admits_four_pages_before_the_first_reply_and_yields_in_order() {
     in_both_directions_with_provider(install_history, async |fixture, source| {
         let integration = fixture.integration().await;
@@ -326,10 +340,12 @@ async fn history_admits_four_pages_before_the_first_reply_and_yields_in_order() 
         }
         assert_eq!(loading.await, expected);
         assert_eq!(source.closed.get(), 1);
-    }).await;
+    })
+    .await;
+}
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn large_history_is_paged_and_an_oversized_row_closes_only_its_reader() {
     in_both_directions_with_provider(install_history, async |fixture, source| {
         let integration = fixture.integration().await;
@@ -390,6 +406,7 @@ async fn large_history_is_paged_and_an_oversized_row_closes_only_its_reader() {
     })
     .await;
 }
+}
 
 struct OversizedQuery;
 
@@ -403,7 +420,7 @@ impl AgentSingleQuery for OversizedQuery {
     }
 }
 
-#[tokio::test]
+remote_fault_test! {
 async fn oversized_replies_and_publications_leave_other_execution_available() {
     in_both_directions_with_provider(
         |scope, integration| {
@@ -412,7 +429,8 @@ async fn oversized_replies_and_publications_leave_other_execution_available() {
         },
         async |fixture, native| {
             let integration = fixture.integration().await;
-            let ctx = context(&integration, &fixture.project, "oversized-query-and-output").await;
+            let ctx =
+                context(&integration, &fixture.project, "oversized-query-and-output").await;
             let binding = ctx.producer_binding.clone();
             integration
                 .execution
@@ -469,4 +487,5 @@ async fn oversized_replies_and_publications_leave_other_execution_available() {
         },
     )
     .await;
+}
 }

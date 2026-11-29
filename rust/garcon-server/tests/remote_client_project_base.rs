@@ -19,7 +19,7 @@ use remote_faults::{
 use serde_json::json;
 use tokio::sync::{Notify, mpsc, oneshot};
 
-#[tokio::test]
+remote_fault_test! {
 async fn fresh_sessions_update_the_root_without_replacing_facades_or_execution_policy() {
     for literal in [false, true] {
         in_both_directions_with_provider(
@@ -84,8 +84,9 @@ async fn fresh_sessions_update_the_root_without_replacing_facades_or_execution_p
         .await;
     }
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_root_change_cannot_change_the_accepted_provider_manifest() {
     in_both_directions(async |fixture| {
         let inventory = fixture.client.inventory().unwrap();
@@ -144,8 +145,9 @@ async fn a_root_change_cannot_change_the_accepted_provider_manifest() {
     })
     .await;
 }
+}
 
-#[tokio::test]
+remote_fault_test! {
 async fn a_superseded_candidate_cannot_publish_over_the_accepted_session() {
     let (entered, mut reached) = mpsc::unbounded_channel();
     let barrier: garcon_execution::remote_client::AfterInitialize = Rc::new(move |info| {
@@ -186,4 +188,5 @@ async fn a_superseded_candidate_cannot_publish_over_the_accepted_session() {
         assert!(fixture.setup_errors.borrow().is_empty());
     })
     .await;
+}
 }

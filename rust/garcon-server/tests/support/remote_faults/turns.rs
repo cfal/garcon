@@ -54,7 +54,7 @@ use garcon_stores::api_providers::{
 use tokio::{sync::Notify, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-use crate::remote_faults::{AGENT, Fixture};
+use crate::remote_faults::{AGENT, Fixture, mark};
 
 pub const CHAT: &str = "1783725900000000";
 
@@ -89,6 +89,7 @@ pub struct Turns {
 
 impl Turns {
     pub async fn new(fixture: &Fixture) -> Rc<Self> {
+        mark("opening the chat registry");
         let root = Path::new(&fixture.project);
         let chats = ChatRegistry::open(root).await.unwrap();
         let mut entry = NewChatRegistryEntry::new(
@@ -103,6 +104,7 @@ impl Turns {
         );
         entry.entry.executor_id = OptionalNullable::some(fixture.client.id().into());
         assert!(chats.add_chat(entry).unwrap());
+        mark("initializing the transcript ledger");
         let store = Rc::new(
             TranscriptLedgerStore::new(root.join("ledger").to_str().unwrap(), Default::default())
                 .unwrap(),
@@ -140,6 +142,7 @@ impl Turns {
             ownership_transfer_pending: Rc::new(|_| false),
             logger: logger.clone(),
         }));
+        mark("opening provider configuration");
         ApiProviderAssignmentStore::initialize_fresh_workspace(root)
             .await
             .unwrap();
@@ -202,6 +205,7 @@ impl Turns {
     }
 
     pub async fn start(&self, options: StartSessionOptions) -> ExecutionOperationResult<()> {
+        mark("starting the turn through the controller");
         self.runner
             .start_session(CHAT, "Synthetic input", options)
             .await
@@ -225,6 +229,7 @@ impl Turns {
     }
 
     pub async fn drain_commits(&self) {
+        mark("draining transcript commit notifications");
         self.ledger.drain_commit_notifications().await;
         assert!(self.registry.events().get_active_turn(CHAT).is_none());
     }
@@ -261,6 +266,7 @@ impl Turns {
     }
 
     pub async fn wait_for_ends(&self, count: usize) {
+        mark(format!("waiting for {count} run-ended ledger rows"));
         loop {
             let ended = self.ends().len();
             if ended >= count {
