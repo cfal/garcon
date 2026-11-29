@@ -157,6 +157,8 @@ fn chat_error(error: &(dyn Error + 'static)) -> RouteResult {
 
 #[cfg(test)]
 mod tests {
+    mod archive;
+
     use super::*;
     use garcon_chats::{
         chat_list_projector::ChatListProjectorDeps,
@@ -428,6 +430,25 @@ mod tests {
         );
         assert_eq!(body["sessions"][0]["orderGroup"], "pinned");
         assert_eq!(body["sessions"][1]["orderGroup"], "orphan");
+    }
+
+    #[tokio::test]
+    async fn returns_a_remembered_chat_even_when_its_project_path_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let routes = test_routes(dir.path()).await;
+        routes.last_selected.set_last_selected_chat_id(Some(A));
+        let remembered = routes.last_selected.clone();
+
+        let body = request(routes).await;
+        assert_eq!(body["lastSelectedChatId"], A);
+        let chat = body["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|session| session["id"] == A)
+            .unwrap();
+        assert_eq!(chat["projectPath"], "/fixture/path-does-not-exist-a");
+        assert_eq!(remembered.get_last_selected_chat_id().as_deref(), Some(A));
     }
 
     #[tokio::test]
