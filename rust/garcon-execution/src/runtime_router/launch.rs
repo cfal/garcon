@@ -126,6 +126,14 @@ impl RegisteredTurnRunner {
         Self { options, bindings }
     }
 
+    /// For the settings service's live provider configuration check.
+    pub fn has_admitted_provider_turn(&self, chat: &str) -> bool {
+        self.options
+            .ledger
+            .active_run_id(chat)
+            .is_some_and(|run| self.bindings.has_started(&run))
+    }
+
     pub async fn start_session(
         &self,
         chat: &str,

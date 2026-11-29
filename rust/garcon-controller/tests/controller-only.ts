@@ -40,6 +40,20 @@ try {
   assert.equal(cli.status, 200);
   assert.equal((await cli.json()).serverInstanceId, runtime.instanceId);
 
+  const inventory = await get('/api/v1/executors');
+  assert.equal(inventory.status, 200);
+  const { executors } = await inventory.json();
+  assert.equal(executors.length, 1);
+  const [local] = executors;
+  assert.equal(local.id, 'local');
+  assert.equal(local.availability, 'offline');
+  assert.equal(local.projectBasePath, null);
+  assert.equal(local.instanceId, null);
+  assert.deepEqual(local.lastError, { code: 'UNAVAILABLE', message: 'Local executor is unavailable' });
+  assert.deepEqual(local.executorServices, {
+    files: false, git: false, gh: false, terminals: false, directoryCreation: false,
+  });
+
   for (const name of ['snippets', 'preambles']) {
     const response = await get(`/api/v1/${name}`);
     assert.equal(response.status, 200);

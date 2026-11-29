@@ -62,6 +62,7 @@ use crate::{
     runtime_router::RegisteredTurnRunner,
     session_settings_service::{AgentConfigurationInput, AgentSessionSettingsService},
     session_types::{RunAgentTurnOptions, StartSessionOptions},
+    title_generator::TitleGenerator,
     turn_identity::TurnCommandType,
     types::{
         AcceptedDirectInput, AcceptedExecutionCommand, ChatExecutionCommands,
@@ -135,8 +136,6 @@ pub struct StartChatResponse {
     pub chat: Option<ProjectedChatListEntry>,
 }
 
-pub type GenerateChatTitle = dyn Fn(&ChatId, &str);
-
 pub struct StartCommands {
     pub support: CommandSupport,
     pub queue: Rc<dyn ChatExecutionCommands>,
@@ -152,7 +151,7 @@ pub struct StartCommands {
     pub session_settings: Rc<AgentSessionSettingsService>,
     pub runner: Rc<RegisteredTurnRunner>,
     pub preambles: Rc<StoredPreambleSelection>,
-    pub generate_title: Rc<GenerateChatTitle>,
+    pub title_generator: Rc<TitleGenerator>,
     pub logger: Rc<dyn Logger>,
     pub new_id: Rc<dyn Fn() -> String>,
 }
@@ -558,7 +557,7 @@ impl StartCommands {
                 return Err(error);
             }
             if start.title.is_none() {
-                (self.generate_title)(chat_id, &start.command);
+                self.generate_title(chat_id, &start.command);
             }
             return Ok(record);
         }
@@ -584,7 +583,7 @@ impl StartCommands {
                 .await;
         }
         if start.title.is_none() {
-            (self.generate_title)(chat_id, &start.command);
+            self.generate_title(chat_id, &start.command);
         }
         Ok(self
             .ledger
@@ -598,6 +597,17 @@ impl StartCommands {
             )
             .await?
             .unwrap_or(record))
+    }
+
+    fn generate_title(&self, chat_id: &ChatId, prompt: &str) {
+        let generator = self.title_generator.clone();
+        let chat = chat_id.clone();
+        let prompt = prompt.to_owned();
+        tokio::task::spawn_local(async move {
+            generator
+                .maybe_generate_chat_title(&chat, &prompt, None)
+                .await;
+        });
     }
 
     fn response(

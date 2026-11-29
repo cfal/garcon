@@ -1,0 +1,96 @@
+use std::{rc::Rc, time::Duration};
+
+use garcon_base::{keyed_lock::KeyedLock, log::Logger};
+use garcon_chats::native_activity::OperationalNotice;
+use garcon_execution::{
+    generation_selection::GenerationSelectionService, preamble_selection::StoredPreambleSelection,
+    runtime_router::SingleQueryService, session_settings_service::SettingsCommitCallback,
+};
+use garcon_interface::resources::ExecutorResult;
+use indexmap::IndexSet;
+
+use crate::{
+    carryover_launch_context::CarryoverLaunchContext,
+    execution::{ExecutionFoundation, ExecutionHandles, ExecutionRuntimeBindings},
+};
+
+use super::{ChatReadStorage, carryover::CarryoverLifecycle};
+
+pub(super) struct RuntimeBindingOptions<'a> {
+    pub storage: &'a ChatReadStorage,
+    pub carryover: &'a CarryoverLifecycle,
+    pub preambles: Rc<StoredPreambleSelection>,
+    pub chat_mutation_lock: Rc<KeyedLock>,
+    pub notify_operational_notice: Rc<OperationalNotice>,
+    pub on_settings_committed: Rc<SettingsCommitCallback>,
+    pub max_sessions: f64,
+}
+
+pub(super) fn runtime_bindings(
+    foundation: &ExecutionFoundation,
+    options: RuntimeBindingOptions<'_>,
+) -> ExecutionRuntimeBindings {
+    let generation = Rc::new(GenerationSelectionService {
+        directory: foundation.directory.clone(),
+        catalog: foundation.catalog.clone(),
+        query: Rc::new(SingleQueryService {
+            directory: foundation.directory.clone(),
+            endpoints: foundation.endpoints.clone(),
+        }),
+    });
+    ExecutionRuntimeBindings {
+        preamble_selection: options.preambles,
+        chat_mutation_lock: options.chat_mutation_lock,
+        launch_context: Rc::new(CarryoverLaunchContext::new(
+            options.storage.transcript.service.clone(),
+            options.storage.settings.clone(),
+            options.carryover.prepared.clone(),
+            options.carryover.fitting.clone(),
+            generation,
+            options.notify_operational_notice,
+        )),
+        settings: options.storage.settings.clone(),
+        on_settings_committed: Some(options.on_settings_committed),
+        max_sessions: options.max_sessions,
+    }
+}
+
+pub(super) async fn abort_execution_on_shutdown(
+    execution: &ExecutionHandles,
+    reserved: Vec<String>,
+    timeout: Duration,
+    logger: &Rc<dyn Logger>,
+) -> ExecutorResult<()> {
+    // The ledger's running snapshot does not require a Local integration roster.
+    let chats: IndexSet<_> = reserved
+        .into_iter()
+        .chain(execution.registry.get_running_chat_ids_snapshot())
+        .collect();
+    if chats.is_empty() {
+        return Ok(());
+    }
+    let count = chats.len();
+    let tasks: Vec<_> = chats
+        .into_iter()
+        .map(|chat| {
+            let execution = execution.coordinator.clone();
+            let logger = logger.clone();
+            tokio::task::spawn_local(async move {
+                if let Err(error) = execution.abort_for_shutdown(&chat).await {
+                    logger.warn(&format!(
+                        "server: abort during shutdown failed for {chat}: {error}"
+                    ));
+                }
+            })
+        })
+        .collect();
+    tokio::time::timeout(timeout, async {
+        for task in tasks {
+            if let Err(error) = task.await {
+                logger.warn(&format!("server: shutdown abort task failed: {error}"));
+            }
+        }
+    })
+    .await
+    .map_err(|_| format!("server: shutdown abort wait timed out after {count} session(s)").into())
+}
