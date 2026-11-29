@@ -1,6 +1,16 @@
+mod command_responses;
+
 use std::{future::Future, time::Duration};
 
 use garcon_contract::{
+    agent_turn_receipt::{AgentTurnReceipt, parse_agent_turn_receipt},
+    chat_command_contracts::{
+        AgentRunCommandRequest, AgentStopCommandRequest, AgentStopResponse,
+        AgentTurnCommandResponse, CommandAcceptedResponse, ForkChatCommandRequest,
+        ForkChatResponse, ForkRunCommandRequest, ForkRunCommandResponse,
+        PermissionDecisionCommandRequest, StartChatCommandRequest, StartChatCommandResponse,
+        SteerCommandRequest,
+    },
     chat_export_contracts::{
         TranscriptExportCategory, TranscriptExportFormat, TranscriptExportResponse,
         parse_transcript_export_response,
@@ -9,6 +19,11 @@ use garcon_contract::{
         ChatHandoffArtifactResponse, parse_chat_handoff_artifact_response,
     },
     chat_list::{ChatListResponse, parse_chat_list_response},
+    chat_parentage::ChatLineageKind,
+    chat_snapshot::{ChatSnapshotResponse, parse_chat_snapshot_response},
+    chat_title_contracts::{
+        UpdateChatTitleRequest, UpdateChatTitleResponse, parse_update_chat_title_response,
+    },
     chat_view::{
         ChatHistoryResponse, ChatMessagesRequest, TranscriptReadPurpose,
         parse_chat_history_response,
@@ -23,6 +38,18 @@ use garcon_contract::{
     },
     server_runtime::{CLI_SERVER_INSTANCE_HEADER, parse_cli_context},
     settings::{RemoteSettingsSnapshot, normalize_remote_settings_snapshot},
+    ticket_commands::HttpTicketMutationRequest,
+    ticket_query::ticket_search_params,
+    ticket_records::parse_ticket_write_result,
+    ticket_responses::{
+        parse_ticket_bootstrap, parse_ticket_detail, parse_ticket_history_page, parse_ticket_page,
+        parse_ticket_project_default,
+    },
+    ticket_validation::{TicketValidationError, ticket_invalid},
+    tickets::{
+        TicketActivity, TicketBootstrap, TicketDetail, TicketHistoryQuery, TicketListQuery,
+        TicketPage, TicketProjectDefault, TicketReadQuery, TicketSequencePage, TicketWriteResult,
+    },
 };
 use garcon_js::{Clock, SystemClock, date_parse::date_parse, json, string_to_number};
 use garcon_outbound::provider_http::{
@@ -32,6 +59,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    abortable_delay::abortable_delay,
     chat_export::{export_category_name, format_name},
     discovery::{RuntimeConnection, probe_runtime},
     errors::{CliError, CliErrorPhase, CliExitCode},
@@ -41,10 +69,13 @@ use crate::{
     },
     schedule_responses::{schedule_creation, schedule_mutation, schedule_snapshot},
 };
+use command_responses::{parse_run_response, parse_start_response, submission_error};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const DOCUMENT_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const HANDOFF_REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_RETRY_AFTER_MS: u64 = 5_000;
+const SUBMISSION_ATTEMPTS: u64 = 3;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{diagnostic}")]
@@ -165,10 +196,55 @@ fn transport_error(phase: CliErrorPhase, message: impl Into<String>) -> GarconTr
     ))
 }
 
+fn is_ambiguous_submission_error(error: &GarconClientError) -> bool {
+    match error {
+        GarconClientError::Transport(_) => true,
+        GarconClientError::Http(error) => {
+            !error
+                .error_code
+                .as_deref()
+                .is_some_and(|code| code.starts_with("CLI_"))
+                && (matches!(error.status, 408 | 425 | 429) || error.status >= 500)
+        }
+        GarconClientError::Cli(error) => error.phase == CliErrorPhase::Submission,
+    }
+}
+
+fn is_ambiguous_steer_submission_error(error: &GarconClientError) -> bool {
+    match error {
+        GarconClientError::Http(error) => {
+            error.error_code.is_none()
+                && (matches!(error.status, 408 | 425 | 429) || error.status >= 500)
+        }
+        error => is_ambiguous_submission_error(error),
+    }
+}
+
+fn is_ambiguous_permission_submission_error(error: &GarconClientError) -> bool {
+    is_ambiguous_submission_error(error)
+        && !matches!(error, GarconClientError::Http(error)
+            if matches!(error.error_code.as_deref(), Some("PERMISSION_DECISION_OUTCOME_UNKNOWN" | "PERMISSION_DECISION_NOT_DELIVERED")))
+}
+
+fn submission_recovery_error(message: impl Into<String>) -> CliError {
+    CliError::new(
+        CliErrorPhase::TransportRecovery,
+        message,
+        CliExitCode::ConnectionFailure,
+    )
+}
+
 fn executor_request_body(value: &impl serde::Serialize) -> Result<json::Opaque, GarconClientError> {
     let map_error = |error| executor_response_error().with_cause(error);
     let bytes = serde_json::to_vec(value).map_err(map_error)?;
     Ok(json::from_slice(&bytes).map_err(map_error)?)
+}
+
+struct CorrelatedSubmission<'a> {
+    route: &'a str,
+    timeout: Option<Duration>,
+    description: String,
+    ambiguous: fn(&GarconClientError) -> bool,
 }
 
 pub struct GarconClient {
@@ -194,6 +270,366 @@ impl GarconClient {
 
     pub fn server_instance_id(&self) -> &str {
         &self.instance_id
+    }
+
+    pub async fn get_chat_snapshot(
+        &self,
+        chat_id: &str,
+        message_limit: u64,
+        signal: Option<&CancellationToken>,
+    ) -> Result<ChatSnapshotResponse, GarconClientError> {
+        let phase = CliErrorPhase::ChatStatus;
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("chatId", chat_id)
+            .append_pair("limit", &message_limit.to_string())
+            .finish();
+        let value = self
+            .request(
+                phase,
+                Method::GET,
+                &format!("/api/v1/chats/snapshot?{query}"),
+                None,
+                signal,
+                Some(REQUEST_TIMEOUT),
+            )
+            .await?;
+        let snapshot = parse_chat_snapshot_response(&value).map_err(|error| {
+            CliError::new(
+                phase,
+                "server returned an invalid chat snapshot",
+                CliExitCode::ConnectionFailure,
+            )
+            .with_cause(error)
+        })?;
+        if snapshot.chat.id.as_str() != chat_id
+            || snapshot.message_limit != message_limit
+            || snapshot.control.server_instance_id != self.instance_id
+        {
+            return Err(CliError::new(
+                phase,
+                "server returned an uncorrelated chat snapshot",
+                CliExitCode::ConnectionFailure,
+            )
+            .into());
+        }
+        Ok(snapshot)
+    }
+
+    pub async fn update_chat_title(
+        &self,
+        request: &UpdateChatTitleRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<UpdateChatTitleResponse, GarconClientError> {
+        let phase = CliErrorPhase::TitleUpdate;
+        one_shot_mutation(phase, signal, is_definitive_mutation_rejection, async {
+            let body = serde_json::to_value(request)
+                .map(json::Opaque::from)
+                .map_err(|error| {
+                    CliError::new(phase, error.to_string(), CliExitCode::ConnectionFailure)
+                        .with_cause(error)
+                })?;
+            let value = self
+                .request(
+                    phase,
+                    Method::PUT,
+                    "/api/v1/app/session-name",
+                    Some(&body),
+                    signal,
+                    Some(REQUEST_TIMEOUT),
+                )
+                .await?;
+            parse_update_chat_title_response(&value)
+                .filter(|response| {
+                    response.chat_id == request.chat_id
+                        && response.title == garcon_js::trim(&request.title)
+                })
+                .ok_or_else(|| {
+                    CliError::new(
+                        phase,
+                        "server returned an invalid title update response",
+                        CliExitCode::ConnectionFailure,
+                    )
+                    .into()
+                })
+        })
+        .await
+    }
+
+    pub async fn start_chat(
+        &self,
+        request: &StartChatCommandRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<StartChatCommandResponse, GarconClientError> {
+        let submit = CorrelatedSubmission {
+            route: "/api/v1/chats/start",
+            timeout: Some(REQUEST_TIMEOUT),
+            description: format!("the command for chat {}", request.chat_id),
+            ambiguous: is_ambiguous_submission_error,
+        };
+        self.submit_correlated(submit, request, signal, |value| {
+            let response = parse_start_response(value)?;
+            command_responses::require_correlation(
+                &response.accepted,
+                "chat-start",
+                &request.client_request_id,
+                &request.chat_id,
+            )?;
+            Ok(response)
+        })
+        .await
+    }
+
+    pub async fn run_chat(
+        &self,
+        request: &AgentRunCommandRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<AgentTurnCommandResponse, GarconClientError> {
+        let submit = CorrelatedSubmission {
+            route: "/api/v1/chats/run",
+            timeout: Some(if request.handoff.is_some() {
+                HANDOFF_REQUEST_TIMEOUT
+            } else {
+                REQUEST_TIMEOUT
+            }),
+            description: format!("the command for chat {}", request.chat_id),
+            ambiguous: is_ambiguous_submission_error,
+        };
+        self.submit_correlated(submit, request, signal, |value| {
+            let response = parse_run_response(value)?;
+            command_responses::require_correlation(
+                &response.accepted,
+                "agent-run",
+                &request.client_request_id,
+                &request.chat_id,
+            )?;
+            Ok(response)
+        })
+        .await
+    }
+
+    pub async fn steer_chat(
+        &self,
+        request: &SteerCommandRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<AgentTurnCommandResponse, GarconClientError> {
+        let submit = CorrelatedSubmission {
+            route: "/api/v1/chats/steer",
+            timeout: Some(REQUEST_TIMEOUT),
+            description: format!("the command for chat {}", request.chat_id),
+            ambiguous: is_ambiguous_steer_submission_error,
+        };
+        self.submit_correlated(submit, request, signal, |value| {
+            let response = parse_run_response(value)?;
+            command_responses::require_correlation(
+                &response.accepted,
+                "steer",
+                &request.client_request_id,
+                &request.chat_id,
+            )?;
+            Ok(response)
+        })
+        .await
+    }
+
+    pub async fn stop_chat(
+        &self,
+        request: &AgentStopCommandRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<AgentStopResponse, GarconClientError> {
+        let submit = CorrelatedSubmission {
+            route: "/api/v1/chats/stop",
+            timeout: Some(REQUEST_TIMEOUT),
+            description: format!("the stop command for chat {}", request.chat_id),
+            ambiguous: is_ambiguous_submission_error,
+        };
+        self.submit_correlated(submit, request, signal, |value| {
+            let response = command_responses::parse_stop_response(value)?;
+            command_responses::require_command_correlation(
+                &response.accepted,
+                "agent-stop",
+                &request.client_request_id,
+                &request.chat_id,
+            )?;
+            Ok(response)
+        })
+        .await
+    }
+
+    pub async fn decide_permission(
+        &self,
+        request: &PermissionDecisionCommandRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<CommandAcceptedResponse, GarconClientError> {
+        let submit = CorrelatedSubmission {
+            route: "/api/v1/chats/permissions/decision",
+            timeout: Some(REQUEST_TIMEOUT),
+            description: format!("the permission decision for chat {}", request.chat_id),
+            ambiguous: is_ambiguous_permission_submission_error,
+        };
+        self.submit_correlated(submit, request, signal, |value| {
+            let response = command_responses::parse_command_accepted(value)?;
+            command_responses::require_command_correlation(
+                &response,
+                "permission-decision",
+                &request.client_request_id,
+                &request.chat_id,
+            )?;
+            Ok(response)
+        })
+        .await
+    }
+
+    pub async fn fork_chat(
+        &self,
+        request: &ForkChatCommandRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<ForkChatResponse, GarconClientError> {
+        let body = serde_json::to_value(request)
+            .map(json::Opaque::from)
+            .map_err(|error| {
+                submission_error("could not encode the submitted command").with_cause(error)
+            })?;
+        let result = self
+            .request(
+                CliErrorPhase::Submission,
+                Method::POST,
+                "/api/v1/chats/fork",
+                Some(&body),
+                signal,
+                None,
+            )
+            .await
+            .and_then(|value| {
+                let response = command_responses::parse_fork_response(&value)?;
+                if response.chat.id != request.chat_id
+                    || response.chat.lineage.as_ref().is_none_or(|lineage| {
+                        lineage.kind != ChatLineageKind::Fork
+                            || lineage.source_chat_id != request.source_chat_id
+                    })
+                {
+                    return Err(
+                        submission_error("server returned an uncorrelated forked chat").into(),
+                    );
+                }
+                Ok(response)
+            });
+        match result {
+            Err(error) if !signal.is_some_and(CancellationToken::is_cancelled) && is_ambiguous_submission_error(&error) => {
+                Err(submission_recovery_error(format!("the fork into chat {} may have reached Garcon; inspect that chat before retrying", request.chat_id))
+                    .with_cause(error).into())
+            }
+            result => result,
+        }
+    }
+
+    pub async fn fork_run(
+        &self,
+        request: &ForkRunCommandRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<ForkRunCommandResponse, GarconClientError> {
+        let submit = CorrelatedSubmission {
+            route: "/api/v1/chats/fork-run",
+            timeout: None,
+            description: format!("the command for chat {}", request.chat_id),
+            ambiguous: is_ambiguous_submission_error,
+        };
+        self.submit_correlated(submit, request, signal, |value| {
+            let response = command_responses::parse_fork_run_response(value)?;
+            if response.chat.id != request.chat_id
+                || response.chat.lineage.as_ref().is_none_or(|lineage| {
+                    lineage.kind != ChatLineageKind::Fork
+                        || lineage.source_chat_id != request.source_chat_id
+                })
+                || response.relationships.lineage.as_option() != response.chat.lineage.as_ref()
+            {
+                return Err(submission_error(
+                    "server returned an uncorrelated fork-run response",
+                ));
+            }
+            command_responses::require_correlation(
+                &response.accepted,
+                "fork-run",
+                &request.client_request_id,
+                &request.chat_id,
+            )?;
+            Ok(response)
+        })
+        .await
+    }
+
+    async fn submit_correlated<T>(
+        &self,
+        options: CorrelatedSubmission<'_>,
+        request: &impl serde::Serialize,
+        signal: Option<&CancellationToken>,
+        parse: impl Fn(&Value) -> Result<T, CliError>,
+    ) -> Result<T, GarconClientError> {
+        let body = serde_json::to_value(request)
+            .map(json::Opaque::from)
+            .map_err(|error| {
+                submission_error("could not encode the submitted command").with_cause(error)
+            })?;
+        let description = &options.description;
+        for attempt in 0..SUBMISSION_ATTEMPTS {
+            let error = match self
+                .request(
+                    CliErrorPhase::Submission,
+                    Method::POST,
+                    options.route,
+                    Some(&body),
+                    signal,
+                    options.timeout,
+                )
+                .await
+                .and_then(|value| parse(&value).map_err(Into::into))
+            {
+                Ok(response) => return Ok(response),
+                Err(error) => error,
+            };
+            if !(options.ambiguous)(&error) || signal.is_some_and(CancellationToken::is_cancelled) {
+                return Err(if attempt == 0 {
+                    error
+                } else {
+                    submission_recovery_error(format!(
+                        "{description} may have been accepted; recovery stopped: {error}"
+                    ))
+                    .with_cause(error)
+                    .into()
+                });
+            }
+            if attempt == SUBMISSION_ATTEMPTS - 1 {
+                return Err(submission_recovery_error(format!(
+                    "{description} may still be running in Garcon; exact submission recovery was exhausted"
+                )).with_cause(error).into());
+            }
+            let retry_after_ms = match error {
+                GarconClientError::Http(http) => http.retry_after_ms.unwrap_or(0),
+                _ => 0,
+            };
+            abortable_delay(
+                Duration::from_millis((100 * (attempt + 1)).max(retry_after_ms)),
+                signal,
+            )
+            .await
+            .map_err(|_| {
+                CliError::new(
+                    CliErrorPhase::Submission,
+                    "terminal interrupted",
+                    CliExitCode::Interrupted,
+                )
+            })?;
+            let same_runtime = self.verify_runtime(signal).await.map_err(|cause| {
+                submission_recovery_error(format!(
+                    "{description} may still be running, but Garcon could not be verified before retry"
+                )).with_cause(cause)
+            })?;
+            if !same_runtime {
+                return Err(submission_recovery_error(format!(
+                    "{description} may have been accepted, but Garcon restarted after submission; the command was not retried"
+                )).into());
+            }
+        }
+        Err(submission_recovery_error("submission recovery exhausted unexpectedly").into())
     }
 
     pub async fn get_chat_messages(
@@ -720,6 +1156,184 @@ impl GarconClient {
         Ok(value)
     }
 
+    pub async fn get_ticket_bootstrap(
+        &self,
+        signal: Option<&CancellationToken>,
+    ) -> Result<TicketBootstrap, GarconClientError> {
+        self.ticket_response(
+            Method::GET,
+            "/bootstrap",
+            None,
+            parse_ticket_bootstrap,
+            signal,
+        )
+        .await
+    }
+
+    pub async fn get_ticket_project_default(
+        &self,
+        directory: &str,
+        signal: Option<&CancellationToken>,
+    ) -> Result<TicketProjectDefault, GarconClientError> {
+        let body = json::Opaque::from(serde_json::json!({
+            "directory": directory, "executorId": self.default_executor_id
+        }));
+        self.ticket_response(
+            Method::POST,
+            "/project-default",
+            Some(&body),
+            parse_ticket_project_default,
+            signal,
+        )
+        .await
+    }
+
+    pub async fn list_tickets(
+        &self,
+        query: &TicketListQuery,
+        signal: Option<&CancellationToken>,
+    ) -> Result<TicketPage, GarconClientError> {
+        let query = ticket_search_params(query).map_err(ticket_response_error)?;
+        self.ticket_response(
+            Method::GET,
+            &format!("?{query}"),
+            None,
+            parse_ticket_page,
+            signal,
+        )
+        .await
+    }
+
+    pub async fn read_ticket(
+        &self,
+        query: &TicketReadQuery,
+        signal: Option<&CancellationToken>,
+    ) -> Result<TicketDetail, GarconClientError> {
+        let params = ticket_search_params(query).map_err(ticket_response_error)?;
+        self.ticket_response(
+            Method::GET,
+            &format!("/detail?{params}"),
+            None,
+            |value| {
+                let detail = parse_ticket_detail(value)?;
+                if detail.ticket.id != query.ticket_id {
+                    return ticket_invalid("Ticket ID disagrees with the request");
+                }
+                Ok(detail)
+            },
+            signal,
+        )
+        .await
+    }
+
+    pub async fn get_ticket_history(
+        &self,
+        query: &TicketHistoryQuery,
+        signal: Option<&CancellationToken>,
+    ) -> Result<TicketSequencePage<TicketActivity>, GarconClientError> {
+        let params = ticket_search_params(query).map_err(ticket_response_error)?;
+        self.ticket_response(
+            Method::GET,
+            &format!("/history?{params}"),
+            None,
+            |value| {
+                let page = parse_ticket_history_page(value)?;
+                if page
+                    .items
+                    .iter()
+                    .any(|item| item.base.ticket_id != query.ticket_id)
+                {
+                    return ticket_invalid("History belongs to another ticket");
+                }
+                Ok(page)
+            },
+            signal,
+        )
+        .await
+    }
+
+    pub async fn mutate_ticket(
+        &self,
+        request: &HttpTicketMutationRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<TicketWriteResult, GarconClientError> {
+        let body = serde_json::to_value(request)
+            .map(json::Opaque::from)
+            .map_err(ticket_response_error)?;
+        self.ticket_response(
+            Method::POST,
+            "/mutate",
+            Some(&body),
+            |value| {
+                let result = parse_ticket_write_result(value)?;
+                if result.version.store_id != request.expected_store_id
+                    || body
+                        .get("payload")
+                        .and_then(|payload| payload.get("ticketId"))
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| result.ticket.id != id)
+                {
+                    return ticket_invalid("Mutation result does not match the request");
+                }
+                Ok(result)
+            },
+            signal,
+        )
+        .await
+    }
+
+    async fn ticket_response<T>(
+        &self,
+        method: Method,
+        suffix: &str,
+        body: Option<&json::Opaque>,
+        parse: impl FnOnce(&Value) -> Result<T, TicketValidationError>,
+        signal: Option<&CancellationToken>,
+    ) -> Result<T, GarconClientError> {
+        let value = self
+            .request(
+                CliErrorPhase::Tickets,
+                method,
+                &format!("/api/v1/tickets{suffix}"),
+                body,
+                signal,
+                Some(REQUEST_TIMEOUT),
+            )
+            .await?;
+        Ok(parse(&value).map_err(ticket_response_error)?)
+    }
+
+    pub async fn get_turn_receipt(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+        signal: Option<&CancellationToken>,
+    ) -> Result<AgentTurnReceipt, GarconClientError> {
+        let phase = CliErrorPhase::ReceiptPolling;
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("chatId", chat_id)
+            .append_pair("turnId", turn_id)
+            .finish();
+        let value = self
+            .request(
+                phase,
+                Method::GET,
+                &format!("/api/v1/chats/turn-receipt?{query}"),
+                None,
+                signal,
+                Some(REQUEST_TIMEOUT),
+            )
+            .await?;
+        Ok(parse_agent_turn_receipt(&value).map_err(|error| {
+            CliError::new(
+                phase,
+                "server returned an invalid turn receipt",
+                CliExitCode::ConnectionFailure,
+            )
+            .with_cause(error)
+        })?)
+    }
+
     pub async fn verify_runtime(
         &self,
         signal: Option<&CancellationToken>,
@@ -896,4 +1510,13 @@ impl GarconClient {
         }
         Ok(value)
     }
+}
+
+fn ticket_response_error(error: impl std::error::Error + 'static) -> CliError {
+    CliError::new(
+        CliErrorPhase::Tickets,
+        "server returned an invalid ticket response",
+        CliExitCode::ConnectionFailure,
+    )
+    .with_cause(error)
 }

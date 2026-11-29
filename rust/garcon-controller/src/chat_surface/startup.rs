@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::execution::{
-    ExecutionReadBindings, ExecutionReadHandles, ExecutionStartup, start_execution_reads,
+    ExecutionBindings, ExecutionHandles, ExecutionReadBindings, ExecutionStartup, start_execution,
 };
 use crate::provider_configuration::ProviderConfiguration;
 use crate::search::{
@@ -31,6 +31,7 @@ use garcon_chats::{
         transcript_store::{CarryOverTranscriptStore, CarryOverTranscriptStoreOptions},
     },
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
+    native_activity::OperationalNotice,
     store::{ChatRegistry, ChatRegistryOptions, ReferenceLease, RetainReferences},
 };
 use garcon_contract::{chat_id::parse_chat_id, executors::LOCAL_EXECUTOR_ID};
@@ -52,12 +53,16 @@ use garcon_ledger::{
     store::TranscriptLedgerStore,
     view_reader::TranscriptViewReader,
 };
-use garcon_stores::{executors::config_store::ExecutorConfigStore, settings::SettingsStore};
+use garcon_stores::{
+    executors::config_store::ExecutorConfigStore, preambles::store::PreambleStore,
+    settings::SettingsStore,
+};
 use indexmap::IndexMap;
 
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
     carryover::CarryoverLifecycle,
+    runtime_binding::{RuntimeBindingOptions, abort_execution_on_shutdown, runtime_bindings},
 };
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -73,6 +78,8 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) instance_id: String,
     pub(crate) local: Rc<dyn ExecutionRuntimeApi>,
     pub(crate) config: Rc<ExecutorConfigStore>,
+    pub(crate) preambles: Rc<PreambleStore>,
+    pub(crate) max_sessions: f64,
     pub(crate) providers: &'a ProviderConfiguration,
     pub(crate) logger: Rc<dyn Logger>,
     pub(crate) clock: Rc<dyn Clock>,
@@ -94,7 +101,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) settings: Rc<SettingsStore>,
     pub(crate) sockets: Rc<BrowserSockets>,
     pub(crate) terminals: Rc<TerminalController>,
-    pub(crate) execution: ExecutionReadHandles,
+    pub(crate) execution: ExecutionHandles,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
@@ -119,6 +126,8 @@ pub(crate) async fn start_chat_surface(
         instance_id,
         local,
         config,
+        preambles,
+        max_sessions,
         providers,
         logger,
         clock,
@@ -136,9 +145,26 @@ pub(crate) async fn start_chat_surface(
     );
     let provider_access = providers.access();
     let events = Rc::new(RefCell::new(Weak::<ServerEventWiring>::new()));
+    let notify_operational_notice: Rc<OperationalNotice> = Rc::new({
+        let clock = clock.clone();
+        let events = events.clone();
+        move |chat, notice_type, message, detail| {
+            if let Some(wiring) = events.borrow().upgrade() {
+                let chat = parse_chat_id(&serde_json::Value::String(chat.into()))?;
+                wiring.notify_operational_notice(
+                    &chat,
+                    notice_type,
+                    message.into(),
+                    Some(detail),
+                    clock.as_ref(),
+                )?;
+            }
+            Ok(())
+        }
+    });
     let search_index = Rc::new(RefCell::new(Weak::<TranscriptSearchController>::new()));
     let mut opened = None;
-    let execution = start_execution_reads(
+    let execution = start_execution(
         ExecutionStartup {
             executor_config: config.clone(),
             provider_access: provider_access.clone(),
@@ -166,6 +192,7 @@ pub(crate) async fn start_chat_surface(
             let opened = &mut opened;
             let (clock, logger, events) = (clock.clone(), logger.clone(), events.clone());
             let search_index = search_index.clone();
+            let notify_operational_notice = notify_operational_notice.clone();
             let ledger_instance_id = instance_id.clone();
             move |foundation| async move {
                 providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
@@ -232,7 +259,7 @@ pub(crate) async fn start_chat_surface(
                 let carryover_lifecycle =
                     CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await?;
                 let adoption = storage.transcript_adoption(
-                    foundation.directory,
+                    foundation.directory.clone(),
                     carryover,
                     Some(Rc::new(move |chat_id| {
                         if let Some(index) = search_index.borrow().upgrade() {
@@ -246,6 +273,17 @@ pub(crate) async fn start_chat_surface(
                 let (metadata, metadata_source) = storage.open_metadata(workspace, clock).await?;
                 let chat_mutation_lock = Rc::new(KeyedLock::new());
                 let selection_admission_lock = Rc::new(KeyedLock::new());
+                let runtime = runtime_bindings(
+                    &foundation,
+                    RuntimeBindingOptions {
+                        storage: &storage,
+                        carryover: &carryover_lifecycle,
+                        preambles,
+                        chat_mutation_lock: chat_mutation_lock.clone(),
+                        notify_operational_notice,
+                        max_sessions,
+                    },
+                );
                 let bindings = ExecutionReadBindings {
                     chats: storage.registry.clone(),
                     ownership: ownership.clone(),
@@ -274,7 +312,10 @@ pub(crate) async fn start_chat_surface(
                     metadata_source,
                     chat_mutation_lock,
                 });
-                Ok(bindings)
+                Ok(ExecutionBindings {
+                    reads: bindings,
+                    bind_runtime: Box::new(move |_, _, _| Ok(runtime)),
+                })
             }
         },
     )
@@ -294,7 +335,7 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
-    // INFALLIBLE: read execution startup returns handles only after the stores binder succeeds.
+    // INFALLIBLE: execution startup returns handles only after the stores binder succeeds.
     let opened = opened.expect("execution startup completed the chat stores binder");
     let chats = opened.storage.registry.clone();
     let settings = opened.storage.settings.clone();
@@ -319,24 +360,7 @@ pub(crate) async fn start_chat_surface(
             archived_logical_count,
             execution: execution.queries.clone(),
             executors: execution.manager.clone(),
-            notify_operational_notice: Rc::new({
-                let clock = clock.clone();
-                let events = events.clone();
-                move |chat, notice_type, message, detail| {
-                    let wiring = events.borrow().upgrade();
-                    if let Some(wiring) = wiring {
-                        let chat = parse_chat_id(&serde_json::Value::String(chat.into()))?;
-                        wiring.notify_operational_notice(
-                            &chat,
-                            notice_type,
-                            message.into(),
-                            Some(detail),
-                            clock.as_ref(),
-                        )?;
-                    }
-                    Ok(())
-                }
-            }),
+            notify_operational_notice,
         },
     }
     .compose();
@@ -358,6 +382,23 @@ pub(crate) async fn start_chat_surface(
             &sockets,
             activities.clone(),
         );
+        if let Err(error) = wiring.wire_execution(
+            &execution.coordinator,
+            &execution.registry,
+            execution.command_ledger.clone(),
+            clock.clone(),
+            Rc::new({
+                let search_index = search_index.clone();
+                move |chat| {
+                    if let Some(index) = search_index.borrow().upgrade() {
+                        index.catalog_may_have_changed(chat);
+                    }
+                }
+            }),
+        ) {
+            off_permissions();
+            return Err(error);
+        }
         Ok((surface, sockets, wiring, off_permissions))
     });
     let (surface, sockets, wiring, off_permissions) = match bound {
@@ -412,8 +453,11 @@ pub(crate) async fn start_chat_surface(
 }
 
 impl StartedChatSurface {
-    pub(crate) fn quiesce_carryover(&self) {
+    pub(crate) fn quiesce_execution(&self) -> Vec<String> {
         self.carryover.quiesce();
+        let reserved = self.execution.coordinator.begin_shutdown();
+        self.execution.manager.quiesce();
+        reserved
     }
 
     pub(crate) fn registry(&self) -> Rc<ChatRegistry> {
@@ -430,15 +474,28 @@ impl StartedChatSurface {
         });
     }
 
-    pub(crate) async fn dispose(mut self) -> ExecutorResult<()> {
-        self.quiesce_carryover();
+    pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
-        self.execution.manager.quiesce();
         self.reader.close();
-        self.artifacts.close().await;
         let mut error = None;
-        let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, self.wiring.wait_for_idle()).await;
+        record_error(
+            &mut error,
+            abort_execution_on_shutdown(&self.execution, reserved, SHUTDOWN_TIMEOUT, &self.logger)
+                .await,
+            self.logger.as_ref(),
+        );
+        self.artifacts.close().await;
+        let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            record_error(
+                &mut error,
+                self.execution.coordinator.wait_for_dispatches().await,
+                self.logger.as_ref(),
+            );
+            self.execution.coordinator.wait_for_execution_owners().await;
+            self.wiring.wait_for_idle().await
+        })
+        .await;
         record_error(
             &mut error,
             drained.unwrap_or_else(|_| Err("server: shutdown background phases timed out".into())),
@@ -446,8 +503,8 @@ impl StartedChatSurface {
         );
         (self.off_permissions)();
         self.execution.unsubscribe();
-        self.carryover.close();
         self.search.close().await;
+        self.carryover.close();
         record_error(
             &mut error,
             self.execution.manager.dispose().await,

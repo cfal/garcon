@@ -1,0 +1,14 @@
+{
+  "name": "agent-cli-updates",
+  "description": "Executor-qualified CLI status filtering and update refusals without running an installer.",
+  "traps": true,
+  "steps": [
+    { "name": "filtered-empty", "http": { "method": "GET", "path": "/api/v1/agents/cli-updates?agent=not-installed&refresh=1" } },
+    { "name": "filtered-repeated", "http": { "method": "GET", "path": "/api/v1/agents/cli-updates?agent=direct-openai-compatible&agent=not-installed" } },
+    { "name": "bad-executor", "http": { "method": "GET", "path": "/api/v1/agents/cli-updates?executorId=invalid" } },
+    { "name": "offline-executor", "http": { "method": "GET", "path": "/api/v1/agents/cli-updates?executorId=123e4567-e89b-42d3-a456-426614174000" } },
+    { "name": "missing-agent", "http": { "method": "POST", "path": "/api/v1/agents/cli-updates", "json": { "agentId": " " } } },
+    { "name": "unknown-agent", "http": { "method": "POST", "path": "/api/v1/agents/cli-updates", "json": { "agentId": "unknown" } } },
+    { "name": "unsupported-update", "http": { "method": "POST", "path": "/api/v1/agents/cli-updates", "json": { "agentId": " direct-openai-compatible ", "executorId": "local" } } }
+  ]
+}

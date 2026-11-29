@@ -1,11 +1,12 @@
-//! Routes provider-facing reads, steering, and permission responses.
-//! Launch, producer binding, and settlement are not assembled here yet.
+//! Routes provider-facing execution, steering, permission responses, and native forks.
 
+mod fork;
 mod launch;
 mod ledger;
 mod preparation;
 pub mod session_lifecycle;
 mod single_query;
+pub use fork::ScopedForkSessions;
 pub use launch::{LaunchContext, RegisteredTurnRunner, RegisteredTurnRunnerOptions};
 pub use ledger::RuntimeTranscriptLedger;
 pub use single_query::{SingleQueryOptions, SingleQueryService};
