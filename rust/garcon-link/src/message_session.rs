@@ -92,6 +92,8 @@ pub struct MessageSession {
     #[cfg(feature = "test-support")]
     test_send_hook: RefCell<Option<TestSendHook>>,
     #[cfg(feature = "test-support")]
+    test_offer_hook: RefCell<Option<TestSendHook>>,
+    #[cfg(feature = "test-support")]
     test_refuse_hook: RefCell<Option<TestSendHook>>,
     #[cfg(feature = "test-support")]
     test_attach_failure: RefCell<Option<SessionError>>,
@@ -116,6 +118,8 @@ impl MessageSession {
             state: RefCell::default(),
             #[cfg(feature = "test-support")]
             test_send_hook: RefCell::default(),
+            #[cfg(feature = "test-support")]
+            test_offer_hook: RefCell::default(),
             #[cfg(feature = "test-support")]
             test_refuse_hook: RefCell::default(),
             #[cfg(feature = "test-support")]
@@ -203,6 +207,15 @@ impl MessageSession {
     }
 
     pub fn offer(self: &Rc<Self>, body: String) -> bool {
+        #[cfg(feature = "test-support")]
+        if self
+            .test_offer_hook
+            .borrow()
+            .as_ref()
+            .is_some_and(|refuse| refuse(&body))
+        {
+            return false;
+        }
         if !self.can_admit(&body) {
             return false;
         }
@@ -244,6 +257,11 @@ impl MessageSession {
     #[cfg(feature = "test-support")]
     pub fn set_test_send_hook(&self, hook: TestSendHook) {
         self.test_send_hook.replace(Some(hook));
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn set_test_offer_hook(&self, refuse: TestSendHook) {
+        self.test_offer_hook.replace(Some(refuse));
     }
 
     #[cfg(feature = "test-support")]
