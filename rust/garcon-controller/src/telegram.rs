@@ -116,11 +116,26 @@ pub struct TelegramNotifier {
     logger: Rc<dyn Logger>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The transport of the next notifier, so a controller test can hold Telegram's replies.
+    pub(crate) static NEXT_TRANSPORT: RefCell<Option<Rc<dyn Transport>>> =
+        const { RefCell::new(None) };
+}
+
 impl TelegramNotifier {
     pub fn new(bot_token: String) -> Self {
+        #[cfg(test)]
+        if let Some(transport) = NEXT_TRANSPORT.with_borrow_mut(Option::take) {
+            return Self::with_transport(bot_token, transport);
+        }
+        Self::with_transport(bot_token, Rc::new(Http))
+    }
+
+    fn with_transport(bot_token: String, transport: Rc<dyn Transport>) -> Self {
         Self {
             bot_token: RefCell::new(bot_token),
-            transport: Rc::new(Http),
+            transport,
             logger: Rc::new(create_logger("notifications:telegram")),
         }
     }
@@ -491,5 +506,9 @@ fn error(name: &str, message: impl Into<String>) -> Box<dyn Error> {
     })
 }
 
+#[cfg(test)]
+mod lifecycle;
+#[cfg(test)]
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;

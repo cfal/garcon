@@ -108,13 +108,10 @@ pub struct TelegramSettingsStore {
 
 impl TelegramSettingsStore {
     pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> Result<Self, BoxError> {
-        Self::open_with(
-            config_dir,
-            clock,
-            random_link_code,
-            Rc::new(JsonFileStore::default()),
-        )
-        .await
+        let writer: Rc<dyn NotificationWriter> = Rc::new(JsonFileStore::default());
+        #[cfg(feature = "test-support")]
+        let writer = testing::next_writer().unwrap_or(writer);
+        Self::open_with(config_dir, clock, random_link_code, writer).await
     }
 
     async fn open_with(
@@ -390,6 +387,87 @@ async fn read(path: &str) -> Result<NotificationSecretsSnapshot, BoxError> {
             |value| normalize_snapshot(&value),
         )
         .await?)
+}
+
+// Lets a test hold a store's write in flight before anything reaches the file.
+#[cfg(feature = "test-support")]
+pub mod testing {
+    use std::{cell::RefCell, rc::Rc};
+
+    use tokio::sync::oneshot;
+
+    use super::{BoxError, JsonFileStore, NotificationSecretsSnapshot, NotificationWriter};
+
+    thread_local! {
+        static NEXT_WRITER: RefCell<Option<Rc<dyn NotificationWriter>>> =
+            const { RefCell::new(None) };
+    }
+
+    pub(super) fn next_writer() -> Option<Rc<dyn NotificationWriter>> {
+        NEXT_WRITER.with_borrow_mut(Option::take)
+    }
+
+    /// Makes the next store `open` creates write through `gate`.
+    pub fn gate_next_store(gate: Rc<WriteGate>) {
+        NEXT_WRITER.with_borrow_mut(|next| *next = Some(gate));
+    }
+
+    pub struct WriteGate {
+        inner: Rc<dyn NotificationWriter>,
+        hold: RefCell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+    }
+
+    impl Default for WriteGate {
+        fn default() -> Self {
+            Self {
+                inner: Rc::new(JsonFileStore::default()),
+                hold: RefCell::new(None),
+            }
+        }
+    }
+
+    impl WriteGate {
+        /// Holds the next write once it arrives, until the hold is released.
+        pub fn hold_next_write(&self) -> WriteHold {
+            let (arrived, reached) = oneshot::channel();
+            let (release, released) = oneshot::channel();
+            self.hold.replace(Some((arrived, released)));
+            WriteHold {
+                reached,
+                release: Some(release),
+            }
+        }
+    }
+
+    pub struct WriteHold {
+        /// Resolves once the held write has arrived.
+        pub reached: oneshot::Receiver<()>,
+        release: Option<oneshot::Sender<()>>,
+    }
+
+    impl WriteHold {
+        pub fn release(mut self) {
+            if let Some(release) = self.release.take() {
+                let _ = release.send(());
+            }
+        }
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl NotificationWriter for WriteGate {
+        async fn write(
+            &self,
+            path: &str,
+            candidate: &NotificationSecretsSnapshot,
+        ) -> Result<(), BoxError> {
+            let held = self.hold.borrow_mut().take();
+            if let Some((arrived, released)) = held {
+                let _ = arrived.send(());
+                let _ = released.await;
+            }
+            self.inner.write(path, candidate).await
+        }
+    }
 }
 
 #[cfg(test)]
