@@ -34,9 +34,6 @@ use crate::proxy::{
 };
 use crate::shadow::Shadow;
 
-/// Memory for cached web build files and their encodings. A production build is
-/// about 30 MB uncompressed; files beyond the budget are served uncached.
-
 struct FrontDoor {
     config: FrontDoorConfig,
     proxy: Proxy,

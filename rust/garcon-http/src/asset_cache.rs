@@ -114,6 +114,8 @@ pub struct AssetCache {
     budget: usize,
 }
 
+/// Memory for cached web build files and their encodings. A production build is
+/// about 30 MB uncompressed; files beyond the budget are served uncached.
 pub const ASSET_CACHE_BUDGET: usize = 128 * 1024 * 1024;
 
 #[derive(Clone)]
