@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::{cell::RefCell, rc::Rc};
 
 use garcon_cases::{CaseError, replay, text, unknown};
 use serde_json::{Value, json};
@@ -74,4 +74,142 @@ fn command_project_paths_match_bun() {
             runtime.block_on(trace(operation, path, resolution))
         },
     );
+}
+
+const PROJECT_PATH: &str = "/workspace/project";
+
+fn available(path: String) -> std::future::Ready<ExecutionOperationResult<ProjectResolution>> {
+    std::future::ready(Ok(ProjectResolution::Available {
+        effective_project_key: path,
+    }))
+}
+
+#[tokio::test]
+async fn preserves_nonblank_paths_before_inspection() {
+    for start in [true, false] {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let resolve = |path: &str| {
+            let path = path.to_owned();
+            let seen = seen.clone();
+            async move {
+                let inspect = |path: String| {
+                    seen.borrow_mut().push(path.clone());
+                    available(path)
+                };
+                match start {
+                    true => resolve_start_project_path(&path, inspect).await,
+                    false => resolve_updated_project_path(&path, inspect).await,
+                }
+            }
+        };
+        let padded = format!("{PROJECT_PATH} ");
+        assert_eq!(resolve(&padded).await.unwrap(), padded);
+        assert_eq!(*seen.borrow(), [padded]);
+        let error = resolve(" \t ").await.unwrap_err();
+        assert_eq!(error.to_string(), "projectPath is required");
+        assert_eq!(seen.borrow().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn returns_the_canonical_path_from_a_successful_inspection() {
+    let inspect = |_| available("/real/project".into());
+    assert_eq!(
+        resolve_start_project_path(PROJECT_PATH, inspect)
+            .await
+            .unwrap(),
+        "/real/project"
+    );
+    assert_eq!(
+        resolve_updated_project_path(PROJECT_PATH, inspect)
+            .await
+            .unwrap(),
+        "/real/project"
+    );
+}
+
+#[tokio::test]
+async fn preserves_caller_specific_errors_for_every_unavailable_reason() {
+    for (reason, start, update) in [
+        (
+            ProjectUnavailableReason::NotFound,
+            (
+                ErrorCode::VALIDATION_FAILED,
+                404,
+                "Project path not found: /workspace/project",
+            ),
+            (
+                ErrorCode::PROJECT_PATH_NOT_FOUND,
+                404,
+                "Project path not found: /workspace/project",
+            ),
+        ),
+        (
+            ProjectUnavailableReason::NotADirectory,
+            (
+                ErrorCode::VALIDATION_FAILED,
+                400,
+                "Project path is not a directory: /workspace/project",
+            ),
+            (
+                ErrorCode::PROJECT_PATH_NOT_DIRECTORY,
+                400,
+                "Project path is not a directory: /workspace/project",
+            ),
+        ),
+        (
+            ProjectUnavailableReason::OutsideBase,
+            (
+                ErrorCode::PROJECT_PATH_OUTSIDE_BASE,
+                403,
+                "Project path is outside the allowed base directory",
+            ),
+            (
+                ErrorCode::PROJECT_PATH_OUTSIDE_BASE,
+                403,
+                "Project path is outside the allowed base directory",
+            ),
+        ),
+        (
+            ProjectUnavailableReason::PermissionDenied,
+            (
+                ErrorCode::VALIDATION_FAILED,
+                403,
+                "Project folder cannot be accessed: /workspace/project",
+            ),
+            (
+                ErrorCode::VALIDATION_FAILED,
+                403,
+                "Project folder cannot be accessed: /workspace/project",
+            ),
+        ),
+    ] {
+        let inspect = |_| std::future::ready(Ok(ProjectResolution::Unavailable { reason }));
+        let error = resolve_start_project_path(PROJECT_PATH, inspect)
+            .await
+            .unwrap_err();
+        let unavailable = error
+            .downcast_ref::<StartProjectUnavailableError>()
+            .unwrap();
+        assert_eq!(
+            (
+                unavailable.validation.code,
+                unavailable.validation.status,
+                unavailable.validation.message.as_str(),
+            ),
+            start
+        );
+        let error = resolve_updated_project_path(PROJECT_PATH, inspect)
+            .await
+            .unwrap_err();
+        let validation = error.downcast_ref::<CommandValidationError>().unwrap();
+        assert_eq!(
+            (
+                validation.code,
+                validation.status,
+                validation.message.as_str()
+            ),
+            update
+        );
+    }
 }
