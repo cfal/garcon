@@ -1697,6 +1697,17 @@ mod tests {
     }
 
     #[test]
+    fn executor_git_operations_expose_neither_http_formatting_nor_model_generation() {
+        assert_eq!(GIT_METHODS.len(), 45);
+        assert!(GIT_METHODS.iter().all(|method| {
+            !matches!(
+                method.as_str(),
+                "toHttpError" | "generateCommitMessageForFiles"
+            )
+        }));
+    }
+
+    #[test]
     fn review_limits_share_the_diff_limits() {
         assert_eq!(
             GIT_REVIEW_DOCUMENT_LIMITS.max_line_bytes,
