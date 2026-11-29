@@ -3,6 +3,36 @@ use garcon_contract::chat_command_contracts::parse_start_chat_command_request;
 
 use super::*;
 
+#[test]
+fn a_missing_settings_envelope_is_absent_from_replay_intent() {
+    let input: ChatStartInput = parse_start_chat_command_request(&json!({
+        "origin": "interactive",
+        "chatId": "1783725900000000",
+        "agentId": "synthetic",
+        "projectPath": "/project",
+        "model": "synthetic-model",
+        "agentSettings": { "ownerId": "synthetic", "schemaVersion": 1, "values": {} },
+        "clientRequestId": "request",
+        "clientMessageId": "message",
+        "command": "synthetic prompt",
+    }))
+    .unwrap()
+    .into();
+    let omitted = ChatStartInput {
+        origin: ChatStartOrigin::Scheduled,
+        agent_settings: None,
+        ..input
+    };
+    let payload = start_payload(&omitted, "local", None, None);
+    assert!(
+        !payload
+            .as_value()
+            .as_object()
+            .unwrap()
+            .contains_key("agentSettings")
+    );
+}
+
 #[tokio::test]
 async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compensated_on_failure() {
     tokio::task::LocalSet::new()

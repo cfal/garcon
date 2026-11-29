@@ -117,7 +117,7 @@ impl StartCommands {
             },
             permission_mode: selection.permission_mode,
             thinking_mode: selection.thinking_mode,
-            agent_settings: selection.agent_settings,
+            agent_settings: Some(selection.agent_settings),
             command: input.command.into(),
             images: None,
             tags: vec![],
