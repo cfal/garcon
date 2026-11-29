@@ -616,3 +616,38 @@ async fn a_recreated_index_replaces_both_old_reader_connections() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn publishes_the_first_status_even_when_it_equals_the_one_it_starts_with() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let service = service(dir.path(), Rc::new(Logs::default()));
+            let signal = CancellationToken::new();
+            let published = Rc::new(RefCell::new(Vec::new()));
+            let listener = published.clone();
+            let _listen = service.on_status_changed(Rc::new(move |status| {
+                listener.borrow_mut().push(status.clone())
+            }));
+
+            // A workspace with the feature off takes this path at startup.
+            service.disable_and_delete(&signal).await.unwrap();
+            assert!(
+                published.borrow().is_empty(),
+                "the first status waits for the coalescing timer"
+            );
+            eventually(|| !published.borrow().is_empty()).await;
+            {
+                let statuses = published.borrow();
+                assert_eq!(statuses.len(), 1);
+                assert_eq!(statuses[0].phase, TranscriptSearchPhase::Disabled);
+                assert_ne!(statuses[0].updated_at, "1970-01-01T00:00:00.000Z");
+            }
+
+            // An unchanged status is not published again.
+            service.disable_and_delete(&signal).await.unwrap();
+            sleep(Duration::from_millis(400)).await;
+            assert_eq!(published.borrow().len(), 1);
+        })
+        .await;
+}
