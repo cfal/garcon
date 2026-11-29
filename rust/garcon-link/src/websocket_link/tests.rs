@@ -121,6 +121,7 @@ enum Fault {
     None,
     Blackhole,
     FirstFrameOnly,
+    BlockAfterOneFrame,
     Corrupt,
     Short,
     FailWrite,
@@ -145,6 +146,7 @@ impl NoiseTransport for EncryptedWire {
         match self.fault.get() {
             Fault::Blackhole => return Ok(()),
             Fault::FirstFrameOnly => self.fault.set(Fault::Blackhole),
+            Fault::BlockAfterOneFrame => self.fault.set(Fault::FullBuffer),
             Fault::Corrupt => frame[0] ^= 1,
             Fault::Short => frame.truncate(8),
             Fault::FailWrite => return Err(RejectedWrite),
@@ -215,6 +217,76 @@ fn primary_target() -> LinkDialTarget {
         session_id: None,
         primary_session_id: None,
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_socket_frames_preserve_split_utf8_and_stop_at_the_watermark() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let path = connect_in_memory(&controller, &worker, primary_target());
+            let receiver = within(worker.ready()).await.unwrap();
+            within(controller.ready()).await.unwrap();
+            let (send, mut messages) = mpsc::unbounded_channel();
+            let _received = receiver.on_message(Rc::new(move |body| {
+                send.send(body.to_owned()).unwrap();
+                Ok(())
+            }));
+            let socket =
+                crate::session_socket::SessionSocketFrames::new(path.left, Rc::new(|| {}), None);
+            path.from_left.set(Fault::BlockAfterOneFrame);
+            let text = "\u{20ac}".repeat(300_000);
+            socket.send(text.clone()).unwrap();
+            assert!(!socket.can_send(0));
+            assert!(
+                socket
+                    .send("next".into())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not writable")
+            );
+            yield_now().await;
+            assert!(messages.try_recv().is_err());
+            path.from_left.set(Fault::None);
+            assert_eq!(within(messages.recv()).await.unwrap(), text);
+            assert!(socket.can_send(0));
+            assert!(messages.try_recv().is_err());
+            socket.dispose();
+            controller.dispose().await;
+            worker.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn disposing_a_blocked_session_socket_cancels_its_partial_send() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let path = connect_in_memory(&controller, &worker, primary_target());
+            let receiver = within(worker.ready()).await.unwrap();
+            within(controller.ready()).await.unwrap();
+            let (send, mut messages) = mpsc::unbounded_channel();
+            let _received = receiver.on_message(Rc::new(move |body| {
+                send.send(body.to_owned()).unwrap();
+                Ok(())
+            }));
+            let socket =
+                crate::session_socket::SessionSocketFrames::new(path.left, Rc::new(|| {}), None);
+            path.from_left.set(Fault::BlockAfterOneFrame);
+            socket.send("x".repeat(1024 * 1024)).unwrap();
+            assert!(!socket.can_send(0));
+            socket.dispose();
+            path.from_left.set(Fault::None);
+            sleep(Duration::from_millis(30)).await;
+            assert!(socket.can_send(0));
+            assert!(messages.try_recv().is_err());
+            controller.dispose().await;
+            worker.dispose().await;
+        })
+        .await;
 }
 
 fn closures(link: &WebSocketLink) -> (Subscription, mpsc::UnboundedReceiver<LinkClosure>) {
