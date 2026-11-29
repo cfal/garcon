@@ -22,12 +22,15 @@ for (const build of [originalBuild(), commandBuild(binary)]) {
   const opened = Promise.withResolvers<void>();
   const archived = Promise.withResolvers<void>();
   const pong = Promise.withResolvers<void>();
+  const readUpdated = Promise.withResolvers<string>();
   const reasons: string[] = [];
   socket.addEventListener('open', () => opened.resolve());
   socket.addEventListener('error', () => opened.reject(new Error('WebSocket open failed')));
   socket.addEventListener('message', ({ data }) => {
     const event = parsePrimaryWsServerMessage(JSON.parse(data));
-    if (event?.type === 'chat-list-refresh-requested') {
+    if (event?.type === 'chat-read-updated-v1' && event.chatId === chatId) {
+      readUpdated.resolve(event.lastReadAt);
+    } else if (event?.type === 'chat-list-refresh-requested') {
       if (event.chatId !== chatId) return;
       reasons.push(event.reason);
       archived.resolve();
@@ -73,6 +76,16 @@ for (const build of [originalBuild(), commandBuild(binary)]) {
     });
     assert.equal(toggle.status, 200);
     assert.deepEqual(await toggle.json(), { success: true, isArchived: true });
+    const read = await fetch(server.baseUrl + '/api/v1/chats/read', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ entries: [{ chatId }] }),
+      signal,
+    });
+    assert.equal(read.status, 200);
+    const lastReadAt = await bounded(readUpdated.promise);
+    assert(Number.isFinite(Date.parse(lastReadAt)));
+    assert.deepEqual(await read.json(), { success: true, results: [{ chatId, lastReadAt }] });
     socket.send(JSON.stringify({ type: 'ws-ping', clientRequestId: 'archive-final' }));
     await bounded(pong.promise);
     assert.deepEqual(reasons, ['archive-toggled', 'archive-toggled', 'archive-toggled']);

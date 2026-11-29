@@ -512,6 +512,23 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     let registry = garcon_chats::store::ChatRegistry::open(config.path())
         .await
         .unwrap();
+    let metadata = LocalSet::new()
+        .run_until(garcon_chats::metadata_store::MetadataIndex::open(
+            registry.clone(),
+            Rc::new(
+                garcon_chats::metadata_store::ledger_transcript_source::LedgerMetadataSource::new(
+                    Rc::new(
+                        garcon_ledger::store::TranscriptLedgerStore::new(
+                            directory,
+                            Default::default(),
+                        )
+                        .unwrap(),
+                    ),
+                ),
+            ),
+            Default::default(),
+        ))
+        .await;
     let settings = garcon_stores::settings::SettingsStore::open(directory, Default::default())
         .await
         .unwrap();
@@ -551,12 +568,15 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     let routes = compose_routes::compose_routes([
         &edge_routes,
         &routes::api_providers::create_api_provider_routes(providers),
-        &routes::chat_archive::create_chat_archive_routes(
-            &registry,
-            &settings,
-            &Rc::new(garcon_base::KeyedLock::new()),
-            &tokio_util::task::TaskTracker::new(),
-        ),
+        &Rc::new(routes::chat_order::ChatOrderRoutes {
+            registry: registry.clone(),
+            settings: settings.clone(),
+            metadata,
+            chat_mutation_lock: Rc::new(garcon_base::KeyedLock::new()),
+            pending: tokio_util::task::TaskTracker::new(),
+        })
+        .routes(),
+        &routes::chat_read::create_chat_read_routes(&registry, Rc::new(garcon_js::SystemClock)),
         &routes::chat_boards::create_chat_board_routes(&boards),
         &routes::chat_canvases::create_canvas_routes(&canvases),
         &routes::executors::create_executor_connection_routes(&executors, None, "/tools".into()),
@@ -606,6 +626,18 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/chats/share/status",
             "GET /api/v1/chats/snapshot",
             "GET /api/v1/chats/turn-receipt",
+            "GET /api/v1/chats/running",
+            "GET /api/v1/chats/validate-start",
+            "POST /api/v1/chats/lookup-native-session",
+            "POST /api/v1/chats/permissions/decision",
+            "POST /api/v1/chats/stop",
+            "POST /api/v1/chats/interrupt-and-send",
+            "POST /api/v1/chats/compact",
+            "POST /api/v1/chats/clear",
+            "DELETE /api/v1/chats",
+            "PATCH /api/v1/chats/execution-settings",
+            "PATCH /api/v1/chats/model",
+            "PATCH /api/v1/chats/project-path",
             "POST /api/v1/chats/start",
             "POST /api/v1/chats/run",
             "POST /api/v1/chats/steer",
@@ -682,6 +714,13 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "POST /api/v1/terminals",
             "PATCH /api/v1/terminals",
             "DELETE /api/v1/terminals",
+            "GET /api/v1/scheduled-prompts",
+            "POST /api/v1/scheduled-prompts",
+            "PUT /api/v1/scheduled-prompts",
+            "DELETE /api/v1/scheduled-prompts",
+            "PUT /api/v1/scheduled-prompts/enabled",
+            "PUT /api/v1/scheduled-prompts/reorder",
+            "POST /api/v1/scheduled-prompts/in",
             "POST /api/v1/chats/combined-messages",
             "POST /api/v1/chats/fork",
             "POST /api/v1/chats/fork-run",

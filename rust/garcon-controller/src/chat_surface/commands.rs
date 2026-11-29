@@ -2,8 +2,11 @@ use std::rc::Rc;
 
 use garcon_base::{KeyedLock, unhandled_rejection_policy::UnhandledRejectionPolicy};
 use garcon_chats::{
-    carryover::transcript_store::CarryOverTranscriptStore, registry_contracts::CarryOverSegmentRef,
-    store::ChatRegistry,
+    agent_ownership_journal::AgentOwnershipJournal,
+    carryover::transcript_store::CarryOverTranscriptStore,
+    chat_transient_feed::ChatTransientFeedStore,
+    last_selected_chat_state::InMemoryLastSelectedChatState,
+    registry_contracts::CarryOverSegmentRef, store::ChatRegistry,
 };
 use garcon_execution::{
     agent_registry::AgentRegistry,
@@ -18,8 +21,10 @@ use garcon_http::{
     routes::{
         agent_turn_receipt::create_agent_turn_receipt_routes,
         chat_commands::{
-            create_chat_queue_routes, create_chat_run_routes, create_chat_start_routes,
-            create_chat_steer_routes,
+            create_chat_clear_routes, create_chat_command_read_routes, create_chat_compact_routes,
+            create_chat_delete_routes, create_chat_permission_routes, create_chat_queue_routes,
+            create_chat_run_routes, create_chat_settings_routes, create_chat_start_routes,
+            create_chat_steer_routes, create_chat_stop_routes,
         },
     },
     ws::ChatReloadHandler,
@@ -27,18 +32,33 @@ use garcon_http::{
 use garcon_js::Clock;
 use garcon_ledger::{
     adoption::TranscriptFrozenHistory,
+    clear::{TranscriptClearOptions, TranscriptClearService},
     reload::{TranscriptReloadService, TranscriptReloadServiceOptions},
     service::TranscriptLedgerService,
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
+use garcon_stores::settings::SettingsStore;
 
 use crate::execution::ExecutionHandles;
+
+pub(super) struct ChatControlServices<'a> {
+    pub ownership: &'a Rc<AgentOwnershipJournal>,
+    pub settings: &'a Rc<SettingsStore>,
+    pub feeds: &'a Rc<ChatTransientFeedStore>,
+    pub last_selected: &'a Rc<InMemoryLastSelectedChatState>,
+    pub clear: &'a Rc<TranscriptClearService>,
+}
 
 pub(super) fn chat_command_routes(
     chats: &Rc<ChatRegistry>,
     execution: &ExecutionHandles,
     handoffs: Rc<HandoffCommands>,
+    controls: ChatControlServices<'_>,
 ) -> Result<RouteMap<Route>, DuplicateRoute> {
+    let cancel_handoff: Rc<dyn Fn(&str)> = Rc::new({
+        let handoffs = execution.handoffs.clone();
+        move |chat| handoffs.cancel_preparation(chat)
+    });
     compose_routes([
         &create_chat_queue_routes(
             chats.clone(),
@@ -53,7 +73,75 @@ pub(super) fn chat_command_routes(
             execution.queries.clone(),
         ),
         &create_chat_start_routes(execution.start_commands.clone()),
+        &create_chat_command_read_routes(
+            chats.clone(),
+            execution.registry.clone(),
+            execution.directory.clone(),
+            execution.manager.clone(),
+        ),
+        &create_chat_stop_routes(
+            chats.clone(),
+            execution.session_commands.clone(),
+            cancel_handoff.clone(),
+        ),
+        &create_chat_permission_routes(
+            execution.session_commands.clone(),
+            execution.registry.clone(),
+            controls.feeds.clone(),
+        ),
+        &create_chat_compact_routes(
+            execution.session_commands.clone(),
+            execution.registry.clone(),
+            execution.turn_runner.clone(),
+        ),
+        &create_chat_delete_routes(
+            execution.session_commands.clone(),
+            controls.ownership.clone(),
+            controls.settings.clone(),
+            controls.last_selected.clone(),
+            cancel_handoff,
+        ),
+        &create_chat_settings_routes(
+            chats.clone(),
+            execution.session_settings.clone(),
+            execution.session_commands.clone(),
+            execution.registry.clone(),
+            execution.manager.clone(),
+        ),
+        &create_chat_clear_routes(controls.clear.clone()),
     ])
+}
+
+pub(super) fn chat_clear_service(
+    execution: &ExecutionHandles,
+    ledger: Rc<TranscriptLedgerService>,
+    ownership: Rc<AgentOwnershipJournal>,
+    unhandled_rejections: Rc<UnhandledRejectionPolicy>,
+) -> Rc<TranscriptClearService> {
+    let support = &execution.session_commands.support;
+    Rc::new(TranscriptClearService::new(TranscriptClearOptions {
+        ledger,
+        adoption: execution.adoption.clone(),
+        registry: Rc::new(TranscriptMutationRegistry::new(support.chats.clone())),
+        ownership_transfer_pending: Rc::new(move |chat| ownership.has_pending(chat)),
+        supports_literal_execution: Rc::new({
+            let directory = execution.directory.clone();
+            move |agent, executor| {
+                directory
+                    .get(agent, executor)
+                    .is_some_and(|integration| integration.literal_execution.is_some())
+            }
+        }),
+        execution: Rc::new(TranscriptMutationCoordinator::new(
+            execution.coordinator.clone(),
+        )),
+        reopen_producer: Rc::new({
+            let registry = execution.registry.clone();
+            move |chat| registry.reopen_transcript_producer(chat)
+        }),
+        chat_mutation_lock: support.chat_mutation_lock.clone(),
+        unhandled_rejections,
+    }))
 }
 
 pub(super) struct ChatReloadOptions {

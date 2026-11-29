@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12688/12688 cases
-Matched natively: 122/12688 cases
-Matched via fallback: 12566/12688 cases
-Unported: 0/12688 cases
-Blocked by an unported step: 0/12688 cases
-After an unported write: 0/12688 cases
-Mismatching: 0/12688 cases
+Passed: 12744/12744 cases
+Matched natively: 122/12744 cases
+Matched via fallback: 12622/12744 cases
+Unported: 0/12744 cases
+Blocked by an unported step: 0/12744 cases
+After an unported write: 0/12744 cases
+Mismatching: 0/12744 cases
 
 ## Scenarios
 
@@ -43,6 +43,8 @@ Mismatching: 0/12688 cases
 | chat-canvases-size-limits | 18/18 | 0/18 | 0 | 0 | 0 | 0 |
 | chat-canvases | 525/525 | 0/525 | 0 | 0 | 0 | 0 |
 | chat-clear-seeded | 8/8 | 0/8 | 0 | 0 | 0 | 0 |
+| chat-controls-seeded | 25/25 | 0/25 | 0 | 0 | 0 | 0 |
+| chat-order | 31/31 | 0/31 | 0 | 0 | 0 | 0 |
 | chat-queue-seeded | 27/27 | 0/27 | 0 | 0 | 0 | 0 |
 | chat-read-seeded | 21/21 | 0/21 | 0 | 0 | 0 | 0 |
 | chat-run-reload-seeded | 17/17 | 0/17 | 0 | 0 | 0 | 0 |
