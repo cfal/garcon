@@ -46,8 +46,8 @@ use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
-        chat_archive::create_chat_archive_routes, chat_commands::ForkHandoffRoutes,
-        shares::SharedPageOptions,
+        chat_commands::ForkHandoffRoutes, chat_order::ChatOrderRoutes,
+        chat_read::create_chat_read_routes, shares::SharedPageOptions,
     },
     server_event_wiring::ServerEventWiring,
     terminal_controller::TerminalController,
@@ -129,7 +129,7 @@ pub(crate) struct StartedChatSurface {
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
     off_permissions: Box<dyn Fn()>,
-    off_archive_changes: Box<dyn FnOnce()>,
+    off_order_changes: Box<dyn FnOnce()>,
     order_tasks: TaskTracker,
     startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
@@ -427,12 +427,15 @@ pub(crate) async fn start_chat_surface(
         let surface = surface?;
         let routes = compose_routes([
             &surface.routes,
-            &create_chat_archive_routes(
-                &chats,
-                &settings,
-                &opened.chat_mutation_lock,
-                &order_tasks,
-            ),
+            &Rc::new(ChatOrderRoutes {
+                registry: chats.clone(),
+                settings: settings.clone(),
+                metadata: opened.metadata.clone(),
+                chat_mutation_lock: opened.chat_mutation_lock.clone(),
+                pending: order_tasks.clone(),
+            })
+            .routes(),
+            &create_chat_read_routes(&chats, clock.clone()),
         ])?;
         let sockets = bind_browser(
             BrowserChatServices {
@@ -557,7 +560,7 @@ pub(crate) async fn start_chat_surface(
         ownership: opened.ownership.clone(),
         clock,
     });
-    let off_archive_changes = super::archive_changes::wire_archive_changes(&settings, &sockets);
+    let off_order_changes = super::order_changes::wire_order_changes(&settings, &sockets);
     Ok(StartedChatSurface {
         routes,
         fork_handoff,
@@ -578,7 +581,7 @@ pub(crate) async fn start_chat_surface(
         wiring,
         search,
         off_permissions,
-        off_archive_changes,
+        off_order_changes,
         order_tasks,
         startup_tasks,
         logger,
@@ -617,7 +620,7 @@ impl StartedChatSurface {
     pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
         self.order_tasks.close();
         self.order_tasks.wait().await;
-        (self.off_archive_changes)();
+        (self.off_order_changes)();
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.reader.close();

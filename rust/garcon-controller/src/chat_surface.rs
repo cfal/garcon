@@ -1,9 +1,9 @@
 //! Controller composition for the ledger-backed chat read surface.
 
-mod archive_changes;
 mod artifacts;
 mod carryover;
 mod fork_handoff;
+mod order_changes;
 mod runtime_binding;
 mod startup;
 
