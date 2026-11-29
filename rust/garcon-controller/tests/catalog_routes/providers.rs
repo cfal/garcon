@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use garcon_contract::api_providers::{ApiProtocol, ApiProviderModelDiscoveryResponse};
 use garcon_interface::{
@@ -19,7 +19,10 @@ const PROVIDERS: &str = "/api/v1/api-providers";
 const MODELS: &str = "/api/v1/models";
 
 #[derive(Default)]
-struct Local(RefCell<Vec<ApiProviderDiscoveryRequest>>);
+struct Local {
+    probes: RefCell<Vec<ApiProviderDiscoveryRequest>>,
+    readiness_reads: Cell<usize>,
+}
 
 #[async_trait::async_trait(?Send)]
 impl ExecutionRuntimeApi for Local {
@@ -27,6 +30,7 @@ impl ExecutionRuntimeApi for Local {
         "local"
     }
     fn availability(&self) -> ExecutorAvailability {
+        self.readiness_reads.set(self.readiness_reads.get() + 1);
         ExecutorAvailability::Ready
     }
     async fn get_info(&self, _: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
@@ -70,7 +74,7 @@ impl ExecutionRuntimeApi for Local {
                 .unwrap(),
             ]
         });
-        self.0.borrow_mut().push(request);
+        self.probes.borrow_mut().push(request);
         Ok(ApiProviderModelDiscoveryResponse {
             success: true,
             models,
@@ -272,7 +276,7 @@ async fn does_not_persist_probe(root: &Path, address: SocketAddr, local: &Local,
     assert_eq!(status, 200);
     assert_eq!(management["providers"].as_array().unwrap().len(), 1);
     assert_eq!(management["providers"][0]["id"], id);
-    let calls = local.0.borrow();
+    let calls = local.probes.borrow();
     assert_eq!(calls.len(), 1);
     if discover {
         assert_eq!(calls[0].base_url, "https://example.test/v1");
@@ -293,4 +297,30 @@ async fn tests_api_providers_without_persisting_them() {
 async fn discovers_api_provider_models_without_persisting_them() {
     live(async |root, address, local| does_not_persist_probe(root, address, local, true).await)
         .await;
+}
+
+#[tokio::test]
+async fn does_not_clear_the_cache_when_testing_or_discovering_provider_models() {
+    live(async |_, address, local| {
+        // A cold catalog reads the readiness fence and then resolves the
+        // integration inventory. A cache hit only reads the readiness fence.
+        let catalog_reads = async || {
+            let before = local.readiness_reads.get();
+            let result = catalog(address).await;
+            (result, local.readiness_reads.get() - before)
+        };
+        let (expected, miss) = catalog_reads().await;
+        let (cached, hit) = catalog_reads().await;
+        assert_eq!(cached, expected);
+        assert!(
+            miss > hit,
+            "fixture cannot distinguish catalog rebuilds from hits"
+        );
+        for discover in [false, true] {
+            probe(address, discover).await;
+            assert_eq!(catalog_reads().await, (expected.clone(), hit));
+        }
+        assert_eq!(local.probes.borrow().len(), 2);
+    })
+    .await;
 }
