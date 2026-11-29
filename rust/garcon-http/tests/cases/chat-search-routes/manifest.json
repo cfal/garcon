@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-http/tests/oracles/chat-search-routes.ts",
+  "tests": [],
+  "inputs": "rust/garcon-http/tests/inputs/chat-search-routes.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 32,
+  "sha256": "7db0de0e7e0e5d4602debac5068ce255bd18bd622e9fc993aff9c7a821d554b6"
+}
