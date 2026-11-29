@@ -51,7 +51,7 @@ use garcon_interface::{
         AgentGenerationModel, AgentLifecycle, AgentSingleQuery, AgentSingleQueryRequest,
         AgentSteerResult,
     },
-    transcript::{AgentNativeSessionRef, AgentTranscriptSourceLocation},
+    transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
 use garcon_js::{Number, SystemClock};
 use serde_json::json;
@@ -200,7 +200,11 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
     };
     let legacy_history_import = create_history_import({
         let native = native.clone();
-        async move |request| native.load_evidence(request, true).await
+        async move |request| {
+            native
+                .load_evidence(&request.chat, AbortSignal::from_token(request.signal), true)
+                .await
+        }
     });
     let native_history_import = create_native_history_import({
         let native = native.clone();
@@ -391,19 +395,19 @@ struct OpenCodeNativeEvidence {
 impl OpenCodeNativeEvidence {
     async fn load_evidence(
         &self,
-        request: AgentNativeEvidenceRequest,
+        chat: &AgentChatReference,
+        signal: AbortSignal,
         legacy: bool,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        let signal = AbortSignal::from_token(request.signal);
         signal.throw_if_aborted()?;
-        let id = resolve_session_id(&self.native_sessions, &request.chat)?;
+        let id = resolve_session_id(&self.native_sessions, chat)?;
         let load_signal = &signal;
         let result = self
             .runtime
             .with_client_lease(
                 |client| async move {
                     let options = HistoryLoadOptions {
-                        directory: Some(&request.chat.project_path),
+                        directory: Some(&chat.project_path),
                         signal: load_signal,
                         throw_on_error: true,
                         logger: self.logger.as_ref(),
@@ -448,7 +452,12 @@ impl AgentNativeEvidenceSource for OpenCodeNativeEvidence {
         &self,
         request: AgentNativeEvidenceRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        self.load_evidence(request, false).await
+        self.load_evidence(
+            &request.chat,
+            AbortSignal::from_token(request.signal),
+            false,
+        )
+        .await
     }
 }
 
@@ -486,11 +495,12 @@ impl AgentNativeSessionAccess for OpenCodeNativeEvidence {
 
 #[cfg(test)]
 mod tests {
+    mod coverage;
+
     use garcon_agents_common::direct::conformance_host::conformance_host;
     use garcon_interface::testing::{
         AgentIntegrationConformanceOptions, run_agent_integration_conformance,
     };
-    use garcon_interface::transcript::AgentChatReference;
     use garcon_interface::{
         execution_v5::AgentExecutionContextV5,
         resources::{AgentProducerBindingKind, create_agent_resource_ref},

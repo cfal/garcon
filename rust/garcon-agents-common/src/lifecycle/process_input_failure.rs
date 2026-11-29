@@ -1,9 +1,17 @@
 //! Ports `server-agents/common/src/lifecycle/process-input-failure.ts`.
 
-use std::future::Future;
-use std::time::Duration;
+use std::{error::Error, future::Future, time::Duration};
 
 const EXIT_STATUS_GRACE_MS: u64 = 100;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{provider} process exited while receiving its prompt (code {code})")]
+pub struct PromptInputExitFailure {
+    pub provider: &'static str,
+    pub code: i32,
+    #[source]
+    pub cause: Box<dyn Error>,
+}
 
 /// Returns the exit code a child reports within a short grace period after
 /// its input failed, or `None` when it has not exited or its exit is lost.

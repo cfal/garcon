@@ -787,9 +787,7 @@ async fn output_beyond_retention_arrives_as_one_gap_before_the_newest_rows() {
 }
 }
 
-// Retains the isolation of the replay stress case from the other fault suites.
 remote_fault_test! {
-#[exclusive]
 async fn output_beyond_the_session_queue_replays_in_order_without_replacing_the_link() {
     replay_backlog(false).await;
 }
@@ -812,14 +810,35 @@ async fn replay_backlog(bounded_retention: bool) {
     in_both_directions_with_limits(limits, NativeProvider::install, async |fixture, native| {
         let integration = start_turn(fixture).await;
         let old = fixture.controller.current().unwrap();
+        let worker = fixture.worker_link.current().unwrap();
         let (mut notes, _subscription) = watch(&integration);
-        let mut descriptions = fixture.from_worker.hold("result", "executor.describe");
+        let _closures = [
+            ("controller", &fixture.controller),
+            ("worker", &fixture.worker_link),
+        ].map(|(side, link)| {
+            let prior = old.id.clone();
+            link.on_closure(Rc::new(move |closure| {
+                if closure.primary_session_id != prior {
+                    eprintln!("{side} replay link closure: {closure:?}");
+                }
+            }))
+        });
+        let (sessions, mut replacements) = mpsc::unbounded_channel();
+        let _sessions = fixture.controller.on_session(Rc::new({
+            let prior = old.id.clone();
+            move |session| {
+                if session.id != prior {
+                    sessions.send(session).unwrap();
+                }
+                Ok(())
+            }
+        })).unwrap();
+        // Suspend both peers before publishing, without keeping a replacement link idle.
         old.close(None);
-        let description = descriptions.recv().await.unwrap();
-        let replacement = description.session.id.clone();
-        assert_ne!(old.id, replacement);
+        worker.close(None);
         let count = if bounded_retention { 8 } else { 20_000 };
         let padding = "x".repeat(if bounded_retention { 1000 } else { 900 });
+        remote_faults::mark(format!("retaining {count} rows while disconnected"));
         for index in 0..count {
             native.publish(
                 0,
@@ -829,44 +848,51 @@ async fn replay_backlog(bounded_retention: bool) {
             );
         }
         native.end(0, RUN.into());
-        description.release();
-        if bounded_retention {
-            fixture.ready_after(Some(&old.id)).await;
+        let started = std::time::Instant::now();
+        let replay = async {
+            remote_faults::mark("waiting for the first replacement primary session");
+            let replacement = replacements.recv().await.unwrap();
+            let (failure, failed) = oneshot::channel();
+            let failure = Cell::new(Some(failure));
+            let _on_failure = replacement.on_failure(Rc::new(move |error| {
+                if let Some(failure) = failure.take() {
+                    let _ = failure.send(error);
+                }
+            }));
+            let drain = async {
+                if bounded_retention {
+                    fixture.ready_after(Some(&old.id)).await;
+                } else {
+                    fixture.primary_ready_after(&old.id).await;
+                }
+                remote_faults::mark(format!(
+                    "replacement ready after {:.3}s; waiting for the retained producer run to finish",
+                    started.elapsed().as_secs_f64()
+                ));
+                if bounded_retention {
+                    assert!(matches!(
+                        notes.recv().await.unwrap().event,
+                        ControlEvent(Control::PublicationGap)
+                    ));
+                }
+                replayed_indices(&mut notes).await
+            };
+            let indices = tokio::select! {
+                biased;
+                error = failed => panic!("replacement {} retired before replay completed: {}", replacement.id, error.unwrap()),
+                indices = drain => indices,
+            };
+            (replacement.id.clone(), indices)
+        };
+        let (replacement, indices) = if !bounded_retention && !cfg!(debug_assertions) {
+            // The reference allows 30 seconds for the replay to drain.
+            tokio::time::timeout(Duration::from_secs(30), replay)
+                .await
+                .expect("20,000-row replay did not finish within 30 seconds")
         } else {
-            fixture.primary_ready_after(&old.id).await;
-        }
-        if bounded_retention {
-            assert!(matches!(
-                notes.recv().await.unwrap().event,
-                ControlEvent(Control::PublicationGap)
-            ));
-        }
-        let mut indices = Vec::new();
-        loop {
-            match notes.recv().await.unwrap().event {
-                ProviderEvent(AgentProducerEvent::RunEnded { run_id, .. }) => {
-                    assert_eq!(run_id, RUN);
-                    break;
-                }
-                ProviderEvent(AgentProducerEvent::Rows { rows }) => {
-                    for row in rows {
-                        let ChatMessage::Assistant(message) = row.message else {
-                            panic!("expected assistant row");
-                        };
-                        indices.push(
-                            message
-                                .content
-                                .split_once(':')
-                                .unwrap()
-                                .0
-                                .parse::<usize>()
-                                .unwrap(),
-                        );
-                    }
-                }
-                other => panic!("unexpected event: {other:?}"),
-            }
-        }
+            replay.await
+        };
+        remote_faults::mark(format!("received {} replayed rows in {:.3}s", indices.len(), started.elapsed().as_secs_f64()));
         if bounded_retention {
             assert!(!indices.is_empty() && indices.len() < count);
         } else {
@@ -874,10 +900,33 @@ async fn replay_backlog(bounded_retention: bool) {
         }
         assert!(indices.iter().copied().eq(count - indices.len()..count));
         assert_eq!(fixture.controller.current().unwrap().id, replacement);
-        assert!(descriptions.try_recv().is_err());
+        assert!(replacements.try_recv().is_err());
         assert!(notes.try_recv().is_err());
     })
     .await;
+}
+
+async fn replayed_indices(
+    notes: &mut mpsc::UnboundedReceiver<AgentProducerNotification>,
+) -> Vec<usize> {
+    let mut indices = Vec::new();
+    loop {
+        match notes.recv().await.unwrap().event {
+            ProviderEvent(AgentProducerEvent::RunEnded { run_id, .. }) => {
+                assert_eq!(run_id, RUN);
+                return indices;
+            }
+            ProviderEvent(AgentProducerEvent::Rows { rows }) => {
+                for row in rows {
+                    let ChatMessage::Assistant(message) = row.message else {
+                        panic!("expected assistant row");
+                    };
+                    indices.push(message.content.split_once(':').unwrap().0.parse().unwrap());
+                }
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
 }
 
 remote_fault_test! {

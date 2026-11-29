@@ -34,6 +34,9 @@ use super::{
     *,
 };
 
+mod permissions;
+mod session_status;
+
 const UNROUTED: &str = "Ignoring an OpenCode event without an operation identity";
 const DROPPING_COMPACTION_PART: &str = "Dropping an OpenCode compaction part";
 

@@ -494,6 +494,7 @@ ports:
 | server-agents/codex/src/agents/codex/__tests__/usage-format.test.ts | 26 | tests | `tests/usage_format.rs`: `recorded_codex_usage_lines_match`. |
 | server-agents/codex/src/agents/codex/app-server/__tests__/build-user-input.test.js | 7 | recording | `tests/cases/app-server-request-builders` (184 cases). |
 | server-agents/codex/src/agents/codex/app-server/__tests__/paginated-history-source-long.test.js | 1 | suite | `codex-scripted-paginated-history.test.ts`. |
+| <path> | <count> | partial | <existing evidence and the remaining gaps> |
 | <path> | <count> | not applicable | <the reason none of the port applies> |
 | <path> | <count> | unreviewed | |
 
@@ -505,12 +506,17 @@ ports:
   the file, so the row changes with it.
 - `Status` is `tests` (Rust tests), `recording` (a directory under
   `tests/cases`), `suite` (an integration or scripted suite), `not applicable`
-  (with the reason), or `unreviewed`, the state a row starts in.
+  (with the reason), `partial` (where evidence exists but has gaps), or
+  `unreviewed`, the state a row starts in. A row cannot claim complete
+  coverage while describing missing, partial, untraced, or nearest coverage.
 - `Coverage` names the Rust tests, the recording or the suite, and says where a
-  named behavior has no Rust test. A cell cannot contain `|`.
+  named behavior has no Rust test. Use `path.rs::test_name` to name a specific
+  Rust test and a repository-relative path for an integration suite. SACS
+  driver citations use `driver` followed by the backticked registered ID.
+  A cell cannot contain `|`.
 
-The checker runs in about a second and prints the file, test and unreviewed
-counts of every table:
+The checker prints the file, test and unreviewed counts of every table,
+including a separate count of partial files and original tests in those files:
 
 ```bash
 bun test ./rust/parity/src/__tests__/unit-coverage.test.ts
@@ -522,8 +528,9 @@ stale, and on a malformed row: the separator and every row need exactly the
 four columns. A new original test file fails it until it has a row; a moved
 test takes its row along. Every table in a file is read, and a row left
 without its header is a problem, so a merge that keeps two copies of a table
-fails. The checker reads the path and the count of a row; what the `Coverage`
-cell claims is the owner's statement.
+fails. The checker resolves cited Rust files, qualified test names, suite files,
+and SACS drivers. Whether those tests pin the claimed behavior is the owner's
+statement.
 
 Rows start in the table of the crate that owns the original's directory. An
 owner may move a row to the table of the crate that actually covers the file.
@@ -643,16 +650,18 @@ Each file runs in a separate Bun process on each stack with concurrency one.
 Server files use the same lane setup as the regular integration runner.
 The report names missing or changed outcomes, shared failures, and shared
 skips. To count as equal, a file must have comparable tests, all passing, and
-both sides must have launched at least one component under comparison. The
-fixtures log controller, worker, and CLI launches, so an unchanged original
-controller cannot count as evidence for a worker-only comparison. A suite
+both sides must have launched the requested implementation of every role
+that changes between the stacks. For identical stacks, at least one paired
+launch is required. The report lists the paired and missing roles per file.
+A passing controller-only suite in an all-Rust comparison is partial stack
+evidence, not a worker or CLI pass. A suite
 that starts the CLI itself does so through `spawnCli` in
 `integration-tests/support/cli-fixture.ts`, which honors the CLI binary
 override and records the launch; spawning `cliCommand()` directly leaves no
-launch evidence. If a file
-runs but has no paired launch, it is listed separately with its [native test
+launch evidence. A file without a paired launch for any compared role is
+listed separately with its [native test
 counterpart](parity/suite-native-counterparts.json) or `none`. Differences,
-shared failures, incomplete suite runs, and missing counterparts exit 1;
+shared failures, incomplete suite runs, partial stacks, and missing counterparts exit 1;
 invalid invocation or setup errors exit 2.
 [`suite-original-only.json`](parity/suite-original-only.json)
 lists exact JUnit identities for original-only controller tests, with the

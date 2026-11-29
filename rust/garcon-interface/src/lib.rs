@@ -2,7 +2,9 @@
 //!
 //! Ports `server-agents/interface/src/`, one module per TypeScript file.
 
+pub mod abort_signal;
 pub mod cli_updates;
+pub mod diagnostics;
 pub mod errors;
 pub mod execution;
 pub mod execution_runtime;

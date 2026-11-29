@@ -1,0 +1,299 @@
+use std::{future::Future, pin::pin};
+
+use garcon_agent_factory::factory_cli::FactoryRuntimeOptions;
+use garcon_agents_common::lifecycle::process_exit_fence::TerminationTimings;
+use tokio::fs;
+
+use super::*;
+
+struct Runtime {
+    root: tempfile::TempDir,
+    factory: FactoryCliRuntime,
+    events: Rc<RefCell<Vec<AgentRuntimeEvent>>>,
+}
+
+impl Runtime {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let host = conformance_host("factory", root.path()).unwrap();
+        let config = Rc::new(create_factory_config(Rc::new(install_fixture(root.path()))));
+        let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(0));
+        let models = Rc::new(FactoryModelCatalogService::new(
+            config.clone(),
+            clock.clone(),
+        ));
+        let factory = FactoryCliRuntime::new(
+            config,
+            host.logger,
+            models,
+            clock,
+            FactoryRuntimeOptions {
+                termination_timings: TerminationTimings {
+                    term_ms: 5_000,
+                    kill_ms: 1_000,
+                },
+                ..Default::default()
+            },
+        );
+        Self {
+            root,
+            factory,
+            events: Rc::default(),
+        }
+    }
+
+    fn request(&self, prompt: &str) -> FactoryResumeRequest {
+        FactoryResumeRequest {
+            start: request(
+                self.root.path(),
+                prompt,
+                "synthetic-chat",
+                self.events.clone(),
+            ),
+            agent_session_id: "synthetic".to_owned(),
+        }
+    }
+
+    async fn mark(&self, name: &str) {
+        fs::write(self.root.path().join(name), "").await.unwrap();
+    }
+
+    async fn seen(&self, name: &str) {
+        wait_for_marker(self.root.path(), name).await;
+    }
+
+    fn assert_not_seen(&self, name: &str) {
+        assert!(!self.root.path().join(name).exists(), "{name}");
+    }
+
+    fn end_events(&self) -> usize {
+        self.events
+            .borrow()
+            .iter()
+            .filter(|event| matches!(event, AgentRuntimeEvent::RunEnded { .. }))
+            .count()
+    }
+
+    fn begin(&self, request: FactoryResumeRequest) -> tokio::task::JoinHandle<ExecutorResult<()>> {
+        let factory = self.factory.clone();
+        tokio::task::spawn_local(async move { factory.run_turn(request).await })
+    }
+}
+
+async fn scenario(test: impl Future<Output = ()>) {
+    LocalSet::new()
+        .run_until(timeout(Duration::from_secs(12), test))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn fences_another_turn_until_exit_independent_of_stdout_eof() {
+    for release in [false, true] {
+        scenario(async move {
+            let runtime = Runtime::new();
+            let running = runtime.begin(runtime.request("hold-exit"));
+            runtime.seen("first-ready").await;
+            let mut abort = pin!(runtime.factory.abort("synthetic"));
+            if release {
+                runtime
+                    .factory
+                    .release_session("synthetic-chat", Some("synthetic"));
+            } else {
+                assert!(futures::poll!(abort.as_mut()).is_pending());
+            }
+            runtime.seen("term-seen").await;
+            let mut next = pin!(runtime.factory.run_turn(runtime.request("fence-next")));
+            assert!(futures::poll!(next.as_mut()).is_pending());
+            runtime.assert_not_seen("next-ready");
+            assert!(
+                !running.is_finished(),
+                "stdout EOF must not settle a running child"
+            );
+            assert_eq!(runtime.end_events(), 0);
+            runtime.mark("allow-exit").await;
+            if !release {
+                assert!(abort.await.unwrap());
+            }
+            running.await.unwrap().unwrap();
+            next.await.unwrap();
+            runtime.seen("next-ready").await;
+            assert_eq!(runtime.end_events(), 1);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn cancels_a_resume_waiting_for_termination_without_spawning() {
+    scenario(async {
+        let runtime = Runtime::new();
+        let running = runtime.begin(runtime.request("hold-exit"));
+        runtime.seen("first-ready").await;
+        let mut abort = pin!(runtime.factory.abort("synthetic"));
+        assert!(futures::poll!(abort.as_mut()).is_pending());
+        runtime.seen("term-seen").await;
+
+        let admission = Rc::new(Admission {
+            reason: Some("cancelled admission"),
+            ..Default::default()
+        });
+        let mut next = runtime.request("fence-next");
+        next.start.execution.execution_admission = Some(admission.clone());
+        let mut next = pin!(runtime.factory.run_turn(next));
+        assert!(futures::poll!(next.as_mut()).is_pending());
+        admission.signal.cancel();
+        assert_eq!(next.await.unwrap_err().to_string(), "cancelled admission");
+        assert!(!admission.marked.get());
+        runtime.assert_not_seen("next-ready");
+        assert!(!running.is_finished());
+        runtime.mark("allow-exit").await;
+        assert!(abort.await.unwrap());
+        running.await.unwrap().unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn claims_one_session_when_two_resumes_finish_preparation_together() {
+    scenario(async {
+        let runtime = Runtime::new();
+        runtime.mark("hold-catalog").await;
+        let first_admission = Rc::new(Admission::default());
+        let second_admission = Rc::new(Admission::default());
+        let mut first = runtime.request("hold-exit");
+        let mut second = runtime.request("hold-exit");
+        first.start.execution.model = HOSTED_MODEL.to_owned();
+        second.start.execution.model = HOSTED_MODEL.to_owned();
+        first.start.execution.execution_admission = Some(first_admission.clone());
+        second.start.execution.execution_admission = Some(second_admission.clone());
+        let mut first = pin!(runtime.factory.run_turn(first));
+        let mut second = pin!(runtime.factory.run_turn(second));
+        assert!(futures::poll!(first.as_mut()).is_pending());
+        assert!(futures::poll!(second.as_mut()).is_pending());
+        runtime.seen("catalog-entered").await;
+        assert!(!first_admission.marked.get());
+        assert!(!second_admission.marked.get());
+        runtime.mark("catalog-release").await;
+        let (first_rejected, result) = tokio::select! {
+            result = &mut first => (true, result),
+            result = &mut second => (false, result),
+        };
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("already running"), "{error}");
+        assert_eq!(first_admission.marked.get(), !first_rejected);
+        assert_eq!(second_admission.marked.get(), first_rejected);
+        let stop = async {
+            runtime.seen("first-ready").await;
+            let mut abort = pin!(runtime.factory.abort("synthetic"));
+            assert!(futures::poll!(abort.as_mut()).is_pending());
+            runtime.seen("term-seen").await;
+            runtime.mark("allow-exit").await;
+            assert!(abort.await.unwrap());
+        };
+        let (running, ()) = if first_rejected {
+            tokio::join!(second, stop)
+        } else {
+            tokio::join!(first, stop)
+        };
+        running.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_rejected_stdin_write_fails_launch_and_fences_the_child_until_exit() {
+    scenario(async {
+        let runtime = Runtime::new();
+        runtime.mark("fence-rejected-write").await;
+        let error = runtime
+            .factory
+            .run_turn(runtime.request(&"x".repeat(4 * 1024 * 1024)))
+            .await
+            .unwrap_err();
+        assert!(
+            has_node_error_code(ErrorInput::Error(error.as_ref()), "EPIPE"),
+            "{error}"
+        );
+        runtime.seen("term-seen").await;
+        fs::remove_file(runtime.root.path().join("fence-rejected-write"))
+            .await
+            .unwrap();
+        let mut next = pin!(runtime.factory.run_turn(runtime.request("fence-next")));
+        assert!(futures::poll!(next.as_mut()).is_pending());
+        runtime.assert_not_seen("next-ready");
+        runtime.mark("allow-exit").await;
+        next.await.unwrap();
+        runtime.seen("next-ready").await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_exited_child_retains_its_exit_diagnostic_when_the_launch_write_rejects() {
+    scenario(async {
+        let runtime = Runtime::new();
+        runtime.mark("exit-before-reading").await;
+        let error = runtime
+            .factory
+            .run_turn(runtime.request(&"x".repeat(4 * 1024 * 1024)))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Factory process exited while receiving its prompt (code 3)"
+        );
+        assert!(has_node_error_code(
+            ErrorInput::Error(error.source().unwrap()),
+            "EPIPE"
+        ));
+        for event in runtime.events.borrow().iter() {
+            if let AgentRuntimeEvent::RunEnded {
+                outcome: ProviderRunOutcome::Failed { error: Some(error) },
+                ..
+            } = event
+            {
+                assert!(
+                    error
+                        .message
+                        .as_deref()
+                        .is_some_and(|message| message.contains("code 3"))
+                );
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn admission_cancellation_terminates_a_child_with_a_pending_launch_write() {
+    scenario(async {
+        let runtime = Runtime::new();
+        runtime.mark("block-input").await;
+        let admission = Rc::new(Admission {
+            reason: Some("cancelled pending write"),
+            ..Default::default()
+        });
+        let mut start = runtime.request(&"x".repeat(4 * 1024 * 1024));
+        start.start.execution.execution_admission = Some(admission.clone());
+        let launch = runtime.begin(start);
+        runtime.seen("input-blocked").await;
+        assert!(!launch.is_finished());
+        admission.signal.cancel();
+        runtime.seen("term-seen").await;
+        assert!(
+            !launch.is_finished(),
+            "the pending write still owns the launch"
+        );
+        runtime.mark("allow-read").await;
+        assert_eq!(
+            launch.await.unwrap().unwrap_err().to_string(),
+            "cancelled pending write"
+        );
+        while !runtime.factory.running_sessions().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        assert!(runtime.events.borrow().is_empty());
+    })
+    .await;
+}

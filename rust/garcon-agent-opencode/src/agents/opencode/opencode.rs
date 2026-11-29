@@ -690,7 +690,7 @@ impl OpenCodeRuntime {
             }
             runtime.startup.take();
             runtime.startup_signal.take();
-            let _ = send.send(result.map_err(SharedError::from));
+            let _ = send.send(result.map_err(garcon_base::errors::share_error));
         });
         startup.await.map_err(Into::into)
     }

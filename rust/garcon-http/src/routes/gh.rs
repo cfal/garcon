@@ -10,7 +10,10 @@ use garcon_contract::{
     git_request_validation::validate_gh_request,
 };
 use garcon_execution::executor_manager::ExecutorManager;
-use garcon_interface::resources::ExecutorCallOptions;
+use garcon_interface::{
+    git::ExecutionGhService,
+    resources::{ExecutorCallOptions, ExecutorResult},
+};
 use garcon_js::string_to_number;
 use http::{Method, StatusCode};
 use serde::Serialize;
@@ -61,37 +64,46 @@ impl BrowserRead {
 }
 
 pub fn create_gh_routes(executors: Rc<ExecutorManager>, budget_ms: f64) -> RouteMap<Route> {
+    create_gh_routes_with(budget_ms, async move |executor_id| {
+        executors
+            .require_executor(executor_id)?
+            .get_gh_service(None)
+            .await
+    })
+}
+
+fn create_gh_routes_with(
+    budget_ms: f64,
+    resolve: impl AsyncFn(&str) -> ExecutorResult<Rc<dyn ExecutionGhService>> + 'static,
+) -> RouteMap<Route> {
+    let resolve = Rc::new(resolve);
     RouteMap::from([
         (
             "/api/v1/gh/status".into(),
-            [(
-                Method::GET,
-                route(&executors, BrowserRead::Status, budget_ms),
-            )]
-            .into(),
+            [(Method::GET, route(&resolve, BrowserRead::Status, budget_ms))].into(),
         ),
         (
             "/api/v1/gh/pull-requests".into(),
-            [(Method::GET, route(&executors, BrowserRead::List, budget_ms))].into(),
+            [(Method::GET, route(&resolve, BrowserRead::List, budget_ms))].into(),
         ),
         (
             "/api/v1/gh/pull-request".into(),
-            [(
-                Method::GET,
-                route(&executors, BrowserRead::Detail, budget_ms),
-            )]
-            .into(),
+            [(Method::GET, route(&resolve, BrowserRead::Detail, budget_ms))].into(),
         ),
     ])
 }
 
-fn route(executors: &Rc<ExecutorManager>, operation: BrowserRead, budget_ms: f64) -> Route {
-    let executors = Rc::clone(executors);
+fn route(
+    resolve: &Rc<impl AsyncFn(&str) -> ExecutorResult<Rc<dyn ExecutionGhService>> + 'static>,
+    operation: BrowserRead,
+    budget_ms: f64,
+) -> Route {
+    let resolve = Rc::clone(resolve);
     Route::new(Default::default(), move |request, url, _| {
-        let executors = Rc::clone(&executors);
+        let resolve = Rc::clone(&resolve);
         async move {
             execute(
-                &executors,
+                resolve.as_ref(),
                 operation,
                 &url,
                 request.body().cancellation(),
@@ -104,7 +116,7 @@ fn route(executors: &Rc<ExecutorManager>, operation: BrowserRead, budget_ms: f64
 }
 
 async fn execute(
-    executors: &ExecutorManager,
+    resolve: &impl AsyncFn(&str) -> ExecutorResult<Rc<dyn ExecutionGhService>>,
     operation: BrowserRead,
     url: &Url,
     signal: &CancellationToken,
@@ -127,12 +139,7 @@ async fn execute(
         timeout_ms: Some(budget_ms.min(gh_operation_timeout_ms(method) as f64)),
         ..Default::default()
     });
-    let service = async {
-        executors
-            .require_executor(&executor_id)?
-            .get_gh_service(None)
-            .await
-    };
+    let service = async { resolve(&executor_id).await };
     let param = |key| query_value(url, key).unwrap_or_default().into_owned();
     match operation {
         BrowserRead::Status => {
@@ -184,3 +191,6 @@ fn scoped_json(executor_id: &str, result: ExecutionGhResult<impl Serialize>) -> 
     }
     Ok(json_response(StatusCode::OK, &result)?)
 }
+
+#[cfg(test)]
+mod tests;
