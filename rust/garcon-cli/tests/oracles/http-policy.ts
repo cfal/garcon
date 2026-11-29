@@ -1,8 +1,9 @@
 import { createHmac } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { runtimeProofPayload } from '../../../../common/server-runtime.ts';
+import { scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from '../../../../cli/__tests__/schedule-fixtures.ts';
 
 const rustHarness = process.argv[2];
 const work = join(homedir(), 'tmp', 'agent-codex');
@@ -12,6 +13,24 @@ const instanceId = 'synthetic-controller';
 const capability = `garcon_local_${'a'.repeat(43)}`;
 const startedAt = '2026-01-01T00:00:00.000Z';
 const descriptorPath = join(root, 'runtime.json');
+const executorId = '11111111-1111-4111-8111-111111111111';
+const chatId = '1785337200123456';
+const document = 'Synthetic transcript.\n\n';
+const messages = [
+  { ordinal: 1, message: { type: 'user-message', timestamp: startedAt, content: 'Synthetic request' } },
+  { ordinal: 2, message: { type: 'thinking-message', timestamp: startedAt, content: 'Synthetic reasoning' } },
+  { ordinal: 3, message: { type: 'assistant-message', timestamp: startedAt, content: 'Synthetic response' } },
+];
+const paginatedMessages = Array.from({ length: 405 }, (_, index) => ({
+  ordinal: index + 1,
+  message: { type: [1, 201, 405].includes(index + 1) ? 'assistant-message' : 'thinking-message',
+    timestamp: startedAt, content: `Synthetic message ${index + 1}` },
+}));
+const connection = { connectionUrl: `wss://synthetic.invalid/executor#secret=${'A'.repeat(43)}`, noTls: false, allowUnverifiedTls: false };
+const executor = { id: executorId, label: 'Synthetic', enabled: true, kind: 'remote', direction: 'executor-connects',
+  allowExecutorManagement: false, allowControllerCli: false, instanceId: 'synthetic-worker', availability: 'ready',
+  bulk: { availability: 'ready', lastError: null }, projectBasePath: null, lastError: null,
+  executorServices: { files: true, git: false, gh: false, terminals: true, directoryCreation: false } };
 
 let mode = 'proxy';
 let targetRequests: unknown[] = [];
@@ -21,10 +40,12 @@ const proxy = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() {
   proxyRequests++;
   return new Response('Synthetic proxy', { status: 502 });
 } });
-const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
   const url = new URL(request.url);
+  const body = await request.text();
   targetRequests.push({ path: url.pathname, query: url.pathname.endsWith('/runtime') ? '' : url.search,
-    bearer: request.headers.get('authorization'), instance: request.headers.get('x-garcon-server-instance') });
+    bearer: request.headers.get('authorization'), instance: request.headers.get('x-garcon-server-instance'),
+    method: request.method, body });
   switch (url.pathname) {
     case '/api/v1/runtime': {
       const challenge = url.searchParams.get('challenge') ?? '';
@@ -42,6 +63,54 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
     case '/unexpected':
       redirected++;
       return Response.json({ catalog: { agents: [], apiProviders: [] } });
+    case '/api/v1/scheduled-prompts':
+    case '/api/v1/scheduled-prompts/enabled': {
+      if (request.method === 'GET') return Response.json(scheduleSnapshot);
+      if (mode === 'schedule-conflict') return Response.json({ error: 'Synthetic conflict', errorCode: 'SCHEDULED_PROMPT_REVISION_CONFLICT' }, { status: 409 });
+      if (mode === 'schedule-executor-unavailable') return Response.json({ error: 'Synthetic executor unavailable', errorCode: 'EXECUTOR_UNAVAILABLE' }, { status: 503 });
+      if (mode === 'schedule-invalid-confirmation') return Response.json({ success: true, snapshot: scheduleSnapshot });
+      const submitted = JSON.parse(body);
+      const updated = { ...schedulePrompt, enabled: submitted.enabled ?? schedulePrompt.enabled };
+      const snapshot = { ...scheduleSnapshot, revision: submitted.expectedRevision + 1,
+        prompts: request.method === 'DELETE' ? [] : [updated] };
+      if (request.method === 'POST') return Response.json({ success: true, scheduledPrompt: updated, snapshot });
+      return Response.json({ success: true, snapshot });
+    }
+    case '/api/v1/executors':
+      if (request.method === 'POST') return Response.json({ id: executorId, ...connection });
+      return Response.json({ executors: [executor] });
+    case `/api/v1/executors/${executorId}/connection`:
+      return Response.json(connection);
+    case `/api/v1/executors/${executorId}`:
+      if (mode === 'executor-conflict') return Response.json({ error: 'Synthetic conflict', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
+      if (mode === 'executor-unknown') return Response.json({ error: 'Synthetic uncertainty', errorCode: 'CLI_OUTCOME_UNKNOWN' }, { status: 503 });
+      if (request.method === 'DELETE') return Response.json({ executors: [] });
+      return Response.json({ executors: [{ ...executor, ...JSON.parse(body) }] });
+    case '/api/v1/api-provider-assignments':
+      return Response.json({ providers: [{ id: 'synthetic', label: 'Synthetic' }], assignments: {
+        revision: 1, assignments: request.method === 'DELETE' ? {} : { [executorId]: ['synthetic'] },
+      } });
+    case '/api/v1/chats/messages': {
+      if (mode === 'read-stale') return Response.json({ error: 'Synthetic stale view', errorCode: 'STALE_TRANSCRIPT_VIEW' }, { status: 409 });
+      if (mode === 'read-degraded') return Response.json({ historyState: { kind: 'degraded', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true }, chatId, messages: [] });
+      const rows = mode === 'read-paginated' ? paginatedMessages : messages;
+      const limit = Number(url.searchParams.get('limit'));
+      const before = Number(url.searchParams.get('beforeOrdinal') ?? rows.length + 1);
+      const page = rows.filter((entry) => entry.ordinal < before).slice(-limit);
+      const oldest = page[0]?.ordinal ?? 0;
+      return Response.json({ historyState: { kind: 'complete' }, chatId, messages: page, resendCandidates: [], transcriptViewId: 'synthetic-view',
+        lastOrdinal: rows.length, pageOldestOrdinal: oldest, pageNewestOrdinal: page.at(-1)?.ordinal ?? 0,
+        nextBeforeOrdinal: oldest > 1 ? oldest : null, hasMore: oldest > 1, limit });
+    }
+    case '/api/v1/chats/export':
+      return Response.json({ success: true, chatId: mode === 'export-uncorrelated' ? '1785337200123457' : chatId,
+        format: 'markdown', transcriptViewId: 'synthetic-view', lastOrdinal: 3, generatedAt: startedAt, entryCount: 1,
+        totalEntryCount: 2, exclusions: ['tool-calls'], omitted: [{ category: 'tool-calls', count: 1 }], document });
+    case '/api/v1/chats/handoff-artifact':
+      return Response.json({ success: true, chatId, transcriptViewId: 'synthetic-view', lastOrdinal: 8, generatedAt: startedAt,
+        contextWindowTokens: 131_072, usableTokenBudget: 98_304, estimatedTokens: 20, fold: 'handoff-v1', gapUnit: 'eligible-entry',
+        sourceEntryCount: 8, eligibleEntryCount: 5, excludedEntryCounts: [{ category: 'diagnostics', count: 3 }], includedEntryCount: 2,
+        budgetOmittedEntryCount: 3, abridgedEntryCount: 1, gapCount: 2, projectionTruncated: true, documentCodeUnits: document.length, document });
     default:
       return new Response(null, { status: 404 });
   }
@@ -66,6 +135,89 @@ try {
       }
     }
   }
+  await writeFile(descriptorPath, JSON.stringify(descriptor));
+  const base = [process.execPath, 'cli/main.ts', '--config-dir', root, '--runtime', 'controller'];
+  const definition = JSON.stringify(scheduleDefinition);
+  const scheduleCases = [
+    ['schedule-list', 'list'], ['schedule-list-json', 'list', '--json'],
+    ['schedule-show', 'show', scheduleId], ['schedule-history', 'history'],
+    ['schedule-history-json', 'history', '--json'],
+    ['schedule-create', 'create', '--definition', definition],
+    ['schedule-update', 'update', scheduleId, '--expected-revision', '1', '--definition', definition],
+    ['schedule-enable', 'enable', scheduleId, '--expected-revision', '1'],
+    ['schedule-disable', 'disable', scheduleId, '--expected-revision', '1'],
+    ['schedule-delete', 'delete', scheduleId, '--expected-revision', '1'],
+    ['schedule-conflict', 'delete', scheduleId, '--expected-revision', '1'],
+    ['schedule-executor-unavailable', 'delete', scheduleId, '--expected-revision', '1'],
+    ['schedule-invalid-confirmation', 'delete', scheduleId, '--expected-revision', '1'],
+  ];
+  for (const [which, ...args] of scheduleCases) {
+    mode = which!;
+    const original = await run([...base, 'schedule', ...args]);
+    output.push(original);
+    if (rustHarness) {
+      const actual = await run([rustHarness, '--http-policy', root, 'schedule', ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Schedule command mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+  }
+  const executorCases = [
+    ['executor-list', 'list'], ['executor-list-json', 'list', '--json'], ['executor-show', 'show', executorId],
+    ['executor-providers', 'providers'], ['executor-wait', 'wait', executorId, '--ready'],
+    ['executor-connection', 'connection', executorId, '--json'],
+    ['executor-create', 'create', '--direction', 'executor-connects', '--label', 'Synthetic', '--allow-controller-cli', 'true'],
+    ['executor-update', 'update', executorId, '--label', 'Renamed', '--allow-executor-management', 'true'],
+    ['executor-enable', 'enable', executorId], ['executor-disable', 'disable', executorId],
+    ['executor-delete', 'delete', executorId], ['executor-conflict', 'delete', executorId], ['executor-unknown', 'delete', executorId],
+    ['executor-assign', 'assign-provider', executorId, '--provider', 'synthetic'],
+    ['executor-unassign', 'unassign-provider', executorId, '--provider', 'synthetic'],
+  ];
+  for (const [which, ...args] of executorCases) {
+    mode = which!;
+    const original = await run([...base, 'executor', ...args]);
+    output.push(original);
+    if (rustHarness) {
+      const actual = await run([rustHarness, '--http-policy', root, 'executor', ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Executor command mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+  }
+  const target = join(root, 'artifact.txt');
+  const documentCases = [
+    ['export-stdout', ['export', chatId, '--exclude', 'tool-calls']],
+    ['export-file', ['export', chatId, '--exclude', 'tool-calls', '--output', target]],
+    ['export-uncorrelated', ['export', chatId, '--exclude', 'tool-calls']],
+    ['handoff-stdout', ['handoff', chatId, '--context-window-size', '131072']],
+    ['handoff-file', ['handoff', chatId, '--output', target, '--context-window-size', '131072']],
+    ['handoff-refuse-existing', ['handoff', chatId, '--output', target, '--context-window-size', '131072']],
+    ['read-json', ['read', chatId, '1', '--json']], ['read-human', ['read', chatId, '1']],
+    ['read-paginated', ['read', chatId, '201', '--json']],
+    ['read-filtered-anchor', ['read', chatId, '2']], ['read-retained-anchor', ['read', chatId, '2', '--include', 'reasoning']],
+    ['read-stale', ['read', chatId, '1', '--transcript-view-id', 'old']], ['read-degraded', ['read', chatId, '1']],
+  ] as const;
+  for (const [which, args] of documentCases) {
+    mode = which;
+    const withFile = args.some((argument) => argument === target);
+    const observe = async (argv: string[]) => {
+      if (withFile) {
+        await rm(target, { force: true });
+        if (mode === 'handoff-refuse-existing') await writeFile(target, 'Existing bytes', { mode: 0o600 });
+      }
+      const result = await run(argv);
+      if (!withFile) return result;
+      return { ...result, file: (await readFile(target)).toString('base64'), permissions: (await stat(target)).mode & 0o777 };
+    };
+    const original = await observe([...base, ...args]);
+    output.push(original);
+    if (rustHarness) {
+      const actual = await observe([rustHarness, '--http-policy', root, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Read or document mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+  }
   console.log(JSON.stringify(output));
 } finally {
   endpoint.stop(true);
@@ -87,5 +239,5 @@ async function run(args: string[]) {
   const [stdout, stderr, status] = await Promise.all([
     new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
   ]);
-  return { mode, stdout, stderr: stderr.replaceAll(root, '<root>'), status, targetRequests, redirected, proxyRequests };
+  return { mode, stdout: stdout.replaceAll(root, '<root>'), stderr: stderr.replaceAll(root, '<root>'), status, targetRequests, redirected, proxyRequests };
 }

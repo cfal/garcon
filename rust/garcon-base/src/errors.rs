@@ -11,7 +11,9 @@ use garcon_contract::{
     server_runtime::ServerRuntimeContractError, terminal_error::TerminalError,
     ticket_validation::TicketValidationError,
 };
-use garcon_interface::errors::AgentIntegrationError;
+use garcon_interface::{
+    errors::AgentIntegrationError, model_discovery_error::ModelDiscoveryUnavailableError,
+};
 use garcon_js::{InvalidTimeValue, json::as_number, number_to_string};
 use serde_json::Value;
 
@@ -203,6 +205,14 @@ pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a>
     }
     if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
         return ErrorMetadata::coded("AgentIntegrationError", error.code.as_str());
+    }
+    if let Some(error) = error.downcast_ref::<ModelDiscoveryUnavailableError>() {
+        return ErrorMetadata {
+            name: error
+                .diagnostic_name
+                .unwrap_or("ModelDiscoveryUnavailableError"),
+            code: error.diagnostic_code,
+        };
     }
     if let Some(error) = error.downcast_ref::<GitServiceError>() {
         return ErrorMetadata::coded("GitServiceError", error.code.as_str());

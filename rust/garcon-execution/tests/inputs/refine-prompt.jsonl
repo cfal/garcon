@@ -1,0 +1,10 @@
+{"fn":"refinePromptTrace","args":[{"request":{"target":"prompt","draft":"Keep $& and $1 exactly."},"persisted":{"agentId":"claude","model":"opus"},"reply":"  Refined prompt.  "}]}
+{"fn":"refinePromptTrace","args":[{"request":{"target":"prompt","draft":"$& $1"},"persisted":{"executorId":"123e4567-e89b-42d3-a456-426614174000","agentId":"claude","model":"opus","customPrompt":"First: {{USER_PROMPT}}\nSecond: {{USER_PROMPT}}"},"reply":"Done"}]}
+{"fn":"refinePromptTrace","args":[{"request":{"target":"snippet-template","draft":"{{arguments}} at \\{{project_path}} for {{chat_id}} and {{arguments}}"},"persisted":{"agentId":"claude","model":"opus"},"reply":"Review {{arguments}} in \\{{project_path}} for {{chat_id}}, then {{arguments}}."}]}
+{"fn":"refinePromptTrace","args":[{"request":{"target":"snippet-template","draft":"{{arguments}} \\{{project_path}} {{chat_id}} {{arguments}}"},"persisted":{"agentId":"claude","model":"opus"},"reply":"{{arguments}} {{project_path}} {{chat_id}} {{arguments}}"}]}
+{"fn":"refinePromptTrace","args":[{"request":{"target":"prompt","draft":"   "},"persisted":{"agentId":"claude","model":"opus"},"reply":"Unused"}]}
+{"fn":"refinePromptTrace","args":[{"request":{"target":"prompt","draft":"private draft"},"persisted":{"agentId":"claude","model":"opus","customPrompt":42},"reply":"Unused","unsafe":true}]}
+{"fn":"refinePromptTrace","args":[{"request":{"target":"prompt","draft":"draft"},"persisted":{"agentId":"claude","model":"opus","customPrompt":"No user prompt token"},"reply":"Unused"}]}
+{"fn":"refinePromptTrace","args":[{"request":{"target":"prompt","draft":"private sentinel"},"persisted":{"agentId":"claude","model":"opus"},"reply":""}]}
+{"fn":"refinePromptTrace","args":[{"request":{"target":"ticket-description","draft":"Synthetic issue"},"persisted":{"agentId":"claude","model":"opus"},"reply":"Synthetic issue with details."}]}
+{"fn":"refinePromptTrace","args":[{"request":{"target":"ticket-comment","draft":"Synthetic comment"},"persisted":{"agentId":"claude","model":"opus"},"reply":"Synthetic comment with details."}]}
