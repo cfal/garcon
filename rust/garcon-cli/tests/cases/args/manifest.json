@@ -1,0 +1,21 @@
+{
+  "module": "cli/args.ts",
+  "tests": [
+    "cli/__tests__/args.test.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "parseCliArgs",
+      "argument": 2,
+      "guard": "rust/garcon-cli/tests/oracles/args-guard.ts#hasAbsoluteCwd",
+      "dropped": 1,
+      "kept": 0
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 396,
+  "sha256": "3afe0df15f6fbd80e811cea23425a63c175c926f36dba72e9c7b1ee1fa82e0c7"
+}
