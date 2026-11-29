@@ -1,6 +1,6 @@
 use std::{
     cell::{OnceCell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     rc::Rc,
 };
 
@@ -53,7 +53,13 @@ const TURN_FAILURE_DEDUPE_MS: i64 = 30_000;
 pub(super) struct LifecycleState {
     commands: OnceCell<Rc<CommandLedger>>,
     recent_turn_failures: RefCell<HashMap<String, i64>>,
-    inline_terminal_releases: RefCell<HashSet<ChatId>>,
+    inline_terminal_releases: RefCell<HashMap<ChatId, TerminalPhaseSource>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TerminalPhaseSource {
+    Live,
+    Captured,
 }
 
 enum Terminal {
@@ -159,14 +165,22 @@ impl ServerEventWiring {
         subscriptions.push(coordinator.on_processing_invalidated(move |chat, cause| {
             if let Some(wiring) = wiring.upgrade() {
                 let id = chat_id(chat)?;
-                // Only the terminal's own release is already published inline.
-                if cause != ProcessingInvalidation::TerminalReleased
-                    || !wiring
-                        .lifecycle
-                        .inline_terminal_releases
-                        .borrow()
-                        .contains(&id)
-                {
+                let inline = wiring
+                    .lifecycle
+                    .inline_terminal_releases
+                    .borrow()
+                    .get(&id)
+                    .copied();
+                // A live terminal projection includes successor reservations, but
+                // neither projection replaces separate Stop or drain notifications.
+                let already_projected = match cause {
+                    ProcessingInvalidation::TerminalReleased => inline.is_some(),
+                    ProcessingInvalidation::DirectTurnReserved => {
+                        inline == Some(TerminalPhaseSource::Live)
+                    }
+                    ProcessingInvalidation::StateChanged => false,
+                };
+                if !already_projected {
                     wiring.schedule_processing(&id);
                 }
             }
@@ -436,12 +450,14 @@ impl ServerEventWiring {
         let phase = self.deps.processing.phase(chat_id);
         let id = chat_id.clone();
         let wiring = self.clone();
-        self.schedule_after_prior_commits(chat_id, "processing broadcast", async move {
-            if wiring.deps.registry.has_chat(&id) {
-                wiring.publish_processing(&id, phase)?;
-            }
-            Ok(())
-        });
+        drop(
+            self.schedule_after_prior_commits(chat_id, "processing broadcast", async move {
+                if wiring.deps.registry.has_chat(&id) {
+                    wiring.publish_processing(&id, phase)?;
+                }
+                Ok(())
+            }),
+        );
     }
 
     fn publish_processing(
@@ -475,27 +491,31 @@ impl ServerEventWiring {
             .filter(|id| !id.is_empty());
         let id = chat_id.clone();
         let wiring = self.clone();
-        self.schedule_after_prior_commits(&chat_id, "session-stopped broadcast", async move {
-            if outcome == ChatStopOutcome::InterruptRequested
-                && let Some(turn_id) = turn_id
-            {
-                let reason = if intent == ChatStopIntent::ChatDeletion {
-                    InterruptionReason::ChatDeleted
-                } else {
-                    InterruptionReason::UserStop
-                };
-                wiring
-                    .command_ledger()?
-                    .mark_interrupted_without_run_terminal(&id, &turn_id, reason)
-                    .await?;
-            }
-            if wiring.deps.registry.has_chat(&id) {
-                (wiring.deps.publish)(ServerWsMessage::ChatSessionStopped(
-                    ChatSessionStoppedMessage::new(id.to_string(), outcome, intent),
-                ))?;
-            }
-            Ok(())
-        });
+        drop(self.schedule_after_prior_commits(
+            &chat_id,
+            "session-stopped broadcast",
+            async move {
+                if outcome == ChatStopOutcome::InterruptRequested
+                    && let Some(turn_id) = turn_id
+                {
+                    let reason = if intent == ChatStopIntent::ChatDeletion {
+                        InterruptionReason::ChatDeleted
+                    } else {
+                        InterruptionReason::UserStop
+                    };
+                    wiring
+                        .command_ledger()?
+                        .mark_interrupted_without_run_terminal(&id, &turn_id, reason)
+                        .await?;
+                }
+                if wiring.deps.registry.has_chat(&id) {
+                    (wiring.deps.publish)(ServerWsMessage::ChatSessionStopped(
+                        ChatSessionStoppedMessage::new(id.to_string(), outcome, intent),
+                    ))?;
+                }
+                Ok(())
+            },
+        ));
         if !already_idle {
             self.schedule_processing(&chat_id);
         }
@@ -514,23 +534,24 @@ impl ServerEventWiring {
             .capture_failure_attempt(&chat_id, turn.turn_id.as_deref());
         let wiring = self.clone();
         let id = chat_id.clone();
-        drop(
-            self.queue
-                .schedule(&chat_id, "queued turn failure handling", async move {
-                    wiring.publish_processing(&id, wiring.deps.processing.phase(&id))?;
-                    wiring
-                        .handle_failure(
-                            &id,
-                            &message,
-                            None,
-                            Some(&turn),
-                            failed_attempt.as_ref(),
-                            clock.as_ref(),
-                            true,
-                        )
-                        .await
-                }),
-        );
+        drop(self.schedule_after_prior_commits(
+            &chat_id,
+            "queued turn failure handling",
+            async move {
+                wiring.publish_processing(&id, wiring.deps.processing.phase(&id))?;
+                wiring
+                    .handle_failure(
+                        &id,
+                        &message,
+                        None,
+                        Some(&turn),
+                        failed_attempt.as_ref(),
+                        clock.as_ref(),
+                        true,
+                    )
+                    .await
+            },
+        ));
     }
 
     fn agent_terminal(
@@ -697,10 +718,14 @@ impl ServerEventWiring {
         outcome: AgentTurnSettlementOutcome,
         interrupted_phase: Option<Option<super::ChatProcessingPhase>>,
     ) -> ExecutorResult<WorkingDirectorySettlement> {
-        self.lifecycle
-            .inline_terminal_releases
-            .borrow_mut()
-            .insert(chat_id.clone());
+        self.lifecycle.inline_terminal_releases.borrow_mut().insert(
+            chat_id.clone(),
+            if interrupted_phase.is_some() {
+                TerminalPhaseSource::Captured
+            } else {
+                TerminalPhaseSource::Live
+            },
+        );
         let result = coordinator
             .on_agent_turn_terminal(chat_id, turn, outcome)
             .await;
@@ -734,20 +759,19 @@ impl ServerEventWiring {
         clock: Rc<dyn Clock>,
     ) -> Completion {
         let wiring = self.clone();
-        self.queue
-            .schedule(chat_id.clone().as_str(), "settlement failure", async move {
-                wiring
-                    .handle_failure(
-                        &chat_id,
-                        &message,
-                        Some(&code),
-                        turn.as_ref(),
-                        failed_attempt.as_ref(),
-                        clock.as_ref(),
-                        false,
-                    )
-                    .await
-            })
+        self.schedule_after_prior_commits(&chat_id.clone(), "settlement failure", async move {
+            wiring
+                .handle_failure(
+                    &chat_id,
+                    &message,
+                    Some(&code),
+                    turn.as_ref(),
+                    failed_attempt.as_ref(),
+                    clock.as_ref(),
+                    false,
+                )
+                .await
+        })
     }
 
     async fn handle_finish(
