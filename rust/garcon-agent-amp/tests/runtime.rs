@@ -1,12 +1,17 @@
 #![cfg(unix)]
 
 use std::{
-    cell::RefCell, os::unix::fs::PermissionsExt, path::Path, process::Stdio, rc::Rc, time::Duration,
+    cell::{Cell, RefCell},
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::Stdio,
+    rc::Rc,
+    time::Duration,
 };
 
 use futures::FutureExt;
 use garcon_agent_amp::{
-    amp_cli::{AmpCliRuntime, run_single_query},
+    amp_cli::{AmpCliRuntime, create_thread, export_thread, run_single_query},
     config::{AmpConfig, create_amp_config},
     history_loader::load_amp_chat_messages,
     runtime_types::{AmpExecutionRequest, AmpResumeRequest, AmpStartRequest},
@@ -27,11 +32,13 @@ use garcon_interface::{
     services::{AgentSteerRejectionReason, AgentSteerResult},
 };
 use garcon_js::{Clock, ManualClock};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::{fs, io::AsyncWriteExt, process::Command, sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 const ID: &str = "T-00000000-0000-4000-8000-000000000001";
+// The name is nowhere on the PATH of a test machine.
+const MISSING: &str = "garcon-amp-missing-91d3c6";
 
 struct Fixture(String);
 
@@ -221,4 +228,152 @@ async fn cancelling_an_in_flight_export_returns_an_abort_error() {
     assert_eq!(error.name, "AbortError");
     assert_eq!(error.message, "The operation was aborted.");
     assert_eq!(error.code, None);
+}
+
+// Answers the thread-creating CLI once and the missing binary afterwards.
+struct Vanishing {
+    thread_cli: String,
+    missing: String,
+    reads: Cell<u32>,
+}
+
+impl AgentEnvironmentReader for Vanishing {
+    fn get(&self, name: &str) -> ExecutorResult<Option<String>> {
+        Ok((name == "AMP_BINARY").then(|| {
+            if self.reads.replace(self.reads.get() + 1) == 0 {
+                self.thread_cli.clone()
+            } else {
+                self.missing.clone()
+            }
+        }))
+    }
+}
+
+fn launch_failure(label: &str, result: ExecutorResult<impl std::fmt::Debug>) -> Value {
+    json!({ "label": label, "failure": result.err().map(|error| error.to_string()) })
+}
+
+fn failed_turns(events: &[AgentRuntimeEvent]) -> Vec<Value> {
+    events
+        .iter()
+        .map(|event| match event {
+            AgentRuntimeEvent::RunEnded {
+                outcome: ProviderRunOutcome::Failed { error: Some(error) },
+                ..
+            } => json!({ "type": "run-ended", "message": error.message.clone() }),
+            _ => json!({ "type": "other" }),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let thread_cli = config(root.path()).await.binary().unwrap();
+            let original = Command::new("bun")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/oracles/missing-binary.ts"
+                ))
+                .arg(MISSING)
+                .arg(root.path())
+                .arg(&thread_cli)
+                .output()
+                .await
+                .unwrap();
+            assert!(
+                original.status.success(),
+                "{}",
+                String::from_utf8_lossy(&original.stderr)
+            );
+            let original: Value = garcon_js::json::from_slice(&original.stdout).unwrap();
+
+            let host = conformance_host("amp", root.path()).unwrap();
+            let cwd = root.path().to_str().unwrap();
+            let new_runtime = |config: Rc<AmpConfig>| {
+                AmpCliRuntime::new(
+                    config,
+                    host.logger.clone(),
+                    Rc::new(ManualClock::new(0)),
+                    DEFAULT_TIMINGS,
+                )
+            };
+            let terminal = Rc::new(Notify::new());
+            let missing = Rc::new(create_amp_config(Rc::new(Fixture(MISSING.to_owned()))));
+            let runtime = new_runtime(missing.clone());
+            let start_events = Rc::new(RefCell::new(Vec::new()));
+            let mut reports = vec![
+                launch_failure(
+                    "single query",
+                    run_single_query(
+                        " fixture prompt \n",
+                        &json!({ "projectPath": cwd }),
+                        None,
+                        &missing,
+                        host.logger.as_ref(),
+                    )
+                    .await,
+                ),
+                launch_failure("export", export_thread(ID, cwd, None, &missing).await),
+                launch_failure("create thread", create_thread(cwd, &missing).await),
+                launch_failure(
+                    "start",
+                    runtime
+                        .start_session(request(
+                            root.path(),
+                            "fixture prompt",
+                            start_events.clone(),
+                            terminal.clone(),
+                        ))
+                        .await
+                        .map(|_| ()),
+                ),
+            ];
+            runtime.shutdown();
+
+            // The thread is created by a CLI that exists; the turn is launched by the missing one.
+            let vanishing = Rc::new(create_amp_config(Rc::new(Vanishing {
+                thread_cli,
+                missing: MISSING.to_owned(),
+                reads: Cell::new(0),
+            })));
+            let runtime = new_runtime(vanishing);
+            let launch_events = Rc::new(RefCell::new(Vec::new()));
+            reports.push(launch_failure(
+                "turn launch",
+                runtime
+                    .start_session(request(
+                        root.path(),
+                        "fixture prompt",
+                        launch_events.clone(),
+                        terminal,
+                    ))
+                    .await
+                    .map(|_| ()),
+            ));
+            let running = runtime.running_sessions();
+            runtime.shutdown();
+
+            assert_eq!(
+                json!({
+                    "reports": reports,
+                    "startEvents": failed_turns(&start_events.borrow()),
+                    "launchEvents": failed_turns(&launch_events.borrow()),
+                }),
+                original
+            );
+            let not_found = format!("Executable not found in $PATH: \"{MISSING}\"");
+            for index in [0, 3, 4] {
+                assert_eq!(original["reports"][index]["failure"], not_found, "{index}");
+            }
+            assert_eq!(
+                original["launchEvents"][0]["message"],
+                format!("Amp spawn failed: {not_found}")
+            );
+            assert!(original["startEvents"].as_array().unwrap().is_empty());
+            assert!(running.is_empty());
+        })
+        .await;
 }

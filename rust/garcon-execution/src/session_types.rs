@@ -217,6 +217,14 @@ pub struct StartSessionOptions {
     pub dispatch_deadline: Option<f64>,
 }
 
+#[derive(Clone, Default)]
+pub struct CompactSessionOptions {
+    pub instructions: Option<String>,
+    pub client_request_id: Option<String>,
+    pub turn_id: Option<String>,
+    pub execution_admission: Option<Rc<dyn AgentExecutionAdmission>>,
+}
+
 #[derive(Clone)]
 pub struct RunAgentTurnOptions {
     pub images: Option<Vec<AgentCommandImage>>,

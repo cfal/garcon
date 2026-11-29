@@ -58,6 +58,7 @@ mod unix {
         time::Duration,
     };
 
+    use garcon_agents_common::spawn_failure::spawn_failure;
     use nix::{
         sys::signal::{Signal, killpg},
         unistd::Pid,
@@ -124,7 +125,9 @@ mod unix {
                 .as_std_mut()
                 .pre_exec(|| nix::unistd::setsid().map(|_| ()).map_err(Into::into));
         }
-        let mut child = command.spawn()?;
+        let mut child = command
+            .spawn()
+            .map_err(|error| spawn_failure(options.executable, error))?;
         let pid = child
             .id()
             .and_then(|pid| i32::try_from(pid).ok())

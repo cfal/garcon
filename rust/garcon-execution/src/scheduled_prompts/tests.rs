@@ -59,9 +59,10 @@ impl ScheduledPromptCommands for DispatchCommands {
             None | Some(ScheduledPromptRunOutcome::Sent) => {
                 Ok(ScheduledExistingChatOutcome::Sent { chat_id })
             }
-            Some(ScheduledPromptRunOutcome::Queued) => {
-                Ok(ScheduledExistingChatOutcome::Queued { chat_id })
-            }
+            Some(ScheduledPromptRunOutcome::Queued) => Ok(ScheduledExistingChatOutcome::Queued {
+                chat_id,
+                entry_id: "fixture-entry".into(),
+            }),
             Some(ScheduledPromptRunOutcome::SkippedBusy) => {
                 Ok(ScheduledExistingChatOutcome::SkippedBusy { chat_id })
             }

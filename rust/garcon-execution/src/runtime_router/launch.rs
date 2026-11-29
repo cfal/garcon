@@ -1,6 +1,8 @@
 //! Registry-backed start, resume, and turn control. A lost launch reply leaves
 //! the same run active for its captured producer binding to settle.
 
+mod compaction;
+
 use std::{
     error::Error,
     rc::{Rc, Weak},
@@ -188,7 +190,7 @@ impl RegisteredTurnRunner {
             let prepared = self.transcript().prepare_prompt(chat, prompt, &options, deadline).await?;
             Self::assert_admission(&options)?;
             let PreparedAgentPrompt::Dispatch { prompt, outbound_prompt, attachments, excluded_ordinals, view_id, submission } = prepared else { return Ok(()); };
-            let (lease, run_id) = self.begin(chat, &entry, &options, TurnCommandType::ChatStart, &view_id)?;
+            let (lease, run_id) = self.begin(chat, &entry, &options, TurnCommandType::ChatStart, Some(&view_id))?;
             state.id = Some(run_id.clone());
             Self::assert_admission(&options)?;
             let on_compaction = || {
@@ -271,8 +273,13 @@ impl RegisteredTurnRunner {
                 return Ok(());
             };
             Self::assert_admission(&options)?;
-            let (lease, run_id) =
-                self.begin(chat, &entry, &options, TurnCommandType::AgentRun, &view_id)?;
+            let (lease, run_id) = self.begin(
+                chat,
+                &entry,
+                &options,
+                TurnCommandType::AgentRun,
+                Some(&view_id),
+            )?;
             state.id = Some(run_id.clone());
             let call = sending(&options, None);
             let context = self
@@ -349,7 +356,7 @@ impl RegisteredTurnRunner {
         entry: &ChatRegistryEntry,
         options: &RunAgentTurnOptions,
         default_command: TurnCommandType,
-        view_id: &str,
+        view_id: Option<&str>,
     ) -> ExecutionOperationResult<(Rc<ProducerLease>, String)> {
         let ids = TurnOperationIds {
             client_request_id: options.client_request_id.as_deref(),
@@ -363,16 +370,23 @@ impl RegisteredTurnRunner {
             || (self.options.new_id)(),
         )?;
         let sessions = self.options.registry.runtime_sessions();
-        let lease = sessions.producer(chat)?;
         let mut metadata = operation_metadata(&operation);
-        metadata.execution_snapshot = Some(TurnExecutionSnapshot {
-            agent_id: entry.agent_id.clone(),
-            executor_id: effective_executor_id(entry.executor_id.as_deref()),
-            project_path: entry.project_path.clone(),
-            transcript_view_id: view_id.into(),
-            producer_lease: lease.clone(),
-        });
-        self.options.registry.events().track_turn(chat, &metadata)?;
+        let events = self.options.registry.events();
+        let lease = if let Some(view_id) = view_id {
+            let lease = sessions.producer(chat)?;
+            metadata.execution_snapshot = Some(TurnExecutionSnapshot {
+                agent_id: entry.agent_id.clone(),
+                executor_id: effective_executor_id(entry.executor_id.as_deref()),
+                project_path: entry.project_path.clone(),
+                transcript_view_id: view_id.into(),
+                producer_lease: lease.clone(),
+            });
+            events.track_turn(chat, &metadata)?;
+            lease
+        } else {
+            events.track_turn(chat, &metadata)?;
+            sessions.producer(chat)?
+        };
         let admission = options.execution_admission.clone();
         let run_id =
             sessions.begin_run(chat, &operation.turn_id, self.bindings.clone(), move || {

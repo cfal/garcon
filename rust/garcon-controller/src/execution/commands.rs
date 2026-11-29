@@ -3,6 +3,8 @@ use std::{ops::Deref, rc::Rc};
 use async_trait::async_trait;
 use garcon_base::log::create_logger;
 use garcon_chats::{
+    agent_ownership_journal::AgentOwnershipJournal,
+    carryover::{compaction::CarryOverCompaction, prepared_store::PreparedCarryoverStore},
     chat_list_projector::ChatListProjector,
     chat_tag_mutation_service::{
         ChatTagMutationService, TagArchiveState, TagBoardCatalog, TagCatalogLease,
@@ -11,6 +13,9 @@ use garcon_chats::{
 };
 use garcon_contract::chat_boards::ChatBoardCatalog;
 use garcon_execution::{
+    agent_handoff_service::{AgentHandoffOptions, AgentHandoffService, HandoffRuntimePorts},
+    agent_handoff_target::AgentHandoffTargetResolver,
+    agent_registry::AgentRegistry,
     command_support::CommandSupport,
     preamble_selection::StoredPreambleSelection,
     queue_commands::QueueCommands,
@@ -35,6 +40,7 @@ pub struct ExecutionHandles {
     pub steer_commands: Rc<SteerCommands>,
     pub start_commands: Rc<StartCommands>,
     pub chat_tags: Rc<ChatTagMutationService>,
+    pub handoffs: Rc<AgentHandoffService>,
 }
 
 impl Deref for ExecutionHandles {
@@ -60,11 +66,50 @@ pub(crate) struct CommandSurface {
     pub projector: Rc<ChatListProjector>,
     pub preambles: Rc<StoredPreambleSelection>,
     pub boards: Rc<ChatBoardService>,
+    pub handoffs: HandoffSurface,
+}
+
+type NotifyHandoff = dyn Fn(&str) -> ExecutionOperationResult<()>;
+
+pub(crate) struct HandoffSurface {
+    pub ownership: Rc<AgentOwnershipJournal>,
+    pub compaction: Rc<dyn CarryOverCompaction>,
+    pub prepared: Rc<PreparedCarryoverStore>,
+    pub on_committed: Rc<NotifyHandoff>,
 }
 
 impl ExecutionRuntimeHandles {
     pub(crate) fn bind_commands(self, surface: CommandSurface) -> ExecutionHandles {
         let new_id: Rc<dyn Fn() -> String> = Rc::new(|| uuid::Uuid::new_v4().to_string());
+        let handoffs = AgentHandoffService::new(AgentHandoffOptions {
+            registry: surface.support.chats.clone(),
+            resolver: AgentHandoffTargetResolver::new(
+                self.directory.clone(),
+                Rc::new({
+                    let manager = self.manager.clone();
+                    move |project, executor, options| {
+                        let manager = manager.clone();
+                        Box::pin(async move {
+                            manager
+                                .inspect_project(project, Some(&executor), Some(options))
+                                .await
+                        })
+                    }
+                }),
+                self.endpoints.clone(),
+                self.catalog.clone(),
+            ),
+            ownership: surface.handoffs.ownership,
+            ledger: surface.ledger.clone(),
+            store: surface.transcripts.clone(),
+            carryover: surface.handoffs.compaction,
+            prepared: surface.handoffs.prepared,
+            runtime: Rc::new(HandoffRuntime {
+                registry: self.registry.clone(),
+                on_committed: surface.handoffs.on_committed,
+            }),
+            new_ownership_epoch: None,
+        });
         let chat_tags = ChatTagMutationService::new(
             surface.support.chats.clone(),
             surface.support.chat_mutation_lock.clone(),
@@ -124,6 +169,7 @@ impl ExecutionRuntimeHandles {
             steer_commands,
             start_commands,
             chat_tags,
+            handoffs,
         }
     }
 }
@@ -131,6 +177,22 @@ impl ExecutionRuntimeHandles {
 struct BoardCatalog(Rc<ChatBoardService>);
 struct BoardLease<'a>(CatalogRevisionLease<'a>);
 struct ArchiveState(Rc<SettingsStore>);
+
+struct HandoffRuntime {
+    registry: Rc<AgentRegistry>,
+    on_committed: Rc<NotifyHandoff>,
+}
+
+#[async_trait(?Send)]
+impl HandoffRuntimePorts for HandoffRuntime {
+    async fn reopen_producer(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        self.registry.runtime_sessions().reopen_producer(chat_id)
+    }
+
+    async fn on_committed(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        (self.on_committed)(chat_id)
+    }
+}
 
 impl TagCatalogLease for BoardLease<'_> {
     fn catalog(&self) -> &ChatBoardCatalog {
