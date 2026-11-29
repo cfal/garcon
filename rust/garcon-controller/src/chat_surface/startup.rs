@@ -24,6 +24,7 @@ use garcon_chats::{
         segments::{archived_logical_count, carry_over_revision},
         transcript_store::{CarryOverTranscriptStore, CarryOverTranscriptStoreOptions},
     },
+    chat_parent_mutation_service::ChatParentMutationService,
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
     native_activity::OperationalNotice,
     store::{ChatRegistry, ChatRegistryOptions, ReferenceLease, RetainReferences},
@@ -111,6 +112,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) terminals: Rc<TerminalController>,
     pub(crate) boards: Rc<ChatBoardService>,
     pub(crate) execution: ExecutionHandles,
+    pub(crate) parents: Rc<ChatParentMutationService>,
     pub(crate) activities: Rc<ActivityTracker>,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
@@ -123,6 +125,7 @@ pub(crate) struct StartedChatSurface {
     search: SearchSurface,
     off_permissions: Box<dyn Fn()>,
     settings_changes: Subscription,
+    metadata_changes: Subscription,
     order_tasks: TaskTracker,
     startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
@@ -388,7 +391,7 @@ pub(crate) async fn start_chat_surface(
         support: CommandSupport {
             chats: chats.clone(),
             adoption: execution.adoption.clone(),
-            chat_mutation_lock: opened.chat_mutation_lock,
+            chat_mutation_lock: opened.chat_mutation_lock.clone(),
             now: Rc::new(performance_now_ms),
         },
         ledger: ledger.clone(),
@@ -423,6 +426,10 @@ pub(crate) async fn start_chat_surface(
         },
     };
     let execution = execution.bind_commands(commands);
+    let parents = Rc::new(ChatParentMutationService::new(
+        chats.clone(),
+        opened.chat_mutation_lock,
+    ));
     artifacts.bind_share_revocation(&chats, logger.clone());
     events.observe({
         let wiring = Rc::downgrade(&wiring);
@@ -490,6 +497,7 @@ pub(crate) async fn start_chat_surface(
         clock,
     });
     let settings_changes = super::settings_changes::wire_settings_changes(&settings, &sockets);
+    let metadata_changes = super::metadata_changes::wire_metadata_changes(&chats, &wiring);
     Ok(StartedChatSurface {
         routes,
         fork_handoff,
@@ -499,6 +507,7 @@ pub(crate) async fn start_chat_surface(
         terminals,
         boards,
         execution,
+        parents,
         activities,
         chats,
         ownership: opened.ownership,
@@ -511,6 +520,7 @@ pub(crate) async fn start_chat_surface(
         search,
         off_permissions,
         settings_changes,
+        metadata_changes,
         order_tasks,
         startup_tasks,
         logger,
@@ -665,6 +675,7 @@ impl StartedChatSurface {
         self.order_tasks.close();
         self.order_tasks.wait().await;
         drop(self.settings_changes);
+        drop(self.metadata_changes);
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.reader.close();

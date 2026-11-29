@@ -284,6 +284,35 @@ impl RegistryWriter for FaultWriter {
 }
 
 #[tokio::test]
+async fn dropping_a_scoped_listener_removes_only_its_registration() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = directory();
+            let registry = ChatRegistry::open(directory.path()).await.unwrap();
+            let calls = Rc::new(Cell::new(0));
+            let listener = Rc::new({
+                let calls = calls.clone();
+                move |_: &RegistryEvent| {
+                    calls.set(calls.get() + 1);
+                    Ok(())
+                }
+            });
+            let first = registry.subscribe_scoped(listener.clone());
+            let second = registry.subscribe_scoped(listener);
+            add(&registry, LOCAL);
+            assert_eq!(calls.get(), 2);
+            drop(first);
+            add(&registry, REMOTE);
+            assert_eq!(calls.get(), 3);
+            drop(second);
+            add(&registry, THIRD);
+            assert_eq!(calls.get(), 3);
+            registry.flush().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn phased_faults_separate_rejected_intents_from_renamed_uncertain_candidates() {
     LocalSet::new().run_until(async {
         let directory = directory();
