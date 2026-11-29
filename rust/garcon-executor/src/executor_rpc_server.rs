@@ -512,7 +512,8 @@ impl ExecutorRpcServer {
                 }))
             }
             "execution.start" => {
-                let request: AgentStartRequestV5 = decode_opaque(request).map_err(invalid)?;
+                let mut request: AgentStartRequestV5 = decode_opaque(request).map_err(invalid)?;
+                request.prompt_had_unpaired_surrogate = call.prompt_had_unpaired_surrogate;
                 let producer_binding = request.context.producer_binding.clone();
                 let run_id = request.context.run_id.clone();
                 reply(
@@ -532,7 +533,8 @@ impl ExecutorRpcServer {
                 )
             }
             "execution.resume" | "compaction.compact" => {
-                let request: AgentResumeRequestV5 = decode_opaque(request).map_err(invalid)?;
+                let mut request: AgentResumeRequestV5 = decode_opaque(request).map_err(invalid)?;
+                request.prompt_had_unpaired_surrogate = call.prompt_had_unpaired_surrogate;
                 let producer_binding = request.context.producer_binding.clone();
                 let run_id = request.context.run_id.clone();
                 let launch = LaunchRequest {

@@ -1,5 +1,8 @@
 //! Browser Git calls use the same service for Local and remote repositories.
 
+mod generation;
+mod generation_selection;
+mod generation_text;
 mod request_fields;
 mod review;
 
@@ -28,6 +31,7 @@ use crate::{
 };
 
 use super::git_http_error::git_route_failure;
+pub use generation::{GitGenerationRoutes, create_git_generation_routes};
 use request_fields::{GitInputError, number_in_range, read_input};
 
 pub fn create_git_routes(executors: Rc<ExecutorManager>, budget_ms: f64) -> RouteMap<Route> {

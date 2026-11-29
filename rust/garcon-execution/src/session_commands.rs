@@ -151,35 +151,12 @@ impl SessionCommands {
             LedgerAcceptResult::Duplicate { record }
         } else {
             self.assert_run_selection(&input)?;
-            self.ledger
-                .accept(&LedgerAcceptInput {
-                    command_type: "agent-run".into(),
-                    chat_id: chat_id.into(),
-                    client_request_id: request.into(),
-                    payload,
-                    turn_id: Some((self.new_id)()),
-                    entry_id: None,
-                })
-                .await?
+            self.accept_http_run(&input, request, payload).await?
         };
         let accepted = self
             .schedule_accepted_http_run_locked(
                 accepted,
-                ScheduleAcceptedHttpRun {
-                    content: input.command.clone(),
-                    client_message_id: message.into(),
-                    options: RunAgentTurnOptions {
-                        images: input.images.clone(),
-                        transcript_view_id: Some(input.transcript_view_id.clone()),
-                        excluded_resend_ordinals: run_exclusions(&input),
-                        command_type: Some(TurnCommandType::AgentRun),
-                        ..run_options_for_command(&input)
-                    },
-                    user_message_presentation: input.user_message_presentation.clone(),
-                    admission_deadline: Some(deadline),
-                    preparation: None,
-                    handoff: false,
-                },
+                direct_http_run(&input, message, Some(deadline)),
             )
             .await?;
         let response = AgentTurnCommandResponse {
@@ -188,6 +165,47 @@ impl SessionCommands {
             chat: OptionalNullable::ABSENT,
         };
         Ok(self.apply_post_admission_tags(response, &input).await)
+    }
+
+    /// Admits a prepared non-handoff request directly through the command
+    /// ledger. The caller holds the mutation lock and has validated selection
+    /// and transcript view; this does not apply the browser replay policy.
+    pub async fn submit_http_run_locked(
+        &self,
+        input: &AgentRunCommandRequest,
+        admission_deadline: Option<f64>,
+    ) -> ExecutionOperationResult<AgentTurnAcknowledgement> {
+        if input.handoff.is_some() {
+            return Err(RunRequiresHandoff.into());
+        }
+        let request = require_request_id(&input.client_request_id)?;
+        let message = require_message_id(&input.client_message_id)?;
+        let payload = agent_run_command_payload(input, message)?;
+        let accepted = self.accept_http_run(input, request, payload).await?;
+        self.schedule_accepted_http_run_locked(
+            accepted,
+            direct_http_run(input, message, admission_deadline),
+        )
+        .await
+    }
+
+    async fn accept_http_run(
+        &self,
+        input: &AgentRunCommandRequest,
+        request: &str,
+        payload: Opaque,
+    ) -> ExecutionOperationResult<LedgerAcceptResult> {
+        Ok(self
+            .ledger
+            .accept(&LedgerAcceptInput {
+                command_type: "agent-run".into(),
+                chat_id: input.chat_id.to_string(),
+                client_request_id: request.into(),
+                payload,
+                turn_id: Some((self.new_id)()),
+                entry_id: None,
+            })
+            .await?)
     }
 
     /// Schedules a ledger acceptance while the caller holds the affected chat
@@ -414,7 +432,7 @@ impl SessionCommands {
         Ok(())
     }
 
-    async fn apply_post_admission_tags(
+    pub(crate) async fn apply_post_admission_tags(
         &self,
         mut response: AgentTurnCommandResponse,
         input: &AgentRunCommandRequest,
@@ -453,6 +471,28 @@ impl SessionCommands {
     }
 }
 
+fn direct_http_run(
+    input: &AgentRunCommandRequest,
+    message: &str,
+    admission_deadline: Option<f64>,
+) -> ScheduleAcceptedHttpRun {
+    ScheduleAcceptedHttpRun {
+        content: input.command.clone(),
+        client_message_id: message.into(),
+        options: RunAgentTurnOptions {
+            images: input.images.clone(),
+            transcript_view_id: Some(input.transcript_view_id.clone()),
+            excluded_resend_ordinals: run_exclusions(input),
+            command_type: Some(TurnCommandType::AgentRun),
+            ..run_options_for_command(input)
+        },
+        user_message_presentation: input.user_message_presentation.clone(),
+        admission_deadline,
+        preparation: None,
+        handoff: false,
+    }
+}
+
 fn requested<'a>(input: &'a OptionalNullable<String>, stored: Option<&'a str>) -> Option<&'a str> {
     if input.is_absent() {
         stored
@@ -485,7 +525,7 @@ fn replay_direct(
     Ok(Some(record))
 }
 
-async fn with_current_execution_control(
+pub(crate) async fn with_current_execution_control(
     queue: &dyn ChatExecutionCommands,
     chat: &str,
     error: Box<dyn Error>,

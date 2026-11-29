@@ -3,6 +3,7 @@
 use std::error::Error;
 
 use garcon_base::errors::error_metadata;
+pub(crate) use garcon_base::generation_limits::abort_error;
 pub use garcon_base::generation_limits::{
     GENERATION_PROVIDER_TIMEOUT_MS, GenerationRequestSignal, create_generation_request_signal,
 };

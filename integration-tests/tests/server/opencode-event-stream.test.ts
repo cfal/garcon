@@ -1,6 +1,5 @@
 import { existsSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { isRecord } from '../../../common/json.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import {
   withIntegrationFixture,
@@ -23,6 +22,7 @@ import {
   startScriptedOpenCodeTestEnvironment,
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
+import { droppedTranscriptSinkWarnings } from '../../support/transcript-sink-warnings.js';
 
 // Locks the 119ecb4f transport contracts against the real pinned binary through the
 // supervisor's reverse proxy: readiness waits for the connected frame and a transient event
@@ -265,7 +265,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
       });
       const dropLogLines = fixture.executionLogs.slice(dropLogCursor);
       const dropLogs = dropLogLines.join('\n');
-      expect(droppedTranscriptSinkWarnings(dropLogLines).filter(fields => (
+      expect(droppedTranscriptSinkWarnings(dropLogLines, 'opencode').filter(fields => (
         fields.chatId === staleChatId && fields.eventType === 'rows'
       ))).toHaveLength(1);
       expect(dropLogs).not.toContain(staleReply);
@@ -291,26 +291,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
     }, withScriptedOpenCode());
   }, 120_000);
 });
-
-function droppedTranscriptSinkWarnings(lines: readonly string[]): Record<string, unknown>[] {
-  const warning = '[agent-integration:opencode] Dropped a provider event for an unavailable transcript sink';
-  return lines.flatMap<Record<string, unknown>>((line, index) => {
-    const offset = line.indexOf(warning);
-    if (offset < 0) return [];
-    const fields = line.slice(offset + warning.length).trim();
-    if (fields === '{') {
-      const block = lines.slice(index + 1, index + 6)
-        .map(next => next.replace(/^\[(stdout|stderr)\] /, ''))
-        .join('\n');
-      return [{
-        chatId: /^\s*chatId: "([^"]+)"/m.exec(block)?.[1],
-        eventType: /^\s*eventType: "([^"]+)"/m.exec(block)?.[1],
-      }];
-    }
-    const value: unknown = JSON.parse(fields);
-    return isRecord(value) ? [value] : [];
-  });
-}
 
 function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
   if (!environment) throw new Error('Scripted OpenCode environment was not initialized.');

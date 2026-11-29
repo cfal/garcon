@@ -1,0 +1,12 @@
+{"fn":"replayDisposition","args":[true,"claude","source-epoch","accepted",false]}
+{"fn":"replayDisposition","args":[true,"codex","target-epoch","accepted",false]}
+{"fn":"replayDisposition","args":[true,null,null,"accepted",false]}
+{"fn":"replayDisposition","args":[true,"codex","target-epoch","failed",true]}
+{"fn":"replayDisposition","args":[true,"claude","target-epoch","failed",true]}
+{"fn":"replayDisposition","args":[true,"codex","source-epoch","failed",true]}
+{"fn":"replayDisposition","args":[true,"codex",null,"failed",true]}
+{"fn":"replayDisposition","args":[false,"codex","target-epoch","failed",true]}
+{"fn":"replayDisposition","args":[false,"codex","source-epoch","accepted",false]}
+{"fn":"replayDisposition","args":[true,"codex","source-epoch","finished",false]}
+{"fn":"replayDisposition","args":[true,"codex","source-epoch","running",false]}
+{"fn":"replayDisposition","args":[true,"codex","source-epoch","failed",false]}

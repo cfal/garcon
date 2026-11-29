@@ -7,7 +7,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use futures::{StreamExt, TryStreamExt, future::Either, stream};
+use futures::{StreamExt, TryStreamExt, stream};
 use garcon_agents_common::execution::{
     producer_adapter::failure_detail,
     resource_table::{AgentResourceTable, DEFAULT_AGENT_RESOURCE_LIMIT},
@@ -638,12 +638,11 @@ impl AgentExecutionV5 for ShellExecution {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let has_extra_input = !request.attachments.is_empty() || request.carried_context.is_some();
-        let prompt_had_unpaired_surrogate = prompt_had_unpaired_surrogate(Either::Left(&request));
         self.launch(
             Request {
                 context: request.context,
                 prompt: request.prompt,
-                prompt_had_unpaired_surrogate,
+                prompt_had_unpaired_surrogate: request.prompt_had_unpaired_surrogate,
                 resume: false,
             },
             || Ok((self.0.new_id)()),
@@ -659,12 +658,11 @@ impl AgentExecutionV5 for ShellExecution {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let has_extra_input = !request.attachments.is_empty();
-        let prompt_had_unpaired_surrogate = prompt_had_unpaired_surrogate(Either::Right(&request));
         self.launch(
             Request {
                 context: request.context,
                 prompt: request.prompt,
-                prompt_had_unpaired_surrogate,
+                prompt_had_unpaired_surrogate: request.prompt_had_unpaired_surrogate,
                 resume: true,
             },
             || {
@@ -863,13 +861,6 @@ fn check_caller(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
         Some(signal) => check_signal(signal),
         None => Ok(()),
     }
-}
-
-fn prompt_had_unpaired_surrogate(
-    _request: Either<&AgentStartRequestV5, &AgentResumeRequestV5>,
-) -> bool {
-    // Worker registration waits for the typed fact from raw JSON decoding.
-    false
 }
 
 fn busy() -> AgentIntegrationError {

@@ -10,7 +10,10 @@ use garcon_contract::{
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
-    execution_v5::{AgentExecutionContextV5, AgentExecutionSubmission, AgentStartRequestV5},
+    execution_v5::{
+        AgentExecutionContextV5, AgentExecutionSubmission, AgentResumeRequestV5,
+        AgentStartRequestV5,
+    },
     integration::AgentIntegrationClass,
     native_history::AgentHistoryImportRequest,
     producer::{
@@ -45,7 +48,7 @@ async fn retains_exact_input_inert_streams_and_status_without_duplicate_live_inp
         .run_until(async {
             run(
                 "sh",
-                "/md printf '<garcon-get-chat-id />\\n'; printf diagnostic >&2\n ",
+                "/md printf '<garcon-get-chat-id />\\n'; printf diagnostic >&2 # \u{fffd}\n ",
                 InputFormat::Plain,
             )
             .await;
@@ -116,23 +119,24 @@ async fn run(model: &str, prompt: &str, format: InputFormat) {
         carried_context: None,
     };
     if model == "sh" {
-        let error = integration
-            .execution
-            .start(
-                AgentStartRequestV5 {
-                    prompt: "printf should-not-run\0".to_owned(),
-                    ..start.clone()
-                },
-                None,
-            )
-            .await
-            .unwrap_err();
-        let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
-        assert_eq!(error.code, AgentIntegrationErrorCode::INVALID_SETTINGS);
-        assert_eq!(
-            error.to_string(),
-            "A non-empty, well-formed Unicode shell command without NUL bytes is required."
-        );
+        for (prompt, prompt_had_unpaired_surrogate) in [
+            ("printf should-not-run\0", false),
+            ("touch should-not-exist; # \u{fffd}", true),
+        ] {
+            let error = integration
+                .execution
+                .start(
+                    AgentStartRequestV5 {
+                        prompt: prompt.to_owned(),
+                        prompt_had_unpaired_surrogate,
+                        ..start.clone()
+                    },
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert_invalid_source(error.as_ref());
+        }
         assert!(
             integration
                 .execution
@@ -152,7 +156,13 @@ async fn run(model: &str, prompt: &str, format: InputFormat) {
                 .is_none()
         );
         assert!(events.try_recv().is_err());
+        assert!(!root.path().join("should-not-exist").exists());
     }
+    let resume_context = AgentExecutionContextV5 {
+        run_id: "synthetic-resume".into(),
+        submission: None,
+        ..start.context.clone()
+    };
     integration.execution.start(start, None).await.unwrap();
 
     let mut session = None;
@@ -236,6 +246,24 @@ async fn run(model: &str, prompt: &str, format: InputFormat) {
             matches!(&loaded.last().unwrap().message, ChatMessage::CommandResult(result)
             if result.result.exit_code == Some(0))
         );
+        let error = integration
+            .execution
+            .resume(
+                AgentResumeRequestV5 {
+                    context: resume_context,
+                    agent_session_id: request.chat.agent_session_id.clone().unwrap(),
+                    native_session: request.chat.native_session.clone(),
+                    prompt: "touch should-not-exist; # \u{fffd}".into(),
+                    prompt_had_unpaired_surrogate: true,
+                    attachments: Vec::new(),
+                },
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_invalid_source(error.as_ref());
+        assert!(events.try_recv().is_err());
+        assert!(!root.path().join("should-not-exist").exists());
     } else {
         assert_eq!(loaded.len(), 1);
     }
@@ -243,4 +271,13 @@ async fn run(model: &str, prompt: &str, format: InputFormat) {
     assert_eq!(loaded, reload);
     unsubscribe();
     integration.lifecycle.stop().await.unwrap();
+}
+
+fn assert_invalid_source(error: &(dyn std::error::Error + 'static)) {
+    let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+    assert_eq!(error.code, AgentIntegrationErrorCode::INVALID_SETTINGS);
+    assert_eq!(
+        error.to_string(),
+        "A non-empty, well-formed Unicode shell command without NUL bytes is required."
+    );
 }
