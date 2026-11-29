@@ -1,8 +1,9 @@
 use std::{
     cell::{Cell, RefCell},
-    rc::{Rc, Weak},
+    rc::Rc,
 };
 
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_interface::{
     producer::{AgentProducerEvent, AgentProducerSink},
     resources::ExecutorResult,
@@ -18,7 +19,7 @@ pub struct ProducerLease {
     closed: Cell<bool>,
     publish: Box<Publish>,
     on_close: RefCell<Option<Box<OnClose>>>,
-    listeners: RefCell<Vec<Rc<ProducerClosedListener>>>,
+    listeners: ListenerSet<ProducerClosedListener>,
 }
 
 impl ProducerLease {
@@ -30,7 +31,7 @@ impl ProducerLease {
             closed: Cell::new(false),
             publish: Box::new(publish),
             on_close: RefCell::new(Some(Box::new(on_close))),
-            listeners: RefCell::new(Vec::new()),
+            listeners: ListenerSet::default(),
         })
     }
 
@@ -42,27 +43,13 @@ impl ProducerLease {
         self.closed.get()
     }
 
-    pub fn on_closed(
-        self: &Rc<Self>,
-        listener: Rc<ProducerClosedListener>,
-    ) -> ExecutorResult<impl Fn() + use<>> {
+    pub fn on_closed(&self, listener: Rc<ProducerClosedListener>) -> ExecutorResult<Subscription> {
         if self.closed() {
             listener()?;
+            Ok(Subscription::new(|| {}))
         } else {
-            let mut listeners = self.listeners.borrow_mut();
-            if !listeners.iter().any(|prior| Rc::ptr_eq(prior, &listener)) {
-                listeners.push(Rc::clone(&listener));
-            }
+            Ok(self.listeners.subscribe_unique(listener))
         }
-        let lease: Weak<Self> = Rc::downgrade(self);
-        Ok(move || {
-            if let Some(lease) = lease.upgrade() {
-                lease
-                    .listeners
-                    .borrow_mut()
-                    .retain(|prior| !Rc::ptr_eq(prior, &listener));
-            }
-        })
     }
 
     pub fn close(&self) -> ExecutorResult<()> {
@@ -73,19 +60,10 @@ impl ProducerLease {
         if let Some(on_close) = on_close {
             on_close(self)?;
         }
-        let initial_listeners = self.listeners.borrow().clone();
-        for listener in initial_listeners {
-            // A listener can unsubscribe a later one before its turn.
-            let subscribed = self
-                .listeners
-                .borrow()
-                .iter()
-                .any(|entry| Rc::ptr_eq(entry, &listener));
-            if subscribed {
-                listener()?;
-            }
+        for listener in self.listeners.iter_live() {
+            listener()?;
         }
-        drop(self.listeners.take());
+        self.listeners.clear();
         Ok(())
     }
 }

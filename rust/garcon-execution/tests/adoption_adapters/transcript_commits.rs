@@ -67,7 +67,7 @@ async fn an_abandoned_run_delivers_transcript_unavailable_to_failure_listeners()
             .expect("the abandoned run should have published a failure").unwrap();
         assert_eq!(failure, (CHAT.into(), "Transcript storage failed. Check server storage and restart the server before continuing this chat.".into(), "TRANSCRIPT_UNAVAILABLE".into(), Some(RUN.into())));
         assert!(registry.events().get_active_turn(CHAT).is_none());
-        off();
+        drop(off);
         ledger.close().unwrap();
     }).await;
 }
@@ -154,8 +154,8 @@ async fn committed_terminal_waits_for_transcript_fanout_and_command_result() {
         release.send(()).unwrap();
         finished.notified().await;
         assert_eq!(*trace.borrow(), ["terminal-marked", "fanout-entered", "chat-messages", "next-transcript-listener", "agent-run-finished"]);
-        off();
-        off_terminal();
+        drop(off);
+        drop(off_terminal);
         ledger.close().unwrap();
     })).await.unwrap();
 }

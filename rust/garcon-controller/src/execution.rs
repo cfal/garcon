@@ -424,11 +424,11 @@ impl ExecutionFoundation {
             title_generator,
             session_settings,
             subscriptions: vec![
-                Subscription::new(unsubscribe_session_cache),
-                Subscription::new(unsubscribe_transcript),
+                unsubscribe_session_cache,
+                unsubscribe_transcript,
                 availability,
                 Subscription::new(unsubscribe_title),
-                Subscription::new(unsubscribe_run_ended),
+                unsubscribe_run_ended,
             ],
         })
     }

@@ -13,6 +13,7 @@ use garcon_base::{
     domain_error::DomainError,
     errors::{NamedError, error_metadata},
     event_loop_stalls::ActivityTracker,
+    subscription::Subscription,
 };
 use garcon_contract::{
     chat_search::{
@@ -147,7 +148,7 @@ pub struct TranscriptSearchController {
     closed: Cell<bool>,
     enable_abort: RefCell<Option<CancellationToken>>,
     admissions: RefCell<Admissions>,
-    unsubscribe: RefCell<Option<Box<dyn Fn()>>>,
+    unsubscribe: RefCell<Option<Subscription>>,
     resync_tail: RefCell<Option<Tail>>,
     chat_tails: RefCell<HashMap<String, Tail>>,
     dirty: RefCell<HashSet<String>>,
@@ -697,9 +698,7 @@ impl TranscriptSearchController {
         self.enabled.set(false);
         self.cancel_enable();
         self.lifecycle_abort.cancel();
-        if let Some(unsubscribe) = self.unsubscribe.take() {
-            unsubscribe();
-        }
+        drop(self.unsubscribe.take());
         self.drain_jobs().await;
         self.deps.service.close().await;
     }
