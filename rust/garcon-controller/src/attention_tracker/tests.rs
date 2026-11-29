@@ -1,3 +1,4 @@
+use garcon_base::log::{LogLevel, LogMethod, ScopedLogger, Sink};
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::chat_types::{AssistantMessage, UserMessage};
 use garcon_interface::producer::AgentRunFailureDetail;
@@ -81,6 +82,7 @@ impl AttentionHost for Settings {
 
 struct Script {
     configured: bool,
+    delivered: bool,
     sent: RefCell<Vec<(String, String, &'static str)>>,
 }
 
@@ -93,8 +95,65 @@ impl AttentionTelegram for Script {
         self.sent
             .borrow_mut()
             .push((recipient.to_owned(), html.to_owned(), "HTML"));
-        Box::pin(std::future::ready(true))
+        Box::pin(std::future::ready(self.delivered))
     }
+}
+
+#[derive(Clone, Default)]
+struct DeliveryLog(Rc<RefCell<Vec<(LogMethod, String)>>>);
+
+impl Sink for DeliveryLog {
+    fn write(&self, method: LogMethod, line: &str) {
+        self.0.borrow_mut().push((method, line.to_owned()));
+    }
+}
+
+#[tokio::test]
+async fn logs_the_garcon_chat_id_when_telegram_delivery_fails() {
+    LocalSet::new()
+        .run_until(async {
+            let recipient = "telegram-recipient-1";
+            let chat = "garcon-chat-1";
+            let script = Rc::new(Script {
+                configured: true,
+                delivered: false,
+                sent: RefCell::default(),
+            });
+            let logs = DeliveryLog::default();
+            let mut tracker = AttentionTracker::new(
+                Rc::new(Settings {
+                    recipient: Some(recipient.into()),
+                    ..Settings::default()
+                }),
+                script.clone(),
+            );
+            tracker.logger = Rc::new(ScopedLogger::with_sink(
+                "notifications:attention-tracker",
+                LogLevel::Debug,
+                logs.clone(),
+            ));
+            event(
+                &tracker,
+                Action {
+                    chat: Some(chat.into()),
+                    event: Event::Finished { text: None, turn: None },
+                },
+            );
+            tracker.chat_idle(chat);
+            tracker.stop();
+            tracker.drain().await;
+
+            let sent = script.sent.borrow();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].0, recipient);
+            assert_eq!(
+                *logs.0.borrow(),
+                [(LogMethod::Warn, format!(
+                    "[notifications:attention-tracker] attention: telegram delivery failed for chat {chat}"
+                ))]
+            );
+        })
+        .await;
 }
 
 struct ParkedDelivery {
@@ -347,6 +406,7 @@ fn original_attention_tracker_cases_match() {
                 serde_json::from_value(unknown(function, args.get(1))?.into_owned()).unwrap();
             let script = Rc::new(Script {
                 configured: settings.configured.unwrap_or(true),
+                delivered: true,
                 sent: RefCell::default(),
             });
             let tracker = AttentionTracker::new(Rc::new(settings), script.clone());
