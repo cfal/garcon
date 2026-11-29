@@ -5,7 +5,6 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
-    http_body::{JsonBodyError, parse_json_body},
     http_error::{JsonErrorResponseError, json_error, json_error_from_unknown},
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
 };
@@ -23,7 +22,7 @@ use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
 };
 
 const TELEGRAM_LINK_POLL_SECONDS: f64 = 20.0;
@@ -77,17 +76,7 @@ pub fn create_telegram_routes(services: TelegramRouteServices) -> RouteMap<Route
             async move {
                 let raw = match body {
                     Body::Ignored => Value::Null,
-                    Body::Json => match parse_json_body(request).await {
-                        Ok(raw) => raw,
-                        Err(JsonBodyError::Malformed(_)) => {
-                            return Ok(
-                                json_error("Malformed JSON", 400.0, None, None, None)?.map(Some)
-                            );
-                        }
-                        Err(JsonBodyError::Read(error)) => {
-                            return Err(error as Box<dyn std::error::Error>);
-                        }
-                    },
+                    Body::Json => read_json_body(request).await?,
                 };
                 handle(&services, action, &raw).await
             }
@@ -130,12 +119,20 @@ async fn handle(services: &TelegramRouteServices, action: Action, raw: &Value) -
     use Action::*;
     match action {
         Test => reply_to_test(test(services).await),
-        TokenTest => reply(token_test(services, &as_json_body(raw)).await),
-        PutToken => reply(put_token(services, &as_json_body(raw)).await),
-        DeleteToken => reply(delete_token(services).await),
+        TokenTest => token_test(services, &as_json_body(raw))
+            .await
+            .or_else(|error| unknown_error_response(error.as_ref())),
+        PutToken => put_token(services, &as_json_body(raw))
+            .await
+            .or_else(|error| unknown_error_response(error.as_ref())),
+        DeleteToken => delete_token(services)
+            .await
+            .or_else(|error| unknown_error_response(error.as_ref())),
         Link => reply_or_corrupt(link(services).await),
         Resolve => reply_or_corrupt(resolve(services).await),
-        DeleteRecipient => reply(delete_recipient(services).await),
+        DeleteRecipient => delete_recipient(services)
+            .await
+            .or_else(|error| unknown_error_response(error.as_ref())),
     }
 }
 
@@ -387,19 +384,6 @@ async fn delete_recipient(services: &TelegramRouteServices) -> ExecutorResult<Ro
 
 fn as_json_body(value: &Value) -> Map<String, Value> {
     value.as_object().cloned().unwrap_or_default()
-}
-
-// `jsonErrorFromUnknown(error)`: a failure of the handler itself.
-fn reply(result: ExecutorResult<RouteResponse>) -> RouteResult {
-    match result {
-        Ok(response) => Ok(response),
-        Err(error) => {
-            Ok(
-                json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?
-                    .map(Some),
-            )
-        }
-    }
 }
 
 // The test route answers a notifier failure with the status its message asks for.

@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError, errors::ErrorInput, executor_disconnect::as_agent_integration_error,
-    http_body::fetch_header_value, http_error::json_error_from_unknown,
+    domain_error::DomainError, executor_disconnect::as_agent_integration_error,
+    http_body::fetch_header_value,
 };
 use garcon_contract::{
     agent_auth::LOGIN_INSTANCE_QUERY,
@@ -40,7 +40,7 @@ use super::{
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResponse, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, unknown_error_response},
 };
 
 #[async_trait(?Send)]
@@ -78,10 +78,7 @@ pub fn create_models_routes(
                     let error = error
                         .downcast_ref::<CatalogSnapshotError>()
                         .map_or(error.as_ref(), CatalogSnapshotError::as_error);
-                    Ok(
-                        json_error_from_unknown(ErrorInput::Error(error), None, None, None)?
-                            .map(Some),
-                    )
+                    unknown_error_response(error)
                 }
             }
         }

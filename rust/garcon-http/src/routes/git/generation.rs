@@ -4,10 +4,8 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::DomainError,
-    errors::ErrorInput,
     executor_disconnect::as_agent_call_error,
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::{json_error, json_error_from_unknown},
+    http_error::json_error,
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -42,7 +40,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body, unknown_error_response},
     listener::HttpRequest,
 };
 
@@ -103,12 +101,9 @@ pub fn create_git_generation_routes(deps: Rc<GitGenerationRoutes>) -> RouteMap<R
 }
 
 async fn body(request: HttpRequest, url: &Url) -> Result<Value, GitInputError> {
-    let body = parse_json_body(request)
+    let body = read_json_body(request)
         .await
-        .map_err(|error| match error {
-            JsonBodyError::Malformed(_) => GitInputError::Malformed,
-            JsonBodyError::Read(error) => GitInputError::Failure(error as Box<dyn Error>),
-        })?;
+        .map_err(GitInputError::Failure)?;
     if url.query().is_some_and(|query| !query.is_empty()) {
         return Err(GitServiceError::new(
             GitServiceErrorCode::GIT_INVALID_INPUT,
@@ -206,13 +201,7 @@ async fn generate_commit(
         match descriptor {
             Ok(mode) => model.thinking_mode = mode,
             Err(error) => {
-                return Ok(json_error_from_unknown(
-                    ErrorInput::Error(error.as_ref()),
-                    None,
-                    None,
-                    None,
-                )?
-                .map(Some));
+                return unknown_error_response(error.as_ref());
             }
         }
     }

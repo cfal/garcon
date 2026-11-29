@@ -21,11 +21,13 @@ use http::{Method, StatusCode};
 use serde::Serialize;
 
 use crate::{
-    compose_routes::RouteMap, http_route_types::Route, json_route::json_response,
+    compose_routes::RouteMap,
+    http_route_types::Route,
+    json_route::{json_response, read_json_body},
     routes::executor_target::query_value,
 };
 
-use super::{command_error, read_body, relationships, validation};
+use super::{command_error, relationships, validation};
 
 #[derive(Serialize)]
 struct StopReply {
@@ -48,7 +50,7 @@ pub fn create_chat_stop_routes(
             let commands = commands.clone();
             let cancel_handoff = cancel_handoff.clone();
             async move {
-                let body = read_body(request).await?;
+                let body = read_json_body(request).await?;
                 let input = match parse_agent_stop_command_request(&body) {
                     Ok(input) => input,
                     Err(error) => return command_error(&validation(error)),
@@ -74,7 +76,7 @@ pub fn create_chat_stop_routes(
         let commands = commands.clone();
         let cancel_handoff = cancel_handoff.clone();
         async move {
-            let body = read_body(request).await?;
+            let body = read_json_body(request).await?;
             let input = match parse_agent_interrupt_and_send_command_request(&body) {
                 Ok(input) => input,
                 Err(error) => return command_error(&validation(error)),
@@ -110,7 +112,7 @@ pub fn create_chat_permission_routes(
         let agents = agents.clone();
         let transient = transient.clone();
         async move {
-            let body = read_body(request).await?;
+            let body = read_json_body(request).await?;
             let input = match parse_permission_decision_command_request(&body) {
                 Ok(input) => input,
                 Err(error) => return command_error(&validation(error)),
@@ -143,7 +145,7 @@ pub fn create_chat_compact_routes(
         let agents = agents.clone();
         let runner = runner.clone();
         async move {
-            let body = read_body(request).await?;
+            let body = read_json_body(request).await?;
             let result = async {
                 let input = parse_compact_command_request(&body).map_err(validation)?;
                 context.assert_current()?;
@@ -176,7 +178,7 @@ pub fn create_chat_delete_routes(
         let last_selected = last_selected.clone();
         let cancel_handoff = cancel_handoff.clone();
         async move {
-            let body = read_body(request).await?;
+            let body = read_json_body(request).await?;
             let in_query = query_value(&url, "chatId");
             let chat_id = body["chatId"]
                 .as_str()
