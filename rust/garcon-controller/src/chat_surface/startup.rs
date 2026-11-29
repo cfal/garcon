@@ -24,6 +24,8 @@ use garcon_chats::{
         segments::{archived_logical_count, carry_over_revision},
         transcript_store::{CarryOverTranscriptStore, CarryOverTranscriptStoreOptions},
     },
+    chat_transient_feed::ChatTransientFeedStore,
+    last_selected_chat_state::InMemoryLastSelectedChatState,
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
     native_activity::OperationalNotice,
     store::{ChatRegistry, ChatRegistryOptions, ReferenceLease, RetainReferences},
@@ -50,6 +52,7 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, clock::performance_now_ms, json::Opaque};
 use garcon_ledger::{
+    clear::TranscriptClearService,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
     store::TranscriptLedgerStore,
     view_reader::TranscriptViewReader,
@@ -66,7 +69,10 @@ use tokio_util::task::TaskTracker;
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
     carryover::CarryoverLifecycle,
-    commands::{ChatReloadOptions, chat_command_routes, chat_reload_handler},
+    commands::{
+        ChatControlServices, ChatReloadOptions, chat_clear_service, chat_command_routes,
+        chat_reload_handler,
+    },
     fork_handoff::{ForkHandoffOptions, bind_fork_handoff},
     runtime_binding::{RuntimeBindingOptions, abort_execution_on_shutdown, runtime_bindings},
     startup_events::{ChatSurfaceEvent, ChatSurfaceEvents},
@@ -117,6 +123,9 @@ pub(crate) struct StartedChatSurface {
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
+    clear: Rc<TranscriptClearService>,
+    feeds: Rc<ChatTransientFeedStore>,
+    last_selected: Rc<InMemoryLastSelectedChatState>,
     carryover: Rc<CarryoverLifecycle>,
     metadata: Rc<MetadataIndex>,
     reader: Rc<TranscriptViewReader>,
@@ -341,7 +350,7 @@ pub(crate) async fn start_chat_surface(
                     registry: execution.registry.clone(),
                     coordinator: execution.coordinator.clone(),
                     chat_mutation_lock: opened.chat_mutation_lock.clone(),
-                    unhandled_rejections,
+                    unhandled_rejections: unhandled_rejections.clone(),
                     clock: clock.clone(),
                 })),
             },
@@ -437,6 +446,12 @@ pub(crate) async fn start_chat_surface(
         },
     };
     let execution = execution.bind_commands(commands);
+    let clear = chat_clear_service(
+        &execution,
+        ledger.clone(),
+        opened.ownership.clone(),
+        unhandled_rejections,
+    );
     artifacts.bind_share_revocation(&chats, logger.clone());
     events.observe({
         let wiring = Rc::downgrade(&wiring);
@@ -517,6 +532,9 @@ pub(crate) async fn start_chat_surface(
         chats,
         ownership: opened.ownership,
         ledger,
+        clear,
+        feeds: surface.feeds,
+        last_selected: surface.last_selected,
         carryover: opened.carryover,
         metadata: surface.metadata,
         reader: surface.reader,
@@ -647,6 +665,13 @@ impl StartedChatSurface {
             &self.chats,
             &self.execution,
             self.fork_handoff.handoff.clone(),
+            ChatControlServices {
+                ownership: &self.ownership,
+                settings: &self.settings,
+                feeds: &self.feeds,
+                last_selected: &self.last_selected,
+                clear: &self.clear,
+            },
         )
     }
 

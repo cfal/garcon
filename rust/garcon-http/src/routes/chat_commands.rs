@@ -46,11 +46,20 @@ use crate::{
 };
 
 mod attachments;
+mod control;
 mod fork_handoff;
+mod reads;
+mod settings;
 mod start;
 mod steer;
 use attachments::validate_attachments;
+pub use control::{
+    create_chat_compact_routes, create_chat_delete_routes, create_chat_permission_routes,
+    create_chat_stop_routes,
+};
 pub use fork_handoff::{ForkHandoffRoutes, create_fork_handoff_routes};
+pub use reads::create_chat_command_read_routes;
+pub use settings::create_chat_settings_routes;
 pub use start::create_chat_start_routes;
 pub use steer::create_chat_steer_routes;
 
