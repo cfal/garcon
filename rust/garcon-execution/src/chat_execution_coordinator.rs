@@ -780,6 +780,14 @@ impl ChatExecutionCoordinator {
         }
         let control = self.read_chat_execution_control(chat_id).await?;
         if self.is_drain_suppressed(chat_id) {
+            // The Stop waiter rearms this drain when it lifts suppression.
+            if self.ownership.has_drain_request(chat_id)
+                && self
+                    .ownership
+                    .has_suppression(chat_id, DrainSuppressionReason::ManualStop)
+            {
+                return Ok(());
+            }
             if !has_pending_turn_input(&control) {
                 self.ownership.consume_drain_request(chat_id);
                 self.emit(CoordinatorEvent::ChatIdle(chat_id))?;

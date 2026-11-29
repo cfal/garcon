@@ -20,15 +20,13 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
             let fixture = Fixture::open_with_ledger_interrupts(workspace.path()).await;
             fixture.initialize_empty_view();
             fixture.accept_run().await;
-            fixture
+            let initial_turn = TurnIdentity {
+                turn_id: Some(TURN.into()),
+                client_request_id: Some(REQUEST.into()),
+            };
+            let reservation = fixture
                 .coordinator
-                .reserve_direct_turn(
-                    CHAT,
-                    &TurnIdentity {
-                        turn_id: Some(TURN.into()),
-                        client_request_id: Some(REQUEST.into()),
-                    },
-                )
+                .reserve_direct_turn(CHAT, &initial_turn)
                 .unwrap();
             fixture
                 .agents
@@ -45,6 +43,11 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
                 .unwrap();
             let _producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
             fixture.ledger.begin_run(CHAT, Some(TURN)).unwrap();
+            fixture
+                .coordinator
+                .complete_direct_turn(&reservation)
+                .await
+                .unwrap();
             fixture.wiring.wait_for_idle().await.unwrap();
             fixture.events.borrow_mut().clear();
 
@@ -93,6 +96,7 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
                 .unwrap();
             assert_eq!(order(), ["rows", "stop", "phase"]);
             assert!(!stopping.is_finished());
+            fixture.coordinator.check_chat_idle(CHAT).await.unwrap();
 
             let (release_browser, hold_browser) = oneshot::channel::<()>();
             drop(
@@ -114,6 +118,12 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
                 ChatStopOutcome::InterruptRequested
             );
             assert_eq!(order(), ["rows", "stop", "phase"]);
+            assert!(inline_releases.borrow_mut().remove(&chat));
+            release_browser.send(()).unwrap();
+            timeout(WAIT, fixture.wiring.wait_for_idle())
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(
                 timeout(WAIT, fixture.coordinator.stop_active_turn(CHAT))
                     .await
@@ -122,8 +132,6 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
                     .outcome,
                 ChatStopOutcome::AlreadyIdle
             );
-            assert!(inline_releases.borrow_mut().remove(&chat));
-            release_browser.send(()).unwrap();
             timeout(WAIT, fixture.wiring.wait_for_idle())
                 .await
                 .unwrap()
@@ -131,9 +139,60 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
             assert_eq!(
                 order(),
                 [
-                    "rows", "stop", "phase", "phase", "end", "phase", "phase", "stop", "phase"
+                    "rows", "stop", "phase", "phase", "end", "phase", "phase", "phase", "stop",
+                    "phase"
                 ]
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn interrupted_terminal_keeps_its_phase_when_a_successor_activates_before_fanout() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            fixture.initialize_empty_view();
+            fixture.agents.events().track_turn(CHAT, &TurnEventMetadata {
+                turn_id: Some(TURN.into()),
+                ..Default::default()
+            }).unwrap();
+            let (release, held) = oneshot::channel::<()>();
+            drop(fixture.wiring.queue.schedule(CHAT, "hold interrupted terminal", async {
+                held.await?;
+                Ok(())
+            }));
+            let (enqueued, terminal_enqueued) = oneshot::channel();
+            let publishing = tokio::task::spawn_local({
+                let agents = fixture.agents.clone();
+                async move {
+                    let mut publication = Box::pin(agents.events().publish_run_ended(
+                        CHAT,
+                        TURN,
+                        garcon_execution::event_bus::CommittedRunOutcome::Completed(
+                            AgentRunCompletionOutcome::Interrupted,
+                        ),
+                        None,
+                    ));
+                    assert!(publication.as_mut().now_or_never().is_none());
+                    enqueued.send(()).unwrap();
+                    publication.await;
+                }
+            });
+            timeout(WAIT, terminal_enqueued).await.unwrap().unwrap();
+            fixture.processing.1.replace(vec![CHAT.into()]);
+            release.send(()).unwrap();
+            timeout(WAIT, publishing).await.unwrap().unwrap();
+
+            let events = fixture.events.borrow();
+            let phase = events.iter().position(|event| {
+                matches!(event, ServerWsMessage::ChatProcessingUpdated(update) if update.phase.is_none())
+            }).unwrap();
+            let terminal = events.iter().position(|event| {
+                matches!(event, ServerWsMessage::AgentRunFinished(_))
+            }).unwrap();
+            assert!(phase < terminal);
         })
         .await;
 }
