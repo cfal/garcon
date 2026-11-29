@@ -333,3 +333,416 @@ async fn holds_the_mutation_lock_after_cancellation_and_fences_uncertain_writes(
         })
         .await;
 }
+
+fn plain_snippet(id: &str, name: &str) -> Snippet {
+    let mut row = snippet(id, name);
+    row.definition.template = format!("Template {id}");
+    row.definition.default_arguments.clear();
+    row
+}
+
+fn version_one_row(row: Snippet) -> Value {
+    let mut row = serde_json::to_value(row).unwrap();
+    row.as_object_mut().unwrap().remove("defaultArguments");
+    row
+}
+
+async fn seed(root: &Path, file: Value) -> Vec<u8> {
+    let bytes = serde_json::to_vec(&file).unwrap();
+    fs::write(root.join("snippets.json"), &bytes).await.unwrap();
+    bytes
+}
+
+async fn open(root: &Path) -> Result<Rc<SnippetStore>> {
+    SnippetStore::open(root.to_str().unwrap()).await
+}
+
+fn catalog_rows(count: usize) -> Vec<Snippet> {
+    (0..count)
+        .map(|n| plain_snippet(&format!("snippet-{n}"), &format!("item-{n}")))
+        .collect()
+}
+
+async fn assert_private_file(path: &Path) {
+    let metadata = fs::metadata(path).await.unwrap();
+    assert!(metadata.is_file());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+async fn persists_sorted_mutations_private_permissions_and_revision_conflicts() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path()).await.unwrap();
+            let a = plain_snippet("a", "a");
+            let mut b = plain_snippet("b", "b");
+            store.create(b.clone(), 0, || Ok(())).await.unwrap();
+            store.create(a.clone(), 1, || Ok(())).await.unwrap();
+            b.definition.short_name = "c".into();
+            b.definition.template = "Updated".into();
+            b.updated_at = "2026-11-29T10:20:30.000Z".into();
+            store
+                .update(
+                    b.id.clone(),
+                    b.definition.clone(),
+                    b.updated_at.clone(),
+                    2,
+                    || Ok(()),
+                )
+                .await
+                .unwrap();
+            let failure = store.remove(a.id.clone(), 2).await.unwrap_err();
+            let failure = failure.downcast_ref::<SnippetDomainError>().unwrap();
+            assert_eq!(
+                (failure.code, failure.status, failure.retryable),
+                (SnippetErrorCode::REVISION_CONFLICT, 409, true)
+            );
+            let snippets = vec![a, b];
+            assert_eq!(
+                store.snapshot(),
+                SnippetsSnapshot {
+                    revision: 3,
+                    snippets: snippets.clone()
+                }
+            );
+            let path = root.path().join("snippets.json");
+            assert_private_file(&path).await;
+            let bytes = fs::read(path).await.unwrap();
+            assert_eq!(
+                json::from_slice::<Value>(&bytes).unwrap(),
+                json!({"version":2,"revision":3,"snippets":snippets})
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn keeps_each_snippet_update_timestamp_strictly_monotonic() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path()).await.unwrap();
+            let original = plain_snippet("a", "a");
+            store.create(original.clone(), 0, || Ok(())).await.unwrap();
+            let mut patch = original.definition;
+            patch.template = "Updated".into();
+            store
+                .update(original.id, patch, original.updated_at, 1, || Ok(()))
+                .await
+                .unwrap();
+            assert_eq!(
+                store.snapshot().snippets[0].updated_at,
+                "2026-11-28T10:20:30.001Z"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn enforces_name_uniqueness() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = open(root.path()).await.unwrap();
+            store
+                .create(plain_snippet("a", "review"), 0, || Ok(()))
+                .await
+                .unwrap();
+            let failure = store
+                .create(plain_snippet("b", "review"), 1, || Ok(()))
+                .await
+                .unwrap_err();
+            assert_eq!(code(failure), SnippetErrorCode::NAME_CONFLICT);
+            assert_eq!(store.snapshot().snippets, [plain_snippet("a", "review")]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn sorts_loaded_snippets_in_case_insensitive_alphanumeric_order() {
+    let root = tempfile::tempdir().unwrap();
+    let snippets = ["item-10", "zulu", "item-2", "alpha"].map(|name| plain_snippet(name, name));
+    seed(
+        root.path(),
+        json!({"version":2,"revision":3,"snippets":snippets}),
+    )
+    .await;
+    let store = open(root.path()).await.unwrap();
+    let names: Vec<_> = store
+        .snapshot()
+        .snippets
+        .into_iter()
+        .map(|row| row.definition.short_name)
+        .collect();
+    assert_eq!(names, ["alpha", "item-2", "item-10", "zulu"]);
+}
+
+#[tokio::test]
+async fn atomically_migrates_valid_version_one_rows_without_changing_logical_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let row = plain_snippet("a", "review");
+    seed(root.path(), json!({"version":1,"revision":3,"snippets":[
+        version_one_row(row.clone()), version_one_row(plain_snippet("b", "review")), {"invalid":true}
+    ]})).await;
+    let path = root.path().join("snippets.json");
+    let store = open(root.path()).await.unwrap();
+    assert_eq!(
+        store.snapshot(),
+        SnippetsSnapshot {
+            revision: 3,
+            snippets: vec![row.clone()]
+        }
+    );
+    let migrated = fs::read(&path).await.unwrap();
+    assert_eq!(
+        json::from_slice::<Value>(&migrated).unwrap(),
+        json!({"version":2,"revision":3,"snippets":[row]})
+    );
+    assert_private_file(&path).await;
+    assert_eq!(
+        open(root.path()).await.unwrap().snapshot(),
+        store.snapshot()
+    );
+    assert_eq!(fs::read(path).await.unwrap(), migrated);
+}
+
+#[tokio::test]
+async fn strictly_decodes_version_two_defaults() {
+    let root = tempfile::tempdir().unwrap();
+    let mut valid = snippet("valid", "valid");
+    valid.definition.default_arguments = "API".into();
+    let mut unused = plain_snippet("unused", "unused");
+    unused.definition.default_arguments = "unused".into();
+    seed(
+        root.path(),
+        json!({"version":2,"revision":4,"snippets":[
+            valid, version_one_row(plain_snippet("missing", "missing")), unused
+        ]}),
+    )
+    .await;
+    assert_eq!(
+        open(root.path()).await.unwrap().snapshot(),
+        SnippetsSnapshot {
+            revision: 4,
+            snippets: vec![valid]
+        }
+    );
+}
+
+#[tokio::test]
+async fn keeps_version_one_intact_when_its_migration_write_fails() {
+    let root = tempfile::tempdir().unwrap();
+    let bytes = seed(
+        root.path(),
+        json!({"version":1,"revision":2,"snippets":[
+            version_one_row(plain_snippet("review", "review"))
+        ]}),
+    )
+    .await;
+    let id: fn() -> uuid::Uuid = uuid::Uuid::nil;
+    let blocked = root.path().join(format!(
+        ".snippets.json.{}.{}.tmp",
+        std::process::id(),
+        id()
+    ));
+    fs::create_dir(&blocked).await.unwrap();
+    let writer = Rc::new(JsonFileStore::new(garcon_js::SystemClock, id));
+    let error = SnippetStore::open_with_writer(root.path().to_str().unwrap(), writer)
+        .await
+        .err()
+        .expect("blocked migration must fail");
+    assert!(matches!(
+        error.downcast_ref::<WriteFileError>(),
+        Some(WriteFileError::Io(_))
+    ));
+    assert_eq!(
+        fs::read(root.path().join("snippets.json")).await.unwrap(),
+        bytes
+    );
+    assert!(blocked.is_dir());
+}
+
+#[tokio::test]
+async fn rejects_future_file_versions_instead_of_reinterpreting_them() {
+    let root = tempfile::tempdir().unwrap();
+    let bytes = seed(root.path(), json!({"version":3,"revision":0,"snippets":[]})).await;
+    let error = open(root.path())
+        .await
+        .err()
+        .expect("future version must fail");
+    assert_eq!(error.to_string(), "Unsupported snippets.json version: 3");
+    assert_eq!(
+        fs::read(root.path().join("snippets.json")).await.unwrap(),
+        bytes
+    );
+}
+
+#[tokio::test]
+async fn enforces_the_count_limit_without_changing_the_loaded_snapshot() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let snippets = catalog_rows(100);
+            let bytes = seed(
+                root.path(),
+                json!({"version":2,"revision":7,"snippets":snippets}),
+            )
+            .await;
+            let store = open(root.path()).await.unwrap();
+            let error = store
+                .create(plain_snippet("overflow", "overflow"), 7, || Ok(()))
+                .await
+                .unwrap_err();
+            assert_eq!(code(error), SnippetErrorCode::LIMIT_REACHED);
+            assert_eq!(
+                store.snapshot(),
+                SnippetsSnapshot {
+                    revision: 7,
+                    snippets
+                }
+            );
+            assert_eq!(
+                fs::read(root.path().join("snippets.json")).await.unwrap(),
+                bytes
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_an_over_cap_file_instead_of_truncating_persisted_snippets() {
+    let root = tempfile::tempdir().unwrap();
+    let snippets: Vec<_> = catalog_rows(101).into_iter().map(version_one_row).collect();
+    let bytes = seed(
+        root.path(),
+        json!({"version":1,"revision":7,"snippets":snippets}),
+    )
+    .await;
+    let error = open(root.path())
+        .await
+        .err()
+        .expect("over-cap file must fail");
+    assert_eq!(
+        error.to_string(),
+        "snippets.json exceeds the maximum of 100 snippets"
+    );
+    assert_eq!(
+        fs::read(root.path().join("snippets.json")).await.unwrap(),
+        bytes
+    );
+}
+
+#[tokio::test]
+async fn rejects_a_mutation_before_a_safe_revision_would_overflow() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let revision = 9_007_199_254_740_991;
+            let bytes = seed(
+                root.path(),
+                json!({"version":2,"revision":revision,"snippets":[]}),
+            )
+            .await;
+            let store = open(root.path()).await.unwrap();
+            let error = store
+                .create(plain_snippet("a", "a"), revision, || Ok(()))
+                .await
+                .unwrap_err();
+            let error = error.downcast_ref::<SnippetDomainError>().unwrap();
+            assert_eq!(
+                (error.code, error.status, error.retryable),
+                (SnippetErrorCode::REVISION_EXHAUSTED, 409, false)
+            );
+            assert_eq!(
+                store.snapshot(),
+                SnippetsSnapshot {
+                    revision,
+                    snippets: vec![]
+                }
+            );
+            assert_eq!(
+                fs::read(root.path().join("snippets.json")).await.unwrap(),
+                bytes
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn keeps_the_in_memory_snapshot_unchanged_when_an_atomic_write_fails() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("snippets.json");
+        let store = open(root.path()).await.unwrap();
+        fs::create_dir(&path).await.unwrap();
+        let error = store.create(plain_snippet("a", "a"), 0, || Ok(())).await.unwrap_err();
+        assert!(matches!(error.downcast_ref::<WriteFileError>(), Some(WriteFileError::Atomic(error)) if !error.renamed));
+        assert_eq!(store.snapshot(), SnippetsSnapshot { revision: 0, snippets: vec![] });
+        assert!(path.is_dir());
+    }).await;
+}
+
+#[tokio::test]
+async fn installs_the_candidate_and_fences_mutations_after_a_post_rename_failure() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let original = plain_snippet("a", "before");
+            seed(
+                root.path(),
+                json!({"version":2,"revision":1,"snippets":[original]}),
+            )
+            .await;
+            let writer = Rc::new(FaultWriter {
+                rename: true,
+                started: Notify::new(),
+                finished: Notify::new(),
+            });
+            let store =
+                SnippetStore::open_with_writer(root.path().to_str().unwrap(), writer.clone())
+                    .await
+                    .unwrap();
+            let mut candidate = original;
+            candidate.definition.short_name = "after".into();
+            candidate.definition.template = "Updated".into();
+            candidate.updated_at = "2026-11-29T10:20:30.000Z".into();
+            writer.finished.notify_one();
+            let error = store
+                .update(
+                    candidate.id.clone(),
+                    candidate.definition.clone(),
+                    candidate.updated_at.clone(),
+                    1,
+                    || Ok(()),
+                )
+                .await
+                .unwrap_err();
+            assert!(error.is::<SnippetCatalogCommittedUnknownError>());
+            assert_eq!(
+                store.snapshot(),
+                SnippetsSnapshot {
+                    revision: 2,
+                    snippets: vec![candidate]
+                }
+            );
+            let error = store
+                .create(plain_snippet("b", "b"), 2, || {
+                    panic!("fenced before validation")
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(code(error), SnippetErrorCode::CATALOG_SAVE_UNKNOWN);
+            let reopened = open(root.path()).await.unwrap();
+            assert_eq!(reopened.snapshot(), store.snapshot());
+            reopened
+                .create(plain_snippet("b", "b"), 2, || Ok(()))
+                .await
+                .unwrap();
+        })
+        .await;
+}
