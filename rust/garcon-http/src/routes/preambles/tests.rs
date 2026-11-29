@@ -1,0 +1,168 @@
+use std::{cell::RefCell, path::Path};
+
+use garcon_base::{
+    json_file_store::testing::fail_directory_sync, reference_retention::ReferenceLease,
+};
+use garcon_contract::{
+    executors::ExecutorId, preambles::PreamblesInvalidationReason,
+    project_resolution::ProjectResolution,
+};
+use garcon_js::{ManualClock, OptionalNullable};
+use garcon_stores::{
+    preambles::project_path_service::{ProjectInspectOptions, ProjectInspector},
+    snippets::{short_name_coordinator::SnippetShortNameCoordinator, store::SnippetStore},
+};
+use http::Request;
+use serde_json::json;
+use tokio::task::LocalSet;
+use url::Url;
+
+use crate::{
+    http_route::invoke_raw_route,
+    http_route_types::{HttpRouteContext, RouteBody},
+    listener::RequestBody,
+};
+
+use super::*;
+
+const PATH: &str = "/api/v1/preambles";
+const REORDER: &str = "/api/v1/preambles/reorder";
+const ID: &str = "11111111-1111-4111-8111-111111111111";
+
+struct UnexpectedInspection;
+
+#[async_trait::async_trait(?Send)]
+impl ProjectInspector for UnexpectedInspection {
+    async fn inspect(
+        &self,
+        _: String,
+        _: OptionalNullable<ExecutorId>,
+        _: Option<ProjectInspectOptions>,
+    ) -> Result<ProjectResolution, Box<dyn Error>> {
+        panic!("malformed input must not reach the project inspector");
+    }
+}
+
+async fn service(
+    root: &Path,
+    invalidations: Rc<RefCell<Vec<PreamblesInvalidationReason>>>,
+) -> Rc<PreambleService> {
+    let root = root.to_str().unwrap();
+    let store = PreambleStore::open(root).await.unwrap();
+    let snippets = SnippetStore::open(root).await.unwrap();
+    Rc::new(PreambleService {
+        short_names: Rc::new(SnippetShortNameCoordinator::new(snippets, store.clone())),
+        store,
+        inspect_project: Rc::new(UnexpectedInspection),
+        retain: Rc::new(|_, _| Ok(ReferenceLease::new(|| {}))),
+        clock: Rc::new(ManualClock::new(0)),
+        new_id: Rc::new(|| ID.into()),
+        on_invalidated: Rc::new(move |reason| invalidations.borrow_mut().push(reason)),
+    })
+}
+
+async fn request(
+    service: &Rc<PreambleService>,
+    method: Method,
+    path: &str,
+    payload: Value,
+) -> (StatusCode, Value) {
+    let routes = create_preamble_mutation_routes(service);
+    let url = Url::parse(&format!("http://localhost{path}")).unwrap();
+    let request = Request::builder()
+        .method(&method)
+        .uri(url.as_str())
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(RequestBody::buffered(
+            serde_json::to_vec(&payload).unwrap().into(),
+            Default::default(),
+        ))
+        .unwrap();
+    let response = invoke_raw_route(
+        &routes[path][&method],
+        request,
+        url,
+        HttpRouteContext::new(None, ([127, 0, 0, 1], 12345).into()),
+    )
+    .await
+    .unwrap();
+    let RouteBody::Buffered(Some(body)) = response.body() else {
+        panic!("expected a JSON response");
+    };
+    (
+        response.status(),
+        garcon_js::json::from_slice(body).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn rejects_malformed_and_extra_request_fields_before_calling_the_service() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let invalidations = Rc::new(RefCell::new(Vec::new()));
+        let service = service(root.path(), invalidations.clone()).await;
+        let before = service.store.snapshot();
+        let (status, body) = request(&service, Method::POST, PATH, json!({
+            "expectedRevision": 0,
+            "preamble": {
+                "enabled": true,
+                "title": "Synthetic preamble",
+                "content": "Synthetic guidance",
+                "scope": {"type": "project-paths", "rules": [{"projectPath": "/workspace/project", "includeNested": true}]},
+            },
+            "extra": true,
+        })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["errorCode"], "PREAMBLE_VALIDATION_FAILED");
+        assert_eq!(body["error"], "expectedRevision and preamble are required");
+
+        let (status, body) = request(&service, Method::PUT, REORDER, json!({
+            "expectedRevision": 0,
+            "orderedPreambleIds": [ID, 2],
+        })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["errorCode"], "PREAMBLE_VALIDATION_FAILED");
+        assert_eq!(body["error"], "expectedRevision and orderedPreambleIds are required");
+        assert_eq!(service.store.snapshot(), before);
+        assert!(invalidations.borrow().is_empty());
+        service.short_names.drain().await;
+        service.store.drain().await;
+    }).await;
+}
+
+#[tokio::test]
+async fn uncertain_catalog_save_returns_the_refusal_and_fences_later_mutations() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let invalidations = Rc::new(RefCell::new(Vec::new()));
+        let service = service(root.path(), invalidations.clone()).await;
+        let preamble = json!({
+            "enabled": true, "title": "Synthetic", "content": "Original", "scope": {"type": "global"},
+        });
+        let fault = fail_directory_sync(root.path());
+        let (status, body) = request(&service, Method::POST, PATH, json!({
+            "expectedRevision": 0, "preamble": preamble,
+        })).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["errorCode"], "PREAMBLE_CATALOG_SAVE_UNKNOWN");
+        assert_eq!(body["retryable"], false);
+        drop(fault);
+
+        let (status, body) = request(&service, Method::DELETE, PATH, json!({
+            "expectedRevision": 1, "id": ID,
+        })).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["errorCode"], "PREAMBLE_CATALOG_SAVE_UNKNOWN");
+        assert_eq!(body["retryable"], false);
+        let snapshot = service.store.snapshot();
+        assert_eq!(snapshot.revision, 1);
+        assert_eq!(snapshot.preambles[0].id, ID);
+        assert_eq!(*invalidations.borrow(), [PreamblesInvalidationReason::Created]);
+        service.short_names.drain().await;
+        service.store.drain().await;
+
+        let reopened = PreambleStore::open(root.path().to_str().unwrap()).await.unwrap();
+        assert_eq!(reopened.snapshot(), snapshot);
+        reopened.drain().await;
+    }).await;
+}

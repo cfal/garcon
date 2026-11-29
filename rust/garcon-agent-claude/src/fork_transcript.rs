@@ -395,6 +395,8 @@ fn unavailable(message: &str) -> AgentIntegrationError {
 
 #[cfg(test)]
 mod tests {
+    mod invariants;
+
     use std::cell::Cell;
 
     use garcon_cases::{CaseError, javascript_number, replay, unknown};
