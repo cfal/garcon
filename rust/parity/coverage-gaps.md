@@ -174,6 +174,20 @@ the native session does not read `chats.json` to reproduce
 still a no-op. Terminal stream handling and chat event broadcasts are
 outside the edge unit.
 
+## Disk effects
+
+- Every scenario ends with a `disk-snapshot` case: what the stopped server
+  left in `config/` and `workspace/`, with JSON files structurally, SQLite
+  databases by schema and sorted rows, other text exactly, and file modes. A
+  route that answers every case correctly but writes something else, or
+  never flushes a deferred save, fails it. The stop follows a wait for
+  deferred writes to land on their own, and a server that has to be killed
+  fails the scenario.
+- The snapshot does not cover the server's home directory or the project
+  tree that a Git or Files route changes; those need a readback route or a
+  suite. It also does not see what a server broadcasts to other sockets,
+  which the trace oracle records.
+
 ## Worker quadrant
 
 The following `integration-tests/tests/server/` suites construct TypeScript

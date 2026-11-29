@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { mergeRuns, type Golden } from '../golden.js';
 import { compareScenario, renderReport, replayPassed, replaySummary } from '../report.js';
 import { runScenario, type CaseRun } from '../runner.js';
-import type { Scenario } from '../scenario.js';
+import { DISK_SNAPSHOT, type Scenario } from '../scenario.js';
 import type { Json } from '../wildcard.js';
 
 const repoRoot = resolve(import.meta.dir, '../../../..');
@@ -92,8 +92,34 @@ describe('a scenario run against the stand-in controller', () => {
     const third: CaseRun[] = await runScenario(repoRoot, probe, scenario);
     const result = compareScenario(golden, third, 'probe');
     expect(result.cases.map((entry) => [entry.name, entry.difference])).toEqual([
-      ['create', null], ['rename', null], ['list', null], ['days', null], ['large', null],
+      ['create', null], ['rename', null], ['list', null], ['days', null], ['large', null], [DISK_SNAPSHOT, null],
     ]);
+  });
+
+  test('records what the stopped server left on disk, and fails a build that answers alike but wrote otherwise', async () => {
+    const golden = await recording();
+    const disk = golden.cases.find((entry) => entry.name === DISK_SNAPSHOT)!.expected as unknown as { files: Record<string, Json> };
+    expect(disk.files['config/probe-state.json']).toEqual({
+      kind: 'json', mode: '0600', value: { version: 1, things: [['{{create.body.id}}', 'one']] },
+    });
+    // The secrets the harness wrote are compared as themselves, wherever the server keeps them.
+    expect(disk.files['config/auth.json']).toMatchObject({
+      value: { username: 'parity', passwordHash: '{{passwordHash}}', jwtSecret: '{{jwtSecret}}' },
+    });
+    for (const [flag, difference] of [
+      ['--wrong-disk-write', { path: '$.files["config/probe-state.json"].value.things', kind: 'length', expected: '1 items', actual: '0 items: []' }],
+      ['--lose-disk-write', {
+        path: '$.files["config/probe-state.json"]', kind: 'missing',
+        expected: '{"kind":"json","mode":"0600","value":{"things":[["{{create.body.id}}","one"]],"version":1}}', actual: '(absent)',
+      }],
+    ] as const) {
+      const planted = { ...probe, command: [...probe.command, flag] };
+      const result = compareScenario(golden, await runScenario(repoRoot, planted, scenario), 'probe');
+      // Every answer still matches; only the disk differs, and that fails the replay.
+      expect(result.cases.flatMap((entry) => (entry.difference ? [[entry.name, entry.difference] as const] : [])))
+        .toEqual([[DISK_SNAPSHOT, difference]]);
+      expect(replayPassed([result], true)).toBe(false);
+    }
   });
 
   test('a scenario option starts the server with authentication disabled', async () => {
@@ -146,6 +172,7 @@ describe('a scenario run against the stand-in controller', () => {
       { kind: 'blocked', supplier: 'unported' },
       { kind: 'blocked', supplier: 'direct' },
       null, null, null,
+      null,
     ]);
     expect(runs.slice(1, 3).map((run) => run.capture)).toEqual([null, null]);
     const result = compareScenario({
@@ -155,11 +182,14 @@ describe('a scenario run against the stand-in controller', () => {
       })),
     }, runs, replay.name);
     const report = renderReport('native-probe', [result], true);
-    expect(report).toContain('| with-dependencies | 1/6 | 1/6 | 1 | 2 | 0 | 2 |');
+    // The golden holds no snapshot case, so the run's snapshot is a case that was never recorded.
+    expect(report).toContain('| with-dependencies | 1/7 | 1/7 | 1 | 2 | 0 | 3 |');
     expect(report).toContain('- with-dependencies/direct: blocked by unported');
     expect(report).toContain('- with-dependencies/transitive: blocked by direct');
     expect(replaySummary([result], report)).toContain('BLOCKED with-dependencies/transitive by direct');
-    expect(result.cases.slice(-2).map((entry) => entry.difference?.path)).toEqual(['$.request', '$.request']);
+    expect(result.cases.slice(-3).map((entry) => [entry.name, entry.difference?.path, entry.difference?.kind])).toEqual([
+      ['missing-field', '$.request', 'missing'], ['both', '$.request', 'missing'], [DISK_SNAPSHOT, '$', 'extra'],
+    ]);
     expect(replayPassed([result], true)).toBe(false);
     const withoutMismatches = { ...result, cases: result.cases.slice(0, 4) };
     expect(replayPassed([withoutMismatches])).toBe(false);
@@ -196,8 +226,10 @@ describe('a scenario run against the stand-in controller', () => {
     expect(byName.get('missing')?.unavailable).toMatchObject({
       kind: 'after-unported-write', write: 'blocked', difference: { path: '$.request' },
     });
+    // A snapshot that differs after an unported write is neither a match nor a mismatch.
+    expect(byName.get(DISK_SNAPSHOT)?.unavailable).toMatchObject({ kind: 'after-unported-write', write: 'blocked' });
     expect(replayPassed([result], true)).toBe(false);
-    expect(renderReport('native-probe', [result], true)).toContain('| blocked-write | 1/9 | 1/9 | 4 | 1 | 2 | 1 |');
+    expect(renderReport('native-probe', [result], true)).toContain('| blocked-write | 1/10 | 1/10 | 4 | 1 | 3 | 1 |');
   });
 
   for (const clientRequestId of ['probe-request', undefined]) {
@@ -221,13 +253,14 @@ describe('a scenario run against the stand-in controller', () => {
       }] });
       expect(runs.map((run) => run.unavailable ?? null)).toEqual([
         { kind: 'unported' }, { kind: 'blocked', supplier: 'socket' }, { kind: 'blocked', supplier: 'direct' }, null, null,
+        null,
       ]);
       expect(runs.slice(1, 3).map((run) => run.capture)).toEqual([null, null]);
-      const result = compareScenario({ scenario: replay.name, cases: replay.steps.map(({ name }) => ({
-        name, expected: name === 'status' ? runs[3]!.capture : { status: 200 }, noise: [],
+      const result = compareScenario({ scenario: replay.name, cases: runs.map(({ name, capture }) => ({
+        name, expected: name === 'status' || name === DISK_SNAPSHOT ? capture : { status: 200 }, noise: [],
       })) }, runs, replay.name);
       const report = renderReport('socket-probe', [result], true);
-      expect(report).toContain('| socket-dependencies | 1/5 | 1/5 | 1 | 2 | 1 | 0 |');
+      expect(report).toContain('| socket-dependencies | 2/6 | 2/6 | 1 | 2 | 1 | 0 |');
       expect(report).toContain('socket-dependencies/direct: blocked by socket');
       expect(report).toContain('socket-dependencies/transitive: blocked by direct');
       expect(report).toContain('socket-dependencies/differs: after unported write socket');

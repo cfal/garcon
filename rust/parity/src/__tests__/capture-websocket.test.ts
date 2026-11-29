@@ -41,9 +41,12 @@ function standIn(): StartedServer {
       homeDir: '/parity/home',
     },
     fallbackLogPath: '/parity/fallback.log',
+    fixture: [],
     pid: process.pid,
     startupMs: 0,
     logs: () => '',
+    shutdown: async () => true,
+    dispose: async () => undefined,
     stop: async () => {
       listener.stop(true);
     },
