@@ -10,7 +10,10 @@ if (args[0] === 'usage') {
 } else if (args[0] === 'threads' && args[1] === 'new') {
   process.stdout.write(`Created ${id}\n`);
 } else if (args[0] === 'threads' && args[1] === 'export') {
-  if (args.at(-1) === 'invalid') process.stdout.write('Synthetic invalid reply');
+  if (args.at(-1) === 'cancel-export') {
+    await Bun.write('export-started', '');
+    await Bun.sleep(30_000);
+  } else if (args.at(-1) === 'invalid') process.stdout.write('Synthetic invalid reply');
   else send({ created: 946684800000, messages: [
     { role: 'assistant', messageId: 3, content: [textPart('Reply to fixture')] },
     { role: 'assistant', messageId: 2, content: [{ type: 'tool_use', id: 'internal', name: 'shell_command_status' }] },

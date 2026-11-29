@@ -629,6 +629,7 @@ Decision: They stand.
 - The native listener's own 431 response carries `Content-Length: 0`; the
   original's listener sends no such header. Listed for the 18 cases of the
   `runtime` scenario under the `native` build label only.
+  For HEAD with a Range request that falls back to the full representation, Bun sends `Transfer-Encoding: chunked`, Hyper omits it, and neither sends a body.
 - `validateHiddenBashCommandPattern` validates with `regress`, unoptimized and
   bounded, and differs from JavaScriptCore on 16 recorded patterns. Its parser
   is not ported.

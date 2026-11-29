@@ -17,7 +17,11 @@ pub struct UnportedRoute {
 }
 
 pub fn unported_routes() -> Result<Vec<UnportedRoute>, serde_json::Error> {
-    garcon_js::json::from_str(INVENTORY)
+    parse_inventory(INVENTORY)
+}
+
+fn parse_inventory(source: &str) -> Result<Vec<UnportedRoute>, serde_json::Error> {
+    garcon_js::json::from_str(source)
 }
 
 #[cfg(test)]
@@ -26,7 +30,10 @@ mod tests {
 
     #[test]
     fn unported_routes_keep_auth_and_response_metadata() {
-        let routes = unported_routes().unwrap();
+        let routes = parse_inventory(r#"[
+          {"method":"POST","path":"/fixture","noStore":true},
+          {"method":"GET","path":"/fixture/:id","noAuth":true,"responseHeaders":{"Referrer-Policy":"no-referrer"}}
+        ]"#).unwrap();
         let routes: IndexMap<_, _> = routes
             .into_iter()
             .map(|route| {
@@ -36,12 +43,11 @@ mod tests {
                 )
             })
             .collect();
-        assert!(!routes[&("POST".into(), "/api/v1/tickets/project-default".into())].0);
-        assert!(routes[&("POST".into(), "/api/v1/tickets/project-default".into())].1);
-        assert!(
-            !routes[&("GET".into(), "/shared/:token".into())]
-                .2
-                .is_empty()
-        );
+        assert!(!routes[&("POST".into(), "/fixture".into())].0);
+        assert!(routes[&("POST".into(), "/fixture".into())].1);
+        let public = &routes[&("GET".into(), "/fixture/:id".into())];
+        assert!(public.0);
+        assert!(!public.1);
+        assert_eq!(public.2["Referrer-Policy"], "no-referrer");
     }
 }
