@@ -3,6 +3,8 @@ use std::{cell::RefCell, future::pending, rc::Rc};
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
+    errors::ErrorInput,
+    http_error::json_error_from_unknown,
     keyed_lock::LockAborted,
 };
 use garcon_contract::{
@@ -20,6 +22,9 @@ use garcon_execution::{
 };
 use garcon_interface::{
     cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
+    errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+    },
     usage_history::{AgentUsageHistory, AgentUsageReadRequest},
 };
 use garcon_js::{ManualClock, utf16};
@@ -506,6 +511,85 @@ async fn propagates_caller_cancellation_and_executor_unavailability() {
                 (error.code, error.status, error.retryable),
                 (ErrorCode::EXECUTOR_UNAVAILABLE, 503, true)
             );
+        })
+        .await;
+}
+
+/// Answers every read with the refusal it was built with.
+struct Refusal(Box<dyn Fn() -> ExecutionOperationResult<AgentCliUpdateStatus>>);
+
+#[async_trait(?Send)]
+impl AgentCliUpdates for Refusal {
+    async fn status(
+        &self,
+        _: AgentCliUpdateStatusRequest,
+    ) -> ExecutionOperationResult<AgentCliUpdateStatus> {
+        (self.0)()
+    }
+
+    async fn start_update(&self) -> ExecutionOperationResult<AgentCliUpdateStatus> {
+        (self.0)()
+    }
+}
+
+struct StartRefusals;
+
+impl CliUpdateExecutors for StartRefusals {
+    fn sources_for(&self, _: &str) -> ExecutionOperationResult<Vec<CliUpdateSource>> {
+        Ok(vec![
+            CliUpdateSource {
+                agent_id: "claude".into(),
+                updates: Some(Rc::new(Refusal(Box::new(|| {
+                    Err(AgentIntegrationError::new(
+                        AgentIntegrationErrorCode::OPERATION_UNSUPPORTED,
+                        "Update it with the tool that installed it.",
+                        false,
+                        None,
+                    )
+                    .into())
+                })))),
+            },
+            CliUpdateSource {
+                agent_id: "codex".into(),
+                updates: Some(Rc::new(Refusal(Box::new(|| {
+                    Err(AgentCallError::with_code(
+                        AgentDeliveryOutcome::Rejected,
+                        "Integration capability unavailable",
+                        AgentIntegrationErrorCode::OPERATION_UNSUPPORTED,
+                    )
+                    .into())
+                })))),
+            },
+            CliUpdateSource {
+                agent_id: "shell".into(),
+                updates: None,
+            },
+        ])
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejects_unknown_agents_and_reports_refusals_with_their_http_status() {
+    LocalSet::new()
+        .run_until(async {
+            let service = AgentCliUpdateService {
+                executors: Rc::new(StartRefusals),
+                status_timeout_ms: 25,
+            };
+            for (agent, status, code) in [
+                ("missing", 400, "UNSUPPORTED_AGENT"),
+                ("shell", 422, "OPERATION_UNSUPPORTED"),
+                ("claude", 422, "OPERATION_UNSUPPORTED"),
+                ("codex", 501, "OPERATION_UNSUPPORTED"),
+            ] {
+                let error = service.start("local", agent).await.unwrap_err();
+                let response =
+                    json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)
+                        .unwrap();
+                assert_eq!(response.status().as_u16(), status, "{agent}");
+                let body: serde_json::Value = garcon_js::json::from_slice(response.body()).unwrap();
+                assert_eq!(body["errorCode"], code, "{agent}");
+            }
         })
         .await;
 }
