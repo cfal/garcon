@@ -107,10 +107,10 @@ where control dispatch or queue ownership is tested at its own boundary.
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
 | retains a committed terminal owner across Stop and interrupt-and-send while cwd settles | `coordinatorTrace#3` (`terminal`). |
-| pauses waiting literal work after a direct %s terminal | Missing: the three literal-policy failure modes after terminal commit. |
-| pauses literal work when direct admission fails before a terminal exists | Missing. |
-| admits server control input on literal targets | Missing: the `hidden` trace does not exercise literal selection. |
-| releases direct ownership after startup compensation removes the chat (terminal committed: %s) | Missing: the two compensation variants. |
+| pauses waiting literal work after a direct %s terminal | `pauses_waiting_literal_work_after_a_direct_terminal_failure`, all three failure modes. |
+| pauses literal work when direct admission fails before a terminal exists | `pauses_literal_work_when_direct_admission_fails_before_a_terminal_exists`. |
+| admits server control input on literal targets | `admits_server_control_input_on_literal_targets`. |
+| releases direct ownership after startup compensation removes the chat (terminal committed: %s) | `releases_direct_ownership_after_startup_compensation_removes_the_chat`, with and without a committed terminal. |
 | stops a startup before a provider run exists and fences its late completion from a successor | `coordinatorTrace#1` (`startup`). |
 | excludes direct execution until a transcript snapshot is released | `coordinatorTrace#4` (`snapshot`). |
 | defers a requested queue drain until a transcript snapshot is released | `coordinatorTrace#4` (`snapshot`). |
@@ -120,7 +120,7 @@ where control dispatch or queue ownership is tested at its own boundary.
 | admits queued schedules under the current execution policy | Missing at the coordinator's policy boundary. |
 | does not restore a committed queue input when provider dispatch fails | `queueDrainerTrace#18`. |
 | pauses the remaining queue before releasing a failed queued turn | Missing: the pause versus reservation release order. |
-| holds direct ownership until the matching run-ended signal | `coordinatorTrace#3` tests a committed terminal and settlement; missing unrelated terminal signal. |
+| holds direct ownership until the matching run-ended signal | `holds_direct_ownership_until_the_matching_run_ended_signal` tests both unrelated and matching terminals. |
 | preserves a direct-turn failure when the follow-on drain also fails | Missing: both failures in the same run. |
 | releases direct ownership when the follow-on drain fails | Missing. |
 | delivers control steering without admitting or cleaning up user input | `execution_delivery.rs::uses_the_captured_emitting_turn_steer_exactly_once` and `controlDeliveryTrace`; missing coordinator-level input-admission counters. |

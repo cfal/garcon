@@ -79,6 +79,7 @@ const TIME: &str = "1970-01-01T00:01:00.123Z";
 struct Ports {
     stopped: RefCell<Option<Subscription>>,
     scenario: String,
+    exists: Cell<bool>,
     ready: Cell<bool>,
     running: Cell<bool>,
     project_checks: Cell<usize>,
@@ -124,6 +125,13 @@ impl AgentTurnRunnerPort for Ports {
             self.successor_released.notified().await;
         } else if self.scenario != "terminal" {
             self.released.notified().await;
+        }
+        if self.scenario == "literal-admission-failed" {
+            return Err("Unavailable executable".into());
+        }
+        if self.scenario == "literal-start-compensation" {
+            self.exists.set(false);
+            return Err("Session limit reached".into());
         }
         Ok(())
     }
@@ -186,7 +194,7 @@ impl AgentTurnRunnerPort for Ports {
 #[async_trait(?Send)]
 impl ChatExecutionCoordinatorHost for Ports {
     fn chat_exists(&self, _: &str) -> bool {
-        self.scenario != "hidden-missing"
+        self.exists.get()
     }
     fn can_dispatch(&self, _: &str) -> bool {
         self.ready.get()
@@ -197,6 +205,12 @@ impl ChatExecutionCoordinatorHost for Ports {
     fn execution_policy(&self, _: &str) -> ExecutionOperationResult<AgentExecutionPolicy> {
         if self.scenario == "policy-failure" {
             return Err("executor disappeared during policy lookup".into());
+        }
+        if self.scenario.starts_with("literal-") {
+            if !self.exists.get() {
+                return Err("Session not initialized".into());
+            }
+            return Ok(AgentExecutionPolicy::Literal);
         }
         Ok(AgentExecutionPolicy::Conversation)
     }
@@ -246,7 +260,13 @@ impl WorkingDirectorySettlementPort for Ports {
         if self.scenario == "terminal" {
             self.settlement.notified().await;
         }
-        Ok(WorkingDirectorySettlement::Settled)
+        match self.scenario.as_str() {
+            "literal-cwd-failed" => Ok(WorkingDirectorySettlement::Failed {
+                message: "Cwd persistence failed".into(),
+            }),
+            "literal-cwd-threw" => Err("Unexpected settlement failure".into()),
+            _ => Ok(WorkingDirectorySettlement::Settled),
+        }
     }
 }
 
@@ -311,6 +331,7 @@ fn fixture_with_ids(
     let ports = Rc::new(Ports {
         stopped: RefCell::default(),
         scenario: scenario.into(),
+        exists: Cell::new(scenario != "hidden-missing"),
         ready: Cell::new(!matches!(scenario, "receipt" | "receipt-failure" | "stale")),
         running: Cell::new(scenario == "provider"),
         project_checks: Cell::new(0),
@@ -459,15 +480,8 @@ async fn settle_launched(
     Ok(())
 }
 
-async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
-    let (execution, ports) = fixture(scenario);
-    let mut values = Vec::new();
-    let token = CancellationToken::new();
-    let signal = ControlInputSignal {
-        token: &token,
-        reason: &|| std::io::Error::other("cancelled").into(),
-    };
-    let input = ServerControlInput {
+fn control_input() -> ServerControlInput {
+    ServerControlInput {
         content: "control".into(),
         transcript_view_id: VIEW.into(),
         created_at: TIME.into(),
@@ -478,7 +492,18 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
                 from_chat_id: None,
             }),
         }),
+    }
+}
+
+async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
+    let (execution, ports) = fixture(scenario);
+    let mut values = Vec::new();
+    let token = CancellationToken::new();
+    let signal = ControlInputSignal {
+        token: &token,
+        reason: &|| std::io::Error::other("cancelled").into(),
     };
+    let input = control_input();
     let first = identity("first");
     match scenario {
         "provider" => {
@@ -1102,6 +1127,175 @@ async fn drops_a_stale_view_control_without_a_receipt_before_dispatch() {
                     .is_empty()
             );
             assert!(ports.effects.borrow().is_empty());
+            assert!(!execution.owns_execution(CHAT));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn pauses_waiting_literal_work_after_a_direct_terminal_failure() {
+    LocalSet::new()
+        .run_until(async {
+            for (scenario, outcome) in [
+                (
+                    "literal-provider-failed",
+                    AgentTurnSettlementOutcome::Failed,
+                ),
+                ("literal-cwd-failed", AgentTurnSettlementOutcome::Finished),
+                ("literal-cwd-threw", AgentTurnSettlementOutcome::Finished),
+            ] {
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    let (execution, ports) = fixture(scenario);
+                    let reserved = execution
+                        .reserve_direct_turn(CHAT, &identity("first"))
+                        .unwrap();
+                    ports.released.notify_one();
+                    run(&execution, reserved).await.unwrap();
+                    execution
+                        .create_chat_queue_entry(CHAT, "pending".into(), None)
+                        .await
+                        .unwrap();
+                    execution.mark_run_terminal_committed(CHAT, "first");
+                    execution
+                        .on_agent_turn_terminal(CHAT, Some(&turn("first")), outcome)
+                        .await
+                        .unwrap();
+                    execution.check_chat_idle(CHAT).await.unwrap();
+                    assert_paused_literal_turn(&execution, &ports).await;
+                })
+                .await
+                .unwrap();
+            }
+        })
+        .await;
+}
+
+async fn assert_paused_literal_turn(execution: &ChatExecutionCoordinator, ports: &Ports) {
+    let control = execution.read_chat_execution_control(CHAT).await.unwrap();
+    assert!(
+        matches!(control.pause.unwrap().kind, QueuePauseKind::TurnFailed { turn_id, .. } if turn_id == "first")
+    );
+    assert!(matches!(&control.entries[..], [entry] if entry.content == "pending"));
+    assert_eq!(
+        ports
+            .effects
+            .borrow()
+            .iter()
+            .filter(|effect| effect[0] == "run")
+            .count(),
+        1
+    );
+    assert!(!execution.owns_execution(CHAT));
+}
+
+#[tokio::test]
+async fn pauses_literal_work_when_direct_admission_fails_before_a_terminal_exists() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("literal-admission-failed");
+            let reserved = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            let during_launch = async {
+                ports.launched.notified().await;
+                execution
+                    .create_chat_queue_entry(CHAT, "pending".into(), None)
+                    .await
+                    .unwrap();
+                assert!(execution.owns_execution(CHAT));
+                ports.released.notify_one();
+            };
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::join!(run(&execution, reserved), during_launch)
+            })
+            .await
+            .unwrap();
+            assert_eq!(result.unwrap_err().to_string(), "Unavailable executable");
+            assert_paused_literal_turn(&execution, &ports).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn admits_server_control_input_on_literal_targets() {
+    LocalSet::new().run_until(async {
+        let (execution, ports) = fixture("literal-control");
+        let token = CancellationToken::new();
+        let offer = execution.offer_server_control_input(CHAT, &control_input(), ControlInputSignal {
+            token: &token, reason: &|| "cancelled".into(),
+        }, None).await.unwrap();
+        assert!(matches!(offer, ServerControlOffer::Queued));
+        tokio::time::timeout(Duration::from_secs(3), settle_launched(&execution, &ports)).await.unwrap().unwrap();
+        execution.wait_for_execution_owners().await;
+        assert!(matches!(&ports.effects.borrow()[..], [receipt, run]
+            if receipt == &json!(["receipt", "control"]) && run[0] == "run" && run[1] == "control"));
+    }).await;
+}
+
+#[tokio::test]
+async fn releases_direct_ownership_after_startup_compensation_removes_the_chat() {
+    LocalSet::new()
+        .run_until(async {
+            for committed in [false, true] {
+                let (execution, ports) = fixture("literal-start-compensation");
+                let reserved = execution
+                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .unwrap();
+                let during_launch = async {
+                    ports.launched.notified().await;
+                    if committed {
+                        execution.mark_run_terminal_committed(CHAT, "first");
+                    }
+                    ports.released.notify_one();
+                };
+                let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                    tokio::join!(run(&execution, reserved), during_launch)
+                })
+                .await
+                .unwrap();
+                assert_eq!(result.unwrap_err().to_string(), "Session limit reached");
+                assert!(!ports.exists.get());
+                assert!(!execution.owns_execution(CHAT));
+                tokio::time::timeout(
+                    Duration::from_secs(3),
+                    execution.wait_for_execution_owners(),
+                )
+                .await
+                .unwrap();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn holds_direct_ownership_until_the_matching_run_ended_signal() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("matching-run-ended");
+            let reserved = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            ports.released.notify_one();
+            run(&execution, reserved).await.unwrap();
+            assert!(execution.owns_execution(CHAT));
+            execution
+                .on_agent_turn_terminal(
+                    CHAT,
+                    Some(&turn("unrelated")),
+                    AgentTurnSettlementOutcome::Finished,
+                )
+                .await
+                .unwrap();
+            assert!(execution.owns_execution(CHAT));
+            execution.mark_run_terminal_committed(CHAT, "first");
+            execution
+                .on_agent_turn_terminal(
+                    CHAT,
+                    Some(&turn("first")),
+                    AgentTurnSettlementOutcome::Finished,
+                )
+                .await
+                .unwrap();
             assert!(!execution.owns_execution(CHAT));
         })
         .await;
