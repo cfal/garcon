@@ -62,7 +62,7 @@ use crate::{
         forking::OpenCodeNativeForking,
         history_loader::{
             HistoryLoadOptions, OpenCodeTranscriptNotFoundError,
-            load_required_open_code_chat_messages,
+            load_legacy_open_code_chat_messages, load_required_open_code_chat_messages,
         },
         native_activity::OpenCodeNativeActivity,
         opencode::OpenCodeRuntime,
@@ -391,22 +391,30 @@ impl OpenCodeNativeEvidence {
             .runtime
             .with_client_lease(
                 |client| async move {
-                    if legacy && id.as_deref().is_none_or(str::is_empty) {
-                        return Ok(Vec::new());
+                    let options = HistoryLoadOptions {
+                        directory: Some(&request.chat.project_path),
+                        signal: load_signal,
+                        throw_on_error: true,
+                        logger: self.logger.as_ref(),
+                        limit: None,
+                    };
+                    if legacy {
+                        load_legacy_open_code_chat_messages(
+                            id.as_deref(),
+                            client.as_ref(),
+                            &options,
+                            &SystemClock,
+                        )
+                        .await
+                    } else {
+                        load_required_open_code_chat_messages(
+                            id.as_deref(),
+                            client.as_ref(),
+                            &options,
+                            &SystemClock,
+                        )
+                        .await
                     }
-                    load_required_open_code_chat_messages(
-                        id.as_deref(),
-                        client.as_ref(),
-                        &HistoryLoadOptions {
-                            directory: Some(&request.chat.project_path),
-                            signal: load_signal,
-                            throw_on_error: true,
-                            logger: self.logger.as_ref(),
-                            limit: None,
-                        },
-                        &SystemClock,
-                    )
-                    .await
                 },
                 Some(signal.clone()),
             )

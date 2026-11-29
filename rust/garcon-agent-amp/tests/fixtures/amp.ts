@@ -2,6 +2,7 @@
 import { createInterface } from 'node:readline';
 
 const id = 'T-00000000-0000-4000-8000-000000000001';
+const sibling = 'T-00000000-0000-4000-8000-000000000002';
 const args = Bun.argv.slice(2);
 const send = (message: object) => process.stdout.write(JSON.stringify(message) + '\n');
 const textPart = (text: string) => ({ type: 'text', text });
@@ -20,8 +21,15 @@ if (args[0] === 'usage') {
     { role: 'user', messageId: 1, content: [textPart(' fixture '), { type: 'tool_result', toolUseID: 'internal', run: { result: 'ignored' } }] },
   ] });
 } else if (args.includes('--stream-json-input')) {
-  if (args[2] !== id) throw Error('Unexpected thread');
-  send({ type: 'system', subtype: 'init', thread_id: id });
+  const thread = args[2];
+  if (thread !== id && thread !== sibling) throw Error('Unexpected thread');
+  if (await Bun.file('block-input').exists()) {
+    process.once('SIGTERM', () => { void Bun.write('input-terminated', ''); });
+    await Bun.write('input-blocked', '');
+    while (!(await Bun.file('exit-blocked-input').exists())) await Bun.sleep(5);
+    process.exit(0);
+  }
+  send({ type: 'system', subtype: 'init', thread_id: thread });
   for await (const line of createInterface({ input: process.stdin })) {
     const frame = JSON.parse(line);
     const content = frame.message.content;
@@ -29,10 +37,35 @@ if (args[0] === 'usage') {
     if (text === 'fail') process.exit(7);
     send({ type: 'user', message: { content } });
     if (text === 'hold') continue;
+    if (text === 'hold-after-result') {
+      send({ type: 'result', is_error: false });
+      await Bun.sleep(30_000);
+      continue;
+    }
+    if (text === 'diagnostics') {
+      process.stdout.write('{synthetic-private-transcript-content\n');
+      process.stderr.write('synthetic-private-transcript-content\n');
+    }
+    if (text === 'first') {
+      send({ type: 'result', is_error: false });
+      while (!(await Bun.file('first-output').exists())) await Bun.sleep(5);
+      send({ type: 'assistant', message: { content: [textPart('rejected stale output')], stop_reason: 'end_turn' } });
+      send({ type: 'result', is_error: true });
+      continue;
+    }
+    if (text === 'gated-second') {
+      while (!(await Bun.file('second-output').exists())) await Bun.sleep(5);
+    }
+    if (text === 'second' || text === 'gated-second' || text === 'diagnostics') {
+      send({ type: 'assistant', message: { content: [textPart('accepted current output')], stop_reason: 'end_turn' } });
+      send({ type: 'result', is_error: false });
+      continue;
+    }
     if (text === 'continue') send({ type: 'user', content: [textPart('web input')] });
     send({ type: 'assistant', message: { content: [textPart(`Reply: ${text}`)], stop_reason: 'end_turn' } });
   }
 } else {
+  await Bun.write('single-query-args', JSON.stringify(args));
   const prompt = await Bun.stdin.text();
   if (prompt === 'fail') { process.stderr.write('Synthetic diagnostic'); process.exit(9); }
   send({ type: 'assistant', message: { content: [textPart(prompt), textPart('second')] } });

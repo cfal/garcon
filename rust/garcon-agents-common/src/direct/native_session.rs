@@ -47,7 +47,8 @@ impl AgentNativeSessionAccess for DirectNativeSessions {
             chat.agent_session_id.as_deref(),
             chat.native_session.as_ref(),
         )?;
-        run_required_session_operation(self.0.inspect(id), &request.signal).await?;
+        run_required_session_operation(self.0.inspect(id), || check_signal(Some(&request.signal)))
+            .await?;
         self.0.native_reference(id).map(Some)
     }
 
@@ -67,7 +68,10 @@ impl AgentNativeSessionAccess for DirectNativeSessions {
             chat.agent_session_id.as_deref(),
             chat.native_session.as_ref(),
         )?;
-        let path = run_required_session_operation(self.0.inspect(id), &request.signal).await?;
+        let path = run_required_session_operation(self.0.inspect(id), || {
+            check_signal(Some(&request.signal))
+        })
+        .await?;
         Ok(Some(AgentTranscriptSourceLocation::FilesystemPath {
             value: path,
         }))
@@ -106,7 +110,9 @@ impl AgentHistoryImport for DirectNativeSessions {
                 request.chat.agent_session_id.as_deref(),
                 request.chat.native_session.as_ref(),
             )?;
-            let snapshot = run_required_session_operation(self.0.load(id), &signal).await?;
+            let snapshot =
+                run_required_session_operation(self.0.load(id), || check_signal(Some(&signal)))
+                    .await?;
             Ok::<_, Box<dyn Error>>(stream::try_unfold(
                 (snapshot.records.into_iter(), signal),
                 |(mut records, signal)| async move {
@@ -133,11 +139,23 @@ pub async fn load_direct_session_required(
     native_session: Option<&AgentNativeSessionRef>,
     signal: &CancellationToken,
 ) -> ExecutorResult<DirectSessionSnapshot> {
-    check_signal(Some(signal))?;
+    load_direct_session_checked(sessions, agent_session_id, native_session, || {
+        check_signal(Some(signal))
+    })
+    .await
+}
+
+pub(super) async fn load_direct_session_checked(
+    sessions: &DirectSessionStore,
+    agent_session_id: &str,
+    native_session: Option<&AgentNativeSessionRef>,
+    check: impl Fn() -> ExecutorResult<()>,
+) -> ExecutorResult<DirectSessionSnapshot> {
+    check()?;
     let id = sessions
         .session_id_from_reference(native_session, Some(agent_session_id))
         .map_err(|error| direct_session_unavailable(Some(error.as_ref())))?;
-    run_required_session_operation(sessions.load(id), signal).await
+    run_required_session_operation(sessions.load(id), check).await
 }
 
 fn required_session_id<'a>(
@@ -158,10 +176,10 @@ fn required_session_id<'a>(
 
 async fn run_required_session_operation<T>(
     operation: impl Future<Output = ExecutorResult<T>>,
-    signal: &CancellationToken,
+    check: impl FnOnce() -> ExecutorResult<()>,
 ) -> ExecutorResult<T> {
     let result = operation.await;
-    check_signal(Some(signal))?;
+    check()?;
     result.map_err(|error| {
         if error
             .downcast_ref::<NamedError>()

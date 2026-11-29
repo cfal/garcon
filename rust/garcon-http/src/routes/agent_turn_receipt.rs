@@ -152,29 +152,72 @@ mod tests {
     use super::*;
     use garcon_contract::agent_turn_receipt::{AgentTurnOutputAvailable, AgentTurnReceiptBase};
     use garcon_execution::command_ledger::{
-        CommandTerminalStatus, LedgerAcceptInput, LedgerAcceptResult,
+        CommandLedgerChange, CommandLedgerDetail, CommandLedgerOptions, CommandTerminalStatus,
+        LedgerAcceptInput, LedgerAcceptResult,
     };
     use garcon_interface::producer::AgentFinalResponse;
     use garcon_js::{ManualClock, json::Opaque};
     use serde_json::{Value, json};
 
-    #[tokio::test]
-    async fn receipt_does_not_publish_the_result_before_the_public_terminal_marker() {
-        let ledger =
-            CommandLedger::new(Default::default(), Rc::new(ManualClock::new(1_000))).unwrap();
+    const PATH: &str = "/api/v1/chats/turn-receipt";
+
+    fn fixture(options: CommandLedgerOptions) -> Rc<CommandLedger> {
+        Rc::new(CommandLedger::new(options, Rc::new(ManualClock::new(1_000))).unwrap())
+    }
+
+    async fn accept(ledger: &CommandLedger, chat: &str, turn: &str, request: &str) -> String {
         let input = LedgerAcceptInput {
             command_type: "agent-run".into(),
-            chat_id: "chat".into(),
-            client_request_id: "request".into(),
+            chat_id: chat.into(),
+            client_request_id: request.into(),
             payload: Opaque::from_value(json!({})),
-            turn_id: Some("turn".into()),
+            turn_id: Some(turn.into()),
             entry_id: None,
         };
         let LedgerAcceptResult::Accepted { record } = ledger.accept(&input).await.unwrap() else {
             unreachable!()
         };
+        record.key.clone()
+    }
+
+    async fn get(routes: &RouteMap<Route>, chat: &str, turn: &str) -> (StatusCode, Value) {
+        use crate::{
+            http_route::invoke_raw_route,
+            http_route_types::{HttpRouteContext, RouteBody},
+            listener::RequestBody,
+        };
+        let url = url::Url::parse(&format!(
+            "http://localhost{PATH}?chatId={chat}&turnId={turn}"
+        ))
+        .unwrap();
+        let request = http::Request::get(url.as_str())
+            .body(RequestBody::buffered(
+                Default::default(),
+                Default::default(),
+            ))
+            .unwrap();
+        let reply = invoke_raw_route(
+            &routes[PATH][&Method::GET],
+            request,
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.headers()[CACHE_CONTROL], "no-store");
+        let RouteBody::Buffered(Some(body)) = reply.body() else {
+            panic!("expected a JSON receipt");
+        };
+        (reply.status(), garcon_js::json::from_slice(body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn returns_pending_and_terminal_receipts_with_no_store_caching() {
+        let ledger = fixture(Default::default());
+        let routes = create_agent_turn_receipt_routes(ledger.clone());
+        let key = accept(&ledger, "chat", "turn", "request").await;
         ledger
-            .settle_terminal(&record.key, CommandTerminalStatus::Finished, [])
+            .settle_terminal(&key, CommandTerminalStatus::Finished, [])
             .await
             .unwrap();
         ledger
@@ -187,24 +230,101 @@ mod tests {
             )
             .await
             .unwrap();
-        let read = || async {
-            let reply = receipt(&ledger, "chat", "turn", false).await.unwrap();
-            assert_eq!(reply.status(), StatusCode::OK);
-            garcon_js::json::from_slice::<Value>(&reply.into_body().unwrap()).unwrap()
-        };
-        let pending = read().await;
+        let (status, pending) = get(&routes, "chat", "turn").await;
+        assert_eq!(status, StatusCode::OK);
         assert_eq!(pending["state"], "pending");
+        assert_eq!(pending["clientRequestId"], "request");
+        assert_eq!(pending["updatedAt"], "1970-01-01T00:00:01.000Z");
         assert!(pending.get("output").is_none());
         ledger
             .mark_public_terminal("chat", "turn", None)
             .await
             .unwrap();
-        let complete = read().await;
+        let (status, complete) = get(&routes, "chat", "turn").await;
+        assert_eq!(status, StatusCode::OK);
         assert_eq!(complete["state"], "completed");
         assert_eq!(
             complete["output"],
             json!({"availability":"available","completeness":"complete","text":"done"})
         );
+    }
+
+    #[tokio::test]
+    async fn distinguishes_missing_and_expired_turn_results() {
+        let ledger = fixture(CommandLedgerOptions {
+            turn_result_byte_limit: Some(10.0),
+            total_turn_result_byte_limit: Some(5.0),
+            ..Default::default()
+        });
+        let routes = create_agent_turn_receipt_routes(ledger.clone());
+        let (status, missing) = get(&routes, "chat", "missing").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(missing["errorCode"], "TURN_RECEIPT_NOT_FOUND");
+        let key = accept(&ledger, "chat", "turn", "request").await;
+        ledger
+            .set_turn_result(
+                "chat",
+                "turn",
+                Some(&AgentFinalResponse::Text {
+                    text: "done".into(),
+                }),
+            )
+            .await
+            .unwrap();
+        ledger
+            .settle_terminal(&key, CommandTerminalStatus::Finished, [])
+            .await
+            .unwrap();
+        ledger
+            .mark_public_terminal("chat", "turn", None)
+            .await
+            .unwrap();
+        assert_eq!(get(&routes, "chat", "turn").await.0, StatusCode::OK);
+        accept(&ledger, "next-chat", "next-turn", "next-request").await;
+        ledger
+            .set_turn_result(
+                "next-chat",
+                "next-turn",
+                Some(&AgentFinalResponse::Text {
+                    text: "more".into(),
+                }),
+            )
+            .await
+            .unwrap();
+        let (status, expired) = get(&routes, "chat", "turn").await;
+        assert_eq!(status, StatusCode::GONE);
+        assert_eq!(expired["errorCode"], "TURN_RESULT_EXPIRED");
+    }
+
+    #[tokio::test]
+    async fn returns_the_structured_failure_code_in_a_failed_turn_receipt() {
+        let ledger = fixture(Default::default());
+        let routes = create_agent_turn_receipt_routes(ledger.clone());
+        let key = accept(&ledger, "chat", "turn", "request").await;
+        ledger
+            .settle_terminal(
+                &key,
+                CommandTerminalStatus::Failed,
+                [
+                    CommandLedgerChange::Detail(CommandLedgerDetail::Error(Some(
+                        "compaction failed".into(),
+                    ))),
+                    CommandLedgerChange::Detail(CommandLedgerDetail::ErrorCode(Some(
+                        "CARRYOVER_COMPACTION_FAILED".into(),
+                    ))),
+                ],
+            )
+            .await
+            .unwrap();
+        ledger
+            .mark_public_terminal("chat", "turn", None)
+            .await
+            .unwrap();
+        let (status, failed) = get(&routes, "chat", "turn").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(failed["state"], "failed");
+        assert_eq!(failed["error"], "compaction failed");
+        assert_eq!(failed["errorCode"], "CARRYOVER_COMPACTION_FAILED");
     }
 
     #[test]

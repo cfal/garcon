@@ -1,12 +1,18 @@
+use std::{cell::RefCell, path::Path, rc::Rc};
+
 use garcon_agent_claude::native_path::{
     ClaudeNativePathOptions, ClaudeNativePathSession, create_claude_native_path,
     prepare_claude_native_session_relocation, resolve_claude_native_path,
     sanitize_claude_project_path,
 };
 use garcon_cases::{CaseError, replay, text};
-use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
-use garcon_js::path::native as path;
-use serde_json::Value;
+use garcon_interface::{
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+    host::AgentLogger,
+};
+use garcon_js::{json::Opaque, path::native as path};
+use indexmap::IndexMap;
+use serde_json::{Value, json};
 use tokio::fs;
 
 fn options(config: &str) -> ClaudeNativePathOptions<'_> {
@@ -15,6 +21,44 @@ fn options(config: &str) -> ClaudeNativePathOptions<'_> {
         config_home_dir: Some(config),
         logger: None,
     }
+}
+
+type LogFields = IndexMap<String, Opaque>;
+
+#[derive(Default)]
+struct Log {
+    warnings: RefCell<Vec<(String, LogFields)>>,
+    errors: RefCell<Vec<(String, LogFields)>>,
+}
+
+impl AgentLogger for Log {
+    fn debug(&self, _: &str, _: Option<&LogFields>) {}
+    fn info(&self, _: &str, _: Option<&LogFields>) {}
+    fn warn(&self, message: &str, fields: Option<&LogFields>) {
+        self.warnings
+            .borrow_mut()
+            .push((message.into(), fields.cloned().unwrap_or_default()));
+    }
+    fn error(&self, message: &str, fields: Option<&LogFields>) {
+        self.errors
+            .borrow_mut()
+            .push((message.into(), fields.cloned().unwrap_or_default()));
+    }
+}
+
+fn assert_logged(calls: &[(String, LogFields)], text: &str, field: &str, value: Value) {
+    let (_, fields) = calls
+        .iter()
+        .find(|(message, _)| message == text)
+        .unwrap_or_else(|| panic!("missing log: {text}"));
+    assert_eq!(fields["agentSessionId"].as_value(), "session-1");
+    assert_eq!(fields[field].as_value(), &value);
+}
+
+async fn write_transcript(path: impl AsRef<Path>) {
+    let path = path.as_ref();
+    fs::create_dir_all(path.parent().unwrap()).await.unwrap();
+    fs::write(path, b"{}\n").await.unwrap();
 }
 
 #[test]
@@ -79,6 +123,42 @@ async fn normalizes_the_canonical_project_path_to_nfc() {
 }
 
 #[tokio::test]
+async fn recovers_a_transcript_stored_under_claude_code_encoding() {
+    let fixture = tempfile::tempdir().unwrap();
+    let config = fixture.path().join("config");
+    let project = fixture.path().join("repo/.worktrees/synthetic");
+    fs::create_dir_all(&project).await.unwrap();
+    let project = project.to_str().unwrap();
+    let log = Rc::new(Log::default());
+    let options = ClaudeNativePathOptions {
+        logger: Some(log.clone()),
+        ..options(config.to_str().unwrap())
+    };
+    let expected = create_claude_native_path(project, "session-1", &options)
+        .await
+        .unwrap();
+    let stored = config.join("projects/stale/session-1.jsonl");
+    write_transcript(&expected).await;
+    let resolved = resolve_claude_native_path(
+        ClaudeNativePathSession {
+            project_path: project,
+            agent_session_id: Some("session-1"),
+            native_path: stored.to_str(),
+        },
+        &options,
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.as_deref(), Some(expected.as_str()));
+    assert_logged(
+        &log.warnings.borrow(),
+        "Claude stored transcript path is unavailable; using derived path",
+        "derivedPath",
+        json!(expected),
+    );
+}
+
+#[tokio::test]
 async fn recovers_within_a_custom_config_home_inferred_from_the_stored_path() {
     let fixture = tempfile::tempdir().unwrap();
     let custom = fixture.path().join("custom");
@@ -95,17 +175,27 @@ async fn recovers_within_a_custom_config_home_inferred_from_the_stored_path() {
         .join("projects")
         .join("stale")
         .join("session-1.jsonl");
+    let log = Rc::new(Log::default());
     let resolved = resolve_claude_native_path(
         ClaudeNativePathSession {
             project_path: project.to_str().unwrap(),
             agent_session_id: Some("session-1"),
             native_path: stored.to_str(),
         },
-        &options(default.to_str().unwrap()),
+        &ClaudeNativePathOptions {
+            logger: Some(log.clone()),
+            ..options(default.to_str().unwrap())
+        },
     )
     .await
     .unwrap();
     assert_eq!(resolved.as_deref(), Some(actual.as_str()));
+    assert_logged(
+        &log.warnings.borrow(),
+        "Claude stored transcript path is unavailable; using derived path",
+        "derivedPath",
+        json!(actual),
+    );
     let original = tokio::process::Command::new("bun")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -128,13 +218,17 @@ async fn recovers_within_a_custom_config_home_inferred_from_the_stored_path() {
 }
 
 #[tokio::test]
-async fn searches_all_project_directories_after_a_derivation_miss_and_refuses_duplicates() {
+async fn warns_and_searches_all_project_directories_when_derivation_misses() {
     let fixture = tempfile::tempdir().unwrap();
     let config = fixture.path().join("config");
     let project = fixture.path().join("repo");
-    let first = config.join("projects").join("other-one");
-    let second = config.join("projects").join("other-two");
-    let options = options(config.to_str().unwrap());
+    fs::create_dir_all(&project).await.unwrap();
+    let first = config.join("projects/other-one/session-1.jsonl");
+    let log = Rc::new(Log::default());
+    let options = ClaudeNativePathOptions {
+        logger: Some(log.clone()),
+        ..options(config.to_str().unwrap())
+    };
     let find_session = || ClaudeNativePathSession {
         project_path: project.to_str().unwrap(),
         agent_session_id: Some("session-1"),
@@ -146,24 +240,56 @@ async fn searches_all_project_directories_after_a_derivation_miss_and_refuses_du
             .unwrap(),
         None
     );
-    fs::create_dir_all(&first).await.unwrap();
-    fs::write(first.join("session-1.jsonl"), b"{}\n")
-        .await
-        .unwrap();
+    log.warnings.borrow_mut().clear();
+    write_transcript(&first).await;
     assert_eq!(
         resolve_claude_native_path(find_session(), &options)
             .await
             .unwrap()
             .as_deref(),
-        first.join("session-1.jsonl").to_str()
+        first.to_str()
     );
-    fs::create_dir_all(&second).await.unwrap();
-    fs::write(second.join("session-1.jsonl"), b"{}\n")
-        .await
-        .unwrap();
-    let error = resolve_claude_native_path(find_session(), &options)
-        .await
-        .unwrap_err();
+    let warnings = log.warnings.borrow();
+    assert_eq!(warnings.len(), 2);
+    assert_logged(
+        &warnings[..1],
+        "Claude expected transcript path is unavailable; searching projects",
+        "searchDirectories",
+        json!([config.join("projects")]),
+    );
+    assert_logged(
+        &warnings[1..],
+        "Claude transcript path recovered by session search",
+        "nativePath",
+        json!(first),
+    );
+}
+
+#[tokio::test]
+async fn refuses_to_choose_between_duplicate_session_files() {
+    let fixture = tempfile::tempdir().unwrap();
+    let config = fixture.path().join("config");
+    let project = fixture.path().join("repo");
+    fs::create_dir_all(&project).await.unwrap();
+    let first = config.join("projects/first/session-1.jsonl");
+    let second = config.join("projects/second/session-1.jsonl");
+    write_transcript(&first).await;
+    write_transcript(&second).await;
+    let log = Rc::new(Log::default());
+    let options = ClaudeNativePathOptions {
+        logger: Some(log.clone()),
+        ..options(config.to_str().unwrap())
+    };
+    let error = resolve_claude_native_path(
+        ClaudeNativePathSession {
+            project_path: project.to_str().unwrap(),
+            agent_session_id: Some("session-1"),
+            native_path: None,
+        },
+        &options,
+    )
+    .await
+    .unwrap_err();
     let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
     assert_eq!(
         error.code,
@@ -172,6 +298,12 @@ async fn searches_all_project_directories_after_a_derivation_miss_and_refuses_du
     assert_eq!(
         error.message,
         "Multiple Claude native transcripts match the selected session"
+    );
+    assert_logged(
+        &log.errors.borrow(),
+        "Claude transcript search found multiple files and refused to choose",
+        "matches",
+        json!([first, second]),
     );
 }
 
@@ -260,8 +392,15 @@ async fn removes_only_prepared_destination_artifacts_on_rollback() {
     let source = create_claude_native_path(previous, "session-1", &options)
         .await
         .unwrap();
-    fs::create_dir_all(path::dirname(&source)).await.unwrap();
-    fs::write(&source, b"{}\n").await.unwrap();
+    write_transcript(&source).await;
+    let source_dir = Path::new(&source).parent().unwrap();
+    let queue = source_dir.join("session-1.queue.json");
+    let support = source_dir.join("session-1");
+    fs::write(&queue, b"[]\n").await.unwrap();
+    fs::create_dir(&support).await.unwrap();
+    fs::write(support.join("fixture"), b"fixture\n")
+        .await
+        .unwrap();
     let pending = prepare_claude_native_session_relocation(
         previous,
         next,
@@ -272,9 +411,64 @@ async fn removes_only_prepared_destination_artifacts_on_rollback() {
     .await
     .unwrap();
     assert!(fs::try_exists(&pending.native_path).await.unwrap());
+    let target_dir = Path::new(&pending.native_path).parent().unwrap().to_owned();
+    assert!(
+        fs::try_exists(target_dir.join("session-1.queue.json"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        fs::try_exists(target_dir.join("session-1/fixture"))
+            .await
+            .unwrap()
+    );
     pending.rollback().await.unwrap();
     assert!(!fs::try_exists(&pending.native_path).await.unwrap());
+    assert!(
+        !fs::try_exists(target_dir.join("session-1.queue.json"))
+            .await
+            .unwrap()
+    );
+    assert!(!fs::try_exists(target_dir.join("session-1")).await.unwrap());
     assert_eq!(fs::read(&source).await.unwrap(), b"{}\n");
+    assert_eq!(fs::read(queue).await.unwrap(), b"[]\n");
+    assert_eq!(
+        fs::read(support.join("fixture")).await.unwrap(),
+        b"fixture\n"
+    );
+}
+
+#[tokio::test]
+async fn uses_the_current_config_home_for_the_destination() {
+    let root = tempfile::tempdir().unwrap();
+    let source_config = root.path().join("source-config");
+    let target_config = root.path().join("current-config");
+    let previous = root.path().join("previous");
+    let next = root.path().join("next");
+    fs::create_dir(&previous).await.unwrap();
+    fs::create_dir(&next).await.unwrap();
+    let source = create_claude_native_path(
+        previous.to_str().unwrap(),
+        "session-1",
+        &options(source_config.to_str().unwrap()),
+    )
+    .await
+    .unwrap();
+    write_transcript(&source).await;
+    let pending = prepare_claude_native_session_relocation(
+        previous.to_str().unwrap(),
+        next.to_str().unwrap(),
+        "session-1",
+        Some(&source),
+        &options(target_config.to_str().unwrap()),
+    )
+    .await
+    .unwrap();
+    assert!(Path::new(&pending.native_path).starts_with(target_config.join("projects")));
+    assert_eq!(fs::read(&pending.native_path).await.unwrap(), b"{}\n");
+    pending.rollback().await.unwrap();
+    assert!(!fs::try_exists(&pending.native_path).await.unwrap());
+    assert_eq!(fs::read(source).await.unwrap(), b"{}\n");
 }
 
 #[tokio::test]

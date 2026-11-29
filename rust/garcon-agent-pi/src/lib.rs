@@ -19,7 +19,7 @@ pub mod runtime_types;
 pub mod session_projection;
 pub mod tool_use_converter;
 
-use std::rc::Rc;
+use std::{future::Future, rc::Rc};
 
 use async_trait::async_trait;
 use futures::FutureExt;
@@ -207,7 +207,8 @@ impl AgentIntegrationClass for PiAgentIntegration {
                 move || {
                     let models = models.clone();
                     let runtime = runtime.clone();
-                    async move { tokio::join!(models.stop(), runtime.shutdown()).1 }.boxed_local()
+                    async move { stop_services(models.stop(), runtime.shutdown()).await }
+                        .boxed_local()
                 }
             })),
             migrate_owned_storage: None,
@@ -251,6 +252,15 @@ impl AgentIntegrationClass for PiAgentIntegration {
             cli_updates: None,
         }
     }
+}
+
+// Cleanup of the catalog and of the sessions is awaited together, and the
+// session result is the one reported.
+async fn stop_services(
+    catalog: impl Future<Output = ()>,
+    sessions: impl Future<Output = ExecutorResult<()>>,
+) -> ExecutorResult<()> {
+    tokio::join!(catalog, sessions).1
 }
 
 fn descriptor() -> AgentDescriptor {
@@ -477,5 +487,32 @@ impl AgentNativeSessionAccess for PiNativeEvidence {
         self.runtime
             .release_session(&chat.chat_id, reference.agent_session_id.as_deref())
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn waits_for_catalog_cleanup_even_when_a_session_fails_to_shut_down() {
+        let (cleanup, cleaned) = oneshot::channel::<()>();
+        let (ran, sessions_ran) = oneshot::channel::<()>();
+        let mut stopping = std::pin::pin!(stop_services(
+            async {
+                let _ = cleaned.await;
+            },
+            async {
+                ran.send(()).unwrap();
+                Err("Synthetic session shutdown failure".into())
+            },
+        ));
+        assert!(futures::poll!(&mut stopping).is_pending());
+        sessions_ran.await.unwrap();
+
+        cleanup.send(()).unwrap();
+        let error = stopping.await.unwrap_err();
+        assert_eq!(error.to_string(), "Synthetic session shutdown failure");
     }
 }

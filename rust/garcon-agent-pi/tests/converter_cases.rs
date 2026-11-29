@@ -9,7 +9,7 @@ use garcon_js::{
     json::{self as js_json, Opaque},
 };
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn undeliverable(error: impl std::fmt::Display) -> CaseError {
     CaseError::undeliverable(error.to_string())
@@ -122,4 +122,153 @@ fn recorded_pi_messages_match() {
         },
     );
     assert_eq!(stats.with_wildcards, 0);
+}
+
+fn messages(raw: Value, options: ConvertPiMessageOptions) -> Vec<Value> {
+    convert_pi_message(&raw, options, &ManualClock::new(0))
+        .unwrap()
+        .into_iter()
+        .map(|message| wire(message).unwrap())
+        .collect()
+}
+
+#[test]
+fn converts_user_text_and_images() {
+    let output = messages(
+        json!({
+            "role":"user", "timestamp":"2026-01-01T00:00:00.000Z", "content":[
+                {"type":"text", "text":"inspect this"},
+                {"type":"image", "mimeType":"image/png", "data":"aW1hZ2U="},
+            ],
+        }),
+        Default::default(),
+    );
+    let [user] = output.as_slice() else {
+        panic!("expected one user row");
+    };
+    assert_eq!(user["type"], "user-message");
+    assert_eq!(user["timestamp"], "2026-01-01T00:00:00.000Z");
+    assert_eq!(user["content"], "inspect this");
+    assert_eq!(
+        user["images"],
+        json!([{"name":"image-1", "data":"data:image/png;base64,aW1hZ2U="}])
+    );
+}
+
+#[test]
+fn converts_assistant_thinking_text_and_tool_calls_in_order() {
+    let output = messages(
+        json!({
+            "role":"assistant", "timestamp":"2026-01-01T00:00:01.000Z", "content":[
+                {"type":"thinking","thinking":"checking files"},
+                {"type":"toolCall","id":"tool-1","name":"bash","arguments":{"command":"pwd"}},
+                {"type":"text","text":"done"},
+            ],
+        }),
+        Default::default(),
+    );
+    let [thinking, tool, assistant] = output.as_slice() else {
+        panic!("expected three assistant rows");
+    };
+    assert_eq!(thinking["type"], "thinking");
+    assert_eq!(thinking["content"], "checking files");
+    assert_eq!(tool["type"], "bash-tool-use");
+    assert_eq!(tool["command"], "pwd");
+    assert_eq!(assistant["type"], "assistant-message");
+    assert_eq!(assistant["content"], "done");
+}
+
+#[test]
+fn converts_persisted_tool_results_with_durationms() {
+    for duration in [None, Some(42)] {
+        let mut input = json!({
+            "role":"toolResult", "timestamp":"2026-01-01T00:00:02.000Z", "toolCallId":"tool-1",
+            "content":{"stdout":"ok"}, "isError":false,
+        });
+        if let Some(duration) = duration {
+            input["durationMs"] = json!(duration);
+        }
+        let output = messages(input, Default::default());
+        let [result] = output.as_slice() else {
+            panic!("expected one tool result");
+        };
+        assert_eq!(result["type"], "tool-result");
+        assert_eq!(result["toolId"], "tool-1");
+        assert_eq!(result["content"], json!({"stdout":"ok"}));
+        assert_eq!(result["isError"], false);
+    }
+}
+
+#[test]
+fn preserves_rejected_tool_calls_and_their_error_results_without_reparsing_argumentserror() {
+    let calls = ["bash", "read", "write", "edit"].map(|name| {
+        json!({
+            "type":"toolCall", "id":name, "name":name, "arguments":{},
+            "argumentsError":"Received arguments:\n{\"path\":\"not-a-valid-call\",\"invalid\":.5}",
+        })
+    });
+    let output = messages(
+        json!({"role":"assistant", "content":calls}),
+        Default::default(),
+    );
+    assert_eq!(output.len(), 4);
+    for (tool, (name, input_field)) in output.iter().zip([
+        ("bash", "command"),
+        ("read", "filePath"),
+        ("write", "filePath"),
+        ("edit", "filePath"),
+    ]) {
+        assert_eq!(tool["type"], format!("{name}-tool-use"));
+        assert_eq!(tool["toolId"], name);
+        assert_eq!(tool[input_field], "");
+    }
+    let invalid = "Invalid arguments for tool \"write\"";
+    let output = messages(
+        json!({
+            "role":"toolResult", "toolCallId":"write", "isError":true,
+            "content":[{"type":"text", "text":invalid}],
+        }),
+        Default::default(),
+    );
+    let [result] = output.as_slice() else {
+        panic!("expected one failed tool result");
+    };
+    assert_eq!(result["type"], "tool-result");
+    assert_eq!(result["toolId"], "write");
+    assert_eq!(result["isError"], true);
+    assert_eq!(
+        result["content"],
+        json!({"items":[{"type":"text", "text":invalid}]})
+    );
+}
+
+#[test]
+fn can_suppress_live_user_and_tool_result_echoes() {
+    let options = ConvertPiMessageOptions {
+        include_user: false,
+        include_tool_results: false,
+        include_tool_calls: false,
+    };
+    assert!(messages(json!({"role":"user", "content":"hello"}), options).is_empty());
+    assert!(
+        messages(
+            json!({"role":"toolResult", "toolCallId":"tool-1", "content":"ok"}),
+            options
+        )
+        .is_empty()
+    );
+    let output = messages(
+        json!({
+            "role":"assistant", "content":[
+                {"type":"toolCall","id":"tool-2","name":"bash","arguments":{"command":"ls"}},
+                {"type":"text","text":"finished"},
+            ],
+        }),
+        options,
+    );
+    let [assistant] = output.as_slice() else {
+        panic!("expected one assistant row");
+    };
+    assert_eq!(assistant["type"], "assistant-message");
+    assert_eq!(assistant["content"], "finished");
 }

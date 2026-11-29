@@ -13,7 +13,7 @@ use garcon_agents_common::{
     chats::artificial_native_path::ARTIFICIAL_NATIVE_PATH_PREFIX,
     execution::runtime_events::{
         AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, RuntimeSteerTarget,
-        runtime_rows,
+        publish_contained, runtime_event_type, runtime_rows,
     },
     shared::{
         idle_session_purger::{
@@ -865,7 +865,7 @@ impl PiRpcRuntime {
             Ok(true)
         })();
         match accepted {
-            Ok(true) => self.publish(turn, AgentRuntimeEvent::Steerable),
+            Ok(true) => self.publish(session, turn, AgentRuntimeEvent::Steerable),
             Ok(false) => {}
             Err(error) => {
                 self.complete_turn(session, turn, Completion::Failed, Some(error.to_string()));
@@ -946,7 +946,7 @@ impl PiRpcRuntime {
                 if let Some(turn) = turn.filter(|turn| !turn.borrow().settle_observed)
                     && let Some(message) = pi_compaction_message(event, &timestamp)
                 {
-                    self.publish_messages(&turn, [ChatMessage::Compaction(message)]);
+                    self.publish_messages(session, &turn, [ChatMessage::Compaction(message)]);
                 }
             }
             Some("message_end") => {
@@ -1009,7 +1009,7 @@ impl PiRpcRuntime {
             self.0.clock.as_ref(),
         )?;
         if !converted.is_empty() {
-            self.publish_messages(&turn, converted);
+            self.publish_messages(session, &turn, converted);
         }
         if let Some(reason @ ("error" | "aborted")) = raw["stopReason"].as_str() {
             let content = raw["errorMessage"]
@@ -1017,6 +1017,7 @@ impl PiRpcRuntime {
                 .map_or_else(|| format!("Pi turn {reason}."), str::to_owned);
             turn.borrow_mut().failure_message = Some(content.clone());
             self.publish_messages(
+                session,
                 &turn,
                 [ChatMessage::Error(ErrorMessage {
                     timestamp: timestamp.to_owned(),
@@ -1160,6 +1161,7 @@ impl PiRpcRuntime {
         };
         if let Some(outcome) = outcome {
             self.publish(
+                session,
                 turn,
                 AgentRuntimeEvent::RunEnded {
                     run_id,
@@ -1180,8 +1182,14 @@ impl PiRpcRuntime {
         }
     }
 
-    fn publish_messages(&self, turn: &Turn, rows: impl IntoIterator<Item = ChatMessage>) {
+    fn publish_messages(
+        &self,
+        session: &Session,
+        turn: &Turn,
+        rows: impl IntoIterator<Item = ChatMessage>,
+    ) {
         self.publish(
+            session,
             turn,
             AgentRuntimeEvent::Rows {
                 rows: runtime_rows(rows.into_iter().map(NativeSourced::new)),
@@ -1189,9 +1197,20 @@ impl PiRpcRuntime {
         );
     }
 
-    fn publish(&self, turn: &Turn, event: AgentRuntimeEvent) {
+    fn publish(&self, session: &Session, turn: &Turn, event: AgentRuntimeEvent) {
+        // A publisher failure must not leave a turn waiting for settlement.
+        let event_type = runtime_event_type(&event);
         let publish = turn.borrow().operation.publish.clone();
-        publish(event);
+        if let Some(error) = publish_contained(&publish, event) {
+            self.0.logger.warn(
+                "Pi publisher rejected an event",
+                Some(&fields([
+                    ("sessionId", json!(session.borrow().id)),
+                    ("eventType", json!(event_type)),
+                    ("error", json!(error)),
+                ])),
+            );
+        }
     }
 
     fn remove_session(&self, session: &Session) {

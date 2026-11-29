@@ -12,7 +12,7 @@ use garcon_contract::{
     },
     ticket_query::{parse_ticket_list_query, parse_ticket_read_query},
     tickets::{
-        TICKET_LIMITS, TicketActor, TicketOwner, TicketPrincipalMode, TicketStatus,
+        TICKET_LIMITS, Ticket, TicketActor, TicketOwner, TicketPrincipalMode, TicketStatus,
         TicketWriteResult,
     },
 };
@@ -913,4 +913,155 @@ fn secures_database_and_sidecars_and_fences_replaced_or_symlinked_files() {
             0o600
         );
     }
+}
+
+fn attempt(
+    tickets: &TicketService,
+    number: u64,
+    payload: Value,
+) -> std::result::Result<TicketWriteResult, Box<dyn std::error::Error>> {
+    tickets.execute_http(
+        request(tickets.store_id(), number, payload, None),
+        caller(None),
+        &CancellationToken::new(),
+    )
+}
+
+fn create_ticket(tickets: &TicketService, number: u64, parent: Option<&str>) -> Ticket {
+    let mut input = json!({"title":"Synthetic","project":"project"});
+    if let Some(parent) = parent {
+        input["parentId"] = json!(parent);
+    }
+    write(tickets, number, json!({"action":"create","input":input})).ticket
+}
+
+fn current(tickets: &TicketService, id: &str) -> Ticket<Option<String>> {
+    tickets
+        .read(
+            &json!({"ticketId": id, "commentLimit": 0}),
+            &caller(None).authority,
+        )
+        .unwrap()
+        .ticket
+}
+
+// A chain of the given length and a separate ticket that has one child.
+// Request identities start at `first`; the next unused one is returned last.
+fn chain_and_subtree(
+    tickets: &TicketService,
+    length: u64,
+    first: u64,
+) -> (Ticket, Ticket, Ticket, u64) {
+    let mut number = first;
+    let mut deepest = create_ticket(tickets, number, None);
+    for _ in 1..length {
+        number += 1;
+        let parent = deepest.id.clone();
+        deepest = create_ticket(tickets, number, Some(&parent));
+    }
+    let subtree = create_ticket(tickets, number + 1, None);
+    let parent = subtree.id.clone();
+    let child = create_ticket(tickets, number + 2, Some(&parent));
+    (deepest, subtree, child, number + 3)
+}
+
+fn move_under_subtree(
+    tickets: &TicketService,
+    number: u64,
+    subtree: &Ticket,
+    parent: &Ticket,
+) -> std::result::Result<TicketWriteResult, Box<dyn std::error::Error>> {
+    attempt(
+        tickets,
+        number,
+        json!({"action":"update","ticketId":subtree.id,"expectedRevision":subtree.revision,
+            "patch":{"parentId":parent.id}}),
+    )
+}
+
+#[test]
+fn ancestry_bounds_include_existing_descendants_when_moving_a_subtree() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let (deepest, subtree, child, number) = chain_and_subtree(&tickets, 100, 1);
+
+    let error = move_under_subtree(&tickets, number, &subtree, &deepest).unwrap_err();
+
+    assert_eq!(code(error), ErrorCode::TICKET_LIMIT_REACHED);
+    assert_eq!(current(&tickets, &subtree.id).parent_id, None);
+    assert_eq!(
+        current(&tickets, &child.id).parent_id,
+        Some(subtree.id.clone())
+    );
+}
+
+#[test]
+fn ancestry_limit_admits_one_hundred_levels_in_total_and_refuses_one_more() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let (deepest, subtree, child, number) = chain_and_subtree(&tickets, 101, 1);
+    let error = move_under_subtree(&tickets, number, &subtree, &deepest).unwrap_err();
+    assert_eq!(code(error), ErrorCode::TICKET_LIMIT_REACHED);
+    assert_eq!(current(&tickets, &subtree.id).parent_id, None);
+    assert_eq!(
+        current(&tickets, &child.id).parent_id,
+        Some(subtree.id.clone())
+    );
+
+    let before = tickets.list(&json!({})).unwrap();
+    let parent = deepest.id.clone();
+    let error = attempt(
+        &tickets,
+        number + 1,
+        json!({"action":"create","input":{"title":"Too deep","project":"project","parentId":parent}}),
+    )
+    .unwrap_err();
+    assert_eq!(code(error), ErrorCode::TICKET_LIMIT_REACHED);
+    assert_eq!(tickets.list(&json!({})).unwrap(), before);
+
+    let (deepest, subtree, _, number) = chain_and_subtree(&tickets, 99, number + 2);
+    move_under_subtree(&tickets, number, &subtree, &deepest).unwrap();
+    assert_eq!(
+        current(&tickets, &subtree.id).parent_id,
+        Some(deepest.id.clone())
+    );
+}
+
+#[test]
+fn combined_link_cap_includes_related_and_incoming_blocking_edges() {
+    let root = tempfile::tempdir().unwrap();
+    let tickets = service(root.path());
+    let hub = write(&tickets, 1, create_payload()).ticket;
+    let mut number = 2;
+    for index in 0..100 {
+        let other = write(&tickets, number, create_payload()).ticket;
+        number += 1;
+        let hub = current(&tickets, &hub.id);
+        write(
+            &tickets,
+            number,
+            json!({"action":"link","ticketId":other.id,"expectedRevision":other.revision,
+                "targetId":hub.id,"targetRevision":hub.revision,
+                "kind": if index % 2 == 0 { "blocks" } else { "related" }}),
+        );
+        number += 1;
+    }
+    let extra = write(&tickets, number, create_payload()).ticket;
+    number += 1;
+    let hub = current(&tickets, &hub.id);
+
+    let error = attempt(
+        &tickets,
+        number,
+        json!({"action":"link","ticketId":hub.id,"expectedRevision":hub.revision,
+            "targetId":extra.id,"targetRevision":extra.revision,"kind":"related"}),
+    )
+    .unwrap_err();
+
+    assert_eq!(code(error), ErrorCode::TICKET_LIMIT_REACHED);
+    let detail = tickets
+        .read(&json!({"ticketId": hub.id}), &caller(None).authority)
+        .unwrap();
+    assert_eq!(detail.links.len(), 100);
+    assert_eq!(current(&tickets, &extra.id).revision, 1);
 }

@@ -108,6 +108,32 @@ describe('diskSnapshot', () => {
     db.close();
   });
 
+  test('normalizes dynamic paths in SQLite sidecar names and symlink targets', async () => {
+    const dirs = await directories();
+    const chatId = '1783725900000200';
+    const chatDir = join(dirs.workspaceDir, 'ledger', chatId);
+    await mkdir(chatDir, { recursive: true });
+    const path = join(chatDir, 'state.sqlite');
+    const db = new Database(path);
+    try {
+      db.exec('PRAGMA journal_mode = WAL; CREATE TABLE rows (id INTEGER PRIMARY KEY)');
+      await symlink(path, join(dirs.configDir, 'current-ledger'));
+      const normalize = (value: Json): Json => normalizeValue(value, {
+        carried: [[dirs.workspaceDir, '{{workspaceDir}}'], [chatId, '{{start.body.chatId}}']],
+      });
+      const snapshot = await diskSnapshot(dirs, normalize) as { files: Record<string, Json> };
+      const database = 'workspace/ledger/{{start.body.chatId}}/state.sqlite';
+      expect(snapshot.files[database]).toMatchObject({
+        sideCars: [`${database}-wal`, `${database}-shm`],
+      });
+      expect(snapshot.files['config/current-ledger']).toEqual({
+        kind: 'symlink', target: '{{workspaceDir}}/ledger/{{start.body.chatId}}/state.sqlite',
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   test('holds no file for an empty directory', async () => {
     const dirs = await directories();
     expect(await diskSnapshot(dirs, identity)).toEqual({ files: {} });

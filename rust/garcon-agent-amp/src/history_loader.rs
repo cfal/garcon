@@ -90,6 +90,15 @@ pub async fn load_amp_chat_messages(
     thread: &Value,
     clock: &dyn Clock,
 ) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
+    let mut steps = EventLoopSteps::new("amp-thread-conversion");
+    load_amp_chat_messages_in(thread, clock, &mut steps).await
+}
+
+async fn load_amp_chat_messages_in(
+    thread: &Value,
+    clock: &dyn Clock,
+    steps: &mut EventLoopSteps,
+) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
     if !thread.is_object() {
         return Err("Amp thread export must be an object".into());
     }
@@ -100,7 +109,6 @@ pub async fn load_amp_chat_messages(
     if created.is_none() && thread.get("created").is_some() {
         return Err("Amp thread export has an invalid creation time".into());
     }
-    let mut steps = EventLoopSteps::new("amp-thread-conversion");
     let mut sorted = Vec::with_capacity(messages.len());
     for message in messages {
         let parts = message["content"]
@@ -224,4 +232,123 @@ pub async fn load_amp_chat_messages(
         steps.next().await;
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_js::SystemClock;
+    use serde_json::json;
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        task::{Poll, Waker},
+    };
+    use tokio::task::LocalSet;
+
+    const TURNS: usize = 30_000;
+
+    fn synthetic_thread_export() -> Value {
+        let mut messages = Vec::new();
+        for turn in 0..TURNS {
+            messages.push(json!({
+                "role": "user",
+                "messageId": turn * 2,
+                "content": [{
+                    "type": "text",
+                    "text": format!("Synthetic request {turn} {}", "generic words ".repeat(10)),
+                }],
+            }));
+            messages.push(json!({
+                "role": "assistant",
+                "messageId": turn * 2 + 1,
+                "content": [
+                    { "type": "text", "text": format!("Synthetic answer {turn}") },
+                    {
+                        "type": "tool_use",
+                        "id": format!("tool-{turn}"),
+                        "name": "Read",
+                        "input": { "path": format!("/tmp/synthetic-{turn}.ts") },
+                    },
+                ],
+            }));
+        }
+        json!({ "id": "T-synthetic", "created": 1_773_796_295_774_i64, "messages": messages })
+    }
+
+    #[tokio::test]
+    async fn convert_every_message_without_holding_the_event_loop_for_the_whole_thread() {
+        LocalSet::new()
+            .run_until(async {
+                let thread = synthetic_thread_export();
+
+                // Charges one millisecond of step budget per clock read, so a step counts
+                // its work instead of timing scheduler or allocator pauses.
+                let clock = Rc::new(Cell::new(0.0));
+                let parked = Rc::new(RefCell::new(None::<Waker>));
+                let now = {
+                    let clock = clock.clone();
+                    let parked = parked.clone();
+                    move || {
+                        let now = clock.get();
+                        clock.set(now + 1.0);
+                        if let Some(waker) = parked.borrow_mut().take() {
+                            waker.wake();
+                        }
+                        now
+                    }
+                };
+                // Observes the charged work once per event-loop turn: it parks, the next
+                // clock read wakes it, and it runs when the loader lets the event loop turn.
+                let turn = Rc::new(Cell::new(0.0));
+                let longest_gap = Rc::new(Cell::new(0.0_f64));
+                let probe = tokio::task::spawn_local(std::future::poll_fn({
+                    let clock = clock.clone();
+                    let parked = parked.clone();
+                    let turn = turn.clone();
+                    let longest_gap = longest_gap.clone();
+                    let mut last_turn = clock.get();
+                    move |context| -> Poll<()> {
+                        let now = clock.get();
+                        longest_gap.set(longest_gap.get().max(now - last_turn));
+                        last_turn = now;
+                        turn.set(now);
+                        *parked.borrow_mut() = Some(context.waker().clone());
+                        Poll::Pending
+                    }
+                }));
+
+                let messages = load_amp_chat_messages_in(
+                    &thread,
+                    &SystemClock,
+                    &mut EventLoopSteps::with_clock("amp-thread-conversion", now),
+                )
+                .await
+                .unwrap();
+                probe.abort();
+                // A final synchronous stretch ends before the probe runs again.
+                let longest_gap = longest_gap.get().max(clock.get() - turn.get());
+                let message = |index: usize| {
+                    serde_json::to_value(&messages[index].value).unwrap()["content"].clone()
+                };
+
+                assert_eq!(messages.len(), TURNS * 3);
+                assert_eq!(message_type(&messages[0]), "user-message");
+                let last_answer = messages.len() - 2;
+                assert_eq!(message_type(&messages[last_answer]), "assistant-message");
+                assert_eq!(
+                    message(last_answer),
+                    json!(format!("Synthetic answer {}", TURNS - 1))
+                );
+                assert!(
+                    longest_gap < 50.0,
+                    "one step charged {longest_gap} between turns"
+                );
+            })
+            .await;
+    }
+
+    fn message_type(message: &NativeSourced<ChatMessage>) -> serde_json::Value {
+        serde_json::to_value(&message.value).unwrap()["type"].clone()
+    }
 }

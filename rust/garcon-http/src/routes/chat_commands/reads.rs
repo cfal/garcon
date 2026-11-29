@@ -75,9 +75,37 @@ pub fn create_chat_command_read_routes(
             }
         })
     };
-    let lookup = Route::new(Default::default(), move |request, _, _| {
-        let registry = registry.clone();
-        let directory = directory.clone();
+    let lookup = native_session_lookup_route(
+        move |agent, executor| directory.get(agent, executor).is_some(),
+        move |session, agent, executor| registry.lookup_native_session(session, agent, executor),
+    );
+    RouteMap::from([
+        (
+            "/api/v1/chats/running".into(),
+            [(Method::GET, running)].into(),
+        ),
+        (
+            "/api/v1/chats/validate-start".into(),
+            [(Method::GET, validate_start)].into(),
+        ),
+        (
+            NATIVE_SESSION_LOOKUP_PATH.into(),
+            [(Method::POST, lookup)].into(),
+        ),
+    ])
+}
+
+const NATIVE_SESSION_LOOKUP_PATH: &str = "/api/v1/chats/lookup-native-session";
+
+fn native_session_lookup_route(
+    supports_agent: impl Fn(&str, Option<&str>) -> bool + 'static,
+    lookup: impl Fn(&str, Option<&str>, Option<&str>) -> NativeSessionLookupResult + 'static,
+) -> Route {
+    let supports_agent = Rc::new(supports_agent);
+    let lookup = Rc::new(lookup);
+    Route::new(Default::default(), move |request, _, _| {
+        let supports_agent = supports_agent.clone();
+        let lookup = lookup.clone();
         async move {
             let body = read_json_body(request).await?;
             let input = match parse_native_session_lookup_request(&body) {
@@ -87,7 +115,7 @@ pub fn create_chat_command_read_routes(
                 }
             };
             if let Some(agent) = &input.agent
-                && directory.get(agent, input.executor_id.as_deref()).is_none()
+                && !supports_agent(agent, input.executor_id.as_deref())
             {
                 return lookup_error(
                     422.0,
@@ -95,7 +123,7 @@ pub fn create_chat_command_read_routes(
                     &format!("Unsupported agent: {agent}"),
                 );
             }
-            match registry.lookup_native_session(
+            match lookup(
                 &input.native_session_id,
                 input.agent.as_deref(),
                 input.executor_id.as_deref(),
@@ -116,21 +144,7 @@ pub fn create_chat_command_read_routes(
                 ),
             }
         }
-    });
-    RouteMap::from([
-        (
-            "/api/v1/chats/running".into(),
-            [(Method::GET, running)].into(),
-        ),
-        (
-            "/api/v1/chats/validate-start".into(),
-            [(Method::GET, validate_start)].into(),
-        ),
-        (
-            "/api/v1/chats/lookup-native-session".into(),
-            [(Method::POST, lookup)].into(),
-        ),
-    ])
+    })
 }
 
 async fn validate_start_path<F>(
@@ -229,6 +243,7 @@ fn lookup_error(status: f64, code: ErrorCode, message: &str) -> RouteResult {
 
 #[cfg(test)]
 mod tests {
+    mod native_session_lookup;
     use super::*;
     use garcon_chats::store::ChatRemovalReason;
     use serde_json::{Value, json};
