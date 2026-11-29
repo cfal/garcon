@@ -25,7 +25,7 @@ impl ObservedRequest {
         self.success(json!({"id": CHILD}));
     }
 
-    fn fail(self, message: &str) {
+    pub(super) fn fail(self, message: &str) {
         self.settle(Ok(OpenCodeSdkResult::failure(
             json!({"message":message}),
             500,

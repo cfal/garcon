@@ -171,16 +171,16 @@ another name is named, and still needs the original's name.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| retires each instance 30 seconds after a catalog refresh becomes idle | Missing. |
-| starts the idle grace period after the last client lease finishes | Missing. `src/agents/opencode/idle_lifecycle.rs` `retirement_waits_for_activity_and_all_owners_on_the_transition_queue` holds a lease and a decision; the grace delay and the settle cases are not. |
-| does not retire while session creation is being admitted | Missing. `src/agents/opencode/idle_lifecycle.rs` `retirement_waits_for_activity_and_all_owners_on_the_transition_queue` holds a lease and a decision; the grace delay and the settle cases are not. |
-| does not retire an instance with an active turn | Missing. `src/agents/opencode/idle_lifecycle.rs` `retirement_waits_for_activity_and_all_owners_on_the_transition_queue` holds a lease and a decision; the grace delay and the settle cases are not. |
-| retires after an unexpectedly aborted turn settles | Missing. |
-| retires after a rejected prompt request settles the turn | Missing. |
-| retires after an acknowledged Stop | Missing. |
-| retires after a rejected Stop settles a completed aborted prompt | Missing. |
-| retires after a rejected Stop releases a deferred terminal from a failed prompt | Missing. |
-| retains a settled session until its pending steering revert is applied | Missing. |
+| retires each instance 30 seconds after a catalog refresh becomes idle | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_each_instance_30_seconds_after_a_catalog_refresh_becomes_idle`. |
+| starts the idle grace period after the last client lease finishes | `src/agents/opencode/opencode/tests/idle_retirement.rs` `starts_the_idle_grace_period_after_the_last_client_lease_finishes`. |
+| does not retire while session creation is being admitted | `src/agents/opencode/opencode/tests/idle_retirement.rs` `does_not_retire_while_session_creation_is_being_admitted`. |
+| does not retire an instance with an active turn | `src/agents/opencode/opencode/tests/idle_retirement.rs` `does_not_retire_an_instance_with_an_active_turn`. |
+| retires after an unexpectedly aborted turn settles | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_after_an_unexpectedly_aborted_turn_settles`. |
+| retires after a rejected prompt request settles the turn | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_after_a_rejected_prompt_request_settles_the_turn`. |
+| retires after an acknowledged Stop | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_after_an_acknowledged_stop`. |
+| retires after a rejected Stop settles a completed aborted prompt | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_after_a_rejected_stop_settles_a_completed_aborted_prompt`. |
+| retires after a rejected Stop releases a deferred terminal from a failed prompt | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retires_after_a_rejected_stop_releases_a_deferred_terminal_from_a_failed_prompt`. |
+| retains a settled session until its pending steering revert is applied | `src/agents/opencode/opencode/tests/idle_retirement.rs` `retains_a_settled_session_until_its_pending_steering_revert_is_applied`. |
 ## models.test.js
 
 | Original title | Rust counterpart or missing assertion |

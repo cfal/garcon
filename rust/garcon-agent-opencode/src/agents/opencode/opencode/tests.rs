@@ -17,6 +17,7 @@ use super::{
 
 mod abort;
 mod fork;
+mod idle_retirement;
 mod server_death;
 
 type Reply = (ExecutorResult<OpenCodeSdkResult>, oneshot::Sender<()>);
@@ -296,7 +297,7 @@ fn runtime_with_options(
         request_timeout_ms: options.request_timeout_ms.or(Some(1000.0)),
         startup_timeout_ms: Some(1000.0),
         unavailable_retry_ms: Some(1000.0),
-        sse_heartbeat_timeout_ms: Some(1000.0),
+        sse_heartbeat_timeout_ms: options.sse_heartbeat_timeout_ms.or(Some(1000.0)),
         sse_retry_delay_ms: Some(100.0),
         create_instance: Some(Rc::new(move |_| {
             let instance = instances.borrow_mut().pop();

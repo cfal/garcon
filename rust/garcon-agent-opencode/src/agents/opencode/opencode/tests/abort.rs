@@ -173,7 +173,7 @@ async fn next_prompt(instance: &mut InstanceFixture) -> Map<String, Value> {
     instance.client.prompt_parameters.take().unwrap()
 }
 
-fn prompt_part(parameters: &Map<String, Value>, user: &str) -> Value {
+pub(super) fn prompt_part(parameters: &Map<String, Value>, user: &str) -> Value {
     let mut part = parameters["parts"][0].clone();
     part["messageID"] = json!(user);
     envelope(
@@ -196,7 +196,7 @@ pub(super) fn response(info: &Value) -> Value {
     json!({"info":info,"parts":[]})
 }
 
-fn assistant_event(info: &Value) -> Value {
+pub(super) fn assistant_event(info: &Value) -> Value {
     let id = format!("{}-terminal", info["id"].as_str().unwrap());
     envelope(
         "message.updated",
