@@ -1,0 +1,86 @@
+# Server event wiring test disposition
+
+Source: [server-event-wiring.test.js](../../../server/controller/__tests__/server-event-wiring.test.js).
+One row per source declaration: 63 titles, expanded to 97 Bun tests.
+Parameterized titles are shown as written; their Rust counterpart must
+cover each variant to count as complete.
+
+References in the table:
+
+- [Lifecycle](../src/server_event_wiring/lifecycle/tests.rs) and its
+  [ordering](../src/server_event_wiring/lifecycle/tests/ordering.rs) and
+  [wiring contract](../src/server_event_wiring/lifecycle/tests/wiring_contract.rs) and
+  [activity recovery](../src/server_event_wiring/lifecycle/tests/activity_recovery.rs) modules.
+- [Availability](../../garcon-execution/tests/executor_manager/availability.rs),
+  [executor routes](../../garcon-controller/tests/executor_routes.rs),
+  [search controller](../../garcon-controller/src/search/controller/tests.rs),
+  and [execution coordinator](../../garcon-execution/tests/execution_coordinator.rs).
+- [Metadata](../../garcon-chats/tests/metadata.rs),
+  [attention](../../garcon-controller/src/attention_tracker/tests.rs), and
+  [share shutdown](../../garcon-controller/src/server/tests/share_shutdown.rs).
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| isolates executor loss and queue wake-up, and publishes complete executor snapshots | Availability: `settles_executor_loss_and_drains_only_when_ready` (three chat owners); executor routes: `executor_mutations_and_broadcast_share_the_managers_wire_snapshot` (complete snapshot). Missing: owner-qualified search wake in the same test. |
+| keeps runs through a reconnect and resumes deferred work when ready | Availability: `settles_executor_loss_and_drains_only_when_ready` (no retirement on reconnect; resume and drain on ready). |
+| republishes the processing phase of running chats whose executor starts reconnecting | Ordering: `republishes_the_processing_phase_of_running_chats_whose_executor_starts_reconnecting`. |
+| settles executor loss and drains only when ready | Availability: `settles_executor_loss_and_drains_only_when_ready`. |
+| drains queues even when ready-executor native cleanup fails | Availability: `settles_executor_loss_and_drains_only_when_ready`, cleanup-error case. |
+| retries native cleanup for executors that became ready before event wiring | Availability: `settles_executor_loss_and_drains_only_when_ready`, startup cleanup bound to ready Local; no queue read before readiness. |
+| readiness wakes only pending inputs: %s | Availability: `settles_executor_loss_and_drains_only_when_ready`, empty, pending, and control cases. |
+| observes genuine source readiness before the rest of the server is wired | Missing: search controller `readiness_retries_failed_adoption_after_the_outstanding_attempt_settles` exercises recovery but not observer setup before the rest of startup. |
+| queues recovered activity behind replacement transcript fanout | Missing: activity recovery exercises stale repair while newer work proceeds, not the ordering of a successful repair behind blocked replacement fanout. |
+| settles a %s turn while replacement activity recovery is held | Activity recovery: `held_replacement_recovery_cannot_block_terminal_settlement_or_successor_admission` covers finished. Missing: failed variant while recovery is held. |
+| forgets activity for failed starts that never registered a chat | Missing. |
+| retains pre-adoption run authority when an existing chat settles | Missing. |
+| keeps Stop behind transcript fanout with multiple synchronous observers | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase` covers fanout before Stop. Missing: multiple synchronous observers in the same case. |
+| retains %s cwd failure after ${outcome} and publishes its notice before terminal UI | Missing: adapter coverage alone does not assert notice order for the six outcome/failure combinations. |
+| startup does not drain empty queues or read transcripts for Telegram: enabled=%p | Availability covers no startup queue wake. Missing: transcript read assertion with and without Telegram. |
+| notifies once after a direct turn and its queued follow-up using committed live context | Missing: attention unit traces are not an end-to-end direct/queued fanout assertion. |
+| notifies after a %s dispatch fails before a ledger run begins | Missing. |
+| notifies on %s failure with executor ready=%p without dispatching a paused queue tail | Missing. |
+| notifies on direct failure while an unpaused follow-up waits for its offline executor | Missing. |
+| preserves a committed completion when the launch reply subsequently fails | Activity recovery: `a_delayed_launch_rejection_cannot_restore_status_after_completed_run_queue_acceptance`. |
+| settles ${method} during pre-run failure settlement and fences its successor | Missing. |
+| preserves a committed %s receipt when ${method} precedes terminal publication | Missing: coordinator `terminal` trace pins stop ownership after a committed terminal, not browser/receipt settlement for all variants. |
+| settles Stop before a run exists and fences delayed startup from its successor | Missing: coordinator interruption traces cover ownership separately, not this browser disposition. |
+| broadcasts revisioned Chat Board invalidations without catalog content | `garcon-controller/tests/chat_boards.rs::broadcasts_board_revision_after_persisting_the_catalog`. |
+| broadcasts preamble catalog invalidations without catalog content | Missing. |
+| [TLV5-SEARCH.09-WS-03] broadcasts workspace transcript search status | Missing: the search controller tests index state, not the browser publication. |
+| broadcasts the selection-change notice before its per-chat invalidation | Lifecycle: `preamble_invalidation_waits_for_chat_messages_and_skips_deleted_chats`. |
+| [TLV5-L03.02-CORE-UNIT-01] broadcasts committed rows before terminal-driven lifecycle state | Lifecycle: `committed_message_fanout_precedes_terminal_processing_and_finished_event`. |
+| publishes working, actionable permission, resumed work and settled results in the queued fanout | Missing: permission service and final fanout have separate tests, not this sequence. |
+| fails a successful process receipt when cwd settlement fails without publishing success | Missing. |
+| removes a validated permission through the production registry listener chain without a terminal fact | Missing: runtime router tests claim settlement; browser mutation without a terminal is not pinned. |
+| preserves interrupted completion outcomes in the browser contract | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, interrupted variant. |
+| captures only the committed final response before terminal settlement | Lifecycle: `committed_message_fanout_precedes_terminal_processing_and_finished_event` asserts the committed response. Missing: rejection of an uncommitted response. |
+| broadcasts committed output before a failed run transition | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, failed variant. |
+| publishes a dispatch failure once when %s reports first | Lifecycle: `deduplicates_agent_and_queue_failure_by_turn_and_settles_the_command` covers queue first. Missing: agent first. |
+| does not deduplicate failures without a turn or request identity | Missing. |
+| shows a %s startup failure without requiring validated metadata or a ledger terminal | Missing. |
+| publishes a %s pre-run failure through list, snapshot and WebSocket while startup repair is held | Missing: metadata `slow_outcome_repair_neither_delays_other_previews_nor_overwrites_a_live_failure` exercises the index, not all projections. |
+| fences a late %s failure against %s after command settlement waits | Missing: metadata `terminal_authority_survives_clear_and_fences_late_failure_and_ledger_repair` is not a wire-level command-settlement barrier. |
+| clears the previous failure when input is accepted while processing stays idle | Missing. |
+| records a %s failure for a run that executed while later input was queued | Missing. |
+| rejects a %s failure for a run superseded by a later start | Missing. |
+| fences queued %s terminal publication after newer input acceptance | Missing. |
+| preserves a successful ledger terminal when working-directory settlement fails | Missing. |
+| offers queued steers to a run once it can take steering input | Missing: execution delivery has steerable-target tests, but not the run-steerable event bridge. |
+| invalidates the browser list once after paced startup metadata repair completes | Missing. |
+| updates preview without scheduling a duplicate search rebuild for transcript commits | Missing. |
+| suppresses resend candidates in commit broadcasts while processing | Wiring contract: `suppresses_resend_candidates_in_commit_broadcasts_while_processing`. |
+| rebuilds preview metadata from the complete replacement view | Missing: metadata's complete replacement fold is tested, not the wiring argument and browser publication. |
+| broadcasts a view replacement before rows from the replacement producer | Ordering: `broadcasts_a_view_replacement_before_rows_from_the_replacement_producer`. |
+| broadcasts session facts through the same per-chat task queue | Wiring contract: `broadcasts_session_facts_through_the_same_per_chat_task_queue`. |
+| publishes a Stop outcome before the resulting processing phase | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`; the Bun byte oracle pins Stop, stopping, and activity in that order. |
+| settles the captured reservation-only turn after transcript rows and before Stop publication | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`. |
+| repairs an idle processing phase before publishing an already-idle Stop | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase`; the byte oracle pins the idle phase and activity ahead of Stop. |
+| broadcasts view-qualified execution control updates | Lifecycle: `control_update_with_a_queued_entry_matches_bun_bytes_and_the_shared_parser`. |
+| publishes handoff invalidation without rotating the transcript view | Wiring contract: `publishes_handoff_invalidation_without_rotating_the_transcript_view`. |
+| orders parent invalidation after pending transcript publication and skips deleted chats | Missing: `garcon-controller/tests/chat_metadata.rs` asserts persisted parent invalidation, not its order against transcript fanout. |
+| orders settings invalidation after pending transcript publication and skips deleted chats | Wiring contract: `orders_settings_invalidation_after_pending_transcript_publication_and_skips_deleted_chats`. |
+| deletes derived state and skips queued lifecycle broadcasts after removal | Lifecycle: `retires_deleted_turn_receipts_through_the_chat_publication_queue`; share shutdown: `shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain`. Missing: queued processing/Stop suppression and search cleanup in that interleaving. |
+| notifies review snapshots when an idle completed review chat is removed | Missing. |
+| broadcasts operational notices without entering transcript sequence space | Wiring contract: `broadcasts_operational_notices_without_entering_transcript_sequence_space`. |
+| publishes unavailable-project queue warnings as operational notices | Missing. |
+| reports task failures through the shutdown drain | Ordering: `reports_task_failures_through_the_shutdown_drain`; the real command ledger fails during queued terminal settlement. |
