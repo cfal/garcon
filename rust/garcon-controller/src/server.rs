@@ -685,6 +685,8 @@ async fn bind_listener(
 
 #[cfg(test)]
 mod tests {
+    mod stalled_handoff;
+
     use std::collections::BTreeMap;
     use std::time::Duration;
 

@@ -630,9 +630,9 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         );
         self.artifacts.close().await;
-        self.startup_tasks.wait().await;
-        self.execution.handoffs.wait_for_recovery().await;
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            self.startup_tasks.wait().await;
+            self.execution.handoffs.wait_for_recovery().await;
             record_error(
                 &mut error,
                 self.execution.coordinator.wait_for_dispatches().await,
