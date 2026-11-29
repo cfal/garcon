@@ -573,6 +573,55 @@ mod tests {
             .await;
     }
 
+    #[tokio::test]
+    async fn drops_the_oldest_delivered_replies_first_under_pressure_which_then_reconcile_as_unknown()
+     {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let journal = RpcReplyJournal::new(RpcReplyJournalOptions {
+                    retained_bytes: Some(30),
+                    bulk_retained_bytes: None,
+                });
+                let old = owner("session-1", RpcLane::Primary);
+                journal.received(old.as_ref(), 4).unwrap();
+                for (id, bytes) in [
+                    ("oldest", 'x'),
+                    ("delivered", 'y'),
+                    ("waiting", 'z'),
+                    ("newest", 'w'),
+                ] {
+                    if id == "waiting" {
+                        old.accepting.set(false);
+                    }
+                    finish(
+                        &journal,
+                        &journal.begin(peer(&old), id.into()),
+                        &bytes.to_string().repeat(10),
+                    );
+                }
+                assert_eq!(*old.offered.borrow(), ["x".repeat(10), "y".repeat(10)]);
+                journal.owner_lost(&peer(&old));
+                let replacement = owner("session-2", RpcLane::Primary);
+                let calls = ["oldest", "delivered", "waiting", "newest"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, id)| outstanding(id, "session-1", index as u64 + 1))
+                    .collect::<Vec<_>>();
+                let states = journal.reconcile(&peer(&replacement), &calls).unwrap();
+                assert_eq!(
+                    states.iter().map(|state| state.state).collect::<Vec<_>>(),
+                    [Unknown, Pending, Pending, Pending],
+                );
+                journal.deliver();
+                assert_eq!(
+                    *replacement.offered.borrow(),
+                    ["y".repeat(10), "z".repeat(10), "w".repeat(10)]
+                );
+                journal.dispose();
+            })
+            .await;
+    }
+
     #[test]
     fn a_cancelled_call_is_aborted_and_its_reply_dropped() {
         let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
