@@ -2,7 +2,10 @@
 
 use std::rc::Rc;
 
-use garcon_chats::registry_contracts::ChatRegistryEntry;
+use async_trait::async_trait;
+use garcon_chats::{
+    agent_start_controller::AgentStartSelection, registry_contracts::ChatRegistryEntry,
+};
 use garcon_contract::{
     agent_integration::parse_agent_settings_envelope,
     agent_settings::normalize_agent_settings,
@@ -66,6 +69,30 @@ impl AgentStartSelectionService {
                     .get_catalog(&effective_executor_id(executor_id))?,
             },
         })
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentStartSelection for AgentStartSelectionService {
+    async fn catalog(
+        &self,
+        agent_id: &str,
+        executor_id: &str,
+    ) -> ExecutionOperationResult<ModelCatalogResponse> {
+        self.catalog(agent_id, Some(executor_id)).await
+    }
+
+    fn resolve(
+        &self,
+        catalog: &ModelCatalogResponse,
+        command: &GarconStartAgentCommand,
+        defaults: &RemoteExecutionDefaults,
+        parent: &ChatRegistryEntry,
+    ) -> Result<ResolvedStartSelection, StartSelectionError> {
+        let catalog = serde_json::to_value(catalog).map_err(|error| {
+            StartSelectionError::new(StartSelectionErrorCode::InvalidCatalog, error.to_string())
+        })?;
+        Ok(resolve_agent_start_selection(&catalog, command, defaults, parent)?.selection)
     }
 }
 

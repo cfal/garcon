@@ -37,7 +37,6 @@ use garcon_ledger::{service::TranscriptLedgerService, store::TranscriptLedgerSto
 use garcon_stores::{preambles::matching::NewChatPreambleContext, settings::SettingsStore};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -397,7 +396,7 @@ impl StartCommands {
         self: &Rc<Self>,
         start: NormalizedChatStart,
         deadline: f64,
-        delegated: Option<(CancellationToken, oneshot::Receiver<()>)>,
+        delegated: Option<delegated::DelegatedLaunch>,
     ) -> ExecutionOperationResult<CommandLedgerRecord> {
         let input = &start.input;
         let chat_id = &input.chat_id;
@@ -482,8 +481,7 @@ impl StartCommands {
             model_endpoint_id: OptionalNullable::ABSENT,
             dispatch_deadline: (!delegated_start).then_some(deadline),
         };
-        let (signal, ready) =
-            delegated.map_or((None, None), |(signal, ready)| (Some(signal), Some(ready)));
+        let signal = delegated.as_ref().map(|launch| launch.signal.clone());
         let preparation = Rc::new(StartPreparation {
             chats: self.support.chats.clone(),
             settings: self.settings.clone(),
@@ -530,14 +528,14 @@ impl StartCommands {
                 let command = start.command.clone();
                 move |admission| {
                     Box::pin(async move {
-                        if let Some(ready) = ready {
+                        if let Some(launch) = delegated {
                             return delegated::dispatch(
                                 owner,
                                 chat_id,
                                 command,
                                 start_options,
                                 admission,
-                                ready,
+                                launch,
                             )
                             .await;
                         }
