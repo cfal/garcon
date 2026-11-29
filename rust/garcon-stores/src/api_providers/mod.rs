@@ -1,8 +1,7 @@
-use std::cell::RefCell;
 use std::error::Error;
-use std::rc::Rc;
 
 use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError};
+use garcon_base::listener_set::ListenerSet;
 use garcon_js::{is_safe_integer, json};
 use serde::Serialize;
 use serde_json::Value;
@@ -20,33 +19,13 @@ pub mod store;
 #[cfg(test)]
 mod tests;
 
-type Listener = Rc<dyn Fn() -> Result<()>>;
+type Listener = dyn Fn() -> Result<()>;
 
-#[derive(Default)]
-struct Listeners(Rc<RefCell<Vec<Listener>>>);
-
-impl Listeners {
-    fn subscribe(&self, listener: Listener) -> impl FnOnce() + use<> {
-        let mut listeners = self.0.borrow_mut();
-        if !listeners.iter().any(|entry| Rc::ptr_eq(entry, &listener)) {
-            listeners.push(listener.clone());
-        }
-        let all = Rc::downgrade(&self.0);
-        move || {
-            if let Some(all) = all.upgrade() {
-                all.borrow_mut()
-                    .retain(|entry| !Rc::ptr_eq(entry, &listener));
-            }
-        }
-    }
-
-    fn publish(&self) -> Result<()> {
-        let listeners = self.0.borrow().clone();
-        for listener in listeners {
-            listener()?;
-        }
-        Ok(())
-    }
+fn publish(listeners: &ListenerSet<Listener>) -> Result<()> {
+    listeners
+        .snapshot()
+        .into_iter()
+        .try_for_each(|listener| listener())
 }
 
 fn revision(value: &Value) -> Option<i64> {

@@ -27,6 +27,7 @@ use garcon_interface::{
     resources::{AgentProducerBinding, AgentResourceScope, ExecutorCallOptions, ExecutorResult},
 };
 use garcon_js::performance_now_ms;
+use garcon_ledger::producer_lease::ProducerLease;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
@@ -40,6 +41,7 @@ struct Log {
     errors: RefCell<Vec<Value>>,
     scopes: Cell<usize>,
     subscriptions: Cell<usize>,
+    unsubscriptions: Cell<usize>,
 }
 
 impl Log {
@@ -237,7 +239,8 @@ impl AgentProducers for Producers {
     fn subscribe(&self, listener: Listener) -> Box<dyn Fn()> {
         self.log.subscriptions.set(self.log.subscriptions.get() + 1);
         self.listeners.borrow_mut().push(listener);
-        Box::new(|| {})
+        let log = self.log.clone();
+        Box::new(move || log.unsubscriptions.set(log.unsubscriptions.get() + 1))
     }
 }
 
@@ -342,6 +345,22 @@ impl Fixture {
             )
             .await
     }
+}
+
+#[tokio::test]
+async fn subscription_stays_live_until_the_binding_owner_drops() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new("dedup");
+            let lease = fixture.lease("chat");
+            fixture.bind("chat", &lease).await.unwrap();
+            fixture.bind("chat", &lease).await.unwrap();
+            assert_eq!(fixture.log.subscriptions.get(), 1);
+            assert_eq!(fixture.log.unsubscriptions.get(), 0);
+            drop(fixture.bindings);
+            assert_eq!(fixture.log.unsubscriptions.get(), 1);
+        })
+        .await;
 }
 
 async fn trace(scenario: &str) -> Value {
@@ -620,6 +639,22 @@ async fn concurrent_waiters_keep_the_concrete_session_loss_after_exhausted_retri
             }
             assert_eq!(fixture.producers.requests.borrow().len(), 3);
             lease.close().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn closing_a_real_ledger_lease_closes_its_executor_binding() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new("dedup");
+            let lease: Rc<dyn TranscriptProducerLease> =
+                ProducerLease::new(|_, _| Ok(()), |_| Ok(()));
+            fixture.bind("chat", &lease).await.unwrap();
+            lease.close().unwrap();
+            tokio::time::timeout(Duration::from_secs(2), fixture.producers.closed.notified())
+                .await
+                .expect("executor binding cleanup did not run");
         })
         .await;
 }

@@ -1637,6 +1637,7 @@ name = "garcon-search"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "garcon-base",
  "garcon-cases",
  "garcon-contract",
  "garcon-interface",

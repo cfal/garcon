@@ -11,7 +11,9 @@ use futures::future::LocalBoxFuture;
 use garcon_base::{
     domain_error::as_domain_error,
     keyed_lock::KeyedLock,
+    listener_set::ListenerSet,
     log::{Logger, create_logger},
+    subscription::Subscription,
 };
 use garcon_contract::{
     agents::AgentExecutionPolicy,
@@ -323,7 +325,7 @@ pub struct ScheduledPromptSchedulerDependencies {
     pub clock: Rc<dyn Clock>,
 }
 
-type InvalidationListener = Rc<dyn Fn(ScheduledPromptsInvalidationReason)>;
+type InvalidationListener = dyn Fn(ScheduledPromptsInvalidationReason);
 
 struct RegisteredJob {
     id: Rc<()>,
@@ -336,7 +338,7 @@ pub struct ScheduledPromptScheduler {
     lock: KeyedLock,
     reconciliation_job: RefCell<Option<Box<dyn CronJob>>>,
     stopped: Cell<bool>,
-    listeners: RefCell<Vec<InvalidationListener>>,
+    listeners: ListenerSet<InvalidationListener>,
     tasks: TaskTracker,
 }
 
@@ -348,13 +350,13 @@ impl ScheduledPromptScheduler {
             lock: KeyedLock::default(),
             reconciliation_job: RefCell::default(),
             stopped: Cell::new(false),
-            listeners: RefCell::default(),
+            listeners: ListenerSet::default(),
             tasks: TaskTracker::new(),
         })
     }
 
-    pub fn on_invalidated(&self, callback: InvalidationListener) {
-        self.listeners.borrow_mut().push(callback);
+    pub fn on_invalidated(&self, callback: Rc<InvalidationListener>) -> Subscription {
+        self.listeners.subscribe(callback)
     }
 
     pub async fn start(self: &Rc<Self>, now_ms: i64) -> ExecutorResult<()> {
@@ -1118,8 +1120,7 @@ impl ScheduledPromptScheduler {
     }
 
     fn emit_invalidated(&self, reason: ScheduledPromptsInvalidationReason) {
-        let listeners = self.listeners.borrow().clone();
-        for listener in listeners {
+        for listener in self.listeners.snapshot() {
             listener(reason);
         }
     }

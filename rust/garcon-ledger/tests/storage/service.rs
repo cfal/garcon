@@ -436,7 +436,7 @@ async fn a_failing_listener_does_not_block_commit_delivery_or_pending_work() {
             service
                 .append_chat_row("rows", append_input(&view, &presentation))
                 .unwrap();
-            remove();
+            drop(remove);
             let (delivered, mut delivery) = mpsc::unbounded_channel();
             let _late = service.subscribe(Rc::new(move |event| {
                 delivered.send(commit_summary(&event)).unwrap();

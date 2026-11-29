@@ -360,7 +360,7 @@ impl Fixture {
         let subscriptions = [
             wiring.wire_transcript(&agents, &ledger),
             execution_events,
-            Subscription::new(agents.bind_transcript_commits(&ledger, commands.clone())),
+            agents.bind_transcript_commits(&ledger, commands.clone()),
         ];
         Self {
             events,
@@ -426,7 +426,7 @@ impl Fixture {
             .await
             .unwrap()
             .unwrap();
-        unsubscribe();
+        drop(unsubscribe);
         release
     }
 
@@ -575,7 +575,7 @@ async fn command_projection_waits_for_prior_commit_fanout_but_not_later_commits(
             let mut before_projection = fixture.wiring.capture_commit_fanout(&fixture.ledger, CHAT);
             assert!(futures::poll!(&mut before_projection).is_pending());
             dispatch.await.unwrap();
-            off();
+            drop(off);
             let later = hold_fanout();
             append("after-projection");
             first.send(()).unwrap();
