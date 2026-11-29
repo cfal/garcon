@@ -2,7 +2,7 @@ import { chmod, copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } fro
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Deferred, withTimeout } from '../../../integration-tests/support/deferred.js';
-import { FakeChatCompletionsModel, chatCompletionsText } from '../../../integration-tests/support/fake-chat-completions-model.js';
+import { FakeChatCompletionsModel, chatCompletionsText, type HeldChatCompletionsTurn } from '../../../integration-tests/support/fake-chat-completions-model.js';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../integration-tests/support/fixture-auth.js';
 import { frontDoorEnvironment, isolatedEnvironment, pumpLines } from '../../../integration-tests/support/garcon-process.js';
 import { runFixtureGit, runFixtureGitAt } from '../../../integration-tests/support/git-fixture.js';
@@ -49,6 +49,7 @@ export interface StartedServer {
   pid: number;
   // From spawn until the server announced its URL.
   startupMs: number;
+  waitForModelRequest?(): Promise<void>;
   releaseModelResponse?(): void;
   logs(): string;
   stop(): Promise<void>;
@@ -160,7 +161,7 @@ async function seedProjectFixture(repoRoot: string, dirs: ParityDirectories, bin
 }
 
 async function seedModelFixture(dirs: ParityDirectories, model: FakeChatCompletionsModel,
-  fixture: ModelFixture): Promise<(() => void) | undefined> {
+  fixture: ModelFixture): Promise<HeldChatCompletionsTurn | undefined> {
   const git = fixture === 'openai-sse-git';
   const turn = git ? undefined : model.scriptHeldTurn([chatCompletionsText('Synthetic assistant reply', {
     usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
@@ -212,14 +213,14 @@ async function seedModelFixture(dirs: ParityDirectories, model: FakeChatCompleti
       },
     }) }),
   });
-  return turn?.release;
+  return turn;
 }
 
 export async function startServer(repoRoot: string, build: ServerBuild, options: ServerOptions = {}): Promise<StartedServer> {
   const dirs = await createDirectories();
   const unprovisioned = options.account === 'none';
   let model: FakeChatCompletionsModel | undefined;
-  let releaseModelResponse: (() => void) | undefined;
+  let heldTurn: HeldChatCompletionsTurn | undefined;
   const { path, credentials, fallbackLogPath } = await (async () => {
     const path = await createToolPath(dirs.root);
     // A fixed username keeps recorded responses that echo it comparable.
@@ -234,7 +235,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     await seedFiles(dirs, options.files ?? {});
     if (options.modelFixture) {
       model = FakeChatCompletionsModel.start();
-      releaseModelResponse = await seedModelFixture(dirs, model, options.modelFixture);
+      heldTurn = await seedModelFixture(dirs, model, options.modelFixture);
     }
     const fallbackLogPath = join(dirs.root, 'fallback.log');
     await writeFile(fallbackLogPath, '');
@@ -304,6 +305,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       () => `${build.label} did not start within ${STARTUP_TIMEOUT_MS} ms\n${output}`);
     const startupMs = performance.now() - spawnedAt;
     const url = new URL(baseUrl);
+    const turn = heldTurn;
     return {
       origin: url.origin,
       baseUrl,
@@ -316,7 +318,12 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       fallbackLogPath,
       pid: child.pid,
       startupMs,
-      ...(releaseModelResponse ? { releaseModelResponse } : {}),
+      ...(turn ? {
+        waitForModelRequest: async () => {
+          await withTimeout(turn.requested, 10_000, () => 'The held model turn did not receive a request');
+        },
+        releaseModelResponse: turn.release,
+      } : {}),
       logs: () => output,
       stop,
     };
