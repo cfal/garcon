@@ -297,7 +297,11 @@ impl OpenCodeGlobalEventListener {
             .read_events(&attempt, directory, &mut instance_generation)
             .await
         {
-            self.stream_failed(&attempt, failure.into(), instance_generation);
+            self.stream_failed(
+                &attempt,
+                garcon_base::errors::share_error(failure),
+                instance_generation,
+            );
         }
         self.reject_generation(
             attempt.generation,
@@ -380,7 +384,7 @@ impl OpenCodeGlobalEventListener {
             match confirmation.await {
                 Ok(()) if listener.is_current(attempt.generation) => attempt.settle(Ok(())),
                 Err(failure) => {
-                    let failure = SharedError::from(failure);
+                    let failure = garcon_base::errors::share_error(failure);
                     attempt.settle(Err(failure.clone()));
                     attempt.signal.abort(failure);
                 }
