@@ -166,6 +166,133 @@ mod tests {
     use garcon_contract::chat_modes::{coerce_thinking_mode, is_permission_mode};
     use serde_json::json;
 
+    fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        args.windows(2)
+            .find(|pair| pair[0] == flag)
+            .map(|pair| pair[1].as_str())
+    }
+
+    #[test]
+    fn pins_default_permission_mode_instead_of_inheriting_claude_auto_mode() {
+        for mode in [
+            None,
+            Some(PermissionMode::Default),
+            Some(PermissionMode::ManualBypass),
+        ] {
+            let args = build_claude_cli_args(ClaudeCliArgOptions {
+                permission_mode: mode,
+                stream_json: true,
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(flag_value(&args, "--permission-mode"), Some("default"));
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg == "--dangerously-skip-permissions")
+            );
+        }
+    }
+
+    #[test]
+    fn forwards_explicit_canonical_effort_exactly_and_omits_default() {
+        for (effort, expected) in [
+            (ThinkingMode::Low, Some("low")),
+            (ThinkingMode::Medium, Some("medium")),
+            (ThinkingMode::High, Some("high")),
+            (ThinkingMode::Xhigh, Some("xhigh")),
+            (ThinkingMode::Max, Some("max")),
+            (ThinkingMode::Ultra, Some("ultra")),
+            (ThinkingMode::None, None),
+        ] {
+            let args = build_claude_cli_args(ClaudeCliArgOptions {
+                thinking_mode: Some(effort),
+                prompt: Some("hi"),
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(flag_value(&args, "--effort"), expected);
+        }
+    }
+
+    #[test]
+    fn does_not_forward_the_removed_claude_thinking_flag() {
+        for thinking in [
+            ClaudeThinkingMode::Auto,
+            ClaudeThinkingMode::On,
+            ClaudeThinkingMode::Off,
+        ] {
+            let args = build_claude_cli_args(ClaudeCliArgOptions {
+                claude_thinking_mode: Some(thinking),
+                prompt: Some("hi"),
+                ..Default::default()
+            })
+            .unwrap();
+            assert!(!args.iter().any(|arg| matches!(
+                arg.as_str(),
+                "--thinking" | "adaptive" | "enabled" | "disabled"
+            )));
+        }
+    }
+
+    #[test]
+    fn includes_stream_json_session_flags_and_effort_for_sessions() {
+        let args = build_claude_cli_args(ClaudeCliArgOptions {
+            model: Some("sonnet"),
+            permission_mode: Some(PermissionMode::AcceptEdits),
+            thinking_mode: Some(ThinkingMode::Medium),
+            claude_thinking_mode: Some(ClaudeThinkingMode::Off),
+            session_id: Some("session-1"),
+            stream_json: true,
+            prompt: Some(""),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            args,
+            [
+                "--print",
+                "--output-format",
+                "stream-json",
+                "--input-format",
+                "stream-json",
+                "--replay-user-messages",
+                "--verbose",
+                "--model",
+                "sonnet",
+                "--permission-mode",
+                "acceptEdits",
+                "--permission-prompt-tool",
+                "stdio",
+                "--append-system-prompt",
+                CLAUDE_REMOVAL_TARGET_GUIDANCE,
+                "--effort",
+                "medium",
+                "--session-id=session-1",
+                "-p",
+                "",
+            ]
+        );
+    }
+
+    #[test]
+    fn steers_sessions_toward_removal_targets_that_claude_code_can_resolve() {
+        let session = build_claude_cli_args(ClaudeCliArgOptions {
+            stream_json: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let guidance = flag_value(&session, "--append-system-prompt").unwrap();
+        assert_eq!(guidance, CLAUDE_REMOVAL_TARGET_GUIDANCE);
+        assert!(guidance.contains("${VAR:?}"));
+        let one_shot = build_claude_cli_args(ClaudeCliArgOptions {
+            prompt: Some("title"),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!one_shot.iter().any(|arg| arg == "--append-system-prompt"));
+    }
+
     #[test]
     fn recorded_cli_arguments_match() {
         replay(
