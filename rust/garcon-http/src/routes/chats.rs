@@ -158,6 +158,7 @@ fn chat_error(error: &(dyn Error + 'static)) -> RouteResult {
 #[cfg(test)]
 mod tests {
     mod archive;
+    mod read;
 
     use super::*;
     use garcon_chats::{
@@ -276,6 +277,14 @@ mod tests {
                 .add_new_chat_metadata(&ChatId::parse_str(chat).unwrap(), first)
                 .unwrap();
         }
+        routes_for_registry(registry, settings, metadata)
+    }
+
+    fn routes_for_registry(
+        registry: Rc<ChatRegistry>,
+        settings: Rc<dyn ChatListSettings>,
+        metadata: Rc<MetadataIndex>,
+    ) -> ChatListRoutes {
         let projector = Rc::new(ChatListProjector::new(ChatListProjectorDeps {
             registry: registry.clone(),
             settings: settings.clone(),
