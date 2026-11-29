@@ -83,3 +83,46 @@ impl UnavailableProject {
         Ok(json_error(message, status, code, Some(false), None)?.map(Some))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use http::StatusCode;
+    use serde_json::Value;
+
+    use super::*;
+
+    const PROJECT: &str = "/workspace/project";
+
+    fn unavailable(reason: ProjectUnavailableReason) -> (StatusCode, Value) {
+        let response = UnavailableProject {
+            path: PROJECT.into(),
+            reason,
+        }
+        .response()
+        .unwrap();
+        (
+            response.status(),
+            garcon_js::json::from_slice(response.body().as_deref().unwrap()).unwrap(),
+        )
+    }
+
+    #[test]
+    fn rejects_non_directory_project_roots_with_a_typed_response() {
+        let (status, body) = unavailable(ProjectUnavailableReason::NotADirectory);
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["errorCode"], "PROJECT_PATH_NOT_DIRECTORY");
+        assert_eq!(body["retryable"], false);
+    }
+
+    #[test]
+    fn preserves_the_permission_denied_response_contract() {
+        let (status, body) = unavailable(ProjectUnavailableReason::PermissionDenied);
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            body["error"],
+            format!("Project folder cannot be accessed: {PROJECT}")
+        );
+        assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+        assert_eq!(body["retryable"], false);
+    }
+}

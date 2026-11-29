@@ -68,7 +68,7 @@ async fn rejects_a_chunked_multibyte_body_that_exceeds_the_utf_8_byte_limit() {
 
 #[tokio::test]
 async fn rejects_malformed_utf_8_as_malformed_json() {
-    let response = send(b"Transfer-Encoding: chunked\r\n\r\n2\r\n\xc3\x28\r\n0\r\n\r\n").await;
+    let response = send(b"Transfer-Encoding: chunked\r\n\r\n4\r\n\"\xc3\x28\"\r\n0\r\n\r\n").await;
     assert!(response.starts_with("HTTP/1.1 400 "), "{response}");
     let (_, body) = response.split_once("\r\n\r\n").unwrap();
     let body: Value = garcon_js::json::from_str(body).unwrap();
