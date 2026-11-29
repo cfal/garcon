@@ -5,5 +5,5 @@ type Result<T, E = Box<dyn std::error::Error>> = std::result::Result<T, E>;
 pub mod errors;
 pub mod service;
 pub mod setup;
-mod short_name_coordinator;
+pub mod short_name_coordinator;
 pub mod store;

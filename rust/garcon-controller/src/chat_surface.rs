@@ -1,11 +1,14 @@
 //! Controller composition for the ledger-backed chat read surface.
 
-mod archive_changes;
 mod artifacts;
 mod carryover;
+mod commands;
 mod fork_handoff;
+mod preamble_changes;
 mod runtime_binding;
+mod settings_changes;
 mod startup;
+mod startup_events;
 
 pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
 
@@ -56,7 +59,7 @@ use garcon_http::{
         combined_messages::{CombinedMessageRoutes, create_combined_message_routes},
     },
     server_event_wiring::{ServerEventWiring, ServerEventWiringDeps},
-    ws::{BrowserChatServices, BrowserSockets, ChatSessionStateHandler, ChatSubscribeHandler},
+    ws::{BrowserSockets, ChatSessionStateHandler, ChatSubscribeHandler},
 };
 use garcon_interface::{
     host::AgentLogger, resources::ExecutorResult, transcript::AgentTranscriptSourceLocation,
@@ -74,7 +77,7 @@ use garcon_ledger::{
 };
 use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
 
-use crate::execution::{ExecutionAdoption, ExecutionReadHandles};
+use crate::execution::ExecutionAdoption;
 
 use self::artifacts::TranscriptArtifactRoutes;
 
@@ -101,7 +104,7 @@ impl ChatReadStorage {
         })
     }
 
-    // The execution binder builds this once, before the agent registry.
+    // Startup builds this once, before the agent registry.
     pub(crate) fn transcript_adoption(
         &self,
         directory: Rc<AgentDirectory>,
@@ -215,7 +218,8 @@ pub(crate) struct ChatReadSurface {
     pub processing: Rc<ChatProcessingActivity>,
     pub resend_candidates: Rc<ResendCandidates>,
     pub feeds: Rc<ChatTransientFeedStore>,
-    pub socket: BrowserChatServices,
+    pub subscriptions: Rc<ChatSubscribeHandler>,
+    pub session_state: Rc<ChatSessionStateHandler>,
 }
 
 impl ChatReadStartup {
@@ -368,11 +372,6 @@ impl ChatReadStartup {
             feeds: feeds.clone(),
             resend_candidates: resend_candidates.clone(),
         });
-        let socket = BrowserChatServices {
-            subscriptions,
-            session_state,
-            reload: None,
-        };
         Ok(ChatReadSurface {
             routes,
             projector,
@@ -382,7 +381,8 @@ impl ChatReadStartup {
             processing,
             resend_candidates,
             feeds,
-            socket,
+            subscriptions,
+            session_state,
         })
     }
 }
@@ -392,7 +392,7 @@ impl ChatReadSurface {
         &self,
         registry: Rc<ChatRegistry>,
         ledger: &TranscriptLedgerService,
-        execution: &ExecutionReadHandles,
+        agents: &Rc<AgentRegistry>,
         sockets: &Rc<BrowserSockets>,
         activities: Rc<ActivityTracker>,
     ) -> (Rc<ServerEventWiring>, Box<dyn Fn()>) {
@@ -431,7 +431,7 @@ impl ChatReadSurface {
                 })
             },
         });
-        let unsubscribe = wiring.wire_transcript(&execution.registry, ledger);
+        let unsubscribe = wiring.wire_transcript(agents, ledger);
         (wiring, unsubscribe)
     }
 }

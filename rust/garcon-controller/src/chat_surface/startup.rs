@@ -1,25 +1,18 @@
-use std::{
-    cell::RefCell,
-    path::Path,
-    rc::{Rc, Weak},
-    time::Duration,
-};
+use std::{path::Path, rc::Rc, time::Duration};
 
 use crate::execution::{
-    CommandSurface, ExecutionBindings, ExecutionHandles, ExecutionReadBindings, ExecutionStartup,
-    HandoffSurface, start_execution,
+    CommandSurface, ExecutionAdoption, ExecutionFoundation, ExecutionHandles, ExecutionStartup,
+    ExecutionStores, HandoffSurface,
 };
 use crate::provider_configuration::ProviderConfiguration;
-use crate::search::{
-    controller::TranscriptSearchController,
-    startup::{SearchSurface, SearchSurfaceOptions},
-};
+use crate::search::startup::{SearchSurface, SearchSurfaceOptions};
 use async_trait::async_trait;
 use garcon_base::{
     KeyedLock,
     errors::abort_error,
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_logger},
+    subscription::Subscription,
     unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_chats::{
@@ -28,7 +21,6 @@ use garcon_chats::{
         OwnershipLedger,
     },
     carryover::{
-        compaction::CarryOverCompaction,
         segments::{archived_logical_count, carry_over_revision},
         transcript_store::{CarryOverTranscriptStore, CarryOverTranscriptStoreOptions},
     },
@@ -38,12 +30,15 @@ use garcon_chats::{
 };
 use garcon_contract::{chat_id::parse_chat_id, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
-    command_chat_projection::CommandChatProjection, command_support::CommandSupport,
-    directory::AgentDirectory, preamble_selection::StoredPreambleSelection,
+    chat_selection_service::{ChatPreambleSelectionService, ChatPreambleSelectionServiceDeps},
+    command_chat_projection::CommandChatProjection,
+    command_support::CommandSupport,
+    directory::AgentDirectory,
+    preamble_selection::StoredPreambleSelection,
     session_settings_service::SettingsCommitCallback,
 };
 use garcon_http::{
-    compose_routes::{RouteMap, compose_routes},
+    compose_routes::{DuplicateRoute, RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
         chat_archive::create_chat_archive_routes, chat_commands::ForkHandoffRoutes,
@@ -74,8 +69,10 @@ use tokio_util::task::TaskTracker;
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
     carryover::CarryoverLifecycle,
+    commands::{ChatReloadOptions, chat_command_routes, chat_reload_handler},
     fork_handoff::{ForkHandoffOptions, bind_fork_handoff},
     runtime_binding::{RuntimeBindingOptions, abort_execution_on_shutdown, runtime_bindings},
+    startup_events::{ChatSurfaceEvent, ChatSurfaceEvents},
 };
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -103,7 +100,8 @@ struct OpenedChatStores {
     storage: ChatReadStorage,
     ownership: Rc<AgentOwnershipJournal>,
     carryover: Rc<CarryoverLifecycle>,
-    compaction: Rc<dyn CarryOverCompaction>,
+    carryover_archive: Rc<CarryOverTranscriptStore>,
+    adoption: Rc<ExecutionAdoption>,
     metadata: Rc<MetadataIndex>,
     metadata_source: Rc<LedgerMetadataSource>,
     chat_mutation_lock: Rc<KeyedLock>,
@@ -119,6 +117,7 @@ pub(crate) struct StartedChatSurface {
     pub(crate) boards: Rc<ChatBoardService>,
     pub(crate) execution: ExecutionHandles,
     pub(crate) activities: Rc<ActivityTracker>,
+    pub(crate) preamble_selection: Rc<ChatPreambleSelectionService>,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
     ledger: Rc<TranscriptLedgerService>,
@@ -129,7 +128,7 @@ pub(crate) struct StartedChatSurface {
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
     off_permissions: Box<dyn Fn()>,
-    off_archive_changes: Box<dyn FnOnce()>,
+    settings_changes: Subscription,
     order_tasks: TaskTracker,
     startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
@@ -175,218 +174,117 @@ pub(crate) async fn start_chat_surface(
     };
     let provider_access = providers.access();
     let preambles = Rc::new(StoredPreambleSelection(preambles));
-    let events = Rc::new(RefCell::new(Weak::<ServerEventWiring>::new()));
+    let events = Rc::new(ChatSurfaceEvents::default());
     let notify_operational_notice: Rc<OperationalNotice> = Rc::new({
-        let clock = clock.clone();
         let events = events.clone();
-        move |chat, notice_type, message, detail| {
-            if let Some(wiring) = events.borrow().upgrade() {
-                let chat = parse_chat_id(&serde_json::Value::String(chat.into()))?;
-                wiring.notify_operational_notice(
-                    &chat,
-                    notice_type,
-                    message.into(),
-                    Some(detail),
-                    clock.as_ref(),
-                )?;
-            }
-            Ok(())
+        move |chat, kind, message, detail| {
+            events.publish(ChatSurfaceEvent::Notice(chat, kind, message, detail))
         }
     });
-    let search_index = Rc::new(RefCell::new(Weak::<TranscriptSearchController>::new()));
-    let mark_search_catalog_dirty: Rc<dyn Fn(&str)> = Rc::new({
-        let search_index = search_index.clone();
-        move |chat| {
-            if let Some(index) = search_index.borrow().upgrade() {
-                index.catalog_may_have_changed(chat);
-            }
-        }
-    });
+    let mark_search_catalog_dirty = events.catalog_invalidator();
     let on_settings_committed: Rc<SettingsCommitCallback> = Rc::new({
         let events = events.clone();
-        let mark_search_catalog_dirty = mark_search_catalog_dirty.clone();
-        move |chat| {
-            if let Some(wiring) = events.borrow().upgrade() {
-                let chat = parse_chat_id(&serde_json::Value::String(chat.into()))?;
-                wiring.notify_chat_settings_updated(&chat, mark_search_catalog_dirty.clone());
-            }
-            Ok(())
-        }
+        move |chat| events.publish(ChatSurfaceEvent::SettingsCommitted(chat))
     });
-    let mut opened = None;
-    let execution = start_execution(
-        ExecutionStartup {
-            executor_config: config.clone(),
-            provider_access: provider_access.clone(),
-            server_instance_id: instance_id.clone(),
-            local,
-            resolve_credential: Rc::new(move |executor, _, request| {
-                let access = provider_access.clone();
-                Box::pin(async move {
-                    if request.signal.is_cancelled() {
-                        return Err(abort_error());
-                    }
-                    Ok(Some(
-                        access.resolve_credential(&executor, &request.reference)?,
-                    ))
-                })
-            }),
-            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
-        },
-        {
-            let opened = &mut opened;
-            let (clock, logger, events) = (clock.clone(), logger.clone(), events.clone());
-            let search_index = search_index.clone();
-            let notify_operational_notice = notify_operational_notice.clone();
-            let preambles = preambles.clone();
-            let ledger_instance_id = instance_id.clone();
-            move |foundation| async move {
-                providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
-                let mut settings_options = providers.settings_options();
-                let retain_executors = foundation.retain_chat_executor_references();
-                let retain_providers: Option<RetainReferences> = settings_options
-                    .retain_provider_references
-                    .clone()
-                    .map(|retain| {
-                        Rc::new(move |next: &[String], current: &[String]| {
-                            retain(next, current).map(ReferenceLease::new)
-                        }) as RetainReferences
-                    });
-                settings_options.retain_executor_references = Some(Rc::new({
-                    let retain = retain_executors.clone();
-                    move |next, current| {
-                        let lease = retain(next, current)?;
-                        Ok(Box::new(move || drop(lease)))
-                    }
-                }));
-                let carryover = Rc::new(CarryOverTranscriptStore::new(
-                    workspace,
-                    CarryOverTranscriptStoreOptions {
-                        clock: clock.clone(),
-                        ..Default::default()
-                    },
-                ));
-                carryover.initialize().await?;
-                let storage = ChatReadStorage::open(
-                    workspace,
-                    ChatRegistryOptions {
-                        retain_executor_references: Some(retain_executors.clone()),
-                        retain_provider_references: retain_providers.clone(),
-                        ..Default::default()
-                    },
-                    settings_options,
-                    TranscriptLedgerServiceOptions {
-                        clock: Some(clock.clone()),
-                        server_instance_id: Some(ledger_instance_id),
-                        on_listener_error: Some(Rc::new(move |error| {
-                            logger.warn(&format!("Transcript commit listener failed: {error}"));
-                        })),
-                        ..Default::default()
-                    },
-                )
-                .await?;
-                let ownership = AgentOwnershipJournal::open(
-                    workspace,
-                    storage.registry.clone(),
-                    Rc::new(OwnershipDirectory(foundation.directory.clone())),
-                    Rc::new(OwnershipTranscript {
-                        ledger: storage.transcript.service.clone(),
-                        store: storage.transcript.store.clone(),
-                    }),
-                    Rc::new(move |id| id == LOCAL_EXECUTOR_ID || config.get(id).is_some()),
-                    OwnershipJournalOptions {
-                        retain_executor_references: Some(retain_executors),
-                        retain_provider_references: retain_providers,
-                        clock: clock.clone(),
-                        ..Default::default()
-                    },
-                )
-                .await?;
-                let carryover_lifecycle =
-                    CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await?;
-                let adoption = storage.transcript_adoption(
-                    foundation.directory.clone(),
-                    carryover,
-                    Some(Rc::new(move |chat_id| {
-                        if let Some(index) = search_index.borrow().upgrade() {
-                            index.catalog_may_have_changed(chat_id);
-                        }
-                        Ok(())
-                    })),
-                    Rc::new(ControllerAgentLogger(create_logger("transcript-adoption"))),
-                    clock.clone(),
-                );
-                let (metadata, metadata_source) = storage.open_metadata(workspace, clock).await?;
-                let chat_mutation_lock = Rc::new(KeyedLock::new());
-                let selection_admission_lock = Rc::new(KeyedLock::new());
-                let (runtime, compaction) = runtime_bindings(
-                    &foundation,
-                    RuntimeBindingOptions {
-                        storage: &storage,
-                        carryover: &carryover_lifecycle,
-                        preambles,
-                        chat_mutation_lock: chat_mutation_lock.clone(),
-                        notify_operational_notice,
-                        on_settings_committed,
-                        max_sessions,
-                    },
-                );
-                let bindings = ExecutionReadBindings {
-                    chats: storage.registry.clone(),
-                    ownership: ownership.clone(),
-                    ledger_store: storage.transcript.store.clone(),
-                    ledger: storage.transcript.service.clone(),
-                    adoption,
-                    get_carry_over_revision: Rc::new(|entry| {
-                        carry_over_revision(
-                            &entry.carry_over_segments,
-                            entry.carry_over_migration_quarantine.as_ref(),
-                        )
-                    }),
-                    selection_admission_lock,
-                    publish_executor_processing: Rc::new(move |executor| {
-                        let wiring = events.borrow().upgrade();
-                        if let Some(wiring) = wiring {
-                            wiring.executor_processing_invalidated(executor);
-                        }
-                    }),
-                };
-                *opened = Some(OpenedChatStores {
-                    storage,
-                    ownership,
-                    carryover: carryover_lifecycle,
-                    compaction,
-                    metadata,
-                    metadata_source,
-                    chat_mutation_lock,
-                });
-                Ok(ExecutionBindings {
-                    reads: bindings,
-                    bind_runtime: Box::new(move |_, _, _| Ok(runtime)),
-                })
-            }
-        },
-    )
+    let unhandled_rejections = Rc::new(install_unhandled_rejection_policy(logger.clone()));
+    let foundation = ExecutionFoundation::start(ExecutionStartup {
+        executor_config: config.clone(),
+        provider_access: provider_access.clone(),
+        local,
+        resolve_credential: Rc::new(move |executor, _, request| {
+            let access = provider_access.clone();
+            Box::pin(async move {
+                if request.signal.is_cancelled() {
+                    return Err(abort_error());
+                }
+                Ok(Some(
+                    access.resolve_credential(&executor, &request.reference)?,
+                ))
+            })
+        }),
+    })
     .await;
-    let mut execution = match execution {
-        Ok(execution) => execution,
+    let foundation = match foundation {
+        Ok(foundation) => foundation,
         Err(error) => {
             artifacts.close().await;
-            if let Some(opened) = opened {
-                opened.carryover.close();
-                let mut cleanup_error = None;
-                record_error(
-                    &mut cleanup_error,
-                    opened.storage.transcript.service.close(),
-                    logger.as_ref(),
-                );
-                opened.metadata.close().await;
-            }
             return Err(error);
         }
     };
-    // INFALLIBLE: execution startup returns handles only after the stores binder succeeds.
-    let opened = opened.expect("execution startup completed the chat stores binder");
+    let opened = open_chat_stores(
+        &foundation,
+        OpenChatStores {
+            workspace,
+            providers,
+            config,
+            instance_id: instance_id.clone(),
+            clock: clock.clone(),
+            logger: logger.clone(),
+            events: events.clone(),
+        },
+    )
+    .await;
+    let opened = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            foundation.dispose_after_failed_start().await;
+            artifacts.close().await;
+            return Err(error);
+        }
+    };
+    let (runtime, compaction) = runtime_bindings(
+        &foundation,
+        RuntimeBindingOptions {
+            storage: &opened.storage,
+            carryover: &opened.carryover,
+            preambles: preambles.clone(),
+            chat_mutation_lock: opened.chat_mutation_lock.clone(),
+            notify_operational_notice: notify_operational_notice.clone(),
+            on_settings_committed,
+            max_sessions,
+        },
+    );
+    let selection_admission_lock = Rc::new(KeyedLock::new());
+    let mut execution = match foundation.build_execution(
+        instance_id.clone(),
+        unhandled_rejections.clone(),
+        ExecutionStores {
+            chats: opened.storage.registry.clone(),
+            ownership: opened.ownership.clone(),
+            ledger_store: opened.storage.transcript.store.clone(),
+            ledger: opened.storage.transcript.service.clone(),
+            adoption: opened.adoption.clone(),
+            get_carry_over_revision: Rc::new(|entry| {
+                carry_over_revision(
+                    &entry.carry_over_segments,
+                    entry.carry_over_migration_quarantine.as_ref(),
+                )
+            }),
+            selection_admission_lock: selection_admission_lock.clone(),
+            publish_executor_processing: Rc::new({
+                let events = events.clone();
+                move |executor| {
+                    let _ = events.publish(ChatSurfaceEvent::ExecutorProcessingChanged(executor));
+                }
+            }),
+        },
+        runtime,
+    ) {
+        Ok(execution) => execution,
+        Err(error) => {
+            foundation.dispose_after_failed_start().await;
+            artifacts.close().await;
+            opened.carryover.close();
+            let mut cleanup_error = None;
+            record_error(
+                &mut cleanup_error,
+                opened.storage.transcript.service.close(),
+                logger.as_ref(),
+            );
+            opened.metadata.close().await;
+            return Err(error);
+        }
+    };
     let chats = opened.storage.registry.clone();
     let settings = opened.storage.settings.clone();
     let ledger = opened.storage.transcript.service.clone();
@@ -431,9 +329,21 @@ pub(crate) async fn start_chat_surface(
         ])?;
         let sockets = bind_browser(
             BrowserChatServices {
-                subscriptions: surface.socket.subscriptions.clone(),
-                session_state: surface.socket.session_state.clone(),
-                reload: surface.socket.reload.clone(),
+                subscriptions: surface.subscriptions.clone(),
+                session_state: surface.session_state.clone(),
+                reload: Some(chat_reload_handler(ChatReloadOptions {
+                    chats: chats.clone(),
+                    ledger: ledger.clone(),
+                    reader: surface.reader.clone(),
+                    carryover: opened.carryover_archive.clone(),
+                    adoption: opened.adoption.clone(),
+                    directory: execution.directory.clone(),
+                    registry: execution.registry.clone(),
+                    coordinator: execution.coordinator.clone(),
+                    chat_mutation_lock: opened.chat_mutation_lock.clone(),
+                    unhandled_rejections,
+                    clock: clock.clone(),
+                })),
             },
             terminals.clone(),
         )?;
@@ -453,7 +363,7 @@ pub(crate) async fn start_chat_surface(
         let (wiring, off_permissions) = surface.wire_events(
             chats.clone(),
             &ledger,
-            &execution,
+            &execution.registry,
             &sockets,
             activities.clone(),
         );
@@ -488,6 +398,18 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
+    let preamble_selection = ChatPreambleSelectionService::new(ChatPreambleSelectionServiceDeps {
+        registry: chats.clone(),
+        adoption: execution.adoption.clone(),
+        ledger: ledger.clone(),
+        transcripts: store.clone(),
+        preambles: preambles.0.clone(),
+        ownership: opened.ownership.clone(),
+        chat_mutation_lock: opened.chat_mutation_lock.clone(),
+        selection_admission_lock,
+        on_selection_committed: super::preamble_changes::publish_partial(&sockets),
+        clock: clock.clone(),
+    });
     let commands = CommandSurface {
         support: CommandSupport {
             chats: chats.clone(),
@@ -511,10 +433,11 @@ pub(crate) async fn start_chat_surface(
         boards: boards.clone(),
         handoffs: HandoffSurface {
             ownership: opened.ownership.clone(),
-            compaction: opened.compaction,
+            compaction,
             prepared: opened.carryover.prepared.clone(),
             on_committed: Rc::new({
                 let wiring = Rc::downgrade(&wiring);
+                let mark_search_catalog_dirty = mark_search_catalog_dirty.clone();
                 move |chat| {
                     if let Some(wiring) = wiring.upgrade() {
                         let chat = parse_chat_id(&serde_json::Value::String(chat.into()))?;
@@ -527,7 +450,37 @@ pub(crate) async fn start_chat_surface(
     };
     let execution = execution.bind_commands(commands);
     artifacts.bind_share_revocation(&chats, logger.clone());
-    events.replace(Rc::downgrade(&wiring));
+    events.observe({
+        let wiring = Rc::downgrade(&wiring);
+        let clock = clock.clone();
+        let mark_search_catalog_dirty = mark_search_catalog_dirty.clone();
+        move |event| {
+            let Some(wiring) = wiring.upgrade() else {
+                return Ok(());
+            };
+            match event {
+                ChatSurfaceEvent::Notice(chat, kind, message, detail) => {
+                    let chat = parse_chat_id(&serde_json::Value::String((*chat).into()))?;
+                    wiring.notify_operational_notice(
+                        &chat,
+                        *kind,
+                        (*message).into(),
+                        Some(detail.clone()),
+                        clock.as_ref(),
+                    )?;
+                }
+                ChatSurfaceEvent::SettingsCommitted(chat) => {
+                    let chat = parse_chat_id(&serde_json::Value::String((*chat).into()))?;
+                    wiring.notify_chat_settings_updated(&chat, mark_search_catalog_dirty.clone());
+                }
+                ChatSurfaceEvent::ExecutorProcessingChanged(executor) => {
+                    wiring.executor_processing_invalidated(executor);
+                }
+                ChatSurfaceEvent::CatalogChanged(_) => {}
+            }
+            Ok(())
+        }
+    });
     let startup_tasks = TaskTracker::new();
     let handoffs = execution.handoffs.clone();
     startup_tasks.spawn_local(async move { handoffs.recover_pending_handoffs().await });
@@ -544,7 +497,17 @@ pub(crate) async fn start_chat_surface(
         activities: activities.clone(),
     })
     .await;
-    search_index.replace(Rc::downgrade(&search.index));
+    events.observe({
+        let index = Rc::downgrade(&search.index);
+        move |event| {
+            if let ChatSurfaceEvent::CatalogChanged(chat) = event
+                && let Some(index) = index.upgrade()
+            {
+                index.catalog_may_have_changed(chat);
+            }
+            Ok(())
+        }
+    });
     let fork_handoff = bind_fork_handoff(ForkHandoffOptions {
         execution: &execution,
         settings: settings.clone(),
@@ -552,7 +515,7 @@ pub(crate) async fn start_chat_surface(
         ownership: opened.ownership.clone(),
         clock,
     });
-    let off_archive_changes = super::archive_changes::wire_archive_changes(&settings, &sockets);
+    let settings_changes = super::settings_changes::wire_settings_changes(&settings, &sockets);
     Ok(StartedChatSurface {
         routes,
         fork_handoff,
@@ -563,6 +526,7 @@ pub(crate) async fn start_chat_surface(
         boards,
         execution,
         activities,
+        preamble_selection,
         chats,
         ownership: opened.ownership,
         ledger,
@@ -573,14 +537,138 @@ pub(crate) async fn start_chat_surface(
         wiring,
         search,
         off_permissions,
-        off_archive_changes,
+        settings_changes,
         order_tasks,
         startup_tasks,
         logger,
     })
 }
 
+struct OpenChatStores<'a> {
+    workspace: &'a Path,
+    providers: &'a ProviderConfiguration,
+    config: Rc<ExecutorConfigStore>,
+    instance_id: String,
+    clock: Rc<dyn Clock>,
+    logger: Rc<dyn Logger>,
+    events: Rc<ChatSurfaceEvents>,
+}
+
+async fn open_chat_stores(
+    foundation: &ExecutionFoundation,
+    options: OpenChatStores<'_>,
+) -> ExecutorResult<OpenedChatStores> {
+    let OpenChatStores {
+        workspace,
+        providers,
+        config,
+        instance_id,
+        clock,
+        logger,
+        events,
+    } = options;
+    providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
+    let mut settings_options = providers.settings_options();
+    let retain_executors = foundation.retain_chat_executor_references();
+    let retain_providers: Option<RetainReferences> = settings_options
+        .retain_provider_references
+        .clone()
+        .map(|retain| {
+            Rc::new(move |next: &[String], current: &[String]| {
+                retain(next, current).map(ReferenceLease::new)
+            }) as RetainReferences
+        });
+    settings_options.retain_executor_references = Some(Rc::new({
+        let retain = retain_executors.clone();
+        move |next, current| {
+            let lease = retain(next, current)?;
+            Ok(Box::new(move || drop(lease)))
+        }
+    }));
+    let carryover = Rc::new(CarryOverTranscriptStore::new(
+        workspace,
+        CarryOverTranscriptStoreOptions {
+            clock: clock.clone(),
+            ..Default::default()
+        },
+    ));
+    carryover.initialize().await?;
+    let storage = ChatReadStorage::open(
+        workspace,
+        ChatRegistryOptions {
+            retain_executor_references: Some(retain_executors.clone()),
+            retain_provider_references: retain_providers.clone(),
+            ..Default::default()
+        },
+        settings_options,
+        TranscriptLedgerServiceOptions {
+            clock: Some(clock.clone()),
+            server_instance_id: Some(instance_id),
+            on_listener_error: Some(Rc::new({
+                let logger = logger.clone();
+                move |error| logger.warn(&format!("Transcript commit listener failed: {error}"))
+            })),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let ownership = AgentOwnershipJournal::open(
+        workspace,
+        storage.registry.clone(),
+        Rc::new(OwnershipDirectory(foundation.directory.clone())),
+        Rc::new(OwnershipTranscript {
+            ledger: storage.transcript.service.clone(),
+            store: storage.transcript.store.clone(),
+        }),
+        Rc::new(move |id| id == LOCAL_EXECUTOR_ID || config.get(id).is_some()),
+        OwnershipJournalOptions {
+            retain_executor_references: Some(retain_executors),
+            retain_provider_references: retain_providers,
+            clock: clock.clone(),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let carryover_lifecycle =
+        CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await?;
+    let adoption = storage.transcript_adoption(
+        foundation.directory.clone(),
+        carryover.clone(),
+        Some(Rc::new(move |chat_id| {
+            events.publish(ChatSurfaceEvent::CatalogChanged(chat_id))
+        })),
+        Rc::new(ControllerAgentLogger(create_logger("transcript-adoption"))),
+        clock.clone(),
+    );
+    let (metadata, metadata_source) = storage.open_metadata(workspace, clock).await?;
+    let chat_mutation_lock = Rc::new(KeyedLock::new());
+    Ok(OpenedChatStores {
+        storage,
+        ownership,
+        carryover: carryover_lifecycle,
+        carryover_archive: carryover,
+        adoption,
+        metadata,
+        metadata_source,
+        chat_mutation_lock,
+    })
+}
+
 impl StartedChatSurface {
+    pub(crate) fn search_settings(
+        &self,
+    ) -> Rc<crate::search::settings_coordinator::TranscriptSearchSettingsCoordinator> {
+        self.search.settings()
+    }
+
+    pub(crate) fn command_routes(&self) -> Result<RouteMap<Route>, DuplicateRoute> {
+        chat_command_routes(
+            &self.chats,
+            &self.execution,
+            self.fork_handoff.handoff.clone(),
+        )
+    }
+
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
         self.startup_tasks.close();
         self.carryover.quiesce();
@@ -612,7 +700,7 @@ impl StartedChatSurface {
     pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
         self.order_tasks.close();
         self.order_tasks.wait().await;
-        (self.off_archive_changes)();
+        drop(self.settings_changes);
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.reader.close();
@@ -624,15 +712,16 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         );
         self.artifacts.close().await;
-        self.startup_tasks.wait().await;
-        self.execution.handoffs.wait_for_recovery().await;
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+            self.startup_tasks.wait().await;
+            self.execution.handoffs.wait_for_recovery().await;
             record_error(
                 &mut error,
                 self.execution.coordinator.wait_for_dispatches().await,
                 self.logger.as_ref(),
             );
             self.execution.coordinator.wait_for_execution_owners().await;
+            self.preamble_selection.drain().await;
             self.wiring.wait_for_idle().await
         })
         .await;

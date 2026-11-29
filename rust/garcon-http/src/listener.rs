@@ -63,6 +63,18 @@ impl RequestBody {
         }
     }
 
+    pub(crate) fn idle_timeout_disabler(&self) -> impl FnOnce() + use<> {
+        let idle = match &self.source {
+            RequestBodySource::Incoming { idle, .. } => Some(idle.clone()),
+            RequestBodySource::Buffered(_) => None,
+        };
+        move || {
+            if let Some(idle) = idle {
+                idle.deadline_millis.store(0, Ordering::Relaxed);
+            }
+        }
+    }
+
     pub fn cancellation(&self) -> &CancellationToken {
         &self.cancellation
     }

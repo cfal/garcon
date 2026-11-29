@@ -1,10 +1,71 @@
-//! The startup check from `server/controller/snippets/short-name-coordinator.ts`.
+//! Ports `server/controller/snippets/short-name-coordinator.ts`.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, future::Future, rc::Rc};
+
+use garcon_base::keyed_lock::KeyedLock;
+use tokio_util::task::TaskTracker;
 
 use crate::preambles::store::PreambleStore;
 
 use super::{Result, store::SnippetStore};
+
+pub struct SnippetShortNameCoordinator {
+    snippets: Rc<SnippetStore>,
+    preambles: Rc<PreambleStore>,
+    lock: KeyedLock,
+    tasks: TaskTracker,
+}
+
+impl SnippetShortNameCoordinator {
+    pub fn new(snippets: Rc<SnippetStore>, preambles: Rc<PreambleStore>) -> Self {
+        Self {
+            snippets,
+            preambles,
+            lock: KeyedLock::new(),
+            tasks: TaskTracker::new(),
+        }
+    }
+
+    pub fn has_conflict(&self, short_name: &str, owner: Option<SnippetShortNameOwner<'_>>) -> bool {
+        self.snippets.get_by_short_name(short_name).is_some_and(|entry| {
+            !matches!(owner, Some(SnippetShortNameOwner::Snippet(id)) if id == entry.id)
+        }) || self.preambles.get_by_snippet_short_name(short_name).is_some_and(|entry| {
+            !matches!(owner, Some(SnippetShortNameOwner::Preamble(id)) if id == entry.id)
+        })
+    }
+
+    pub async fn run_mutation<T: 'static>(
+        self: &Rc<Self>,
+        work: impl Future<Output = Result<T>> + 'static,
+    ) -> Result<T> {
+        let coordinator = self.clone();
+        self.track_mutation(async move {
+            coordinator
+                .lock
+                .run_exclusive("snippet-short-names", || work, None)
+                .await?
+        })
+        .await
+    }
+
+    pub(crate) async fn track_mutation<T: 'static>(
+        &self,
+        work: impl Future<Output = Result<T>> + 'static,
+    ) -> Result<T> {
+        self.tasks.spawn_local(work).await?
+    }
+
+    pub async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum SnippetShortNameOwner<'a> {
+    Snippet(&'a str),
+    Preamble(&'a str),
+}
 
 pub(super) fn assert_catalogs_do_not_overlap(
     snippets: &SnippetStore,

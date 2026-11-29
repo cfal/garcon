@@ -70,9 +70,14 @@ use tokio::fs;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use self::catalog_configuration::CatalogConfiguration;
 use super::chat_surface::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
 use super::config::{HELP_TEXT, ServerConfig};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
+use super::pull_request_reviews::setup::PullRequestReviewHandle;
+use super::workspace_features::{
+    WorkspaceFeatures, WorkspaceFeaturesOptions, compose_workspace_features,
+};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
 
@@ -99,6 +104,8 @@ pub struct Controller {
     browser_sockets: Rc<BrowserSockets>,
     executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
+    features: WorkspaceFeatures,
+    review_handle: PullRequestReviewHandle,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     executor_changes: executor_routes::ExecutorChanges,
@@ -106,6 +113,7 @@ pub struct Controller {
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
+    catalogs: CatalogConfiguration,
     listener_shutdown: CancellationToken,
     lease_lost: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
@@ -233,6 +241,8 @@ impl Controller {
             browser_sockets,
             executor_sockets,
             chats,
+            features,
+            review_handle,
             providers,
             executors,
             executor_changes,
@@ -240,6 +250,7 @@ impl Controller {
             tickets,
             boards,
             canvases,
+            catalogs,
         } = match result {
             Ok(values) => values,
             Err(error) => {
@@ -268,6 +279,8 @@ impl Controller {
             },
         );
         chats.repair_metadata();
+        // Review chats start only now that the controller's terminal consumers are installed.
+        let _ = features.start();
         Ok(Self {
             address,
             runtime_file,
@@ -279,6 +292,8 @@ impl Controller {
             browser_sockets,
             executor_sockets,
             chats,
+            features,
+            review_handle,
             providers,
             executors,
             executor_changes,
@@ -286,6 +301,7 @@ impl Controller {
             tickets,
             boards,
             canvases,
+            catalogs,
             listener_shutdown,
             lease_lost,
             shutting_down,
@@ -297,12 +313,19 @@ impl Controller {
         self.local.clone()
     }
 
+    /// The review service as the API provider policy holds it: every provider
+    /// is referenced until the service is composed.
+    pub fn review_handle(&self) -> PullRequestReviewHandle {
+        self.review_handle.clone()
+    }
+
     pub async fn lease_lost(&self) {
         self.lease_lost.cancelled().await;
     }
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
+        self.features.stop();
         let reserved = self.chats.quiesce_execution();
         self.providers.stop_observing();
         drop(self.model_catalog_subscriptions);
@@ -314,7 +337,9 @@ impl Controller {
         self.chats.settings.drain_catalog_mutations().await;
         self.providers.drain().await;
         self.executors.drain().await;
+        self.catalogs.drain().await;
         let chats = self.chats.dispose(reserved).await;
+        self.features.close();
         self.executor_sockets.close();
         self.executor_changes.stop().await;
         self.boards.drain().await;
@@ -341,6 +366,8 @@ struct BoundController {
     browser_sockets: Rc<BrowserSockets>,
     executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
+    features: WorkspaceFeatures,
+    review_handle: PullRequestReviewHandle,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     executor_changes: executor_routes::ExecutorChanges,
@@ -348,6 +375,7 @@ struct BoundController {
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
+    catalogs: CatalogConfiguration,
 }
 
 async fn bind_controller(
@@ -385,13 +413,11 @@ async fn bind_controller(
     let executors = ExecutorConfigStore::open(&lease.workspace_dir().to_string_lossy()).await?;
     let providers =
         ProviderConfiguration::open(profiles, lease.workspace_dir(), &executors).await?;
-    TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?;
+    let telegram = Rc::new(TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?);
     let canvases = CanvasStore::new(&lease.workspace_dir().to_string_lossy(), clock.clone());
-    let (catalog_routes, preambles) = catalog_configuration::initialize_catalog_routes(
-        &lease.workspace_dir().to_string_lossy(),
-        clock.as_ref(),
-    )
-    .await?;
+    let catalogs =
+        CatalogConfiguration::open(&lease.workspace_dir().to_string_lossy(), clock.as_ref())
+            .await?;
     let unported_log = std::env::var_os("GARCON_RS_UNPORTED_LOG")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
@@ -427,7 +453,7 @@ async fn bind_controller(
         instance_id: runtime.identity.instance_id.clone(),
         local: local.clone(),
         config: executors.clone(),
-        preambles,
+        preambles: catalogs.stores.preambles.clone(),
         max_sessions: config.max_sessions.0,
         providers: &providers,
         logger: Rc::new(logger.clone()),
@@ -449,6 +475,30 @@ async fn bind_controller(
         }),
     })
     .await?;
+    let review_handle = PullRequestReviewHandle::default();
+    let features = match compose_workspace_features(WorkspaceFeaturesOptions {
+        workspace: lease.workspace_dir(),
+        execution: &chats.execution,
+        registry: chats.registry(),
+        settings: chats.settings.clone(),
+        metadata: chats.execution.start_commands.metadata.clone(),
+        sockets: chats.sockets.clone(),
+        telegram,
+        providers: providers.access().store.clone(),
+        clock: clock.clone(),
+        review_handle: review_handle.clone(),
+        project_base_path: config.project_base_path.clone(),
+        search_settings: chats.search_settings(),
+    }) {
+        Ok(features) => features,
+        Err(error) => {
+            let reserved = chats.quiesce_execution();
+            if let Err(dispose) = chats.dispose(reserved).await {
+                logger.warn(&format!("Failed to dispose chat surface: {dispose}"));
+            }
+            return Err(error);
+        }
+    };
     let browser_sockets = chats.sockets.clone();
     let boards = chats.boards.clone();
     let bound = async {
@@ -460,6 +510,7 @@ async fn bind_controller(
         let folder_routes = create_folder_routes(&settings, clock.clone());
         let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
         let session_name_routes = create_session_name_routes(&settings, chats.registry());
+        let catalog_routes = catalogs.routes(&chats, clock.clone())?;
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
             &chats.execution,
             providers.access(),
@@ -536,6 +587,7 @@ async fn bind_controller(
             &provider_utility_routes,
             &create_ticket_routes(&tickets),
             &chats.routes,
+            &chats.command_routes()?,
             &create_fork_handoff_routes(chats.fork_handoff.clone()),
             &chats.search_routes,
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
@@ -556,6 +608,7 @@ async fn bind_controller(
             &catalog_routes,
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),
+            features.routes(),
         ])?;
         let cli_routes = Rc::new(HttpControllerCliRoutes::new(&routes, unported_log.clone()));
         let router = HttpRouter::new(
@@ -610,6 +663,7 @@ async fn bind_controller(
     ) = match bound {
         Ok(bound) => bound,
         Err(error) => {
+            features.close();
             let reserved = chats.quiesce_execution();
             if let Err(dispose) = chats.dispose(reserved).await {
                 logger.warn(&format!("Failed to dispose chat surface: {dispose}"));
@@ -636,6 +690,8 @@ async fn bind_controller(
         browser_sockets,
         executor_sockets,
         chats,
+        features,
+        review_handle,
         providers,
         executors,
         executor_changes,
@@ -643,6 +699,7 @@ async fn bind_controller(
         tickets,
         boards,
         canvases,
+        catalogs,
     })
 }
 
@@ -676,6 +733,8 @@ async fn bind_listener(
 
 #[cfg(test)]
 mod tests {
+    mod stalled_handoff;
+
     use std::collections::BTreeMap;
     use std::time::Duration;
 
@@ -711,26 +770,44 @@ mod tests {
     async fn failed_start_awaits_local_disposal_before_and_after_manager_ownership() {
         use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
 
+        #[derive(Debug)]
+        enum FailedStage {
+            Artifacts,
+            Stores,
+            Listener,
+        }
+
         LocalSet::new()
             .run_until(async {
-                for fail_artifacts in [true, false] {
+                for stage in [
+                    FailedStage::Artifacts,
+                    FailedStage::Stores,
+                    FailedStage::Listener,
+                ] {
                     let root = tempfile::tempdir().unwrap();
                     let mut config = config(root.path());
                     let occupied = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
                     let workspace = PathBuf::from(&config.workspace_dir);
-                    if !fail_artifacts {
+                    if matches!(stage, FailedStage::Listener) {
                         config.port = occupied.local_addr().unwrap().port();
                     }
                     let local = Rc::new(DisposeProbe::default());
                     let result = Controller::start_with_local(config, |_| {
-                        if fail_artifacts {
-                            std::fs::write(workspace.join("shares"), "not a directory").unwrap();
+                        match stage {
+                            FailedStage::Artifacts => {
+                                std::fs::write(workspace.join("shares"), "not a directory")
+                                    .unwrap();
+                            }
+                            FailedStage::Stores => {
+                                std::fs::write(workspace.join("chats.json"), "not json").unwrap();
+                            }
+                            FailedStage::Listener => {}
                         }
                         Ok(local.clone())
                     })
                     .await;
                     assert!(result.is_err());
-                    assert_eq!(local.0.get(), 1, "failed before manager: {fail_artifacts}");
+                    assert_eq!(local.0.get(), 1, "failed stage: {stage:?}");
                     assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
                 }
             })
@@ -1435,6 +1512,50 @@ mod tests {
                     }
                 }
                 controller.shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn serves_the_review_routes_from_the_features_composed_after_the_chat_surface() {
+        async fn get(address: SocketAddr, path: &str) -> (String, String) {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            stream
+                .write_all(format!("GET /fixture{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            let mut response = String::new();
+            tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut response))
+                .await
+                .unwrap()
+                .unwrap();
+            let (head, body) = response.split_once("\r\n\r\n").unwrap();
+            (head.lines().next().unwrap().to_owned(), body.to_owned())
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let mut config = config(root.path());
+                config.auth_disabled = true;
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+                let (status, body) = get(address, "/api/v1/pull-request-reviews").await;
+                assert!(status.starts_with("HTTP/1.1 200 "), "{status}: {body}");
+                let snapshot = garcon_js::json::parse(&body).unwrap();
+                assert_eq!(
+                    garcon_js::json::stringify(&snapshot),
+                    r#"{"revision":0,"repositories":[],"inbox":[],"recentRuns":[]}"#
+                );
+                let (status, _) = get(address, "/api/v1/pull-request-reviews/runs/recovery").await;
+                assert!(status.starts_with("HTTP/1.1 200 "), "{status}");
+                let handle = controller.review_handle();
+                assert!(handle.get().is_some());
+                assert!(!handle.references_api_provider("unused"));
+                controller.shutdown().await.unwrap();
+                assert!(handle.references_api_provider("unused"));
             })
             .await;
     }

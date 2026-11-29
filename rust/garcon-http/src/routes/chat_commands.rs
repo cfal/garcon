@@ -9,14 +9,15 @@ use garcon_base::{
     http_body::{JsonBodyError, parse_json_body},
     http_error::{json_error, json_error_from_unknown},
 };
-use garcon_chats::store::ChatRegistry;
+use garcon_chats::{chat_list_projector::ProjectedChatListEntry, store::ChatRegistry};
 use garcon_contract::{
     chat_clear::parse_clear_chat_request,
     chat_command_contracts::{
-        PartialChatRelationships, parse_agent_run_command_request,
-        parse_queue_entry_create_command_request, parse_queue_entry_delete_command_request,
-        parse_queue_entry_move_command_request, parse_queue_entry_replace_command_request,
-        parse_queue_mutation_request, parse_queue_resume_request,
+        AgentRunCommandRequest, AgentTurnAcknowledgement, PartialChatRelationships,
+        parse_agent_run_command_request, parse_queue_entry_create_command_request,
+        parse_queue_entry_delete_command_request, parse_queue_entry_move_command_request,
+        parse_queue_entry_replace_command_request, parse_queue_mutation_request,
+        parse_queue_resume_request,
     },
     error_codes::ErrorCode,
 };
@@ -24,11 +25,13 @@ use garcon_execution::{
     command_validation_error::CommandValidationError,
     control_projection::ClientChatExecutionControlState,
     control_state::{StoredChatExecutionControlState, to_client_chat_execution_control_state},
+    handoff_commands::HandoffCommands,
     queue_commands::{QueueAction, QueueCommands},
     session_commands::{CommandExecutionControlError, SessionCommands},
     types::{ChatExecutionQueries, QueueEntryMutationError, QueuePauseChangedError},
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_js::OptionalNullable;
 use garcon_ledger::clear::TranscriptClearService;
 use http::{HeaderValue, Method, Request, StatusCode, header::LOCATION};
 use hyper::body::Body;
@@ -38,15 +41,17 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route_types::{Route, RouteResult, UnportedRequest},
+    http_route_types::{HttpRouteContext, Route, RouteResult},
     json_route::json_response,
 };
 
 mod attachments;
 mod fork_handoff;
+mod start;
 mod steer;
 use attachments::validate_attachments;
 pub use fork_handoff::{ForkHandoffRoutes, create_fork_handoff_routes};
+pub use start::create_chat_start_routes;
 pub use steer::create_chat_steer_routes;
 
 pub fn create_chat_queue_routes(
@@ -61,10 +66,13 @@ pub fn create_chat_queue_routes(
     });
     let write = |command| {
         let commands = commands.clone();
-        Route::new(Default::default(), move |request, _, _| {
+        Route::new(Default::default(), move |request, _, context| {
             let commands = commands.clone();
             async move {
                 let body = read_body(request).await?;
+                if let Err(error) = context.assert_current() {
+                    return command_error(&error);
+                }
                 match write_queue(&commands, command, &body).await {
                     Ok(reply) => Ok(reply),
                     Err(error) => queue_error(error.as_ref()),
@@ -228,30 +236,29 @@ async fn write_queue(
 pub fn create_chat_run_routes(
     registry: Rc<ChatRegistry>,
     commands: Rc<SessionCommands>,
+    handoffs: Rc<HandoffCommands>,
 ) -> RouteMap<Route> {
-    let post = Route::new(Default::default(), move |request, mut url, _| {
+    let post = Route::new(Default::default(), move |request, mut url, context| {
         let registry = registry.clone();
         let commands = commands.clone();
+        let handoffs = handoffs.clone();
         async move {
             // Routing stripped the mount prefix, but Location is relative to the browser request.
             url.set_path(request.uri().path());
-            let body = read_body(request).await?;
-            match run_chat(&registry, &commands, &url, &body).await {
-                Ok(reply) => Ok(reply),
-                Err(error) if error.is::<UnportedRequest>() => Err(error),
-                Err(error) => {
-                    if let Some(error) = error.downcast_ref::<CommandExecutionControlError>() {
-                        control_error(
-                            &error.validation.message,
-                            error.validation.code,
-                            error.validation.status,
-                            error.validation.retryable,
-                            &error.control,
-                        )
-                    } else {
-                        command_error(error.as_ref())
-                    }
+            let (parts, mut body) = request.into_parts();
+            let value = read_body(Request::from_parts(parts, &mut body)).await?;
+            let result = async {
+                let mut input = parse_agent_run_command_request(&value).map_err(validation)?;
+                validate_attachments(&mut input.images)?;
+                if input.handoff.is_some() {
+                    body.disable_idle_timeout();
                 }
+                run_chat(&registry, &commands, &handoffs, &url, input, context).await
+            }
+            .await;
+            match result {
+                Ok(reply) => Ok(reply),
+                Err(error) => command_error_with_control(error.as_ref()),
             }
         }
     });
@@ -261,28 +268,79 @@ pub fn create_chat_run_routes(
 async fn run_chat(
     registry: &ChatRegistry,
     commands: &Rc<SessionCommands>,
+    handoffs: &Rc<HandoffCommands>,
     url: &Url,
-    body: &Value,
+    input: AgentRunCommandRequest,
+    context: HttpRouteContext,
 ) -> RouteResult {
-    let mut input = parse_agent_run_command_request(body).map_err(validation)?;
-    validate_attachments(&mut input.images)?;
-    if input.handoff.is_some() {
-        return Err(Box::new(UnportedRequest));
-    }
     let chat_id = input.chat_id.clone();
-    let mut result = commands.submit_direct_run(input).await?;
-    result.relationships = relationships(registry, chat_id.as_str());
+    let result = if input.handoff.is_some() {
+        context.assert_current()?;
+        handoffs.submit_run(input).await?
+    } else {
+        commands
+            .support
+            .with_chat_mutation_locks(std::slice::from_ref(&chat_id), {
+                let commands = commands.clone();
+                move |deadline| async move {
+                    context.assert_current()?;
+                    commands.submit_direct_run_locked(input, deadline).await
+                }
+            })
+            .await?
+    };
+    let relationships = result.chat.as_option().map_or_else(
+        || relationships(registry, chat_id.as_str()),
+        |chat| PartialChatRelationships {
+            parent_chat_id: chat.parent_chat_id.clone().into(),
+            lineage: chat.lineage.clone().into(),
+        },
+    );
+    let location = receipt_location(url, &result.accepted.chat_id, &result.accepted.turn_id)?;
+    #[derive(Serialize)]
+    struct RunReply {
+        #[serde(flatten)]
+        accepted: AgentTurnAcknowledgement,
+        #[serde(skip_serializing_if = "OptionalNullable::is_absent")]
+        chat: OptionalNullable<ProjectedChatListEntry>,
+        #[serde(flatten)]
+        relationships: PartialChatRelationships,
+    }
+    let chat = if result.chat.is_absent() {
+        OptionalNullable::ABSENT
+    } else {
+        result
+            .chat
+            .as_option()
+            .cloned()
+            .map(ProjectedChatListEntry)
+            .into()
+    };
+    let mut reply = json_response(
+        StatusCode::ACCEPTED,
+        &RunReply {
+            accepted: result.accepted,
+            chat,
+            relationships,
+        },
+    )?;
+    reply.headers_mut().insert(LOCATION, location);
+    Ok(reply)
+}
+
+fn receipt_location(
+    url: &Url,
+    chat_id: &garcon_contract::chat_id::ChatId,
+    turn_id: &str,
+) -> Result<HeaderValue, Box<dyn Error>> {
     let mut receipt = url.join("turn-receipt")?;
     receipt
         .query_pairs_mut()
-        .append_pair("chatId", result.accepted.chat_id.as_str())
-        .append_pair("turnId", &result.accepted.turn_id);
-    let mut reply = json_response(StatusCode::ACCEPTED, &result)?;
-    reply.headers_mut().insert(
-        LOCATION,
-        HeaderValue::from_str(&receipt[url::Position::BeforePath..])?,
-    );
-    Ok(reply)
+        .append_pair("chatId", chat_id.as_str())
+        .append_pair("turnId", turn_id);
+    Ok(HeaderValue::from_str(
+        &receipt[url::Position::BeforePath..],
+    )?)
 }
 
 fn relationships(registry: &ChatRegistry, chat_id: &str) -> PartialChatRelationships {
@@ -338,7 +396,12 @@ fn validation(
 }
 
 fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
-    if let Some(error) = error.downcast_ref::<CommandValidationError>() {
+    let validation = error.downcast_ref::<CommandValidationError>().or_else(|| {
+        error
+            .downcast_ref::<CommandExecutionControlError>()
+            .map(|error| &error.validation)
+    });
+    if let Some(error) = validation {
         return Ok(json_error(
             &error.message,
             f64::from(error.status),
@@ -367,6 +430,20 @@ fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
         }
     }
     Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None)?.map(Some))
+}
+
+fn command_error_with_control(error: &(dyn Error + 'static)) -> RouteResult {
+    if let Some(error) = error.downcast_ref::<CommandExecutionControlError>() {
+        control_error(
+            &error.validation.message,
+            error.validation.code,
+            error.validation.status,
+            error.validation.retryable,
+            &error.control,
+        )
+    } else {
+        command_error(error)
+    }
 }
 
 fn queue_error(error: &(dyn Error + 'static)) -> RouteResult {

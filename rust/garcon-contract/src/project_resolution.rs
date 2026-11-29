@@ -1,6 +1,6 @@
 //! Ports `common/project-resolution.ts`.
 
-use std::fmt;
+use std::{error::Error, fmt};
 
 use async_trait::async_trait;
 use garcon_js::{OptionalNullable, trim};
@@ -97,7 +97,7 @@ pub trait ProjectInspector {
         project_path: ExecutorPath,
         executor_id: OptionalNullable<ExecutorId>,
         options: Option<ProjectInspectOptions>,
-    ) -> ProjectResolution;
+    ) -> Result<ProjectResolution, Box<dyn Error>>;
 }
 
 /// What an executor answered about a project path.

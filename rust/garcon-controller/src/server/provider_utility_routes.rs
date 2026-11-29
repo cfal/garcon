@@ -17,10 +17,10 @@ use garcon_http::{
 use garcon_js::Clock;
 use garcon_stores::api_providers::{access::ApiProviderAccess, service::ApiProviderService};
 
-use crate::execution::ExecutionReadHandles;
+use crate::execution::ExecutionHandles;
 
 pub(super) fn create_provider_utility_routes(
-    execution: &ExecutionReadHandles,
+    execution: &ExecutionHandles,
     providers: Rc<ApiProviderAccess>,
     clock: Rc<dyn Clock>,
     http_idle_seconds: f64,
