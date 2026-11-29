@@ -5,6 +5,7 @@ use garcon_js::OptionalNullable;
 use serde_json::json;
 
 use super::*;
+use crate::preambles::project_path_service::ProjectInspectOptions;
 
 const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
 
@@ -18,7 +19,7 @@ impl ProjectInspector for Inspector {
         path: String,
         executor: OptionalNullable<String>,
         options: Option<ProjectInspectOptions>,
-    ) -> ProjectResolution {
+    ) -> Result<ProjectResolution> {
         assert!(options.is_none());
         self.0
             .borrow_mut()
@@ -29,12 +30,12 @@ impl ProjectInspector for Inspector {
             "/file" => ProjectUnavailableReason::NotADirectory,
             "/private" => ProjectUnavailableReason::PermissionDenied,
             _ => {
-                return ProjectResolution::Available {
+                return Ok(ProjectResolution::Available {
                     effective_project_key: "/canonical".into(),
-                };
+                });
             }
         };
-        ProjectResolution::Unavailable { reason }
+        Ok(ProjectResolution::Unavailable { reason })
     }
 }
 

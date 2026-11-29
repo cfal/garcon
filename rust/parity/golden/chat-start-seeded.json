@@ -1,0 +1,163 @@
+{
+  "scenario": "chat-start-seeded",
+  "cases": [
+    {
+      "name": "reject-invalid-start",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "origin must be interactive or cli",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/start"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-stale-handoff-run",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Transcript view foreign-view was replaced by {{uuid}}",
+            "errorCode": "STALE_TRANSCRIPT_VIEW",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/run"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "start",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chat": {
+              "activity": {
+                "createdAt": "{{timestamp}}",
+                "lastActivityAt": "{{timestamp}}",
+                "lastReadAt": null
+              },
+              "activityStatus": "working",
+              "agentId": "direct-openai-compatible",
+              "agentOwnershipEpoch": "{{uuid}}",
+              "agentSettings": {
+                "ownerId": "direct-openai-compatible",
+                "schemaVersion": 1,
+                "values": {}
+              },
+              "apiProviderId": "parity_openai",
+              "canReloadFromNativeHistory": true,
+              "id": "1000000000000002",
+              "isActive": true,
+              "isArchived": false,
+              "isPinned": false,
+              "isProcessing": true,
+              "isUnread": true,
+              "lineage": null,
+              "model": "synthetic",
+              "modelEndpointId": "parity_openai_endpoint",
+              "modelProtocol": "openai-compatible",
+              "orderGroup": "normal",
+              "parentChatId": "1000000000000001",
+              "permissionMode": "default",
+              "preview": {
+                "firstMessage": "Synthetic start prompt",
+                "lastMessage": "Synthetic start prompt"
+              },
+              "processingPhase": "running",
+              "projectPath": "{{projectDir}}",
+              "tags": [],
+              "thinkingMode": "none",
+              "title": "Synthetic start prompt"
+            },
+            "chatId": "1000000000000002",
+            "clientRequestId": "fixture-start",
+            "commandType": "chat-start",
+            "lineage": null,
+            "parentChatId": "1000000000000001",
+            "status": "accepted",
+            "success": true,
+            "turnId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "location": "/tools/garcon/api/v1/chats/turn-receipt?chatId=1000000000000002&turnId={{uuid}}",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/start"
+        },
+        "status": 202
+      },
+      "noise": []
+    },
+    {
+      "name": "completed-receipt",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000002",
+            "clientRequestId": "fixture-start",
+            "output": {
+              "availability": "available",
+              "completeness": "complete",
+              "text": "Synthetic assistant reply"
+            },
+            "settledAt": "{{timestamp}}",
+            "state": "completed",
+            "turnId": "{{start.body.turnId}}",
+            "updatedAt": "{{timestamp}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/turn-receipt?chatId=1000000000000002&turnId={{start.body.turnId}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    }
+  ]
+}

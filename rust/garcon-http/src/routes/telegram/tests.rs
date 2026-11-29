@@ -8,8 +8,7 @@ use std::{
 use bytes::Bytes;
 use garcon_contract::settings::{
     DEFAULT_REMOTE_FEATURE_SETTINGS, RemoteExecutionDefaults, RemotePathSettings,
-    RemoteSettingsSnapshot, RemoteTelegramStatus, RemoteUiEffectiveSettings, RemoteUiSettings,
-    default_execution_defaults,
+    RemoteTelegramStatus, default_execution_defaults,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, SystemClock, trim};
@@ -162,12 +161,12 @@ struct Marker;
 
 #[async_trait(?Send)]
 impl RemoteSettingsSource for Marker {
-    async fn remote_settings_snapshot(&self) -> ExecutorResult<RemoteSettingsSnapshot> {
-        Ok(RemoteSettingsSnapshot {
+    async fn remote_settings_snapshot(&self) -> ExecutorResult<AppSettingsSnapshot> {
+        Ok(AppSettingsSnapshot {
             version: MARKER_VERSION,
             features: DEFAULT_REMOTE_FEATURE_SETTINGS,
-            ui: RemoteUiSettings::default(),
-            ui_effective: RemoteUiEffectiveSettings::default(),
+            ui: Map::new(),
+            ui_effective: Default::default(),
             paths: RemotePathSettings {
                 pinned_project_paths: vec![],
                 browse_start_path: String::new(),

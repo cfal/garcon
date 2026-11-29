@@ -8,7 +8,8 @@ use garcon_contract::{
     preamble_prefix::render_preamble_prefix,
     preambles::{
         ChatPreambleSelection, PREAMBLE_COMBINED_MAX_LENGTH, PREAMBLE_FILE_CONTEXT_SEPARATOR,
-        Preamble, PreambleId, PreambleSelectionUnavailableReason, PreamblesSnapshot,
+        Preamble, PreambleId, PreambleSelectionProjection, PreambleSelectionReference,
+        PreambleSelectionUnavailableReason, PreamblesSnapshot,
         UnavailablePreambleSelectionReference, render_preamble_content,
     },
     template_tokens::{RuntimeTemplateValues, TEMPLATE_VALIDATION_VALUES},
@@ -69,6 +70,40 @@ pub fn resolve_preamble_selection(
     result
 }
 
+pub fn project_preamble_selection(
+    selection: &ChatPreambleSelection,
+    catalog: &PreamblesSnapshot,
+    canonical_project_path: &str,
+    executor_id: Option<&str>,
+) -> PreambleSelectionProjection {
+    let resolved =
+        resolve_preamble_selection(selection, catalog, canonical_project_path, executor_id);
+    PreambleSelectionProjection {
+        catalog_revision: catalog.revision,
+        eligible_preambles: resolved
+            .eligible
+            .into_iter()
+            .map(|entry| PreambleSelectionReference {
+                id: entry.id,
+                title: entry.definition.title,
+            })
+            .collect(),
+        unavailable: resolved.unavailable,
+    }
+}
+
+pub fn default_ordered_preamble_ids(
+    catalog: &PreamblesSnapshot,
+    context: &NewChatPreambleContext<'_>,
+) -> Vec<PreambleId> {
+    catalog
+        .preambles
+        .iter()
+        .filter(|entry| preamble_matches_new_chat_defaults(entry, context))
+        .map(|entry| entry.id.clone())
+        .collect()
+}
+
 pub fn assert_preamble_selection_composition(chat_id: &str, eligible: &[Preamble]) -> Result<()> {
     if eligible.is_empty() {
         return Ok(());
@@ -105,12 +140,7 @@ pub fn resolve_new_chat_preamble_selection(
     let Some(ids) = ordered_preamble_ids else {
         return Ok(ChatPreambleSelection {
             revision: 0,
-            ordered_preamble_ids: catalog
-                .preambles
-                .iter()
-                .filter(|entry| preamble_matches_new_chat_defaults(entry, context))
-                .map(|entry| entry.id.clone())
-                .collect(),
+            ordered_preamble_ids: default_ordered_preamble_ids(catalog, context),
         });
     };
     let selection = ChatPreambleSelection {
