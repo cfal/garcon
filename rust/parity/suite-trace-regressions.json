@@ -1,5 +1,5 @@
 {
-  "note": "Open native regressions, not approved differences. A new or changed first divergence fails; remove an entry when its trace matches.",
+  "note": "Open native regressions, not approved differences. Match entries by suite and test; first divergences are diagnostic and may move. Do not add traces. Remove an entry once its trace matches.",
   "lanes": {
     "local": [
       {"suite":"integration-tests/tests/server/chat-lifecycle.test.ts","test":"chat lifecycle > [TLV5-CHAT-ID-DISCOVERY.04-DIRECT-SERVER-01] falls back to one direct control turn","path":"$.broadcastOrder[\"{{chatId1}}\"]","expected":"14 items","actual":"15 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-message..."},

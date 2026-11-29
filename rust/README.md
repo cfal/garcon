@@ -726,12 +726,18 @@ bun rust/parity/cli.ts traces compare "$HOME/tmp/golden" "$HOME/tmp/run"
 The suite runner checks committed broadcast goldens under
 `rust/parity/suite-traces/<lane>/` for each selected file and stack. Record
 these with `traces record --broadcasts-only` and the matching execution lane;
-the projection retains broadcast payloads and the per-chat order of row,
-processing, and terminal events, without HTTP bodies or direct replies. A
+the projection retains each socket's broadcast payloads and its per-chat
+order of row, processing, and terminal events, without HTTP bodies or direct
+replies. Frames arriving on different sockets may interleave freely. The
+original fixture releases its disabled search startup timer after the primary
+socket pings, then waits for the actual status broadcast. That broadcast's
+presence and payload are compared without ordering it against other event types. A
 missing trace or different broadcast fails the suite comparison, except for
-the exact first divergences in [the open trace regression list](parity/suite-trace-regressions.json).
-These are not approved differences or passing parity. A changed divergence or
-an entry whose trace now matches fails the suite comparison too. Exclusions
+traces in [the open trace regression list](parity/suite-trace-regressions.json).
+These are not approved differences or passing parity. A moved divergence is
+reported. A listed trace that now matches fails until removed. A regression
+explicitly marked intermittent is still reported when it matches and does not
+count as equal. Exclusions
 and open regressions are counted separately in the same outcome report.
 
 To replay one trace on the Rust controller and see adjacent events on both

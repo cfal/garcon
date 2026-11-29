@@ -13,6 +13,7 @@ export interface TraceRecord {
   order: number;
   stream: 'http' | 'replies' | 'broadcasts';
   group?: string;
+  socket?: number;
   value: Json;
 }
 
@@ -69,6 +70,7 @@ function sanitize(body: CapturedBody, redact: (value: Json) => Json): CapturedBo
 export class ClientTrace {
   readonly #requestTests = new Map<string, TraceTest>();
   #socketTest: TraceTest | undefined;
+  #socket = Symbol();
 
   constructor(
     private readonly directory: string,
@@ -118,7 +120,15 @@ export class ClientTrace {
 
   reconnect(): void {
     this.#requestTests.clear();
+    this.#socket = Symbol();
     this.#socketTest = currentTraceTest();
+    if (this.#socketTest) this.#socketId(this.#socketTest);
+  }
+
+  #socketId(test: TraceTest): number {
+    const id = test.sockets.get(this.#socket) ?? test.sockets.size + 1;
+    test.sockets.set(this.#socket, id);
+    return id;
   }
 
   send(message: unknown): void {
@@ -138,13 +148,14 @@ export class ClientTrace {
     const raw = this.redact(message as Json);
     const chatId = typeof message.chatId === 'string' ? message.chatId : null;
     const type = String(message.type);
+    const socket = this.#socketId(test);
     test.writes[order] = () => {
       const extra = traceNormalization(test, raw, this.origin, this.token, now);
       const value = normalizeValue(raw, extra);
       const normalizedChat = chatId === null ? null : normalizeValue(chatId, extra) as string;
       write(this.directory, test, replyTest
         ? { order, stream: 'replies', value }
-        : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), value });
+        : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), socket, value });
     };
   }
 }
