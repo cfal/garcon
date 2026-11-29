@@ -470,8 +470,7 @@ pub(crate) async fn start_chat_surface(
             projector: surface.projector.clone(),
             capture_fanout: Rc::new({
                 let wiring = wiring.clone();
-                let ledger = ledger.clone();
-                move |chat| wiring.capture_commit_fanout(&ledger, chat)
+                move |chat| wiring.capture_commit_fanout(chat)
             }),
         }),
         preambles,

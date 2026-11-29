@@ -409,9 +409,13 @@ impl CodexAppServerClient {
                     return Ok(());
                 };
                 let client = self.clone();
+                // The task releases the wiring itself, so a caller that drops its
+                // shutdown future cannot leave it registered.
                 let task = async move {
                     let result = client.shutdown_process(&proc).await.map_err(Rc::from);
                     client.0.state.borrow_mut().shutdown = None;
+                    // The process watcher emits Exit before the shutdown process resolves.
+                    client.release_owned();
                     result
                 }
                 .boxed_local()
@@ -421,10 +425,7 @@ impl CodexAppServerClient {
                 task
             }
         };
-        let result = shutdown.await.map_err(shared_error);
-        // The process watcher emits Exit before the shutdown task resolves.
-        self.release_owned();
-        result
+        shutdown.await.map_err(shared_error)
     }
 
     fn release_owned(&self) {

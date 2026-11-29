@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{error::Error, rc::Rc};
 
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::chat_command_contracts::{
@@ -18,7 +18,7 @@ use serde::Serialize;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route_types::Route,
+    http_route_types::{Route, RouteResult},
     json_route::{json_response, read_json_body},
 };
 
@@ -63,12 +63,7 @@ pub fn create_chat_steer_routes(
             let chat_id = input.chat_id.clone();
             let response = match commands.submit(input).await {
                 Ok(response) => response,
-                Err(error) => {
-                    if let Some(error) = error.downcast_ref::<SteerDeliveryError>() {
-                        return command_error(&error.domain);
-                    }
-                    return command_error(error.as_ref());
-                }
+                Err(error) => return inline_steer_error(error.as_ref()),
             };
             let relationships = relationships(&registry, chat_id.as_str());
             Ok(match response {
@@ -137,4 +132,47 @@ pub fn create_chat_steer_routes(
             [(Method::POST, entry)].into(),
         ),
     ])
+}
+
+fn inline_steer_error(error: &(dyn Error + 'static)) -> RouteResult {
+    match error.downcast_ref::<SteerDeliveryError>() {
+        Some(error) => command_error(&error.domain),
+        None => command_error(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_execution::steering_errors::{
+        STEER_NOT_DELIVERED_MESSAGE, STEER_OUTCOME_UNKNOWN_MESSAGE, SteerDeliveryFailureOutcome,
+    };
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[test]
+    fn sanitizes_strict_steering_delivery_failures_without_making_them_retryable() {
+        for (outcome, cause, code, public_message) in [
+            (
+                SteerDeliveryFailureOutcome::NotSent,
+                "/synthetic/private/pre-send failure",
+                "STEER_NOT_DELIVERED",
+                STEER_NOT_DELIVERED_MESSAGE,
+            ),
+            (
+                SteerDeliveryFailureOutcome::Unknown,
+                "turn/steer transport closed",
+                "STEER_OUTCOME_UNKNOWN",
+                STEER_OUTCOME_UNKNOWN_MESSAGE,
+            ),
+        ] {
+            let error = SteerDeliveryError::new(std::io::Error::other(cause).into(), outcome);
+            let response = inline_steer_error(&error).unwrap();
+            assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(
+                garcon_js::json::from_slice::<Value>(response.body().as_ref().unwrap()).unwrap(),
+                json!({"success":false, "error":public_message, "errorCode":code, "retryable":false})
+            );
+        }
+    }
 }

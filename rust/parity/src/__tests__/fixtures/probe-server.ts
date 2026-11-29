@@ -1,9 +1,23 @@
 // A stand-in controller for the harness's own tests. It prints the readiness
 // line the harness waits for and answers a few routes with values that change
-// from one start to the next, as the original's do.
+// from one start to the next, as the original's do. It keeps its things in
+// memory and, as the original flushes its stores, saves them when it stops.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 const things = new Map<string, string>();
 const authDisabled = process.argv.includes('--disable-auth');
 const unportedSocket = process.argv.includes('--ws-unported');
+const configDir = process.argv[process.argv.indexOf('--config-dir') + 1];
+// What it does with its things when it stops: save them, save others, or
+// nothing, although it answered every request alike.
+const diskWrite = process.argv.includes('--lose-disk-write') ? 'lose' : process.argv.includes('--wrong-disk-write') ? 'wrong' : 'save';
+process.on('SIGTERM', () => {
+  if (diskWrite === 'lose') process.exit(0);
+  writeFileSync(join(configDir, 'probe-state.json'),
+    JSON.stringify({ version: 1, things: diskWrite === 'save' ? [...things] : [] }), { mode: 0o600 });
+  process.exit(0);
+});
 
 const server = Bun.serve({
   hostname: '127.0.0.1',

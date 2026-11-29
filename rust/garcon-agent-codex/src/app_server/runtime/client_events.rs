@@ -180,6 +180,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_dropped_shutdown_still_releases_the_wiring_once_the_process_exits() {
+        LocalSet::new()
+            .run_until(async {
+                let (_directory, client) = fixture_client().await;
+                client.connect().await.unwrap();
+                let logger = Rc::new(NoopLogger);
+                let held = Rc::strong_count(&logger);
+                let exited = Rc::new(Cell::new(false));
+                let _events = CodexClientEvents::buffer(&client, logger.clone(), |_, _| Ok(()), {
+                    let exited = exited.clone();
+                    move |_, _| {
+                        exited.set(true);
+                        Ok(())
+                    }
+                });
+                assert_eq!(Rc::strong_count(&logger), held + 1);
+                // The caller polls its shutdown once and goes away before the process exits.
+                assert!(client.shutdown().now_or_never().is_none());
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !exited.get() || Rc::strong_count(&logger) != held {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("the shutdown task releases the wiring without a caller");
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn buffers_early_notifications_and_requests_in_wire_order_until_activation() {
         LocalSet::new()
             .run_until(async {

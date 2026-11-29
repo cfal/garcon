@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { StartedServer } from '../environment.js';
-import { normalizeCapture } from '../normalize.js';
+import { normalizeCapture, type ServerValues } from '../normalize.js';
 import { firstDifference, mergeRecordings, mergeStrings, stringMatches, WILDCARD, wildcardPaths } from '../wildcard.js';
 
 describe('mergeRecordings', () => {
@@ -123,10 +122,10 @@ describe('firstDifference', () => {
 describe('normalizeCapture', () => {
   const server = {
     origin: 'http://127.0.0.1:4100',
-    baseUrl: 'http://127.0.0.1:4100',
     port: '4100',
     token: 'session-token',
     credentials: { username: 'parity', password: 'secret-password' },
+    fixture: [],
     dirs: {
       root: '/tmp/garcon-parity-1',
       configDir: '/tmp/garcon-parity-1/config',
@@ -134,12 +133,7 @@ describe('normalizeCapture', () => {
       projectDir: '/tmp/garcon-parity-1/project',
       homeDir: '/tmp/garcon-parity-1/home',
     },
-    fallbackLogPath: '/tmp/garcon-parity-1/fallback.log',
-    pid: 4100,
-    startupMs: 1,
-    logs: () => '',
-    stop: async () => undefined,
-  } satisfies StartedServer;
+  } satisfies ServerValues;
 
   test('replaces per-start values and volatile formats with placeholders', () => {
     const capture = {

@@ -7,7 +7,9 @@ mod provider;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use garcon_base::{
-    executor_connection_url::create_executor_secret, log::create_logger, subscription::Subscription,
+    executor_connection_url::create_executor_secret,
+    log::{Logger, create_logger},
+    subscription::Subscription,
 };
 use garcon_contract::executors::ExecutorBulkAvailability;
 use garcon_execution::{
@@ -16,7 +18,7 @@ use garcon_execution::{
     },
     remote_client::{RemoteExecutorClientFactory, test_client_with_grace},
 };
-use garcon_executor::testing::WorkerFixture;
+use garcon_executor::testing::{WorkerFixture, WorkerFixtureRelayOptions};
 use garcon_interface::{
     execution_runtime::ExecutorAvailability, integration::AgentIntegration,
     resources::AgentResourceScope,
@@ -44,6 +46,12 @@ pub use provider::{
 const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 pub const LIMIT: Duration = Duration::from_secs(30);
 
+#[derive(Clone, Copy, Default)]
+pub struct FixtureLimits {
+    pub reconnect_grace_ms: Option<u64>,
+    pub relay: WorkerFixtureRelayOptions,
+}
+
 pub struct Fixture {
     pub client: Rc<dyn ManagedRemoteExecutor>,
     pub controller: Rc<WebSocketLink>,
@@ -53,14 +61,18 @@ pub struct Fixture {
     pub from_worker: Wire,
     pub from_controller: Wire,
     worker: WorkerFixture,
+    secret: String,
+    listener_address: String,
+    controller_dials: bool,
     _project: tempfile::TempDir,
 }
 
 impl Fixture {
     async fn start<T>(
         controller_dials: bool,
-        grace_ms: Option<u64>,
+        limits: FixtureLimits,
         bind_reverse_requests: BindReverseRequests,
+        logger: Rc<dyn Logger>,
         customize: impl FnOnce(AgentResourceScope, &mut AgentIntegration) -> T,
     ) -> (Self, T) {
         let temp = tempfile::tempdir().unwrap();
@@ -84,14 +96,14 @@ impl Fixture {
             previous_inventory: None,
             report_setup_error: Rc::new(|error| eprintln!("fixture setup: {error}")),
             bind_reverse_requests,
-            logger: Rc::new(create_logger("remote-fault-test")),
+            logger,
         };
-        let client = match grace_ms {
+        let client = match limits.reconnect_grace_ms {
             Some(ms) => test_client_with_grace(client_options, ms),
             None => RemoteExecutorClientFactory.create(client_options),
         }
         .unwrap();
-        let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret);
+        let mut options = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());
         options.no_tls = true;
         options.redial_delays_ms = Some(vec![25]);
         let worker_link = WebSocketLink::new(options).unwrap();
@@ -108,7 +120,7 @@ impl Fixture {
             &project,
             environment.into(),
             AGENT,
-            grace_ms,
+            limits.relay,
             |host| {
                 let scope = host.scope.clone();
                 let native = Rc::new(Provider::new(host));
@@ -135,6 +147,9 @@ impl Fixture {
             from_worker,
             from_controller,
             worker,
+            secret,
+            listener_address: address,
+            controller_dials,
             _project: temp,
         };
         fixture.ready_after(None).await;
@@ -182,6 +197,98 @@ impl Fixture {
         self.worker.start_cli_gateway(&self.project).await.unwrap();
     }
 
+    pub fn journal_size(&self) -> usize {
+        self.worker.journal_size()
+    }
+
+    pub fn running_journaled_calls(&self) -> usize {
+        self.worker.running_journaled_calls()
+    }
+
+    pub fn relay_binding_count(&self) -> usize {
+        self.worker.relay_binding_count()
+    }
+
+    pub async fn start_replacement_worker(
+        &self,
+        configure: impl FnOnce(AgentResourceScope, &mut AgentIntegration),
+    ) -> WorkerFixture {
+        assert!(
+            !self
+                .worker_link
+                .current()
+                .is_some_and(|link| link.connected())
+        );
+        let mut options = WebSocketLinkOptions::new(LinkRole::Worker, self.secret.clone());
+        options.no_tls = true;
+        options.redial_delays_ms = Some(vec![25]);
+        let link = WebSocketLink::new(options).unwrap();
+        let worker = WorkerFixture::start(
+            link.clone(),
+            ID,
+            &self.project,
+            Vec::new().into(),
+            AGENT,
+            WorkerFixtureRelayOptions::default(),
+            |host| {
+                let scope = host.scope.clone();
+                let provider = Rc::new(Provider::new(host));
+                let mut integration = provider.integration();
+                configure(scope, &mut integration);
+                integration
+            },
+        )
+        .unwrap();
+        if self.controller_dials {
+            let port = url::Url::parse(&self.listener_address)
+                .unwrap()
+                .port()
+                .unwrap();
+            link.listen(port, "0.0.0.0", None).await.unwrap();
+        } else {
+            link.dial(&self.listener_address).unwrap();
+        }
+        worker
+    }
+
+    pub async fn restart_controller(&self) -> (Rc<dyn ManagedRemoteExecutor>, Rc<WebSocketLink>) {
+        self.controller.dispose().await;
+        let mut options = WebSocketLinkOptions::new(LinkRole::Controller, self.secret.clone());
+        options.executor_id = Some(ID.into());
+        options.no_tls = true;
+        let link = WebSocketLink::new(options).unwrap();
+        let client = RemoteExecutorClientFactory
+            .create(CreateRemoteExecutor {
+                executor_id: ID.into(),
+                link: link.clone(),
+                previous_inventory: None,
+                report_setup_error: Rc::new(|error| {
+                    panic!("replacement controller setup: {error}")
+                }),
+                bind_reverse_requests: Rc::new(|_| {}),
+                logger: default_logger(),
+            })
+            .unwrap();
+        if self.controller_dials {
+            link.dial(&self.listener_address).unwrap();
+        } else {
+            let port = url::Url::parse(&self.listener_address)
+                .unwrap()
+                .port()
+                .unwrap();
+            link.listen(port, "0.0.0.0", None).await.unwrap();
+        }
+        let changed = Rc::new(Notify::new());
+        let _off = Subscription::new(client.on_availability_changed(Rc::new({
+            let changed = changed.clone();
+            move |_| changed.notify_one()
+        })));
+        while client.availability() != ExecutorAvailability::Ready {
+            changed.notified().await;
+        }
+        (client, link)
+    }
+
     async fn dispose(self) {
         self.client.dispose().await.unwrap();
         self.worker.dispose().await;
@@ -204,25 +311,73 @@ pub async fn in_both_directions_with_grace<T>(
     configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     test: impl AsyncFnMut(&Fixture, T),
 ) {
-    run_both_directions(grace_ms, Rc::new(|_| {}), configure, test).await;
+    in_both_directions_with_limits(
+        FixtureLimits {
+            reconnect_grace_ms: grace_ms,
+            relay: WorkerFixtureRelayOptions {
+                grace_ms,
+                ..Default::default()
+            },
+        },
+        configure,
+        test,
+    )
+    .await;
+}
+
+pub async fn in_both_directions_with_limits<T>(
+    limits: FixtureLimits,
+    configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
+    test: impl AsyncFnMut(&Fixture, T),
+) {
+    run_both_directions(limits, Rc::new(|_| {}), default_logger(), configure, test).await;
 }
 
 pub async fn in_both_directions_with_reverse_requests(
     bind: BindReverseRequests,
     mut test: impl AsyncFnMut(&Fixture),
 ) {
+    in_both_directions_with_ports(bind, |_, _| (), async |fixture, ()| test(fixture).await).await;
+}
+
+pub async fn in_both_directions_with_ports<T>(
+    bind: BindReverseRequests,
+    configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
+    test: impl AsyncFnMut(&Fixture, T),
+) {
     run_both_directions(
-        None,
+        FixtureLimits::default(),
         bind,
-        |_, _| (),
-        async |fixture, ()| test(fixture).await,
+        default_logger(),
+        configure,
+        test,
     )
     .await;
 }
 
+pub async fn in_both_directions_with_logger<T>(
+    logger: Rc<dyn Logger>,
+    configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
+    test: impl AsyncFnMut(&Fixture, T),
+) {
+    run_both_directions(
+        FixtureLimits::default(),
+        Rc::new(|_| {}),
+        logger,
+        configure,
+        test,
+    )
+    .await;
+}
+
+fn default_logger() -> Rc<dyn Logger> {
+    Rc::new(create_logger("remote-fault-test"))
+}
+
 async fn run_both_directions<T>(
-    grace_ms: Option<u64>,
+    limits: FixtureLimits,
     bind: BindReverseRequests,
+    logger: Rc<dyn Logger>,
     mut configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
     mut test: impl AsyncFnMut(&Fixture, T),
 ) {
@@ -230,9 +385,14 @@ async fn run_both_directions<T>(
         .run_until(async {
             for controller_dials in [true, false] {
                 timeout(LIMIT, async {
-                    let (fixture, data) =
-                        Fixture::start(controller_dials, grace_ms, bind.clone(), &mut configure)
-                            .await;
+                    let (fixture, data) = Fixture::start(
+                        controller_dials,
+                        limits,
+                        bind.clone(),
+                        logger.clone(),
+                        &mut configure,
+                    )
+                    .await;
                     test(&fixture, data).await;
                     fixture.dispose().await;
                 })

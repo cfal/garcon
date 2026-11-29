@@ -20,7 +20,12 @@ const RESPONSE_HEADER = /^([\w~-]+)\.headers\.([a-z0-9_.-]+)$/;
 const PATH_TOKEN = /[^\.[\]]+|\[\d+\]/g;
 
 const DAY_NAME = /^today(?:Plus(?<plus>\d+)|Minus(?<minus>\d+))?$/;
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
+
+// The placeholder of the day that many days from the run's day.
+export function dayName(offset: number): string {
+  return `{{${offset === 0 ? 'today' : offset > 0 ? `todayPlus${offset}` : `todayMinus${-offset}`}}}`;
+}
 
 // A day placeholder names a calendar day, in UTC, as `YYYY-MM-DD`: the form
 // `GET /api/v1/usage` takes (common/usage.ts). Returns null for any other name.
@@ -54,7 +59,7 @@ export function dayPattern(day: string): RegExp {
 }
 
 // Every text of a step in which a placeholder can stand.
-function texts(step: ScenarioStep): string[] {
+export function stepTexts(step: ScenarioStep): string[] {
   const http = step.http;
   const ws = step.ws;
   return [
@@ -76,7 +81,7 @@ function texts(step: ScenarioStep): string[] {
 
 export function placeholderNames(step: ScenarioStep): string[] {
   const names = new Set<string>();
-  for (const text of texts(step)) {
+  for (const text of stepTexts(step)) {
     for (const match of text.matchAll(PLACEHOLDER)) names.add(match[1]!);
   }
   return [...names];
@@ -165,6 +170,34 @@ export function resolvePlaceholders(server: StartedServer, step: ScenarioStep, c
   }
   if (blockedBy !== undefined) throw new BlockedPlaceholder(blockedBy);
   return resolved;
+}
+
+// A UUID, or a chat ID, which is the time of its creation in microseconds.
+const MADE_IDENTIFIER = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{16})$/i;
+const PLAIN_KEY = /^\w+$/;
+
+// `[value, placeholder]`: the identifiers a response made itself, each named
+// by its step and the first path it appears at, with object keys in sorted
+// order: a response's key order is not part of the contract. Wherever the
+// server stores one, a recording shows the same placeholder, whether or not a
+// later request named it.
+export function responseIdentifiers(stepName: string, body: Json): Array<[string, string]> {
+  const found = new Map<string, string>();
+  const visit = (value: Json, path: string): void => {
+    if (typeof value === 'string') {
+      if (MADE_IDENTIFIER.test(value) && !found.has(value)) found.set(value, `{{${stepName}.body${path}}}`);
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => visit(item, `${path}[${index}]`));
+    } else if (isObject(value)) {
+      for (const key of Object.keys(value).sort()) {
+        if (PLAIN_KEY.test(key)) visit(value[key]!, `${path}.${key}`);
+      }
+    }
+  };
+  visit(body, '');
+  return [...found];
 }
 
 export function expandPlaceholders(text: string, values: Record<string, string>): string {
