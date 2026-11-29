@@ -423,7 +423,7 @@ try {
   const expected = await run([process.execPath, join(import.meta.dir, 'executor-reserved-id.ts'), root, reservedExecutorId]);
   output.push(expected);
   if (rustHarness) {
-    const actual = await run([rustHarness, root, reservedExecutorId]);
+    const actual = await run([rustHarness, 'probe-reserved-executor-id', root, reservedExecutorId]);
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
       throw new Error(`Executor path mismatch: ${JSON.stringify({ expected, actual })}`);
     }
