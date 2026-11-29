@@ -192,7 +192,7 @@ pub fn catalog_listing(
             let mut rows = Vec::new();
             for provider in providers {
                 let endpoints = compatible_endpoints(provider, agent);
-                    if provider_id.is_some() {
+                if provider_id.is_some() {
                     require_compatible(provider, agent, &endpoints)?;
                 }
                 if !endpoints.is_empty() || agent.is_none() {
