@@ -1,5 +1,6 @@
 use std::{cell::RefCell, collections::HashMap, error::Error, rc::Rc};
 
+use futures::future::LocalBoxFuture;
 use garcon_contract::{
     chat_activity::ChatRunOutcome,
     cli_presentation::{CliBodyDisclosure, CliPresentation, CliRowFormat},
@@ -144,6 +145,15 @@ impl TranscriptLedgerService {
     /// Subscribes to committed rows and view replacements; the returned function unsubscribes.
     pub fn subscribe(&self, listener: Rc<TranscriptCommitListener>) -> Box<dyn Fn()> {
         self.notifications.subscribe(listener)
+    }
+
+    /// Captures a subscriber's state after dispatching the chat's commits accepted so far.
+    pub fn capture_after_commit_dispatch<T: Default + 'static>(
+        &self,
+        chat_id: &str,
+        capture: impl FnOnce() -> T + 'static,
+    ) -> LocalBoxFuture<'static, T> {
+        self.notifications.capture_after_dispatch(chat_id, capture)
     }
 
     /// The caller checks ownership under the shared chat mutation lock before calling.

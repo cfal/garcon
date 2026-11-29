@@ -11,8 +11,9 @@
 //! than the whole budget are served uncached.
 
 use std::collections::HashMap;
+use std::io::{self, Read};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use bytes::Bytes;
@@ -113,15 +114,18 @@ pub struct AssetCache {
     budget: usize,
 }
 
-/// Compresses without stalling the async workers on the multi-threaded runtime.
-pub fn compress_off_runtime(encoding: Encoding, body: &Bytes) -> std::io::Result<Bytes> {
-    let multi_thread = tokio::runtime::Handle::try_current()
-        .is_ok_and(|handle| handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
-    if multi_thread {
-        tokio::task::block_in_place(|| encoding.compress(body))
-    } else {
-        encoding.compress(body)
-    }
+/// Memory for cached web build files and their encodings. A production build is
+/// about 30 MB uncompressed; files beyond the budget are served uncached.
+pub const ASSET_CACHE_BUDGET: usize = 128 * 1024 * 1024;
+
+#[derive(Clone)]
+pub(crate) struct CachedAsset {
+    pub cache: Arc<AssetCache>,
+    pub version: FileVersion,
+}
+
+pub async fn compress_off_runtime(encoding: Encoding, body: Bytes) -> io::Result<Bytes> {
+    tokio::task::spawn_blocking(move || encoding.compress(&body)).await?
 }
 
 impl AssetCache {
@@ -139,6 +143,9 @@ impl AssetCache {
 
     pub fn store_contents(&self, version: &FileVersion, contents: &Bytes) {
         let mut entries = self.entries.lock().expect("asset cache lock");
+        if entries.current(version).is_some() {
+            return;
+        }
         if let Some(stale) = entries.by_path.remove(&version.path) {
             entries.used -= stale.size();
         }
@@ -158,14 +165,39 @@ impl AssetCache {
         );
     }
 
+    /// A large or concurrently resized asset is streamed instead of buffered.
+    pub(crate) async fn read_contents(&self, version: &FileVersion) -> io::Result<Option<Bytes>> {
+        if version.len > self.budget as u64 {
+            return Ok(None);
+        }
+        if let Some(contents) = self.contents(version) {
+            return Ok(Some(contents));
+        }
+        let path = version.path.clone();
+        let limit = version.len.saturating_add(1);
+        let contents = tokio::task::spawn_blocking(move || {
+            let mut contents = Vec::new();
+            std::fs::File::open(path)?
+                .take(limit)
+                .read_to_end(&mut contents)?;
+            Ok::<_, io::Error>(Bytes::from(contents))
+        })
+        .await??;
+        if contents.len() as u64 != version.len {
+            return Ok(None);
+        }
+        self.store_contents(version, &contents);
+        Ok(Some(contents))
+    }
+
     /// Returns `body` in `encoding`, compressing it only the first time a
     /// cached file version is requested in that encoding.
-    pub fn encode(
+    pub async fn encode(
         &self,
         version: &FileVersion,
         encoding: Encoding,
-        body: &Bytes,
-    ) -> std::io::Result<Bytes> {
+        body: Bytes,
+    ) -> io::Result<Bytes> {
         if let Some(encoded) = self
             .entries
             .lock()
@@ -176,7 +208,7 @@ impl AssetCache {
             return Ok(encoded);
         }
         // Compresses outside the lock so other requests are not held up.
-        let encoded = compress_off_runtime(encoding, body)?;
+        let encoded = compress_off_runtime(encoding, body).await?;
         let mut entries = self.entries.lock().expect("asset cache lock");
         let cacheable = entries
             .current(version)
@@ -189,6 +221,18 @@ impl AssetCache {
         }
         Ok(encoded)
     }
+}
+
+#[cfg(test)]
+pub(crate) async fn occupy_only_blocking_thread() -> std::sync::mpsc::Sender<()> {
+    let (release, hold) = std::sync::mpsc::channel();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    tokio::task::spawn_blocking(move || {
+        let _ = started.send(());
+        let _ = hold.recv();
+    });
+    ready.await.unwrap();
+    release
 }
 
 #[cfg(test)]
@@ -220,16 +264,18 @@ mod tests {
         );
     }
 
-    #[test]
-    fn compresses_each_encoding_once_per_version() {
+    #[tokio::test]
+    async fn compresses_each_encoding_once_per_version() {
         let cache = AssetCache::new(1 << 20);
         let body = Bytes::from(vec![b'a'; 10_000]);
         cache.store_contents(&version(10_000), &body);
         let first = cache
-            .encode(&version(10_000), Encoding::Gzip, &body)
+            .encode(&version(10_000), Encoding::Gzip, body.clone())
+            .await
             .unwrap();
         let second = cache
-            .encode(&version(10_000), Encoding::Gzip, &body)
+            .encode(&version(10_000), Encoding::Gzip, body.clone())
+            .await
             .unwrap();
         assert_eq!(
             first.as_ptr(),
@@ -237,6 +283,27 @@ mod tests {
             "the second request reuses the cached encoding"
         );
         assert_eq!(cache.entries.lock().unwrap().used, body.len() + first.len());
+    }
+
+    #[test]
+    fn a_cold_encoding_does_not_run_on_the_current_thread() {
+        tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let release = occupy_only_blocking_thread().await;
+                let cache = AssetCache::new(1 << 20);
+                let body = Bytes::from(vec![b'a'; 10_000]);
+                let version = version(10_000);
+                cache.store_contents(&version, &body);
+                let mut encode = std::pin::pin!(cache.encode(&version, Encoding::Gzip, body));
+                assert!(futures::poll!(encode.as_mut()).is_pending());
+                tokio::spawn(async {}).await.unwrap();
+                drop(release);
+                assert!(!encode.await.unwrap().is_empty());
+            });
     }
 
     #[test]
@@ -257,13 +324,14 @@ mod tests {
         assert_eq!(cache.entries.lock().unwrap().used, 8);
     }
 
-    #[test]
-    fn serves_files_beyond_its_budget_uncached() {
+    #[tokio::test]
+    async fn serves_files_beyond_its_budget_uncached() {
         let cache = AssetCache::new(4);
         cache.store_contents(&version(5), &Bytes::from_static(b"large"));
         assert_eq!(cache.contents(&version(5)), None);
         let encoded = cache
-            .encode(&version(5), Encoding::Gzip, &Bytes::from_static(b"large"))
+            .encode(&version(5), Encoding::Gzip, Bytes::from_static(b"large"))
+            .await
             .unwrap();
         assert!(!encoded.is_empty());
         assert_eq!(cache.entries.lock().unwrap().used, 0);
