@@ -456,6 +456,8 @@ mod tests {
 
     use super::*;
 
+    mod http;
+
     #[derive(Default)]
     struct Browser {
         owned: RefCell<IndexSet<String>>,
@@ -480,6 +482,8 @@ mod tests {
         runtime_id: String,
         entries: RefCell<IndexMap<String, (String, String)>>,
         attaches: Cell<usize>,
+        control_calls: RefCell<Vec<serde_json::Value>>,
+        create_limit: Cell<bool>,
     }
 
     fn metadata(id: &str, attachment: &str) -> TerminalMetadata {
@@ -507,6 +511,9 @@ mod tests {
             authority: TerminalAuthority,
             _: Option<ExecutorCallOptions>,
         ) -> ExecutorResult<TerminalListResponse> {
+            self.control_calls
+                .borrow_mut()
+                .push(serde_json::json!(["list", authority]));
             let terminals = self
                 .entries
                 .borrow()
@@ -525,9 +532,20 @@ mod tests {
         async fn create(
             &self,
             authority: TerminalAuthority,
-            _: TerminalCreateRequest,
+            request: TerminalCreateRequest,
             _: Option<ExecutorCallOptions>,
         ) -> ExecutorResult<TerminalCreateResponse> {
+            self.control_calls
+                .borrow_mut()
+                .push(serde_json::json!(["create", authority, request]));
+            if self.create_limit.get() {
+                return Err(TerminalError::with_status(
+                    Code::TERMINAL_LIMIT,
+                    "Limit reached.",
+                    409,
+                )
+                .into());
+            }
             let id = format!("{LOCAL_EXECUTOR_ID}/{}/{}", self.runtime_id, Uuid::new_v4());
             self.entries
                 .borrow_mut()
@@ -540,22 +558,42 @@ mod tests {
 
         async fn rename(
             &self,
-            _: TerminalAuthority,
-            _: String,
-            _: Option<String>,
+            authority: TerminalAuthority,
+            id: String,
+            title: Option<String>,
             _: Option<ExecutorCallOptions>,
         ) -> ExecutorResult<TerminalRenameResponse> {
-            unreachable!("the controller titles do not rename")
+            self.control_calls
+                .borrow_mut()
+                .push(serde_json::json!(["rename", authority, id, title]));
+            self.require_owner(&authority, &id)?;
+            Ok(TerminalRenameResponse {
+                success: true,
+                terminal_id: id,
+                title,
+            })
         }
 
         async fn terminate(
             &self,
-            _: TerminalAuthority,
-            _: String,
-            _: String,
+            authority: TerminalAuthority,
+            id: String,
+            request_id: String,
             _: Option<ExecutorCallOptions>,
         ) -> ExecutorResult<TerminalTerminateResponse> {
-            unreachable!("the controller titles do not terminate")
+            self.control_calls.borrow_mut().push(serde_json::json!([
+                "terminate",
+                authority,
+                id,
+                request_id
+            ]));
+            self.require_owner(&authority, &id)?;
+            self.entries.borrow_mut().shift_remove(&id);
+            Ok(TerminalTerminateResponse {
+                success: true,
+                terminal: Some(metadata(&id, "")),
+                terminal_id: id,
+            })
         }
 
         async fn attach(
@@ -619,6 +657,25 @@ mod tests {
         }
 
         fn disconnect(&self) {}
+    }
+
+    impl Terminals {
+        fn require_owner(&self, authority: &TerminalAuthority, id: &str) -> ExecutorResult<()> {
+            if !self
+                .entries
+                .borrow()
+                .get(id)
+                .is_some_and(|(owner, _)| *owner == authority.key)
+            {
+                return Err(TerminalError::with_status(
+                    Code::TERMINAL_NOT_FOUND,
+                    "Terminal not found.",
+                    404,
+                )
+                .into());
+            }
+            Ok(())
+        }
     }
 
     /// The Local executor with the fixture's terminals. A held resolution
@@ -723,6 +780,8 @@ mod tests {
             runtime_id: Uuid::new_v4().to_string(),
             entries: RefCell::default(),
             attaches: Cell::new(0),
+            control_calls: RefCell::default(),
+            create_limit: Cell::new(false),
         })
     }
 

@@ -6,6 +6,10 @@ use garcon_js::json::from_slice;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+#[cfg(unix)]
+#[path = "app_server_protocol/schema_compatibility.rs"]
+mod schema_compatibility;
+
 fn encoded(result: Result<impl Serialize, CodexProtocolError>) -> Value {
     match result {
         Ok(response) => from_slice(&serde_json::to_vec(&response).unwrap()).unwrap(),
