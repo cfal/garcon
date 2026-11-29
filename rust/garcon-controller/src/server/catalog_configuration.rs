@@ -79,14 +79,19 @@ impl CatalogConfiguration {
             clock: clock.clone(),
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
             on_invalidated: Rc::new({
-                let sockets = chats.sockets.clone();
-                move |reason| match serde_json::to_vec(&SnippetsInvalidatedMessage::new(reason)) {
-                    Ok(payload) => {
-                        sockets.publish(CHAT_TOPIC, &payload.into());
+                let sockets = Rc::downgrade(&chats.sockets);
+                move |reason| {
+                    let Some(sockets) = sockets.upgrade() else {
+                        return;
+                    };
+                    match serde_json::to_vec(&SnippetsInvalidatedMessage::new(reason)) {
+                        Ok(payload) => {
+                            sockets.publish(CHAT_TOPIC, &payload.into());
+                        }
+                        Err(error) => create_logger("snippets").error(&format!(
+                            "Failed to serialize snippets invalidation: {error}"
+                        )),
                     }
-                    Err(error) => create_logger("snippets").error(&format!(
-                        "Failed to serialize snippets invalidation: {error}"
-                    )),
                 }
             }),
         });
@@ -99,14 +104,19 @@ impl CatalogConfiguration {
             clock,
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
             on_invalidated: Rc::new({
-                let sockets = chats.sockets.clone();
-                move |reason| match serde_json::to_vec(&PreamblesInvalidatedMessage::new(reason)) {
-                    Ok(payload) => {
-                        sockets.publish(CHAT_TOPIC, &payload.into());
+                let sockets = Rc::downgrade(&chats.sockets);
+                move |reason| {
+                    let Some(sockets) = sockets.upgrade() else {
+                        return;
+                    };
+                    match serde_json::to_vec(&PreamblesInvalidatedMessage::new(reason)) {
+                        Ok(payload) => {
+                            sockets.publish(CHAT_TOPIC, &payload.into());
+                        }
+                        Err(error) => create_logger("preambles").error(&format!(
+                            "Failed to serialize preambles invalidation: {error}"
+                        )),
                     }
-                    Err(error) => create_logger("preambles").error(&format!(
-                        "Failed to serialize preambles invalidation: {error}"
-                    )),
                 }
             }),
         });
