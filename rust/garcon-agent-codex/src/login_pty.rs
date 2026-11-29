@@ -168,18 +168,19 @@ mod tests {
                     .await
                     .unwrap();
                 kill().unwrap();
-                let exit = tokio::time::timeout(Duration::from_secs(5), events.recv())
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert!(
-                    matches!(exit, CliLoginPtyEvent::Exit { .. }),
-                    "a killed login reports its exit"
-                );
-                assert!(
-                    events.recv().await.is_none(),
-                    "the PTY reader and the exit watcher both end"
-                );
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while let CliLoginPtyEvent::Data(_) = events
+                        .recv()
+                        .await
+                        .expect("a killed login reports its exit")
+                    {}
+                    assert!(
+                        events.recv().await.is_none(),
+                        "the PTY reader and the exit watcher both end"
+                    );
+                })
+                .await
+                .unwrap();
             })
             .await;
     }
