@@ -1,6 +1,7 @@
 use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 
 use futures::future::FutureExt;
+use garcon_agents_common::lifecycle::process_control::terminate_gracefully;
 use garcon_base::errors::abort_error;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::json::Opaque;
@@ -13,8 +14,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     cli_environment::build_claude_cli_environment,
     cli_process_transport::{
-        ClaudeExitStatus, ClaudeProcessOptions, ClaudeProcessSignal, KillProcess, ProcessOutput,
-        spawn_claude_subprocess_with_stdin, wait_for_exit,
+        ClaudeExitStatus, ClaudeProcessOptions, KillProcess, ProcessOutput,
+        spawn_claude_subprocess_with_stdin, wait_for_exit, wait_for_exit_by,
     },
 };
 
@@ -141,12 +142,14 @@ async fn terminate_failed_process(
     if wait_for_exit(exit.clone(), Duration::ZERO).await {
         return Ok(());
     }
-    kill(ClaudeProcessSignal::Term)?;
-    if wait_for_exit(exit.clone(), SINGLE_QUERY_EXIT_GRACE).await {
-        return Ok(());
-    }
-    kill(ClaudeProcessSignal::Kill)?;
-    if wait_for_exit(exit, SINGLE_QUERY_EXIT_GRACE).await {
+    let observed = terminate_gracefully(
+        SINGLE_QUERY_EXIT_GRACE,
+        SINGLE_QUERY_EXIT_GRACE,
+        kill,
+        |deadline| wait_for_exit_by(exit.clone(), deadline),
+    )
+    .await?;
+    if observed.is_some() {
         return Ok(());
     }
     Err("Claude one-shot process did not exit after SIGKILL".into())

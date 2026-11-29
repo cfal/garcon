@@ -1,5 +1,7 @@
 use std::{io, process::ExitStatus};
 
+#[cfg(unix)]
+use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_process};
 use indexmap::IndexMap;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -19,7 +21,7 @@ pub(crate) fn process_environment() -> IndexMap<String, String> {
 
 pub(crate) async fn collect_codex_command(mut child: Child) -> io::Result<(String, String, i32)> {
     #[cfg(unix)]
-    let mut terminate = TerminateOnDrop(child.id().and_then(|id| libc::pid_t::try_from(id).ok()));
+    let mut terminate = TerminateOnDrop(child.id().and_then(|id| i32::try_from(id).ok()));
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let wait = async {
@@ -56,14 +58,13 @@ fn exit_code(status: ExitStatus) -> i32 {
 }
 
 #[cfg(unix)]
-struct TerminateOnDrop(Option<libc::pid_t>);
+struct TerminateOnDrop(Option<i32>);
 
 #[cfg(unix)]
 impl Drop for TerminateOnDrop {
     fn drop(&mut self) {
         if let Some(child) = self.0 {
-            // SAFETY: The PID belongs to the spawned child and is cleared when it is reaped.
-            unsafe { libc::kill(child, libc::SIGTERM) };
+            let _ = signal_process(child, TerminationSignal::Sigterm);
         }
     }
 }

@@ -19,9 +19,8 @@ use garcon_agents_common::{
         RuntimeSteerTarget, runtime_rows,
     },
     lifecycle::{
-        process_exit_fence::{
-            ProcessExitFence, TerminatingProcess, TerminationSignal, TerminationTimings,
-        },
+        process_control::TerminationSignal,
+        process_exit_fence::{ProcessExitFence, TerminatingProcess, TerminationTimings},
         process_input_failure::exit_code_after_input_failure,
     },
     shared::{
@@ -1303,15 +1302,10 @@ impl TerminatingProcess for AmpChild {
         }
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            use nix::{
-                sys::signal::{Signal, kill},
-                unistd::Pid,
-            };
-            let signal = match signal {
-                TerminationSignal::Sigterm => Signal::SIGTERM,
-                TerminationSignal::Sigkill => Signal::SIGKILL,
-            };
-            kill(Pid::from_raw(pid as i32), signal)?;
+            garcon_agents_common::lifecycle::process_control::signal_process(
+                i32::try_from(pid).map_err(io::Error::other)?,
+                signal,
+            )?;
         }
         #[cfg(windows)]
         {

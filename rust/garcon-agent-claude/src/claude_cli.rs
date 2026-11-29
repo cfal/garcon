@@ -1732,7 +1732,7 @@ impl ClaudeCli {
         self.fail_session(session, reason.into());
         if let Some(process) = process {
             if !process.transport.killed() {
-                let _ = process.transport.kill(ClaudeProcessSignal::Term);
+                let _ = process.transport.kill(ClaudeProcessSignal::Sigterm);
             }
             self.retire_process_in_background(session);
         }

@@ -1,6 +1,10 @@
 //! Ports `server/common/log.ts`.
 
-use std::fmt;
+use std::{fmt, rc::Rc};
+
+use garcon_interface::host::AgentLogger;
+use garcon_js::json::Opaque;
+use indexmap::IndexMap;
 
 /// A configured log level. `Silent` logs nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -155,6 +159,41 @@ pub fn create_logger(scope: &str) -> ScopedLogger {
     ScopedLogger::with_sink(scope, configured_level(raw.as_deref()), Console)
 }
 
+pub fn create_agent_logger(scope: &str) -> Rc<dyn AgentLogger> {
+    Rc::new(AgentLoggerAdapter(create_logger(scope)))
+}
+
+struct AgentLoggerAdapter<S: Sink>(ScopedLogger<S>);
+
+type AgentLogFields = IndexMap<String, Opaque>;
+
+impl<S: Sink> AgentLoggerAdapter<S> {
+    fn log(&self, method: LogMethod, message: &str, fields: Option<&AgentLogFields>) {
+        match fields.and_then(|fields| serde_json::to_string(fields).ok()) {
+            Some(fields) => self.0.emit(method, &format!("{message} {fields}")),
+            None => self.0.emit(method, message),
+        }
+    }
+}
+
+impl<S: Sink> AgentLogger for AgentLoggerAdapter<S> {
+    fn debug(&self, message: &str, fields: Option<&AgentLogFields>) {
+        self.log(LogMethod::Debug, message, fields);
+    }
+
+    fn info(&self, message: &str, fields: Option<&AgentLogFields>) {
+        self.log(LogMethod::Info, message, fields);
+    }
+
+    fn warn(&self, message: &str, fields: Option<&AgentLogFields>) {
+        self.log(LogMethod::Warn, message, fields);
+    }
+
+    fn error(&self, message: &str, fields: Option<&AgentLogFields>) {
+        self.log(LogMethod::Error, message, fields);
+    }
+}
+
 impl<S: Sink> ScopedLogger<S> {
     /// Creates the logger of a scope at a level, writing to `sink`.
     pub fn with_sink(scope: &str, level: LogLevel, sink: S) -> ScopedLogger<S> {
@@ -262,6 +301,32 @@ mod tests {
         let console = RecordedConsole::default();
         ScopedLogger::with_sink("debug-scope", LogLevel::Debug, &console).debug("details");
         assert_eq!(console.written(LogMethod::Debug), ["[debug-scope] details"]);
+    }
+
+    #[test]
+    fn logs_agent_fields_after_the_message_at_the_requested_level() {
+        let console = RecordedConsole::default();
+        let logger = AgentLoggerAdapter(logger(LogLevel::Debug, &console));
+        let fields = IndexMap::from([("source".to_owned(), Opaque::from_value("agent".into()))]);
+        logger.debug("start", Some(&fields));
+        logger.info("ready", None);
+        logger.warn("warning", Some(&fields));
+        logger.error("failed", None);
+        assert_eq!(
+            *console.lines.borrow(),
+            [
+                (
+                    LogMethod::Debug,
+                    r#"[test] start {"source":"agent"}"#.to_owned()
+                ),
+                (LogMethod::Info, "[test] ready".to_owned()),
+                (
+                    LogMethod::Warn,
+                    r#"[test] warning {"source":"agent"}"#.to_owned()
+                ),
+                (LogMethod::Error, "[test] failed".to_owned()),
+            ]
+        );
     }
 
     #[test]
