@@ -455,9 +455,18 @@ pub async fn load_factory_chat_messages(
     logger: Option<&dyn AgentLogger>,
     strict: bool,
 ) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
+    let mut steps = EventLoopSteps::new("factory-history-load");
+    load_factory_chat_messages_in(session_path, logger, strict, &mut steps).await
+}
+
+async fn load_factory_chat_messages_in(
+    session_path: &str,
+    logger: Option<&dyn AgentLogger>,
+    strict: bool,
+    steps: &mut EventLoopSteps,
+) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
     let loaded = async {
-        let mut steps = EventLoopSteps::new("factory-history-load");
-        let events = read_factory_session_events(session_path, logger, strict, &mut steps).await?;
+        let events = read_factory_session_events(session_path, logger, strict, steps).await?;
         let mut messages = Vec::new();
         steps.try_for_each(events, |input| append_factory_event_messages(&mut messages, &input, &SystemClock)).await?;
         if strict {
@@ -479,5 +488,136 @@ pub async fn load_factory_chat_messages(
             Ok(Vec::new())
         }
         loaded => loaded,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        task::{Poll, Waker},
+    };
+    use tokio::task::LocalSet;
+
+    const TURNS: usize = 20_000;
+
+    fn synthetic_session() -> String {
+        let mut lines =
+            vec![json!({ "type": "session_start", "id": "synthetic-session" }).to_string()];
+        for turn in 0..TURNS {
+            lines.push(json!({
+                "type": "message",
+                "id": format!("user-{turn}"),
+                "timestamp": "2026-07-04T00:00:00.000Z",
+                "message": {
+                    "role": "user",
+                    "content": [{
+                        "type": "text",
+                        "text": format!("Synthetic request {turn} {}", "generic words ".repeat(10)),
+                    }],
+                },
+            }).to_string());
+            lines.push(
+                json!({
+                    "type": "message",
+                    "id": format!("assistant-{turn}"),
+                    "timestamp": "2026-07-04T00:00:01.000Z",
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            { "type": "text", "text": format!("Synthetic answer {turn}") },
+                            {
+                                "type": "tool_use",
+                                "id": format!("tool-{turn}"),
+                                "name": "Read",
+                                "input": { "file_path": format!("/tmp/synthetic-{turn}.ts") },
+                            },
+                        ],
+                    },
+                })
+                .to_string(),
+            );
+        }
+        format!("{}\n", lines.join("\n"))
+    }
+
+    #[tokio::test]
+    async fn load_every_message_without_holding_the_event_loop_for_the_whole_session() {
+        LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let session_path = directory.path().join("session.jsonl");
+                std::fs::write(&session_path, synthetic_session()).unwrap();
+
+                // Charges one millisecond of step budget per clock read, so a step counts
+                // its work instead of timing scheduler or allocator pauses.
+                let clock = Rc::new(Cell::new(0.0));
+                let parked = Rc::new(RefCell::new(None::<Waker>));
+                let now = {
+                    let clock = clock.clone();
+                    let parked = parked.clone();
+                    move || {
+                        let now = clock.get();
+                        clock.set(now + 1.0);
+                        if let Some(waker) = parked.borrow_mut().take() {
+                            waker.wake();
+                        }
+                        now
+                    }
+                };
+                // Observes the charged work once per event-loop turn: it parks, the next
+                // clock read wakes it, and it runs when the loader lets the event loop turn.
+                let turn = Rc::new(Cell::new(0.0));
+                let longest_gap = Rc::new(Cell::new(0.0_f64));
+                let probe = tokio::task::spawn_local(std::future::poll_fn({
+                    let clock = clock.clone();
+                    let parked = parked.clone();
+                    let turn = turn.clone();
+                    let longest_gap = longest_gap.clone();
+                    let mut last_turn = clock.get();
+                    move |context| -> Poll<()> {
+                        let now = clock.get();
+                        longest_gap.set(longest_gap.get().max(now - last_turn));
+                        last_turn = now;
+                        turn.set(now);
+                        *parked.borrow_mut() = Some(context.waker().clone());
+                        Poll::Pending
+                    }
+                }));
+
+                let messages = load_factory_chat_messages_in(
+                    session_path.to_str().unwrap(),
+                    None,
+                    true,
+                    &mut EventLoopSteps::with_clock("factory-history-load", now),
+                )
+                .await
+                .unwrap();
+                probe.abort();
+                // A final synchronous stretch ends before the probe runs again.
+                let longest_gap = longest_gap.get().max(clock.get() - turn.get());
+                let message = |index: usize| {
+                    serde_json::to_value(&messages[index].value).unwrap()["content"].clone()
+                };
+                let message_type = |index: usize| {
+                    serde_json::to_value(&messages[index].value).unwrap()["type"].clone()
+                };
+
+                assert_eq!(messages.len(), TURNS * 3);
+                assert_eq!(message_type(0), "user-message");
+                let last_answer = messages.len() - 2;
+                assert_eq!(message_type(last_answer), "assistant-message");
+                assert_eq!(
+                    message(last_answer),
+                    json!(format!("Synthetic answer {}", TURNS - 1))
+                );
+                assert!(
+                    longest_gap < 50.0,
+                    "one step charged {longest_gap} between turns"
+                );
+            })
+            .await;
     }
 }
