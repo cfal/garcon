@@ -114,21 +114,21 @@ another name is named, and still needs the original's name.
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
 | forks the whole session without a boundary and encodes the forked session | `integration-tests/tests/server/opencode-scripted-fork-matrix.test.ts` "forks immediately after the first turn settles and reforks the child". |
-| deletes a native child before surfacing post-start admission cancellation | Missing. |
+| deletes a native child before surfacing post-start admission cancellation | `src/agents/opencode/opencode/tests/forking.rs` `deletes_a_native_child_before_surfacing_post_start_admission_cancellation`. |
 | applies the request permission mode to the forked native session | `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "carries the chat permission mode into the forked native session". |
-| bounds a part anchor just past its owning message | `src/agents/opencode/forking.rs` `uses_the_message_after_the_anchor_and_omits_a_tip_boundary` carries this title under another name; it still needs the original's name. |
-| preserves admission cancellation during boundary lookup | Missing. |
-| rejects boundary admission during cold startup without later reading or forking | Missing. |
-| preserves cancellation when boundary lookup resolves without a usable anchor | Missing. |
-| bounds message anchors chronologically and omits the boundary at the tip | `src/agents/opencode/forking.rs` `uses_the_message_after_the_anchor_and_omits_a_tip_boundary` carries this title under another name; it still needs the original's name. |
-| deletes the forked session when receipt retargeting fails after the fork | Missing. |
-| keeps shutdown from closing the endpoint before failed receipt retargeting deletes the child | Missing. |
-| refuses a point fork of a session with no stored messages as source-missing | `src/agents/opencode/forking.rs` `distinguishes_a_missing_source_from_an_unsettled_row` carries this title under another name; it still needs the original's name. |
-| refuses an anchor the provider has not persisted as not settled | `src/agents/opencode/forking.rs` `distinguishes_a_missing_source_from_an_unsettled_row` carries this title under another name; it still needs the original's name. |
+| bounds a part anchor just past its owning message | `src/agents/opencode/forking.rs` `bounds_a_part_anchor_just_past_its_owning_message`. |
+| preserves admission cancellation during boundary lookup | `src/agents/opencode/opencode/tests/forking.rs` `preserves_admission_cancellation_during_boundary_lookup`. |
+| rejects boundary admission during cold startup without later reading or forking | `src/agents/opencode/opencode/tests/forking.rs` `rejects_boundary_admission_during_cold_startup_without_later_reading_or_forking`. |
+| preserves cancellation when boundary lookup resolves without a usable anchor | `src/agents/opencode/opencode/tests/forking.rs` `preserves_cancellation_when_boundary_lookup_resolves_without_a_usable_anchor`. |
+| bounds message anchors chronologically and omits the boundary at the tip | `src/agents/opencode/forking.rs` `bounds_message_anchors_chronologically_and_omits_the_boundary_at_the_tip`. |
+| deletes the forked session when receipt retargeting fails after the fork | `src/agents/opencode/opencode/tests/forking.rs` `deletes_the_forked_session_when_receipt_retargeting_fails_after_the_fork`. |
+| keeps shutdown from closing the endpoint before failed receipt retargeting deletes the child | `src/agents/opencode/opencode/tests/forking.rs` `keeps_shutdown_from_closing_the_endpoint_before_failed_receipt_retargeting_deletes_the_child`. |
+| refuses a point fork of a session with no stored messages as source-missing | `src/agents/opencode/forking.rs` `refuses_a_point_fork_of_a_session_with_no_stored_messages_as_source_missing`. |
+| refuses an anchor the provider has not persisted as not settled | `src/agents/opencode/forking.rs` `refuses_an_anchor_the_provider_has_not_persisted_as_not_settled`. |
 | stays unmaterialized for a sessionless whole-chat fork and refuses a point fork | `integration-tests/tests/server/opencode-scripted-fork-matrix.test.ts` "forks a never-run chat as an unmaterialized child that starts fresh". |
-| retargets a preserved seed receipt onto the forked session | Missing. |
-| deletes the child when successful seed loading races admission cancellation | Missing. |
-| deletes the forked session on discard | Missing. |
+| retargets a preserved seed receipt onto the forked session | `src/agents/opencode/opencode/tests/forking.rs` `retargets_a_preserved_seed_receipt_onto_the_forked_session`. |
+| deletes the child when successful seed loading races admission cancellation | `src/agents/opencode/opencode/tests/forking.rs` `deletes_the_child_when_successful_seed_loading_races_admission_cancellation`. |
+| deletes the forked session on discard | `src/agents/opencode/opencode/tests/forking.rs` `deletes_the_forked_session_on_discard`. |
 ## global-event-listener.test.js
 
 | Original title | Rust counterpart or missing assertion |

@@ -13,7 +13,7 @@ const CHILD: &str = "forked-session";
 const CANCELLED: &str = "fork admission cancelled";
 
 impl ScriptedEndpoint {
-    async fn delete_child(&mut self) -> ObservedRequest {
+    pub(super) async fn delete_child(&mut self) -> ObservedRequest {
         let request = self.request(OpenCodeRequest::SessionDelete).await;
         assert_eq!(request.parameters["sessionID"], CHILD);
         request
@@ -21,7 +21,7 @@ impl ScriptedEndpoint {
 }
 
 impl ObservedRequest {
-    fn child(self) {
+    pub(super) fn child(self) {
         self.success(json!({"id": CHILD}));
     }
 
