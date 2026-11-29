@@ -5,16 +5,26 @@ use std::{
 
 use garcon_cli::{
     abortable_delay::Cancelled,
+    chat_wait::{WaitCliCommand, run_chat_wait},
+    connection_options::CliConnectionOptions,
     errors::{CliError, CliErrorPhase, CliExitCode},
     garcon_client::{GarconClientError, GarconHttpError, GarconTransportError},
+    output::CliOutput,
     receipt_poller::{
         ReceiptClient, ReceiptPollerDependencies, poll_existing_turn_receipt, poll_turn_receipt,
     },
 };
-use garcon_contract::agent_turn_receipt::{
-    AgentTurnOutput, AgentTurnOutputAvailable, AgentTurnOutputCompleteness, AgentTurnReceipt,
-    AgentTurnReceiptBase, CompletedAgentTurnReceipt, PendingAgentTurnReceipt,
+use garcon_contract::{
+    agent_turn_receipt::{
+        AgentTurnOutput, AgentTurnOutputAvailable, AgentTurnOutputCompleteness, AgentTurnReceipt,
+        AgentTurnReceiptBase, CompletedAgentTurnReceipt, FailedAgentTurnReceipt,
+        PendingAgentTurnReceipt,
+    },
+    chat_id::parse_chat_id,
+    cli_runtime_paths::RuntimeSelection,
+    error_codes::ErrorCode,
 };
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 const CHAT: &str = "1785337200123456";
@@ -137,6 +147,82 @@ fn reset() -> GarconClientError {
         CliExitCode::ConnectionFailure,
     ))
     .into()
+}
+
+#[tokio::test]
+async fn wait_emits_one_exact_receipt_and_preserves_failed_exit_semantics() {
+    for (receipt, as_json, exit_code) in [
+        (completed(), false, None),
+        (completed(), true, None),
+        (
+            AgentTurnReceipt::Failed(FailedAgentTurnReceipt::new(
+                base(),
+                TIMESTAMP.into(),
+                "Synthetic provider failure".into(),
+                ErrorCode::INTERNAL_ERROR,
+            )),
+            true,
+            Some(CliExitCode::Failure),
+        ),
+    ] {
+        let client = Client::new([Ok(receipt.clone())]);
+        let mut stdout = Vec::new();
+        let mut output = CliOutput::new(&mut stdout, std::io::sink(), false);
+        let command = wait_command(RuntimeSelection::Controller, as_json);
+        let result = run_chat_wait(&command, &client, &mut output, None, &Time::default()).await;
+        assert_eq!(
+            result.err().map(|error| error.diagnostic().exit_code),
+            exit_code
+        );
+        assert_eq!(client.verifications.get(), 0);
+        assert!(client.responses.borrow().is_empty());
+        if as_json {
+            let actual: Value = garcon_js::json::from_slice(&stdout).unwrap();
+            assert_eq!(actual, json!(receipt));
+        } else {
+            assert_eq!(
+                String::from_utf8(stdout).unwrap(),
+                format!("chat id: {CHAT}\nturn id: {TURN}\nDone\n")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn wait_missing_receipt_never_invents_a_workspace_or_prints_success() {
+    for runtime in [RuntimeSelection::Controller, RuntimeSelection::Executor] {
+        let client = Client::new([Err(http_code(404, None, Some("TURN_RECEIPT_NOT_FOUND")))]);
+        let mut stdout = Vec::new();
+        let mut output = CliOutput::new(&mut stdout, std::io::sink(), false);
+        let error = run_chat_wait(
+            &wait_command(runtime, false),
+            &client,
+            &mut output,
+            None,
+            &Time::default(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the accepted turn receipt is unavailable on the verified Garcon instance"
+        );
+        assert!(stdout.is_empty());
+        assert_eq!(client.verifications.get(), 1);
+    }
+}
+
+fn wait_command(runtime: RuntimeSelection, json: bool) -> WaitCliCommand {
+    WaitCliCommand {
+        connection: CliConnectionOptions {
+            config_dir: "/synthetic".into(),
+            runtime,
+            server_url: None,
+        },
+        chat_id: parse_chat_id(&json!(CHAT)).unwrap(),
+        turn_id: TURN.into(),
+        json,
+    }
 }
 
 #[tokio::test]

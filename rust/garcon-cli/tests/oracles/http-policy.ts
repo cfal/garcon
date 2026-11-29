@@ -79,6 +79,18 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
   targetRequests.push({ path: url.pathname, query: url.pathname.endsWith('/runtime') ? '' : url.search,
     bearer: request.headers.get('authorization'), instance: request.headers.get('x-garcon-server-instance'),
     method: request.method, body });
+  if (mode.startsWith('one-shot-') && request.method !== 'GET') {
+    if (mode.endsWith('invalid-json')) return new Response('invalid JSON');
+    if (mode.endsWith('invalid-result')) return Response.json({ unexpected: true });
+    if (mode.endsWith('proxy-failure')) return new Response('Synthetic intermediary failure', { status: 502 });
+    if (mode.endsWith('internal-error')) return Response.json({ error: 'Synthetic failure', errorCode: 'INTERNAL_ERROR' }, { status: 500 });
+    if (mode.endsWith('validation')) return Response.json({ error: 'Synthetic rejection', errorCode: 'VALIDATION_FAILED' }, { status: 400 });
+    if (mode.endsWith('denied')) return Response.json({ error: 'Synthetic rejection', errorCode: 'CLI_ACCESS_DENIED' }, { status: 403 });
+    if (mode.endsWith('changed')) return Response.json({ error: 'Synthetic rejection', errorCode: 'CLI_CONTROLLER_CHANGED' }, { status: 409 });
+    if (mode.endsWith('busy')) return Response.json({ error: 'Synthetic rejection', errorCode: 'CLI_SERVICE_BUSY' }, { status: 503 });
+    if (mode.endsWith('unavailable')) return Response.json({ error: 'Synthetic rejection', errorCode: 'CLI_CONTROLLER_UNAVAILABLE' }, { status: 503 });
+    throw new Error(`Unknown one-shot response: ${mode}`);
+  }
   switch (url.pathname) {
     case '/api/v1/runtime': {
       const challenge = url.searchParams.get('challenge') ?? '';
@@ -93,7 +105,8 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
     case '/api/v1/cli/context':
       if (mode === 'gateway-denied') return Response.json({ error: 'Synthetic access denied' }, { status: 403 });
       if (mode === 'selection-executor-context') return new Response('', { status: 503 });
-      return Response.json({ serverInstanceId: instanceId,
+      const changed = mode === 'gateway-restarted' && targetRequests.some((entry) => (entry as { path: string }).path === '/api/v1/chats/turn-receipt');
+      return Response.json({ serverInstanceId: changed ? 'synthetic-replacement' : instanceId,
         defaultExecutorId: mode.startsWith('gateway-') || mode.startsWith('selection-executor') ? executorId : 'local', workspaceName: 'synthetic' });
     case '/api/v1/models':
       if (mode === 'consult-handoff') return Response.json({ catalog: { ...catalog.catalog,
@@ -217,7 +230,9 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       const parsed = JSON.parse(body);
       submission = parsed;
       submissionCount++;
-      if (['control-busy', 'control-steer', 'control-steer-definite', 'control-flip'].includes(mode)
+      if (mode.startsWith('gateway-admission-')) return Response.json({ error: 'Synthetic rejected before dispatch',
+        errorCode: mode.slice('gateway-admission-'.length), retryable: false }, { status: 503 });
+      if (['control-busy', 'control-steer', 'control-steer-definite', 'control-steer-uncertain', 'control-flip'].includes(mode)
           && (submissionCount === 1 || mode === 'control-busy')) {
         submittedBody = body;
         return Response.json({ error: 'Synthetic busy', errorCode: 'SESSION_BUSY' }, { status: 409 });
@@ -237,6 +252,13 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
     case '/api/v1/chats/steer': {
       const parsed = JSON.parse(body);
       submissionCount++;
+      if (mode === 'control-steer-uncertain') {
+        const earlier = targetRequests.filter((entry) => (entry as { path: string }).path === url.pathname).length === 1;
+        if (earlier) submittedBody = body;
+        else if (submittedBody !== body) throw new Error('Steer recovery changed its wire body');
+        return Response.json({ error: 'Synthetic unavailable',
+          errorCode: earlier ? 'CLI_OUTCOME_UNKNOWN' : 'CLI_SERVICE_BUSY' }, { status: 503 });
+      }
       if (mode === 'control-flip') return Response.json({ error: 'Synthetic turn changed', errorCode: 'STEER_TURN_CHANGED' }, { status: 409 });
       if (mode === 'control-steer-definite') return Response.json({ error: 'Synthetic upstream failure', errorCode: 'STEER_OUTCOME_UNKNOWN' }, { status: 503 });
       return Response.json({ success: true, commandType: 'steer', chatId, turnId, clientRequestId: parsed.clientRequestId,
@@ -325,7 +347,7 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
         nextBeforeOrdinal: lower > 1 ? lower : null, hasMore: lower > 1, limit });
     }
     case '/api/v1/chats/turn-receipt': {
-      if (mode === 'wait-missing' || mode === 'wait-restarted') return Response.json({ error: 'Synthetic missing receipt', errorCode: 'TURN_RECEIPT_NOT_FOUND' }, { status: 404 });
+      if (mode === 'wait-missing' || mode === 'wait-restarted' || mode === 'gateway-restarted') return Response.json({ error: 'Synthetic missing receipt', errorCode: 'TURN_RECEIPT_NOT_FOUND' }, { status: 404 });
       if (mode === 'wait-expired') return Response.json({ error: 'Synthetic expired receipt', errorCode: 'TURN_RESULT_EXPIRED' }, { status: 410 });
       const base = { chatId: submission?.chatId ?? chatId, turnId, clientRequestId: submission?.clientRequestId ?? 'request-1',
         acceptedAt: startedAt, updatedAt: startedAt };
@@ -416,6 +438,25 @@ try {
       const actual = await run([rustBinary, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(expected)) {
         throw new Error(`Executor gateway discovery mismatch: ${JSON.stringify({ expected, actual })}`);
+      }
+    }
+  }
+  const gatewayArgs = ['--config-dir', gatewayRoot, '--runtime', 'executor'];
+  for (mode of ['gateway-restarted', 'gateway-admission-CLI_SERVICE_BUSY', 'gateway-admission-CLI_CONTROLLER_UNAVAILABLE',
+    'gateway-admission-CLI_CONTROLLER_CHANGED', 'gateway-admission-CLI_ACCESS_DENIED']) {
+    const args = mode === 'gateway-restarted' ? ['wait', chatId, '--turn', turnId]
+      : ['resume-async', chatId, '--allow-steer', 'Synthetic prompt'];
+    const original = await run([process.execPath, 'cli/main.ts', ...gatewayArgs, ...args]);
+    output.push(original);
+    if (mode === 'gateway-restarted') {
+      if (!original.stderr.includes('restarted')) throw new Error(`Fixture did not reach the replacement controller: ${JSON.stringify(original)}`);
+    } else if (original.targetRequests.filter((entry) => (entry as { method: string }).method === 'POST').length !== 1) {
+      throw new Error(`Expected one rejected admission: ${JSON.stringify(original)}`);
+    }
+    if (rustBinary) {
+      const actual = await run([rustBinary, ...gatewayArgs, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Executor gateway context mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
     }
   }
@@ -615,7 +656,7 @@ try {
     }
   }
   for (mode of ['control-run', 'control-busy', 'control-steer', 'control-steer-definite', 'control-flip', 'control-stop', 'control-stop-failed',
-    'control-permission', 'control-permission-unknown', 'control-permission-invalid', 'control-permission-answer',
+    'control-steer-uncertain', 'control-permission', 'control-permission-unknown', 'control-permission-invalid', 'control-permission-answer',
     'control-permission-answer-text', 'control-permission-answer-invalid']) {
     const args = mode.startsWith('control-permission')
       ? [...(mode.startsWith('control-permission-answer')
@@ -625,6 +666,10 @@ try {
       : mode.startsWith('control-stop') ? ['stop', chatId, '--json'] : ['resume-async', chatId, 'Synthetic follow-up',
         ...(mode !== 'control-busy' ? ['--allow-steer', '--json'] : [])];
     const original = await run([...base, ...args]);
+    if (mode === 'control-steer-uncertain'
+      && original.targetRequests.filter((entry) => (entry as { path: string }).path === '/api/v1/chats/steer').length !== 2) {
+      throw new Error(`Fixture did not exercise uncertain steer recovery: ${JSON.stringify(original)}`);
+    }
     output.push(original);
     if (rust) {
       const actual = await run([...rust, ...args]);
@@ -715,6 +760,32 @@ try {
       }
     }
   }
+  const mutations = [
+    ['rename', chatId, 'Synthetic title'], ['pin', chatId], ['archive', chatId], ['set-tags', chatId, '--tag', 'review'],
+    ['set-parent', chatId, '--clear'], ['transcript-search', 'enable'], ['transcript-search', 'rebuild'],
+  ];
+  const mutationReplies = [
+    'invalid-json', 'invalid-result', 'proxy-failure', 'internal-error', 'validation', 'denied', 'changed', 'busy', 'unavailable',
+  ];
+  for (const args of mutations) {
+    for (const response of mutationReplies) {
+      mode = `one-shot-${args[0]}-${response}`;
+      const original = await run([...base, ...args]);
+      output.push(original);
+      const unknown = mutationReplies.indexOf(response) < 4;
+      if (original.status === 0 || original.stdout !== ''
+        || original.stderr.includes('mutation outcome is unknown') !== unknown
+        || original.targetRequests.filter((request) => (request as { method: string }).method !== 'GET').length !== 1) {
+        throw new Error(`One-shot mutation fixture did not reach the requested behavior: ${JSON.stringify(original)}`);
+      }
+      if (rust) {
+        const actual = await run([...rust, ...args]);
+        if (JSON.stringify(actual) !== JSON.stringify(original)) {
+          throw new Error(`One-shot mutation mismatch: ${JSON.stringify({ expected: original, actual })}`);
+        }
+      }
+    }
+  }
   console.log(JSON.stringify(output));
 } finally {
   endpoint.stop(true);
@@ -751,7 +822,7 @@ async function run(args: string[]) {
       entry.body = clean(entry.body);
     }
   }
-  if (/^(consult|fork|control|metadata|search|list)-/.test(mode)) {
+  if (/^(consult|fork|control|metadata|search|list|gateway-admission)-/.test(mode)) {
     const generatedIds = new Map<string, string>();
     for (const entry of targetRequests as { path: string; body: string }[]) {
       if (!entry.body || !['/api/v1/chats/start', '/api/v1/chats/run', '/api/v1/chats/fork', '/api/v1/chats/fork-run', '/api/v1/chats/steer', '/api/v1/chats/stop', '/api/v1/chats/rows'].includes(entry.path)) continue;
