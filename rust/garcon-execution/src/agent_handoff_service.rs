@@ -113,6 +113,7 @@ type Attempt = Shared<LocalBoxFuture<'static, ()>>;
 pub struct AgentHandoffService {
     deps: AgentHandoffOptions,
     recoveries: RefCell<HashMap<String, Rc<Recovery>>>,
+    attempts: RefCell<HashMap<String, Attempt>>,
     preparations: RefCell<HashMap<String, Rc<CancellationToken>>>,
     shutdown: CancellationToken,
 }
@@ -141,7 +142,6 @@ impl RecoveryStep {
 struct Recovery {
     intent: AgentHandoffIntent,
     step: Cell<RecoveryStep>,
-    active: RefCell<Option<Attempt>>,
     scheduled: Cell<bool>,
     stop: CancellationToken,
 }
@@ -155,6 +155,7 @@ impl AgentHandoffService {
         Rc::new(Self {
             deps,
             recoveries: RefCell::default(),
+            attempts: RefCell::default(),
             preparations: RefCell::default(),
             shutdown: CancellationToken::new(),
         })
@@ -312,7 +313,6 @@ impl AgentHandoffService {
                 Rc::new(Recovery {
                     intent,
                     step: Cell::new(step),
-                    active: RefCell::new(None),
                     scheduled: Cell::new(false),
                     stop: self.shutdown.child_token(),
                 })
@@ -324,7 +324,8 @@ impl AgentHandoffService {
         if recovery.stop.is_cancelled() {
             return;
         }
-        let running = recovery.active.borrow().clone();
+        let id = recovery.intent.operation_id.clone();
+        let running = self.attempts.borrow().get(&id).cloned();
         if let Some(active) = running {
             active.await;
             return;
@@ -338,11 +339,13 @@ impl AgentHandoffService {
         }
         .boxed_local()
         .shared();
-        recovery.active.replace(Some(active.clone()));
+        self.attempts
+            .borrow_mut()
+            .insert(id.clone(), active.clone());
         let service = self.clone();
         tokio::task::spawn_local(async move {
             service.attempt_recovery(&recovery, retry).await;
-            recovery.active.replace(None);
+            service.attempts.borrow_mut().remove(&id);
             let _ = done.send(());
         });
         active.await;
@@ -399,7 +402,11 @@ impl AgentHandoffService {
             }
             recovery.scheduled.set(false);
             if let Some(service) = service.upgrade() {
-                let current = recovery.active.borrow().clone();
+                let current = service
+                    .attempts
+                    .borrow()
+                    .get(&recovery.intent.operation_id)
+                    .cloned();
                 if let Some(current) = current {
                     current.await;
                 }
@@ -468,17 +475,18 @@ impl AgentHandoffService {
     fn apply_ledger_boundary(&self, intent: &AgentHandoffIntent) -> ExecutionOperationResult<()> {
         let chat = &intent.chat_id;
         let view = transcript_view_id(&intent.watermark.view_id)?;
-        let rows = self.deps.store.rows_after(
-            chat,
-            &view,
-            intent.watermark.ordinal,
-            Some("agent-switch"),
-        )?;
+        let rows = self
+            .deps
+            .store
+            .rows_after(chat, &view, intent.watermark.ordinal, None)?;
         let target = &intent.target.execution;
         let from_executor = effective_executor_id(intent.source.executor_id.as_deref());
         let to_executor = effective_executor_id(target.executor_id.as_deref());
-        let marker = match rows.as_slice() {
-            [] => {
+        let mut markers = rows
+            .iter()
+            .filter(|row| matches!(row.data, LedgerRowData::AgentSwitch { .. }));
+        let marker = match (markers.next(), markers.next()) {
+            (None, None) => {
                 self.deps
                     .ledger
                     .append_agent_switch(
@@ -495,7 +503,7 @@ impl AgentHandoffService {
                     )?
                     .ordinal
             }
-            [row]
+            (Some(row), None)
                 if matches!(&row.data, LedgerRowData::AgentSwitch { detail }
                 if detail.from_agent_id == intent.source.agent_id && detail.to_agent_id == target.agent_id
                 && effective_executor_id(detail.from_executor_id.as_deref()) == from_executor
