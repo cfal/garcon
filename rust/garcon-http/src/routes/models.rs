@@ -18,7 +18,8 @@ use garcon_contract::{
 use garcon_execution::{
     catalog_service::{AgentModelQuery, is_catalog_executor_failure},
     model_catalog_cache::{
-        CatalogSnapshotError, ModelCatalog, ModelCatalogSnapshot, build_catalog_response,
+        CatalogSnapshotError, ModelCatalog, ModelCatalogResponseCache, ModelCatalogSnapshot,
+        build_catalog_response,
     },
     types::ExecutionOperationResult,
 };
@@ -103,11 +104,14 @@ async fn get_models(
                 return agent_models(services, &agent, &executor).await;
             }
             if login.is_none() {
-                let snapshot = services
-                    .response_cache
-                    .get_snapshot(services.clone(), Some(&executor), Some(&instance_id))
-                    .await?;
-                return catalog_response(headers, &snapshot);
+                return get_full_catalog(
+                    services.clone(),
+                    &services.response_cache,
+                    &executor,
+                    &instance_id,
+                    headers,
+                )
+                .await;
             }
             let confirming: Vec<_> = url
                 .query_pairs()
@@ -155,6 +159,19 @@ async fn get_models(
         HeaderValue::from_str(&instance_id)?,
     );
     Ok(response)
+}
+
+async fn get_full_catalog(
+    catalog: Rc<dyn ModelCatalog>,
+    cache: &Rc<ModelCatalogResponseCache>,
+    executor: &str,
+    instance_id: &str,
+    headers: &HeaderMap,
+) -> RouteResult {
+    let snapshot = cache
+        .get_snapshot(catalog, Some(executor), Some(instance_id))
+        .await?;
+    catalog_response(headers, &snapshot)
 }
 
 async fn agent_models(services: &AgentCatalogRoutes, agent: &str, executor: &str) -> RouteResult {
@@ -299,6 +316,15 @@ fn catalog_response(headers: &HeaderMap, snapshot: &ModelCatalogSnapshot) -> Rou
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
+    use garcon_base::{
+        log::create_logger, unhandled_rejection_policy::install_unhandled_rejection_policy,
+    };
+    use garcon_js::ManualClock;
+    use serde_json::{Value, json};
+    use tokio::task::LocalSet;
+
     use super::*;
 
     fn entry() -> AgentCatalogEntry {
@@ -358,5 +384,132 @@ mod tests {
         assert_eq!(response.headers()[CACHE_CONTROL], "private, no-cache");
         assert_eq!(response.headers()[ETAG], snapshot.etag);
         assert!(response.into_body().is_none());
+    }
+
+    #[derive(Default)]
+    struct ModelReads(Cell<u32>);
+
+    #[async_trait(?Send)]
+    impl ModelCatalog for ModelReads {
+        async fn get_agent_catalog_entries(
+            &self,
+            executor: &str,
+            confirming: Option<&[String]>,
+        ) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
+            assert_eq!(executor, LOCAL_EXECUTOR_ID);
+            assert!(confirming.is_none());
+            let next = self.0.get() + 1;
+            self.0.set(next);
+            let mut entry = entry();
+            let model = format!("model-{next}");
+            entry.models.truncate(1);
+            entry.models[0].value = model.clone();
+            entry.default_model = model;
+            Ok(vec![entry])
+        }
+
+        fn get_catalog(&self, _: &str) -> ExecutionOperationResult<Vec<ApiProviderCatalogEntry>> {
+            Ok(vec![])
+        }
+    }
+
+    fn cache() -> Rc<ModelCatalogResponseCache> {
+        Rc::new(ModelCatalogResponseCache::new(
+            Rc::new(ManualClock::new(0)),
+            Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
+                "test",
+            )))),
+        ))
+    }
+
+    async fn full_response(
+        cache: &Rc<ModelCatalogResponseCache>,
+        reads: Rc<ModelReads>,
+    ) -> RouteResponse {
+        get_full_catalog(
+            reads,
+            cache,
+            LOCAL_EXECUTOR_ID,
+            "synthetic-instance",
+            &HeaderMap::new(),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn reuses_a_fresh_aggregate_catalog_snapshot_across_full_catalog_requests() {
+        LocalSet::new()
+            .run_until(async {
+                let cache = cache();
+                let reads = Rc::new(ModelReads::default());
+                let first = full_response(&cache, reads.clone()).await;
+                let second = full_response(&cache, reads.clone()).await;
+                assert_eq!(first.status(), StatusCode::OK);
+                assert_eq!(second.status(), StatusCode::OK);
+                assert_eq!(first.headers()[ETAG], second.headers()[ETAG]);
+                assert_eq!(first.body(), second.body());
+                assert_eq!(reads.0.get(), 1);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn changes_the_etag_when_model_catalog_content_changes() {
+        LocalSet::new()
+            .run_until(async {
+                let cache = cache();
+                let reads = Rc::new(ModelReads::default());
+                let first = full_response(&cache, reads.clone()).await;
+                cache.clear(None);
+                let second = full_response(&cache, reads.clone()).await;
+                assert_ne!(first.headers()[ETAG], second.headers()[ETAG]);
+                let body: Value =
+                    garcon_js::json::from_slice(second.body().as_deref().unwrap()).unwrap();
+                assert_eq!(
+                    body["catalog"]["agents"][0]["models"][0]["value"],
+                    "model-2"
+                );
+                assert_eq!(reads.0.get(), 2);
+            })
+            .await;
+    }
+
+    #[test]
+    fn returns_a_503_when_strict_model_discovery_has_no_stale_models() {
+        let error = ModelDiscoveryUnavailableError::new("synthetic auth storage failure", vec![]);
+        let response = discovery_unavailable(&error, entry(), vec![]).unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body: Value = garcon_js::json::from_slice(response.body().as_deref().unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "error": "Model discovery unavailable",
+                "reason": "synthetic auth storage failure",
+            })
+        );
+    }
+
+    #[test]
+    fn returns_stale_pi_models_in_the_503_body_when_available() {
+        let mut pi = entry();
+        pi.id = "pi".into();
+        let mut model = pi.models[0].clone();
+        model.value = "synthetic/stale-model".into();
+        model.label = "Stale model".into();
+        model.supports_images = Some(true);
+        let models = vec![model];
+        let error =
+            ModelDiscoveryUnavailableError::new("synthetic auth storage failure", models.clone());
+        let response = discovery_unavailable(&error, pi, vec![]).unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body: Value = garcon_js::json::from_slice(response.body().as_deref().unwrap()).unwrap();
+        assert_eq!(body["error"], "Model discovery unavailable");
+        assert_eq!(body["catalog"]["agents"].as_array().unwrap().len(), 1);
+        assert_eq!(body["catalog"]["agents"][0]["id"], "pi");
+        assert_eq!(
+            body["catalog"]["agents"][0]["models"],
+            serde_json::to_value(models).unwrap()
+        );
     }
 }
