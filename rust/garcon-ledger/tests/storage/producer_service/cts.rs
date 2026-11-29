@@ -32,7 +32,7 @@ struct Fixture {
     service: Rc<TranscriptLedgerService>,
     sink: Rc<dyn AgentProducerSink>,
     store: Rc<TranscriptLedgerStore>,
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
 }
 
 impl Fixture {
@@ -58,7 +58,7 @@ impl Fixture {
             service,
             sink,
             store,
-            _root: root,
+            root,
         }
     }
 
@@ -415,4 +415,263 @@ async fn commits_a_hidden_row_before_dispatching_a_marker_only_request() {
             assert!(message_for_conversation_row(&rows[0]).is_none());
         })
         .await;
+}
+
+fn reopen_without_in_memory_state(
+    fixture: Fixture,
+) -> (
+    tempfile::TempDir,
+    Rc<TranscriptLedgerStore>,
+    TranscriptLedgerService,
+) {
+    let Fixture {
+        service,
+        sink,
+        store: first_store,
+        root,
+    } = fixture;
+    first_store.close().unwrap();
+    drop((service, sink, first_store));
+    let store = store(root.path());
+    let service = TranscriptLedgerService::new(store.clone(), Default::default());
+    (root, store, service)
+}
+
+#[tokio::test]
+async fn tlv5_l05_05_core_restart_01_does_not_synthesize_a_run_ended_row_for_a_run_lost_with_the_process()
+ {
+    use garcon_contract::chat_types::UserMessage;
+    use garcon_ledger::{
+        contracts::transcript_view_id, input_submission::input_detail, service::AppendInput,
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let detail = input_detail(
+                UserMessage {
+                    timestamp: AT.into(),
+                    content: "accepted before crash".into(),
+                    images: None,
+                    metadata: None,
+                    presentation: None,
+                },
+                vec![],
+                Some("message-1".into()),
+                false,
+            );
+            let accepted = fixture
+                .service
+                .append_input_and_compose(
+                    CHAT,
+                    AppendInput {
+                        view_id: &transcript_view_id(VIEW).unwrap(),
+                        detail: &detail,
+                        excluded_ordinals: None,
+                        preamble_boundary: None,
+                        preambles: &[],
+                    },
+                )
+                .unwrap();
+            assert!(accepted.inserted);
+            fixture.begin(RUN);
+            assert!(fixture.service.is_run_active(CHAT, Some(RUN)));
+
+            let (_root, store, restarted) = reopen_without_in_memory_state(fixture);
+            assert_eq!(restarted.active_run_id(CHAT), None);
+            assert!(
+                restarted
+                    .take_prepared_input(CHAT, Some("message-1"))
+                    .is_none()
+            );
+            let expected = std::slice::from_ref(&accepted.input);
+            assert_eq!(store.current_rows(CHAT).unwrap(), expected);
+            assert_eq!(store.resend_candidates(CHAT).unwrap(), expected);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn restores_a_failed_run_detail_exactly_without_restoring_an_active_run() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.begin(RUN);
+            let error = AgentRunFailureDetail {
+                code: "PROVIDER_FAILURE".into(),
+                message: Some("provider failed: \u{1f642}\nsecond line".into()),
+            };
+            fixture.terminal(
+                RUN,
+                AgentRunOutcome::Failed {
+                    error: Some(error.clone()),
+                },
+            );
+            fixture.service.close().unwrap();
+            let (_root, store, restarted) = reopen_without_in_memory_state(fixture);
+
+            assert_eq!(restarted.active_run_id(CHAT), None);
+            let committed = store.current_rows(CHAT).unwrap();
+            assert_eq!(committed.len(), 1);
+            let row = &committed[0];
+            assert_eq!(
+                (row.view_id.as_str(), row.ordinal, row.at.as_str()),
+                (VIEW, 1, AT)
+            );
+            assert!(row.provider_meta.is_none());
+            assert_eq!(
+                row.data,
+                LedgerRowData::RunEnded {
+                    origin: RunOrigin::Provider,
+                    outcome: RunOutcome::Failed,
+                    error: Some(error),
+                }
+            );
+        })
+        .await;
+}
+
+enum FailedWrite {
+    Rows,
+    ProviderTerminal,
+    Interrupt,
+    DispatchFailure,
+}
+
+async fn assert_abandons_only_the_affected_run_after_a_write_failure(operation: FailedWrite) {
+    use garcon_ledger::errors::TranscriptSinkClosedError;
+
+    LocalSet::new()
+        .run_until(async {
+            const FAILED: &str = "failed-chat";
+            const HEALTHY: &str = "healthy-chat";
+            const FAILED_RUN: &str = "failed-run";
+            const HEALTHY_RUN: &str = "healthy-run";
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            initialize(&store, FAILED, "failed-view", &[]);
+            initialize(&store, HEALTHY, "healthy-view", &[]);
+            let service = Rc::new(TranscriptLedgerService::new(
+                store.clone(),
+                Default::default(),
+            ));
+            let failed = service.open_producer(FAILED, OWNER).unwrap();
+            let healthy = service.open_producer(HEALTHY, OWNER).unwrap();
+            service.begin_run(FAILED, Some(FAILED_RUN)).unwrap();
+            service.begin_run(HEALTHY, Some(HEALTHY_RUN)).unwrap();
+
+            let abandoned = Rc::new(RefCell::new(Vec::new()));
+            let observed = abandoned.clone();
+            let _abandoned = service.subscribe_run_abandoned(Rc::new(move |event| {
+                observed
+                    .borrow_mut()
+                    .push((event.chat_id.clone(), event.run_id.clone()));
+                TranscriptCommitWork::Complete(Ok(()))
+            }));
+            let commits = Rc::new(RefCell::new(Vec::new()));
+            let observed = commits.clone();
+            let _commits = service.subscribe(Rc::new(move |event| {
+                let TranscriptCommitEvent::RunEnded {
+                    chat_id,
+                    run_id,
+                    row,
+                    ..
+                } = &*event
+                else {
+                    panic!("unexpected commit: {event:?}");
+                };
+                observed.borrow_mut().push((
+                    chat_id.clone(),
+                    run_id.clone(),
+                    row.view_id.to_string(),
+                    row.ordinal,
+                ));
+                TranscriptCommitWork::Complete(Ok(()))
+            }));
+            let db =
+                rusqlite::Connection::open(root.path().join(FAILED).join("ledger.sqlite")).unwrap();
+            db.execute_batch(
+                "CREATE TRIGGER fail_write BEFORE INSERT ON transcript_rows BEGIN
+             SELECT RAISE(FAIL, 'synthetic write failure');
+           END",
+            )
+            .unwrap();
+            drop(db);
+            let terminal = |run_id: &str| AgentProducerEvent::RunEnded {
+                run_id: run_id.into(),
+                outcome: AgentRunOutcome::Finished {
+                    final_response: None,
+                },
+                working_directory: None,
+            };
+            let result = match operation {
+                FailedWrite::Rows => failed.sink().publish(rows("Undelivered response")),
+                FailedWrite::ProviderTerminal => failed.sink().publish(terminal(FAILED_RUN)),
+                FailedWrite::Interrupt => service.interrupt_run(FAILED).map(drop),
+                FailedWrite::DispatchFailure => {
+                    service.fail_run(FAILED, FAILED_RUN, None).map(drop)
+                }
+            };
+            assert!(matches!(
+                result.unwrap_err().downcast_ref(),
+                Some(LedgerError::Fenced { .. })
+            ));
+            service.drain_commit_notifications().await;
+            let expected = [(FAILED.to_owned(), FAILED_RUN.to_owned())];
+            assert_eq!(*abandoned.borrow(), expected);
+            assert!(!service.is_run_active(FAILED, None));
+            assert!(failed.closed());
+            assert!(store.current_rows(FAILED).unwrap().is_empty());
+            assert!(
+                service
+                    .fail_run(FAILED, FAILED_RUN, None)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                failed
+                    .sink()
+                    .publish(terminal(FAILED_RUN))
+                    .unwrap_err()
+                    .is::<TranscriptSinkClosedError>()
+            );
+            service.drain_commit_notifications().await;
+            assert!(commits.borrow().is_empty());
+
+            assert!(service.is_run_active(HEALTHY, Some(HEALTHY_RUN)));
+            healthy.sink().publish(terminal(HEALTHY_RUN)).unwrap();
+            service.drain_commit_notifications().await;
+            assert_eq!(
+                *commits.borrow(),
+                [(
+                    HEALTHY.to_owned(),
+                    HEALTHY_RUN.to_owned(),
+                    "healthy-view".into(),
+                    1
+                )]
+            );
+            assert_eq!(*abandoned.borrow(), expected);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn abandons_only_the_affected_run_after_a_rows_write_failure() {
+    assert_abandons_only_the_affected_run_after_a_write_failure(FailedWrite::Rows).await;
+}
+
+#[tokio::test]
+async fn abandons_only_the_affected_run_after_a_provider_terminal_write_failure() {
+    assert_abandons_only_the_affected_run_after_a_write_failure(FailedWrite::ProviderTerminal)
+        .await;
+}
+
+#[tokio::test]
+async fn abandons_only_the_affected_run_after_an_interrupt_write_failure() {
+    assert_abandons_only_the_affected_run_after_a_write_failure(FailedWrite::Interrupt).await;
+}
+
+#[tokio::test]
+async fn abandons_only_the_affected_run_after_a_dispatch_failure_write_failure() {
+    assert_abandons_only_the_affected_run_after_a_write_failure(FailedWrite::DispatchFailure).await;
 }
