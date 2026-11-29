@@ -99,7 +99,7 @@ impl ExecutorChanges {
             }
         }));
         Self {
-            subscription: Subscription::new(unsubscribe),
+            subscription: unsubscribe,
             tasks,
         }
     }

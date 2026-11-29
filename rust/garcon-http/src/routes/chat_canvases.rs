@@ -132,3 +132,6 @@ fn respond<T: Serialize>(result: Result<T>, status: StatusCode) -> RouteResult {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

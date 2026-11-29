@@ -139,7 +139,7 @@ async fn trace(scenario: &str) -> Value {
         yield_now().await;
     }
     remote.set_availability(ExecutorAvailability::Offline);
-    stop();
+    drop(stop);
     remote.set_availability(ExecutorAvailability::Ready);
     yield_now().await;
     manager.dispose().await.unwrap();

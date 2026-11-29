@@ -10,6 +10,7 @@ use garcon_base::{
     domain_error::DomainError, errors::NamedError, json_file_store::JsonFileStore,
     keyed_lock::KeyedLock,
 };
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::{
     agents::AgentModelOption,
     api_provider_templates::{ManagedHeaders, api_provider_template},
@@ -28,7 +29,7 @@ use tokio_util::task::TaskTracker;
 use url::Url;
 
 use super::reference_writes::ApiProviderReferenceWrites;
-use super::{Listener, Listeners, Result, SnapshotWriter, js_truthy, renamed_write, revision};
+use super::{Listener, Result, SnapshotWriter, js_truthy, publish, renamed_write, revision};
 
 const WRITE_LOCK: &str = "profiles";
 const MAX_REVISION: i64 = (1 << 53) - 1;
@@ -176,7 +177,7 @@ pub struct ApiProviderStore {
     lock: KeyedLock,
     tasks: TaskTracker,
     references: Rc<ApiProviderReferenceWrites>,
-    listeners: Listeners,
+    listeners: ListenerSet<Listener>,
     writer: Rc<dyn SnapshotWriter<Snapshot>>,
 }
 
@@ -205,7 +206,7 @@ impl ApiProviderStore {
             lock: KeyedLock::new(),
             tasks: TaskTracker::new(),
             references: Rc::new(ApiProviderReferenceWrites::default()),
-            listeners: Listeners::default(),
+            listeners: ListenerSet::default(),
             writer,
         });
         store.write(snapshot).await?;
@@ -217,8 +218,8 @@ impl ApiProviderStore {
         self.tasks.wait().await;
     }
 
-    pub fn on_changed(&self, listener: Listener) -> impl FnOnce() + use<> {
-        self.listeners.subscribe(listener)
+    pub fn on_changed(&self, listener: Rc<Listener>) -> Subscription {
+        self.listeners.subscribe_unique(listener)
     }
 
     pub fn legacy_provider_ids(&self) -> Result<Vec<String>> {
@@ -445,11 +446,11 @@ impl ApiProviderStore {
             if renamed_write(error.as_ref()) {
                 self.unavailable.set(true);
             }
-            self.listeners.publish()?;
+            publish(&self.listeners)?;
             return Err(error);
         }
         self.snapshot.replace(snapshot);
-        self.listeners.publish()
+        publish(&self.listeners)
     }
 
     fn assert_available(&self) -> Result<()> {

@@ -64,12 +64,12 @@ impl AgentStartProgress {
             subscription: RefCell::default(),
         });
         let weak = Rc::downgrade(&progress);
-        let subscription = Subscription::new(ledger.subscribe(Rc::new(move |event| {
+        let subscription = ledger.subscribe(Rc::new(move |event| {
             if let Some(progress) = weak.upgrade() {
                 progress.on_commit(&event);
             }
             TranscriptCommitWork::Complete(Ok(()))
-        })));
+        }));
         progress.subscription.replace(Some(subscription));
         if !progress.signal.is_cancelled() {
             let weak = Rc::downgrade(&progress);
