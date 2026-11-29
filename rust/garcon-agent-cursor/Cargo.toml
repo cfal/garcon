@@ -30,6 +30,7 @@ uuid = { version = "1", features = ["v4"] }
 libc = "0.2"
 
 [dev-dependencies]
+garcon-interface = { workspace = true, features = ["test-support"] }
 futures.workspace = true
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
