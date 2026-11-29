@@ -1,5 +1,3 @@
 [
-  {"method":"DELETE","path":"/api/v1/api-providers"},
-  {"method":"POST","path":"/api/v1/tickets/project-default","noStore":true},
-  {"method":"GET","path":"/api/v1/chats/ticket-source","noStore":true}
+  {"method":"DELETE","path":"/api/v1/api-providers"}
 ]

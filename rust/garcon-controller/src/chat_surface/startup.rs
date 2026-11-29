@@ -721,6 +721,10 @@ impl StartedChatSurface {
         self.chats.clone()
     }
 
+    pub(crate) fn transcript_reader(&self) -> Rc<TranscriptViewReader> {
+        self.reader.clone()
+    }
+
     pub(crate) fn repair_metadata(&self) {
         let wiring = self.wiring.clone();
         let logger = self.logger.clone();
