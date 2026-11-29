@@ -20,6 +20,7 @@ use tokio::{fs, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
 mod forking;
+mod native_import;
 
 #[derive(Default)]
 struct Environment {
