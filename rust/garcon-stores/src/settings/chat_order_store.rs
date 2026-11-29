@@ -2,11 +2,11 @@ use std::collections::HashSet;
 use std::error::Error;
 
 use garcon_base::log::{Logger, create_logger};
-use garcon_js::{collation::Collation, json, trim, utf16};
+use garcon_js::{collation::Collation, json, utf16};
 use serde::Serialize;
 
-use super::store::Mutation;
 use super::{ProjectSettings, SettingsChange, SettingsStore};
+use super::{order_helpers::dedup, store::Mutation};
 
 impl SettingsStore {
     pub async fn reconcile_with_registry(
@@ -115,16 +115,7 @@ fn list_change(reason: &str, chat_id: &str) -> SettingsChange {
 }
 
 fn pinned_order(settings: &ProjectSettings) -> Vec<String> {
-    dedup(&settings.pinned_chat_ids)
-}
-
-fn dedup(ids: &[String]) -> Vec<String> {
-    let mut seen = HashSet::new();
-    ids.iter()
-        .map(|id| trim(id))
-        .filter(|id| !id.is_empty() && seen.insert(*id))
-        .map(str::to_owned)
-        .collect()
+    dedup(settings.pinned_chat_ids.iter().map(String::as_str))
 }
 
 #[derive(Serialize)]
@@ -144,8 +135,12 @@ fn reconcile_order(
 ) -> Option<ReconciledOrder> {
     const LIST_NAMES: [&str; 3] = ["pinnedChatIds", "normalChatIds", "archivedChatIds"];
     let logger = create_logger("settings:chat-order");
-    let before_pinned = dedup(pinned);
-    let mut lists = [before_pinned.clone(), dedup(normal), dedup(archived)];
+    let before_pinned = dedup(pinned.iter().map(String::as_str));
+    let mut lists = [
+        before_pinned.clone(),
+        dedup(normal.iter().map(String::as_str)),
+        dedup(archived.iter().map(String::as_str)),
+    ];
     let known: HashSet<&str> = registered.iter().map(String::as_str).collect();
     // Within-list deduplication alone does not cause a startup write.
     let mut dirty = false;

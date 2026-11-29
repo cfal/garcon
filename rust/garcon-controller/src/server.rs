@@ -35,6 +35,7 @@ use garcon_http::routes::{
     gh::create_gh_routes,
     git::create_git_routes,
     project_resolution::create_project_resolution_routes,
+    saved_searches::create_saved_search_routes,
     r#static::StaticRoutes,
     terminals::create_terminal_routes,
     tickets::create_ticket_routes,
@@ -318,6 +319,7 @@ impl Controller {
         self.browser_sockets.shutdown().await;
         let listener = self.listener.await;
         self.auth_routes.drain().await;
+        self.chats.settings.drain_catalog_mutations().await;
         self.providers.drain().await;
         self.executors.drain().await;
         let chats = self.chats.dispose(reserved).await;
@@ -456,6 +458,7 @@ async fn bind_controller(
     let boards = chats.boards.clone();
     let bound = async {
         let settings = chats.settings.clone();
+        let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
             &chats.execution,
             providers.access(),
@@ -528,6 +531,7 @@ async fn bind_controller(
             &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
             &providers.routes(&browser_sockets),
             &generation_routes,
+            &saved_search_routes,
             &catalog_routes,
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),

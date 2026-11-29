@@ -15,6 +15,7 @@ use garcon_contract::settings::{
 use garcon_js::json::Opaque;
 use garcon_js::{json, path::native};
 use serde_json::{Map, Value};
+use tokio_util::task::TaskTracker;
 
 use super::settings_shared::{
     normalize_remote_settings_version, normalize_ui_settings, optional_string,
@@ -97,6 +98,7 @@ pub struct SettingsStore {
     file_path: String,
     current: RefCell<Rc<ProjectSettings>>,
     write_lock: KeyedLock,
+    catalog_mutations: TaskTracker,
     writer: Rc<dyn SettingsWriter>,
     options: SettingsStoreOptions,
     pending: RefCell<Option<PendingDurability>>,
@@ -148,6 +150,7 @@ impl SettingsStore {
             file_path,
             current: RefCell::new(Rc::new(settings)),
             write_lock: KeyedLock::new(),
+            catalog_mutations: TaskTracker::new(),
             writer,
             options,
             pending: RefCell::new(None),
@@ -240,6 +243,21 @@ impl SettingsStore {
                 },
                 None,
             )
+            .await?
+    }
+
+    pub async fn drain_catalog_mutations(&self) {
+        self.catalog_mutations.close();
+        self.catalog_mutations.wait().await;
+    }
+
+    pub(super) async fn mutate_detached<T: 'static>(
+        self: &Rc<Self>,
+        change: impl FnOnce(&mut ProjectSettings) -> Result<Mutation<T>, BoxError> + 'static,
+    ) -> Result<T, BoxError> {
+        let store = self.clone();
+        self.catalog_mutations
+            .spawn_local(async move { store.mutate(change).await })
             .await?
     }
 
