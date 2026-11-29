@@ -414,6 +414,27 @@ impl Fixture {
             replace_metadata: replace_metadata
                 .unwrap_or_else(|| Rc::new(|_, _| async { Ok(()) }.boxed_local())),
             resend_candidates: resend_candidates.unwrap_or_else(|| Rc::new(|_| Ok(vec![]))),
+            queued_resend_candidates: Rc::new({
+                let store = store.clone();
+                move |chat, mark| {
+                    Ok(store
+                        .resend_candidates_through(chat, mark)?
+                        .into_iter()
+                        .map(|row| {
+                            let garcon_ledger::contracts::LedgerRowData::UserInput { detail } =
+                                row.data
+                            else {
+                                panic!("resend must be user input");
+                            };
+                            garcon_contract::chat_view::ResendCandidate {
+                                ordinal: garcon_js::Number(row.ordinal as f64),
+                                content: detail.message.content,
+                                attachment_names: Vec::new(),
+                            }
+                        })
+                        .collect())
+                }
+            }),
             publish: {
                 let events = events.clone();
                 Rc::new(move |event| {

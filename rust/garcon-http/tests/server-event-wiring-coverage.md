@@ -68,7 +68,7 @@ References in the table:
 | offers queued steers to a run once it can take steering input | Missing: execution delivery has steerable-target tests, but not the run-steerable event bridge. |
 | invalidates the browser list once after paced startup metadata repair completes | Missing. |
 | updates preview without scheduling a duplicate search rebuild for transcript commits | Missing. |
-| suppresses resend candidates in commit broadcasts while processing | Wiring contract: `suppresses_resend_candidates_in_commit_broadcasts_while_processing`. |
+| suppresses resend candidates in commit broadcasts while processing | Wiring contract: `suppresses_resend_candidates_in_commit_broadcasts_while_processing`; `queued_user_row_uses_its_resend_frontier_before_provider_activation` pins the preceding idle dequeue. |
 | rebuilds preview metadata from the complete replacement view | Missing: metadata's complete replacement fold is tested, not the wiring argument and browser publication. |
 | broadcasts a view replacement before rows from the replacement producer | Ordering: `broadcasts_a_view_replacement_before_rows_from_the_replacement_producer`. |
 | broadcasts session facts through the same per-chat task queue | Wiring contract: `broadcasts_session_facts_through_the_same_per_chat_task_queue`. |

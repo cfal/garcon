@@ -326,6 +326,7 @@ impl TranscriptLedgerService {
                     chat_id: chat_id.into(),
                     view_id: view_id.clone(),
                     rows,
+                    queued_input: false,
                 }
             }
             AgentProducerEvent::Notice {
@@ -345,6 +346,7 @@ impl TranscriptLedgerService {
                     chat_id: chat_id.into(),
                     view_id: view_id.clone(),
                     rows,
+                    queued_input: false,
                 }
             }
             AgentProducerEvent::Session { session } => {

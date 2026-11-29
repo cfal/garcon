@@ -33,6 +33,24 @@ impl TranscriptLedgerService {
         chat_id: &str,
         input: AppendInput<'_>,
     ) -> LedgerResult<Rc<InputComposition>> {
+        self.append_input(chat_id, input, false)
+    }
+
+    /// A queued input is committed before the dequeue installs its provider attempt.
+    pub fn append_queued_input_and_compose(
+        &self,
+        chat_id: &str,
+        input: AppendInput<'_>,
+    ) -> LedgerResult<Rc<InputComposition>> {
+        self.append_input(chat_id, input, true)
+    }
+
+    fn append_input(
+        &self,
+        chat_id: &str,
+        input: AppendInput<'_>,
+        queued_input: bool,
+    ) -> LedgerResult<Rc<InputComposition>> {
         let composition = Rc::new(self.store.append_input_and_compose(
             chat_id,
             AppendInputRequest {
@@ -49,6 +67,7 @@ impl TranscriptLedgerService {
                 chat_id: chat_id.into(),
                 view_id: input.view_id.clone(),
                 rows: composition.committed_rows.clone(),
+                queued_input,
             });
             if let Some(id) = input
                 .detail
