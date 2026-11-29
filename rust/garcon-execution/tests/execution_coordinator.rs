@@ -14,8 +14,10 @@ use garcon_base::{
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
     agents::AgentExecutionPolicy,
+    chat_stop::ChatStopOutcome,
     chat_types::UserMessage,
     error_codes::ErrorCode,
+    project_resolution::ProjectUnavailableReason,
     queue_state::{QueuePause, QueuePauseKind},
     transcript_notice_details::TranscriptNoticeDetail,
     ws_requests::AgentCommandImage,
@@ -79,6 +81,7 @@ struct Ports {
     scenario: String,
     ready: Cell<bool>,
     running: Cell<bool>,
+    project_checks: Cell<usize>,
     effects: RefCell<Vec<Value>>,
     launched: Notify,
     last_turn: RefCell<Option<String>>,
@@ -112,6 +115,11 @@ impl AgentTurnRunnerPort for Ports {
         ]));
         *self.last_turn.borrow_mut() = options.turn_id;
         self.launched.notify_one();
+        if self.scenario == "cancel-before-provider-run" {
+            let admission = options.execution_admission.expect("launch admission");
+            admission.signal().cancelled().await;
+            return Err("Turn interrupted by the user".into());
+        }
         if content == "queued while stopping" {
             self.successor_released.notified().await;
         } else if self.scenario != "terminal" {
@@ -208,6 +216,14 @@ impl ChatExecutionCoordinatorHost for Ports {
 #[async_trait(?Send)]
 impl ProjectAdmissionPort for Ports {
     async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
+        self.project_checks.set(self.project_checks.get() + 1);
+        if self.scenario == "project-unavailable" {
+            return Err(DomainError::new_project_unavailable(
+                "/workspace/missing",
+                ProjectUnavailableReason::NotFound,
+            )
+            .into());
+        }
         Ok(())
     }
 }
@@ -297,6 +313,7 @@ fn fixture_with_ids(
         scenario: scenario.into(),
         ready: Cell::new(!matches!(scenario, "receipt" | "receipt-failure" | "stale")),
         running: Cell::new(scenario == "provider"),
+        project_checks: Cell::new(0),
         effects: RefCell::default(),
         launched: Notify::new(),
         last_turn: RefCell::default(),
@@ -318,11 +335,17 @@ fn fixture_with_ids(
         });
         repository.save(CHAT, &control).unwrap();
     }
+    let no_options = scenario == "no-options";
     let coordinator = ChatExecutionCoordinator::new(
         ChatExecutionCoordinatorDeps {
             turn_runner: ports.clone(),
             input_transcript: ports.clone(),
-            get_drain_options: Rc::new(|_| Ok(RunAgentTurnOptions::default())),
+            get_drain_options: Rc::new(move |_| {
+                if no_options {
+                    return Err("session disappeared".into());
+                }
+                Ok(RunAgentTurnOptions::default())
+            }),
             controls: repository,
             options: ChatExecutionCoordinatorOptions {
                 host: ports.clone(),
@@ -845,6 +868,241 @@ async fn dropping_stop_waiter_does_not_cancel_provider_interrupt_or_state_cleanu
                     .reserve_direct_turn(CHAT, &identity("successor"))
                     .is_ok()
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn treats_interruption_while_idle_as_a_no_op() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("idle");
+            assert_eq!(
+                execution.interrupt_active_turn(CHAT).await.unwrap(),
+                ChatStopOutcome::AlreadyIdle
+            );
+            execution.wait_for_dispatches().await.unwrap();
+            execution.wait_for_execution_owners().await;
+            assert!(!execution.owns_execution(CHAT));
+            assert_eq!(
+                *ports.effects.borrow(),
+                [
+                    json!(["abort"]),
+                    json!(["stopped", "already-idle", "interrupt-and-send", null]),
+                ]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn leaves_a_resumed_queue_unowned_and_untouched_until_its_executor_is_ready() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("resume-offline");
+            execution
+                .create_chat_queue_entry(CHAT, "queued input".into(), None)
+                .await
+                .unwrap();
+            assert!(
+                ports.effects.borrow().is_empty(),
+                "enqueue does not write the transcript"
+            );
+            let paused = execution.pause_chat_queue(CHAT).await.unwrap();
+            ports.ready.set(false);
+            let resumed = execution
+                .resume_chat_queue(CHAT, &paused.pause.unwrap().id)
+                .await
+                .unwrap();
+            ports.project_checks.set(0);
+            execution.trigger_drain(CHAT).await.unwrap();
+            assert_eq!(
+                execution.read_chat_execution_control(CHAT).await.unwrap(),
+                resumed
+            );
+            assert!(resumed.pause.is_none());
+            assert_eq!(resumed.entries.len(), 1);
+            assert_eq!(ports.project_checks.get(), 0);
+            assert!(ports.effects.borrow().is_empty());
+            assert!(!execution.owns_execution(CHAT));
+
+            ports.ready.set(true);
+            let observe_launch = async {
+                ports.launched.notified().await;
+                let effects = ports.effects.borrow().clone();
+                assert_eq!(effects.len(), 2);
+                assert_eq!(effects[0], json!(["queued-admission"]));
+                assert_eq!(effects[1][0], "run");
+                assert_eq!(effects[1][1], "queued input");
+                let results = execution.read_chat_execution_control(CHAT).await.unwrap();
+                assert!(results.entries.is_empty());
+                assert!(results.pause.is_none());
+                assert_eq!(results.recently_dispatched.len(), 1);
+                assert_eq!(
+                    results.recently_dispatched[0].entry_id,
+                    resumed.entries[0].id
+                );
+                let id = ports.last_turn.borrow().clone().unwrap();
+                execution
+                    .on_agent_turn_terminal(
+                        CHAT,
+                        Some(&turn(&id)),
+                        AgentTurnSettlementOutcome::Finished,
+                    )
+                    .await
+                    .unwrap();
+                ports.released.notify_one();
+            };
+            tokio::time::timeout(Duration::from_secs(3), async {
+                let (drained, ()) = tokio::join!(execution.trigger_drain(CHAT), observe_launch);
+                drained.unwrap();
+                execution.wait_for_dispatches().await.unwrap();
+                execution.wait_for_execution_owners().await;
+            })
+            .await
+            .unwrap();
+            assert!(!execution.owns_execution(CHAT));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stops_reserved_and_dequeued_turns_before_the_provider_run_starts() {
+    LocalSet::new()
+        .run_until(async {
+            for queued in [false, true] {
+                let (execution, ports) = fixture("cancel-before-provider-run");
+                let failures = Rc::new(RefCell::new(Vec::new()));
+                let _failed = execution.on_turn_failed({
+                    let failures = failures.clone();
+                    move |_, failure, _| {
+                        failures.borrow_mut().push(failure.to_owned());
+                        Ok(())
+                    }
+                });
+                let start = async {
+                    if queued {
+                        execution
+                            .create_chat_queue_entry(CHAT, "queued".into(), None)
+                            .await
+                            .unwrap();
+                        execution.trigger_drain(CHAT).await.unwrap();
+                    } else {
+                        let reserved = execution
+                            .reserve_direct_turn(CHAT, &identity("first"))
+                            .unwrap();
+                        let admission = reserved.execution_admission.clone();
+                        let rejected = run(&execution, reserved).await.unwrap_err();
+                        assert_eq!(rejected.to_string(), "Turn interrupted by the user");
+                        assert!(admission.signal().is_cancelled());
+                    }
+                };
+                let stop = async {
+                    ports.launched.notified().await;
+                    let stopped = execution.stop_active_turn(CHAT).await.unwrap();
+                    assert_eq!(stopped.outcome, ChatStopOutcome::InterruptRequested);
+                };
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    tokio::join!(start, stop);
+                    execution.wait_for_dispatches().await.unwrap();
+                    execution.wait_for_execution_owners().await;
+                })
+                .await
+                .unwrap();
+                assert!(!execution.owns_execution(CHAT));
+                if queued {
+                    assert!(
+                        failures.borrow().is_empty(),
+                        "a cancelled dequeue is not a failed run"
+                    );
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn releases_hidden_control_ownership_when_project_or_run_options_are_unavailable() {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in ["project-unavailable", "no-options"] {
+                let (execution, ports) = fixture(scenario);
+                let token = CancellationToken::new();
+                let error = execution
+                    .deliver_control_input(
+                        CHAT,
+                        "Synthetic control message",
+                        VIEW,
+                        None,
+                        ControlInputSignal {
+                            token: &token,
+                            reason: &|| "cancelled".into(),
+                        },
+                        Box::new(|_| panic!("unavailable controls must not admit a run")),
+                    )
+                    .await
+                    .unwrap_err();
+                if scenario == "project-unavailable" {
+                    assert_eq!(
+                        garcon_base::domain_error::as_domain_error(error.as_ref())
+                            .unwrap()
+                            .code,
+                        ErrorCode::PROJECT_UNAVAILABLE,
+                    );
+                } else {
+                    assert_eq!(error.to_string(), "session disappeared");
+                }
+                assert!(ports.effects.borrow().is_empty());
+                assert!(!execution.owns_execution(CHAT));
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn drops_a_stale_view_control_without_a_receipt_before_dispatch() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("stale");
+            let token = CancellationToken::new();
+            execution
+                .deliver_server_control_input(
+                    CHAT,
+                    ServerControlInput {
+                        content: "Synthetic control message".into(),
+                        transcript_view_id: VIEW.into(),
+                        created_at: TIME.into(),
+                        receipt: None,
+                    },
+                    ControlInputSignal {
+                        token: &token,
+                        reason: &|| "cancelled".into(),
+                    },
+                )
+                .await
+                .unwrap();
+            execution.wait_for_execution_owners().await;
+            assert_eq!(
+                execution
+                    .read_chat_execution_control(CHAT)
+                    .await
+                    .unwrap()
+                    .control_entries
+                    .len(),
+                1
+            );
+            ports.ready.set(true);
+            execution.trigger_drain(CHAT).await.unwrap();
+            assert!(
+                execution
+                    .read_chat_execution_control(CHAT)
+                    .await
+                    .unwrap()
+                    .control_entries
+                    .is_empty()
+            );
+            assert!(ports.effects.borrow().is_empty());
+            assert!(!execution.owns_execution(CHAT));
         })
         .await;
 }

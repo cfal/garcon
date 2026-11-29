@@ -31,8 +31,8 @@ use garcon_execution::{
     steering_errors::SteerDeliveryError,
     turn_identity::TurnIdentity,
     types::{
-        AgentTurnRunnerPort, CapturedSteerTarget, ExecutionOperationResult, PrepareSteerDelivery,
-        UserInputAdmissionOptions, execution_error_input,
+        AgentTurnRunnerPort, CapturedControlOffer, CapturedSteerTarget, ExecutionOperationResult,
+        PrepareSteerDelivery, UserInputAdmissionOptions, execution_error_input,
     },
 };
 use garcon_interface::{
@@ -339,6 +339,7 @@ struct ControlFake {
     spec: Value,
     attempt: Rc<QueueExecutionAttempt>,
     effects: RefCell<Vec<Value>>,
+    abort_on_steer: Option<CancellationToken>,
 }
 
 fn named_domain_error(value: &Value) -> Box<DomainError> {
@@ -379,8 +380,14 @@ impl ControlInputDeliveryOptions for ControlFake {
         self.effects
             .borrow_mut()
             .push(json!(["steer", chat, content, view, target.turn_id]));
+        if let Some(token) = &self.abort_on_steer {
+            token.cancel();
+        }
         if let Some(error) = self.spec.get("steerError") {
             return Err(named_domain_error(error));
+        }
+        if self.spec["unclassified"] == true {
+            return Err(std::io::Error::other("unclassified").into());
         }
         Ok(())
     }
@@ -411,6 +418,7 @@ async fn control_trace(spec: &Value) -> Value {
         spec: spec.clone(),
         attempt: attempt.clone(),
         effects: RefCell::default(),
+        abort_on_steer: None,
     });
     let delivery = ControlInputDelivery::new(fake.clone());
     let token = CancellationToken::new();
@@ -625,4 +633,144 @@ async fn aborts_while_waiting_for_the_emitting_attempt_to_settle() {
     let trace = control_trace(&json!({"steerError":"STEER_TURN_CHANGED","wait":"abort"})).await;
     assert_eq!(trace["result"]["error"]["message"], "chat deleted");
     assert_eq!(effect_names(&trace), ["capture", "steer"]);
+}
+
+struct OfferFixture {
+    delivery: ControlInputDelivery,
+    target: CapturedSteerTarget,
+    ports: Rc<ControlFake>,
+    token: CancellationToken,
+}
+
+impl OfferFixture {
+    fn new(has_provider: bool, spec: Value, abort_on_steer: bool) -> Self {
+        let attempt = attempt(TURN);
+        let token = CancellationToken::new();
+        let ports = Rc::new(ControlFake {
+            spec,
+            attempt: attempt.clone(),
+            effects: RefCell::default(),
+            abort_on_steer: abort_on_steer.then(|| token.clone()),
+        });
+        Self {
+            delivery: ControlInputDelivery::new(ports.clone()),
+            target: CapturedSteerTarget {
+                attempt,
+                turn_id: TURN.into(),
+                client_request_id: None,
+                provider_target: has_provider.then(provider_target),
+                deadline: None,
+            },
+            ports,
+            token,
+        }
+    }
+
+    async fn offer(&self) -> ExecutionOperationResult<CapturedControlOffer> {
+        self.delivery
+            .offer_to_captured_target(
+                CHAT,
+                "control",
+                VIEW,
+                &self.target,
+                ControlInputSignal {
+                    token: &self.token,
+                    reason: &|| std::io::Error::other("source replaced").into(),
+                },
+            )
+            .await
+    }
+
+    fn assert_only_steered(&self) {
+        assert_eq!(
+            *self.ports.effects.borrow(),
+            [json!(["steer", CHAT, "control", VIEW, TURN])]
+        );
+    }
+
+    async fn assert_returns_exact_attempt(&self) {
+        let mut offer = Box::pin(self.offer());
+        let std::task::Poll::Ready(Ok(CapturedControlOffer::AfterTurn { attempt })) =
+            futures::poll!(&mut offer)
+        else {
+            panic!("offer must return the pending attempt without waiting for it");
+        };
+        assert!(Rc::ptr_eq(&attempt, &self.target.attempt));
+        assert!(futures::poll!(Box::pin(attempt.wait_until_settled())).is_pending());
+    }
+}
+
+#[tokio::test]
+async fn returns_delivered_after_one_accepted_captured_target_steer() {
+    let fixture = OfferFixture::new(true, json!({}), false);
+    assert!(matches!(
+        fixture.offer().await.unwrap(),
+        CapturedControlOffer::Delivered
+    ));
+    fixture.assert_only_steered();
+}
+
+#[tokio::test]
+async fn returns_the_exact_settlement_attempt_after_definite_non_delivery() {
+    for code in [
+        "STEER_TURN_UNAVAILABLE",
+        "STEER_TURN_CHANGED",
+        "STEER_TURN_NOT_STEERABLE",
+        "OPERATION_UNSUPPORTED",
+        "EXECUTOR_UNAVAILABLE",
+        "STEER_NOT_DELIVERED",
+    ] {
+        let fixture = OfferFixture::new(true, json!({"steerError":code}), false);
+        fixture.assert_returns_exact_attempt().await;
+        fixture.assert_only_steered();
+    }
+}
+
+#[tokio::test]
+async fn returns_settlement_without_dispatch_when_no_provider_target_is_available() {
+    let fixture = OfferFixture::new(false, json!({}), false);
+    fixture.assert_returns_exact_attempt().await;
+    assert!(fixture.ports.effects.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn does_not_authorize_fallback_after_an_ambiguous_or_unclassified_offer_failure() {
+    for expected in [
+        "STEER_OUTCOME_UNKNOWN",
+        "STEER_PROVIDER_REJECTED",
+        "unclassified",
+    ] {
+        let spec = if expected == "unclassified" {
+            json!({"unclassified":true})
+        } else {
+            json!({"steerError":expected})
+        };
+        let fixture = OfferFixture::new(true, spec, false);
+        let Err(error) = fixture.offer().await else {
+            panic!("do not offer fallback");
+        };
+        assert_eq!(error.to_string(), expected);
+        fixture.assert_only_steered();
+    }
+}
+
+#[tokio::test]
+async fn does_not_dispatch_an_already_aborted_offer() {
+    let fixture = OfferFixture::new(true, json!({}), false);
+    fixture.token.cancel();
+    let Err(error) = fixture.offer().await else {
+        panic!("offer must abort before dispatch");
+    };
+    assert_eq!(error.to_string(), "source replaced");
+    assert!(fixture.ports.effects.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn does_not_authorize_fallback_when_aborted_during_a_rejected_steer() {
+    let fixture = OfferFixture::new(true, json!({"steerError":"STEER_TURN_CHANGED"}), true);
+    let Err(error) = fixture.offer().await else {
+        panic!("cancellation prevents fallback");
+    };
+    assert_eq!(error.to_string(), "source replaced");
+    fixture.assert_only_steered();
 }

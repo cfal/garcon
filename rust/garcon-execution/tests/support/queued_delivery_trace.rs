@@ -1,4 +1,4 @@
-use std::{collections::HashSet, rc::Weak};
+use std::{collections::HashSet, rc::Weak, time::Duration};
 
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_contract::error_codes::ErrorCode;
@@ -10,7 +10,9 @@ use garcon_execution::{
         ChatExecutionControlRepository, InMemoryChatExecutionControlRepository,
     },
     chat_execution_control_transitions::{QueueCommandIdentity, QueueEntryInput},
-    control_state::{StoredChatExecutionControlState, StoredQueueSubmissionIdentity},
+    control_state::{
+        StoredChatExecutionControlState, StoredQueueEntryStatus, StoredQueueSubmissionIdentity,
+    },
     queued_steer_delivery::{
         QueuedSteerContent, QueuedSteerDelivery, QueuedSteerDeliveryOptions, QueuedSteerHost,
     },
@@ -42,6 +44,22 @@ impl Fake {
 
     fn delivery(&self) -> Rc<QueuedSteerDelivery> {
         self.delivery.borrow().upgrade().unwrap()
+    }
+
+    async fn try_clear_while_delivery_holds_the_entry(&self) {
+        let controls = self.controls.borrow().upgrade().unwrap();
+        controls.pause(CHAT).await.unwrap();
+        let before = controls.read(CHAT).await.unwrap();
+        assert_eq!(before.entries[0].id, "steer-1");
+        assert_eq!(before.entries[0].status, StoredQueueEntryStatus::Steering);
+        assert!(before.recently_dispatched.is_empty());
+        let error = controls.clear(CHAT).await.unwrap_err();
+        assert_eq!(
+            failure(error.as_ref())["error"]["code"],
+            "QUEUE_ENTRY_IN_FLIGHT"
+        );
+        assert_eq!(controls.read(CHAT).await.unwrap(), before);
+        self.log(json!(["clear-rejected"]));
     }
 }
 
@@ -122,6 +140,9 @@ impl AgentTurnRunnerPort for Fake {
     ) -> ExecutionOperationResult<AgentSteerResult> {
         prepare().await?;
         self.log(json!(["provider", content, deadline]));
+        if self.spec["clearDuring"] == "provider" {
+            self.try_clear_while_delivery_holds_the_entry().await;
+        }
         Ok(if self.spec["rejectAfterAdmission"] == true {
             AgentSteerResult::Rejected {
                 reason: garcon_interface::services::AgentSteerRejectionReason::TurnNotSteerable,
@@ -160,7 +181,11 @@ impl SteerInputDeliveryHost for Fake {
             options.transcript_view_id,
             options.turn_id
         ]));
-        if self.refuse.get() {
+        let cleared_during_admission = self.spec["clearDuring"] == "admission";
+        if cleared_during_admission {
+            self.try_clear_while_delivery_holds_the_entry().await;
+        }
+        if self.refuse.get() || cleared_during_admission {
             if self.admit_calls.get() >= 3 {
                 self.ready.set(false);
             }
@@ -361,7 +386,50 @@ pub async fn trace(spec: &Value) -> Value {
         fake.refuse.set(false);
         run_pass(&fake, &delivery).await;
     }
-    json!({"before":before,"after":snapshot(controls.read(CHAT).await.unwrap()),"effects":fake.effects.take()})
+    let mut trace = json!({"before":before,"after":snapshot(controls.read(CHAT).await.unwrap()),"effects":fake.effects.take()});
+    if spec["clearDuring"].is_string() {
+        trace["cleared"] = snapshot(controls.clear(CHAT).await.unwrap());
+    }
+    trace
+}
+
+#[tokio::test]
+async fn clear_cannot_retire_a_reserved_steer_during_delivery() {
+    for (stage, rejected) in [
+        ("provider", false),
+        ("provider", true),
+        ("admission", false),
+    ] {
+        let scenario = json!({
+            "future": true,
+            "clearDuring": stage,
+            "rejectAfterAdmission": rejected,
+        });
+        let trace = tokio::time::timeout(Duration::from_secs(3), trace(&scenario))
+            .await
+            .unwrap();
+        assert_eq!(
+            effect_names(&trace)
+                .iter()
+                .filter(|effect| **effect == "clear-rejected")
+                .count(),
+            1
+        );
+        let before_admission = stage == "admission";
+        assert_eq!(
+            trace["after"]["entries"].as_array().unwrap().len(),
+            if before_admission { 2 } else { 1 }
+        );
+        let expected = if before_admission {
+            json!([])
+        } else {
+            json!(["steer-1"])
+        };
+        assert_eq!(trace["after"]["dispatched"], expected);
+        assert_eq!(trace["cleared"]["entries"], json!([]));
+        assert_eq!(trace["cleared"]["pause"], Value::Null);
+        assert_eq!(trace["cleared"]["dispatched"], expected);
+    }
 }
 
 #[tokio::test]
