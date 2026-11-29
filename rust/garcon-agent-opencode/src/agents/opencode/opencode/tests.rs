@@ -16,8 +16,16 @@ use super::{
 };
 
 mod abort;
+mod fork;
 
 type Reply = (ExecutorResult<OpenCodeSdkResult>, oneshot::Sender<()>);
+
+struct ObservedRequest {
+    operation: OpenCodeRequest,
+    parameters: Map<String, Value>,
+    signal: AbortSignal,
+    reply: oneshot::Sender<ExecutorResult<OpenCodeSdkResult>>,
+}
 
 struct Client {
     requests: mpsc::UnboundedSender<OpenCodeRequest>,
@@ -31,6 +39,7 @@ struct Client {
     events: Cell<Option<mpsc::UnboundedReceiver<Value>>>,
     subscriptions: RefCell<Vec<AbortSignal>>,
     next_subscription: Cell<Option<oneshot::Sender<()>>>,
+    scripted: RefCell<Option<mpsc::UnboundedSender<ObservedRequest>>>,
 }
 
 #[async_trait(?Send)]
@@ -41,6 +50,22 @@ impl OpenCodeClient for Client {
         parameters: Map<String, Value>,
         signal: &AbortSignal,
     ) -> ExecutorResult<OpenCodeSdkResult> {
+        let scripted = self.scripted.borrow().clone();
+        if let Some(scripted) = scripted {
+            let (reply, receive) = oneshot::channel();
+            assert!(
+                scripted
+                    .send(ObservedRequest {
+                        operation,
+                        parameters,
+                        signal: signal.clone(),
+                        reply,
+                    })
+                    .is_ok(),
+                "provider request observer closed"
+            );
+            return receive.await?;
+        }
         let _ = self.requests.send(operation);
         if operation == OpenCodeRequest::SessionPrompt {
             self.prompt_parameters.replace(Some(parameters));
@@ -130,6 +155,7 @@ impl InstanceFixture {
             events: Cell::new(None),
             subscriptions: RefCell::new(Vec::new()),
             next_subscription: Cell::new(None),
+            scripted: RefCell::new(None),
         });
         let (terminate, receive) = oneshot::channel();
         let (observed, wait_observed) = oneshot::channel();
@@ -189,12 +215,25 @@ impl InstanceFixture {
 }
 
 fn runtime(fixtures: &[&InstanceFixture]) -> Rc<OpenCodeRuntime> {
-    runtime_with_clock(fixtures, Rc::new(ManualClock::new(1000)))
+    runtime_with_options(fixtures, OpenCodeRuntimeOptions::default())
 }
 
 fn runtime_with_clock(
     fixtures: &[&InstanceFixture],
     clock: Rc<ManualClock>,
+) -> Rc<OpenCodeRuntime> {
+    runtime_with_options(
+        fixtures,
+        OpenCodeRuntimeOptions {
+            clock: Some(clock),
+            ..Default::default()
+        },
+    )
+}
+
+fn runtime_with_options(
+    fixtures: &[&InstanceFixture],
+    options: OpenCodeRuntimeOptions,
 ) -> Rc<OpenCodeRuntime> {
     let instances = RefCell::new(
         fixtures
@@ -204,8 +243,10 @@ fn runtime_with_clock(
             .collect::<Vec<_>>(),
     );
     OpenCodeRuntime::new(OpenCodeRuntimeOptions {
-        clock: Some(clock),
-        request_timeout_ms: Some(1000.0),
+        clock: options
+            .clock
+            .or_else(|| Some(Rc::new(ManualClock::new(1000)))),
+        request_timeout_ms: options.request_timeout_ms.or(Some(1000.0)),
         startup_timeout_ms: Some(1000.0),
         unavailable_retry_ms: Some(1000.0),
         sse_heartbeat_timeout_ms: Some(1000.0),
@@ -214,7 +255,7 @@ fn runtime_with_clock(
             let instance = instances.borrow_mut().pop();
             async move { instance.ok_or_else(|| error("Error", "unexpected spawn")) }.boxed_local()
         })),
-        ..Default::default()
+        ..options
     })
 }
 

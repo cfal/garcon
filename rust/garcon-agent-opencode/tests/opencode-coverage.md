@@ -83,30 +83,30 @@ another name is named, and still needs the original's name.
 | --- | --- |
 | creates a native OpenCode fork through the SDK | `integration-tests/tests/server/opencode-scripted-fork-matrix.test.ts` "forks immediately after the first turn settles and reforks the child"; `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "forks the whole session and isolates later source and fork turns". |
 | lets a native fork outlive the ordinary OpenCode request timeout | `integration-tests/tests/server/opencode-scripted-fork-timeout.test.ts` "waits for native replay beyond the ordinary request timeout without warning spam". |
-| rejects admission during cold startup without later calling the provider fork | Missing. |
+| rejects admission during cold startup without later calling the provider fork | `src/agents/opencode/opencode/tests/fork.rs` `rejects_admission_during_cold_startup_without_later_calling_the_provider_fork`. |
 | waits for an admitted native fork and deletes its child after cancellation | `integration-tests/tests/server/opencode-scripted-fork-timeout.test.ts` "finishes replay and deletes the native child when fork-run admission is stopped". |
-| preserves cancellation when the native fork request rejects without a child | Missing. |
-| preserves cancellation when the native fork returns an error without a child | Missing. |
-| keeps the endpoint alive through shutdown until a cancelled native fork is cleaned up | Missing. |
-| bounds shutdown when a native fork never produces a child id | Missing. |
-| warns when shutdown loses a retained child deletion after fast cleanup failure | Missing. |
-| bounds shutdown around an explicit child deletion still in flight | Missing. |
-| deletes a cancelled late fork through an already-installed replacement endpoint | `src/agents/opencode/endpoint_coordinator/tests.rs` `a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_session` carries this title under another name; it still needs the original's name. |
-| retries a cancelled fork deletion that rejects after endpoint replacement | Missing. |
-| routes native fork requests through the source project directory | `src/agents/opencode/endpoint_coordinator/tests.rs` `a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_session` carries this title under another name; it still needs the original's name. |
-| passes the exclusive message boundary through to the provider fork | `src/agents/opencode/endpoint_coordinator/tests.rs` `a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_session` carries this title under another name; it still needs the original's name. |
-| rejects missing source session ids before starting OpenCode | Missing. |
-| rejects fork responses without a session id | Missing. typed reply parsing is recorded in `sdk-result`; the fork outcome is not. |
-| surfaces OpenCode fork error responses as typed retryable failures | Missing. typed reply parsing is recorded in `sdk-result`; the fork outcome is not. |
-| refuses a fork of a session the provider cannot return as source-missing | Missing. `src/agents/opencode/forking.rs` `distinguishes_a_missing_source_from_an_unsettled_row` covers the boundary helper only. |
+| preserves cancellation when the native fork request rejects without a child | `src/agents/opencode/opencode/tests/fork.rs` `preserves_cancellation_when_the_native_fork_request_rejects_without_a_child`. |
+| preserves cancellation when the native fork returns an error without a child | `src/agents/opencode/opencode/tests/fork.rs` `preserves_cancellation_when_the_native_fork_returns_an_error_without_a_child`. |
+| keeps the endpoint alive through shutdown until a cancelled native fork is cleaned up | `src/agents/opencode/opencode/tests/fork.rs` `keeps_the_endpoint_alive_through_shutdown_until_a_cancelled_native_fork_is_cleaned_up`. |
+| bounds shutdown when a native fork never produces a child id | `src/agents/opencode/opencode/tests/fork.rs` `bounds_shutdown_when_a_native_fork_never_produces_a_child_id`. |
+| warns when shutdown loses a retained child deletion after fast cleanup failure | `src/agents/opencode/opencode/tests/fork.rs` `warns_when_shutdown_loses_a_retained_child_deletion_after_fast_cleanup_failure`. |
+| bounds shutdown around an explicit child deletion still in flight | `src/agents/opencode/opencode/tests/fork.rs` `bounds_shutdown_around_an_explicit_child_deletion_still_in_flight`. |
+| deletes a cancelled late fork through an already-installed replacement endpoint | `src/agents/opencode/opencode/tests/fork.rs` `deletes_a_cancelled_late_fork_through_an_already_installed_replacement_endpoint`. |
+| retries a cancelled fork deletion that rejects after endpoint replacement | `src/agents/opencode/opencode/tests/fork.rs` `retries_a_cancelled_fork_deletion_that_rejects_after_endpoint_replacement`. |
+| routes native fork requests through the source project directory | `src/agents/opencode/opencode/tests/fork.rs` `routes_native_fork_requests_through_the_source_project_directory`. |
+| passes the exclusive message boundary through to the provider fork | `src/agents/opencode/opencode/tests/fork.rs` `passes_the_exclusive_message_boundary_through_to_the_provider_fork`. |
+| rejects missing source session ids before starting OpenCode | `src/agents/opencode/opencode/tests/fork.rs` `rejects_missing_source_session_ids_before_starting_opencode`. |
+| rejects fork responses without a session id | `src/agents/opencode/opencode/tests/fork.rs` `rejects_fork_responses_without_a_session_id`. |
+| surfaces OpenCode fork error responses as typed retryable failures | `src/agents/opencode/opencode/tests/fork.rs` `surfaces_opencode_fork_error_responses_as_typed_retryable_failures`. |
+| refuses a fork of a session the provider cannot return as source-missing | `src/agents/opencode/opencode/tests/fork.rs` `refuses_a_fork_of_a_session_the_provider_cannot_return_as_source_missing`. |
 | applies the chat permission mode to the forked session | `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "carries the chat permission mode into the forked native session". |
-| lets the fork permission update outlive the ordinary request timeout | Missing. |
-| deletes the child and preserves cancellation during the permission update | Missing. |
-| deletes the child when a successful permission update races admission cancellation | Missing. |
-| deletes the forked session when the permission update fails | Missing. |
-| does not touch session update when no permission mode is given | Missing. |
-| retains the forked session deletion when the endpoint dies and replays it on the replacement | Missing. |
-| retains an explicit fork discard and replays it on a replacement endpoint | Missing. |
+| lets the fork permission update outlive the ordinary request timeout | `src/agents/opencode/opencode/tests/fork.rs` `lets_the_fork_permission_update_outlive_the_ordinary_request_timeout`. |
+| deletes the child and preserves cancellation during the permission update | `src/agents/opencode/opencode/tests/fork.rs` `deletes_the_child_and_preserves_cancellation_during_the_permission_update`. |
+| deletes the child when a successful permission update races admission cancellation | `src/agents/opencode/opencode/tests/fork.rs` `deletes_the_child_when_a_successful_permission_update_races_admission_cancellation`. |
+| deletes the forked session when the permission update fails | `src/agents/opencode/opencode/tests/fork.rs` `deletes_the_forked_session_when_the_permission_update_fails`. |
+| does not touch session update when no permission mode is given | `src/agents/opencode/opencode/tests/fork.rs` `does_not_touch_session_update_when_no_permission_mode_is_given`. |
+| retains the forked session deletion when the endpoint dies and replays it on the replacement | `src/agents/opencode/opencode/tests/fork.rs` `retains_the_forked_session_deletion_when_the_endpoint_dies_and_replays_it_on_the_replacement`. |
+| retains an explicit fork discard and replays it on a replacement endpoint | `src/agents/opencode/opencode/tests/fork.rs` `retains_an_explicit_fork_discard_and_replays_it_on_a_replacement_endpoint`. |
 | creates new sessions and submits the first prompt in the project directory | `integration-tests/tests/server/opencode-scripted-model.test.ts` "completes concurrent chats in two project directories without cross-attribution". |
 | fails resumed turns when OpenCode returns a missing session result | `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "fails resume when the fixture-owned native database no longer contains the session". |
 ## forking.test.js
