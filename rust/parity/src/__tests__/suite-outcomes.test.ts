@@ -2,8 +2,9 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseJunit } from '../../compare-junit.js';
-import { compareSuite, type OriginalOnlyTest } from '../suite-outcomes.js';
+import { compareSuite, hasStackEvidence, type OriginalOnlyTest } from '../suite-outcomes.js';
 import { parseStack, runSuite, selectSuites, suiteEnvironment } from '../suites-cli.js';
 
 const file = 'tests/server/recovery.test.ts';
@@ -19,7 +20,7 @@ test('compares names, describe paths and occurrences instead of totals', () => {
   const right = run(caseXml('added'), caseXml('repeat', '', 'group'), caseXml('repeat', '<failure/>', 'group'), caseXml('shared', '<error/>'));
   const result = compareSuite(left, right);
   expect(result.status).toBe('differing');
-  expect(result.failedBoth).toBe(1);
+  expect(result.failedBoth).toEqual(['shared']);
   expect(result.differences).toEqual([
     { test: 'added', expected: 'absent', actual: 'pass' },
     { test: 'gone', expected: 'pass', actual: 'absent' },
@@ -35,12 +36,35 @@ test('matches skips, and reports a known Bun-only case separately on either side
     compareSuite(original, native, { side: 'left', tests: [preload] }),
     compareSuite(native, original, { side: 'right', tests: [preload] }),
   ]) {
-    expect(result.status).toBe('equal');
+    expect(result.status).toBe('skipped-in-both');
     expect(result.differences).toEqual([]);
-    expect(result.same).toBe(1);
+    expect(result.passedBoth).toBe(0);
+    expect(result.skippedBoth).toEqual(['common']);
     expect(result.originalOnly).toEqual([{ name: preload.name, outcome: 'fail', reason: preload.reason, nativeCounterpart: preload.nativeCounterpart }]);
   }
   expect(compareSuite(original, native).status).toBe('differing');
+});
+
+test('calls a suite equal only when all comparable cases pass and a compared launch was observed', () => {
+  const passed = run(caseXml('common'));
+  const failed = run(caseXml('common'), caseXml('failure', '<failure/>'));
+  const skipped = run(caseXml('common'), caseXml('skip', '<skipped/>'));
+  expect(compareSuite(passed, passed).status).toBe('equal');
+  expect(compareSuite(failed, failed).status).toBe('failed-in-both');
+  expect(compareSuite(skipped, skipped).status).toBe('skipped-in-both');
+  expect(compareSuite(passed, passed, undefined, false).status).toBe('in-process');
+});
+
+test('does not credit a worker-only quadrant for starting a controller', () => {
+  const original = ['original', 'original', 'original'];
+  const worker = ['original', 'rust', 'original'];
+  const controllerOnly = { ...run(), launches: new Set(['controller:original']) };
+  const originalBoth = { ...run(), launches: new Set(['controller:original', 'worker:original']) };
+  const rustBoth = { ...run(), launches: new Set(['controller:original', 'worker:rust']) };
+  expect(hasStackEvidence(controllerOnly, controllerOnly, original, worker)).toBe(false);
+  expect(hasStackEvidence(originalBoth, rustBoth, original, worker)).toBe(true);
+  expect(hasStackEvidence(rustBoth, originalBoth, worker, original)).toBe(true);
+  expect(hasStackEvidence(originalBoth, originalBoth, original, worker)).toBe(false);
 });
 
 test('an original-only file stays outside equal files even if the candidate also passes', () => {
@@ -105,13 +129,16 @@ test('applies the lane and stack independently of inherited fixture selectors', 
 test('spawns a server suite on both stacks with the prepared lane environment', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'garcon-suite-lane-'));
   const file = 'tests/server/websocket-backpressure.test.ts';
+  const recorder = fileURLToPath(new URL('../../../../integration-tests/support/suite-launch-evidence.ts', import.meta.url));
   try {
     await mkdir(join(cwd, 'tests/server'), { recursive: true });
     await writeFile(join(cwd, file), `
 import { expect, test } from 'bun:test';
-test('receives the scoped setup', () => {
+import { recordSuiteLaunch } from ${JSON.stringify(recorder)};
+test('receives the scoped setup', async () => {
   expect(process.env.SYNTHETIC_LANE_SETUP).toBe(process.env.GARCON_TEST_CONTROLLER);
   expect(process.env.GARCON_TEST_EXECUTION_BACKEND).toBe('in-process');
+  if (process.env.GARCON_TEST_CONTROLLER === 'original') await recordSuiteLaunch('controller', 'original');
 });`);
     for (const controller of ['original', 'rust'] as const) {
       const env = suiteEnvironment(cwd, 'local', [controller, 'original', 'original']);
@@ -122,6 +149,7 @@ test('receives the scoped setup', () => {
       });
       expect(run.error).toBeUndefined();
       expect([...run.outcomes.values()]).toEqual([['pass']]);
+      expect([...(run.launches ?? [])]).toEqual(controller === 'original' ? ['controller:original'] : []);
     }
   } finally {
     await rm(cwd, { recursive: true, force: true });

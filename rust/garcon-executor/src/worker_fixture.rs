@@ -1,18 +1,14 @@
 //! Runs the production worker with synthetic provider facets in integration tests.
 
 use super::*;
-use garcon_interface::{
-    host::AgentHost, integration::AGENT_INTEGRATION_API_VERSION, resources::AgentResourceScope,
-};
+use garcon_interface::{host::AgentHost, integration::AGENT_INTEGRATION_API_VERSION};
 
 struct FixtureClass<'a, F> {
     id: &'a str,
     create: Cell<Option<F>>,
 }
 
-impl<F: FnOnce(AgentResourceScope) -> AgentIntegration> AgentIntegrationClass
-    for FixtureClass<'_, F>
-{
+impl<F: FnOnce(AgentHost) -> AgentIntegration> AgentIntegrationClass for FixtureClass<'_, F> {
     fn integration_id(&self) -> &str {
         self.id
     }
@@ -22,7 +18,7 @@ impl<F: FnOnce(AgentResourceScope) -> AgentIntegration> AgentIntegrationClass
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
-        self.create.take().unwrap()(host.scope)
+        self.create.take().unwrap()(host)
     }
 }
 
@@ -40,7 +36,7 @@ impl WorkerFixture {
         environment: ChildEnvironment,
         integration_id: &str,
         grace_ms: Option<u64>,
-        create: impl FnOnce(AgentResourceScope) -> AgentIntegration,
+        create: impl FnOnce(AgentHost) -> AgentIntegration,
     ) -> ExecutorResult<Self> {
         let mut worker = Worker::new(
             link.clone(),
@@ -64,8 +60,18 @@ impl WorkerFixture {
                 child_environment: Some(environment),
                 integrations: Some(ExecutorIntegrationOptions {
                     workspace_dir: project.into(),
-                    resolve_credential: Rc::new(|_| {
-                        Box::pin(async { Err("Unexpected fixture credential request".into()) })
+                    resolve_credential: Rc::new({
+                        let worker = Rc::downgrade(&worker);
+                        move |request| {
+                            let connection = worker.upgrade().and_then(|worker| {
+                                worker
+                                    .serving
+                                    .borrow()
+                                    .as_ref()
+                                    .map(|serving| serving.connection.clone())
+                            });
+                            Box::pin(resolve_credential(connection, request))
+                        }
                     }),
                 }),
             },

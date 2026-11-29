@@ -1,0 +1,60 @@
+import { expect, test } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { compareSuiteTrace, loadSuiteTraces, traceContext, trackTraceRegressions } from '../suite-trace-check.js';
+import type { TraceRecord } from '../trace-sink.js';
+import { groupTrace, mergeTraces, writeTraces } from '../traces.js';
+
+test('loads lane goldens and detects omitted or reordered browser broadcasts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-suite-trace-check-'));
+  const suite = 'integration-tests/tests/server/scenario.test.ts';
+  const group = '["{{chatId1}}","chat-messages"]';
+  const sample = (ordinals: number[]) => new Map([[suite, {
+    'synthetic test': { http: [], replies: [], broadcasts: { [group]: ordinals.map(ordinal => ({ ordinal })) } },
+  }]]);
+  try {
+    await writeTraces(join(root, 'rust/parity/suite-traces/local'), sample([1, 2]));
+    await writeFile(join(root, 'rust/parity/known-differences.json'), '[]');
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), '[]');
+    await writeFile(join(root, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
+    expect(await loadSuiteTraces(root, 'worker-dials')).toBeUndefined();
+    const traces = await loadSuiteTraces(root, 'local');
+    expect(traces).toBeDefined();
+    expect(compareSuiteTrace(suite, traces!, sample([1, 2]), 'original').problems).toEqual([]);
+    expect(compareSuiteTrace(suite, traces!, new Map(), 'rust').problems).toHaveLength(1);
+    expect(compareSuiteTrace(suite, traces!, sample([2, 1]), 'rust').problems[0]?.difference.path).toContain('ordinal');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('broadcast-only traces check cross-type lifecycle order without retaining HTTP bodies', () => {
+  const suite = 'integration-tests/tests/server/scenario.test.ts';
+  const testName = 'lifecycle';
+  const row = (order: number, type: string): TraceRecord => ({
+    order, test: testName, stream: 'broadcasts', group: JSON.stringify(['{{chatId1}}', type]), value: { type },
+  });
+  const trace = (records: TraceRecord[]) => new Map([[suite, groupTrace([
+    { order: 0, test: testName, stream: 'http', value: 'synthetic HTTP body' }, ...records,
+  ], true)]]);
+  const original = trace([row(1, 'chat-messages'), row(2, 'agent-run-finished')]);
+  const reversed = trace([row(2, 'chat-messages'), row(1, 'agent-run-finished')]);
+  expect(original.get(suite)?.[testName]).not.toHaveProperty('http');
+  const { golden, problems } = mergeTraces([original, original]);
+  expect(problems).toEqual([]);
+  const fixtures = { goldens: golden, known: [], exclusions: [] };
+  const mismatch = compareSuiteTrace(suite, fixtures, reversed, 'rust');
+  const { difference } = mismatch.problems[0]!;
+  expect(difference.path).toContain('broadcastOrder');
+  expect(traceContext(original.get(suite)?.[testName], difference.path)).toContain('* 0: {"type":"chat-messages"}');
+  expect(traceContext(reversed.get(suite)?.[testName], difference.path)).toContain('* 0: {"type":"agent-run-finished"}');
+
+  const tracked = { ...fixtures, regressions: [{ suite, test: testName, path: difference.path, expected: difference.expected, actual: difference.actual }] };
+  expect(trackTraceRegressions(mismatch, suite, tracked, 'rust').open).toHaveLength(1);
+  expect(trackTraceRegressions(mismatch, suite, tracked, 'original').unexpected).toHaveLength(1);
+  const changed = compareSuiteTrace(suite, fixtures, trace([row(1, 'chat-messages')]), 'rust');
+  expect(trackTraceRegressions(changed, suite, tracked, 'rust').unexpected).toHaveLength(1);
+  const fixed = compareSuiteTrace(suite, fixtures, original, 'rust');
+  expect(trackTraceRegressions(fixed, suite, tracked, 'rust').stale).toHaveLength(1);
+});

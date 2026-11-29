@@ -7,32 +7,9 @@ repository root. `Tests` counts the declarations in the file. A status is
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
-| server/remote/__tests__/auth-rpc.test.ts | 1 | unreviewed |  |
-| server/remote/__tests__/bulk-status.test.ts | 1 | unreviewed |  |
-| server/remote/__tests__/cli-gateway.test.ts | 16 | unreviewed |  |
-| server/remote/__tests__/cli-title-mutation.test.js | 1 | unreviewed |  |
-| server/remote/__tests__/cli-update-rpc.test.ts | 4 | unreviewed |  |
-| server/remote/__tests__/execution-lifecycle.test.ts | 1 | unreviewed |  |
-| server/remote/__tests__/executor-cli-mutation.test.ts | 1 | unreviewed |  |
-| server/remote/__tests__/executor-project-base.test.ts | 3 | unreviewed |  |
-| server/remote/__tests__/files-rpc.test.ts | 6 | unreviewed |  |
-| server/remote/__tests__/fork-instance.test.ts | 2 | unreviewed |  |
-| server/remote/__tests__/gh-rpc.test.ts | 5 | unreviewed |  |
-| server/remote/__tests__/git-dispatch-deadline.test.ts | 1 | unreviewed |  |
-| server/remote/__tests__/git-rpc.test.ts | 10 | unreviewed |  |
-| server/remote/__tests__/integration-conformance.test.ts | 1 | unreviewed |  |
-| server/remote/__tests__/permission-timeout.test.ts | 1 | unreviewed |  |
-| server/remote/__tests__/producer-delivery.test.ts | 9 | unreviewed |  |
-| server/remote/__tests__/provider-discovery.test.ts | 1 | unreviewed |  |
-| server/remote/__tests__/reconnect-hold.test.ts | 18 | unreviewed |  |
-| server/remote/__tests__/remote-deadlines.test.ts | 3 | unreviewed |  |
-| server/remote/__tests__/resource-lifecycle.test.ts | 5 | unreviewed |  |
-| server/remote/__tests__/terminal-pressure.test.js | 3 | unreviewed |  |
-| server/remote/__tests__/terminals-rpc.test.js | 1 | unreviewed |  |
-| server/remote/__tests__/usage-rpc.test.ts | 4 | unreviewed |  |
-| server/remote/__tests__/worker-child-environment.test.ts | 1 | unreviewed |  |
-| server/remote/__tests__/worker-cli.test.ts | 13 | unreviewed |  |
-| server/remote/__tests__/worker-lifecycle.test.ts | 4 | unreviewed |  |
-| server/remote/server/__tests__/executor-rpc-server.test.ts | 1 | unreviewed |  |
-| server/remote/server/__tests__/history-rpc-server.test.ts | 3 | unreviewed |  |
-| server/remote/server/__tests__/producer-relay.test.ts | 21 | unreviewed |  |
+| server/remote/__tests__/worker-child-environment.test.ts | 1 | unreviewed | Related only: All-Rust `integration-tests/tests/server/executor-cli.test.ts`: worker provider child discovers its gateway in both directions. Missing (1): provider and executor-service children cannot inherit the consumed native controller credential (L6). |
+| server/remote/__tests__/worker-cli.test.ts | 13 | unreviewed | Ported (2): `garcon-executor/src/cli.rs::canonicalizes_listener_bind_addresses_and_rejects_ports_and_scoped_ipv6`: the accepted-host and invalid URL/port matrices. The scoped IPv6 helper check does not exercise startup storage. Missing (11): worker config root follows controller precedence and rejects workspace selectors (L22); parsing does not open listener storage; startup reuses the private persisted secret (L34); listener bind address is independent of the advertised URL and rejects empty values or dial mode (L57); dialing and advertised URLs preserve arbitrary proxy paths and query strings (L68); rejects scoped IPv6 <case> before creating listener state (L95); CLI validation does not disclose connection credentials (L111); dial environment is consumed on success and failure; old credential flags are rejected (L121); listeners require one explicit TLS mode and a complete readable key pair (L134); advertised URL flag overrides environment and never carries a credential or wildcard (L143); public worker starts with bind address <case> without printing its secret (L152); dialing worker starts and shuts down offline without disclosing its credential (L202). |
+| server/remote/__tests__/worker-lifecycle.test.ts | 4 | unreviewed | Related only: `garcon-executor/src/worker.rs`: local integration startup/rollback; `cli_gateway/tests.rs`: descriptor cleanup; `garcon-link/src/websocket_link/tests.rs`: diagnostic counts. Missing (4): gateway startup failure clears stale metadata and keeps children on the unavailable worker role (L38); failure to clear the stale descriptor aborts before listener credential initialization (L63); gateway cleanup errors do not skip listener shutdown or lease release on startup failure (L73); logs unidentified connections without a lane at powers of two per kind (L90). |
+| server/remote/server/__tests__/executor-rpc-server.test.ts | 1 | unreviewed | Related only: `garcon-executor/src/executor_rpc_server/tests.rs`: producer resume validates acknowledgement sequence type. Missing (1): producers.resume rejects acknowledgements that are not sequence numbers (L21). |
+| server/remote/server/__tests__/history-rpc-server.test.ts | 3 | tests | Ported (3): `garcon-executor/src/history_rpc_server/tests.rs`: `opening_held_in_running_sessions_cannot_register_after_bulk_closure`, `queued_pages_and_late_batches_do_not_advance_a_closed_reader`, and `closes_unread_streams_and_yields_a_row_larger_than_the_target_on_its_own`. |
+| server/remote/server/__tests__/producer-relay.test.ts | 21 | unreviewed | Ported (12): `garcon-executor/src/producer_relay/tests.rs`: publication order and sequence, bounds and reported tail, expiry, launch receipts, loss and cancellation; see the named relay tests for the individual cases. Missing (9): retains output published while suspended and delivers it in order on resume (L101); paces delivery to the session and keeps newer output behind the backlog (L123); keeps its place when the budget drops frames already handed to the session (L169); shortens the grace of bindings a newer session does not resume (L271); keeps an earlier expiry when a newer session starts (L293); keeps a resumed binding from expiring and ignores other sessions and integrations (L309); publishes the outcome of a launch that settles after its session was lost (L383); cancels a launch in admission that the controller abandons or a newer launch replaces (L448); reports a launch that throws with a nested unknown outcome as a definite failure (L516). |

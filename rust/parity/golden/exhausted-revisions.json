@@ -6908,6 +6908,648 @@
         "status": 200
       },
       "noise": []
+    },
+    {
+      "name": "disk-snapshot",
+      "expected": {
+        "files": {
+          "config/api-providers.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "apiProviders": [],
+              "legacyProviderIds": [],
+              "version": 2
+            }
+          },
+          "config/auth-sessions.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "sessions": [
+                {
+                  "expiresAtMs": "{{todayPlus30}}",
+                  "ownerKey": "parity",
+                  "sessionId": "[..hex:64]"
+                }
+              ],
+              "version": 1
+            }
+          },
+          "config/auth.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "credentialRevision": 1,
+              "jwtSecret": "{{jwtSecret}}",
+              "ownerKey": "parity",
+              "passwordHash": "{{passwordHash}}",
+              "username": "parity"
+            }
+          },
+          "config/notifications.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "telegram": {
+                "botFirstName": "",
+                "botId": null,
+                "botToken": "",
+                "botUsername": "",
+                "chatId": "",
+                "pendingLinkCode": "",
+                "pendingLinkCreatedAt": "",
+                "recipientDisplayName": "",
+                "recipientUsername": "",
+                "updateOffset": null
+              },
+              "version": 1
+            }
+          },
+          "workspace/api-provider-assignments.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "assignments": {},
+              "revision": 0,
+              "version": 1
+            }
+          },
+          "workspace/chat-boards.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "boards": [
+                {
+                  "columns": [],
+                  "id": "11111111-1111-4111-8111-111111111111",
+                  "name": "Original board"
+                },
+                {
+                  "columns": [],
+                  "id": "22222222-2222-4222-8222-222222222222",
+                  "name": "Second board"
+                }
+              ],
+              "revision": 9007199254740991,
+              "version": 1
+            }
+          },
+          "workspace/chat-canvases/other-canvas.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "content": {
+                "connections": [],
+                "nodes": [],
+                "title": "Other canvas"
+              },
+              "id": "other-canvas",
+              "revision": 1,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            }
+          },
+          "workspace/chat-metadata.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "chats": {},
+              "version": 1
+            }
+          },
+          "workspace/chats.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "sessions": {
+                "{{scheduled-prompts-before-writes.body.prompts[0].target.chatId}}": {
+                  "agentId": "claude",
+                  "agentOwnershipEpoch": "exhausted-revision-chat",
+                  "agentSessionId": null,
+                  "agentSettingsById": {},
+                  "apiProviderId": null,
+                  "carryOverMigrationQuarantine": null,
+                  "carryOverSegments": [],
+                  "lastReadAt": null,
+                  "lineage": null,
+                  "model": "",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "nativeSeedReceipt": null,
+                  "nativeSession": null,
+                  "parentChatId": null,
+                  "pendingPreambleBoundary": null,
+                  "permissionMode": "default",
+                  "preambleSelection": {
+                    "orderedPreambleIds": [],
+                    "revision": 0
+                  },
+                  "projectPath": ".",
+                  "tags": [],
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 6
+            }
+          },
+          "workspace/preambles.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "preambles": [
+                {
+                  "agentIds": [],
+                  "content": "Original preamble text",
+                  "createdAt": "2020-01-01T00:00:00.000Z",
+                  "enabled": true,
+                  "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "Original preamble",
+                  "updatedAt": "2020-01-01T00:00:00.000Z"
+                }
+              ],
+              "retiredPreambleIds": [
+                "5c3a9b1c-f675-4bca-9a8f-239cd4c38b87",
+                "36edcbed-0d64-4d8e-b3df-3f1b1f8602b9",
+                "3462ad70-c497-4009-b11a-79474dfb292a",
+                "d5597052-6f66-4564-b9fa-bd8660725c47",
+                "9b0a6bc3-92fc-4472-9cb9-8481590111f3",
+                "5eb1abe3-188b-407f-aa9d-4ca4ed065c66"
+              ],
+              "revision": 9007199254740991,
+              "version": 2
+            }
+          },
+          "workspace/project-settings.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "archivedChatIds": [],
+              "chatFolders": [],
+              "chatNames": {},
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "normalChatIds": [
+                "{{scheduled-prompts-before-writes.body.prompts[0].target.chatId}}"
+              ],
+              "paths": {
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "recentAgentSettings": [],
+              "remoteSettingsVersion": 0,
+              "savedChatSearches": [],
+              "ui": {}
+            }
+          },
+          "workspace/pull-request-reviews.sqlite": {
+            "kind": "sqlite",
+            "mode": "0600",
+            "schema": [
+              {
+                "name": "review_meta",
+                "sql": "CREATE TABLE review_meta (\n  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),\n  revision INTEGER NOT NULL\n) STRICT",
+                "table": "review_meta",
+                "type": "table"
+              },
+              {
+                "name": "review_repositories",
+                "sql": "CREATE TABLE review_repositories (\n  id TEXT PRIMARY KEY,\n  payload_json TEXT NOT NULL,\n  scan_json TEXT NOT NULL,\n  pulls_json TEXT NOT NULL,\n  executor_id TEXT NOT NULL,\n  repository_host TEXT NOT NULL,\n  repository_name TEXT NOT NULL\n) STRICT",
+                "table": "review_repositories",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_review_repositories_1",
+                "sql": null,
+                "table": "review_repositories",
+                "type": "index"
+              },
+              {
+                "name": "review_repositories_identity",
+                "sql": "CREATE UNIQUE INDEX review_repositories_identity ON review_repositories(executor_id, repository_host, repository_name)",
+                "table": "review_repositories",
+                "type": "index"
+              },
+              {
+                "name": "review_pulls",
+                "sql": "CREATE TABLE review_pulls (\n  repository_id TEXT NOT NULL REFERENCES review_repositories(id) ON DELETE CASCADE,\n  number INTEGER NOT NULL,\n  revision INTEGER NOT NULL DEFAULT 0,\n  closed_at TEXT,\n  PRIMARY KEY (repository_id, number)\n) STRICT",
+                "table": "review_pulls",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_review_pulls_1",
+                "sql": null,
+                "table": "review_pulls",
+                "type": "index"
+              },
+              {
+                "name": "review_pulls_open",
+                "sql": "CREATE INDEX review_pulls_open ON review_pulls(repository_id, number) WHERE closed_at IS NULL",
+                "table": "review_pulls",
+                "type": "index"
+              },
+              {
+                "name": "review_pulls_closed",
+                "sql": "CREATE INDEX review_pulls_closed ON review_pulls(repository_id, closed_at, number) WHERE closed_at IS NOT NULL",
+                "table": "review_pulls",
+                "type": "index"
+              },
+              {
+                "name": "review_runs",
+                "sql": "CREATE TABLE review_runs (\n  id TEXT PRIMARY KEY,\n  repository_id TEXT NOT NULL REFERENCES review_repositories(id) ON DELETE CASCADE,\n  number INTEGER NOT NULL,\n  head_sha TEXT NOT NULL,\n  state TEXT NOT NULL CHECK (state IN ('queued','reviewing','needs-input','completed','outdated','failed','stopped','interrupted')),\n  created_at TEXT NOT NULL,\n  payload_json TEXT NOT NULL,\n  review TEXT,\n  reviewed_sha TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.reviewedSha')) VIRTUAL,\n  trigger TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.trigger')) VIRTUAL,\n  chat_id TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.chatId')) VIRTUAL,\n  chat_archived INTEGER GENERATED ALWAYS AS (json_extract(payload_json, '$.chatArchived')) VIRTUAL\n) STRICT",
+                "table": "review_runs",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_review_runs_1",
+                "sql": null,
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_pull",
+                "sql": "CREATE INDEX review_runs_pull ON review_runs(repository_id, number, created_at)",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_head",
+                "sql": "CREATE INDEX review_runs_head ON review_runs(repository_id, number, head_sha)",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_reviewed",
+                "sql": "CREATE INDEX review_runs_reviewed ON review_runs(repository_id, number, reviewed_sha)",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_recent",
+                "sql": "CREATE INDEX review_runs_recent ON review_runs(created_at)",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_state",
+                "sql": "CREATE INDEX review_runs_state ON review_runs(state)",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_active",
+                "sql": "CREATE INDEX review_runs_active ON review_runs(repository_id, number) WHERE state IN ('queued','reviewing','needs-input')",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_completed",
+                "sql": "CREATE INDEX review_runs_completed ON review_runs(repository_id, number, reviewed_sha) WHERE state = 'completed'",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_auto",
+                "sql": "CREATE INDEX review_runs_auto ON review_runs(repository_id, json_extract(payload_json, '$.startedAt')) WHERE trigger = 'auto'",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_queued_auto",
+                "sql": "CREATE INDEX review_runs_queued_auto ON review_runs(repository_id) WHERE trigger = 'auto' AND state = 'queued'",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_chat",
+                "sql": "CREATE INDEX review_runs_chat ON review_runs(chat_id) WHERE chat_id IS NOT NULL",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_unknown_post",
+                "sql": "CREATE INDEX review_runs_unknown_post ON review_runs(repository_id) WHERE json_extract(payload_json, '$.post.status') = 'unknown'",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_post_recovery",
+                "sql": "CREATE INDEX review_runs_post_recovery ON review_runs(created_at) WHERE (json_extract(payload_json, '$.post.status') = 'unknown'\n  OR (json_extract(payload_json, '$.post.status') = 'posted' AND json_extract(payload_json, '$.post.message') IS NOT NULL))",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_archive",
+                "sql": "CREATE INDEX review_runs_archive ON review_runs(repository_id, number)\n  WHERE chat_id IS NOT NULL AND chat_archived = 0 AND state NOT IN ('queued','reviewing','needs-input')",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_prunable",
+                "sql": "CREATE INDEX review_runs_prunable ON review_runs(repository_id, number)\n  WHERE (chat_id IS NULL OR chat_archived = 1) AND state NOT IN ('queued','reviewing','needs-input')\n    AND NOT (json_extract(payload_json, '$.post.status') = 'unknown'\n  OR (json_extract(payload_json, '$.post.status') = 'posted' AND json_extract(payload_json, '$.post.message') IS NOT NULL))",
+                "table": "review_runs",
+                "type": "index"
+              },
+              {
+                "name": "review_runs_revision_insert",
+                "sql": "CREATE TRIGGER review_runs_revision_insert\n  AFTER INSERT ON review_runs BEGIN\n    UPDATE review_pulls SET revision = revision + 1\n      WHERE repository_id = NEW.repository_id AND number = NEW.number;\n  END",
+                "table": "review_runs",
+                "type": "trigger"
+              },
+              {
+                "name": "review_runs_revision_update",
+                "sql": "CREATE TRIGGER review_runs_revision_update\n  AFTER UPDATE ON review_runs BEGIN\n    UPDATE review_pulls SET revision = revision + 1\n      WHERE repository_id = NEW.repository_id AND number = NEW.number;\n  END",
+                "table": "review_runs",
+                "type": "trigger"
+              },
+              {
+                "name": "review_runs_revision_delete",
+                "sql": "CREATE TRIGGER review_runs_revision_delete\n  AFTER DELETE ON review_runs BEGIN\n    UPDATE review_pulls SET revision = revision + 1\n      WHERE repository_id = OLD.repository_id AND number = OLD.number;\n  END",
+                "table": "review_runs",
+                "type": "trigger"
+              }
+            ],
+            "tables": {
+              "review_meta": [
+                [
+                  1,
+                  0
+                ]
+              ],
+              "review_pulls": [],
+              "review_repositories": [],
+              "review_runs": []
+            },
+            "userVersion": 0
+          },
+          "workspace/scheduled-prompts.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "prompts": [
+                {
+                  "createdAt": "2020-01-01T00:00:00.000Z",
+                  "enabled": false,
+                  "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+                  "prompt": "Second prompt",
+                  "schedule": {
+                    "nextRunAt": "2999-01-01T00:00:00.000Z",
+                    "type": "once"
+                  },
+                  "target": {
+                    "busyBehavior": "skip",
+                    "chatId": "{{scheduled-prompts-before-writes.body.prompts[0].target.chatId}}",
+                    "expectedSelection": {
+                      "agentId": "claude",
+                      "agentOwnershipEpoch": "exhausted-revision-chat",
+                      "model": ""
+                    },
+                    "type": "existing-chat"
+                  },
+                  "updatedAt": "2020-01-01T00:00:00.000Z"
+                },
+                {
+                  "createdAt": "2020-01-01T00:00:00.000Z",
+                  "enabled": false,
+                  "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                  "prompt": "First prompt",
+                  "schedule": {
+                    "nextRunAt": "2999-01-01T00:00:00.000Z",
+                    "type": "once"
+                  },
+                  "target": {
+                    "busyBehavior": "skip",
+                    "chatId": "{{scheduled-prompts-before-writes.body.prompts[0].target.chatId}}",
+                    "expectedSelection": {
+                      "agentId": "claude",
+                      "agentOwnershipEpoch": "exhausted-revision-chat",
+                      "model": ""
+                    },
+                    "type": "existing-chat"
+                  },
+                  "updatedAt": "2020-01-01T00:00:00.000Z"
+                },
+                {
+                  "createdAt": "{{timestamp}}",
+                  "enabled": true,
+                  "id": "{{scheduled-prompts-schedule-in-without-client-revision.body.scheduledPrompt.id}}",
+                  "prompt": "Schedule without a client revision",
+                  "schedule": {
+                    "nextRunAt": "{{timestamp}}",
+                    "type": "once"
+                  },
+                  "target": {
+                    "busyBehavior": "skip",
+                    "chatId": "{{scheduled-prompts-before-writes.body.prompts[0].target.chatId}}",
+                    "type": "existing-chat"
+                  },
+                  "updatedAt": "{{timestamp}}"
+                }
+              ],
+              "revision": 9007199254740992,
+              "version": 4
+            }
+          },
+          "workspace/snippets.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "revision": 9007199254740991,
+              "snippets": [
+                {
+                  "createdAt": "2020-01-01T00:00:00.000Z",
+                  "defaultArguments": "",
+                  "id": "exhausted-snippet",
+                  "shortName": "original",
+                  "template": "Original snippet",
+                  "updatedAt": "2020-01-01T00:00:00.000Z"
+                }
+              ],
+              "version": 2
+            }
+          },
+          "workspace/tickets.sqlite": {
+            "kind": "sqlite",
+            "mode": "0600",
+            "schema": [
+              {
+                "name": "ticket_meta",
+                "sql": "CREATE TABLE ticket_meta (\n  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),\n  store_id TEXT NOT NULL UNIQUE,\n  revision INTEGER NOT NULL\n) STRICT",
+                "table": "ticket_meta",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_ticket_meta_1",
+                "sql": null,
+                "table": "ticket_meta",
+                "type": "index"
+              },
+              {
+                "name": "tickets",
+                "sql": "CREATE TABLE tickets (\n  number INTEGER PRIMARY KEY AUTOINCREMENT,\n  revision INTEGER NOT NULL,\n  project TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('open','in-progress','in-review','closed')),\n  resolution TEXT CHECK (resolution IN ('done','canceled')),\n  priority INTEGER NOT NULL CHECK (priority BETWEEN 0 AND 3),\n  assignee_key TEXT,\n  parent_number INTEGER REFERENCES tickets(number),\n  payload_json TEXT NOT NULL,\n  CHECK ((status = 'closed' AND resolution IS NOT NULL) OR (status <> 'closed' AND resolution IS NULL))\n) STRICT",
+                "table": "tickets",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_sequence",
+                "sql": "CREATE TABLE sqlite_sequence(name,seq)",
+                "table": "sqlite_sequence",
+                "type": "table"
+              },
+              {
+                "name": "tickets_project_status",
+                "sql": "CREATE INDEX tickets_project_status ON tickets(project, status, number DESC)",
+                "table": "tickets",
+                "type": "index"
+              },
+              {
+                "name": "tickets_status",
+                "sql": "CREATE INDEX tickets_status ON tickets(status, number DESC)",
+                "table": "tickets",
+                "type": "index"
+              },
+              {
+                "name": "tickets_assignee",
+                "sql": "CREATE INDEX tickets_assignee ON tickets(assignee_key, number DESC)",
+                "table": "tickets",
+                "type": "index"
+              },
+              {
+                "name": "tickets_parent",
+                "sql": "CREATE INDEX tickets_parent ON tickets(parent_number, number DESC)",
+                "table": "tickets",
+                "type": "index"
+              },
+              {
+                "name": "ticket_labels",
+                "sql": "CREATE TABLE ticket_labels (\n  ticket_number INTEGER NOT NULL REFERENCES tickets(number),\n  label TEXT NOT NULL,\n  PRIMARY KEY (ticket_number, label)\n) WITHOUT ROWID, STRICT",
+                "table": "ticket_labels",
+                "type": "table"
+              },
+              {
+                "name": "ticket_labels_lookup",
+                "sql": "CREATE INDEX ticket_labels_lookup ON ticket_labels(label, ticket_number DESC)",
+                "table": "ticket_labels",
+                "type": "index"
+              },
+              {
+                "name": "ticket_links",
+                "sql": "CREATE TABLE ticket_links (\n  source_number INTEGER NOT NULL REFERENCES tickets(number),\n  target_number INTEGER NOT NULL REFERENCES tickets(number),\n  kind TEXT NOT NULL CHECK (kind IN ('blocks','related')),\n  CHECK (source_number <> target_number),\n  PRIMARY KEY (source_number, target_number, kind)\n) WITHOUT ROWID, STRICT",
+                "table": "ticket_links",
+                "type": "table"
+              },
+              {
+                "name": "ticket_links_target",
+                "sql": "CREATE INDEX ticket_links_target ON ticket_links(target_number, kind, source_number)",
+                "table": "ticket_links",
+                "type": "index"
+              },
+              {
+                "name": "ticket_comments",
+                "sql": "CREATE TABLE ticket_comments (\n  id TEXT PRIMARY KEY,\n  ticket_number INTEGER NOT NULL REFERENCES tickets(number),\n  sequence INTEGER NOT NULL,\n  revision INTEGER NOT NULL,\n  authority_key TEXT NOT NULL,\n  deleted_at TEXT,\n  payload_json TEXT NOT NULL,\n  UNIQUE(ticket_number, sequence)\n) STRICT",
+                "table": "ticket_comments",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_ticket_comments_1",
+                "sql": null,
+                "table": "ticket_comments",
+                "type": "index"
+              },
+              {
+                "name": "sqlite_autoindex_ticket_comments_2",
+                "sql": null,
+                "table": "ticket_comments",
+                "type": "index"
+              },
+              {
+                "name": "ticket_comments_visible",
+                "sql": "CREATE INDEX ticket_comments_visible ON ticket_comments(ticket_number, sequence DESC) WHERE deleted_at IS NULL",
+                "table": "ticket_comments",
+                "type": "index"
+              },
+              {
+                "name": "ticket_activity",
+                "sql": "CREATE TABLE ticket_activity (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  ticket_number INTEGER NOT NULL REFERENCES tickets(number),\n  operation_key TEXT NOT NULL,\n  payload_json TEXT NOT NULL\n) STRICT",
+                "table": "ticket_activity",
+                "type": "table"
+              },
+              {
+                "name": "ticket_activity_page",
+                "sql": "CREATE INDEX ticket_activity_page ON ticket_activity(ticket_number, sequence DESC)",
+                "table": "ticket_activity",
+                "type": "index"
+              },
+              {
+                "name": "ticket_operations",
+                "sql": "CREATE TABLE ticket_operations (\n  operation_key TEXT PRIMARY KEY,\n  fingerprint TEXT NOT NULL,\n  result_json TEXT NOT NULL\n) STRICT",
+                "table": "ticket_operations",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_ticket_operations_1",
+                "sql": null,
+                "table": "ticket_operations",
+                "type": "index"
+              }
+            ],
+            "tables": {
+              "sqlite_sequence": [],
+              "ticket_activity": [],
+              "ticket_comments": [],
+              "ticket_labels": [],
+              "ticket_links": [],
+              "ticket_meta": [
+                [
+                  1,
+                  "{{uuid}}",
+                  0
+                ]
+              ],
+              "ticket_operations": [],
+              "tickets": []
+            },
+            "userVersion": 1
+          },
+          "workspace/workspace-version.json": {
+            "kind": "json",
+            "mode": "0600",
+            "value": {
+              "version": 10
+            }
+          }
+        }
+      },
+      "noise": [
+        "$.files[\"config/auth-sessions.json\"].value.sessions[0].sessionId"
+      ]
     }
   ]
 }

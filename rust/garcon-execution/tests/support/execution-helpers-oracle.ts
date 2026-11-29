@@ -252,7 +252,10 @@ export async function acceptedInputHandlerTrace(spec: any) {
           log('run', content, options.turnId, 'userMessagePresentation' in options);
           if (dispatch) await dispatch(reservation.executionAdmission as any);
         } catch (error) {
-          if (beforeFailure) await beforeFailure(error);
+          if (beforeFailure) {
+            try { await beforeFailure(error); }
+            finally { if (spec.mode === 'runInitial') log('release-after-run'); }
+          }
           throw error;
         }
       },

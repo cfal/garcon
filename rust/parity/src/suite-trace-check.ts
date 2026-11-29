@@ -1,0 +1,85 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { readKnownDifferences, type KnownDifference } from './known-differences.js';
+import { broadcastExclusions, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
+import { compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
+import { isObject, parseJsonPath, type Json } from './wildcard.js';
+
+type TraceRegression = Pick<TraceDifference, 'suite' | 'test'> & Pick<TraceDifference['difference'], 'path' | 'expected' | 'actual'>;
+
+interface SuiteTraces {
+  goldens: Traces;
+  known: readonly KnownDifference[];
+  exclusions: readonly TraceExclusion[];
+  regressions?: readonly TraceRegression[];
+}
+
+export async function loadSuiteTraces(repoRoot: string, lane: string): Promise<SuiteTraces | undefined> {
+  const inventory = JSON.parse(await readFile(join(repoRoot, 'rust/parity/suite-trace-regressions.json'), 'utf8')) as {
+    lanes: Readonly<Record<string, readonly TraceRegression[]>>;
+  };
+  const entries = inventory.lanes[lane] ?? [];
+  const goldens = await readTraces(join(repoRoot, 'rust/parity/suite-traces', lane), 'json');
+  const keys = new Set<string>();
+  for (const entry of entries) {
+    const key = JSON.stringify([entry.suite, entry.test]);
+    if (keys.has(key) || !Object.hasOwn(goldens.get(entry.suite) ?? {}, entry.test)) {
+      throw new Error(`Duplicate or missing golden for trace regression: ${entry.suite} > ${entry.test}`);
+    }
+    keys.add(key);
+  }
+  if (!goldens.size) return;
+  const [known, exclusions] = await Promise.all([readKnownDifferences(repoRoot), readTraceExclusions(repoRoot)]);
+  return { goldens, known: known.filter(entry => entry.path.startsWith('$.broadcast')), exclusions: broadcastExclusions(exclusions),
+    regressions: entries };
+}
+
+export function compareSuiteTrace(
+  suite: string, goldens: SuiteTraces, actual: Traces, controller: 'original' | 'rust',
+) {
+  const expected = goldens.goldens.get(suite);
+  if (!expected) throw new Error(`No golden trace for ${suite}.`);
+  return compareTraces(new Map([[suite, expected]]), actual,
+    controller === 'rust' ? goldens.known : [], goldens.exclusions);
+}
+
+export function trackTraceRegressions(comparison: ReturnType<typeof compareSuiteTrace>, suite: string,
+  fixtures: SuiteTraces, controller: 'original' | 'rust') {
+  const listed = new Map((controller === 'rust' ? fixtures.regressions ?? [] : [])
+    .filter(entry => entry.suite === suite).map(entry => [entry.test, entry]));
+  const open: TraceDifference[] = [];
+  const unexpected: TraceDifference[] = [];
+  for (const problem of comparison.problems) {
+    const { test, difference } = problem;
+    const entry = problem.suite === suite ? listed.get(test) : undefined;
+    if (entry && entry.path === difference.path && entry.expected === difference.expected && entry.actual === difference.actual) {
+      open.push(problem);
+    } else {
+      unexpected.push(problem);
+    }
+    if (entry) listed.delete(test);
+  }
+  return { open, unexpected, stale: [...listed.values()] };
+}
+
+export function traceContext(value: Json | undefined, path: string): string {
+  const parts = parseJsonPath(path);
+  let context: Json[] | undefined;
+  let offset = 0;
+  let cursor = 0;
+  for (const part of parts) {
+    if (Array.isArray(value) && typeof part === 'number') {
+      if (!context) {
+        offset = Math.max(0, part - 2);
+        cursor = part;
+        context = value.slice(offset, part + 3);
+      }
+      value = value.at(part);
+    } else {
+      value = typeof part === 'string' && isObject(value) ? value[part] : undefined;
+    }
+  }
+  if (!context && Array.isArray(value)) context = value.slice(0, 5);
+  if (!context) return value === undefined ? '(absent)' : JSON.stringify(value).slice(0, 300);
+  return context.map((event, index) => `${offset + index === cursor ? '*' : ' '} ${offset + index}: ${JSON.stringify(event).slice(0, 300)}`).join('\n');
+}

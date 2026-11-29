@@ -43,6 +43,10 @@ export interface ScenarioStep {
   ws?: WebSocketStep;
 }
 
+// The case after a scenario's steps that holds what the stopped server left
+// in config/ and workspace/. No step can take its name.
+export const DISK_SNAPSHOT = 'disk-snapshot';
+
 export interface Scenario {
   name: string;
   description: string;
@@ -64,7 +68,7 @@ export interface Scenario {
 
 const SCENARIO_DIRECTORY = 'rust/parity/scenarios';
 
-function assertScenario(value: unknown, file: string): asserts value is Scenario {
+export function assertScenario(value: unknown, file: string): asserts value is Scenario {
   const scenario = value as Partial<Scenario>;
   if (typeof scenario?.name !== 'string' || !Array.isArray(scenario.steps)) {
     throw new Error(`${file}: a scenario needs a name and steps`);
@@ -104,6 +108,7 @@ function assertScenario(value: unknown, file: string): asserts value is Scenario
       && (step.http.waitForModelRequest !== true || modelFixture !== 'openai-sse')) {
       throw new Error(`${file}: ${step.name}: waitForModelRequest requires the openai-sse fixture`);
     }
+    if (step.name === DISK_SNAPSHOT) throw new Error(`${file}: ${step.name} is reserved for the disk snapshot case`);
     if (names.has(step.name)) throw new Error(`${file}: duplicate step ${step.name}`);
     names.add(step.name);
   }

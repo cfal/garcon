@@ -28,12 +28,20 @@ pub struct NativeProvider {
     pub publishers: RefCell<Vec<AgentRuntimePublisher>>,
     pub aborts: Cell<usize>,
     pub start_pause: Cell<Option<StartPause>>,
+    pub resume_pause: Cell<Option<ResumePause>>,
+    pub resumes_started: Cell<usize>,
 }
 
 pub struct StartPause {
     pub publish_session: bool,
     pub entered: oneshot::Sender<()>,
     pub release: oneshot::Receiver<()>,
+}
+
+pub struct ResumePause {
+    pub entered: oneshot::Sender<()>,
+    pub release: oneshot::Receiver<()>,
+    pub observed_cancellation: oneshot::Sender<bool>,
 }
 
 struct Silent;
@@ -110,10 +118,20 @@ impl AgentRuntimeExecution for NativeProvider {
 
     async fn resume(
         &self,
-        _: AgentRuntimeResumeRequest,
+        request: AgentRuntimeResumeRequest,
         _: AgentRuntimePublisher,
     ) -> ExecutorResult<()> {
-        panic!("unexpected resume")
+        let pause = self.resume_pause.take().expect("unexpected resume");
+        pause.entered.send(()).unwrap();
+        pause.release.await.unwrap();
+        let cancelled = request.context.admission.signal().is_cancelled();
+        pause.observed_cancellation.send(cancelled).unwrap();
+        if cancelled {
+            return Err(garcon_base::errors::abort_error());
+        }
+        request.context.admission.mark_started().await?;
+        self.resumes_started.update(|count| count + 1);
+        Ok(())
     }
 
     async fn abort(&self, _: &str) -> ExecutorResult<bool> {

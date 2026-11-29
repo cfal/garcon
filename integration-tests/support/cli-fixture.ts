@@ -4,6 +4,7 @@ import { cliRuntimeFile, type RuntimeKind } from '../../common/cli-runtime-paths
 import { parseCliRuntimeDescriptor } from '../../common/server-runtime.js';
 import { cliEnvironment } from './cli-environment.js';
 import { withIntegrationFixture, type IntegrationFixture, type IntegrationFixtureOptions } from './integration-fixture.js';
+import { recordSuiteLaunch } from './suite-launch-evidence.js';
 
 export type { IntegrationFixture, IntegrationFixtureOptions } from './integration-fixture.js';
 
@@ -35,6 +36,7 @@ export async function runCli(
   arguments_: readonly string[],
   runtime = cliRuntime(fixture),
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const implementation = process.env.GARCON_TEST_RUST_CLI_BINARY ? 'rust' : 'original';
   const child = Bun.spawn({
     cmd: [...cliCommand(), ...cliConnectionArguments(fixture, runtime), ...arguments_],
     cwd: REPO_ROOT,
@@ -48,6 +50,7 @@ export async function runCli(
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
+  await recordSuiteLaunch('cli', implementation);
   return { exitCode, stdout, stderr };
 }
 

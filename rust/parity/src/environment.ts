@@ -1,4 +1,4 @@
-import { chmod, copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Deferred, withTimeout } from '../../../integration-tests/support/deferred.js';
@@ -35,7 +35,14 @@ export interface ParityCredentials {
 export interface ServerBuild {
   label: string;
   command: string[];
+  // How long to let the controller's deferred writes land before it is
+  // stopped after a scenario. The chat registry saves up to a second after
+  // its last change; waiting that long shows whether the save came without a
+  // shutdown to flush it.
+  settleMs?: number;
 }
+
+const DEFERRED_WRITE_SETTLE_MS = 1_200;
 
 export interface StartedServer {
   origin: string;
@@ -51,7 +58,15 @@ export interface StartedServer {
   startupMs: number;
   waitForModelRequest?(): Promise<void>;
   releaseModelResponse?(): void;
+  // `[value, placeholder]`: values the harness made for this start, which a
+  // recording shows under the placeholder wherever the server keeps them.
+  fixture: ReadonlyArray<readonly [string, string]>;
   logs(): string;
+  // Stops the process and waits for its exit, forcing it after ten seconds
+  // when it ignores the signal. Resolves to whether it stopped on its own.
+  shutdown(): Promise<boolean>;
+  // Removes the directories. The process must have stopped first.
+  dispose(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -78,11 +93,11 @@ export interface ServerOptions {
 // The original is the TypeScript controller, started exactly as `bun run
 // start` does. Every build under test receives the same arguments.
 export function originalBuild(): ServerBuild {
-  return { label: 'original', command: [process.execPath, 'server/main.ts'] };
+  return { label: 'original', command: [process.execPath, 'server/main.ts'], settleMs: DEFERRED_WRITE_SETTLE_MS };
 }
 
 export function commandBuild(command: string): ServerBuild {
-  return { label: command, command: command.split(/\s+/).filter(Boolean) };
+  return { label: command, command: command.split(/\s+/).filter(Boolean), settleMs: DEFERRED_WRITE_SETTLE_MS };
 }
 
 // The modes the original gives its own files and directories, so that a
@@ -225,17 +240,28 @@ async function seedModelFixture(dirs: ParityDirectories, model: FakeChatCompleti
   return turn;
 }
 
+// The secrets the fixture account was written with. The server signs its
+// sessions with one and checks passwords against the other, so each must
+// survive every rewrite of the file unless a route replaces it.
+async function fixtureSecrets(configDir: string): Promise<Array<readonly [string, string]>> {
+  const stored = JSON.parse(await readFile(join(configDir, 'auth.json'), 'utf8')) as Record<string, unknown>;
+  return ['passwordHash', 'jwtSecret']
+    .filter((key) => typeof stored[key] === 'string')
+    .map((key): readonly [string, string] => [stored[key] as string, `{{${key}}}`]);
+}
+
 export async function startServer(repoRoot: string, build: ServerBuild, options: ServerOptions = {}): Promise<StartedServer> {
   const dirs = await createDirectories();
   const unprovisioned = options.account === 'none';
   let model: FakeChatCompletionsModel | undefined;
   let heldTurn: HeldChatCompletionsTurn | undefined;
-  const { path, credentials, fallbackLogPath } = await (async () => {
+  const { path, credentials, fallbackLogPath, fixture } = await (async () => {
     const path = await createToolPath(dirs.root);
     // A fixed username keeps recorded responses that echo it comparable.
     const credentials = unprovisioned
       ? { username: 'parity', password: '' }
       : await prepareFixtureAuth(dirs.configDir, 'parity');
+    const fixture: Array<readonly [string, string]> = unprovisioned ? [] : await fixtureSecrets(dirs.configDir);
     if (options.projectFixture) await seedProjectFixture(repoRoot, dirs, path, options.projectFixture);
     if (options.terminalFixture === 'quiet-shell') {
       await copyFile(join(repoRoot, 'rust/parity/fixtures/quiet-terminal.sh'), join(path, 'quiet-terminal'));
@@ -248,7 +274,9 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     }
     const fallbackLogPath = join(dirs.root, 'fallback.log');
     await writeFile(fallbackLogPath, '');
-    return { path, credentials, fallbackLogPath };
+    // The loopback model the provider points at listens on a port of its own.
+    if (model) fixture.push([model.baseUrl, '{{modelOrigin}}']);
+    return { path, credentials, fallbackLogPath, fixture };
   })().catch(async (error: unknown) => {
     model?.stop();
     await rm(dirs.root, { recursive: true, force: true });
@@ -265,6 +293,9 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     ...(options.auth === 'disabled' ? ['--disable-auth'] : []),
   ];
   const spawnedAt = performance.now();
+  // A fixed umask keeps the mode of a file the server writes with default
+  // permissions the same on every machine.
+  const umask = process.umask(0o022);
   const child = Bun.spawn({
     cmd: [...build.command, ...args],
     cwd: repoRoot,
@@ -288,6 +319,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     stdout: 'pipe',
     stderr: 'pipe',
   });
+  process.umask(umask);
 
   let output = '';
   const ready = new Deferred<string>();
@@ -300,13 +332,19 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
   void pumpLines(child.stderr, 'stderr', onText, onLine);
   void child.exited.then((code) => ready.reject(new Error(`${build.label} exited with code ${code} before it was ready\n${output}`)));
 
-  const stop = async () => {
+  let stopping: Promise<boolean> | undefined;
+  const shutdown = (): Promise<boolean> => stopping ??= (async () => {
     child.kill('SIGTERM');
     const exited = await Promise.race([child.exited.then(() => true), Bun.sleep(10_000).then(() => false)]);
     if (!exited) child.kill('SIGKILL');
     await child.exited;
     model?.stop();
-    await rm(dirs.root, { recursive: true, force: true });
+    return exited;
+  })();
+  const dispose = () => rm(dirs.root, { recursive: true, force: true });
+  const stop = async () => {
+    await shutdown();
+    await dispose();
   };
 
   try {
@@ -325,6 +363,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       credentials,
       dirs,
       fallbackLogPath,
+      fixture,
       pid: child.pid,
       startupMs,
       ...(turn ? {
@@ -334,6 +373,8 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
         releaseModelResponse: turn.release,
       } : {}),
       logs: () => output,
+      shutdown,
+      dispose,
       stop,
     };
   } catch (error) {
