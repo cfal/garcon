@@ -7,7 +7,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
-| server/remote/transport/__tests__/bulk-connection.test.ts | 12 | unreviewed |  |
+| server/remote/transport/__tests__/bulk-connection.test.ts | 11 | unreviewed |  |
 | server/remote/transport/__tests__/cli-allowlist.test.ts | 1 | unreviewed |  |
 | server/remote/transport/__tests__/connection-url.test.ts | 4 | unreviewed |  |
 | server/remote/transport/__tests__/failure-reason.test.ts | 5 | unreviewed |  |
@@ -19,7 +19,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/remote/transport/__tests__/noise-transport.test.ts | 7 | unreviewed |  |
 | server/remote/transport/__tests__/rpc-admission.test.ts | 2 | unreviewed |  |
 | server/remote/transport/__tests__/rpc-call-bounds.test.ts | 5 | unreviewed |  |
-| server/remote/transport/__tests__/rpc-continuity.test.ts | 11 | unreviewed |  |
+| server/remote/transport/__tests__/rpc-continuity.test.ts | 10 | unreviewed |  |
 | server/remote/transport/__tests__/rpc-disconnect.test.ts | 3 | unreviewed |  |
 | server/remote/transport/__tests__/rpc-error-validation.test.ts | 2 | unreviewed |  |
 | server/remote/transport/__tests__/rpc-journal.test.ts | 10 | unreviewed |  |

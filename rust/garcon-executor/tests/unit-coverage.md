@@ -22,11 +22,11 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/remote/__tests__/git-rpc.test.ts | 10 | unreviewed |  |
 | server/remote/__tests__/integration-conformance.test.ts | 1 | unreviewed |  |
 | server/remote/__tests__/permission-timeout.test.ts | 1 | unreviewed |  |
-| server/remote/__tests__/producer-delivery.test.ts | 9 | unreviewed |  |
+| server/remote/__tests__/producer-delivery.test.ts | 8 | unreviewed |  |
 | server/remote/__tests__/provider-discovery.test.ts | 1 | unreviewed |  |
-| server/remote/__tests__/reconnect-hold.test.ts | 18 | unreviewed |  |
+| server/remote/__tests__/reconnect-hold.test.ts | 17 | unreviewed |  |
 | server/remote/__tests__/remote-deadlines.test.ts | 3 | unreviewed |  |
-| server/remote/__tests__/resource-lifecycle.test.ts | 5 | unreviewed |  |
+| server/remote/__tests__/resource-lifecycle.test.ts | 4 | unreviewed |  |
 | server/remote/__tests__/terminal-pressure.test.js | 3 | unreviewed |  |
 | server/remote/__tests__/terminals-rpc.test.js | 1 | unreviewed |  |
 | server/remote/__tests__/usage-rpc.test.ts | 4 | unreviewed |  |

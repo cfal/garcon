@@ -36,13 +36,131 @@ export interface CoverageReview {
 }
 
 const DECLARATION = /(?:^|[^\w$.])(?:test|it)(?:\.[a-zA-Z]+)*\s*(?:\(|`)/g;
+const REGEX_KEYWORDS = /^(?:await|case|delete|do|else|in|instanceof|new|of|return|typeof|void|yield)$/;
+const REGEX_OPENERS = new Set(['(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '']);
+const WHITESPACE = new Set([' ', '\t', '\n', '\r', '\f', '\v', ' ', '﻿']);
+// The global expression finds the next special character; the sticky ones match only at `lastIndex`.
+const NEXT_SPECIAL = /['"`{}/]/g;
+const STRING = /'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/y;
+const TEMPLATE_TEXT = /(?:\\.|[^`$]|\$(?!\{))*/y;
+const REGEX_LITERAL = /(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])*\//y;
+
+/** Runs a global or sticky expression from `index`: the next match, or one starting there, or null. */
+function at(expression: RegExp, source: string, index: number): RegExpExecArray | null {
+  expression.lastIndex = index;
+  return expression.exec(source);
+}
+
+/** Blanks string literals, template text, regular expressions and comments, keeping code and line breaks. */
+function codeOnly(source: string): string {
+  // The brace depths of the open template expressions; text and code alternate.
+  const templates: number[] = [];
+  let text = false;
+  let previous = '';
+  let index = 0;
+  let kept = 0;
+  let out = '';
+  // Moves to `to`, blanking everything but line breaks.
+  const skip = (to: number) => {
+    const stop = Math.min(to, source.length);
+    out += source.slice(kept, index) + source.slice(index, stop).replace(/[^\n]/g, ' ');
+    index = stop;
+    kept = stop;
+  };
+  while (index < source.length) {
+    if (text) {
+      const end = index + (at(TEMPLATE_TEXT, source, index)?.[0].length ?? 0);
+      skip(end);
+      if (source[index] === '`') {
+        skip(index + 1);
+        templates.pop();
+      } else if (source[index] === '$') {
+        templates.push(0);
+        skip(index + 2);
+      }
+      text = false;
+      continue;
+    }
+    const special = at(NEXT_SPECIAL, source, index);
+    if (!special) break;
+    const char = special[0];
+    // The last code character decides whether a slash starts a regular expression.
+    let before = special.index - 1;
+    while (before >= 0 && WHITESPACE.has(source[before])) before -= 1;
+    previous = before < 0 ? '' : source[before];
+    index = special.index;
+    if (char === '/') {
+      if (source[index + 1] === '/') {
+        const end = source.indexOf('\n', index);
+        skip(end < 0 ? source.length : end);
+        previous = '}';
+      } else if (source[index + 1] === '*') {
+        const end = source.indexOf('*/', index + 2);
+        skip(end < 0 ? source.length : end + 2);
+        previous = '}';
+      } else if (REGEX_OPENERS.has(previous) || REGEX_KEYWORDS.test(identifierBefore(source, index))) {
+        const literal = at(REGEX_LITERAL, source, index + 1);
+        // A slash that opens no regular expression is a division.
+        if (literal) skip(literal.index + literal[0].length);
+        else index += 1;
+      } else index += 1;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      const literal = at(STRING, source, index);
+      const end = source.indexOf('\n', index);
+      skip(literal ? literal.index + literal[0].length : end < 0 ? source.length : end);
+      previous = '"';
+      continue;
+    }
+    // The opening backtick stays: a tagged template is still a call.
+    if (char === '`') {
+      templates.push(0);
+      text = true;
+      index += 1;
+      continue;
+    }
+    if (char === '}' && templates.length > 0) {
+      if (templates.at(-1) === 0) {
+        // The expression of a template literal ends and its text resumes.
+        templates.pop();
+        skip(index + 1);
+        text = true;
+        continue;
+      }
+      templates[templates.length - 1] = Number(templates.at(-1)) - 1;
+    } else if (char === '{' && templates.length > 0) {
+      templates[templates.length - 1] = Number(templates.at(-1)) + 1;
+    }
+    index += 1;
+  }
+  return out + source.slice(kept);
+}
+
+function identifierBefore(source: string, end: number): string {
+  let start = end;
+  while (start > 0 && /\s/.test(source[start - 1])) start -= 1;
+  const word = start;
+  while (start > 0 && word - start < 10 && /[\w$]/.test(source[start - 1])) start -= 1;
+  return source.slice(start, word);
+}
+
+/** Returns the index of the slash that closes a regular expression, or null when the slash divides. */
+function regexEnd(source: string, start: number): number | null {
+  for (let cursor = start + 1; cursor < source.length && source[cursor] !== '\n';) {
+    if (source[cursor] === '\\') cursor += 2;
+    else if (source[cursor] === '[') {
+      do cursor += 1; while (cursor < source.length && source[cursor] !== ']' && source[cursor] !== '\n');
+      cursor += 1;
+    } else if (source[cursor] === '/') return cursor;
+    else cursor += 1;
+  }
+  return null;
+}
 
 /** Counts declared tests once per declaration; a parameterised table counts once. */
 export function countTests(source: string): number {
-  return source.split('\n').reduce(
-    (count, line) => count + (line.replace(/\/\/.*$/, '').match(DECLARATION)?.length ?? 0),
-    0,
-  );
+  return codeOnly(source).match(DECLARATION)?.length ?? 0;
 }
 
 export function isOriginalTestFile(file: string): boolean {

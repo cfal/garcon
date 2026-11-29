@@ -33,6 +33,22 @@ test('counts each declaration once and leaves comments and other calls alone', (
   expect(countTests('')).toBe(0);
 });
 
+test('counts declarations, not words inside titles, strings, regular expressions or comments', () => {
+  const source = [
+    'test(`a launch is not cut off at it (${dialer} dials)`, async () => {});',
+    'test("closes the reader and it (again)", () => {});',
+    "test('reports a permission decision without retrying it`, async () => {});",
+    'it.each([1, 2])("it (still one)", () => {});',
+    'test(`nested ${`it ( inside a nested template`} title`, () => {});',
+    "it('regex', () => { expect('it (').toMatch(/it \\(/); const ratio = width / it;",
+    '// test("commented", () => {});',
+    '/* it(`commented`, () => {}); */',
+    "it('string with test( and it\\'( escaped', () => {});",
+  ].join('\n');
+  expect(countTests(source)).toBe(7);
+  expect(countTests('const latest = latestTest("not a test"); return /test(/;')).toBe(0);
+});
+
 test('recognises only unit test files below the four original areas', () => {
   for (const file of [
     'cli/__tests__/args.test.ts', 'common/__tests__/json.test.js', 'server/__tests__/server.test.ts',

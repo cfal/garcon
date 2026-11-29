@@ -450,8 +450,9 @@ ports:
 - `Original file` is the repository path of a `*.test.*` or `*.spec.*` file
   under `server/**/__tests__`, `server-agents/**/__tests__`,
   `common/__tests__` or `cli/__tests__`. It appears in exactly one table.
-- `Tests` is the number of declarations in the file; an `it.each` table counts
-  once. The checker recounts the file, so the row changes with it.
+- `Tests` is the number of declarations in the file: a call or a tagged
+  template of `test` or `it`, an `it.each` table once. The checker recounts
+  the file, so the row changes with it.
 - `Status` is `tests` (Rust tests), `recording` (a directory under
   `tests/cases`), `suite` (an integration or scripted suite), `not applicable`
   (with the reason), or `unreviewed`, the state a row starts in.
