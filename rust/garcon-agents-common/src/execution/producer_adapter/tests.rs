@@ -16,6 +16,8 @@ use crate::execution::{
     runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget, runtime_rows},
 };
 
+mod binding_lifecycle;
+
 type Start = dyn Fn(
     AgentRuntimeStartRequest,
     AgentRuntimePublisher,
@@ -661,12 +663,25 @@ async fn aborts_only_the_closed_startup_and_normalizes_its_error() {
                     assert!(admission.borrow().as_ref().unwrap().is_cancelled());
                     assert_eq!(fixture.abortions.borrow().len(), usize::from(published));
                     release.send(()).unwrap();
-                    assert_code(start.await, AgentIntegrationErrorCode::STALE_RESOURCE);
+                    let rejected = start.await.unwrap_err();
+                    let rejected = rejected.downcast_ref::<AgentCallError>().unwrap();
+                    assert_eq!(rejected.code, AgentIntegrationErrorCode::STALE_RESOURCE);
+                    assert_eq!(
+                        rejected.outcome,
+                        garcon_interface::errors::AgentDeliveryOutcome::Rejected
+                    );
                     assert_eq!(
                         fixture.abortions.borrow().len(),
                         usize::from(published || !cooperative)
                     );
                     assert_eq!(fixture.events.borrow().len(), usize::from(published));
+                    assert!(
+                        fixture
+                            .abortions
+                            .borrow()
+                            .iter()
+                            .all(|id| id == "closed-session")
+                    );
                 }
             }
         })
@@ -956,6 +971,10 @@ async fn a_late_permission_fact_cannot_restore_authority_or_steering() {
             .collect::<Vec<_>>(),
         ["session", "steerable", "run-ended", "permission"]
     );
+    assert_eq!(wire[1]["runId"], "run-1");
+    assert_eq!(wire[3]["runId"], "run-1");
+    assert_eq!(wire[3]["lifecycle"]["kind"], "requested");
+    assert_eq!(wire[3]["lifecycle"]["permissionOccurrenceId"], "late");
     let request = response(&fixture.events.borrow()[3]);
     assert_code(
         fixture.adapter.respond(request, None).await,
@@ -1000,6 +1019,7 @@ async fn resume_returns_a_handle_before_native_settlement_and_cancels_before_abo
                 .resume_with_admission(resume(&fixture.source), None, Some(caller.clone()))
                 .await
                 .unwrap();
+            let retired = handle.clone();
             assert!(!admission.borrow().as_ref().unwrap().is_cancelled());
             assert!(!fixture.adapter.abort(handle, None).await.unwrap());
             caller.signal.cancel();
@@ -1010,6 +1030,24 @@ async fn resume_returns_a_handle_before_native_settlement_and_cancels_before_abo
             assert_eq!(events[0]["type"], "run-ended");
             assert_eq!(events[0]["outcome"], "failed");
             assert_eq!(events[0]["error"]["message"], "The operation was aborted.");
+
+            let next_admission = Rc::new(RefCell::new(None));
+            fixture.runtime.resume.replace(Rc::new({
+                let next_admission = next_admission.clone();
+                move |request, _| {
+                    next_admission.replace(Some(request.context.admission.signal().clone()));
+                    Box::pin(async { Ok(()) })
+                }
+            }));
+            let mut next = resume(&fixture.source);
+            next.context.run_id = "run-2".into();
+            let successor = fixture.adapter.resume(next, None).await.unwrap();
+            assert_ne!(retired, successor);
+            assert_code(
+                fixture.adapter.abort(retired, None).await,
+                AgentIntegrationErrorCode::STALE_RESOURCE,
+            );
+            assert!(!next_admission.borrow().as_ref().unwrap().is_cancelled());
         }))
         .await
         .unwrap();
@@ -1079,6 +1117,10 @@ async fn run_existing_and_a_replacement_keep_their_exact_publishers() {
         .await
         .unwrap();
     assert_eq!(result.1, "done");
+    assert_eq!(
+        fixture.events.borrow()[0].binding,
+        fixture.source.context.producer_binding
+    );
     assert_eq!(
         fixture.wire_events()[0]["rows"][0]["message"]["content"],
         "compacted"
