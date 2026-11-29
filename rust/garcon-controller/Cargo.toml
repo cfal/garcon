@@ -32,8 +32,11 @@ url.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+futures.workspace = true
+garcon-agents-common = { path = "../garcon-agents-common" }
 garcon-cases.workspace = true
 garcon-link.workspace = true
+rusqlite.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

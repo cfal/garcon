@@ -735,6 +735,7 @@ async fn bind_listener(
 
 #[cfg(test)]
 mod tests {
+    mod agent_command_faults;
     mod share_shutdown;
     mod stalled_handoff;
 
