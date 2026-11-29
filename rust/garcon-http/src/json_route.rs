@@ -1,9 +1,35 @@
-use bytes::Bytes;
-use http::header::{CONTENT_TYPE, HeaderValue};
-use http::{Response, StatusCode};
-use serde::Serialize;
+use std::error::Error;
 
-use super::http_route_types::RouteResponse;
+use bytes::{Buf, Bytes};
+use garcon_base::{
+    errors::ErrorInput,
+    http_body::{JsonBodyError, parse_json_body},
+    http_error::json_error_from_unknown,
+};
+use garcon_interface::resources::ExecutorResult;
+use http::header::{CONTENT_TYPE, HeaderValue};
+use http::{Request, Response, StatusCode};
+use hyper::body::Body;
+use serde::Serialize;
+use serde_json::Value;
+
+use super::http_route_types::{RouteResponse, RouteResult};
+
+/// Leaves malformed JSON for the router to map, without hiding body read failures.
+pub async fn read_json_body(
+    request: Request<impl Body<Data: Buf, Error = Box<dyn Error + Send + Sync>>>,
+) -> ExecutorResult<Value> {
+    match parse_json_body(request).await {
+        Ok(body) => Ok(body),
+        Err(JsonBodyError::Malformed(error)) => Err(error.into()),
+        Err(JsonBodyError::Read(error)) => Err(error),
+    }
+}
+
+/// Replies with the shared HTTP status and redaction policy for erased errors.
+pub fn unknown_error_response(error: &(dyn Error + 'static)) -> RouteResult {
+    Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None)?.map(Some))
+}
 
 pub fn json_response(
     status: StatusCode,
@@ -16,4 +42,41 @@ pub fn json_response(
         HeaderValue::from_static("application/json;charset=utf-8"),
     );
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use garcon_base::http_body::MalformedJsonError;
+    use http_body_util::StreamBody;
+    use hyper::body::Frame;
+
+    use super::*;
+
+    fn json_request<B>(body: B) -> Request<B> {
+        Request::builder()
+            .header(CONTENT_TYPE, "application/json")
+            .body(body)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn distinguishes_malformed_json_from_a_body_read_error() {
+        let body =
+            crate::listener::RequestBody::buffered(Bytes::from_static(b"{"), Default::default());
+        let malformed = read_json_body(json_request(body)).await.unwrap_err();
+        assert!(malformed.is::<MalformedJsonError>());
+
+        let read = Box::new(io::Error::new(io::ErrorKind::UnexpectedEof, "test error"))
+            as Box<dyn Error + Send + Sync>;
+        let stream = futures::stream::iter([Err::<Frame<Bytes>, _>(read)]);
+        let read = read_json_body(json_request(StreamBody::new(stream)))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            read.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+    }
 }
