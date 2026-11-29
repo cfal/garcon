@@ -212,6 +212,13 @@ async fn run_front_door(config: FrontDoorConfig) -> std::io::Result<ExitCode> {
 
 fn main() -> ExitCode {
     if std::env::var_os("GARCON_RS_CONTROLLER").is_some_and(|mode| mode == "native") {
+        let mut args = std::env::args().skip(1);
+        if args.next().as_deref() == Some("executor") {
+            // SAFETY: native dispatch has not started a runtime or any threads.
+            let startup =
+                unsafe { garcon_executor::cli::install_runtime_environment(args.collect()) };
+            return garcon_executor::cli::run(startup);
+        }
         // SAFETY: native dispatch runs before either mode starts a runtime or any threads.
         let startup = unsafe { garcon_controller::server::install_runtime_environment() };
         return native_controller::run(startup);

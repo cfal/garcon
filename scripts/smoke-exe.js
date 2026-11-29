@@ -342,6 +342,10 @@ async function run() {
   if (cliHelp.exitCode !== 0 || !cliHelp.stdout.toString().startsWith('Usage:\n  garcon-cli')) {
     throw new Error(`CLI executable help smoke check failed for ${executablePaths.cli}.`);
   }
+  const executorHelp = Bun.spawnSync([...executorCommand, '--help']);
+  if (executorHelp.exitCode !== 0 || !executorHelp.stdout.toString().includes('garcon executor connection-url')) {
+    throw new Error(`Executor help smoke check failed for ${executorCommand.join(' ')}.`);
+  }
 
   const fixtureDir = await mkdtemp(path.join(os.tmpdir(), 'garcon-exe-smoke-'));
   const workspaceDir = path.join(fixtureDir, 'workspace');
