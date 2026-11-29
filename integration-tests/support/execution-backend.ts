@@ -6,6 +6,7 @@ import { withTimeout } from './deferred.js';
 import { BoundedLog } from './bounded-log.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
 import { parseExecutors, type ExecutorConnection } from '../../common/executors.js';
+import { recordSuiteLaunch } from './suite-launch-evidence.js';
 
 export type ExecutionBackend = 'in-process' | 'remote-controller-dials' | 'remote-executor-dials';
 
@@ -99,6 +100,7 @@ export class ExecutorProcess {
     readonly environment: Record<string, string>;
     readonly connection: { readonly kind: 'listen'; readonly port: number; readonly bindAddress?: string } | { readonly kind: 'dial'; readonly url: string };
   }): Promise<ExecutorProcess> {
+    const implementation = process.env.GARCON_TEST_WORKER ?? 'original';
     const launch = executorLaunch(input.repoRoot);
     const env = isolatedEnvironment(input.directories.home, { ...input.environment, ...launch.environment });
     await mkdir(env.TMPDIR, { recursive: true });
@@ -111,7 +113,14 @@ export class ExecutorProcess {
       cwd: input.repoRoot, env: { ...env, GARCON_CONTROLLER_URL: input.connection.kind === 'dial' ? input.connection.url : '' },
       stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
     });
-    return new ExecutorProcess(child, { ...launch, repoRoot: input.repoRoot, configDir: input.directories.config });
+    const worker = new ExecutorProcess(child, { ...launch, repoRoot: input.repoRoot, configDir: input.directories.config });
+    try {
+      await recordSuiteLaunch('worker', implementation);
+      return worker;
+    } catch (error) {
+      await worker.stop().catch(() => undefined);
+      throw error;
+    }
   }
 
   get logs(): readonly string[] { return this.#logs.values(); }

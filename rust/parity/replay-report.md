@@ -2,110 +2,111 @@
 
 Build: `garcon-server`
 
-Passed: 12774/12774 cases
-Matched natively: 122/12774 cases
-Matched via fallback: 12652/12774 cases
-Unported: 0/12774 cases
-Blocked by an unported step: 0/12774 cases
-After an unported write: 0/12774 cases
-Mismatching: 0/12774 cases
+Passed: 12869/12869 cases
+Matched natively: 123/12869 cases
+Matched via fallback: 12746/12869 cases
+Unported: 0/12869 cases
+Blocked by an unported step: 0/12869 cases
+After an unported write: 0/12869 cases
+Mismatching: 0/12869 cases
+Disk snapshots matched: 95/95 scenarios
 
 ## Scenarios
 
 | scenario | passed | matched natively | unported | blocked | after an unported write | mismatching |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| agent-cli-updates | 51/51 | 0/51 | 0 | 0 | 0 | 0 |
-| agents | 351/351 | 0/351 | 0 | 0 | 0 | 0 |
-| api-provider-deletion-references | 6/6 | 0/6 | 0 | 0 | 0 | 0 |
-| api-provider-probes | 3/3 | 0/3 | 0 | 0 | 0 | 0 |
-| api-providers-management | 3/3 | 0/3 | 0 | 0 | 0 | 0 |
-| api-providers-seeded | 371/371 | 0/371 | 0 | 0 | 0 | 0 |
-| api-providers | 458/458 | 0/458 | 0 | 0 | 0 | 0 |
-| api-session | 196/196 | 0/196 | 0 | 0 | 0 | 0 |
-| auth-count-limit | 71/71 | 0/71 | 0 | 0 | 0 | 0 |
-| auth-credentials | 28/28 | 0/28 | 0 | 0 | 0 | 0 |
-| auth-disabled-provisioned | 48/48 | 0/48 | 0 | 0 | 0 | 0 |
-| auth-disabled | 48/48 | 0/48 | 0 | 0 | 0 | 0 |
-| auth-login | 19/19 | 0/19 | 0 | 0 | 0 | 0 |
-| auth-logout | 4/4 | 0/4 | 0 | 0 | 0 | 0 |
-| auth-password | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
-| auth-register | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
-| auth-seeded | 18/18 | 0/18 | 0 | 0 | 0 | 0 |
-| auth-setup | 32/32 | 0/32 | 0 | 0 | 0 | 0 |
-| auth-surrogate-register | 2/2 | 0/2 | 0 | 0 | 0 | 0 |
-| auth-surrogate-username | 2/2 | 0/2 | 0 | 0 | 0 | 0 |
-| auth-username | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
-| chat-archive | 19/19 | 0/19 | 0 | 0 | 0 | 0 |
-| chat-boards-count-limit | 43/43 | 0/43 | 0 | 0 | 0 | 0 |
-| chat-boards-seeded | 142/142 | 0/142 | 0 | 0 | 0 | 0 |
-| chat-boards | 365/365 | 0/365 | 0 | 0 | 0 | 0 |
-| chat-canvases-count-limit | 43/43 | 0/43 | 0 | 0 | 0 | 0 |
-| chat-canvases-seeded | 131/131 | 0/131 | 0 | 0 | 0 | 0 |
-| chat-canvases-size-limits | 18/18 | 0/18 | 0 | 0 | 0 | 0 |
-| chat-canvases | 525/525 | 0/525 | 0 | 0 | 0 | 0 |
-| chat-clear-seeded | 8/8 | 0/8 | 0 | 0 | 0 | 0 |
-| chat-controls-seeded | 26/26 | 0/26 | 0 | 0 | 0 | 0 |
-| chat-order | 31/31 | 0/31 | 0 | 0 | 0 | 0 |
-| chat-parent | 8/8 | 0/8 | 0 | 0 | 0 | 0 |
-| chat-queue-seeded | 27/27 | 0/27 | 0 | 0 | 0 | 0 |
-| chat-read-seeded | 21/21 | 0/21 | 0 | 0 | 0 | 0 |
-| chat-run-reload-seeded | 17/17 | 0/17 | 0 | 0 | 0 | 0 |
-| chat-start-seeded | 4/4 | 0/4 | 0 | 0 | 0 | 0 |
-| chat-tags | 547/547 | 0/547 | 0 | 0 | 0 | 0 |
-| chat-transcript-seeded | 31/31 | 0/31 | 0 | 0 | 0 | 0 |
-| commands | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
-| duplicate-http-headers | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
-| executor-files | 36/36 | 0/36 | 0 | 0 | 0 | 0 |
-| executor-terminals | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
-| executors-connection | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
-| executors-seeded | 271/271 | 0/271 | 0 | 0 | 0 | 0 |
-| executors | 600/600 | 0/600 | 0 | 0 | 0 | 0 |
-| exhausted-revisions | 243/243 | 0/243 | 0 | 0 | 0 | 0 |
-| folders-seeded | 81/81 | 0/81 | 0 | 0 | 0 | 0 |
-| folders | 112/112 | 0/112 | 0 | 0 | 0 | 0 |
-| fork-handoff | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
-| generation-actions | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
-| gh | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
-| git-generation | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
-| git-repository | 29/29 | 0/29 | 0 | 0 | 0 | 0 |
-| git-review | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
-| handoff-artifact | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
-| handoff-continuation | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
-| models | 299/299 | 0/299 | 0 | 0 | 0 | 0 |
-| preamble-selection | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
-| preambles-count-limit | 25/25 | 0/25 | 0 | 0 | 0 | 0 |
-| preambles-seeded | 102/102 | 0/102 | 0 | 0 | 0 | 0 |
-| preambles-size-limits | 100/100 | 0/100 | 0 | 0 | 0 | 0 |
-| preambles | 620/620 | 0/620 | 0 | 0 | 0 | 0 |
-| projects-seeded | 108/108 | 0/108 | 0 | 0 | 0 | 0 |
-| projects | 212/212 | 0/212 | 0 | 0 | 0 | 0 |
-| pull-request-reviews | 17/17 | 0/17 | 0 | 0 | 0 | 0 |
-| runtime | 155/155 | 0/155 | 0 | 0 | 0 | 0 |
-| saved-searches-seeded | 146/146 | 0/146 | 0 | 0 | 0 | 0 |
-| saved-searches | 170/170 | 0/170 | 0 | 0 | 0 | 0 |
-| scheduled-prompts-seeded | 91/91 | 0/91 | 0 | 0 | 0 | 0 |
-| scheduled-prompts-size-limits | 59/59 | 0/59 | 0 | 0 | 0 | 0 |
-| scheduled-prompts | 776/776 | 0/776 | 0 | 0 | 0 | 0 |
-| search-transcript-disabled | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
-| settings-shell | 7/7 | 0/7 | 0 | 0 | 0 | 0 |
-| shared-representations | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
-| shares-export | 32/32 | 0/32 | 0 | 0 | 0 | 0 |
-| snippets-count-limit | 49/49 | 0/49 | 0 | 0 | 0 | 0 |
-| snippets-seeded | 215/215 | 0/215 | 0 | 0 | 0 | 0 |
-| snippets-size-limits | 30/30 | 0/30 | 0 | 0 | 0 | 0 |
-| snippets | 663/663 | 0/663 | 0 | 0 | 0 | 0 |
-| static-assets-base-path | 77/77 | 9/77 | 0 | 0 | 0 | 0 |
-| static-assets-duplicate-encoding | 2/2 | 2/2 | 0 | 0 | 0 | 0 |
-| static-assets | 367/367 | 111/367 | 0 | 0 | 0 | 0 |
-| telegram-seeded | 62/62 | 0/62 | 0 | 0 | 0 | 0 |
-| telegram-token-test | 15/15 | 0/15 | 0 | 0 | 0 | 0 |
-| telegram | 87/87 | 0/87 | 0 | 0 | 0 | 0 |
-| terminals | 243/243 | 0/243 | 0 | 0 | 0 | 0 |
-| ticket-source | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
-| tickets-mutations | 857/857 | 0/857 | 0 | 0 | 0 | 0 |
-| tickets-surrogates | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
-| tickets | 979/979 | 0/979 | 0 | 0 | 0 | 0 |
-| usage | 282/282 | 0/282 | 0 | 0 | 0 | 0 |
-| websocket-session | 32/32 | 0/32 | 0 | 0 | 0 | 0 |
-| workspace-seeded | 64/64 | 0/64 | 0 | 0 | 0 | 0 |
-| workspace | 537/537 | 0/537 | 0 | 0 | 0 | 0 |
+| agent-cli-updates | 52/52 | 0/52 | 0 | 0 | 0 | 0 |
+| agents | 352/352 | 0/352 | 0 | 0 | 0 | 0 |
+| api-provider-deletion-references | 7/7 | 0/7 | 0 | 0 | 0 | 0 |
+| api-provider-probes | 4/4 | 0/4 | 0 | 0 | 0 | 0 |
+| api-providers-management | 4/4 | 0/4 | 0 | 0 | 0 | 0 |
+| api-providers-seeded | 372/372 | 0/372 | 0 | 0 | 0 | 0 |
+| api-providers | 459/459 | 0/459 | 0 | 0 | 0 | 0 |
+| api-session | 197/197 | 0/197 | 0 | 0 | 0 | 0 |
+| auth-count-limit | 72/72 | 0/72 | 0 | 0 | 0 | 0 |
+| auth-credentials | 29/29 | 0/29 | 0 | 0 | 0 | 0 |
+| auth-disabled-provisioned | 49/49 | 0/49 | 0 | 0 | 0 | 0 |
+| auth-disabled | 49/49 | 0/49 | 0 | 0 | 0 | 0 |
+| auth-login | 20/20 | 0/20 | 0 | 0 | 0 | 0 |
+| auth-logout | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
+| auth-password | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
+| auth-register | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
+| auth-seeded | 19/19 | 0/19 | 0 | 0 | 0 | 0 |
+| auth-setup | 33/33 | 0/33 | 0 | 0 | 0 | 0 |
+| auth-surrogate-register | 3/3 | 0/3 | 0 | 0 | 0 | 0 |
+| auth-surrogate-username | 3/3 | 0/3 | 0 | 0 | 0 | 0 |
+| auth-username | 15/15 | 0/15 | 0 | 0 | 0 | 0 |
+| chat-archive | 20/20 | 0/20 | 0 | 0 | 0 | 0 |
+| chat-boards-count-limit | 44/44 | 0/44 | 0 | 0 | 0 | 0 |
+| chat-boards-seeded | 143/143 | 0/143 | 0 | 0 | 0 | 0 |
+| chat-boards | 366/366 | 0/366 | 0 | 0 | 0 | 0 |
+| chat-canvases-count-limit | 44/44 | 0/44 | 0 | 0 | 0 | 0 |
+| chat-canvases-seeded | 132/132 | 0/132 | 0 | 0 | 0 | 0 |
+| chat-canvases-size-limits | 19/19 | 0/19 | 0 | 0 | 0 | 0 |
+| chat-canvases | 526/526 | 0/526 | 0 | 0 | 0 | 0 |
+| chat-clear-seeded | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
+| chat-controls-seeded | 27/27 | 0/27 | 0 | 0 | 0 | 0 |
+| chat-order | 32/32 | 0/32 | 0 | 0 | 0 | 0 |
+| chat-parent | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
+| chat-queue-seeded | 28/28 | 0/28 | 0 | 0 | 0 | 0 |
+| chat-read-seeded | 22/22 | 0/22 | 0 | 0 | 0 | 0 |
+| chat-run-reload-seeded | 18/18 | 0/18 | 0 | 0 | 0 | 0 |
+| chat-start-seeded | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
+| chat-tags | 548/548 | 0/548 | 0 | 0 | 0 | 0 |
+| chat-transcript-seeded | 32/32 | 0/32 | 0 | 0 | 0 | 0 |
+| commands | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
+| duplicate-http-headers | 6/6 | 0/6 | 0 | 0 | 0 | 0 |
+| executor-files | 37/37 | 0/37 | 0 | 0 | 0 | 0 |
+| executor-terminals | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
+| executors-connection | 6/6 | 0/6 | 0 | 0 | 0 | 0 |
+| executors-seeded | 272/272 | 0/272 | 0 | 0 | 0 | 0 |
+| executors | 601/601 | 0/601 | 0 | 0 | 0 | 0 |
+| exhausted-revisions | 244/244 | 0/244 | 0 | 0 | 0 | 0 |
+| folders-seeded | 82/82 | 0/82 | 0 | 0 | 0 | 0 |
+| folders | 113/113 | 0/113 | 0 | 0 | 0 | 0 |
+| fork-handoff | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
+| generation-actions | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
+| gh | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
+| git-generation | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
+| git-repository | 30/30 | 0/30 | 0 | 0 | 0 | 0 |
+| git-review | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
+| handoff-artifact | 15/15 | 0/15 | 0 | 0 | 0 | 0 |
+| handoff-continuation | 6/6 | 0/6 | 0 | 0 | 0 | 0 |
+| models | 300/300 | 0/300 | 0 | 0 | 0 | 0 |
+| preamble-selection | 15/15 | 0/15 | 0 | 0 | 0 | 0 |
+| preambles-count-limit | 26/26 | 0/26 | 0 | 0 | 0 | 0 |
+| preambles-seeded | 103/103 | 0/103 | 0 | 0 | 0 | 0 |
+| preambles-size-limits | 101/101 | 0/101 | 0 | 0 | 0 | 0 |
+| preambles | 621/621 | 0/621 | 0 | 0 | 0 | 0 |
+| projects-seeded | 109/109 | 0/109 | 0 | 0 | 0 | 0 |
+| projects | 213/213 | 0/213 | 0 | 0 | 0 | 0 |
+| pull-request-reviews | 18/18 | 0/18 | 0 | 0 | 0 | 0 |
+| runtime | 156/156 | 0/156 | 0 | 0 | 0 | 0 |
+| saved-searches-seeded | 147/147 | 0/147 | 0 | 0 | 0 | 0 |
+| saved-searches | 171/171 | 0/171 | 0 | 0 | 0 | 0 |
+| scheduled-prompts-seeded | 92/92 | 0/92 | 0 | 0 | 0 | 0 |
+| scheduled-prompts-size-limits | 60/60 | 0/60 | 0 | 0 | 0 | 0 |
+| scheduled-prompts | 777/777 | 0/777 | 0 | 0 | 0 | 0 |
+| search-transcript-disabled | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
+| settings-shell | 8/8 | 0/8 | 0 | 0 | 0 | 0 |
+| shared-representations | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
+| shares-export | 33/33 | 0/33 | 0 | 0 | 0 | 0 |
+| snippets-count-limit | 50/50 | 0/50 | 0 | 0 | 0 | 0 |
+| snippets-seeded | 216/216 | 0/216 | 0 | 0 | 0 | 0 |
+| snippets-size-limits | 31/31 | 0/31 | 0 | 0 | 0 | 0 |
+| snippets | 664/664 | 0/664 | 0 | 0 | 0 | 0 |
+| static-assets-base-path | 78/78 | 9/78 | 0 | 0 | 0 | 0 |
+| static-assets-duplicate-encoding | 3/3 | 3/3 | 0 | 0 | 0 | 0 |
+| static-assets | 368/368 | 111/368 | 0 | 0 | 0 | 0 |
+| telegram-seeded | 63/63 | 0/63 | 0 | 0 | 0 | 0 |
+| telegram-token-test | 16/16 | 0/16 | 0 | 0 | 0 | 0 |
+| telegram | 88/88 | 0/88 | 0 | 0 | 0 | 0 |
+| terminals | 244/244 | 0/244 | 0 | 0 | 0 | 0 |
+| ticket-source | 15/15 | 0/15 | 0 | 0 | 0 | 0 |
+| tickets-mutations | 858/858 | 0/858 | 0 | 0 | 0 | 0 |
+| tickets-surrogates | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
+| tickets | 980/980 | 0/980 | 0 | 0 | 0 | 0 |
+| usage | 283/283 | 0/283 | 0 | 0 | 0 | 0 |
+| websocket-session | 33/33 | 0/33 | 0 | 0 | 0 | 0 |
+| workspace-seeded | 65/65 | 0/65 | 0 | 0 | 0 | 0 |
+| workspace | 538/538 | 0/538 | 0 | 0 | 0 | 0 |

@@ -12,22 +12,22 @@ test('reports optional quadrants, distinguishes shared failures, and lists sorte
   try {
     const original = join(directory, 'original.xml');
     const changed = join(directory, 'changed.xml');
-    await writeFile(original, cases(entry('zeta'), entry('alpha'), entry('shared failure', '<failure/>')));
-    await writeFile(changed, cases(entry('zeta', '<skipped/>'), entry('beta'), entry('shared failure', '<error/>')));
+    await writeFile(original, cases(entry('zeta'), entry('alpha'), entry('shared failure', '<failure/>'), entry('shared skip', '<skipped/>')));
+    await writeFile(changed, cases(entry('zeta', '<skipped/>'), entry('beta'), entry('shared failure', '<error/>'), entry('shared skip', '<skipped/>')));
     const run = (...args: string[]) => Bun.spawnSync([process.execPath, cli, '--original', original, ...args]);
     const diff = run('--rust-local', changed, '--rust-worker', original);
     expect(diff.exitCode).toBe(1);
     expect(diff.stdout.toString()).toBe([
-      '| Quadrant | Same outcome | Different outcome | Failed in both |',
-      '| --- | ---: | ---: | ---: |',
-      '| rust-worker | 3 | 0 | 1 |',
-      '| rust-local | 1 | 3 | 1 |',
+      '| Quadrant | Passed in both | Different outcome | Failed in both | Skipped in both |',
+      '| --- | ---: | ---: | ---: | ---: |',
+      '| rust-worker | 2 | 0 | 1 | 1 |',
+      '| rust-local | 0 | 3 | 1 | 1 |',
       'DIFFERS rust-local: tests/example.test.ts > alpha: original=pass quadrant=absent',
       'DIFFERS rust-local: tests/example.test.ts > beta: original=absent quadrant=pass',
       'DIFFERS rust-local: tests/example.test.ts > zeta: original=pass quadrant=skip',
       '',
     ].join('\n'));
-    expect(run('--rust-controller', original, '--rust-both', original).exitCode).toBe(0);
+    expect(run('--rust-controller', original, '--rust-both', original).exitCode).toBe(1);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

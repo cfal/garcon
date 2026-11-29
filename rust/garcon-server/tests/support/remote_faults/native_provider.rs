@@ -30,6 +30,8 @@ pub struct NativeProvider {
     pub start_pause: Cell<Option<StartPause>>,
     pub resume_pause: Cell<Option<ResumePause>>,
     pub resumes_started: Cell<usize>,
+    pub running: RefCell<Vec<AgentRunningSession>>,
+    pub ignore_start_cancellation: Cell<bool>,
 }
 
 pub struct StartPause {
@@ -109,7 +111,11 @@ impl AgentRuntimeExecution for NativeProvider {
             pause.entered.send(()).unwrap();
             pause.release.await.unwrap();
             if request.context.admission.signal().is_cancelled() {
-                return Err(garcon_base::errors::abort_error());
+                return if self.ignore_start_cancellation.get() {
+                    Ok(result)
+                } else {
+                    Err(garcon_base::errors::abort_error())
+                };
             }
         }
         request.context.admission.mark_started().await?;
@@ -140,7 +146,7 @@ impl AgentRuntimeExecution for NativeProvider {
     }
 
     fn running_sessions(&self) -> Vec<AgentRunningSession> {
-        vec![]
+        self.running.borrow().clone()
     }
 }
 

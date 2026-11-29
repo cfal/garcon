@@ -151,7 +151,8 @@ count as matches. This includes missing placeholders that are not directly
 blocked; otherwise a missing placeholder is a mismatch.
 
 The report counts native matches, unported cases, blocked cases, differences
-after an unported write, and mismatches per scenario and in total. It names
+after an unported write, and mismatches per scenario and in total, and the
+scenarios whose disk snapshot matched. It names
 the supplier of each blocked step and the first unavailable write for each
 affected later step. These cases are not matches and do not use known
 differences. A partial port may use `replay --build "<command>" --allow-unported`
@@ -190,6 +191,35 @@ What is compared, per case:
   `base64url` name the other alphabets. `record` prints every wildcard it
   creates; review each one, since order and count differences are exactly what
   a port can get wrong for real.
+
+The last case of every scenario is `disk-snapshot`: what the stopped server
+left in `config/` and `workspace/`. A response only shows what a route
+answers, and a route can answer every recorded case correctly while writing
+the wrong thing or never flushing. After the last step the harness waits
+1.2 s for deferred writes to land on their own, stops the server with SIGTERM,
+and fails the scenario if the server has to be killed. Every file is recorded
+by its path from the parity root and its mode: a JSON file structurally, other
+text exactly, a SQLite database by its `user_version`, its schema, and the
+sorted rows of every table, and any other file by its SHA-256. A database is
+read from a copy, together with any write-ahead log beside it, so nothing is
+checkpointed; side-car files are recorded by name. The server runs under a
+fixed umask of 022, so the mode of a file it writes with default permissions
+does not depend on the machine. The placeholders above apply, and on disk:
+
+- An identifier a response made (a UUID or a chat ID) is shown under that
+  response's placeholder wherever the server stores it, whether or not a later
+  request named it. A row must then keep the identifier its reply gave.
+- A value the scenario fixed itself, such as a request's `requestId` or a
+  seed's timestamp, compares as written.
+- A number that holds a day in epoch milliseconds shows that day's
+  placeholder: `{{todayPlus30}}` for a session that expires in thirty days.
+- The bcrypt hash and the JWT secret the fixture account was written with
+  compare as themselves wherever the server keeps them, unless a route
+  replaced them.
+
+A golden recorded before snapshots existed fails its replay until it is
+recorded again. The report's `Disk snapshots matched` line counts the
+scenarios whose snapshot matched.
 
 An HTTP step can append `rawHeaders`, an ordered array of `[name, value]` pairs,
 to its regular `headers`. Unlike Fetch, this writes each pair as a separate
@@ -527,9 +557,8 @@ bun ../rust/parity/compare-junit.ts /tmp/original.xml /tmp/front-door.xml
 grep -c ^diverge /tmp/shadow.log
 ```
 
-A suite that fails under both controllers is not a parity failure, but it is
-not evidence either; only tests that pass under the original count toward the
-comparison.
+A test that fails or skips under both controllers is reported separately;
+neither is a passing parity result. Shared failures fail the gate.
 
 ## Harness modes
 
@@ -549,9 +578,9 @@ bun rust/parity/quadrants.ts --original original.xml --rust-worker rust-worker.x
 ```
 
 Use JUnit reports from corresponding runs of the same tests and lanes. The
-quadrant report lists outcome mismatches, including missing tests, and counts
-shared failures separately within the matching outcomes. It exits 1 on any
-mismatch.
+quadrant report lists outcome mismatches, including missing tests, and keeps
+shared failures and skips out of the passing totals. It exits 1 on any
+mismatch or shared failure.
 
 Both JUnit comparers keep file, classname, and test name as the identity. If
 Bun emits the same title for several parameterized cases, the comparers pair
@@ -579,12 +608,25 @@ use the same command: select `--lanes local` with `tests/e2e` or `tests/chromium
 after building the SPA and installing the pinned browsers and their system
 dependencies as in the integration-test workflow.
 
+For a lift evidence run, pass `--evidence <full commit SHA>` of the source and
+binaries under test. The runner writes the report to `rust/parity/evidence/<SHA>/`
+even when outcomes differ; `--report` then names the Markdown file in that
+directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
+build-machine mirror has no `.git`. Pull the evidence directory back through
+the wrapper and commit the reports, not the raw test logs or temporary JUnit files.
+
 Each file runs in a separate Bun process on each stack with concurrency one.
 Server files use the same lane setup as the regular integration runner.
-The report names missing or changed test outcomes and counts shared test
-failures separately; shared failures do not prove parity. The runner exits 1
-on differences or incomplete suite runs and 2 on an invalid invocation or
-setup error. [`suite-original-only.json`](parity/suite-original-only.json)
+The report names missing or changed outcomes, shared failures, and shared
+skips. To count as equal, a file must have comparable tests, all passing, and
+both sides must have launched at least one component under comparison. The
+fixtures log controller, worker, and CLI launches, so an unchanged original
+controller cannot count as evidence for a worker-only comparison. If a file
+runs but has no paired launch, it is listed separately with its [native test
+counterpart](parity/suite-native-counterparts.json) or `none`. Differences,
+shared failures, incomplete suite runs, and missing counterparts exit 1;
+invalid invocation or setup errors exit 2.
+[`suite-original-only.json`](parity/suite-original-only.json)
 lists exact JUnit identities for original-only controller tests, with the
 reason and native test source. These cases still run, but only the listed
 passing original occurrences are reported separately from the parity counts.
@@ -679,6 +721,25 @@ Trace recording is off unless that variable is set.
 bun rust/parity/cli.ts traces record --suite integration-tests/tests/server/tickets.test.ts --out "$HOME/tmp/golden"
 (cd integration-tests && GARCON_TEST_TRACE_DIR="$HOME/tmp/run" bun test --max-concurrency=1 tests/server/tickets.test.ts)
 bun rust/parity/cli.ts traces compare "$HOME/tmp/golden" "$HOME/tmp/run"
+```
+
+The suite runner checks committed broadcast goldens under
+`rust/parity/suite-traces/<lane>/` for each selected file and stack. Record
+these with `traces record --broadcasts-only` and the matching execution lane;
+the projection retains broadcast payloads and the per-chat order of row,
+processing, and terminal events, without HTTP bodies or direct replies. A
+missing trace or different broadcast fails the suite comparison, except for
+the exact first divergences in [the open trace regression list](parity/suite-trace-regressions.json).
+These are not approved differences or passing parity. A changed divergence or
+an entry whose trace now matches fails the suite comparison too. Exclusions
+and open regressions are counted separately in the same outcome report.
+
+To replay one trace on the Rust controller and see adjacent events on both
+sides of the first divergence:
+
+```bash
+bun rust/parity/cli.ts traces replay --suite tests/server/chat-lifecycle.test.ts \
+  --test 'chat lifecycle > preserves provider context across direct turns'
 ```
 
 Recordings use two sequential runs with the pinned Bun and the original

@@ -17,6 +17,18 @@ test('the Rust and TypeScript peers identify the same protocol revision', async 
   expect(await read(rustProtocol)).toBe(await read(originalProtocol));
 });
 
+test('guards Rust integration contracts without guarding crate glue or test support', () => {
+  for (const module of ['cli_updates', 'errors', 'execution', 'execution_runtime', 'execution_v5',
+    'files', 'git', 'host', 'integration', 'native_fork', 'native_history', 'producer', 'resources',
+    'services', 'terminals', 'transcript', 'usage_history']) {
+    const file = `rust/garcon-interface/src/${module}.rs`;
+    expect(requiresProtocolReview(file), file).toBe(true);
+    expect(requiresProtocolReview(file, false), file).toBe(false);
+  }
+  expect(requiresProtocolReview('rust/garcon-interface/src/lib.rs')).toBe(false);
+  expect(requiresProtocolReview('rust/garcon-interface/src/testing/mod.rs')).toBe(false);
+});
+
 test('reviews Rust wire changes after adoption, including when Rust is the only peer source', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'garcon-wire-gate-'));
   const gateFile = 'scripts/protocol-review-gate.ts';
@@ -46,10 +58,17 @@ test('reviews Rust wire changes after adoption, including when Rust is the only 
     write(rustProtocol, 'pub const EXECUTOR_PROTOCOL_REVISION: u32 = 71;\n');
     const base = commit('Original protocol');
     write(cliProtocol, 'const OLD_FIELD: &str = "old";\n');
-    commit('Port wire source before Rust review');
+    const beforeActivation = commit('Port wire source before Rust review');
     write(gateFile, await Bun.file(new URL('../protocol-review-gate.ts', import.meta.url)).text());
     const activation = commit('Enable Rust protocol review');
-    expect(review(base).exitCode).toBe(0);
+    git('switch', '-c', 'parallel', beforeActivation);
+    write('rust/garcon-link/src/rpc.rs', 'const PARALLEL_FIELD: &str = "parallel";\n');
+    commit('Change the wire on a branch predating Rust review');
+    git('switch', '--detach', activation);
+    git('-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      '-c', 'core.hooksPath=/dev/null', 'merge', '--no-ff', '-m', 'Merge the parallel port', 'parallel');
+    const mergedReview = review(base);
+    expect(mergedReview.exitCode, mergedReview.stderr.toString()).toBe(0);
     write(cliProtocol, 'const NEW_FIELD: &str = "new";\n');
     commit('Change the Rust wire shape');
     expect(review(base).stderr.toString()).toContain('Wire-defining files changed');

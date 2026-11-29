@@ -28,6 +28,13 @@ pub struct WorkerFixture {
     gateway: RefCell<Option<CliGateway>>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct WorkerFixtureRelayOptions {
+    pub grace_ms: Option<u64>,
+    pub superseded_grace_ms: Option<u64>,
+    pub retained_bytes: Option<usize>,
+}
+
 impl WorkerFixture {
     pub fn start(
         link: Rc<WebSocketLink>,
@@ -35,7 +42,7 @@ impl WorkerFixture {
         project: &str,
         environment: ChildEnvironment,
         integration_id: &str,
-        grace_ms: Option<u64>,
+        relay: WorkerFixtureRelayOptions,
         create: impl FnOnce(AgentHost) -> AgentIntegration,
     ) -> ExecutorResult<Self> {
         let mut worker = Worker::new(
@@ -44,9 +51,11 @@ impl WorkerFixture {
             project.into(),
             environment.clone(),
         );
-        if let Some(ms) = grace_ms {
-            Rc::get_mut(&mut worker).unwrap().relay = ProducerRelay::with_test_grace(ms);
-        }
+        Rc::get_mut(&mut worker).unwrap().relay = ProducerRelay::with_test_limits(
+            relay.grace_ms,
+            relay.superseded_grace_ms,
+            relay.retained_bytes,
+        );
         let class = FixtureClass {
             id: integration_id,
             create: Cell::new(Some(create)),
@@ -107,6 +116,18 @@ impl WorkerFixture {
         .await?;
         self.gateway.replace(Some(gateway));
         Ok(())
+    }
+
+    pub fn journal_size(&self) -> usize {
+        self.worker.journal.size()
+    }
+
+    pub fn running_journaled_calls(&self) -> usize {
+        self.worker.journal.running()
+    }
+
+    pub fn relay_binding_count(&self) -> usize {
+        self.worker.relay.test_binding_count()
     }
 
     pub async fn dispose(self) {

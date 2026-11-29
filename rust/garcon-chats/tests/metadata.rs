@@ -13,9 +13,11 @@ use garcon_base::json_file_store::JsonFileStore;
 use garcon_chats::{
     chat_activity_outcomes::ChatActivityOutcomes,
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
+    chat_title::resolve_chat_title,
     metadata_store::{
         AgentPreviewMetadata, ExistingTranscriptPreview, MetadataIndex, MetadataIndexOptions,
         MetadataOutcomeReader, MetadataSnapshot, MetadataTranscriptSource, MetadataWriter,
+        ledger_transcript_source::LedgerMetadataSource,
     },
     registry_contracts::ChatRegistryEntry,
     registry_entry_codec::normalize_chat_registry_entry,
@@ -28,6 +30,10 @@ use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage, ChatProcessingPhase, UserMessage},
 };
 use garcon_js::{OptionalNullable, clock::ManualClock, date_parse::date_parse, json::Opaque};
+use garcon_ledger::{
+    contracts::{LedgerRowData, LedgerRowDraft, TranscriptViewId, transcript_view_id},
+    store::{InitializeViewInput, StageViewInput, TranscriptLedgerStore},
+};
 use serde_json::json;
 use tokio::{sync::oneshot, task::LocalSet};
 
@@ -347,6 +353,204 @@ async fn paced_replacement_discards_failed_or_obsolete_pages_and_preserves_utf16
                 .await
                 .unwrap();
             assert_eq!(index.get_chat_metadata(&chat).unwrap().first_message, "");
+        })
+        .await;
+}
+
+struct ClearPreviewFixture {
+    registry: Rc<ChatRegistry>,
+    ledger: Rc<TranscriptLedgerStore>,
+    source: Rc<LedgerMetadataSource>,
+    path: PathBuf,
+    previous: TranscriptViewId,
+}
+
+impl ClearPreviewFixture {
+    async fn new(root: &Path) -> Self {
+        let registry = registry(root).await;
+        let ledger = Rc::new(
+            TranscriptLedgerStore::new(root.join("ledger").to_str().unwrap(), Default::default())
+                .unwrap(),
+        );
+        let previous = transcript_view_id(&view(LOCAL)).unwrap();
+        ledger
+            .initialize_current_view(
+                LOCAL,
+                InitializeViewInput {
+                    view_id: Some(previous.clone()),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+        let source = Rc::new(LedgerMetadataSource::new(ledger.clone()));
+        Self {
+            registry,
+            ledger,
+            source,
+            path: root.join("chat-metadata.json"),
+            previous,
+        }
+    }
+
+    async fn open_index(&self) -> Rc<MetadataIndex> {
+        MetadataIndex::open(
+            self.registry.clone(),
+            self.source.clone(),
+            MetadataIndexOptions {
+                path: Some(self.path.clone()),
+                clock: Rc::new(ManualClock::new(date_parse(EARLY).unwrap())),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    async fn replace_with_empty_view(&self) -> TranscriptViewId {
+        let target = transcript_view_id("cleared-preview").unwrap();
+        self.ledger
+            .stage_view(
+                LOCAL,
+                StageViewInput {
+                    view_id: target.clone(),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .await
+            .unwrap();
+        self.ledger
+            .replace_current_view(LOCAL, &self.previous, &target)
+            .unwrap()
+            .view_id
+    }
+
+    fn append(&self, index: &Rc<MetadataIndex>, view: &TranscriptViewId, message: ChatMessage) {
+        self.ledger
+            .append(
+                LOCAL,
+                view,
+                &[LedgerRowDraft {
+                    at: LATE.into(),
+                    provider_meta: None,
+                    data: LedgerRowData::ProviderRow {
+                        message: message.clone(),
+                    },
+                }],
+            )
+            .unwrap();
+        index
+            .update_from_appended_messages(&id(LOCAL), view.as_str(), &[message], None)
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn derives_post_clear_previews_from_the_first_new_input_across_restart() {
+    LocalSet::new()
+        .run_until(async {
+            for content in ["Synthetic first new prompt", "New Session"] {
+                let root = workspace();
+                let f = ClearPreviewFixture::new(root.path()).await;
+                let chat = id(LOCAL);
+                let before = f.open_index().await;
+                before
+                    .add_new_chat_metadata(&chat, "Synthetic previous prompt")
+                    .unwrap();
+                let replacement = f.replace_with_empty_view().await;
+                before.invalidate_transcript_view(&chat);
+                f.source
+                    .replace_metadata(&before, &chat, replacement.as_str())
+                    .await
+                    .unwrap();
+                let cleared = before.get_chat_metadata(&chat).unwrap();
+                assert_eq!(
+                    resolve_chat_title(None, Some(&cleared.first_message)),
+                    "New Session"
+                );
+                before.flush().await.unwrap();
+                before.close().await;
+
+                let after = f.open_index().await;
+                after.repair().await;
+                assert_eq!(after.get_chat_metadata(&chat).unwrap().first_message, "");
+                f.append(
+                    &after,
+                    &replacement,
+                    assistant("Synthetic continuation", LATE),
+                );
+                f.append(&after, &replacement, user(content, LATE));
+                f.append(&after, &replacement, user("Synthetic later input", LATE));
+                let updated = after.get_chat_metadata(&chat).unwrap();
+                assert_eq!(updated.first_message, content);
+                assert_eq!(
+                    resolve_chat_title(None, Some(&updated.first_message)),
+                    content
+                );
+                after.flush().await.unwrap();
+                after.close().await;
+
+                let restarted = f.open_index().await;
+                restarted.repair().await;
+                let persisted = restarted.get_chat_metadata(&chat).unwrap();
+                assert_eq!(
+                    persisted.transcript_view_id.as_deref(),
+                    Some(replacement.as_str())
+                );
+                assert_eq!(persisted.first_message, content);
+                assert_eq!(persisted.last_message, "Synthetic later input");
+                restarted.close().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_persisted_previews_from_a_cleared_view_before_startup_repair_or_later_appends() {
+    LocalSet::new()
+        .run_until(async {
+            let root = workspace();
+            let f = ClearPreviewFixture::new(root.path()).await;
+            let chat = id(LOCAL);
+            let before = f.open_index().await;
+            before
+                .add_new_chat_metadata(&chat, "Synthetic cleared preview")
+                .unwrap();
+            before.flush().await.unwrap();
+            before.close().await;
+            let persisted = std::fs::read(&f.path).unwrap();
+            let replacement = f.replace_with_empty_view().await;
+            assert_eq!(std::fs::read(&f.path).unwrap(), persisted);
+
+            let restarted = f.open_index().await;
+            assert!(restarted.get_chat_metadata(&chat).is_none());
+            restarted.repair().await;
+            let cleared = restarted.get_chat_metadata(&chat).unwrap();
+            assert_eq!(cleared.first_message, "");
+            assert_eq!(cleared.last_message, "");
+            assert_eq!(
+                cleared.transcript_view_id.as_deref(),
+                Some(replacement.as_str())
+            );
+            restarted
+                .update_from_appended_messages(
+                    &chat,
+                    f.previous.as_str(),
+                    &[user("Synthetic retired append", LATE)],
+                    None,
+                )
+                .unwrap();
+            assert_eq!(restarted.get_chat_metadata(&chat).unwrap(), cleared);
+            f.append(&restarted, &replacement, user("Synthetic new prompt", LATE));
+            let live = restarted.get_chat_metadata(&chat).unwrap();
+            assert_eq!(live.first_message, "Synthetic new prompt");
+            assert_eq!(live.last_message, "Synthetic new prompt");
+            restarted.flush().await.unwrap();
+            restarted.close().await;
+            let reopened = f.open_index().await;
+            reopened.repair().await;
+            assert_eq!(reopened.get_chat_metadata(&chat).unwrap(), live);
+            reopened.close().await;
         })
         .await;
 }

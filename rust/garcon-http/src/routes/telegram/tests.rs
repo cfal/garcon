@@ -200,6 +200,7 @@ struct Fixture {
     delivery: Rc<Delivery>,
     telegram: Rc<TelegramSettingsStore>,
     settings: Rc<SettingsStore>,
+    requests: TrackedTasks,
 }
 
 async fn fixture(config: &Path, workspace: &Path, delivery: Delivery) -> Fixture {
@@ -217,11 +218,13 @@ async fn fixture(config: &Path, workspace: &Path, delivery: Delivery) -> Fixture
     .await
     .unwrap();
     let delivery = Rc::new(delivery);
+    let requests = TrackedTasks::default();
     let routes = create_telegram_routes(TelegramRouteServices {
         delivery: delivery.clone(),
         telegram: telegram.clone(),
         settings: settings.clone(),
         remote_settings: Rc::new(Marker),
+        requests: requests.clone(),
         writes: TaskTracker::new(),
     });
     Fixture {
@@ -229,6 +232,7 @@ async fn fixture(config: &Path, workspace: &Path, delivery: Delivery) -> Fixture
         delivery,
         telegram,
         settings,
+        requests,
     }
 }
 
@@ -319,7 +323,13 @@ fn assert_recorded(name: &str, recorded: &Expected, status: u16, mut actual: Val
 // variants of the recorder, against the recorded answers.
 async fn replay(name: &str, scenario: &str, golden: &str, answers: usize) {
     let scenario: Scenario = garcon_js::json::from_str(scenario).unwrap();
-    let golden: Golden = garcon_js::json::from_str(golden).unwrap();
+    let mut golden: Value = garcon_js::json::from_str(golden).unwrap();
+    // The replay appends cases that are not HTTP steps, such as the disk snapshot.
+    golden["cases"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|case| case["expected"].get("status").is_some());
+    let golden: Golden = serde_json::from_value(golden).unwrap();
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config");
     std::fs::create_dir_all(&config).unwrap();
@@ -549,6 +559,53 @@ async fn configured_routes_save_the_token_link_the_recipient_and_send_the_test_m
                 fixture.settings.snapshot().ui.as_value()["notifications"]["telegram"]["enabled"],
                 false
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_request_that_shutdown_has_ended_neither_reads_telegram_nor_persists() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = fixture(
+                &root.path().join("config"),
+                &root.path().join("workspace"),
+                Delivery::new(),
+            )
+            .await;
+            let body = |value: &str| {
+                Value::Object(Map::from_iter([(
+                    "botToken".to_owned(),
+                    Value::String(value.to_owned()),
+                )]))
+            };
+            let (status, _) = call(
+                &fixture.routes,
+                "PUT",
+                TOKEN,
+                Sent::Json(&body("123:token")),
+            )
+            .await;
+            assert_eq!(status, 200);
+
+            // A link is pending, so a resolve would read Telegram and then persist.
+            fixture.requests.close();
+            fixture.requests.cancel();
+            let empty = Value::Object(Default::default());
+            let (status, ended) = call(&fixture.routes, "POST", RESOLVE, Sent::Json(&empty)).await;
+            assert_eq!(status, 503);
+            assert_eq!(
+                ended,
+                serde_json::json!({
+                    "error": "The server is shutting down",
+                    "errorCode": "SERVER_SHUTTING_DOWN",
+                    "retryable": true,
+                    "success": false,
+                })
+            );
+            assert_eq!(fixture.delivery.sends.get(), 0);
+            assert!(fixture.telegram.pending_recipient_link().is_some());
         })
         .await;
 }

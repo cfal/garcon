@@ -31,9 +31,9 @@ References in the table:
 | observes genuine source readiness before the rest of the server is wired | Search controller: `readiness_retries_failed_adoption_after_the_outstanding_attempt_settles` registers the startup observer before initialization and holds initial adoption across the ready transition. |
 | queues recovered activity behind replacement transcript fanout | Activity recovery: `queues_recovered_activity_behind_replacement_transcript_fanout`. |
 | settles a %s turn while replacement activity recovery is held | Activity recovery: `held_replacement_recovery_cannot_block_terminal_settlement_or_successor_admission`, finished and failed. |
-| forgets activity for failed starts that never registered a chat | Missing. |
+| forgets activity for failed starts that never registered a chat | Wiring contract: `forgets_activity_for_failed_starts_that_never_registered_a_chat`. |
 | retains pre-adoption run authority when an existing chat settles | Wiring contract: `retains_pre_adoption_run_authority_when_an_existing_chat_settles`. |
-| keeps Stop behind transcript fanout with multiple synchronous observers | Lifecycle: `publishes_a_committed_row_before_stop_and_keeps_the_captured_phase` covers fanout before Stop. Missing: multiple synchronous observers in the same case. |
+| keeps Stop behind transcript fanout with multiple synchronous observers | Wiring contract: `keeps_stop_behind_transcript_fanout_with_multiple_synchronous_observers` drives the coordinator and both registry listeners against held fanout. |
 | retains %s cwd failure after ${outcome} and publishes its notice before terminal UI | Missing: adapter coverage alone does not assert notice order for the six outcome/failure combinations. |
 | startup does not drain empty queues or read transcripts for Telegram: enabled=%p | Availability covers no startup queue wake. Missing: transcript read assertion with and without Telegram. |
 | notifies once after a direct turn and its queued follow-up using committed live context | Missing: attention unit traces are not an end-to-end direct/queued fanout assertion. |
@@ -61,8 +61,8 @@ References in the table:
 | publishes a %s pre-run failure through list, snapshot and WebSocket while startup repair is held | Missing: metadata `slow_outcome_repair_neither_delays_other_previews_nor_overwrites_a_live_failure` exercises the index, not all projections. |
 | fences a late %s failure against %s after command settlement waits | Missing: metadata `terminal_authority_survives_clear_and_fences_late_failure_and_ledger_repair` is not a wire-level command-settlement barrier. |
 | clears the previous failure when input is accepted while processing stays idle | Wiring contract: `clears_the_previous_failure_when_input_is_accepted_while_processing_stays_idle`. |
-| records a %s failure for a run that executed while later input was queued | Missing. |
-| rejects a %s failure for a run superseded by a later start | Missing. |
+| records a %s failure for a run that executed while later input was queued | Wiring contract: `records_a_failure_for_a_run_that_executed_while_later_input_was_queued`, agent and queue. |
+| rejects a %s failure for a run superseded by a later start | Wiring contract: `rejects_a_failure_for_a_run_superseded_by_a_later_start`, agent and queue. |
 | fences queued %s terminal publication after newer input acceptance | Missing. |
 | preserves a successful ledger terminal when working-directory settlement fails | Missing. |
 | offers queued steers to a run once it can take steering input | Missing: execution delivery has steerable-target tests, but not the run-steerable event bridge. |

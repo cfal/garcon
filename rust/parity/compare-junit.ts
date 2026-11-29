@@ -75,8 +75,9 @@ export function compareOutcomes(
   label = testLabel,
 ) {
   const keys = [...new Set([...original.keys(), ...candidate.keys()])].sort();
-  let failedBoth = 0;
-  let total = 0;
+  let passedBoth = 0;
+  const failedBoth: string[] = [];
+  const skippedBoth: string[] = [];
   const differences = [];
   const positionalPairings: PositionalPairing[] = [];
   for (const key of keys) {
@@ -85,19 +86,21 @@ export function compareOutcomes(
     const count = Math.max(left.length, right.length);
     const repeated = count > 1;
     const test = label(key);
-    total += count;
     if (repeated) positionalPairings.push({ test, paired: Math.min(left.length, right.length), original: left.length, candidate: right.length });
     for (let index = 0; index < count; index++) {
       const expected = left.at(index);
       const actual = right.at(index);
+      const occurrence = repeated ? `${test} (occurrence ${index + 1})` : test;
       if (expected !== actual) differences.push({
-        test: repeated ? `${test} (occurrence ${index + 1})` : test,
+        test: occurrence,
         expected: expected ?? 'absent', actual: actual ?? 'absent',
       });
-      else if (expected === 'fail') failedBoth += 1;
+      else if (expected === 'pass') passedBoth++;
+      else if (expected === 'fail') failedBoth.push(occurrence);
+      else if (expected === 'skip') skippedBoth.push(occurrence);
     }
   }
-  return { same: total - differences.length, failedBoth, differences, positionalPairings };
+  return { passedBoth, failedBoth, skippedBoth, differences, positionalPairings };
 }
 
 export function describePositionalPairing(pairing: PositionalPairing): string {
@@ -120,11 +123,13 @@ if (import.meta.main) {
   const right = await readReports(rightPath);
   console.log(`original:   ${tally(left)}`);
   console.log(`front door: ${tally(right)}`);
-  const { same, differences, positionalPairings } = compareOutcomes(left, right);
+  const { passedBoth, failedBoth, skippedBoth, differences, positionalPairings } = compareOutcomes(left, right);
   for (const pairing of positionalPairings) console.log(describePositionalPairing(pairing));
   for (const { test, expected, actual } of differences) {
     console.log(`DIFFERS ${test}: original=${expected} front-door=${actual}`);
   }
-  console.log(differences.length === 0 ? `Identical outcomes for all ${same} tests.` : `${differences.length} of ${same + differences.length} tests differ.`);
-  process.exit(differences.length === 0 ? 0 : 1);
+  for (const test of failedBoth) console.log(`FAILED BOTH ${test}`);
+  for (const test of skippedBoth) console.log(`SKIPPED BOTH ${test}`);
+  console.log(`${passedBoth} passed in both, ${failedBoth.length} failed in both, ${skippedBoth.length} skipped in both, ${differences.length} differ.`);
+  process.exit(differences.length || failedBoth.length ? 1 : 0);
 }

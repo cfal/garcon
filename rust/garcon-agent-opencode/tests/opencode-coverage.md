@@ -1,0 +1,465 @@
+# OpenCode test disposition
+
+One row per declaration of the test files under
+`server-agents/opencode/src/**/__tests__`, in the order of
+[unit-coverage.md](unit-coverage.md). Parameterized titles are written as the
+original writes them. Rust paths are relative to this crate; a suite is a file
+under `integration-tests/tests/server/`.
+
+A title is **missing** when no Rust test, recording or suite covers it; a note
+then names the nearest partial evidence. A Rust test that carries a title under
+another name is named, and still needs the original's name.
+
+## integration.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| composes the provider facets without reading environment during construction | Missing. `src/agents/opencode/integration.rs` `opencode_conforms_to_the_integration_contract` asserts the facets only; not the lazy environment read, the project path updates, `auth`, `commands`, or the absent transcript search. |
+| preserves version 1 settings and native-session envelopes | Missing. `src/agents/opencode/integration.rs` `resolves_a_path_only_legacy_session_without_starting_opencode` builds a version 1 envelope; `defaults()` and the `!opencode:` envelope are not asserted. |
+| cancels native-history lease acquisition without cancelling shared startup | Missing. `src/agents/opencode/endpoint_coordinator/tests.rs` `cancellation_while_a_client_is_being_acquired_does_not_leak_a_lease`; the startup signal staying open and the absent late reads are not. |
+## abort.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| establishes the event stream before creating or prompting a session | `integration-tests/tests/server/opencode-event-stream.test.ts` "does not create a session or prompt before the global connected frame". |
+| rejects a stream that ends before server.connected | `src/agents/opencode/opencode/tests/abort.rs` `rejects_a_stream_that_ends_before_server_connected`. |
+| times out a stream that never reaches server.connected | `src/agents/opencode/opencode/tests/abort.rs` `times_out_a_stream_that_never_reaches_server_connected`. |
+| fails a running turn when the connected event stream stops delivering heartbeats | `src/agents/opencode/opencode/tests/abort.rs` `fails_a_running_turn_when_the_connected_event_stream_stops_delivering_heartbeats`. |
+| keeps the turn running until the provider acknowledges the abort | `integration-tests/tests/server/opencode-scripted-interrupt.test.ts` "stops a held active model turn exactly once and recovers on the next turn". |
+| reports a rejected provider abort without retiring the running turn | `src/agents/opencode/opencode/tests/abort.rs` `reports_a_rejected_provider_abort_without_retiring_the_running_turn`. |
+| does not report the aborted first prompt as a provider failure | `src/agents/opencode/opencode/tests/abort.rs` `does_not_report_the_aborted_first_prompt_as_a_provider_failure`. |
+| does not relabel a late aborted prompt failure as its successor | `src/agents/opencode/opencode/tests/abort.rs` `does_not_relabel_a_late_aborted_prompt_failure_as_its_successor`. |
+| attributes reused-session output and idle events to the exact provider message | `src/agents/opencode/opencode/tests/abort.rs` `attributes_reused_session_output_and_idle_events_to_the_exact_provider_message`. |
+| ignores durable sync frames while completing a turn from global envelopes | `src/agents/opencode/opencode/tests/abort.rs` `ignores_durable_sync_frames_while_completing_a_turn_from_global_envelopes`. |
+| binds only the user message that owns the submitted prompt part | `src/agents/opencode/opencode/tests/abort.rs` `binds_only_the_user_message_that_owns_the_submitted_prompt_part`. |
+| does not leave a rejected turn waiter unhandled while prompt submission is pending | `src/agents/opencode/opencode/tests/abort/retirement.rs` `does_not_leave_a_rejected_turn_waiter_unhandled_while_prompt_submission_is_pending`. |
+| cancels an older reconnect timer when user admission starts a replacement listener | `src/agents/opencode/opencode/tests/abort/retirement.rs` `cancels_an_older_reconnect_timer_when_user_admission_starts_a_replacement_listener`. |
+| replaces a dead instance after a reconnect cannot reach server.connected | `src/agents/opencode/opencode/tests/abort/retirement.rs` `replaces_a_dead_instance_after_a_reconnect_cannot_reach_server_connected`. |
+| retires a dead instance and respawns on the next demand without arming the cooldown | `src/agents/opencode/opencode/tests/abort/retirement.rs` `retires_a_dead_instance_and_respawns_on_the_next_demand_without_arming_the_cooldown`. |
+| fails an active turn exactly once when the stream ends and the process exits together | `src/agents/opencode/opencode/tests/abort/retirement.rs` `fails_an_active_turn_exactly_once_when_the_stream_ends_and_the_process_exits_together`. |
+| ignores a stream end that arrives after the process exit already retired the instance | `src/agents/opencode/opencode/tests/abort/retirement.rs` `ignores_a_stream_end_that_arrives_after_the_process_exit_already_retired_the_instance`. |
+| creates exactly one replacement for concurrent demand after death | `src/agents/opencode/opencode/tests/abort/retirement.rs` `creates_exactly_one_replacement_for_concurrent_demand_after_death`. |
+| disarms a cooldown that an in-flight start armed during the death window | `src/agents/opencode/opencode/tests/abort/retirement.rs` `disarms_a_cooldown_that_an_in_flight_start_armed_during_the_death_window`. |
+| rejects an admission whose session create resolves after the instance died | `src/agents/opencode/opencode/tests.rs` `rejects_an_admission_whose_session_create_resolves_after_the_instance_died`. |
+| rejects a resume that crosses instance retirement before prompting | `src/agents/opencode/opencode/tests/abort/retirement.rs` `rejects_a_resume_that_crosses_instance_retirement_before_prompting`. |
+| rejects a start whose execution admission crosses the retirement, without activating | `src/agents/opencode/opencode/tests.rs` `rejects_a_start_whose_execution_admission_crosses_the_retirement_without_activating`. |
+| rejects a resume whose execution admission crosses the retirement, with one terminal | `src/agents/opencode/opencode/tests/abort/retirement.rs` `rejects_a_resume_whose_execution_admission_crosses_the_retirement_with_one_terminal`. |
+| ignores termination caused by a deliberate shutdown close | `src/agents/opencode/opencode/tests/abort/retirement.rs` `ignores_termination_caused_by_a_deliberate_shutdown_close`. |
+| fails an owned turn exactly when the provider event stream ends | `integration-tests/tests/server/opencode-event-stream.test.ts` "fails an active turn before reconnect and ignores late events from the retired turn". |
+| fails a running turn on its named assistant error | `integration-tests/tests/server/opencode-scripted-interrupt.test.ts` "surfaces the failure and recovers on the next turn". |
+| fails a starting turn when its named assistant is unexpectedly aborted | `src/agents/opencode/opencode/tests/abort.rs` `fails_a_starting_turn_when_its_named_assistant_is_unexpectedly_aborted`. |
+| fails an unexpectedly aborted continuation and recovers without quiescing it | `src/agents/opencode/opencode/tests/abort.rs` `fails_an_unexpectedly_aborted_continuation_and_recovers_without_quiescing_it`. |
+| fails an unexpectedly aborted manual compaction | `src/agents/opencode/opencode/tests/abort.rs` `fails_an_unexpectedly_aborted_manual_compaction`. |
+| fails a context overflow that reaches idle without successful compaction | `src/agents/opencode/opencode/tests/abort.rs` `fails_a_context_overflow_that_reaches_idle_without_successful_compaction`. |
+| settles the pending turn waiter with the session error without an unhandled rejection | `src/agents/opencode/opencode/tests/abort.rs` `settles_the_pending_turn_waiter_with_the_session_error_without_an_unhandled_rejection`. |
+| ignores a session.error that arrives after the session was aborted | `src/agents/opencode/opencode/tests/abort.rs` `ignores_a_session_error_that_arrives_after_the_session_was_aborted`. |
+| retains a stream-failed turn through idle purging until successor quiescence | `src/agents/opencode/opencode/tests/abort/retirement.rs` `retains_a_stream_failed_turn_through_idle_purging_until_successor_quiescence`. |
+| ignores a retired turn\'s named aborted assistant while a successor is running | `integration-tests/tests/server/opencode-event-stream.test.ts` "fails an active turn before reconnect and ignores late events from the retired turn". |
+| keeps an acknowledged Stop silent when its named aborted assistant arrives | `integration-tests/tests/server/opencode-scripted-interrupt.test.ts` "stops a held active model turn exactly once and recovers on the next turn". |
+| keeps a recorded abort silent when prompt transport fails during Stop | `src/agents/opencode/opencode/tests/abort.rs` `keeps_a_recorded_abort_silent_when_prompt_transport_fails_during_stop`. |
+| does not finish the turn when its named completion arrives before abort resolves | `src/agents/opencode/opencode/tests/abort.rs` `does_not_finish_the_turn_when_its_named_completion_arrives_before_abort_resolves`. |
+| replays a deferred named completion when the provider rejects the abort | `src/agents/opencode/opencode/tests/abort.rs` `replays_a_deferred_named_completion_when_the_provider_rejects_the_abort`. |
+| preserves a named provider failure when a rejected abort releases it | `src/agents/opencode/opencode/tests/abort.rs` `preserves_a_named_provider_failure_when_a_rejected_abort_releases_it`. |
+| fails a named abort consistently when its terminal arrives ${ordering} Stop rejection | `src/agents/opencode/opencode/tests/abort.rs` `fails_a_named_abort_consistently_when_its_terminal_arrives_before_stop_rejection` and `fails_a_named_abort_consistently_when_its_terminal_arrives_after_stop_rejection`. |
+| fails a deferred abort when successor quiescence is rejected | `src/agents/opencode/opencode/tests/abort.rs` `fails_a_deferred_abort_when_successor_quiescence_is_rejected`. |
+| coalesces a user Stop onto successor quiescence | `src/agents/opencode/opencode/tests/abort.rs` `coalesces_a_user_stop_onto_successor_quiescence`. |
+| surfaces SDK stream errors instead of silently reconnecting | `integration-tests/tests/server/opencode-event-stream.test.ts` "fails an active turn before reconnect and ignores late events from the retired turn". |
+## auth.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| treats binary availability as readiness without starting OpenCode | `tests/pure/opencode_auth.rs`: `treats_binary_availability_as_readiness_without_starting_opencode`. |
+| reports unavailable when the binary is missing | `tests/pure/opencode_auth.rs`: `reports_unavailable_when_the_binary_is_missing`. |
+| reports temporary unavailability during the OpenCode cooldown window | `tests/pure/opencode_auth.rs`: `reports_temporary_unavailability_during_the_opencode_cooldown_window`. |
+## autocompaction-architecture.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| [TLV5-OPENCODE.02-UNIT-01] does not force autocompaction off and preserves operator overrides | `tests/pure/session_identity_plugin.rs`: `does_not_force_autocompaction_off_and_preserves_operator_overrides`. |
+| [TLV5-OPENCODE.02-STATIC-01] keeps compaction enabled without the retired operation identity plugin | `tests/pure/session_identity_plugin.rs`: `keeps_compaction_enabled_without_the_retired_operation_identity_plugin`. |
+## fork.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| creates a native OpenCode fork through the SDK | `integration-tests/tests/server/opencode-scripted-fork-matrix.test.ts` "forks immediately after the first turn settles and reforks the child"; `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "forks the whole session and isolates later source and fork turns". |
+| lets a native fork outlive the ordinary OpenCode request timeout | `integration-tests/tests/server/opencode-scripted-fork-timeout.test.ts` "waits for native replay beyond the ordinary request timeout without warning spam". |
+| rejects admission during cold startup without later calling the provider fork | Missing. |
+| waits for an admitted native fork and deletes its child after cancellation | `integration-tests/tests/server/opencode-scripted-fork-timeout.test.ts` "finishes replay and deletes the native child when fork-run admission is stopped". |
+| preserves cancellation when the native fork request rejects without a child | Missing. |
+| preserves cancellation when the native fork returns an error without a child | Missing. |
+| keeps the endpoint alive through shutdown until a cancelled native fork is cleaned up | Missing. |
+| bounds shutdown when a native fork never produces a child id | Missing. |
+| warns when shutdown loses a retained child deletion after fast cleanup failure | Missing. |
+| bounds shutdown around an explicit child deletion still in flight | Missing. |
+| deletes a cancelled late fork through an already-installed replacement endpoint | `src/agents/opencode/endpoint_coordinator/tests.rs` `a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_session` carries this title under another name; it still needs the original's name. |
+| retries a cancelled fork deletion that rejects after endpoint replacement | Missing. |
+| routes native fork requests through the source project directory | `src/agents/opencode/endpoint_coordinator/tests.rs` `a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_session` carries this title under another name; it still needs the original's name. |
+| passes the exclusive message boundary through to the provider fork | `src/agents/opencode/endpoint_coordinator/tests.rs` `a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_session` carries this title under another name; it still needs the original's name. |
+| rejects missing source session ids before starting OpenCode | Missing. |
+| rejects fork responses without a session id | Missing. typed reply parsing is recorded in `sdk-result`; the fork outcome is not. |
+| surfaces OpenCode fork error responses as typed retryable failures | Missing. typed reply parsing is recorded in `sdk-result`; the fork outcome is not. |
+| refuses a fork of a session the provider cannot return as source-missing | Missing. `src/agents/opencode/forking.rs` `distinguishes_a_missing_source_from_an_unsettled_row` covers the boundary helper only. |
+| applies the chat permission mode to the forked session | `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "carries the chat permission mode into the forked native session". |
+| lets the fork permission update outlive the ordinary request timeout | Missing. |
+| deletes the child and preserves cancellation during the permission update | Missing. |
+| deletes the child when a successful permission update races admission cancellation | Missing. |
+| deletes the forked session when the permission update fails | Missing. |
+| does not touch session update when no permission mode is given | Missing. |
+| retains the forked session deletion when the endpoint dies and replays it on the replacement | Missing. |
+| retains an explicit fork discard and replays it on a replacement endpoint | Missing. |
+| creates new sessions and submits the first prompt in the project directory | `integration-tests/tests/server/opencode-scripted-model.test.ts` "completes concurrent chats in two project directories without cross-attribution". |
+| fails resumed turns when OpenCode returns a missing session result | `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "fails resume when the fixture-owned native database no longer contains the session". |
+## forking.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| forks the whole session without a boundary and encodes the forked session | `integration-tests/tests/server/opencode-scripted-fork-matrix.test.ts` "forks immediately after the first turn settles and reforks the child". |
+| deletes a native child before surfacing post-start admission cancellation | Missing. |
+| applies the request permission mode to the forked native session | `integration-tests/tests/server/opencode-scripted-persistence.test.ts` "carries the chat permission mode into the forked native session". |
+| bounds a part anchor just past its owning message | `src/agents/opencode/forking.rs` `uses_the_message_after_the_anchor_and_omits_a_tip_boundary` carries this title under another name; it still needs the original's name. |
+| preserves admission cancellation during boundary lookup | Missing. |
+| rejects boundary admission during cold startup without later reading or forking | Missing. |
+| preserves cancellation when boundary lookup resolves without a usable anchor | Missing. |
+| bounds message anchors chronologically and omits the boundary at the tip | `src/agents/opencode/forking.rs` `uses_the_message_after_the_anchor_and_omits_a_tip_boundary` carries this title under another name; it still needs the original's name. |
+| deletes the forked session when receipt retargeting fails after the fork | Missing. |
+| keeps shutdown from closing the endpoint before failed receipt retargeting deletes the child | Missing. |
+| refuses a point fork of a session with no stored messages as source-missing | `src/agents/opencode/forking.rs` `distinguishes_a_missing_source_from_an_unsettled_row` carries this title under another name; it still needs the original's name. |
+| refuses an anchor the provider has not persisted as not settled | `src/agents/opencode/forking.rs` `distinguishes_a_missing_source_from_an_unsettled_row` carries this title under another name; it still needs the original's name. |
+| stays unmaterialized for a sessionless whole-chat fork and refuses a point fork | `integration-tests/tests/server/opencode-scripted-fork-matrix.test.ts` "forks a never-run chat as an unmaterialized child that starts fresh". |
+| retargets a preserved seed receipt onto the forked session | Missing. |
+| deletes the child when successful seed loading races admission cancellation | Missing. |
+| deletes the forked session on discard | Missing. |
+## global-event-listener.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| waits for provider event delivery confirmation after server.connected | `src/agents/opencode/global_event_listener/tests.rs`: `waits_for_provider_event_delivery_confirmation_after_server_connected`. |
+| does not reject replacement-generation waiters when the old stream retires | `src/agents/opencode/global_event_listener/tests.rs`: `does_not_reject_replacement_generation_waiters_when_the_old_stream_retires`. |
+## history-loader-long.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| convert every stored message without holding the event loop for the whole session | Missing. |
+## history-loader.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| loads user, assistant, thinking, tool use, and tool result messages | recording `history-loader` (`convertHistory`). |
+| carries stable part and message identities identically for stored and live rows | Missing. |
+| hides provider-owned compaction messages and an overflow replay | recording `history-loader` (`convertHistory`). |
+| keeps a different prompt when overflow compaction finishes without replaying the original | recording `history-loader` (`convertHistory`). |
+| hides synthetic continuation prompts but keeps real text from mixed user messages | Missing. |
+| restores terminal tools from aborted assistants without turning an abort into an error row | recording `history-loader` (`convertHistory`). |
+| omits pending and running tools from native history | Missing. |
+| restores a failed compaction error without exposing its internal summary | recording `history-loader` (`convertHistory`). |
+| restores a manual compaction boundary anchored to the successful summary | recording `history-loader` (`convertHistory`). |
+| reloads an aborted manual compaction as no boundary at all | recording `history-loader` (`convertHistory`). |
+| reloads an aborted automatic compaction summary as nothing | Missing. |
+| reloads a finish-error summary without an error object as a provider failure | Missing. |
+| reloads an incomplete summary as no boundary | Missing. |
+| returns an empty transcript when the session id is missing | Missing. |
+| returns an empty transcript on SDK failures | Missing. |
+| [TLV5-ADOPT.07-OPENCODE-UNIT-01] rejects invalid stored parts and recognized content payloads before retry | `src/agents/opencode/history_loader/tests.rs` `rejects_bad_stored_parts_and_can_reload_the_same_source_after_repair` carries this title under another name; it still needs the original's name. |
+| restores submitted images from stored user file parts | recording `history-loader` (`convertHistory`). |
+| [TLV5-ADOPT.07-OPENCODE-UNIT-02] fails legacy import for a recorded session the provider cannot return | Missing. `src/agents/opencode/integration.rs` `resolves_a_path_only_legacy_session_without_starting_opencode` covers the path-only legacy session, not the failed one. |
+| [TLV5-ADOPT.08-OPENCODE-NATIVE-UNIT-01] rejects invalid selected parts and recognized content payloads before retry | Missing. selected-part validation is covered only through `rejects_bad_stored_parts_and_can_reload_the_same_source_after_repair`. |
+| preserves cancellation when the scoped session request rejects | `src/agents/opencode/history_loader/tests.rs` `cancellation_wins_over_errors_on_the_scoped_get` carries this title under another name; it still needs the original's name. |
+| preserves cancellation when the scoped session request resolves with an error | `src/agents/opencode/history_loader/tests.rs` `cancellation_wins_over_errors_on_the_scoped_get` carries this title under another name; it still needs the original's name. |
+| passes directory when loading transcript messages | `src/agents/opencode/history_loader/tests.rs` `validates_the_directory_before_reading_native_messages` carries this title under another name; it still needs the original's name. |
+| normalizes stored glob and grep results to structured counts | recording `tool-result-converter` (captured from this file). |
+## idle-retirement.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| retires each instance 30 seconds after a catalog refresh becomes idle | Missing. |
+| starts the idle grace period after the last client lease finishes | Missing. `src/agents/opencode/idle_lifecycle.rs` `retirement_waits_for_activity_and_all_owners_on_the_transition_queue` holds a lease and a decision; the grace delay and the settle cases are not. |
+| does not retire while session creation is being admitted | Missing. `src/agents/opencode/idle_lifecycle.rs` `retirement_waits_for_activity_and_all_owners_on_the_transition_queue` holds a lease and a decision; the grace delay and the settle cases are not. |
+| does not retire an instance with an active turn | Missing. `src/agents/opencode/idle_lifecycle.rs` `retirement_waits_for_activity_and_all_owners_on_the_transition_queue` holds a lease and a decision; the grace delay and the settle cases are not. |
+| retires after an unexpectedly aborted turn settles | Missing. |
+| retires after a rejected prompt request settles the turn | Missing. |
+| retires after an acknowledged Stop | Missing. |
+| retires after a rejected Stop settles a completed aborted prompt | Missing. |
+| retires after a rejected Stop releases a deferred terminal from a failed prompt | Missing. |
+| retains a settled session until its pending steering revert is applied | Missing. |
+## models.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| isolates the spawned server environment and disables provider-managed updates | recording `server-instance` (`buildOpenCodeServerEnv`). |
+| starts OpenCode and lists models from configured providers | `integration-tests/tests/server/opencode-scripted-model.test.ts` "lists only the fake model, rejects a non-catalog model, and keeps all provider paths inside the fixture". |
+| carries each model image capability from server capabilities with raw fallbacks | recording `model-catalog` (captured from this file). |
+| downgrades effort against a cold catalog by discovering once per turn | `src/agents/opencode/model_discovery/tests.rs` `discovers_the_declared_ceiling_once_and_does_not_refresh_a_fresh_missing_model` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-scripted-effort.test.ts` "steps an above-ceiling effort down to the highest declared variant". |
+| carries declared thinking variants as ladder-ordered thinking modes | recording `model-catalog` (captured from this file). |
+| falls back to provider.list when the SDK has no config.providers method | `src/agents/opencode/model_discovery/tests.rs` `falls_back_to_connected_providers_only_without_the_config_endpoint` carries this title under another name; it still needs the original's name. |
+| deduplicates hanging model discovery and suppresses retries during cooldown | `src/agents/opencode/model_discovery/tests.rs`: `deduplicates_hanging_model_discovery_and_suppresses_retries_during_cooldown`. |
+| retries model discovery after the cooldown expires | Missing. |
+| returns cached models when a stale refresh times out | `src/agents/opencode/model_discovery/tests.rs`: `returns_cached_models_when_a_stale_refresh_times_out`. |
+| marks startup failures unavailable and skips immediate retries | Missing. `src/agents/opencode/opencode/tests.rs` `startup_closes_client_without_permission_reply` asserts the unavailable mark only. |
+| closes an instance that resolves after startup timed out | `src/agents/opencode/instance_lifecycle.rs` `closes_a_raw_factory_that_resolves_after_startup_was_aborted` carries this title under another name; it still needs the original's name. |
+| closes the SDK v2 server during shutdown | Missing. `src/agents/opencode/server_instance.rs` `lifecycle_stop_reaps_its_real_wrapper_and_child_before_the_worker_exits` covers the child process, not the SDK server. |
+| closes an incompatible SDK instance before rejecting startup | `src/agents/opencode/opencode/tests.rs` `startup_closes_client_without_permission_reply` carries this title under another name; it still needs the original's name. |
+| waits for and closes an instance that resolves during the shutdown grace window | `src/agents/opencode/instance_lifecycle.rs` `closes_a_factory_that_resolves_after_shutdown_even_if_its_signal_is_open` carries this title under another name; it still needs the original's name. |
+| bounds shutdown when an instance factory ignores abort indefinitely | Missing. |
+## native-activity.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| uses a bounded OpenCode message read and reports its newest visible creation time | Missing. |
+## operation-routes.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| retires all routes and task descendants of only the released chat binding | `tests/pure/operation_routes.rs`: `retires_all_routes_and_task_descendants_of_only_the_released_chat_binding`. |
+| does not let a delayed prompt binding replace a newer source route | `tests/pure/operation_routes.rs`: `does_not_let_a_delayed_prompt_binding_replace_a_newer_source_route`. |
+| keeps named routes after a newer operation becomes the source | `tests/pure/operation_routes.rs`: `keeps_named_routes_after_a_newer_operation_becomes_the_source`. |
+| lets the exact prompt echo claim a user message observed under the prior source | `tests/pure/operation_routes.rs`: `lets_the_exact_prompt_echo_claim_a_user_message_observed_under_the_prior_source`. |
+| does not resolve unnamed events or cross session identity boundaries | `tests/pure/operation_routes.rs`: `does_not_resolve_unnamed_events_or_cross_session_identity_boundaries`. |
+| [TLV5-L07.09-OPENCODE-UNIT-01] binds provider-generated continuations through inherited operation identity | `tests/pure/operation_routes.rs`: `binds_provider_generated_continuations_through_inherited_operation_identity`. |
+| drops an unqualified provider continuation even when one session route exists | `tests/pure/operation_routes.rs`: `drops_an_unqualified_provider_continuation_even_when_one_session_route_exists`. |
+| uses inherited operation metadata without guessing between concurrent request sources | `tests/pure/operation_routes.rs`: `uses_inherited_operation_metadata_without_guessing_between_concurrent_request_sources`. |
+| retires the prior chat source only after a fresh session binds | `tests/pure/operation_routes.rs`: `retires_the_prior_chat_source_only_after_a_fresh_session_binds`. |
+| removes only a failed pending route | `tests/pure/operation_routes.rs`: `removes_only_a_failed_pending_route`. |
+| [TLV5-L07.10-OPENCODE-UNIT-01] retires every route when the provider event source closes | `tests/pure/operation_routes.rs`: `retires_every_route_when_the_provider_event_source_closes`. |
+| binds only a routed task part child session without a session fallback | `tests/pure/operation_routes.rs`: `binds_only_a_routed_task_part_child_session_without_a_session_fallback`. |
+| refuses child-session collisions and retires affiliations with the route | `tests/pure/operation_routes.rs`: `refuses_child_session_collisions_and_retires_affiliations_with_the_route`. |
+| affiliates task descendants only through an already bound child parent | `tests/pure/operation_routes.rs`: `affiliates_task_descendants_only_through_an_already_bound_child_parent`. |
+| recognizes only provider-marked automatic compaction control parts | `tests/pure/operation_routes.rs`: `recognizes_only_provider_marked_automatic_compaction_control_parts`. |
+| recognizes only provider-marked automatic compaction continuation parts | `tests/pure/operation_routes.rs`: `recognizes_only_provider_marked_automatic_compaction_continuation_parts`. |
+| adopts an automatic compaction control part and resolves its internal summary chain | `tests/pure/operation_routes.rs`: `adopts_an_automatic_compaction_control_part_and_resolves_its_internal_summary_chain`. |
+| retires adopted compaction identities with their turn | `tests/pure/operation_routes.rs`: `retires_adopted_compaction_identities_with_their_turn`. |
+| refuses malformed and colliding compaction identities without logging | `tests/pure/operation_routes.rs`: `refuses_malformed_and_colliding_compaction_identities_without_logging`. |
+| preserves the metadata-inheritance collision warning | Not applicable: reaches the collision warning through accessors that return a different ID on each read, which a JSON value cannot express. |
+## operation-routing.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| captures only the final HTTP assistant multipart response, independently of streamed parts | recording `prompt-response`. |
+| [TLV5-L07.07-OPENCODE-UNIT-01] preserves an established operation when a replacement start fails | Missing. |
+| [TLV5-L07.05-OPENCODE-UNIT-01] logs and drops output without an operation identity | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
+| quietly drops fork replay from unknown sessions but warns for managed sessions | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
+| [TLV5-PERM.09-OPENCODE-UNIT-01] logs and drops a permission without an operation identity | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
+| logs and drops a question without an operation identity | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
+| routes an OpenCode question and retains its capability after a failed reply | Missing. |
+| rejects an OpenCode question when the generic question response is skipped | Missing. |
+| rejects an owned question that has no renderable prompts | `src/agents/opencode/permissions/tests.rs` `rejects_an_unrenderable_question_without_publishing_a_permission` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "rejects an empty question request instead of leaving the turn blocked". |
+| treats a missing unrenderable-question request as already settled | Missing. |
+| treats a missing manual-bypass permission request as already settled | Missing. |
+| routes a task child permission through its exact parent operation and hides child output | `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "surfaces a task child blocker without exposing its transcript". |
+| routes a task child question through its exact parent operation | `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "surfaces a nested task blocker through its exact ancestor operation". |
+| reports a turn steerable once OpenCode records its prompt | Missing. |
+| [TLV5-L07.03-OPENCODE-UNIT-01] publishes late named rows and permissions through the operation that produced them | `integration-tests/tests/server/opencode-scripted-model.test.ts` "[TLV5-L07.03-OPENCODE-SCRIPTED-01] accumulates transcript and preview across a second turn". |
+| drops old session-scoped terminal events after a successor binds | `integration-tests/tests/server/opencode-event-stream.test.ts` "fails an active turn before reconnect and ignores late events from the retired turn". |
+| keeps an exact permission capability pending after a failed forward | Missing. |
+| [TLV5-PERM.01-OPENCODE-UNIT-01] [TLV5-PERM.04-OPENCODE-UNIT-01] keeps reused provider permission ids bound to separate decision capabilities | Missing. |
+| [TLV5-L07.04-OPENCODE-UNIT-01] does not cross-route equal provider message identities from different sessions | `tests/pure/operation_routes.rs` `does_not_resolve_unnamed_events_or_cross_session_identity_boundaries` carries this title under another name; it still needs the original's name. |
+| publishes separate automatic boundaries while hiding compaction summary chains | recording `compaction-routing`; `integration-tests/tests/server/opencode-scripted-compaction.test.ts` "threshold compaction shows a boundary and pins native markers". |
+| keeps an automatic summary failure internal when the prompt fails | Missing. |
+| routes a post-compaction answer and hides provider-created user bookkeeping | `integration-tests/tests/server/opencode-scripted-compaction.test.ts` "first-turn overflow compacts without replay and continues". |
+| drops compaction parts without a session or an observed prompt exactly once | recording `compaction-routing` (`adoptPartRoute`). |
+| drops compaction parts for completed and aborted sessions exactly once | recording `compaction-routing` (`adoptPartRoute`). |
+| does not adopt into another session after the owning route retires | Missing. |
+| drops malformed compaction identities once without transcript content | Missing. |
+| logs one fixed warning when compaction identities collide | Missing. the collision warning is asserted at the route level by `refuses_malformed_and_colliding_compaction_identities_without_logging`, which asserts no log in its own scenario. |
+## permissions.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| returns "once" for allow=true, alwaysAllow=false | `tests/pure/permissions.rs`: `returns_once_for_allow_true_always_allow_false`. |
+| returns "always" for allow=true, alwaysAllow=true | `tests/pure/permissions.rs`: `returns_always_for_allow_true_always_allow_true`. |
+| returns "reject" for allow=false, alwaysAllow=false | `tests/pure/permissions.rs`: `returns_reject_for_allow_false_always_allow_false`. |
+| returns "reject" for allow=false, alwaysAllow=true | `tests/pure/permissions.rs`: `returns_reject_for_allow_false_always_allow_true`. |
+| returns "reject" for null decision | `tests/pure/permissions.rs`: `returns_reject_for_null_decision`. |
+| returns "reject" for undefined decision | `tests/pure/permissions.rs`: `returns_reject_for_undefined_decision`. |
+| coerces truthy allow to "once" | `tests/pure/permissions.rs`: `coerces_truthy_allow_to_once`. |
+| extracts V2 permission.asked event | `tests/pure/permissions.rs`: `extracts_v2_permission_asked_event`. |
+| falls back to id when requestID is missing | `tests/pure/permissions.rs`: `falls_back_to_id_when_request_id_is_missing`. |
+| returns null for missing requestID and id | `tests/pure/permissions.rs`: `returns_null_for_missing_request_id_and_id`. |
+| returns null for non-permission.asked event type | `tests/pure/permissions.rs`: `returns_null_for_non_permission_asked_event_type`. |
+| returns null for session.created event | `tests/pure/permissions.rs`: `returns_null_for_session_created_event`. |
+| defaults arrays and objects when absent | `tests/pure/permissions.rs`: `defaults_arrays_and_objects_when_absent`. |
+| coerces non-array patterns to empty array | `tests/pure/permissions.rs`: `coerces_non_array_patterns_to_empty_array`. |
+| maps ambient permission names to request-permissions tool use | `tests/pure/permissions.rs`: `maps_ambient_permission_names_to_request_permissions_tool_use`. |
+| maps plan_enter to EnterPlanMode | `tests/pure/permissions.rs`: `maps_plan_enter_to_enter_plan_mode`. |
+| uses UnknownToolUseMessage only when permission identity is missing | `tests/pure/permissions.rs`: `uses_unknown_tool_use_message_only_when_permission_identity_is_missing`. |
+| maps bypassPermissions across all OpenCode permission keys | `tests/pure/permissions.rs`: `maps_bypass_permissions_across_all_opencode_permission_keys`. |
+| includes external_directory in bypassPermissions | `tests/pure/permissions.rs`: `includes_external_directory_in_bypass_permissions`. |
+| denies native plan transitions in bypassPermissions | `tests/pure/permissions.rs`: `denies_native_plan_transitions_in_bypass_permissions`. |
+| emits ask rules for default mode | `tests/pure/permissions.rs`: `emits_ask_rules_for_default_mode`. |
+| emits default ask rules for manual bypass mode | `tests/pure/permissions.rs`: `emits_default_ask_rules_for_manual_bypass_mode`. |
+| falls back to default mode for unknown mode | `tests/pure/permissions.rs`: `falls_back_to_default_mode_for_unknown_mode`. |
+| passes comprehensive bypass permission rules at session creation | `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "emits no permission request in bypassPermissions mode". |
+| auto-replies once for manual bypass permission events without emitting a permission row | `src/agents/opencode/permissions/tests.rs` `manual_bypass_answers_once_without_creating_a_pending_occurrence` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "auto-replies once in manualBypass without emitting a user permission row". |
+| drops and warns for a permission naming a message outside its turn | Missing. |
+| isolates a failed manual bypass reply without stalling the global event stream | Missing. |
+## project-path.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| moves the provider session and rolls it back without replacing the native binding | `src/agents/opencode/project_path.rs`: `moves_the_provider_session_and_rolls_it_back_without_replacing_the_native_binding`. |
+| updates an unstarted chat without starting OpenCode | `src/agents/opencode/project_path.rs`: `updates_an_unstarted_chat_without_starting_opencode`. |
+| classifies provider destination mismatch without retry | `src/agents/opencode/project_path.rs`: `classifies_provider_destination_mismatch_without_retry`. |
+| reports move timeouts as an unknown retryable outcome | `src/agents/opencode/project_path.rs`: `reports_move_timeouts_as_an_unknown_retryable_outcome`. |
+| classifies missing sessions and missing move endpoints | `src/agents/opencode/project_path.rs`: `classifies_missing_sessions_and_missing_move_endpoints`. |
+| omits moveChanges and updates cached request scope after a move | `integration-tests/tests/server/opencode-project-path-relocation.test.ts` "moves across worktree roots and nested paths without touching dirty files". |
+| rejects an SDK without the move-session capability | `src/agents/opencode/project_path.rs` `classifies_missing_sessions_and_missing_move_endpoints` carries this title under another name; it still needs the original's name. |
+## prompt.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| keeps the operation identity on a single text part without attachments | `tests/pure/prompt.rs`: `keeps_the_operation_identity_on_a_single_text_part_without_attachments`. |
+| appends image attachments as provider-owned file parts with data URLs | `tests/pure/prompt.rs`: `appends_image_attachments_as_provider_owned_file_parts_with_data_urls`. |
+| drops non-image attachment kinds | `tests/pure/prompt.rs`: `drops_non_image_attachment_kinds`. |
+| carries the resolved thinking variant next to the model | `tests/pure/prompt.rs`: `carries_the_resolved_thinking_variant_next_to_the_model`. |
+| omits the variant field when no thinking variant resolved | `tests/pure/prompt.rs`: `omits_the_variant_field_when_no_thinking_variant_resolved`. |
+## questions.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| extracts the routed provider request fields | `tests/pure/questions.rs`: `extracts_the_routed_provider_request_fields`. |
+| rejects malformed question events | `tests/pure/questions.rs`: `rejects_malformed_question_events`. |
+| maps selected option identities to ordered OpenCode answer labels | `tests/pure/questions.rs`: `maps_selected_option_identities_to_ordered_opencode_answer_labels`. |
+| maps denial and Skip to rejection | `tests/pure/questions.rs`: `maps_denial_and_skip_to_rejection`. |
+| refuses an allow decision without canonical question answers | `tests/pure/questions.rs`: `refuses_an_allow_decision_without_canonical_question_answers`. |
+| refuses provider answers containing an $expected | `tests/pure/questions.rs` `refuses_provider_answers_containing_an_unknown_identity` carries this title under another name; it still needs the original's name. |
+## server-death.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| settles termination once with the first outcome when exit and error both arrive | Missing. |
+| settles termination with the error outcome when error arrives first | Missing. |
+| ignores a late discovery failure from a death-retired generation | Missing. |
+| preserves an armed cooldown when a deliberate close kills a live process | `src/agents/opencode/opencode/tests.rs` `preserves_an_armed_cooldown_when_a_deliberate_close_kills_a_live_process`. |
+| disarms a cooldown when cleanup closes an already-dead process | Missing. |
+| fences ${admission} when %s discovery crosses death | Missing. |
+| preserves the replacement turn waiter when retired discovery finishes late | Missing. |
+| waits for the turn terminal when the stream fails during discovery | Missing. |
+| publishes exactly one failure when a provider error terminal races the death | Missing. One failure on death is asserted by `rejects_a_start_whose_execution_admission_crosses_the_retirement_without_activating`; the racing provider terminal is not. |
+| skips quiescence for a session whose provider work died with the process | `src/agents/opencode/opencode/tests.rs` `rejects_a_start_whose_execution_admission_crosses_the_retirement_without_activating` carries this title under another name; it still needs the original's name. |
+| retains a created session for the replacement when cleanup hits the dead endpoint | `src/agents/opencode/opencode/tests.rs` `rejects_an_admission_whose_session_create_resolves_after_the_instance_died` carries this title under another name; it still needs the original's name. |
+| fences a one-shot query whose session creation crosses the death | `src/agents/opencode/opencode/tests.rs` `one_shot_fences_a_created_session_on_process_death` carries this title under another name; it still needs the original's name. |
+| never arms the cooldown when stale-cleanup deletion would hang | Missing. |
+| rejects a native fork while the source session is running a compaction | Missing. |
+| fails a manual compaction turn once when the server dies during summarize | Missing. |
+## session-activation.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| activates after admission and before prompt dispatch | Missing. |
+| deletes the unannounced session when start fails before activation | Missing. |
+| fences session activation when shutdown crosses session creation | Missing. |
+## session-identity-plugin.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| uses each shell invocation session ID without retaining another call | Not applicable: runs the plugin's `shell.env` hook: the plugin stays JavaScript and the original's test keeps covering it. |
+| removes inherited and prior values when an invocation has no session ID | Not applicable: runs the plugin's `shell.env` hook: the plugin stays JavaScript and the original's test keeps covering it. |
+| adds the Garcon plugin without inherited inline content | `tests/pure/session_identity_plugin.rs`: `adds_the_garcon_plugin_without_inherited_inline_content`. |
+| treats blank inherited inline content as absent | `tests/pure/session_identity_plugin.rs`: `treats_blank_inherited_inline_content_as_absent`. |
+| preserves JSONC fields, string plugins, and plugin tuples | `tests/pure/session_identity_plugin.rs`: `preserves_jsonc_fields_string_plugins_and_plugin_tuples`. |
+| does not duplicate an identical Garcon plugin tuple | `tests/pure/session_identity_plugin.rs`: `does_not_duplicate_an_identical_garcon_plugin_tuple`. |
+| preserves URL-sensitive path characters through a file URL | `tests/pure/session_identity_plugin.rs`: `preserves_url_sensitive_path_characters_through_a_file_url`. |
+| fails clearly for $description | `tests/pure/session_identity_plugin.rs` `fails_clearly_for_invalid_inherited_configuration` carries this title under another name; it still needs the original's name. |
+| removes ambient identity and pure mode while preserving merged configuration | `tests/pure/session_identity_plugin.rs`: `removes_ambient_identity_and_pure_mode_while_preserving_merged_configuration`. |
+| removes case-insensitive ambient aliases on Windows | `tests/pure/session_identity_plugin.rs`: `removes_case_insensitive_ambient_aliases_on_windows`. |
+| resolves the checked-in plugin through an absolute file URL | `tests/pure/session_identity_plugin.rs` `resolves_the_plugin_through_an_absolute_file_url` carries this title under another name; it still needs the original's name. |
+| includes the dependency-free plugin in the compiled pre-main artifact | `tests/pure/session_identity_plugin.rs` `includes_the_dependency_free_plugin_in_the_build` carries this title under another name; it still needs the original's name. |
+## session-status.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| releases an %s session without stopping the shared server | Missing. |
+| keeps failed native cleanup retryable without restarting the shared server | Missing. |
+| publishes one titled retry notice per scheduled attempt | Missing. the notice builder is recorded in `sse-events` (`openCodeRetryNotice`); its publication per attempt is not. |
+| ignores busy and idle statuses, foreign sessions, and completed turns | recording `sse-events` (`openCodeSessionRetryStatus`). |
+| reads the typed retry arm and rejects everything else | recording `sse-events` (`openCodeSessionRetryStatus`). |
+| tolerates a missing attempt and an unusable next timestamp | recording `sse-events` (`openCodeRetryNoticeText`). |
+| composes attempt and next-attempt clauses without duplicated periods | recording `sse-events` (`openCodeRetryNoticeText`). |
+## single-query-effort.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| maps explicit generic effort onto the prompt variant | `src/agents/opencode/opencode/tests.rs` `one_shot_disables_tools_resolves_effort_and_deletes_its_session` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-scripted-effort.test.ts` "carries a declared effort mode onto the provider request". |
+| omits the variant for the default none mode | `src/agents/opencode/opencode/tests.rs` `one_shot_disables_tools_resolves_effort_and_deletes_its_session` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-scripted-effort.test.ts` "omits the reasoning control for the default none mode". |
+## steering.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| uses promptAsync as literal same-turn steering and waits for its exact provider part | `src/agents/opencode/steering/tests.rs`: `uses_prompt_async_as_literal_same_turn_steering_and_waits_for_its_exact_provider_part`. |
+| defers idle settlement while delivery preparation is in flight | Missing. |
+| keeps accepted-steering specificity and quiesces before recovery | Missing. |
+| quiesces an unconfirmed steering delivery before the next turn | `src/agents/opencode/steering/tests.rs`: `quiesces_an_unconfirmed_steering_delivery_before_the_next_turn`. |
+| retires the provider process after an unconfirmed steer on a finished turn | Missing. |
+| fences %s cleanup when the replacement starts %s quiescence settles | Missing. |
+| preserves an accepted steering revert across provider process retirement | Missing. |
+| reports a provider rejection after delivery preparation without accepting it | Missing. |
+| rejects a target captured for a previous turn | `src/agents/opencode/steering/tests.rs`: `rejects_a_target_captured_for_a_previous_turn`. |
+| reverts accepted but unconsumed steering before a post-stop turn | Missing. |
+| quiesces a stopped turn before its delayed abort handle reaches the runtime | Missing. |
+| re-arms quiescence when a late steering acknowledgement remains unconsumed | Missing. |
+| does not re-arm quiescence after an acknowledged Stop | Missing. |
+## thinking-variant.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| keeps recognized effort names in ladder order | `tests/pure/thinking_variant.rs`: `keeps_recognized_effort_names_in_ladder_order`. |
+| keeps a literal none variant ahead of ladder modes | `tests/pure/thinking_variant.rs`: `keeps_a_literal_none_variant_ahead_of_ladder_modes`. |
+| returns undefined without recognized names | `tests/pure/thinking_variant.rs`: `returns_undefined_without_recognized_names`. |
+| omits a variant for the default none mode unless the model declares none | `tests/pure/thinking_variant.rs`: `omits_a_variant_for_the_default_none_mode_unless_the_model_declares_none`. |
+| passes an exact declared mode through | `tests/pure/thinking_variant.rs`: `passes_an_exact_declared_mode_through`. |
+| passes the mode through when the declared set is unknown | `tests/pure/thinking_variant.rs`: `passes_the_mode_through_when_the_declared_set_is_unknown`. |
+| steps a request above the declared ceiling down to the highest declared mode | `tests/pure/thinking_variant.rs`: `steps_a_request_above_the_declared_ceiling_down_to_the_highest_declared_mode`. |
+| omits a variant when the model declares no ladder modes | `tests/pure/thinking_variant.rs`: `omits_a_variant_when_the_model_declares_no_ladder_modes`. |
+## tool-result-converter.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| maps glob output paths and metadata count | recording `tool-result-converter` (captured from this file). |
+| maps empty glob results without inventing filenames | recording `tool-result-converter` (captured from this file). |
+| drops the glob truncation note and trusts metadata count | recording `tool-result-converter` (captured from this file). |
+| maps grep path headings and metadata matches | recording `tool-result-converter` (captured from this file). |
+| falls back to parsed paths when glob metadata is absent | recording `tool-result-converter` (captured from this file). |
+| passes through non-search outputs as raw text | recording `tool-result-converter` (captured from this file). |
+| normalizes tool names case-insensitively | recording `tool-result-converter` (captured from this file). |
+| accepts raw string state without object wrapper | recording `tool-result-converter` (captured from this file). |
+| accepts glob-tool-use canonical tool type | recording `tool-result-converter` (captured from this file). |
+| accepts grep-tool-use and falls back to parsed match count from header | recording `tool-result-converter` (captured from this file). |
+| preserves paths with parentheses that are not truncation notes | recording `tool-result-converter` (captured from this file). |
+| does not parse paths out of error-state search output | recording `tool-result-converter` (captured from this file). |
+| maps glob filenames array fast-path with top-level count | recording `tool-result-converter` (captured from this file). |
+| handles CRLF and array-valued outputs | recording `tool-result-converter` (captured from this file). |
+| dedupes repeated grep headings while preserving metadata count | recording `tool-result-converter` (captured from this file). |
+## tool-use-converter.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| maps Bash with command from state.input | recording `tool-use-converter` (captured from this file). |
+| maps Read with file_path | recording `tool-use-converter` (captured from this file). |
+| maps Edit with diff fields | recording `tool-use-converter` (captured from this file). |
+| maps Write with file_path | recording `tool-use-converter` (captured from this file). |
+| maps TodoWrite with todos | recording `tool-use-converter` (captured from this file). |
+| maps EnterPlanMode | recording `tool-use-converter` (captured from this file). |
+| maps ExitPlanMode with plan | recording `tool-use-converter` (captured from this file). |
+| maps question into the generic ask-user-question tool-use type | recording `tool-use-converter` (captured from this file). |
+| keeps repeated question prompts and option labels independently addressable | recording `tool-use-converter` (captured from this file). |
+| maps every pinned OpenCode built-in to an explicit shared tool type | recording `tool-use-converter` (captured from this file). |
+| preserves current OpenCode apply_patch, task resume, and execute inputs | recording `tool-use-converter` (captured from this file). |
+| falls back to Unknown for malformed question input | recording `tool-use-converter` (captured from this file). |
+| refuses a question array when any provider prompt is unrenderable | recording `tool-use-converter` (captured from this file). |
+| maps custom and plugin tools to the explicit external tool contract | recording `tool-use-converter` (captured from this file). |
+| uses fallback id from part.id when callID is missing | recording `tool-use-converter` (captured from this file). |
+| handles null part gracefully | recording `tool-use-converter` (captured from this file). |
+| handles missing state.input | recording `tool-use-converter` (captured from this file). |
+| preserves non-object state.input as { raw: value } | recording `tool-use-converter` (captured from this file). |
+| parses JSON-string state.input that resolves to object | recording `tool-use-converter` (captured from this file). |
+| handles non-string tool name without throwing | recording `tool-use-converter` (captured from this file). |
+## turn-events.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| clears retired-turn control state when a successor activates | `tests/pure/turn_events.rs`: `clears_retired_turn_control_state_when_a_successor_activates`. |
+| derives quiescence from incomplete prompts and uncertain steering | `tests/pure/turn_events.rs`: `derives_quiescence_from_incomplete_prompts_and_uncertain_steering`. |
+## turn-failure.test.js
+
+| Original title | Rust counterpart or missing assertion |
+| --- | --- |
+| excludes automatic compaction summaries from failure attribution | `tests/pure/turn_failure.rs`: `excludes_automatic_compaction_summaries_from_failure_attribution`. |

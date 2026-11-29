@@ -79,6 +79,29 @@ fn tlv5_adopt_09_server_static_01_wires_genesis_adoption_to_the_lossless_frozen_
 }
 
 #[test]
+fn tlv5_l11_02_only_an_absent_view_can_enter_genesis_import() {
+    let adoption = include_str!("../src/adoption.rs");
+    let (_, ensure) = adoption.split_once("pub async fn ensure(").unwrap();
+    let (ensure, locked) = ensure.split_once("async fn ensure_locked(").unwrap();
+    let (locked, _) = locked.split_once("let integration =").unwrap();
+    for check in [ensure, locked] {
+        assert!(check.contains("if let Some(view) = self.options.store.current_view(chat_id)?"));
+        assert!(check.contains("return Ok(view);"));
+    }
+    let reader = include_str!("../src/view_reader.rs");
+    for fallback in [
+        "legacy_history_import",
+        "native_history_import",
+        "seed_current_view",
+    ] {
+        assert!(
+            !reader.contains(fallback),
+            "reader acquired a reconstruction path: {fallback}"
+        );
+    }
+}
+
+#[test]
 fn tlv5_page_08_store_static_01_derives_continuation_from_the_bounded_row_query_without_an_existence_query()
  {
     for source in [
