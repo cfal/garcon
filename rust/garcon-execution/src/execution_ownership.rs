@@ -112,6 +112,9 @@ impl AgentExecutionAdmission for ExecutionAdmission {
     fn signal(&self) -> &CancellationToken {
         &self.signal
     }
+    fn abort_reason(&self) -> Option<String> {
+        self.abort_reason.borrow().as_ref().map(ToString::to_string)
+    }
     async fn mark_started(&self) -> ExecutorResult<()> {
         Ok(())
     }

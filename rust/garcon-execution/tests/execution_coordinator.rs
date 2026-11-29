@@ -64,6 +64,8 @@ use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
+#[path = "support/admission_abort.rs"]
+mod admission_abort;
 #[path = "support/delete_command.rs"]
 mod delete_command;
 #[path = "support/permission_commands.rs"]

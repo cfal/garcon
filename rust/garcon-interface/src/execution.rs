@@ -49,6 +49,9 @@ pub trait AgentProjectPathUpdatePreparation {
 #[async_trait(?Send)]
 pub trait AgentExecutionAdmission {
     fn signal(&self) -> &CancellationToken;
+    fn abort_reason(&self) -> Option<String> {
+        None
+    }
     async fn mark_started(&self) -> ExecutorResult<()>;
 }
 

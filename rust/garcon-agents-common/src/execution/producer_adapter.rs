@@ -41,7 +41,7 @@ use tokio::task::spawn_local;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    admission::check_options,
+    admission::{assert_execution_open, check_options},
     resolve_endpoint::call_error,
     resource_table::{AgentResourceTable, DEFAULT_AGENT_RESOURCE_LIMIT, stale},
     runtime_events::{
@@ -66,6 +66,8 @@ pub(super) struct Operation {
     binding: Rc<ProducerBinding>,
     run_id: String,
     signal: CancellationToken,
+    caller_admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    cancelled_locally: Cell<bool>,
     agent_session_id: RefCell<Option<String>>,
     aborted_session_on_close: RefCell<Option<String>>,
     ended: Cell<bool>,
@@ -73,6 +75,14 @@ pub(super) struct Operation {
 }
 
 impl Operation {
+    fn cancel(&self) {
+        // A parent cancellation that already reached this child keeps its reason.
+        if !self.signal.is_cancelled() {
+            self.cancelled_locally.set(true);
+            self.signal.cancel();
+        }
+    }
+
     pub(super) fn matches_target(&self, chat_id: &str, agent_session_id: &str) -> bool {
         self.binding.chat_id == chat_id
             && self.agent_session_id.borrow().as_deref() == Some(agent_session_id)
@@ -153,6 +163,13 @@ impl AgentExecutionAdmission for Admission {
         &self.operation.signal
     }
 
+    fn abort_reason(&self) -> Option<String> {
+        if self.operation.cancelled_locally.get() {
+            return None;
+        }
+        self.operation.caller_admission.as_ref()?.abort_reason()
+    }
+
     async fn mark_started(&self) -> ExecutorResult<()> {
         let owner = self
             .owner
@@ -204,7 +221,7 @@ impl AgentProducerAdapter {
     where
         F: Future<Output = ExecutorResult<R>>,
     {
-        let (prepared, request) = self.prepare_resume(request, options.as_ref())?;
+        let (prepared, request) = self.prepare_resume(request, options.as_ref(), None)?;
         match operation(request, prepared.publish).await {
             Ok(value) => Ok((prepared.operation.handle.clone(), value)),
             Err(error) => {
@@ -218,6 +235,7 @@ impl AgentProducerAdapter {
         &self,
         request: AgentResumeRequestV5,
         options: Option<&ExecutorCallOptions>,
+        admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<(PreparedResume, AgentRuntimeResumeRequest)> {
         let AgentResumeRequestV5 {
             context,
@@ -231,7 +249,7 @@ impl AgentProducerAdapter {
             operation,
             context,
             publish,
-        } = self.state.prepare(context, options)?;
+        } = self.state.prepare(context, options, admission)?;
         operation
             .agent_session_id
             .replace(Some(agent_session_id.clone()));
@@ -298,7 +316,7 @@ impl AgentProducers for AgentProducerAdapter {
             .filter_map(Weak::upgrade)
             .collect::<Vec<_>>();
         for operation in operations {
-            operation.signal.cancel();
+            operation.cancel();
         }
         state
             .handles
@@ -367,6 +385,15 @@ impl AgentExecutionV5 for AgentProducerAdapter {
         request: AgentStartRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
+        self.start_with_admission(request, options, None).await
+    }
+
+    async fn start_with_admission(
+        &self,
+        request: AgentStartRequestV5,
+        options: Option<ExecutorCallOptions>,
+        admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
         let AgentStartRequestV5 {
             context,
             prompt,
@@ -378,7 +405,7 @@ impl AgentExecutionV5 for AgentProducerAdapter {
             operation,
             context,
             publish,
-        } = self.state.prepare(context, options.as_ref())?;
+        } = self.state.prepare(context, options.as_ref(), admission)?;
         let result = self
             .state
             .runtime
@@ -424,8 +451,17 @@ impl AgentExecutionV5 for AgentProducerAdapter {
         request: AgentResumeRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
+        self.resume_with_admission(request, options, None).await
+    }
+
+    async fn resume_with_admission(
+        &self,
+        request: AgentResumeRequestV5,
+        options: Option<ExecutorCallOptions>,
+        admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
         let (PreparedResume { operation, publish }, request) =
-            self.prepare_resume(request, options.as_ref())?;
+            self.prepare_resume(request, options.as_ref(), admission)?;
         let handle = operation.handle.clone();
         let runtime = self.state.runtime.clone();
         let mut work = Box::pin(async move {
@@ -456,7 +492,7 @@ impl AgentExecutionV5 for AgentProducerAdapter {
         check_options(options.as_ref())?;
         let operation = self.state.handles.get(&reference)?;
         self.assert_current(&operation)?;
-        operation.signal.cancel();
+        operation.cancel();
         let session = operation.agent_session_id.borrow().clone();
         match session {
             Some(session) => self.state.runtime.abort(&session).await,
@@ -497,8 +533,15 @@ impl State {
         self: &Rc<Self>,
         context: AgentExecutionContextV5,
         options: Option<&ExecutorCallOptions>,
+        caller_admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<Prepared> {
-        check_options(options)?;
+        let caller_signal = if let Some(admission) = &caller_admission {
+            assert_execution_open(admission.as_ref())?;
+            Some(admission.signal())
+        } else {
+            check_options(options)?;
+            options.and_then(|options| options.signal.as_ref())
+        };
         let binding = self.bindings.get(&context.producer_binding)?;
         if binding.detached.get() {
             return Err(stale("Producer binding has detached").into());
@@ -513,9 +556,10 @@ impl State {
                 self.new_id.as_ref(),
             ),
             run_id: context.run_id.clone(),
-            signal: options
-                .and_then(|options| options.signal.as_ref())
+            signal: caller_signal
                 .map_or_else(CancellationToken::new, CancellationToken::child_token),
+            caller_admission,
+            cancelled_locally: Cell::new(false),
             binding,
             agent_session_id: RefCell::default(),
             aborted_session_on_close: RefCell::default(),

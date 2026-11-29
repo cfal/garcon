@@ -607,6 +607,45 @@ async fn aborts_only_the_closed_startup_and_normalizes_its_error() {
 
 #[tokio::test]
 async fn caller_cancellation_keeps_its_abort_error_while_the_binding_remains_open() {
+    let error = cancelled_start(None).await;
+    assert_eq!(
+        error.downcast_ref::<NamedError>().unwrap().name,
+        "AbortError"
+    );
+    assert_eq!(error.to_string(), "The operation was aborted.");
+}
+
+struct CallerAdmission {
+    signal: CancellationToken,
+    reason: &'static str,
+}
+
+#[async_trait(?Send)]
+impl AgentExecutionAdmission for CallerAdmission {
+    fn signal(&self) -> &CancellationToken {
+        &self.signal
+    }
+
+    fn abort_reason(&self) -> Option<String> {
+        self.signal.is_cancelled().then(|| self.reason.to_owned())
+    }
+
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        panic!("The runtime must reject before activation");
+    }
+}
+
+#[tokio::test]
+async fn caller_cancellation_preserves_the_reason_in_the_runtime() {
+    assert_eq!(
+        cancelled_start(Some("Synthetic cancellation"))
+            .await
+            .to_string(),
+        "Synthetic cancellation"
+    );
+}
+
+async fn cancelled_start(reason: Option<&'static str>) -> Box<dyn Error> {
     let fixture = Fixture::new().await;
     let (release, gate) = oneshot::channel();
     fixture.runtime.start.replace(Rc::new({
@@ -621,23 +660,23 @@ async fn caller_cancellation_keeps_its_abort_error_while_the_binding_remains_ope
         }
     }));
     let signal = CancellationToken::new();
-    let mut pending = pin!(fixture.adapter.start(
+    let mut pending = pin!(fixture.adapter.start_with_admission(
         fixture.source.clone(),
         Some(ExecutorCallOptions {
             signal: Some(signal.clone()),
             ..Default::default()
-        })
+        }),
+        reason.map(|reason| Rc::new(CallerAdmission {
+            signal: signal.clone(),
+            reason,
+        }) as Rc<dyn AgentExecutionAdmission>),
     ));
     assert!(futures::poll!(&mut pending).is_pending());
     signal.cancel();
     release.send(()).unwrap();
     let error = pending.await.unwrap_err();
-    assert_eq!(
-        error.downcast_ref::<NamedError>().unwrap().name,
-        "AbortError"
-    );
-    assert_eq!(error.to_string(), "The operation was aborted.");
     fixture.close().await;
+    error
 }
 
 #[tokio::test]
@@ -884,13 +923,18 @@ async fn resume_returns_a_handle_before_native_settlement_and_cancels_before_abo
                     Box::pin(async { Ok(false) })
                 }
             }));
+            let caller = Rc::new(CallerAdmission {
+                signal: CancellationToken::new(),
+                reason: "Later caller cancellation",
+            });
             let handle = fixture
                 .adapter
-                .resume(resume(&fixture.source), None)
+                .resume_with_admission(resume(&fixture.source), None, Some(caller.clone()))
                 .await
                 .unwrap();
             assert!(!admission.borrow().as_ref().unwrap().is_cancelled());
             assert!(!fixture.adapter.abort(handle, None).await.unwrap());
+            caller.signal.cancel();
             release.send(()).unwrap();
             tokio::task::yield_now().await;
             let events = fixture.wire_events();
