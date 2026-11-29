@@ -351,6 +351,8 @@ async fn publishes_sessions_rows_and_terminal_events_without_spending_completed_
             .collect::<Vec<_>>(),
         ["session", "rows", "run-ended"]
     );
+    assert_eq!(events[0]["session"]["agentSessionId"], "session-1");
+    assert_eq!(events[1]["rows"][0]["message"]["type"], "assistant-message");
     assert_eq!(events[1]["rows"][0]["message"]["content"], "answer");
     assert_eq!(
         events[2],
@@ -396,6 +398,73 @@ async fn publishes_sessions_rows_and_terminal_events_without_spending_completed_
     assert_eq!(fixture.events.borrow().len(), 4097 * 2 + 2);
 }
 
+fn publish_during_start(fixture: &Fixture, events: Vec<AgentRuntimeEvent>) {
+    fixture.runtime.start.replace(Rc::new({
+        let events = RefCell::new(events);
+        move |_, publish| {
+            let events = events.take();
+            Box::pin(async move {
+                let native = session("session-1");
+                publish(AgentRuntimeEvent::Session {
+                    session: native.clone(),
+                });
+                for event in events {
+                    publish(event);
+                }
+                Ok(native)
+            })
+        }
+    }));
+}
+
+#[tokio::test]
+async fn forwards_typed_permission_lifecycle_events_without_interpreting_chat_rows() {
+    let fixture = Fixture::new().await;
+    let (requested, capability) = permission("run-1", "occurrence-1", "pwd");
+    publish_during_start(
+        &fixture,
+        vec![
+            row("before"),
+            requested,
+            permission_cancel("run-1", "occurrence-1"),
+            row("after"),
+        ],
+    );
+    fixture.start().await.unwrap();
+    let events = fixture.wire_events();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["session", "rows", "permission", "permission", "rows"],
+    );
+    assert_eq!(events[1]["rows"][0]["message"]["content"], "before");
+    assert_eq!(events[2]["runId"], "run-1");
+    assert_eq!(events[2]["lifecycle"]["kind"], "requested");
+    assert_eq!(
+        events[2]["lifecycle"]["permissionOccurrenceId"],
+        "occurrence-1"
+    );
+    assert_eq!(events[2]["lifecycle"]["requestedTool"]["command"], "pwd");
+    assert_eq!(
+        events[2]["decision"]["permissionOccurrenceId"],
+        "occurrence-1"
+    );
+    assert_eq!(
+        events[2]["decision"]["response"]["kind"],
+        "permission-response"
+    );
+    assert_eq!(
+        events[3],
+        json!({"type":"permission", "runId":"run-1", "lifecycle": {
+            "kind":"cancelled", "permissionOccurrenceId":"occurrence-1", "reason":"aborted"
+        }})
+    );
+    assert_eq!(events[4]["rows"][0]["message"]["content"], "after");
+    assert!(capability.calls.borrow().is_empty());
+}
+
 #[tokio::test]
 async fn preserves_each_permission_occurrence_and_drops_unnamed_events_without_content() {
     let fixture = Fixture::new().await;
@@ -415,22 +484,7 @@ async fn preserves_each_permission_occurrence_and_drops_unnamed_events_without_c
             [first_decision, second_decision],
         )
     };
-    fixture.runtime.start.replace(Rc::new({
-        let events = RefCell::new(tx_events);
-        move |_, publish| {
-            let events = events.take();
-            Box::pin(async move {
-                let native = session("session-1");
-                publish(AgentRuntimeEvent::Session {
-                    session: native.clone(),
-                });
-                for event in events {
-                    publish(event);
-                }
-                Ok(native)
-            })
-        }
-    }));
+    publish_during_start(&fixture, tx_events);
     fixture.start().await.unwrap();
     let events = fixture.wire_events();
     assert_eq!(
@@ -459,6 +513,15 @@ async fn preserves_each_permission_occurrence_and_drops_unnamed_events_without_c
         events[2]["decision"]["response"],
         events[3]["decision"]["response"]
     );
+    assert_eq!(
+        &events[2..=4]
+            .iter()
+            .map(|event| event["lifecycle"]["permissionOccurrenceId"]
+                .as_str()
+                .unwrap())
+            .collect::<Vec<_>>(),
+        &["first-occurrence", "second-occurrence", "first-occurrence"]
+    );
     assert_eq!(events[4]["lifecycle"]["kind"], "cancelled");
     let first = response(&fixture.events.borrow()[2]);
     let second = response(&fixture.events.borrow()[3]);
@@ -476,9 +539,12 @@ async fn preserves_each_permission_occurrence_and_drops_unnamed_events_without_c
     let warning = fixture.logger.0.borrow();
     assert_eq!(warning.len(), 1);
     assert_eq!(warning[0].0, "Dropped an unnamed provider permission event");
-    assert_eq!(warning[0].1["eventType"].as_str(), Some("permission"));
-    let encoded = serde_json::to_string(&*warning).unwrap();
-    assert!(!encoded.contains("private-occurrence") && !encoded.contains("private-command"));
+    assert_eq!(
+        wire(&warning[0].1),
+        json!({"chatId":"chat-1", "eventType":"permission", "reason":"missing operation run ID"})
+    );
+    let published = serde_json::to_string(&events).unwrap();
+    assert!(!published.contains("private-occurrence") && !published.contains("private-command"));
 }
 
 #[tokio::test]
@@ -501,7 +567,9 @@ async fn unavailable_sink_drops_events_but_still_retires_run_ended() {
         }
     }));
     let handle = fixture.start().await.unwrap();
-    assert_eq!(fixture.events.borrow().len(), 1);
+    let events = fixture.wire_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["type"], "session");
     {
         let warnings = fixture.logger.0.borrow();
         assert_eq!(warnings.len(), 2);
