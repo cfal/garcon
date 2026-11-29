@@ -1,0 +1,269 @@
+use std::{cell::Cell, error::Error};
+
+use garcon_base::{domain_error::as_domain_error, executor_disconnect::as_agent_integration_error};
+use garcon_chats::store::NewChatRegistryEntry;
+use garcon_contract::preambles::ChatPreambleSelection;
+use garcon_execution::{
+    fork_chat::{ForkSessionPoint, ForkSessionRequest},
+    runtime_router::ScopedForkSessions,
+    session_types::ForkedAgentSessionOutcome,
+    types::ExecutionOperationResult,
+};
+use garcon_interface::{
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+    native_fork::{AgentNativeFork, AgentNativeForkOutcome, AgentNativeForkRequest},
+    producer::AgentEstablishedSession,
+};
+use garcon_js::{OptionalNullable, clock::ManualClock};
+use garcon_ledger::store::TranscriptReadSignal;
+use garcon_stores::api_providers::{
+    access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
+    endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+
+const TARGET: &str = "1783725900000201";
+
+struct ForkPeer {
+    mode: String,
+    scope_reads: Cell<usize>,
+    replaced: Cell<bool>,
+    effects: RefCell<Vec<Value>>,
+}
+
+#[async_trait(?Send)]
+impl AgentProducers for ForkPeer {
+    fn scope(&self) -> ExecutorResult<AgentResourceScope> {
+        let reads = self.scope_reads.get() + 1;
+        self.scope_reads.set(reads);
+        if reads == 2 && self.mode == "switch-before-fork" {
+            self.replaced.set(true);
+        }
+        Ok(AgentResourceScope {
+            executor_id: REMOTE.into(),
+            integration_id: "test".into(),
+            instance_id: if self.replaced.get() {
+                "replacement"
+            } else {
+                "instance"
+            }
+            .into(),
+        })
+    }
+
+    async fn bind(
+        &self,
+        _: AgentProducerBindRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        panic!("fork must not bind a producer");
+    }
+
+    async fn close(
+        &self,
+        _: AgentProducerBinding,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        unused()
+    }
+
+    fn detach(&self, _: AgentProducerBinding) {}
+
+    fn subscribe(
+        &self,
+        _: Rc<dyn Fn(AgentProducerNotification) -> ExecutorResult<()>>,
+    ) -> Box<dyn Fn()> {
+        panic!("fork must not subscribe to producer events");
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentNativeFork for ForkPeer {
+    async fn fork(
+        &self,
+        request: AgentNativeForkRequest,
+        options: Option<AgentInstanceCallOptions>,
+    ) -> ExecutorResult<AgentNativeForkOutcome> {
+        self.effects.borrow_mut().push(json!([
+            "fork",
+            request.chat_id,
+            request.source.chat_id,
+            request.provider_meta,
+            options.unwrap().expected_scope,
+        ]));
+        use AgentIntegrationErrorCode as Code;
+        let error = match self.mode.as_str() {
+            "unsupported" => {
+                AgentIntegrationError::new(Code::OPERATION_UNSUPPORTED, "unsupported", false, None)
+            }
+            "revision" => AgentIntegrationError::new(
+                Code::SOURCE_REVISION_CHANGED,
+                "source changed",
+                true,
+                None,
+            ),
+            "unavailable" => {
+                AgentIntegrationError::new(Code::TRANSCRIPT_UNAVAILABLE, "unavailable", false, None)
+            }
+            "not-settled" | "source-missing" => AgentIntegrationError {
+                code: Code::TRANSCRIPT_UNAVAILABLE,
+                message: "unavailable".into(),
+                retryable: true,
+                details: Some(Opaque::from_value(json!({"nativeForkReason": self.mode}))),
+            },
+            "discard" | "stale-discard" => {
+                return Ok(AgentNativeForkOutcome::Materialized {
+                    session: AgentEstablishedSession {
+                        agent_session_id: "forked".into(),
+                        native_session: None,
+                        native_seed_receipt: None,
+                    },
+                });
+            }
+            _ => return Ok(AgentNativeForkOutcome::Unmaterialized),
+        };
+        Err(error.into())
+    }
+
+    async fn discard(
+        &self,
+        session: AgentEstablishedSession,
+        _: CancellationToken,
+        options: Option<AgentInstanceCallOptions>,
+    ) -> ExecutorResult<()> {
+        self.effects.borrow_mut().push(json!([
+            "discard",
+            session.agent_session_id,
+            options.unwrap().expected_scope,
+        ]));
+        Ok(())
+    }
+}
+
+fn failure(error: &(dyn Error + 'static)) -> Value {
+    let domain = as_domain_error(error);
+    let integration = as_agent_integration_error(error);
+    json!({
+        "code": domain.map(|error| error.code.as_str())
+            .or_else(|| integration.map(|error| error.code.as_str())),
+        "message": error.to_string(),
+        "status": domain.map(|error| error.status),
+        "retryable": domain.map(|error| error.retryable)
+            .or_else(|| integration.map(|error| error.retryable)),
+    })
+}
+
+async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
+    let root = tempfile::tempdir()?;
+    let clock = Rc::new(ManualClock::new(60_123));
+    let peer = Rc::new(ForkPeer {
+        mode: mode.into(),
+        scope_reads: Cell::default(),
+        replaced: Cell::default(),
+        effects: RefCell::default(),
+    });
+    let mut integration = Rc::into_inner(fixture_integration(None, None, None)).unwrap();
+    integration.producers = peer.clone();
+    if mode != "no-facet" {
+        integration.forking = Some(peer.clone());
+    }
+    let directory = Rc::new(AgentDirectory::new(Rc::new(DirectoryFixture(Rc::new(
+        integration,
+    )))));
+    ApiProviderAssignmentStore::initialize_fresh_workspace(root.path()).await?;
+    let path = root.path().to_str().unwrap();
+    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+        ApiProviderAccess::new(
+            ApiProviderStore::open(path, clock.clone()).await?,
+            ApiProviderAssignmentStore::open(path).await?,
+            Rc::new(|id| id == REMOTE),
+        ),
+        Rc::new(|_, _| vec![]),
+    ));
+    let service = ScopedForkSessions {
+        directory,
+        endpoints,
+        clock,
+    };
+    let source = parse_chat_id(&json!(CHAT))?;
+    let target = parse_chat_id(&json!(TARGET))?;
+    let mut row = NewChatRegistryEntry::new(
+        source.clone(),
+        "test".into(),
+        "synthetic-model".into(),
+        "/project".into(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    )
+    .entry;
+    row.executor_id = OptionalNullable::some(REMOTE.into());
+    row.agent_session_id = Some("source".into());
+    row.agent_ownership_epoch = "owner".into();
+    let provider_meta = Opaque::from_value(json!({"entryId": "point"}));
+    let signal = CancellationToken::new();
+    let result = service
+        .fork_agent_session(ForkSessionRequest {
+            source: &row,
+            source_chat_id: &source,
+            target_chat_id: &target,
+            point: (mode != "whole").then_some(ForkSessionPoint {
+                ordinal: u64::from(mode != "bad-ordinal"),
+                provider_meta: (mode == "point").then_some(&provider_meta),
+            }),
+            signal: TranscriptReadSignal::new(&signal),
+        })
+        .await;
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            return Ok(
+                json!({ "error": failure(error.as_ref()), "effects": &*peer.effects.borrow() }),
+            );
+        }
+    };
+    let mut cleanup_error = None;
+    let result = match result {
+        None => Value::Null,
+        Some(ForkedAgentSessionOutcome::Unmaterialized) => json!({"kind": "unmaterialized"}),
+        Some(ForkedAgentSessionOutcome::Materialized { session, cleanup }) => {
+            if mode == "stale-discard" {
+                peer.replaced.set(true);
+            }
+            cleanup_error = service
+                .discard_forked_agent_session(&cleanup)
+                .await
+                .err()
+                .map(|error| failure(error.as_ref()));
+            json!({"kind": "materialized", "cleanup": cleanup, "session": session})
+        }
+    };
+    Ok(
+        json!({ "result": result, "cleanupError": cleanup_error, "effects": &*peer.effects.borrow() }),
+    )
+}
+
+#[test]
+fn fork_dispatch_and_cleanup_match_bun() {
+    let local = LocalSet::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    replay(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/runtime-fork"),
+        |name, args| {
+            if name != "runtimeForkTrace" {
+                return Err(CaseError::unhandled(name));
+            }
+            let mode = text(name, args.first())?
+                .ok_or_else(|| CaseError::undeliverable("missing scenario"))?;
+            runtime
+                .block_on(local.run_until(trace(mode)))
+                .map_err(|error| CaseError::undeliverable(error.to_string()))
+        },
+    );
+}

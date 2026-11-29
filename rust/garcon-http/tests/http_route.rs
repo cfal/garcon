@@ -561,6 +561,14 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         }))
         // The controller mounts these with live execution state and chat stores.
         .args([
+            "GET /api/v1/agents/cli-updates",
+            "GET /api/v1/usage",
+            "POST /api/v1/agents/cli-updates",
+            "POST /api/v1/api-providers/models",
+            "POST /api/v1/api-providers/test",
+            "POST /api/v1/app/generation/test",
+            "POST /api/v1/chats/title/generate",
+            "POST /api/v1/prompts/refine",
             "DELETE /api/v1/chats/share",
             "GET /api/v1/chats",
             "GET /api/v1/chats/details",

@@ -1,5 +1,7 @@
 mod catalog_configuration;
 mod executor_routes;
+mod generation_routes;
+mod provider_utility_routes;
 mod runtime_environment;
 mod unavailable_local_executor;
 
@@ -310,16 +312,15 @@ impl Controller {
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
-        self.chats.quiesce_carryover();
+        let reserved = self.chats.quiesce_execution();
         self.logger.info("server: shutting down...");
         self.listener_shutdown.cancel();
-        self.chats.execution.manager.quiesce();
         self.browser_sockets.shutdown().await;
         let listener = self.listener.await;
         self.auth_routes.drain().await;
         self.providers.drain().await;
         self.executors.drain().await;
-        let chats = self.chats.dispose().await;
+        let chats = self.chats.dispose(reserved).await;
         self.executor_changes.stop().await;
         self.boards.drain().await;
         self.canvases.drain().await;
@@ -389,7 +390,7 @@ async fn bind_controller(
         ProviderConfiguration::open(profiles, lease.workspace_dir(), &executors).await?;
     TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?;
     let canvases = CanvasStore::new(&lease.workspace_dir().to_string_lossy(), clock.clone());
-    let (catalog_routes, _preambles) = catalog_configuration::initialize_catalog_routes(
+    let (catalog_routes, preambles) = catalog_configuration::initialize_catalog_routes(
         &lease.workspace_dir().to_string_lossy(),
         clock.as_ref(),
     )
@@ -429,6 +430,8 @@ async fn bind_controller(
         instance_id: runtime.identity.instance_id.clone(),
         local: local.clone(),
         config: executors.clone(),
+        preambles,
+        max_sessions: config.max_sessions.0,
         providers: &providers,
         logger: Rc::new(logger.clone()),
         clock: clock.clone(),
@@ -452,6 +455,18 @@ async fn bind_controller(
     let browser_sockets = chats.sockets.clone();
     let bound = async {
         let settings = chats.settings.clone();
+        let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
+            &chats.execution,
+            providers.access(),
+            clock.clone(),
+            config.http_idle_timeout_seconds.0,
+        )?;
+        let generation_routes = generation_routes::create_generation_routes(
+            &chats.execution,
+            settings.clone(),
+            chats.registry(),
+            config.trust_proxy_enabled,
+        )?;
         let board_sockets = Rc::downgrade(&browser_sockets);
         let boards = initialize_chat_board_service(
             &lease.workspace_dir().to_string_lossy(),
@@ -513,6 +528,7 @@ async fn bind_controller(
                 config.public_url.clone(),
                 config.base_path.clone(),
             ),
+            &provider_utility_routes,
             &create_ticket_routes(&tickets),
             &chats.routes,
             &chats.search_routes,
@@ -522,6 +538,7 @@ async fn bind_controller(
             &create_terminal_routes(chats.terminals.clone()),
             &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
             &providers.routes(&browser_sockets),
+            &generation_routes,
             &catalog_routes,
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),
@@ -549,7 +566,8 @@ async fn bind_controller(
     let (router, listener, address, runtime_file, tickets, boards) = match bound {
         Ok(bound) => bound,
         Err(error) => {
-            if let Err(dispose) = chats.dispose().await {
+            let reserved = chats.quiesce_execution();
+            if let Err(dispose) = chats.dispose(reserved).await {
                 logger.warn(&format!("Failed to dispose chat surface: {dispose}"));
             }
             return Err(error);
@@ -669,6 +687,45 @@ mod tests {
             assert!(!lock.exists());
             assert!(TcpStream::connect(addr).await.is_err());
         }).await;
+    }
+
+    #[tokio::test]
+    async fn native_start_binds_the_live_coordinator_and_title_settings() {
+        use garcon_execution::types::ChatExecutionCommands;
+
+        LocalSet::new()
+            .run_until(async {
+                let dir = tempfile::tempdir().unwrap();
+                let controller =
+                    Controller::start(config(dir.path()), Rc::new(UnavailableLocalExecutor))
+                        .await
+                        .unwrap();
+                let execution = &controller.chats.execution;
+                let chat_id = "1787000000000000";
+                let reservation = execution
+                    .coordinator
+                    .reserve_transcript_snapshot(chat_id)
+                    .unwrap();
+                assert!(execution.queries.owns_execution(chat_id));
+                execution
+                    .coordinator
+                    .release_transcript_snapshot(&reservation)
+                    .await
+                    .unwrap();
+                assert!(!execution.queries.owns_execution(chat_id));
+                controller
+                    .chats
+                    .settings
+                    .set_session_name(chat_id, "1\u{fe0f}\u{20e3} Synthetic title")
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    execution.title_generator.recent_icons.recent_icons(),
+                    ["1\u{fe0f}\u{20e3}"],
+                );
+                controller.shutdown().await.unwrap();
+            })
+            .await;
     }
 
     #[tokio::test]
