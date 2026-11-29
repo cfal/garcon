@@ -2,11 +2,11 @@
 
 Build: `native`
 
-Passed: 9350/12625 cases
-Matched natively: 9350/12625 cases
+Passed: 9780/12625 cases
+Matched natively: 9780/12625 cases
 Matched via fallback: 0/12625 cases
-Unported: 2868/12625 cases
-Blocked by an unported step: 127/12625 cases
+Unported: 2447/12625 cases
+Blocked by an unported step: 118/12625 cases
 After an unported write: 280/12625 cases
 Mismatching: 0/12625 cases
 
@@ -15,7 +15,7 @@ Mismatching: 0/12625 cases
 | scenario | passed | matched natively | unported | blocked | after an unported write | mismatching |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | agent-cli-updates | 51/51 | 51/51 | 0 | 0 | 0 | 0 |
-| agents | 113/351 | 113/351 | 238 | 0 | 0 | 0 |
+| agents | 351/351 | 351/351 | 0 | 0 | 0 | 0 |
 | api-provider-probes | 3/3 | 3/3 | 0 | 0 | 0 | 0 |
 | api-providers-management | 3/3 | 3/3 | 0 | 0 | 0 | 0 |
 | api-providers-seeded | 338/371 | 338/371 | 4 | 0 | 29 | 0 |
@@ -62,7 +62,7 @@ Mismatching: 0/12625 cases
 | git-repository | 29/29 | 29/29 | 0 | 0 | 0 | 0 |
 | git-review | 11/11 | 11/11 | 0 | 0 | 0 | 0 |
 | handoff-artifact | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
-| models | 107/299 | 107/299 | 183 | 9 | 0 | 0 |
+| models | 299/299 | 299/299 | 0 | 0 | 0 | 0 |
 | preambles-count-limit | 10/25 | 10/25 | 15 | 0 | 0 | 0 |
 | preambles-seeded | 46/102 | 46/102 | 45 | 0 | 11 | 0 |
 | preambles-size-limits | 40/100 | 40/100 | 60 | 0 | 0 | 0 |
