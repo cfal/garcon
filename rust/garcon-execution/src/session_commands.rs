@@ -3,6 +3,7 @@
 mod compact;
 mod delete;
 mod permission;
+mod project_path;
 mod stop;
 
 pub use delete::DeleteChatCommandResponse;

@@ -21,7 +21,8 @@ use garcon_contract::{
         AgentRunFailedMessage, AgentRunFinishedMessage, AgentRunFinishedOutcome,
         ChatListInvalidationReason, ChatListRefreshRequestedMessage, ChatOperationalNoticeDetail,
         ChatOperationalNoticeMessage, ChatOperationalNoticeType, ChatProcessingUpdatedMessage,
-        ChatSessionCreatedMessage, ChatSessionDeletedWsMessage, ChatSessionStoppedMessage,
+        ChatProjectPathUpdatedMessage, ChatSessionCreatedMessage, ChatSessionDeletedWsMessage,
+        ChatSessionStoppedMessage,
     },
 };
 use garcon_execution::{
@@ -103,6 +104,26 @@ impl ServerEventWiring {
                 );
             }
             Ok(())
+        }));
+        let wiring = Rc::downgrade(self);
+        self.deps.registry.subscribe(Rc::new({
+            let mark_search_catalog_dirty = mark_search_catalog_dirty.clone();
+            move |event| {
+                if let RegistryEvent::ChatProjectPathUpdated(path) = event
+                    && let Some(wiring) = wiring.upgrade()
+                {
+                    mark_search_catalog_dirty(&path.chat_id);
+                    (wiring.deps.publish)(ServerWsMessage::ChatProjectPathUpdated(
+                        ChatProjectPathUpdatedMessage::new(
+                            path.chat_id.clone(),
+                            path.project_path.clone(),
+                            path.effective_project_key.clone(),
+                            path.previous_project_path.clone(),
+                        ),
+                    ))?;
+                }
+                Ok(())
+            }
         }));
         let wiring = Rc::downgrade(self);
         coordinator.on_execution_control_updated(move |chat, state| {
