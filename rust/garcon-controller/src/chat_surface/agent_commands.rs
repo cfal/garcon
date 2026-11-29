@@ -147,14 +147,14 @@ impl AgentCommandRuntime {
             Ok(())
         }));
         let runtime = Rc::downgrade(self);
-        let replaced = Subscription::new(options.ledger.subscribe(Rc::new(move |event| {
+        let replaced = options.ledger.subscribe(Rc::new(move |event| {
             if let TranscriptCommitEvent::ViewReplaced { chat_id, .. } = event.as_ref()
                 && let Some(runtime) = runtime.upgrade()
             {
                 runtime.commands.discard_source(chat_id);
             }
             TranscriptCommitWork::Complete(Ok(()))
-        })));
+        }));
         Ok([removed, replaced])
     }
 
