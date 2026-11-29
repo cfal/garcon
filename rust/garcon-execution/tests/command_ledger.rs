@@ -487,6 +487,31 @@ async fn captures_output_before_later_result_retention_pressure_expires_it() {
 }
 
 #[tokio::test]
+async fn published_receipt_keeps_its_result_and_terminal_when_late_notifications_arrive() {
+    let ledger = ledger(CommandLedgerOptions::default());
+    let accepted = accept(&ledger, "first").await;
+    ledger
+        .settle_terminal(&accepted.key, CommandTerminalStatus::Failed, [])
+        .await
+        .unwrap();
+    let public = ledger
+        .mark_public_terminal("chat", "first", None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(public.status, CommandLedgerStatus::Failed);
+    assert!(public.run_terminal_observed().is_none());
+    set_text(&ledger, "first", "Synthetic late result").await;
+    let late_terminal = ledger
+        .mark_public_terminal("chat", "first", Some(InterruptionReason::UserStop))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(late_terminal, public);
+    assert_eq!(ledger.get_turn_record("chat", "first").await, Some(public));
+}
+
+#[tokio::test]
 async fn bounds_retained_steering_identities_and_gets_the_error_through_erasure() {
     let ledger = ledger(CommandLedgerOptions {
         record_limit: Some(0.0),

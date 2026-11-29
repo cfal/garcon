@@ -65,6 +65,7 @@ const REQUEST: &str = "request-1";
 #[derive(Default)]
 struct IdleExecution {
     abort_commits_terminal: Option<(Rc<AgentRegistry>, Rc<TranscriptLedgerService>)>,
+    abort_return: RefCell<Option<oneshot::Receiver<()>>>,
 }
 
 impl ExecutionIntegrationDirectory for IdleExecution {
@@ -137,6 +138,10 @@ impl AgentTurnRunnerPort for IdleExecution {
             && ledger.is_run_active(chat, None)
         {
             ledger.interrupt_run(chat)?;
+            let abort_return = self.abort_return.take();
+            if let Some(abort_return) = abort_return {
+                abort_return.await?;
+            }
             return Ok(true);
         }
         Ok(false)
@@ -221,6 +226,7 @@ fn coordinator(
         abort_commits_terminal: ports
             .abort_commits_terminal
             .then(|| (agents.clone(), ledger.clone())),
+        abort_return: RefCell::new(ports.abort_return),
     });
     let next_id = Cell::new(0);
     ChatExecutionCoordinator::new(
@@ -342,6 +348,7 @@ struct Fixture {
 #[derive(Default)]
 struct FixturePorts {
     abort_commits_terminal: bool,
+    abort_return: Option<oneshot::Receiver<()>>,
     working_directory_settlement:
         Option<Rc<dyn garcon_execution::turn_terminal_settlement::WorkingDirectorySettlementPort>>,
     input_transcript: Option<Rc<dyn AcceptedInputTranscriptPort>>,
