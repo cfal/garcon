@@ -846,6 +846,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn propagates_scheduled_producer_startup_failure() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let config = config(root.path());
+                let workspace = PathBuf::from(&config.workspace_dir);
+                let runtime_file = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
+                let local = Rc::new(DisposeProbe::default());
+                let result = Controller::start_with_resources(
+                    config,
+                    async |_| {
+                        fs::write(
+                            workspace.join("scheduled-prompts.json"),
+                            r#"{"version":999,"prompts":[]}"#,
+                        )
+                        .await?;
+                        Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>)
+                    },
+                    ControllerResources::default(),
+                    async |_, _, _| panic!("listener bound after scheduler startup failed"),
+                )
+                .await;
+
+                let error = result
+                    .err()
+                    .expect("the bad schedule version must refuse startup");
+                assert_eq!(
+                    error.to_string(),
+                    "Unsupported scheduled-prompts.json version: 999"
+                );
+                assert_eq!(local.0.get(), 1);
+                assert!(!Path::new(&runtime_file).exists());
+                assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn review_dispatcher_failure_aborts_startup_before_binding() {
         use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
         use crate::workspace_features::CLOSE_REVIEWS_ON_START;
