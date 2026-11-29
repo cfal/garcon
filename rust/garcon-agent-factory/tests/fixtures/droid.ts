@@ -1,10 +1,15 @@
 #!/usr/bin/env bun
+import { closeSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const args = Bun.argv.slice(2);
 const option = (name: string) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
 if (args[0] === 'exec' && args[1] === '--help') {
+  if (await Bun.file(join(import.meta.dir, 'hold-catalog')).exists()) {
+    await writeFile(join(import.meta.dir, 'catalog-entered'), '');
+    while (!(await Bun.file(join(import.meta.dir, 'catalog-release')).exists())) await Bun.sleep(5);
+  }
   process.stdout.write([
     'Available Models:',
     '  claude-opus-4-6              Claude Opus 4.6 (default)',
@@ -19,6 +24,16 @@ if (args[0] === 'exec' && args[1] === '--help') {
 }
 const cwd = option('--cwd');
 if (cwd) {
+  if (await Bun.file(join(cwd, 'exit-before-reading')).exists()) process.exit(3);
+  if (await Bun.file(join(cwd, 'close-prompt-input')).exists()) {
+    process.once('SIGTERM', async () => {
+      await writeFile(join(cwd, 'closed-prompt-terminated'), '');
+      process.exit(0);
+    });
+    closeSync(0);
+    await Bun.sleep(30_000);
+    process.exit(1);
+  }
   await writeFile(join(cwd, 'droid-invocation.json'), JSON.stringify({
     args,
     env: {
@@ -47,20 +62,41 @@ if (id !== 'missing') {
   await writeFile(join(directory, `${id}.jsonl`), JSON.stringify(frame) + '\n');
 }
 const send = (frame: object) => process.stdout.write(JSON.stringify(frame) + '\n');
-if (id === 'missing') {
+if (id === 'missing' || prompt === 'collision-rejected') {
   process.once('SIGTERM', async () => {
     await writeFile(join(cwd!, 'unverified-child-terminated'), '');
     process.exit(0);
   });
 }
 send({ type: 'system', subtype: 'init', session_id: id });
-if (prompt === 'hold' || id === 'missing') await Bun.sleep(30_000);
-if (prompt === 'first') {
-  // Ends its turn and then trails output while its replacement may already run.
+if (prompt === 'release-idle' || prompt === 'release-active') {
+  process.once('SIGTERM', async () => {
+    await writeFile(join(cwd!, `retired-${id}`), '');
+    process.exit(0);
+  });
+  await writeFile(join(cwd!, `ready-${id}`), '');
+  if (prompt === 'release-idle') send({ type: 'completion' });
+  await Bun.sleep(30_000);
+}
+if (prompt === 'diagnostics') {
+  process.stdout.write('{synthetic-private-transcript-content\n');
+  process.stderr.write('synthetic-private-transcript-content\n');
+}
+if (prompt === 'hold' || id === 'missing' || prompt === 'collision-rejected') await Bun.sleep(30_000);
+if (prompt === 'collision-owner') {
   send({ type: 'completion' });
-  await Bun.sleep(500);
+  while (!(await Bun.file(join(cwd!, 'owner-output')).exists())) await Bun.sleep(5);
+  send({ type: 'message', role: 'assistant', text: 'still belongs to chat A', timestamp });
+  process.exit(0);
+}
+if (prompt === 'first') {
+  send({ type: 'completion' });
+  while (!(await Bun.file(join(cwd!, 'first-output')).exists())) await Bun.sleep(5);
   send({ type: 'message', role: 'assistant', text: 'rejected stale output', timestamp });
+  send({ type: 'completion' });
 } else if (prompt === 'second') {
+  await writeFile(join(cwd!, 'second-waiting'), '');
+  while (!(await Bun.file(join(cwd!, 'second-output')).exists())) await Bun.sleep(5);
   send({ type: 'message', role: 'assistant', text: 'accepted current output', timestamp });
   send({ type: 'completion' });
 } else if (prompt === 'factory resume') {

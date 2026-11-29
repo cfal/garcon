@@ -11,7 +11,7 @@ use std::{
 
 use futures::FutureExt;
 use garcon_agents_common::cli_update::{
-    bounded_command::{BoundedCommandOptions, run_bounded_command},
+    bounded_command::{BoundedCommandOptions, output_lines, run_bounded_command},
     cli_probe::find_executable,
     cli_update_service::{
         CliUpdateService, CliUpdateServiceOptions, CliUpdateTarget, NativeReleaseSource,
@@ -479,11 +479,14 @@ async fn resolves_bun_pnpm_yarn_and_homebrew_installers() {
 }
 
 #[tokio::test]
-async fn keeps_output_tail_and_reports_redrawn_progress() {
+async fn keeps_the_end_of_each_stream_within_its_byte_budget() {
     let env = Environment::from([("PATH".into(), "/usr/bin:/bin".into())]);
     let result = run_bounded_command(
         "/bin/sh",
-        &["-c".into(), "seq 1 5000; echo tail-line".into()],
+        &[
+            "-c".into(),
+            "seq 1 5000; echo tail-line; seq 1 5000 >&2; echo error-tail >&2".into(),
+        ],
         BoundedCommandOptions {
             env: &env,
             timeout: Duration::from_secs(10),
@@ -497,6 +500,12 @@ async fn keeps_output_tail_and_reports_redrawn_progress() {
     assert!(
         result.truncated && result.stdout.len() <= 64 && result.stdout.ends_with("tail-line\n")
     );
+    assert!(result.stderr.len() <= 64 && result.stderr.ends_with("error-tail\n"));
+}
+
+#[tokio::test]
+async fn reports_redrawn_progress_as_separate_lines() {
+    let env = Environment::from([("PATH".into(), "/usr/bin:/bin".into())]);
     let lines = RefCell::new(Vec::new());
     let on_line = |line: &str| lines.borrow_mut().push(line.to_owned());
     run_bounded_command(
@@ -515,6 +524,7 @@ async fn keeps_output_tail_and_reports_redrawn_progress() {
     .await
     .unwrap();
     assert_eq!(lines.into_inner(), ["one", "two", "three"]);
+    assert_eq!(output_lines("a\r\n\x1b[1G b  c \n\n"), ["a", "b c"]);
 }
 
 #[tokio::test]
@@ -528,6 +538,29 @@ async fn stops_the_whole_process_group_at_the_deadline() {
             BoundedCommandOptions {
                 env: &env,
                 timeout: Duration::from_millis(100),
+                max_output_bytes: 1024,
+                on_line: None,
+            },
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(result.exit_code, None);
+    assert!(result.timed_out);
+}
+
+#[tokio::test]
+async fn stops_a_command_at_its_deadline() {
+    let env = Environment::from([("PATH".into(), "/usr/bin:/bin".into())]);
+    let result = timeout(
+        Duration::from_secs(3),
+        run_bounded_command(
+            "/bin/sh",
+            &["-c".into(), "exec sleep 10".into()],
+            BoundedCommandOptions {
+                env: &env,
+                timeout: Duration::from_millis(50),
                 max_output_bytes: 1024,
                 on_line: None,
             },
