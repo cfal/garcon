@@ -265,7 +265,10 @@ mod tests {
 
     #[test]
     fn reports_move_timeouts_as_an_unknown_retryable_outcome() {
-        let error = SharedError::new(OpenCodeTimeoutError::new("OpenCode session move", 10_000.0));
+        let error = SharedError::from_diagnostic(OpenCodeTimeoutError::new(
+            "OpenCode session move",
+            10_000.0,
+        ));
         assert_eq!(
             classification(error.into()),
             (

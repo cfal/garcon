@@ -11,7 +11,7 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
-    errors::{NamedError, error_metadata},
+    errors::{NamedError, abort_error_with_message, error_metadata},
     event_loop_stalls::ActivityTracker,
     subscription::Subscription,
 };
@@ -303,12 +303,7 @@ impl TranscriptSearchController {
                 .downcast_ref::<SearchServiceError>()
                 .is_some_and(|error| matches!(error, SearchServiceError::Aborted));
             if js_abort && options.signal.is_some_and(CancellationToken::is_cancelled) {
-                return NamedError {
-                    name: "AbortError".into(),
-                    message: "Aborted".into(),
-                    code: None,
-                }
-                .into();
+                return abort_error_with_message("Aborted").into();
             }
             self.translate_search_error(error.as_ref()).into()
         })

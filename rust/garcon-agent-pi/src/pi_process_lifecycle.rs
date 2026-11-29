@@ -6,6 +6,8 @@ use std::process::ExitStatus;
 use std::rc::Rc;
 use std::time::Duration;
 
+#[cfg(unix)]
+use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_process};
 use garcon_interface::resources::ExecutorResult;
 use tokio::process::Child;
 use tokio::sync::watch;
@@ -16,7 +18,7 @@ const PROCESS_EXIT_KILL_MS: u64 = 5_000;
 #[derive(Clone)]
 pub struct PiProcess {
     #[cfg(unix)]
-    pid: Option<u32>,
+    pid: Option<i32>,
     #[cfg(windows)]
     kill_requests: tokio::sync::mpsc::UnboundedSender<tokio::sync::oneshot::Sender<io::Result<()>>>,
     exited: watch::Receiver<Option<i32>>,
@@ -26,7 +28,7 @@ pub struct PiProcess {
 impl PiProcess {
     pub fn supervise(mut child: Child) -> Self {
         #[cfg(unix)]
-        let pid = child.id();
+        let pid = child.id().and_then(|pid| i32::try_from(pid).ok());
         let (exit, exited) = watch::channel(None);
         #[cfg(windows)]
         let (kill_requests, mut requests) =
@@ -73,14 +75,12 @@ impl PiProcess {
         }
         #[cfg(unix)]
         if let Some(pid) = self.pid {
-            use nix::sys::signal::{Signal, kill};
-            use nix::unistd::Pid;
             let signal = if force {
-                Signal::SIGKILL
+                TerminationSignal::Sigkill
             } else {
-                Signal::SIGTERM
+                TerminationSignal::Sigterm
             };
-            kill(Pid::from_raw(pid as i32), signal).map_err(io::Error::from)?;
+            signal_process(pid, signal)?;
         }
         #[cfg(windows)]
         {
