@@ -457,7 +457,9 @@ impl Wire {
                 sessions.borrow_mut().push(session.on_message(Rc::new({
                     let methods = methods.clone();
                     move |body| {
-                        let frame = parse(body).unwrap();
+                        let Ok(frame) = parse(body) else {
+                            return Ok(());
+                        };
                         if frame["type"] == "request" {
                             methods.borrow_mut().insert(
                                 frame["id"].as_str().unwrap().into(),

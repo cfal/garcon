@@ -1,4 +1,4 @@
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 use garcon_agents_common::execution::runtime_events::{
     PrepareDelivery, ProviderRunOutcome, RuntimeSteerRequest, runtime_operation,
@@ -326,16 +326,16 @@ printf '{"type":"control_response","response":{"subtype":"success","request_id":
 "#;
 
 fn write_fake_cli(script: &Path, body: &str) {
-    fs::write(
+    garcon_cases::fixtures::write_executable(
         script,
         format!("#!/bin/sh\n{READ_INITIALIZE}\n{ACK_INITIALIZE}\n{body}"),
+        0o700,
     )
     .unwrap();
-    fs::set_permissions(script, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 fn write_fake_session_cli(script: &Path) {
-    fs::write(
+    garcon_cases::fixtures::write_executable(
         script,
         format!(
             r#"#!/bin/sh
@@ -357,9 +357,9 @@ while IFS= read -r frame; do
 done
 "#
         ),
+        0o700,
     )
     .unwrap();
-    fs::set_permissions(script, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 fn execution_request(
@@ -784,7 +784,7 @@ async fn a_rejected_initialize_retires_the_cli_before_the_next_resume() {
     LocalSet::new().run_until(async {
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("fake-claude-initialize");
-        fs::write(&script, format!(r#"#!/bin/sh
+        garcon_cases::fixtures::write_executable(&script, format!(r#"#!/bin/sh
 {READ_INITIALIZE}
 if [ ! -f synthetic-attempt ]; then
   : > synthetic-attempt
@@ -796,8 +796,7 @@ fi
 read -r input || exit 3
 printf '%s\n' "$input"
 read -r close || exit 3
-"#)).unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+"#), 0o700).unwrap();
         let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(Logger));
         let options = options(directory.path());
         let session = Rc::new(ClaudeRunningSession::new(options.clone()));

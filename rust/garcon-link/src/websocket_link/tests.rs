@@ -121,6 +121,7 @@ enum Fault {
     None,
     Blackhole,
     FirstFrameOnly,
+    BlockAfterOneFrame,
     Corrupt,
     Short,
     FailWrite,
@@ -145,6 +146,7 @@ impl NoiseTransport for EncryptedWire {
         match self.fault.get() {
             Fault::Blackhole => return Ok(()),
             Fault::FirstFrameOnly => self.fault.set(Fault::Blackhole),
+            Fault::BlockAfterOneFrame => self.fault.set(Fault::FullBuffer),
             Fault::Corrupt => frame[0] ^= 1,
             Fault::Short => frame.truncate(8),
             Fault::FailWrite => return Err(RejectedWrite),
@@ -215,6 +217,76 @@ fn primary_target() -> LinkDialTarget {
         session_id: None,
         primary_session_id: None,
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_socket_frames_preserve_split_utf8_and_stop_at_the_watermark() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let path = connect_in_memory(&controller, &worker, primary_target());
+            let receiver = within(worker.ready()).await.unwrap();
+            within(controller.ready()).await.unwrap();
+            let (send, mut messages) = mpsc::unbounded_channel();
+            let _received = receiver.on_message(Rc::new(move |body| {
+                send.send(body.to_owned()).unwrap();
+                Ok(())
+            }));
+            let socket =
+                crate::session_socket::SessionSocketFrames::new(path.left, Rc::new(|| {}), None);
+            path.from_left.set(Fault::BlockAfterOneFrame);
+            let text = "\u{20ac}".repeat(300_000);
+            socket.send(text.clone()).unwrap();
+            assert!(!socket.can_send(0));
+            assert!(
+                socket
+                    .send("next".into())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("not writable")
+            );
+            yield_now().await;
+            assert!(messages.try_recv().is_err());
+            path.from_left.set(Fault::None);
+            assert_eq!(within(messages.recv()).await.unwrap(), text);
+            assert!(socket.can_send(0));
+            assert!(messages.try_recv().is_err());
+            socket.dispose();
+            controller.dispose().await;
+            worker.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn disposing_a_blocked_session_socket_cancels_its_partial_send() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let path = connect_in_memory(&controller, &worker, primary_target());
+            let receiver = within(worker.ready()).await.unwrap();
+            within(controller.ready()).await.unwrap();
+            let (send, mut messages) = mpsc::unbounded_channel();
+            let _received = receiver.on_message(Rc::new(move |body| {
+                send.send(body.to_owned()).unwrap();
+                Ok(())
+            }));
+            let socket =
+                crate::session_socket::SessionSocketFrames::new(path.left, Rc::new(|| {}), None);
+            path.from_left.set(Fault::BlockAfterOneFrame);
+            socket.send("x".repeat(1024 * 1024)).unwrap();
+            assert!(!socket.can_send(0));
+            socket.dispose();
+            path.from_left.set(Fault::None);
+            sleep(Duration::from_millis(30)).await;
+            assert!(socket.can_send(0));
+            assert!(messages.try_recv().is_err());
+            controller.dispose().await;
+            worker.dispose().await;
+        })
+        .await;
 }
 
 fn closures(link: &WebSocketLink) -> (Subscription, mpsc::UnboundedReceiver<LinkClosure>) {
@@ -883,6 +955,79 @@ async fn bulk_rejects_stale_grants_peer_identities_versions_and_duplicates_witho
 }
 
 #[tokio::test]
+async fn bulk_has_its_authenticated_parent_and_only_primary_loss_retires_both_lanes() {
+    LocalSet::new()
+        .run_until(async {
+            for role in [LinkRole::Controller, LinkRole::Worker] {
+                let link = |role| {
+                    let mut options = options(role);
+                    options.redial_delays_ms = Some(vec![60_000]);
+                    WebSocketLink::new(options).unwrap()
+                };
+                let controller = link(LinkRole::Controller);
+                let worker = link(LinkRole::Worker);
+                let (dialer, listener) = if role == LinkRole::Controller {
+                    (&controller, &worker)
+                } else {
+                    (&worker, &controller)
+                };
+                dialer.dial(&listen(listener).await).unwrap();
+                let controller_primary = within(controller.ready()).await.unwrap();
+                let worker_primary = within(worker.ready()).await.unwrap();
+                let primary = if role == LinkRole::Controller {
+                    &controller_primary
+                } else {
+                    &worker_primary
+                };
+                for attempt in 0..2 {
+                    let id = uuid::Uuid::new_v4().to_string();
+                    controller
+                        .prepare_bulk(&controller_primary, id.clone())
+                        .unwrap();
+                    worker.prepare_bulk(&worker_primary, id.clone()).unwrap();
+                    dialer.dial_bulk(primary, &id).unwrap();
+                    eventually(|| {
+                        controller.bulk().is_some_and(|link| link.connected())
+                            && worker.bulk().is_some_and(|link| link.connected())
+                    })
+                    .await;
+                    let controller_bulk = controller.bulk().unwrap();
+                    let worker_bulk = worker.bulk().unwrap();
+                    for (parent, bulk) in [
+                        (&controller_primary, &controller_bulk),
+                        (&worker_primary, &worker_bulk),
+                    ] {
+                        assert_eq!(bulk.id, id);
+                        assert_eq!(bulk.primary_session_id, parent.id);
+                        assert_eq!(bulk.peer_runtime_id, parent.peer_runtime_id);
+                    }
+                    assert!(Rc::ptr_eq(
+                        &controller.current().unwrap(),
+                        &controller_primary
+                    ));
+                    assert!(Rc::ptr_eq(&worker.current().unwrap(), &worker_primary));
+                    if attempt == 0 {
+                        controller_bulk.close(None);
+                        eventually(|| worker.bulk().is_none()).await;
+                        assert!(controller_primary.connected() && worker_primary.connected());
+                    }
+                }
+                controller_primary.close(None);
+                assert!(controller.bulk().is_none());
+                eventually(|| worker.bulk().is_none() && !worker_primary.connected()).await;
+                assert!(
+                    worker
+                        .dial_bulk(&worker_primary, &uuid::Uuid::new_v4().to_string())
+                        .is_err()
+                );
+                controller.dispose().await;
+                worker.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn reports_a_lost_connection_while_its_session_is_current_before_its_closure() {
     LocalSet::new()
         .run_until(async {
@@ -1349,11 +1494,17 @@ struct PairedRpc {
     service: Rc<ExecutorRpcConnection>,
     journal: Rc<RpcReplyJournal>,
     executions: Rc<Cell<usize>>,
-    _primary: EncryptedPath,
+    primary_path: EncryptedPath,
 }
 
 impl PairedRpc {
     async fn new(dialer: LinkRole) -> Self {
+        let pair = Self::new_unstarted(dialer).await;
+        pair.caller.activate().unwrap();
+        pair
+    }
+
+    async fn new_unstarted(dialer: LinkRole) -> Self {
         let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
         let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
         let (left, right) = if dialer == LinkRole::Controller {
@@ -1399,15 +1550,18 @@ impl PairedRpc {
                     endpoint.handle(Rc::new(move |call, _, _, _| {
                         if call.method == "files.list" {
                             executions.set(executions.get() + 1);
+                            Box::pin(async {
+                                Ok(Some(Opaque::from_value(json!(["synthetic-file"]))))
+                            })
+                        } else {
+                            Box::pin(async { Ok(Some(Opaque::from_value(json!({"ok":true})))) })
                         }
-                        Box::pin(async { Ok(Some(Opaque::from_value(json!(["synthetic-file"])))) })
                     }));
                     Ok(())
                 }
             }))
             .unwrap();
         service.retain_subscription(endpoint);
-        caller.activate().unwrap();
         Self {
             controller,
             worker,
@@ -1415,7 +1569,7 @@ impl PairedRpc {
             service,
             journal,
             executions,
-            _primary: primary,
+            primary_path: primary,
         }
     }
 
@@ -1493,6 +1647,231 @@ struct BulkPath {
     controller_gate: Rc<Cell<Fault>>,
     worker_gate: Rc<Cell<Fault>>,
     _encrypted: EncryptedPath,
+}
+
+fn files_list(rpc: &Rc<ExecutorRpc>) -> impl Future<Output = crate::rpc::RpcResult> + use<> {
+    rpc.call(
+        "",
+        "files.list",
+        Opaque::from_value(json!({"projectPath":"/synthetic"})),
+        RpcCallOptions::default(),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn primary_serves_requests_before_bulk_and_survives_three_replacements() {
+    LocalSet::new()
+        .run_until(async {
+            for role in [LinkRole::Controller, LinkRole::Worker] {
+                let pair = PairedRpc::new_unstarted(role).await;
+                let primary = pair.caller.primary.clone();
+                assert!(pair.caller.bulk.current().is_none());
+                let result = within(primary.call(
+                    "",
+                    "projects.inspect",
+                    Opaque::from_value(json!({"projectPath":"/synthetic"})),
+                    RpcCallOptions::default(),
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+                assert_eq!(result.as_value(), &json!({"ok":true}));
+                pair.caller.activate().unwrap();
+                let mut path = pair.attach_bulk(role, false).await;
+                let (mut bulk, _) = pair.active_bulk().await;
+                for _ in 0..3 {
+                    let old_id = bulk.transport.id.clone();
+                    bulk.transport.close(None);
+                    assert!(pair.caller.bulk.current().is_none());
+                    drop(path);
+                    path = pair.attach_bulk(role, false).await;
+                    (bulk, _) = pair.active_bulk().await;
+                    assert_ne!(bulk.transport.id, old_id);
+                    assert!(Rc::ptr_eq(&pair.caller.primary, &primary));
+                    assert!(primary.transport.connected());
+                }
+                pair.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn bulk_recovery_adopts_running_work_without_waiting_for_it() {
+    LocalSet::new()
+        .run_until(async {
+            for role in [LinkRole::Controller, LinkRole::Worker] {
+                let pair = PairedRpc::new(role).await;
+                let release = CancellationToken::new();
+                let executions = Rc::new(Cell::new(0));
+                let subscription = pair
+                    .service
+                    .on_endpoint(Rc::new({
+                        let (release, executions) = (release.clone(), executions.clone());
+                        move |endpoint| {
+                            if endpoint.transport.lane == RpcLane::Bulk {
+                                let (release, executions) = (release.clone(), executions.clone());
+                                endpoint.handle(Rc::new(move |_, _, _, _| {
+                                    executions.set(executions.get() + 1);
+                                    let release = release.clone();
+                                    Box::pin(async move {
+                                        release.cancelled().await;
+                                        Ok(Some(Opaque::from_value(json!([
+                                            "settled after activation"
+                                        ]))))
+                                    })
+                                }));
+                            }
+                            Ok(())
+                        }
+                    }))
+                    .unwrap();
+                let _path = pair.attach_bulk(role, false).await;
+                let (old, _) = pair.active_bulk().await;
+                let answer = files_list(&old);
+                eventually(|| executions.get() == 1).await;
+                old.transport.close(None);
+                let _replacement = pair.attach_bulk(role, false).await;
+                pair.active_bulk().await;
+                assert_eq!(executions.get(), 1);
+                assert_eq!(pair.service.diagnostics().calls.incoming.total, 1);
+                release.cancel();
+                assert_eq!(
+                    within(answer).await.unwrap().unwrap().as_value(),
+                    &json!(["settled after activation"])
+                );
+                assert_eq!(executions.get(), 1);
+                eventually(|| pair.service.diagnostics().calls.incoming.total == 0).await;
+                drop(subscription);
+                pair.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn bulk_recovers_a_lost_reply_without_cancelling_pending_primary_work() {
+    LocalSet::new()
+        .run_until(async {
+            for role in [LinkRole::Controller, LinkRole::Worker] {
+                let pair = PairedRpc::new(role).await;
+                let path = pair.attach_bulk(role, false).await;
+                let (bulk, worker_bulk) = pair.active_bulk().await;
+                let release = CancellationToken::new();
+                let observed_signal = Rc::new(RefCell::new(None));
+                pair.service.primary.handle(Rc::new({
+                    let (release, observed_signal) = (release.clone(), observed_signal.clone());
+                    move |_, signal, _, _| {
+                        observed_signal.replace(Some(signal));
+                        let release = release.clone();
+                        Box::pin(async move {
+                            release.cancelled().await;
+                            Ok(Some(Opaque::from_value(json!([]))))
+                        })
+                    }
+                }));
+                let primary = pair.caller.primary.call(
+                    "test",
+                    "execution.runningSessions",
+                    Opaque::from_value(Value::Null),
+                    RpcCallOptions::default(),
+                );
+                eventually(|| observed_signal.borrow().is_some()).await;
+                path.worker_gate.set(Fault::FullBuffer);
+                let answer = files_list(&bulk);
+                eventually(|| worker_bulk.transport.channel.queued_frames() > 0).await;
+                bulk.transport.close(None);
+                let _replacement = pair.attach_bulk(role, false).await;
+                pair.active_bulk().await;
+                assert_eq!(
+                    within(answer).await.unwrap().unwrap().as_value(),
+                    &json!(["synthetic-file"])
+                );
+                assert_eq!(pair.executions.get(), 1);
+                assert_eq!(pair.service.diagnostics().calls.incoming.primary, 1);
+                assert!(!observed_signal.borrow().as_ref().unwrap().is_cancelled());
+                release.cancel();
+                assert_eq!(
+                    within(primary).await.unwrap().unwrap().as_value(),
+                    &json!([])
+                );
+                eventually(|| pair.service.diagnostics().calls.incoming.total == 0).await;
+                pair.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn full_ordinary_queue_leaves_room_for_bulk_recovery_on_the_existing_primary() {
+    LocalSet::new()
+        .run_until(async {
+            let pair = PairedRpc::new(LinkRole::Worker).await;
+            let _first = pair.attach_bulk(LinkRole::Worker, false).await;
+            let (_, worker_bulk) = pair.active_bulk().await;
+            let gate = &pair.primary_path.from_right;
+            gate.set(Fault::FullBuffer);
+            let primary = &pair.caller.primary.transport;
+            let ordinary = json!({"type":"reply-ack","ids":[]}).to_string();
+            while primary.channel.can_admit(&ordinary) {
+                primary.send(ordinary.clone()).unwrap();
+            }
+            let capacity = RPC_QUEUE_MESSAGES - BULK_CONTROL_RESERVE_MESSAGES;
+            assert_eq!(primary.channel.queued_frames(), capacity);
+            worker_bulk.transport.close(None);
+            eventually(|| pair.caller.status().phase == BulkPhase::Preparing).await;
+            assert_eq!(primary.channel.queued_frames(), capacity + 1);
+            let frame = BulkConnectionControl::new(
+                BulkControlType::Prepare,
+                pair.caller.status().session_id.unwrap(),
+            );
+            for _ in 1..BULK_CONTROL_RESERVE_MESSAGES {
+                assert!(primary.channel.offer_bulk_control(&frame));
+            }
+            assert!(!primary.channel.offer_bulk_control(&frame));
+            assert!(primary.connected());
+            gate.set(Fault::None);
+            let _replacement = pair.attach_bulk(LinkRole::Worker, false).await;
+            pair.active_bulk().await;
+            assert!(Rc::ptr_eq(primary, &pair.controller.current().unwrap()));
+            pair.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn delayed_worker_socket_readiness_cannot_undo_bulk_activation() {
+    LocalSet::new()
+        .run_until(async {
+            let pair = PairedRpc::new(LinkRole::Controller).await;
+            let gate = CancellationToken::new();
+            let observer = pair
+                .worker
+                .on_bulk_session(Rc::new({
+                    let gate = gate.clone();
+                    move |session| {
+                        session.hold_ready_for_test(gate.clone());
+                        Ok(())
+                    }
+                }))
+                .unwrap();
+            let _path = pair.attach_bulk(LinkRole::Controller, false).await;
+            let (caller, _) = pair.active_bulk().await;
+            gate.cancel();
+            yield_now().await;
+            assert_eq!(pair.service.status().phase, BulkPhase::Ready);
+            assert_eq!(
+                within(files_list(&caller))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .as_value(),
+                &json!(["synthetic-file"])
+            );
+            drop(observer);
+            pair.dispose().await;
+        })
+        .await;
 }
 
 #[tokio::test(start_paused = true)]
