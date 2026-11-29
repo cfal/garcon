@@ -10,7 +10,7 @@ use garcon_base::{
     keyed_lock::{KeyedLock, LockAborted},
 };
 use garcon_contract::{
-    chat_id::{ChatId, parse_chat_id},
+    chat_id::ChatId,
     garcon_commands::{INTER_AGENT_MESSAGE_NOTICE_TITLE, garcon_message_content},
     transcript_notice_details::{
         InterAgentMessageFailureReason as Failure, InterAgentMessageResult as DeliveryResult,
@@ -22,7 +22,6 @@ use garcon_ledger::{
     sqlite_operations::LedgerResult, store::TranscriptReadSignal,
 };
 use indexmap::IndexMap;
-use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent_command_replies::{
@@ -157,7 +156,7 @@ impl InterAgentMessageController {
         let results = if !(self.options.is_enabled)() {
             failed_recipients(input, Failure::Disabled)
         } else {
-            match parse_chat_id(&Value::String(input.source_chat_id.clone())) {
+            match ChatId::parse_str(&input.source_chat_id) {
                 Ok(source) => {
                     let settled = join_all(
                         input

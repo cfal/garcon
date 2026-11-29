@@ -20,7 +20,7 @@ enum Role {
 fn role(package: &str) -> Option<Role> {
     match package {
         "garcon-base" | "garcon-cases" | "garcon-contract" | "garcon-interface" | "garcon-js"
-        | "garcon-link" | "garcon-outbound" => Some(Role::Shared),
+        | "garcon-link" | "garcon-outbound" | "garcon-tls" => Some(Role::Shared),
         "garcon-executor" | "garcon-runtime" | "garcon-agents-common" => Some(Role::Executor),
         "garcon-controller" | "garcon-stores" | "garcon-ledger" | "garcon-search"
         | "garcon-chats" | "garcon-execution" | "garcon-http" => Some(Role::Controller),
@@ -49,12 +49,13 @@ fn integration_may_depend_on(dependency: &str) -> bool {
 
 /// The shared crates depend on each other in one direction only (ADR-024):
 /// a crate may use the ones before it in this list.
-const SHARED_ORDER: [&str; 7] = [
+const SHARED_ORDER: [&str; 8] = [
     "garcon-js",
     "garcon-cases",
     "garcon-contract",
     "garcon-interface",
     "garcon-base",
+    "garcon-tls",
     "garcon-link",
     "garcon-outbound",
 ];
@@ -134,11 +135,24 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
             ));
             continue;
         };
-        for dependency in strings(&node["dependencies"]) {
-            if !members.contains(&dependency) {
+        for dependency_id in strings(&node["dependencies"]) {
+            let dependency = name_of(dependency_id).expect("dependency is a package");
+            if matches!(
+                (name, dependency),
+                ("garcon-runtime", "garcon-agents-common")
+                    | ("garcon-agents-common", "reqwest")
+                    | ("garcon-contract", "async-trait" | "tokio-util")
+                    | ("garcon-stores", "garcon-link")
+                    | (
+                        "garcon-base",
+                        "rustls" | "rustls-pki-types" | "webpki-roots"
+                    )
+            ) {
+                violations.push(format!("{name} depends directly on {dependency}"));
+            }
+            if !members.contains(&dependency_id) {
                 continue;
             }
-            let dependency = name_of(dependency).expect("workspace member is a package");
             if let Some(to) = role(dependency)
                 && !may_depend_on(from, to)
             {

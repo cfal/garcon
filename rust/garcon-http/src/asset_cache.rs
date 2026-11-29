@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use bytes::Bytes;
@@ -136,13 +136,23 @@ impl AssetCache {
         }
     }
 
+    fn lock_entries(&self) -> MutexGuard<'_, Entries> {
+        self.entries.lock().unwrap_or_else(|poisoned| {
+            let mut entries = poisoned.into_inner();
+            // The cache is derived, and a partial update may have changed its byte count.
+            *entries = Entries::default();
+            self.entries.clear_poison();
+            entries
+        })
+    }
+
     pub fn contents(&self, version: &FileVersion) -> Option<Bytes> {
-        let mut entries = self.entries.lock().expect("asset cache lock");
+        let mut entries = self.lock_entries();
         entries.current(version).map(|entry| entry.contents.clone())
     }
 
     pub fn store_contents(&self, version: &FileVersion, contents: &Bytes) {
-        let mut entries = self.entries.lock().expect("asset cache lock");
+        let mut entries = self.lock_entries();
         if entries.current(version).is_some() {
             return;
         }
@@ -199,9 +209,7 @@ impl AssetCache {
         body: Bytes,
     ) -> io::Result<Bytes> {
         if let Some(encoded) = self
-            .entries
-            .lock()
-            .expect("asset cache lock")
+            .lock_entries()
             .current(version)
             .and_then(|entry| entry.encoded(encoding).cloned())
         {
@@ -209,7 +217,7 @@ impl AssetCache {
         }
         // Compresses outside the lock so other requests are not held up.
         let encoded = compress_off_runtime(encoding, body).await?;
-        let mut entries = self.entries.lock().expect("asset cache lock");
+        let mut entries = self.lock_entries();
         let cacheable = entries
             .current(version)
             .is_some_and(|entry| entry.encoded(encoding).is_none());
@@ -262,6 +270,22 @@ mod tests {
             cache.contents(&version(6)),
             Some(Bytes::from_static(b"second"))
         );
+    }
+
+    #[test]
+    fn a_poisoned_cache_discards_partial_state_and_recovers() {
+        let cache = AssetCache::new(5);
+        let version = version(5);
+        cache.store_contents(&version, &Bytes::from_static(b"stale"));
+        let failure = std::panic::catch_unwind(|| {
+            let mut entries = cache.entries.lock().unwrap();
+            entries.used = 0;
+            panic!("interrupted cache accounting");
+        });
+        assert!(failure.is_err());
+        assert!(cache.contents(&version).is_none());
+        cache.store_contents(&version, &Bytes::from_static(b"fresh"));
+        assert_eq!(cache.contents(&version), Some(Bytes::from_static(b"fresh")));
     }
 
     #[tokio::test]

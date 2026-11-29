@@ -14,6 +14,7 @@ futures.workspace = true
 garcon-base.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
+garcon-tls.workspace = true
 ipnet = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider", "json", "stream", "gzip", "brotli", "deflate", "zstd"] }
 serde.workspace = true

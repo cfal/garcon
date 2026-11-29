@@ -1,13 +1,35 @@
 //! Ports `server/controller/preambles/project-path-service.ts`.
 
 use garcon_contract::{
+    executor_path::ExecutorPath,
     executors::ExecutorId,
     preambles::PreambleErrorCode,
-    project_resolution::{ProjectInspector, ProjectResolution, ProjectUnavailableReason},
+    project_resolution::{ProjectResolution, ProjectUnavailableReason},
 };
 use garcon_js::OptionalNullable;
+use tokio_util::sync::CancellationToken;
 
 use super::{Result, errors::PreambleDomainError};
+
+/// The options a project inspection takes.
+#[derive(Debug, Clone, Default)]
+pub struct ProjectInspectOptions {
+    /// Cancels the inspection.
+    pub signal: Option<CancellationToken>,
+    pub timeout_ms: Option<f64>,
+    pub dispatch_deadline: Option<f64>,
+}
+
+/// Resolves a project path on the selected executor, or Local when absent.
+#[async_trait::async_trait(?Send)]
+pub trait ProjectInspector {
+    async fn inspect(
+        &self,
+        project_path: ExecutorPath,
+        executor_id: OptionalNullable<ExecutorId>,
+        options: Option<ProjectInspectOptions>,
+    ) -> Result<ProjectResolution>;
+}
 
 pub async fn resolve_project_path(
     inspect: &dyn ProjectInspector,

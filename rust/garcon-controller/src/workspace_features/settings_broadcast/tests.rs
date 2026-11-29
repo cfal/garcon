@@ -135,3 +135,33 @@ async fn listeners_do_not_keep_the_store_or_notifier_alive() {
     assert!(weak_telegram.upgrade().is_none());
     assert!(weak_notifier.upgrade().is_none());
 }
+
+#[tokio::test]
+async fn dropping_the_observer_unsubscribes_from_both_stores() {
+    let dir = tempfile::tempdir().unwrap();
+    let (settings, telegram, notifier) = setup(dir.path()).await;
+    let broadcast = SettingsBroadcast::attach(
+        &settings,
+        &telegram,
+        &notifier,
+        Rc::new(Source(telegram.clone())),
+        Rc::new(|_| panic!("detached observer must not broadcast")),
+    );
+    let callback = broadcast._callback.clone();
+    drop(broadcast);
+    // Keeping the callback alive distinguishes unsubscription from a failed weak upgrade.
+    settings.set_ui_settings(&Default::default()).await.unwrap();
+    telegram
+        .set_bot_token(
+            "synthetic-token",
+            TelegramBotIdentity {
+                id: Number(42.0),
+                username: "fixture_bot".into(),
+                first_name: "Fixture".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!notifier.is_configured());
+    drop(callback);
+}

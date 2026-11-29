@@ -2,10 +2,11 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{
-    project_resolution::{ProjectInspectOptions, ProjectInspector, ProjectResolution},
+    project_resolution::ProjectResolution,
     ws_events::{PreamblesInvalidatedMessage, SnippetsInvalidatedMessage},
 };
 use garcon_execution::executor_manager::ExecutorManager;
+use garcon_http::ws::CHAT_TOPIC;
 use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
@@ -18,7 +19,10 @@ use garcon_http::{
 };
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_js::{Clock, OptionalNullable};
-use garcon_stores::preambles::service::PreambleService;
+use garcon_stores::preambles::{
+    project_path_service::{ProjectInspectOptions, ProjectInspector},
+    service::PreambleService,
+};
 use garcon_stores::snippets::{
     service::{SnippetChat, SnippetService},
     setup::{SnippetAndPreambleStores, initialize_snippet_and_preamble_stores},
@@ -78,14 +82,19 @@ impl CatalogConfiguration {
             clock: clock.clone(),
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
             on_invalidated: Rc::new({
-                let sockets = chats.sockets.clone();
-                move |reason| match serde_json::to_vec(&SnippetsInvalidatedMessage::new(reason)) {
-                    Ok(payload) => {
-                        sockets.publish("chat", &payload.into());
+                let sockets = Rc::downgrade(&chats.sockets);
+                move |reason| {
+                    let Some(sockets) = sockets.upgrade() else {
+                        return;
+                    };
+                    match serde_json::to_vec(&SnippetsInvalidatedMessage::new(reason)) {
+                        Ok(payload) => {
+                            sockets.publish(CHAT_TOPIC, &payload.into());
+                        }
+                        Err(error) => create_logger("snippets").error(&format!(
+                            "Failed to serialize snippets invalidation: {error}"
+                        )),
                     }
-                    Err(error) => create_logger("snippets").error(&format!(
-                        "Failed to serialize snippets invalidation: {error}"
-                    )),
                 }
             }),
         });
@@ -98,14 +107,19 @@ impl CatalogConfiguration {
             clock,
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
             on_invalidated: Rc::new({
-                let sockets = chats.sockets.clone();
-                move |reason| match serde_json::to_vec(&PreamblesInvalidatedMessage::new(reason)) {
-                    Ok(payload) => {
-                        sockets.publish("chat", &payload.into());
+                let sockets = Rc::downgrade(&chats.sockets);
+                move |reason| {
+                    let Some(sockets) = sockets.upgrade() else {
+                        return;
+                    };
+                    match serde_json::to_vec(&PreamblesInvalidatedMessage::new(reason)) {
+                        Ok(payload) => {
+                            sockets.publish(CHAT_TOPIC, &payload.into());
+                        }
+                        Err(error) => create_logger("preambles").error(&format!(
+                            "Failed to serialize preambles invalidation: {error}"
+                        )),
                     }
-                    Err(error) => create_logger("preambles").error(&format!(
-                        "Failed to serialize preambles invalidation: {error}"
-                    )),
                 }
             }),
         });

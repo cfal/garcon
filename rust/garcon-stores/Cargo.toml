@@ -19,7 +19,6 @@ garcon-contract.workspace = true
 garcon-interface.workspace = true
 garcon-js.workspace = true
 garcon-ledger.workspace = true
-garcon-link.workspace = true
 getrandom = "0.4"
 indexmap.workspace = true
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }

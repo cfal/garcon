@@ -78,10 +78,7 @@ impl Encoding {
                 encoder.write_all(input)?;
                 encoder.finish()
             }
-            Encoding::Zstd => Ok(ruzstd::encoding::compress_to_vec(
-                input,
-                ruzstd::encoding::CompressionLevel::Fastest,
-            )),
+            Encoding::Zstd => zstd::stream::encode_all(input, 0),
         };
         compressed.map(Bytes::from)
     }
@@ -91,12 +88,7 @@ impl Encoding {
         match self {
             Encoding::Gzip => flate2::read::GzDecoder::new(input).read_to_end(&mut decoded)?,
             Encoding::Deflate => flate2::read::ZlibDecoder::new(input).read_to_end(&mut decoded)?,
-            Encoding::Zstd => {
-                let mut source = input;
-                ruzstd::decoding::StreamingDecoder::new(&mut source)
-                    .map_err(|error| std::io::Error::other(error.to_string()))?
-                    .read_to_end(&mut decoded)?
-            }
+            Encoding::Zstd => return zstd::stream::decode_all(input),
         };
         Ok(decoded)
     }

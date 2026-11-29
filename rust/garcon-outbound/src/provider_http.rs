@@ -7,9 +7,9 @@ use std::io;
 use std::time::Duration;
 
 use garcon_base::errors::abort_error;
-use garcon_base::tls_roots::verified_client_config;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
+use garcon_tls::verified_client_config;
 use reqwest::Client;
 pub use reqwest::{Method, Response, StatusCode, header};
 use serde::{Deserialize, Serialize};
@@ -241,6 +241,15 @@ pub fn response_has_body(status: StatusCode) -> bool {
 pub async fn text_body(response: Response) -> ExecutorResult<String> {
     let bytes = response.bytes().await.map_err(client_error)?;
     Ok(String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)).into_owned())
+}
+
+pub async fn read_json_response(
+    response: Response,
+    source: &str,
+) -> ExecutorResult<serde_json::Value> {
+    let body = text_body(response).await?;
+    garcon_js::json::parse(&body)
+        .map_err(|_| format!("{source} response is not valid JSON.").into())
 }
 
 pub async fn read_sse(

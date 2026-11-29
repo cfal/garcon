@@ -10,7 +10,7 @@ use rustls::pki_types::CertificateDer;
 use rustls::{ClientConfig, ConfigBuilder, Error, RootCertStore, WantsVerifier};
 use rustls_pki_types::pem::PemObject;
 
-use crate::log::{Logger, create_logger};
+use garcon_base::log::{Logger, create_logger};
 
 pub fn client_config_builder() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, Error> {
     ClientConfig::builder_with_provider(Arc::new(default_provider()))

@@ -1,13 +1,13 @@
 //! Ports `server/remote/transport/connection-url.ts`.
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use garcon_base::domain_error::DomainError;
-use rand_core::{OsRng, RngCore};
 use serde::Serialize;
 use serde_json::Value;
 use url::{Url, form_urlencoded};
 
-pub use garcon_contract::executors::is_executor_secret;
+use garcon_contract::executors::is_executor_secret;
+
+use crate::domain_error::DomainError;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,7 +24,7 @@ pub struct ExecutorSocketUrlOptions {
 
 pub fn create_executor_secret() -> String {
     let mut bytes = [0; 32];
-    OsRng.fill_bytes(&mut bytes);
+    getrandom::fill(&mut bytes).expect("operating system entropy");
     URL_SAFE_NO_PAD.encode(bytes)
 }
 

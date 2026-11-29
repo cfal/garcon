@@ -2,13 +2,13 @@
 
 Build: `garcon-server`
 
-Passed: 12688/12688 cases
-Matched natively: 122/12688 cases
-Matched via fallback: 12566/12688 cases
-Unported: 0/12688 cases
-Blocked by an unported step: 0/12688 cases
-After an unported write: 0/12688 cases
-Mismatching: 0/12688 cases
+Passed: 12767/12767 cases
+Matched natively: 122/12767 cases
+Matched via fallback: 12645/12767 cases
+Unported: 0/12767 cases
+Blocked by an unported step: 0/12767 cases
+After an unported write: 0/12767 cases
+Mismatching: 0/12767 cases
 
 ## Scenarios
 
@@ -43,6 +43,9 @@ Mismatching: 0/12688 cases
 | chat-canvases-size-limits | 18/18 | 0/18 | 0 | 0 | 0 | 0 |
 | chat-canvases | 525/525 | 0/525 | 0 | 0 | 0 | 0 |
 | chat-clear-seeded | 8/8 | 0/8 | 0 | 0 | 0 | 0 |
+| chat-controls-seeded | 25/25 | 0/25 | 0 | 0 | 0 | 0 |
+| chat-order | 31/31 | 0/31 | 0 | 0 | 0 | 0 |
+| chat-parent | 8/8 | 0/8 | 0 | 0 | 0 | 0 |
 | chat-queue-seeded | 27/27 | 0/27 | 0 | 0 | 0 | 0 |
 | chat-read-seeded | 21/21 | 0/21 | 0 | 0 | 0 | 0 |
 | chat-run-reload-seeded | 17/17 | 0/17 | 0 | 0 | 0 | 0 |
@@ -59,7 +62,7 @@ Mismatching: 0/12688 cases
 | exhausted-revisions | 243/243 | 0/243 | 0 | 0 | 0 | 0 |
 | folders-seeded | 81/81 | 0/81 | 0 | 0 | 0 | 0 |
 | folders | 112/112 | 0/112 | 0 | 0 | 0 | 0 |
-| fork-handoff | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
+| fork-handoff | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
 | generation-actions | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
 | gh | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
 | git-generation | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
@@ -97,6 +100,7 @@ Mismatching: 0/12688 cases
 | telegram-token-test | 15/15 | 0/15 | 0 | 0 | 0 | 0 |
 | telegram | 87/87 | 0/87 | 0 | 0 | 0 | 0 |
 | terminals | 243/243 | 0/243 | 0 | 0 | 0 | 0 |
+| ticket-source | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
 | tickets-mutations | 857/857 | 0/857 | 0 | 0 | 0 | 0 |
 | tickets-surrogates | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
 | tickets | 979/979 | 0/979 | 0 | 0 | 0 | 0 |

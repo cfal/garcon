@@ -386,9 +386,7 @@ impl AgentOwnershipJournal {
             .filter(|current| matches_handoff_target(Some(current), &intent))
         {
             return Ok(ResolvedChat {
-                id: garcon_contract::chat_id::parse_chat_id(&serde_json::Value::String(
-                    intent.chat_id,
-                ))?,
+                id: garcon_contract::chat_id::ChatId::parse_str(&intent.chat_id)?,
                 entry: current.clone(),
             });
         }

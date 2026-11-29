@@ -7,8 +7,8 @@ use std::time::Duration;
 use garcon_base::http_body::fetch_header_value;
 use garcon_js::clock::{Clock, SystemClock};
 use garcon_js::js::{is_safe_integer, trim};
-use hashlink::LinkedHashMap;
 use http::{HeaderMap, HeaderName};
+use indexmap::IndexMap;
 use tokio::task::AbortHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
@@ -68,9 +68,7 @@ pub struct RateLimiter<C = SystemClock> {
     limits: RateLimits,
     trust_proxy: bool,
     clock: C,
-    // Access order matches the original Map without shifting every active IP
-    // on a repeated attempt.
-    hits: RefCell<LinkedHashMap<String, VecDeque<i64>>>,
+    hits: RefCell<IndexMap<String, VecDeque<i64>>>,
     sweep: RefCell<Option<AbortHandle>>,
 }
 
@@ -81,7 +79,7 @@ impl<C: Clock + 'static> RateLimiter<C> {
             limits,
             trust_proxy,
             clock,
-            hits: RefCell::new(LinkedHashMap::new()),
+            hits: RefCell::new(IndexMap::new()),
             sweep: RefCell::new(None),
         });
         let weak = Rc::downgrade(&limiter);
@@ -126,7 +124,9 @@ impl<C: Clock + 'static> RateLimiter<C> {
                 return Err(RateLimited);
             }
         }
-        let mut timestamps = hits.remove(ip).unwrap_or_default();
+        let entry = hits.entry(ip.to_owned());
+        let index = entry.index();
+        let timestamps = entry.or_default();
         // Wall time can move backward, so keep the original per-entry filter.
         timestamps.retain(|timestamp| *timestamp as f64 > cutoff);
         let exhausted = timestamps.len() as u64 >= self.limits.max_requests;
@@ -134,7 +134,11 @@ impl<C: Clock + 'static> RateLimiter<C> {
             timestamps.pop_front();
         }
         timestamps.push_back(now);
-        hits.insert(ip.to_owned(), timestamps);
+        // The original deletes and reinserts even when the attempt is rejected.
+        let last = hits.len() - 1;
+        if index != last {
+            hits.move_index(index, last);
+        }
         if exhausted { Err(RateLimited) } else { Ok(()) }
     }
 
@@ -169,12 +173,13 @@ fn forwarded_client_ip(headers: &HeaderMap) -> Option<String> {
         .or_else(|| fetch_header_value(headers, &REAL_IP).filter(|ip| !ip.is_empty()))
 }
 
-fn purge_expired(hits: &mut LinkedHashMap<String, VecDeque<i64>>, cutoff: f64) {
-    while hits
-        .front()
-        .is_some_and(|(_, times)| times.back().is_none_or(|value| *value as f64 <= cutoff))
-    {
-        hits.pop_front();
+fn purge_expired(hits: &mut IndexMap<String, VecDeque<i64>>, cutoff: f64) {
+    let expired = hits
+        .values()
+        .take_while(|times| times.back().is_none_or(|value| *value as f64 <= cutoff))
+        .count();
+    if expired != 0 {
+        drop(hits.drain(..expired));
     }
 }
 
@@ -227,6 +232,42 @@ mod tests {
                 assert_eq!(check("second"), Err(RateLimited));
                 limiter.clock.set(2_000);
                 assert_eq!(check("first"), Ok(()));
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn purges_expired_keys_in_access_order_after_a_rejected_attempt() {
+        LocalSet::new()
+            .run_until(async {
+                let limits = RateLimits::new(100.0, 1.0, 3.0).unwrap();
+                let limiter = RateLimiter::new(limits, true, ManualClock::new(0));
+                let check = |ip: &str| limiter.check(&request(ip, "x-forwarded-for"), None);
+                for (at, ip) in [(0, "first"), (1, "second"), (2, "third")] {
+                    limiter.clock.set(at);
+                    assert_eq!(check(ip), Ok(()));
+                }
+                limiter.clock.set(3);
+                assert_eq!(check("first"), Err(RateLimited));
+                assert!(
+                    limiter
+                        .hits
+                        .borrow()
+                        .keys()
+                        .map(String::as_str)
+                        .eq(["second", "third", "first"])
+                );
+                limiter.clock.set(102);
+                assert_eq!(check("new"), Ok(()));
+                assert!(
+                    limiter
+                        .hits
+                        .borrow()
+                        .keys()
+                        .map(String::as_str)
+                        .eq(["first", "new"])
+                );
+                assert_eq!(check("first"), Err(RateLimited));
             })
             .await;
     }
