@@ -239,19 +239,7 @@ pub fn create_chat_run_routes(
             match run_chat(&registry, &commands, &url, &body).await {
                 Ok(reply) => Ok(reply),
                 Err(error) if error.is::<UnportedRequest>() => Err(error),
-                Err(error) => {
-                    if let Some(error) = error.downcast_ref::<CommandExecutionControlError>() {
-                        control_error(
-                            &error.validation.message,
-                            error.validation.code,
-                            error.validation.status,
-                            error.validation.retryable,
-                            &error.control,
-                        )
-                    } else {
-                        command_error(error.as_ref())
-                    }
-                }
+                Err(error) => command_error_with_control(error.as_ref()),
             }
         }
     });
@@ -338,7 +326,12 @@ fn validation(
 }
 
 fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
-    if let Some(error) = error.downcast_ref::<CommandValidationError>() {
+    let validation = error.downcast_ref::<CommandValidationError>().or_else(|| {
+        error
+            .downcast_ref::<CommandExecutionControlError>()
+            .map(|error| &error.validation)
+    });
+    if let Some(error) = validation {
         return Ok(json_error(
             &error.message,
             f64::from(error.status),
@@ -367,6 +360,20 @@ fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
         }
     }
     Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None)?.map(Some))
+}
+
+fn command_error_with_control(error: &(dyn Error + 'static)) -> RouteResult {
+    if let Some(error) = error.downcast_ref::<CommandExecutionControlError>() {
+        control_error(
+            &error.validation.message,
+            error.validation.code,
+            error.validation.status,
+            error.validation.retryable,
+            &error.control,
+        )
+    } else {
+        command_error(error)
+    }
 }
 
 fn queue_error(error: &(dyn Error + 'static)) -> RouteResult {
