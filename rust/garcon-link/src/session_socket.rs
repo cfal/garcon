@@ -198,5 +198,17 @@ mod tests {
             Err(MessageContinuityError("Invalid session message encoding"))
         );
         assert!(received.is_empty());
+        assert_eq!(
+            receive_fragment(&mut received, &vec![0; FRAGMENT_BYTES + 2]),
+            Err(MessageContinuityError("Invalid session message fragment"))
+        );
+        let fragment = vec![0; FRAGMENT_BYTES + 1];
+        for _ in 0..SESSION_MESSAGE_BYTES / FRAGMENT_BYTES {
+            assert_eq!(receive_fragment(&mut received, &fragment), Ok(None));
+        }
+        assert_eq!(
+            receive_fragment(&mut received, &[1, 1]),
+            Err(MessageContinuityError("Invalid session message fragment"))
+        );
     }
 }

@@ -116,6 +116,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hello_accepts_only_the_exact_shape_and_canonical_session_ids() {
+        let hello = json!({
+            "type":"hello", "version":"1", "role":"controller", "executorId":"synthetic",
+            "runtimeId":"runtime", "nonce":"f".repeat(64), "lane":"primary",
+            "sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "primarySessionId":null,
+        });
+        assert!(is_link_hello(&hello));
+        for (field, value) in [
+            ("sessionId", json!("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA")),
+            (
+                "primarySessionId",
+                json!("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
+            ),
+            ("extra", json!(true)),
+            ("lane", json!("other")),
+            ("nonce", json!("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")),
+            ("runtimeId", json!("x".repeat(129))),
+        ] {
+            let mut invalid = hello.clone();
+            invalid[field] = value;
+            assert!(!is_link_hello(&invalid), "{field}");
+        }
+    }
+
+    #[test]
     fn only_primary_workers_can_omit_the_executor_and_session_identity() {
         let mut frame = json!({
             "type": "hello",
