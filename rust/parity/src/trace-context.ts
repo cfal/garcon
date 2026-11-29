@@ -102,8 +102,10 @@ function wrapTest(original: Call, onFinished: (hook: () => Promise<unknown>) => 
     get(target, property, receiver) {
       const fn = Reflect.get(target, property, receiver);
       if (typeof fn !== 'function') return fn;
-      if (property === 'each') return (...args: unknown[]) => wrapTest(fn(...args), onFinished, true);
-      if (['if', 'skipIf', 'todoIf'].includes(String(property))) return (...args: unknown[]) => wrapTest(fn(...args), onFinished, parameterized);
+      if (property === 'each') return (...args: unknown[]) => wrapTest(Reflect.apply(fn, target, args), onFinished, true);
+      if (['if', 'skipIf', 'todoIf'].includes(String(property))) {
+        return (...args: unknown[]) => wrapTest(Reflect.apply(fn, target, args), onFinished, parameterized);
+      }
       return ['only', 'skip', 'todo', 'concurrent', 'serial', 'failing'].includes(String(property)) ? wrapTest(fn, onFinished, parameterized) : fn;
     },
   });

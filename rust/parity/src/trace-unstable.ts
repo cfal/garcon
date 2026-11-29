@@ -8,6 +8,10 @@ export type TraceExclusion = { suite: string; reason: string } & (
 
 export const traceGroup = (chat: string | null, type: string): string => JSON.stringify([chat, type]);
 
+export function broadcastExclusions(entries: readonly TraceExclusion[]): TraceExclusion[] {
+  return entries.filter(entry => !('test' in entry) || entry.path !== undefined && /^\$\.broadcast(?:s|Order)(?:\.|\[)/.test(entry.path));
+}
+
 export async function readTraceExclusions(repoRoot: string): Promise<TraceExclusion[]> {
   const entries = JSON.parse(await readFile(join(repoRoot, 'rust/parity/trace-unstable.json'), 'utf8')) as Json;
   if (!Array.isArray(entries)) throw new Error('Trace exclusions must be an array');
