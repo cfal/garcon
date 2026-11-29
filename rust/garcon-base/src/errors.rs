@@ -96,6 +96,25 @@ impl DiagnosticError for NamedError {
     }
 }
 
+/// The `AbortError` an aborted operation reports when nothing gave it a
+/// reason.
+pub fn abort_error() -> Box<dyn Error> {
+    Box::new(NamedError {
+        name: "AbortError".to_owned(),
+        message: "The operation was aborted.".to_owned(),
+        code: None,
+    })
+}
+
+/// The `TimeoutError` an operation reports when its own deadline passes.
+pub fn timeout_error() -> Box<dyn Error> {
+    Box::new(NamedError {
+        name: "TimeoutError".to_owned(),
+        message: "The operation timed out.".to_owned(),
+        code: None,
+    })
+}
+
 /// Keeps one non-cloneable failure, and its diagnostics, for multiple waiters.
 #[derive(Debug)]
 pub struct SharedDiagnosticError {
@@ -315,6 +334,19 @@ pub fn js_string(error: ErrorInput<'_>) -> Cow<'_, str> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn standard_cancellation_errors_keep_their_javascript_names_and_messages() {
+        for (error, name, message) in [
+            (abort_error(), "AbortError", "The operation was aborted."),
+            (timeout_error(), "TimeoutError", "The operation timed out."),
+        ] {
+            let input = ErrorInput::Error(error.as_ref());
+            assert_eq!(diagnostic_error_code(input), name);
+            assert_eq!(error_message(input, None), message);
+            assert_eq!(error_metadata(error.as_ref()).code, None);
+        }
+    }
 
     #[test]
     fn reads_native_and_structural_messages_and_only_then_falls_back() {

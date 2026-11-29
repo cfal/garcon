@@ -2,8 +2,10 @@ use std::{collections::HashSet, error::Error, rc::Rc};
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::chat_order_contracts::{
-    PersistedChatOrderGroup, ReorderChatErrorCode, SetChatOrderStateResponse,
+    ChatOrderBoundary, ChatOrderPlacement, ChatRelativePosition, PersistedChatOrderGroup,
+    ReorderChatErrorCode, ReorderChatRequest, ReorderChatResponse, SetChatOrderStateResponse,
 };
+use garcon_contract::chat_order_sort::ChatOrderIdComparator;
 use garcon_js::{collation::Collation, json, utf16};
 use serde::Serialize;
 
@@ -158,6 +160,162 @@ impl SettingsStore {
             let mut events = pinned_version_change(settings, &before_pinned);
             events.push(list_change("archive-toggled", chat_id));
             Ok(Mutation::Save(result, events))
+        })
+        .await
+    }
+
+    pub async fn set_pinned(
+        self: &Rc<Self>,
+        chat_id: String,
+        is_pinned: bool,
+        is_known_chat: impl Fn(&str) -> bool + 'static,
+    ) -> Result<ChatOrderStateMutationResult, Box<dyn Error>> {
+        self.mutate_detached(move |settings| {
+            if !is_known_chat(&chat_id) {
+                return Ok(Mutation::Unchanged(session_not_found()));
+            }
+            let before = order_snapshot(settings);
+            let before_pinned = pinned_order(settings);
+            let mut group = resolve_or_reconcile_group(settings, &chat_id);
+            if is_pinned && group != PersistedChatOrderGroup::Pinned {
+                remove_from_every_order_group(settings, &chat_id);
+                if settings.ui["pinnedInsertPosition"].as_str() == Some("bottom") {
+                    settings.pinned_chat_ids.push(chat_id.clone());
+                } else {
+                    settings.pinned_chat_ids.insert(0, chat_id.clone());
+                }
+                group = PersistedChatOrderGroup::Pinned;
+            } else if !is_pinned && group == PersistedChatOrderGroup::Pinned {
+                remove_from_every_order_group(settings, &chat_id);
+                settings.normal_chat_ids.insert(0, chat_id.clone());
+                group = PersistedChatOrderGroup::Normal;
+            }
+            let changed = before != order_snapshot(settings);
+            let result = ChatOrderStateMutationResult::Saved(SetChatOrderStateResponse {
+                success: true,
+                chat_id: chat_id.clone(),
+                order_group: group,
+                is_pinned: group == PersistedChatOrderGroup::Pinned,
+                is_archived: group == PersistedChatOrderGroup::Archived,
+                changed,
+            });
+            if !changed {
+                return Ok(Mutation::Unchanged(result));
+            }
+            let mut events = pinned_version_change(settings, &before_pinned);
+            events.push(list_change("pinned-toggled", &chat_id));
+            Ok(Mutation::Save(result, events))
+        })
+        .await
+    }
+
+    pub async fn reorder_chat(
+        self: &Rc<Self>,
+        request: ReorderChatRequest,
+        is_known_chat: impl Fn(&str) -> bool + 'static,
+    ) -> Result<Result<ReorderChatResponse, FailedChatReorder>, Box<dyn Error>> {
+        self.mutate_detached(move |settings| {
+            let ReorderChatRequest { chat_id, placement } = request;
+            let not_found = |error: &str| {
+                Mutation::Unchanged(Err(FailedChatReorder {
+                    error: error.into(),
+                    error_code: ReorderChatErrorCode::SessionNotFound,
+                    status: 404,
+                }))
+            };
+            if !is_known_chat(&chat_id) {
+                return Ok(not_found("Chat not found"));
+            }
+            if let ChatOrderPlacement::Relative(relative) = &placement
+                && !is_known_chat(&relative.reference_chat_id)
+            {
+                return Ok(not_found("Reference chat not found"));
+            }
+            let before = order_snapshot(settings);
+            let group = resolve_or_reconcile_group(settings, &chat_id);
+            if let ChatOrderPlacement::Relative(relative) = &placement
+                && resolve_or_reconcile_group(settings, &relative.reference_chat_id) != group
+            {
+                return Ok(Mutation::Unchanged(Err(FailedChatReorder {
+                    error: "Cross-group reorder is not allowed".into(),
+                    error_code: ReorderChatErrorCode::OrderCrossGroup,
+                    status: 400,
+                })));
+            }
+            remove_from_every_order_group(settings, &chat_id);
+            let target = match group {
+                PersistedChatOrderGroup::Pinned => &mut settings.pinned_chat_ids,
+                PersistedChatOrderGroup::Normal => &mut settings.normal_chat_ids,
+                PersistedChatOrderGroup::Archived => &mut settings.archived_chat_ids,
+            };
+            let index = match placement {
+                ChatOrderPlacement::Boundary(boundary) => match boundary.boundary {
+                    ChatOrderBoundary::Top => 0,
+                    ChatOrderBoundary::Bottom => target.len(),
+                },
+                ChatOrderPlacement::Relative(relative) => {
+                    let index = target
+                        .iter()
+                        .position(|id| *id == relative.reference_chat_id)
+                        .ok_or("Resolved reorder reference is absent")?;
+                    index + usize::from(relative.position == ChatRelativePosition::After)
+                }
+            };
+            target.insert(index, chat_id.clone());
+            let changed = before != order_snapshot(settings);
+            let result = Ok(ReorderChatResponse {
+                success: true,
+                chat_id: chat_id.clone(),
+                order_group: group,
+                changed,
+            });
+            if !changed {
+                return Ok(Mutation::Unchanged(result));
+            }
+            let mut events = pinned_version_change(settings, &before[0]);
+            events.push(list_change("chats-reordered", &chat_id));
+            Ok(Mutation::Save(result, events))
+        })
+        .await
+    }
+
+    pub async fn sort_chat_order(
+        &self,
+        compare: &ChatOrderIdComparator<'_>,
+        compare_pinned: Option<&ChatOrderIdComparator<'_>>,
+    ) -> Result<bool, Box<dyn Error>> {
+        self.mutate(|settings| {
+            let before = order_snapshot(settings);
+            let mut anchor = None;
+            for (index, list) in [
+                &mut settings.pinned_chat_ids,
+                &mut settings.normal_chat_ids,
+                &mut settings.archived_chat_ids,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                list.sort_by(|left, right| {
+                    let rank = if index == 0
+                        && let Some(compare_pinned) = &compare_pinned
+                    {
+                        compare_pinned(left, right)
+                    } else {
+                        compare(left, right)
+                    };
+                    rank.partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal)
+                });
+                if anchor.is_none() && *list != before[index] {
+                    anchor = list.first().cloned();
+                }
+            }
+            let Some(anchor) = anchor else {
+                return Ok(Mutation::Unchanged(false));
+            };
+            let before_pinned = dedup(before[0].iter().map(String::as_str));
+            let mut events = pinned_version_change(settings, &before_pinned);
+            events.push(list_change("chats-reordered", &anchor));
+            Ok(Mutation::Save(true, events))
         })
         .await
     }

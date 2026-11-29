@@ -2,13 +2,13 @@
 
 Build: `native`
 
-Passed: 11498/12688 cases
-Matched natively: 11498/12688 cases
-Matched via fallback: 0/12688 cases
-Unported: 906/12688 cases
-Blocked by an unported step: 103/12688 cases
-After an unported write: 181/12688 cases
-Mismatching: 0/12688 cases
+Passed: 12133/12744 cases
+Matched natively: 12133/12744 cases
+Matched via fallback: 0/12744 cases
+Unported: 407/12744 cases
+Blocked by an unported step: 24/12744 cases
+After an unported write: 180/12744 cases
+Mismatching: 0/12744 cases
 
 ## Scenarios
 
@@ -20,7 +20,7 @@ Mismatching: 0/12688 cases
 | api-providers-management | 3/3 | 3/3 | 0 | 0 | 0 | 0 |
 | api-providers-seeded | 338/371 | 338/371 | 4 | 0 | 29 | 0 |
 | api-providers | 454/458 | 454/458 | 4 | 0 | 0 | 0 |
-| api-session | 192/196 | 192/196 | 4 | 0 | 0 | 0 |
+| api-session | 196/196 | 196/196 | 0 | 0 | 0 | 0 |
 | auth-count-limit | 71/71 | 71/71 | 0 | 0 | 0 | 0 |
 | auth-credentials | 28/28 | 28/28 | 0 | 0 | 0 | 0 |
 | auth-disabled-provisioned | 48/48 | 48/48 | 0 | 0 | 0 | 0 |
@@ -42,7 +42,9 @@ Mismatching: 0/12688 cases
 | chat-canvases-seeded | 131/131 | 131/131 | 0 | 0 | 0 | 0 |
 | chat-canvases-size-limits | 18/18 | 18/18 | 0 | 0 | 0 | 0 |
 | chat-canvases | 525/525 | 525/525 | 0 | 0 | 0 | 0 |
-| chat-clear-seeded | 2/8 | 2/8 | 4 | 1 | 1 | 0 |
+| chat-clear-seeded | 8/8 | 8/8 | 0 | 0 | 0 | 0 |
+| chat-controls-seeded | 25/25 | 25/25 | 0 | 0 | 0 | 0 |
+| chat-order | 31/31 | 31/31 | 0 | 0 | 0 | 0 |
 | chat-queue-seeded | 27/27 | 27/27 | 0 | 0 | 0 | 0 |
 | chat-read-seeded | 21/21 | 21/21 | 0 | 0 | 0 | 0 |
 | chat-run-reload-seeded | 17/17 | 17/17 | 0 | 0 | 0 | 0 |
@@ -56,7 +58,7 @@ Mismatching: 0/12688 cases
 | executors-connection | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | executors-seeded | 271/271 | 271/271 | 0 | 0 | 0 | 0 |
 | executors | 600/600 | 600/600 | 0 | 0 | 0 | 0 |
-| exhausted-revisions | 207/243 | 207/243 | 36 | 0 | 0 | 0 |
+| exhausted-revisions | 243/243 | 243/243 | 0 | 0 | 0 | 0 |
 | folders-seeded | 81/81 | 81/81 | 0 | 0 | 0 | 0 |
 | folders | 112/112 | 112/112 | 0 | 0 | 0 | 0 |
 | fork-handoff | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
@@ -79,9 +81,9 @@ Mismatching: 0/12688 cases
 | runtime | 155/155 | 155/155 | 0 | 0 | 0 | 0 |
 | saved-searches-seeded | 146/146 | 146/146 | 0 | 0 | 0 | 0 |
 | saved-searches | 170/170 | 170/170 | 0 | 0 | 0 | 0 |
-| scheduled-prompts-seeded | 42/91 | 42/91 | 49 | 0 | 0 | 0 |
-| scheduled-prompts-size-limits | 31/59 | 31/59 | 28 | 0 | 0 | 0 |
-| scheduled-prompts | 320/776 | 320/776 | 378 | 78 | 0 | 0 |
+| scheduled-prompts-seeded | 91/91 | 91/91 | 0 | 0 | 0 | 0 |
+| scheduled-prompts-size-limits | 59/59 | 59/59 | 0 | 0 | 0 | 0 |
+| scheduled-prompts | 776/776 | 776/776 | 0 | 0 | 0 | 0 |
 | search-transcript-disabled | 9/9 | 9/9 | 0 | 0 | 0 | 0 |
 | settings-shell | 7/7 | 7/7 | 0 | 0 | 0 | 0 |
 | shared-representations | 11/11 | 11/11 | 0 | 0 | 0 | 0 |

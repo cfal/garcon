@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use futures::future::join_all;
-use garcon_base::errors::{NamedError, SharedDiagnosticError, error_metadata};
+use garcon_base::errors::{SharedDiagnosticError, abort_error, error_metadata};
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_base::subscription::Subscription;
@@ -115,12 +115,7 @@ impl ExecutorLifetime {
             .and_then(|opts| opts.signal.as_ref())
             .is_some_and(CancellationToken::is_cancelled)
         {
-            return Err(NamedError {
-                name: "AbortError".into(),
-                message: "The operation was aborted.".into(),
-                code: None,
-            }
-            .into());
+            return Err(abort_error());
         }
         if self.disposed.get() {
             return Err(AgentCallError::new(
@@ -918,6 +913,7 @@ mod tests {
     use std::time::Duration;
 
     use garcon_base::domain_error::DomainError;
+    use garcon_base::errors::NamedError;
     use garcon_contract::error_codes::ErrorCode;
     use garcon_interface::errors::AgentIntegrationErrorCode;
     use garcon_js::json::Opaque;

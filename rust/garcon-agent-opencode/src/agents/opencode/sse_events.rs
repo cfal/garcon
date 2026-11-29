@@ -5,11 +5,11 @@ use std::{collections::VecDeque, error::Error};
 use futures::{Stream, StreamExt, stream::LocalBoxStream};
 use garcon_contract::chat_message_coercion::as_record;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{number_to_string, to_iso_string};
+use garcon_js::{json::is_truthy, number_to_string, to_iso_string};
 use serde_json::{Map, Value};
 
 use super::sdk_client::{OpenCodeClient, OpenCodeEnvelopes};
-use crate::js::{AbortSignal, error, prop, truthy};
+use crate::js::{AbortSignal, error, prop};
 
 /// One event of the server-wide `/global/event` stream.
 #[derive(Debug, Clone, PartialEq)]
@@ -315,7 +315,7 @@ pub fn extract_session_id(event: &SseEvent) -> Option<Value> {
         prop(prop(properties, "info"), "sessionID"),
     ]
     .into_iter()
-    .find(|value| truthy(value))
+    .find(|value| is_truthy(value))
     // `a || b || c` is `c` when every operand is falsy, even a defined falsy `c`.
     .or_else(|| last.flatten())
     .cloned()

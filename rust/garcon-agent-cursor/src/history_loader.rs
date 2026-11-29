@@ -21,7 +21,9 @@ use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage, ThinkingMessage, ToolResultMessage, UserMessage},
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{clock::to_iso_string, date_parse::date_parse, path::native, trim, trim_start};
+use garcon_js::{
+    clock::to_iso_string, date_parse::date_parse, json::is_truthy, path::native, trim, trim_start,
+};
 use md5::{Digest, Md5};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, types::ValueRef};
 use serde::{Deserialize, Serialize};
@@ -549,23 +551,13 @@ fn normalize_input(name: &str, input: &Value) -> Value {
         }
         "ApplyPatch" => {
             let value = first_value(raw, &["patch", "diff", "content"]);
-            if value.is_string() && !normalized.get("patch").is_some_and(truthy) {
+            if value.is_string() && !normalized.get("patch").is_some_and(is_truthy) {
                 normalized.insert("patch".into(), value.clone());
             }
         }
         _ => (),
     }
     normalized.into()
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(text) => !text.is_empty(),
-        Value::Number(number) => number.as_f64().is_some_and(|value| value != 0.0),
-        _ => true,
-    }
 }
 
 fn extract_result(raw: &Map<String, Value>) -> Value {
@@ -641,7 +633,7 @@ fn normalize_content(blob: &CursorMessageBlob, timestamp: &str) -> Vec<ChatMessa
                 Some(&extract_result(as_object(entry)).into()),
                 Some(high),
             );
-            let error = truthy(&entry["isError"]) || truthy(&entry["is_error"]);
+            let error = is_truthy(&entry["isError"]) || is_truthy(&entry["is_error"]);
             messages.push(ChatMessage::ToolResult(ToolResultMessage::new(
                 timestamp.into(),
                 id.into(),

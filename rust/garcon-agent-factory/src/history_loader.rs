@@ -8,7 +8,7 @@ use garcon_agents_common::shared::{
     history_loader_utils::{JsonlLineReadOptions, read_jsonl_line_entries},
     normalize_util::normalize_tool_result_content,
 };
-use garcon_base::{errors::NamedError, event_loop::EventLoopSteps};
+use garcon_base::{errors::abort_error, event_loop::EventLoopSteps};
 use garcon_contract::chat_types::{ChatMessage, ThinkingMessage, ToolResultMessage, UserMessage};
 use garcon_interface::{
     host::AgentLogger,
@@ -20,7 +20,7 @@ use garcon_interface::{
 use garcon_js::{
     Clock, InvalidTimeValue, OptionalNullable, SystemClock,
     date_parse::date_parse,
-    json::{self, Opaque},
+    json::{self, Opaque, is_truthy},
     path::native,
     to_iso_string, trim,
 };
@@ -53,12 +53,7 @@ pub(crate) fn to_timestamp(value: &Value) -> Result<Option<String>, InvalidTimeV
 
 pub(crate) fn check_signal(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
     if signal.is_some_and(CancellationToken::is_cancelled) {
-        return Err(NamedError {
-            name: "AbortError".to_owned(),
-            message: "The operation was aborted.".to_owned(),
-            code: None,
-        }
-        .into());
+        return Err(abort_error());
     }
     Ok(())
 }
@@ -328,16 +323,6 @@ pub fn load_factory_chat_messages_from_events(
     Ok(messages)
 }
 
-pub(crate) fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(value) => !value.is_empty(),
-        Value::Number(_) => json::as_number(value).is_some_and(|n| n != 0.0),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 fn append_factory_event_messages(
     messages: &mut Vec<NativeSourced<ChatMessage>>,
     input: &FactoryStoredEventWithSource,
@@ -346,7 +331,7 @@ fn append_factory_event_messages(
     let event = &input.event;
     let message = &event["message"];
     if event["type"] != "message"
-        || !truthy(message)
+        || !is_truthy(message)
         || event["visibility"] == "llm_only"
         || message["visibility"] == "llm_only"
     {
@@ -394,7 +379,7 @@ fn append_factory_event_messages(
                     timestamp.clone(),
                     tool_id,
                     normalize_tool_result_content(Some(&Opaque::from_value(value.clone()))),
-                    truthy(&part["is_error"]),
+                    is_truthy(&part["is_error"]),
                     None,
                 )));
             }

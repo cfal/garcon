@@ -1,9 +1,9 @@
 //! JavaScript semantics of the JSON values the ACP modules read.
 //!
-//! The agent's answers are JSON. Where the original reads a member, tests
-//! truthiness, or compares with `===`, these helpers give the same answer on
-//! a `serde_json::Value` whose numbers are JavaScript doubles, which is what
-//! `garcon_js::json::Opaque` holds.
+//! The agent's answers are JSON. Where the original reads a member or compares
+//! with `===`, these helpers give the same answer on a `serde_json::Value`
+//! whose numbers are JavaScript doubles, which is what `garcon_js::json::Opaque`
+//! holds.
 
 use std::error::Error;
 
@@ -34,16 +34,6 @@ pub(super) fn member<'a>(
         Value::Object(entries) => Ok(entries.get(key)),
         Value::Null => Err(null_member_error(expression)),
         _ => Ok(None),
-    }
-}
-
-/// Whether `value` is truthy: everything but `null`, `false`, `0`, and `""`.
-pub(super) fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null | Value::Bool(false) => false,
-        Value::Number(_) => as_number(value) != Some(0.0),
-        Value::String(text) => !text.is_empty(),
-        _ => true,
     }
 }
 

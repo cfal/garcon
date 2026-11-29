@@ -12,7 +12,7 @@ use garcon_interface::producer::AgentFinalResponse;
 use garcon_js::{
     Clock, InvalidTimeValue,
     date_parse::date_parse,
-    json::{Opaque, as_number},
+    json::{Opaque, as_number, is_truthy},
     to_iso_string, trim,
 };
 use serde_json::Value;
@@ -170,16 +170,6 @@ fn convert_assistant(
         .collect()
 }
 
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(value) => *value,
-        Value::String(value) => !value.is_empty(),
-        Value::Number(value) => value.as_f64().is_some_and(|value| value != 0.0),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 pub fn convert_pi_message(
     raw: &Value,
     options: ConvertPiMessageOptions,
@@ -212,7 +202,7 @@ pub fn convert_pi_message(
                 timestamp,
                 raw["toolCallId"].as_str().unwrap_or_default().to_owned(),
                 normalize_tool_result_content(Some(&content)),
-                truthy(&raw["isError"]),
+                is_truthy(&raw["isError"]),
                 None,
             ))]
         }

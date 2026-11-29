@@ -56,7 +56,7 @@ use garcon_interface::{
 };
 use garcon_js::{
     Clock,
-    json::{self as js_json, Opaque},
+    json::{self as js_json, Opaque, is_truthy},
     to_iso_string, trim,
 };
 use indexmap::IndexMap;
@@ -77,7 +77,7 @@ use crate::{
     factory_model_id::{infer_factory_model_supports_images, is_factory_custom_model},
     factory_models::FactoryModelCatalogService,
     factory_text::{convert_factory_assistant_text, visible_factory_assistant_text},
-    history_loader::{check_signal, find_factory_session_file_by_session_id, to_timestamp, truthy},
+    history_loader::{check_signal, find_factory_session_file_by_session_id, to_timestamp},
     runtime_types::{
         FactoryExecutionRequest, FactoryResumeRequest, FactoryStartRequest, FactoryStartedSession,
         OnSessionActivated, assert_factory_execution_open, mark_factory_execution_started,
@@ -953,7 +953,7 @@ impl FactoryCliRuntime {
                         normalize_tool_result_content(
                             event.get("value").cloned().map(Opaque::from_value).as_ref(),
                         ),
-                        truthy(&event["isError"]),
+                        is_truthy(&event["isError"]),
                         None,
                     ))],
                 );

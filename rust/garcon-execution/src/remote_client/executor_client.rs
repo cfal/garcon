@@ -7,7 +7,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::{errors::NamedError, log::Logger};
+use garcon_base::{errors::abort_error, log::Logger};
 use garcon_contract::{
     api_providers::ApiProviderModelDiscoveryResponse,
     executors::{ExecutorBulkAvailability, ExecutorBulkStatus, ExecutorError},
@@ -764,12 +764,7 @@ fn check_cancelled(options: Option<ExecutorCallOptions>) -> ExecutorResult<()> {
         .and_then(|options| options.signal)
         .is_some_and(|signal| signal.is_cancelled())
     {
-        Err(NamedError {
-            name: "AbortError".into(),
-            code: None,
-            message: "The operation was aborted.".into(),
-        }
-        .into())
+        Err(abort_error())
     } else {
         Ok(())
     }
