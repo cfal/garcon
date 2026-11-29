@@ -667,6 +667,18 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "POST /api/v1/files/directories",
             "PUT /api/v1/chats/last-selected",
             "PUT /api/v1/files/text",
+            "POST /api/v1/pull-request-reviews/runs/abandon",
+            "GET /api/v1/pull-request-reviews",
+            "POST /api/v1/pull-request-reviews/repositories",
+            "PUT /api/v1/pull-request-reviews/repositories",
+            "DELETE /api/v1/pull-request-reviews/repositories",
+            "POST /api/v1/pull-request-reviews/scan",
+            "GET /api/v1/pull-request-reviews/runs",
+            "POST /api/v1/pull-request-reviews/runs",
+            "GET /api/v1/pull-request-reviews/runs/detail",
+            "GET /api/v1/pull-request-reviews/runs/recovery",
+            "POST /api/v1/pull-request-reviews/runs/stop",
+            "POST /api/v1/pull-request-reviews/runs/post",
         ])
         .current_dir(root)
         .output()

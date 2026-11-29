@@ -305,26 +305,14 @@ async fn put_token(
 async fn delete_token(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
     services.telegram.clear_bot_token().await?;
     services.delivery.set_bot_token("");
-    #[derive(Serialize)]
-    struct Notifications {
-        notifications: Telegram,
-    }
-    #[derive(Serialize)]
-    struct Telegram {
-        telegram: Enabled,
-    }
-    #[derive(Serialize)]
-    struct Enabled {
-        enabled: bool,
-    }
-    let patch = serde_json::to_value(Notifications {
-        notifications: Telegram {
-            telegram: Enabled { enabled: false },
-        },
-    })?;
+    let telegram = Map::from_iter([("enabled".to_owned(), Value::Bool(false))]);
+    let notifications = Map::from_iter([("telegram".to_owned(), Value::Object(telegram))]);
     services
         .settings
-        .set_ui_settings(patch.as_object().expect("a settings patch is an object"))
+        .set_ui_settings(&Map::from_iter([(
+            "notifications".to_owned(),
+            Value::Object(notifications),
+        )]))
         .await?;
     let snapshot = services.remote_settings.remote_settings_snapshot().await?;
     Ok(json_response(

@@ -4,7 +4,11 @@
 
 use std::{path::Path, rc::Rc};
 
-use garcon_base::log::{Logger, create_logger};
+use async_trait::async_trait;
+use garcon_base::{
+    keyed_lock::KeyedLock,
+    log::{Logger, create_logger},
+};
 use garcon_chats::{
     chat_id_allocator::ChatIdAllocator,
     metadata_store::MetadataIndex,
@@ -47,12 +51,12 @@ pub struct WorkspaceFeaturesOptions<'a> {
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub sockets: Rc<BrowserSockets>,
+    /// The Telegram settings file. The shell opens it once, before readiness,
+    /// and the features own it for the controller's lifetime.
     pub telegram: Rc<TelegramSettingsStore>,
     pub providers: Rc<ApiProviderStore>,
     pub clock: Rc<dyn Clock>,
     pub review_handle: PullRequestReviewHandle,
-    pub archive_chat: Rc<dyn ArchiveReviewChat>,
-    pub cancel_handoff: Rc<dyn Fn(&str)>,
     /// Present once the remote settings snapshot is native: the Telegram
     /// routes answer every successful change with it.
     pub remote_settings: Option<Rc<dyn RemoteSettingsSource>>,
@@ -61,7 +65,7 @@ pub struct WorkspaceFeaturesOptions<'a> {
 pub struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
     notifier: Rc<TelegramNotifier>,
-    // The tracker lives as long as the controller: it holds the listeners it attached.
+    // Held for the controller's lifetime: it owns the listeners it attached.
     _tracker: Rc<AttentionTracker>,
     routes: RouteMap<Route>,
 }
@@ -80,8 +84,6 @@ pub fn compose_workspace_features(
         providers,
         clock,
         review_handle,
-        archive_chat,
-        cancel_handoff,
         remote_settings,
     } = options;
     let reviews = Rc::new(PullRequestReviewsRuntime::initialize(
@@ -99,10 +101,17 @@ pub fn compose_workspace_features(
                 chat_ids: Rc::new(ChatIdAllocator::new(clock.clone())),
                 chats: registry.clone(),
                 settings: settings.clone(),
-                cancel_handoff,
+                cancel_handoff: Rc::new({
+                    let handoffs = execution.handoffs.clone();
+                    move |chat_id| handoffs.cancel_preparation(chat_id)
+                }),
             }),
             turns: execution.command_ledger.clone(),
-            archive: archive_chat,
+            archive: Rc::new(WorkspaceReviewArchive {
+                settings: settings.clone(),
+                registry: registry.clone(),
+                chat_mutation_lock: execution.start_commands.support.chat_mutation_lock.clone(),
+            }),
             retain_executor_references: Some(execution.manager.retain_references()),
             on_invalidated: invalidated(&sockets),
             clock,
@@ -175,7 +184,38 @@ pub fn compose_workspace_features(
     })
 }
 
-// Coalesced by the review service into one message per turn of the event loop.
+// `archiveChat`: under the chat's own mutation lock, and only for a chat that
+// is not archived yet. The store refuses a chat the registry no longer holds
+// without failing, so the archival still counts as done.
+struct WorkspaceReviewArchive {
+    settings: Rc<SettingsStore>,
+    registry: Rc<ChatRegistry>,
+    chat_mutation_lock: Rc<KeyedLock>,
+}
+
+#[async_trait(?Send)]
+impl ArchiveReviewChat for WorkspaceReviewArchive {
+    async fn archive_chat(&self, chat_id: &str) -> ExecutorResult<()> {
+        let (settings, registry) = (&self.settings, &self.registry);
+        self.chat_mutation_lock
+            .run_exclusive(
+                &format!("chat:{chat_id}"),
+                || async move {
+                    if !settings.is_archived(chat_id) {
+                        let registry = registry.clone();
+                        settings
+                            .set_archived(chat_id.to_owned(), true, move |id| registry.has_chat(id))
+                            .await?;
+                    }
+                    Ok(())
+                },
+                None,
+            )
+            .await?
+    }
+}
+
+// The review service coalesces these into one message per turn of the event loop.
 fn invalidated(sockets: &Rc<BrowserSockets>) -> Rc<dyn Fn(u64) -> ExecutorResult<()>> {
     let sockets = Rc::downgrade(sockets);
     Rc::new(move |revision| {

@@ -67,6 +67,10 @@ use tokio_util::sync::CancellationToken;
 use super::chat_surface::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
 use super::config::{HELP_TEXT, ServerConfig, initialize_server_config, is_help_requested};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
+use super::pull_request_reviews::setup::PullRequestReviewHandle;
+use super::workspace_features::{
+    WorkspaceFeatures, WorkspaceFeaturesOptions, compose_workspace_features,
+};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
 
@@ -92,6 +96,8 @@ pub struct Controller {
     browser_sockets: Rc<BrowserSockets>,
     executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
+    features: WorkspaceFeatures,
+    review_handle: PullRequestReviewHandle,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     executor_changes: executor_routes::ExecutorChanges,
@@ -251,6 +257,8 @@ impl Controller {
             browser_sockets,
             executor_sockets,
             chats,
+            features,
+            review_handle,
             providers,
             executors,
             executor_changes,
@@ -285,6 +293,8 @@ impl Controller {
             },
         );
         chats.repair_metadata();
+        // Review chats start only now that the controller's terminal consumers are installed.
+        let _ = features.start();
         Ok(Self {
             address,
             runtime_file,
@@ -296,6 +306,8 @@ impl Controller {
             browser_sockets,
             executor_sockets,
             chats,
+            features,
+            review_handle,
             providers,
             executors,
             executor_changes,
@@ -313,12 +325,19 @@ impl Controller {
         self.local.clone()
     }
 
+    /// The review service as the API provider policy holds it: every provider
+    /// is referenced until the service is composed.
+    pub fn review_handle(&self) -> PullRequestReviewHandle {
+        self.review_handle.clone()
+    }
+
     pub async fn lease_lost(&self) {
         self.lease_lost.cancelled().await;
     }
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
+        self.features.stop();
         let reserved = self.chats.quiesce_execution();
         self.logger.info("server: shutting down...");
         self.listener_shutdown.cancel();
@@ -329,6 +348,7 @@ impl Controller {
         self.providers.drain().await;
         self.executors.drain().await;
         let chats = self.chats.dispose(reserved).await;
+        self.features.close();
         self.executor_sockets.close();
         self.executor_changes.stop().await;
         self.boards.drain().await;
@@ -355,6 +375,8 @@ struct BoundController {
     browser_sockets: Rc<BrowserSockets>,
     executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
+    features: WorkspaceFeatures,
+    review_handle: PullRequestReviewHandle,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     executor_changes: executor_routes::ExecutorChanges,
@@ -398,7 +420,7 @@ async fn bind_controller(
     let executors = ExecutorConfigStore::open(&lease.workspace_dir().to_string_lossy()).await?;
     let providers =
         ProviderConfiguration::open(profiles, lease.workspace_dir(), &executors).await?;
-    TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?;
+    let telegram = Rc::new(TelegramSettingsStore::open(&config.config_dir, clock.clone()).await?);
     let canvases = CanvasStore::new(&lease.workspace_dir().to_string_lossy(), clock.clone());
     let (catalog_routes, preambles) = catalog_configuration::initialize_catalog_routes(
         &lease.workspace_dir().to_string_lossy(),
@@ -462,6 +484,29 @@ async fn bind_controller(
         }),
     })
     .await?;
+    let review_handle = PullRequestReviewHandle::default();
+    let features = match compose_workspace_features(WorkspaceFeaturesOptions {
+        workspace: lease.workspace_dir(),
+        execution: &chats.execution,
+        registry: chats.registry(),
+        settings: chats.settings.clone(),
+        metadata: chats.execution.start_commands.metadata.clone(),
+        sockets: chats.sockets.clone(),
+        telegram,
+        providers: providers.access().store.clone(),
+        clock: clock.clone(),
+        review_handle: review_handle.clone(),
+        remote_settings: None,
+    }) {
+        Ok(features) => features,
+        Err(error) => {
+            let reserved = chats.quiesce_execution();
+            if let Err(dispose) = chats.dispose(reserved).await {
+                logger.warn(&format!("Failed to dispose chat surface: {dispose}"));
+            }
+            return Err(error);
+        }
+    };
     let browser_sockets = chats.sockets.clone();
     let boards = chats.boards.clone();
     let bound = async {
@@ -559,6 +604,7 @@ async fn bind_controller(
             &catalog_routes,
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),
+            features.routes(),
         ])?;
         let cli_routes = Rc::new(HttpControllerCliRoutes::new(&routes, unported_log.clone()));
         let router = HttpRouter::new(
@@ -602,6 +648,7 @@ async fn bind_controller(
     let (router, listener, address, runtime_file, tickets, executor_sockets) = match bound {
         Ok(bound) => bound,
         Err(error) => {
+            features.close();
             let reserved = chats.quiesce_execution();
             if let Err(dispose) = chats.dispose(reserved).await {
                 logger.warn(&format!("Failed to dispose chat surface: {dispose}"));
@@ -627,6 +674,8 @@ async fn bind_controller(
         browser_sockets,
         executor_sockets,
         chats,
+        features,
+        review_handle,
         providers,
         executors,
         executor_changes,
@@ -1338,6 +1387,50 @@ mod tests {
                     }
                 }
                 controller.shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn serves_the_review_routes_from_the_features_composed_after_the_chat_surface() {
+        async fn get(address: SocketAddr, path: &str) -> (String, String) {
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            stream
+                .write_all(format!("GET /fixture{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            let mut response = String::new();
+            tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut response))
+                .await
+                .unwrap()
+                .unwrap();
+            let (head, body) = response.split_once("\r\n\r\n").unwrap();
+            (head.lines().next().unwrap().to_owned(), body.to_owned())
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let mut config = config(root.path());
+                config.auth_disabled = true;
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap();
+                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+                let (status, body) = get(address, "/api/v1/pull-request-reviews").await;
+                assert!(status.starts_with("HTTP/1.1 200 "), "{status}: {body}");
+                let snapshot = garcon_js::json::parse(&body).unwrap();
+                assert_eq!(
+                    garcon_js::json::stringify(&snapshot),
+                    r#"{"revision":0,"repositories":[],"inbox":[],"recentRuns":[]}"#
+                );
+                let (status, _) = get(address, "/api/v1/pull-request-reviews/runs/recovery").await;
+                assert!(status.starts_with("HTTP/1.1 200 "), "{status}");
+                let handle = controller.review_handle();
+                assert!(handle.get().is_some());
+                assert!(!handle.references_api_provider("unused"));
+                controller.shutdown().await.unwrap();
+                assert!(handle.references_api_provider("unused"));
             })
             .await;
     }
