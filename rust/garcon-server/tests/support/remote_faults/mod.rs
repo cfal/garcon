@@ -1,5 +1,6 @@
 #![allow(dead_code)] // Each counterpart uses a different subset of the fixture.
 
+pub mod cli;
 mod native_provider;
 mod provider;
 
@@ -34,7 +35,7 @@ use tokio::{
 };
 
 #[allow(unused_imports)]
-pub use native_provider::{NativeProvider, StartPause, assistant_row};
+pub use native_provider::{NativeProvider, ResumePause, StartPause, assistant_row};
 #[allow(unused_imports)]
 pub use provider::{
     AGENT, Provider, assert_unknown, cancelled, chat, context, context_for_chat, resume, start,
@@ -108,8 +109,9 @@ impl Fixture {
             environment.into(),
             AGENT,
             grace_ms,
-            |scope| {
-                let native = Rc::new(Provider::new(scope.clone()));
+            |host| {
+                let scope = host.scope.clone();
+                let native = Rc::new(Provider::new(host));
                 provider = Some(native.clone());
                 let mut integration = native.integration();
                 data = Some(customize(scope, &mut integration));

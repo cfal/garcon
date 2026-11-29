@@ -3,20 +3,24 @@
 One row per original unit test file owned by `garcon-agent-factory`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is
 `tests`, `recording`, `suite`, `not applicable` or `unreviewed`; see
-`rust/README.md`, "Unit coverage dispositions".
+`rust/README.md`, "Unit coverage dispositions". Rust paths are relative to this
+crate. A Rust test that ports an original title carries that title in snake case,
+with a parameterized title's placeholder removed. `Missing` lists the original
+titles that have no Rust test of that name; a file named with its test count
+stands for the original file without carrying every title by name.
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
-| server-agents/factory/src/__tests__/legacy-history-import.test.js | 3 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/auth.test.js | 2 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/env.test.js | 2 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/factory-paths.test.js | 2 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/factory-text.test.js | 3 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/history-loader-long.test.js | 1 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/history-loader.test.js | 5 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/models.test.js | 2 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/native-activity.test.js | 1 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/process-exit.test.ts | 0 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/runtime.test.js | 22 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/tool-use-converter.test.js | 4 | unreviewed |  |
-| server-agents/factory/src/agents/factory/__tests__/transcript-source.test.js | 4 | unreviewed |  |
+| server-agents/factory/src/__tests__/legacy-history-import.test.js | 3 | tests | Missing: `[TLV5-ADOPT.07-FACTORY-READ-FAILURE-UNIT-01] retries the same source after an unreadable legacy file`, `[TLV5-ADOPT.07-FACTORY-UNIT-01] rejects invalid events and recognized content payloads before retry`, `[TLV5-ADOPT.08-FACTORY-NATIVE-UNIT-01] rejects selected-source failures and incomplete content payloads`. |
+| server-agents/factory/src/agents/factory/__tests__/auth.test.js | 2 | tests | Missing: `treats FACTORY_API_KEY as authenticated`, `checks auth artifacts under FACTORY_HOME_OVERRIDE`. |
+| server-agents/factory/src/agents/factory/__tests__/env.test.js | 2 | tests | Missing: `disables Droid auto-update without enabling airgap by default`, `enables airgap only when requested for custom model execution`. |
+| server-agents/factory/src/agents/factory/__tests__/factory-paths.test.js | 2 | tests | Missing: `uses the default Factory home under the OS home directory`, `honors FACTORY_HOME_OVERRIDE as Droid home base`. |
+| server-agents/factory/src/agents/factory/__tests__/factory-text.test.js | 3 | tests | Missing: `keeps only visible assistant text after Droid hidden thinking`, `drops hidden-only assistant text`, `identifies Factory system reminders`. |
+| server-agents/factory/src/agents/factory/__tests__/history-loader-long.test.js | 1 | tests | Missing: `load every message without holding the event loop for the whole session`. |
+| server-agents/factory/src/agents/factory/__tests__/history-loader.test.js | 5 | tests | `tests/runtime.rs` compares the loader with the original through `tests/oracles/history.ts`. Missing: `normalizes persisted Factory session messages into visible canonical messages`, `keeps malformed native transcript content out of diagnostics`, `names a record that is not JSON without echoing it when loading strictly`, `names a discovery index that is not JSON without echoing it`, `finds Factory session files under FACTORY_HOME_OVERRIDE`. |
+| server-agents/factory/src/agents/factory/__tests__/models.test.js | 2 | tests | Missing: `parses hosted and custom models from Droid help without airgap`, `falls back to static models when Droid help fails`. |
+| server-agents/factory/src/agents/factory/__tests__/native-activity.test.js | 1 | tests | Missing: `reports the newest visible Factory message and ignores hidden messages`. |
+| server-agents/factory/src/agents/factory/__tests__/process-exit.test.ts | 0 | tests | Declares no test of its own: it runs `processExitConformance` from `server-agents/common/src/lifecycle/__tests__/process-exit-conformance.ts` against `FactoryCliRuntime`. Missing: `%s fences another turn until exit, independent of stdout EOF`, `escalates, retains unconfirmed admission, and recovers on late exit`, `cancels a resume waiting for termination without spawning`, `claims one session when two resumes finish preparation together`, `a rejected stdin write fails launch and fences the child until exit`, `an exited child retains its exit diagnostic when the launch write rejects`, `a real child exiting before reading a large prompt reports its exit code`, `release during admission prevents a late spawn`, `admission cancellation terminates a child with a pending launch write`. |
+| server-agents/factory/src/agents/factory/__tests__/runtime.test.js | 22 | tests | `tests/runtime.rs` (4 tests) stand for the file. Missing: `releases %s session sources without killing a sibling`, `does not spawn after admission closes during asynchronous setup`, `resolves startSession on system init before the turn finishes`, `resolves startSession to the real Factory JSONL path when available`, `drains stdout while native path discovery is held and routes queued events in order`, `bounds native path discovery and aborts the recursive lookup on timeout`, `rejects startSession when Factory does not expose a real JSONL path`, `[TLV5-L07.07-FACTORY-UNIT-01] preserves an established source when a fresh session fails to spawn`, `rejects a cross-chat native session collision without rebinding either publisher`, `enables Factory airgap for custom model sessions`, `enables Factory airgap for custom model one-shot execution`, `does not enable Factory airgap for hosted model one-shot execution`, `names a one-shot reply that is not JSON without echoing it`, `forwards exact one-shot effort without the interactive fallback ladder`, `continues an existing session and emits assistant messages`, `keeps malformed output and stderr content out of diagnostics`, `[TLV5-L07.06-FACTORY-UNIT-01] keeps a prior process bound to its publisher until that source closes`, `[TLV5-L07.08-FACTORY-UNIT-01] contains a closed prior publisher without disturbing the current turn`, `rolls back a synchronous resume spawn failure so the session can retry`, `kills and rolls back a process whose prompt write fails synchronously`, `keeps custom model resume online while preserving the model argument`, `does not add Factory unsafe bypass flags for manual bypass`. |
+| server-agents/factory/src/agents/factory/__tests__/tool-use-converter.test.js | 4 | recording | Recording `tool-use-converter` (79 cases) of the Factory converter, replayed by `tests/tool_use_cases.rs`: `recorded_factory_tool_uses_match`. |
+| server-agents/factory/src/agents/factory/__tests__/transcript-source.test.js | 4 | tests | Missing: `loads real Factory native paths directly`, `does not load Factory messages without a real native path`, `resolves real paths when Droid can find the session file`, `returns null when no Factory JSONL path is available`. |
