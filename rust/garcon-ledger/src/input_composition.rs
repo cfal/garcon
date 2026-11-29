@@ -14,19 +14,21 @@ use crate::{
 pub fn read_resend_candidates(
     entry: &ConnectionEntry,
     view_id: &TranscriptViewId,
+    through_ordinal: Option<u64>,
 ) -> LedgerResult<Vec<LedgerRow>> {
-    let mut statement = entry
-        .db
-        .prepare(
-            "
-    SELECT view_id, ordinal, kind, at, client_message_id, payload_json
-    FROM transcript_rows
-    WHERE view_id = ?
-    ORDER BY ordinal DESC
-  ",
-        )
-        .map_err(as_error)?;
-    let rows = statement.query([view_id.as_str()]).map_err(as_error)?;
+    let sql = if through_ordinal.is_some() {
+        "SELECT view_id, ordinal, kind, at, client_message_id, payload_json
+         FROM transcript_rows WHERE view_id = ? AND ordinal <= ? ORDER BY ordinal DESC"
+    } else {
+        "SELECT view_id, ordinal, kind, at, client_message_id, payload_json
+         FROM transcript_rows WHERE view_id = ? ORDER BY ordinal DESC"
+    };
+    let mut statement = entry.db.prepare(sql).map_err(as_error)?;
+    let rows = match through_ordinal {
+        Some(ordinal) => statement.query(params![view_id.as_str(), bind_ordinal(ordinal)]),
+        None => statement.query([view_id.as_str()]),
+    }
+    .map_err(as_error)?;
     collect_resend_candidates(rows, None)
 }
 

@@ -61,7 +61,7 @@ use garcon_http::{
         chats::{ChatListRoutes, create_chat_list_routes},
         combined_messages::{CombinedMessageRoutes, create_combined_message_routes},
     },
-    server_event_wiring::{ServerEventWiring, ServerEventWiringDeps},
+    server_event_wiring::{QueuedResendCandidates, ServerEventWiring, ServerEventWiringDeps},
     ws::{BrowserSockets, CHAT_TOPIC, ChatSessionStateHandler, ChatSubscribeHandler},
 };
 use garcon_interface::{
@@ -75,7 +75,7 @@ use garcon_ledger::{
     },
     contracts::LedgerRowData,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    store::TranscriptLedgerStore,
+    store::{TranscriptLedgerStore, TranscriptWatermark},
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
 use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
@@ -220,6 +220,7 @@ pub(crate) struct ChatReadSurface {
     pub metadata_source: Rc<LedgerMetadataSource>,
     pub processing: Rc<ChatProcessingActivity>,
     pub resend_candidates: Rc<ResendCandidates>,
+    queued_resend_candidates: Rc<QueuedResendCandidates>,
     pub feeds: Rc<ChatTransientFeedStore>,
     pub last_selected: Rc<InMemoryLastSelectedChatState>,
     pub subscriptions: Rc<ChatSubscribeHandler>,
@@ -280,14 +281,18 @@ impl ChatReadStartup {
                 })
             },
         }));
-        let resend_candidates: Rc<ResendCandidates> = {
+        let read_resends = Rc::new({
             let directory = self.ports.directory.clone();
             let registry = self.registry.clone();
             let store = self.transcript.store.clone();
-            Rc::new(move |chat_id: &str| {
-                read_resend_candidates(&registry, &directory, &store, chat_id)
-            })
-        };
+            move |chat_id: &str, through: Option<&TranscriptWatermark>| {
+                read_resend_candidates(&registry, &directory, &store, chat_id, through)
+            }
+        });
+        let resend_candidates: Rc<ResendCandidates> = Rc::new({
+            let read_resends = read_resends.clone();
+            move |chat_id| read_resends(chat_id, None)
+        });
         let history_reads = Rc::new(NativeActivityReaders {
             pages: reader.clone(),
             anchors: reader.clone(),
@@ -384,6 +389,9 @@ impl ChatReadStartup {
             metadata_source,
             processing,
             resend_candidates,
+            queued_resend_candidates: Rc::new(move |chat_id, through| {
+                read_resends(chat_id, Some(through))
+            }),
             feeds,
             last_selected: selection,
             subscriptions,
@@ -418,6 +426,7 @@ impl ChatReadSurface {
                 })
             },
             resend_candidates: self.resend_candidates.clone(),
+            queued_resend_candidates: self.queued_resend_candidates.clone(),
             publish: {
                 let sockets = Rc::downgrade(sockets);
                 Rc::new(move |event| {
@@ -510,6 +519,7 @@ fn read_resend_candidates(
     directory: &AgentDirectory,
     store: &TranscriptLedgerStore,
     chat_id: &str,
+    through: Option<&TranscriptWatermark>,
 ) -> ExecutorResult<Vec<ResendCandidate>> {
     let Some(integration) = registry
         .get_chat(chat_id)
@@ -520,22 +530,24 @@ fn read_resend_candidates(
     if integration.literal_execution.is_some() {
         return Ok(vec![]);
     }
-    store
-        .resend_candidates(chat_id)?
-        .into_iter()
-        .map(|row| match row.data {
-            LedgerRowData::UserInput { detail } => Ok(ResendCandidate {
-                ordinal: Number(row.ordinal as f64),
-                content: detail.message.content,
-                attachment_names: detail
-                    .attachments
-                    .into_iter()
-                    .map(|attachment| attachment.name.unwrap_or_else(|| "attachment".into()))
-                    .collect(),
-            }),
-            _ => Err("Resend candidate is not a user-input row".into()),
-        })
-        .collect()
+    match through {
+        Some(mark) => store.resend_candidates_through(chat_id, mark),
+        None => store.resend_candidates(chat_id),
+    }?
+    .into_iter()
+    .map(|row| match row.data {
+        LedgerRowData::UserInput { detail } => Ok(ResendCandidate {
+            ordinal: Number(row.ordinal as f64),
+            content: detail.message.content,
+            attachment_names: detail
+                .attachments
+                .into_iter()
+                .map(|attachment| attachment.name.unwrap_or_else(|| "attachment".into()))
+                .collect(),
+        }),
+        _ => Err("Resend candidate is not a user-input row".into()),
+    })
+    .collect()
 }
 
 struct LedgerOutcomes(Rc<TranscriptLedgerService>);

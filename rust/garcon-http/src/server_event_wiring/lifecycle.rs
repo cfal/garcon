@@ -27,7 +27,7 @@ use garcon_contract::{
 };
 use garcon_execution::{
     agent_registry::AgentRegistry,
-    chat_execution_coordinator::ChatExecutionCoordinator,
+    chat_execution_coordinator::{ChatExecutionCoordinator, ProcessingInvalidation},
     command_ledger::{
         CommandLedger, CommandLedgerChange, CommandLedgerDetail, CommandTerminalStatus,
         InterruptionReason, command_ledger_key,
@@ -156,14 +156,16 @@ impl ServerEventWiring {
             }),
         );
         let wiring = Rc::downgrade(self);
-        subscriptions.push(coordinator.on_processing_invalidated(move |chat| {
+        subscriptions.push(coordinator.on_processing_invalidated(move |chat, cause| {
             if let Some(wiring) = wiring.upgrade() {
                 let id = chat_id(chat)?;
-                if !wiring
-                    .lifecycle
-                    .inline_terminal_releases
-                    .borrow()
-                    .contains(&id)
+                // Only the terminal's own release is already published inline.
+                if cause != ProcessingInvalidation::TerminalReleased
+                    || !wiring
+                        .lifecycle
+                        .inline_terminal_releases
+                        .borrow()
+                        .contains(&id)
                 {
                     wiring.schedule_processing(&id);
                 }
@@ -554,6 +556,12 @@ impl ServerEventWiring {
             .capture_failure_attempt(&chat_id, turn.and_then(|turn| turn.turn_id.as_deref()));
         let turn = turn.cloned();
         let wiring = self.clone();
+        // A successor can activate before the interrupted turn's queued publication runs.
+        let interrupted_phase = matches!(
+            terminal,
+            Terminal::Finished(_, AgentRunCompletionOutcome::Interrupted)
+        )
+        .then(|| self.deps.processing.phase(&chat_id));
         let settlement_failure = Rc::new(RefCell::new(None));
         let deferred = settlement_failure.clone();
         let task = self
@@ -578,7 +586,13 @@ impl ServerEventWiring {
                         Terminal::Failed { .. } => AgentTurnSettlementOutcome::Failed,
                     };
                     let settlement = wiring
-                        .release_ownership(&coordinator, &chat_id, turn.as_ref(), outcome)
+                        .release_ownership(
+                            &coordinator,
+                            &chat_id,
+                            turn.as_ref(),
+                            outcome,
+                            interrupted_phase,
+                        )
                         .await?;
                     released = true;
                     match (terminal, settlement) {
@@ -637,6 +651,7 @@ impl ServerEventWiring {
                             &chat_id,
                             turn.as_ref(),
                             AgentTurnSettlementOutcome::Failed,
+                            interrupted_phase,
                         )
                         .await?;
                     if was_finished && let WorkingDirectorySettlement::Failed { message } = released
@@ -680,6 +695,7 @@ impl ServerEventWiring {
         chat_id: &ChatId,
         turn: Option<&TurnEventMetadata>,
         outcome: AgentTurnSettlementOutcome,
+        interrupted_phase: Option<Option<super::ChatProcessingPhase>>,
     ) -> ExecutorResult<WorkingDirectorySettlement> {
         self.lifecycle
             .inline_terminal_releases
@@ -697,7 +713,9 @@ impl ServerEventWiring {
             if matches!(result, WorkingDirectorySettlement::Failed { .. }) {
                 self.schedule_processing(chat_id);
             } else {
-                self.publish_processing(chat_id, self.deps.processing.phase(chat_id))?;
+                let phase =
+                    interrupted_phase.unwrap_or_else(|| self.deps.processing.phase(chat_id));
+                self.publish_processing(chat_id, phase)?;
             }
         }
         Ok(result)
