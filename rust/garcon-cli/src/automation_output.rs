@@ -7,6 +7,7 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_list::ChatListEntry,
     chat_parentage::ChatLineage,
+    chat_row_contracts::AddChatRowResponse,
 };
 use serde_json::{Value, json};
 
@@ -20,6 +21,19 @@ pub const CLI_AUTOMATION_SCHEMA_VERSION: u8 = 2;
 pub struct CliAutomationContext<'a> {
     pub workspace: Option<&'a str>,
     pub server_instance_id: &'a str,
+}
+
+pub fn add_row_json_envelope(
+    context: CliAutomationContext<'_>,
+    response: &AddChatRowResponse,
+) -> Value {
+    json!({
+        "schemaVersion": CLI_AUTOMATION_SCHEMA_VERSION,
+        "command": "add-row",
+        "workspace": context.workspace,
+        "serverInstanceId": context.server_instance_id,
+        "response": response,
+    })
 }
 
 pub fn stop_json_envelope(

@@ -1,5 +1,6 @@
 ARG NODE_IMAGE=node:24-bookworm-slim
 ARG BUN_IMAGE=oven/bun:1.4.2
+ARG RUST_IMAGE=rust:1.99.1-slim-bookworm
 
 FROM ${BUN_IMAGE} AS bun
 
@@ -176,3 +177,28 @@ EXPOSE 8080
 USER garcon
 RUN garcon-cli --help > /dev/null
 CMD ["bun", "server/main.ts"]
+
+FROM ${RUST_IMAGE} AS rust-build
+
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=build /app/web/build/ web/build/
+COPY --from=build /app/server-agents/codex/src/agents/codex/app-server/codex-model-catalog.json server-agents/codex/src/agents/codex/app-server/
+COPY package.json ./
+COPY rust/ rust/
+COPY scripts/rust-packaging.js scripts/web-build-cache.js scripts/
+RUN CARGO_BUILD_JOBS=1 bun scripts/rust-packaging.js
+
+FROM runtime AS rust-runtime
+
+USER root
+RUN rm /usr/local/bin/garcon-cli
+COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/
+ENV GARCON_RS_CONTROLLER=native
+USER garcon
+CMD ["garcon-server"]
+
+FROM runtime AS default

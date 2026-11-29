@@ -1,0 +1,164 @@
+use std::{cell::RefCell, path::Path, rc::Rc};
+
+use async_trait::async_trait;
+use garcon_base::json_file_store::JsonFileStore;
+use garcon_cases::{CaseError, replay, text};
+use garcon_chats::{
+    agent_ownership_journal::{
+        AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipJournalOptions,
+        OwnershipJournalWriter, OwnershipLedger,
+    },
+    agent_ownership_journal_format::AgentOwnershipJournalFileV5,
+    store::{ChatRemovalReason, RegistryWriteFailure},
+};
+use garcon_contract::chat_command_contracts::parse_delete_chat_command_request;
+use garcon_execution::{
+    command_ledger::{CommandLedger, InterruptionReason, LedgerAcceptInput},
+    command_validation_error::CommandValidationError,
+    types::ExecutionOperationResult,
+};
+use garcon_js::{clock::ManualClock, json::Opaque};
+use garcon_stores::settings::SettingsStore;
+use serde_json::{Value, json};
+use tokio::task::LocalSet;
+
+use super::{fixture, queue_commands::CHAT, session_commands::commands};
+
+struct OwnershipFixture {
+    mode: String,
+    ledger: Rc<CommandLedger>,
+}
+
+impl OwnershipAgentDirectory for OwnershipFixture {
+    fn get(&self, _: &str, _: Option<&str>) -> Option<OwnershipAgent> {
+        None
+    }
+}
+
+#[async_trait(?Send)]
+impl OwnershipLedger for OwnershipFixture {
+    async fn delete_chat(&self, _: &str) -> ExecutionOperationResult<()> {
+        if self.mode == "cleanup-error" {
+            return Err("synthetic cleanup failure".into());
+        }
+        Ok(())
+    }
+}
+
+#[async_trait(?Send)]
+impl OwnershipJournalWriter for OwnershipFixture {
+    async fn write(
+        &self,
+        path: &Path,
+        journal: &AgentOwnershipJournalFileV5,
+    ) -> Result<(), RegistryWriteFailure> {
+        if self.mode == "journal-error" {
+            self.ledger
+                .mark_public_terminal(CHAT, "turn", Some(InterruptionReason::ChatDeleted))
+                .await
+                .unwrap();
+            return Err(RegistryWriteFailure {
+                renamed: false,
+                cause: "synthetic journal failure".into(),
+            });
+        }
+        OwnershipJournalWriter::write(&JsonFileStore::default(), path, journal).await
+    }
+}
+
+async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
+    let root = tempfile::tempdir()?;
+    let (queue, ports) = fixture(if mode == "abort-error" {
+        "delete-abort-error"
+    } else {
+        "receipt"
+    });
+    let commands = commands(root.path(), queue).await;
+    let chats = &commands.support.chats;
+    if mode == "missing" {
+        chats.remove_chat(CHAT, ChatRemovalReason::StartCompensation)?;
+    }
+    let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default()).await?;
+    settings.set_session_name(CHAT, "Synthetic title").await?;
+    let ledger = &commands.ledger;
+    ledger
+        .accept(&LedgerAcceptInput {
+            command_type: "agent-run".into(),
+            chat_id: CHAT.into(),
+            client_request_id: "request".into(),
+            payload: Opaque::from_value(json!({"command":"synthetic"})),
+            turn_id: Some("turn".into()),
+            entry_id: None,
+        })
+        .await?;
+    let fixture = Rc::new(OwnershipFixture {
+        mode: mode.into(),
+        ledger: ledger.clone(),
+    });
+    let ownership = AgentOwnershipJournal::open(
+        root.path(),
+        chats.clone(),
+        fixture.clone(),
+        fixture.clone(),
+        Rc::new(|_| true),
+        OwnershipJournalOptions {
+            writer: fixture,
+            clock: Rc::new(ManualClock::new(60_123)),
+            operation_id: Rc::new(|| "delete-1".into()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let effects = RefCell::new(Vec::new());
+    let input = parse_delete_chat_command_request(&json!({"chatId":CHAT}))?;
+    let reply = match commands
+        .delete_chat(input, ownership.clone(), settings.clone(), &|_| {
+            effects.borrow_mut().push("cancel-handoff");
+        })
+        .await
+    {
+        Ok(response) => serde_json::to_value(response)?,
+        Err(error) => {
+            let failure = error.downcast_ref::<CommandValidationError>();
+            json!({"error": {
+                "code": failure.map(|err| err.code.as_str()),
+                "message": error.to_string(),
+                "status": failure.map(|err| err.status),
+                "retryable": failure.map(|err| err.retryable),
+            }})
+        }
+    };
+    let mut effects = effects.into_inner();
+    if ports.effects.borrow().contains(&json!(["abort"])) {
+        effects.push("abort");
+    }
+    ownership.wait_for_provider_cleanup().await;
+    let record = ledger.get_turn_record(CHAT, "turn").await.unwrap();
+    Ok(json!({
+        "reply": reply, "effects": effects, "registered": chats.has_chat(CHAT),
+        "name": settings.chat_name(CHAT), "publicTerminal": record.public_terminal_at(),
+        "interruptionReason": record.interruption_reason(),
+    }))
+}
+
+#[test]
+fn delete_command_settlement_matches_bun() {
+    let local = LocalSet::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    replay(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/delete-command"),
+        |name, args| {
+            if name != "deleteCommandTrace" {
+                return Err(CaseError::unhandled(name));
+            }
+            let mode = text(name, args.first())?
+                .ok_or_else(|| CaseError::undeliverable("missing scenario"))?;
+            runtime
+                .block_on(local.run_until(trace(mode)))
+                .map_err(|error| CaseError::undeliverable(error.to_string()))
+        },
+    );
+}

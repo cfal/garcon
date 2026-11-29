@@ -646,6 +646,101 @@ async fn committed_message_fanout_precedes_terminal_processing_and_finished_even
 }
 
 #[tokio::test]
+async fn retires_deleted_turn_receipts_through_the_chat_publication_queue() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(root.path()).await;
+            fixture.accept_run().await;
+            fixture.commands.begin_chat_deletion(CHAT);
+            let (release, held) = oneshot::channel();
+            drop(fixture.wiring.queue.clone().schedule(
+                CHAT,
+                "prior chat publication",
+                async move {
+                    held.await?;
+                    Ok(())
+                },
+            ));
+            fixture
+                .wiring
+                .deps
+                .registry
+                .remove_chat(CHAT, ChatRemovalReason::UserDeletion)
+                .unwrap();
+            assert!(fixture.events.borrow().is_empty());
+            assert!(
+                fixture
+                    .commands
+                    .get_turn_record(CHAT, TURN)
+                    .await
+                    .unwrap()
+                    .public_terminal_at()
+                    .is_none()
+            );
+            release.send(()).unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            assert!(matches!(
+                fixture.events.borrow().as_slice(),
+                [ServerWsMessage::ChatSessionDeleted(_)],
+            ));
+            let record = fixture.commands.get_turn_record(CHAT, TURN).await.unwrap();
+            assert!(record.public_terminal_at().is_some());
+            assert_eq!(
+                record.interruption_reason(),
+                Some(&InterruptionReason::ChatDeleted)
+            );
+            fixture.wiring.deps.registry.flush().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn publishes_the_registry_project_path_after_persistence() {
+    use garcon_chats::store::ChatRegistryProjectPathUpdate;
+    use garcon_contract::ws_events::ChatProjectPathUpdatedPayload;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(root.path()).await;
+            fixture
+                .wiring
+                .deps
+                .registry
+                .update_project_path(
+                    CHAT,
+                    ChatRegistryProjectPathUpdate {
+                        path: ChatProjectPathUpdatedPayload {
+                            chat_id: CHAT.into(),
+                            project_path: "/srv/other-project".into(),
+                            effective_project_key: "/srv/other-project".into(),
+                            previous_project_path: "/srv/seeded-project".into(),
+                        },
+                        native_session: garcon_js::OptionalNullable::ABSENT,
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                fixture.events.borrow().as_slice(),
+                [ServerWsMessage::ChatProjectPathUpdated(event)]
+                    if event.chat_id == CHAT
+                        && event.project_path == "/srv/other-project"
+                        && event.effective_project_key == "/srv/other-project"
+                        && event.previous_project_path == "/srv/seeded-project"
+            ));
+            let reopened = ChatRegistry::open(root.path()).await.unwrap();
+            assert_eq!(
+                reopened.get_chat(CHAT).unwrap().project_path,
+                "/srv/other-project"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn control_update_with_a_queued_entry_matches_bun_bytes_and_the_shared_parser() {
     tokio::task::LocalSet::new()
         .run_until(async {

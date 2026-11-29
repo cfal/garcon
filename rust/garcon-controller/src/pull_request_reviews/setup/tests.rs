@@ -1,5 +1,6 @@
 use std::{cell::RefCell, collections::VecDeque, process::Command, time::Duration};
 
+use garcon_chats::store::ReferenceLease;
 use garcon_contract::{
     agents::AgentExecutionPolicy,
     chat_stop::ChatStopOutcome,
@@ -7,7 +8,10 @@ use garcon_contract::{
     gh::*,
     git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::{ExecutionGhResult, GitExecutorScope},
-    pull_request_reviews::{PullRequestReviewPostStatus, PullRequestReviewRunState},
+    pull_request_reviews::{
+        DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, PullRequestReviewPostStatus,
+        PullRequestReviewRunState,
+    },
     scheduled_prompts::NewChatScheduledPromptTarget,
 };
 use garcon_execution::command_ledger::{CommandLedgerOptions, LedgerAcceptInput};
@@ -24,7 +28,6 @@ use garcon_js::{clock::ManualClock, json::Opaque};
 use garcon_ledger::contracts::{
     LedgerPermissionLifecycle, LedgerPermissionTool, LedgerRow, LedgerRowData, transcript_view_id,
 };
-use garcon_stores::api_providers::reference_writes::ReferenceWrite;
 use serde::Deserialize;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -122,7 +125,7 @@ impl ReviewRepositoryHost for Host {
         &self,
         _: &[String],
         _: &[String],
-    ) -> ExecutorResult<Option<ReferenceWrite>> {
+    ) -> ExecutorResult<Option<ReferenceLease>> {
         Ok(None)
     }
 }
@@ -654,5 +657,40 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
         task.await.unwrap();
         reviews.stop();
         reviews.close();
+    }).await;
+}
+
+#[tokio::test]
+async fn an_unbound_review_handle_keeps_every_provider_referenced() {
+    LocalSet::new().run_until(async {
+        let handle = PullRequestReviewHandle::default();
+        assert!(handle.get().is_none());
+        assert!(handle.references_api_provider("provider"));
+        let root = tempfile::tempdir().unwrap();
+        let (first, _, _) = fixture(root.path(), false);
+        let first = Rc::new(first);
+        assert!(handle.bind(first.clone()));
+        assert!(Rc::ptr_eq(&handle.get().unwrap(), &first));
+        assert!(!handle.references_api_provider("provider"));
+        let settings = serde_json::to_value(DEFAULT_PULL_REQUEST_REVIEW_SETTINGS).unwrap();
+        first
+            .connect(&serde_json::json!({
+                "target": {
+                    "type": "new-chat", "agentId": "claude", "projectPath": "/work/app", "model": "model",
+                    "apiProviderId": "provider", "modelEndpointId": null, "modelProtocol": null,
+                    "permissionMode": "plan", "thinkingMode": "none", "agentSettingsById": {}, "tags": [],
+                    "preambleChoice": {"mode": "defaults"},
+                },
+                "settings": settings,
+            }))
+            .await
+            .unwrap();
+        assert!(handle.references_api_provider("provider"));
+        assert!(!handle.references_api_provider("other"));
+        let (second, _, _) = fixture(tempfile::tempdir().unwrap().path(), false);
+        assert!(!handle.bind(Rc::new(second)));
+        assert!(Rc::ptr_eq(&handle.get().unwrap(), &first));
+        first.close();
+        assert!(handle.references_api_provider("provider"));
     }).await;
 }

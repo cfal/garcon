@@ -343,6 +343,7 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                             chat_mutation_lock: Rc::default(),
                             launch_context: fixture,
                             settings,
+                            on_settings_committed: None,
                             max_sessions: 50.0,
                         })
                     }

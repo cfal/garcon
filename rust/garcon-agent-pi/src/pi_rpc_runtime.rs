@@ -22,6 +22,7 @@ use garcon_agents_common::{
         },
         shared_probe::{InFlightProbes, SharedProbe, shared_probe},
     },
+    spawn_failure::spawn_failure,
 };
 use garcon_base::{
     errors::{ErrorInput, NamedError, js_string},
@@ -516,7 +517,8 @@ impl PiRpcRuntime {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
-            .spawn()?;
+            .spawn()
+            .map_err(|error| spawn_failure(binary, error))?;
         let stdin = proc
             .stdin
             .take()

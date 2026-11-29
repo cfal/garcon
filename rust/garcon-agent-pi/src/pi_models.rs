@@ -9,8 +9,9 @@ use std::{
 };
 
 use futures::{FutureExt, future::LocalBoxFuture};
-use garcon_agents_common::shared::shared_probe::{
-    InFlightProbes, shared_probe, wait_unless_aborted,
+use garcon_agents_common::{
+    shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
+    spawn_failure::spawn_failure,
 };
 use garcon_base::errors::{ErrorInput, NamedError, has_node_error_code};
 use garcon_contract::agents::AgentModelOption;
@@ -143,7 +144,9 @@ pub async fn get_pi_available_models(
         .kill_on_drop(true);
     #[cfg(unix)]
     command.process_group(0);
-    let mut child = command.spawn()?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| spawn_failure(binary, error))?;
     let pid = child.id();
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();

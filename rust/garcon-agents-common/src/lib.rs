@@ -15,5 +15,6 @@ pub mod migration;
 pub mod native_session;
 pub mod settings;
 pub mod shared;
+pub mod spawn_failure;
 pub mod usage;
 pub mod which;
