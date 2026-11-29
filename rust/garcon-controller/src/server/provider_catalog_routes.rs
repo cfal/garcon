@@ -62,10 +62,10 @@ pub(super) fn create_provider_catalog_routes(
 ) -> Result<RouteMap<Route>, Box<dyn Error>> {
     let catalog = Rc::new(AgentCatalogRoutes {
         agents: Rc::new(AgentGenerationSource {
-            directory: execution.directory.clone(),
-            catalog: execution.catalog.clone(),
+            directory: execution.runtime.directory.clone(),
+            catalog: execution.runtime.catalog.clone(),
         }),
-        executors: execution.manager.clone(),
+        executors: execution.runtime.manager.clone(),
         providers: ApiProviderService::new(provider_access),
         response_cache,
     });

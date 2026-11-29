@@ -133,15 +133,11 @@ pub struct ExecutionRuntimeHandles {
     subscriptions: Vec<Subscription>,
 }
 
-fn unsubscribe_all(subscriptions: &mut Vec<Subscription>) {
-    while let Some(subscription) = subscriptions.pop() {
-        drop(subscription);
-    }
-}
-
 impl ExecutionRuntimeHandles {
     pub fn unsubscribe(&mut self) {
-        unsubscribe_all(&mut self.subscriptions);
+        while let Some(subscription) = self.subscriptions.pop() {
+            drop(subscription);
+        }
     }
 }
 

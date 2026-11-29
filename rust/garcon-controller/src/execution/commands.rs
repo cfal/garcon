@@ -1,8 +1,7 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::reference_retention::RetainReferences;
-use garcon_base::{log::create_logger, subscription::Subscription};
+use garcon_base::log::create_logger;
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     carryover::{compaction::CarryOverCompaction, prepared_store::PreparedCarryoverStore},
@@ -16,48 +15,26 @@ use garcon_execution::{
     agent_handoff_service::{AgentHandoffOptions, AgentHandoffService, HandoffRuntimePorts},
     agent_handoff_target::AgentHandoffTargetResolver,
     agent_registry::AgentRegistry,
-    catalog_service::AgentCatalogService,
-    chat_execution_coordinator::ChatExecutionCoordinator,
     command_chat_projection::CommandChatProjection,
-    command_ledger::CommandLedger,
     command_support::CommandSupport,
-    directory::AgentDirectory,
-    executor_manager::ExecutorManager,
     preamble_selection::StoredPreambleSelection,
     queue_commands::QueueCommands,
-    runtime_router::RegisteredTurnRunner,
     session_commands::SessionCommands,
-    session_settings_service::AgentSessionSettingsService,
     start_commands::StartCommands,
     steer_commands::{SteerCommandOptions, SteerCommands},
-    title_generator::TitleGenerator,
-    types::{ChatExecutionQueries, ExecutionOperationResult},
+    types::ExecutionOperationResult,
 };
 use garcon_ledger::{service::TranscriptLedgerService, store::TranscriptLedgerStore};
 use garcon_stores::{
-    api_providers::endpoint_resolver::ApiProviderEndpointResolver,
     chat_boards::{service::ChatBoardService, store::CatalogRevisionLease},
     settings::SettingsStore,
 };
 
-use super::{ExecutionAdoption, ExecutionRuntimeHandles};
+use super::ExecutionRuntimeHandles;
 
 /// The one set of live command services used by the controller routes.
 pub struct ExecutionHandles {
-    pub manager: Rc<ExecutorManager>,
-    pub directory: Rc<AgentDirectory>,
-    pub catalog: Rc<AgentCatalogService>,
-    pub endpoints: Rc<ApiProviderEndpointResolver>,
-    pub registry: Rc<AgentRegistry>,
-    pub queries: Rc<dyn ChatExecutionQueries>,
-    pub adoption: Rc<ExecutionAdoption>,
-    pub retain_executor_references: RetainReferences,
-    pub coordinator: Rc<ChatExecutionCoordinator>,
-    pub command_ledger: Rc<CommandLedger>,
-    pub turn_runner: Rc<RegisteredTurnRunner>,
-    pub title_generator: Rc<TitleGenerator>,
-    pub session_settings: Rc<AgentSessionSettingsService>,
-    subscriptions: Vec<Subscription>,
+    pub runtime: ExecutionRuntimeHandles,
     pub session_commands: Rc<SessionCommands>,
     pub queue_commands: Rc<QueueCommands>,
     pub steer_commands: Rc<SteerCommands>,
@@ -65,12 +42,6 @@ pub struct ExecutionHandles {
     pub chat_tags: Rc<ChatTagMutationService>,
     pub handoffs: Rc<AgentHandoffService>,
     pub command_chat_projection: Rc<CommandChatProjection>,
-}
-
-impl ExecutionHandles {
-    pub fn unsubscribe(&mut self) {
-        super::unsubscribe_all(&mut self.subscriptions);
-    }
 }
 
 pub(crate) struct CommandSurface {
@@ -178,37 +149,8 @@ impl ExecutionRuntimeHandles {
             logger: Rc::new(create_logger("commands:start")),
             new_id,
         });
-        let Self {
-            manager,
-            directory,
-            catalog,
-            endpoints,
-            registry,
-            queries,
-            adoption,
-            retain_executor_references,
-            coordinator,
-            command_ledger,
-            turn_runner,
-            title_generator,
-            session_settings,
-            subscriptions,
-        } = self;
         ExecutionHandles {
-            manager,
-            directory,
-            catalog,
-            endpoints,
-            registry,
-            queries,
-            adoption,
-            retain_executor_references,
-            coordinator,
-            command_ledger,
-            turn_runner,
-            title_generator,
-            session_settings,
-            subscriptions,
+            runtime: self,
             session_commands,
             queue_commands,
             steer_commands,

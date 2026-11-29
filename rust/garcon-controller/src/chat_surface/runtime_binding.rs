@@ -13,7 +13,7 @@ use indexmap::IndexSet;
 
 use crate::{
     carryover_launch_context::CarryoverLaunchContext,
-    execution::{ExecutionFoundation, ExecutionHandles, ExecutionRuntimeBindings},
+    execution::{ExecutionFoundation, ExecutionRuntimeBindings, ExecutionRuntimeHandles},
 };
 
 use super::{ChatReadStorage, carryover::CarryoverLifecycle};
@@ -63,7 +63,7 @@ pub(super) fn runtime_bindings(
 }
 
 pub(super) async fn abort_execution_on_shutdown(
-    execution: &ExecutionHandles,
+    runtime: &ExecutionRuntimeHandles,
     reserved: Vec<String>,
     timeout: Duration,
     logger: &Rc<dyn Logger>,
@@ -71,7 +71,7 @@ pub(super) async fn abort_execution_on_shutdown(
     // The ledger's running snapshot does not require a Local integration roster.
     let chats: IndexSet<_> = reserved
         .into_iter()
-        .chain(execution.registry.get_running_chat_ids_snapshot())
+        .chain(runtime.registry.get_running_chat_ids_snapshot())
         .collect();
     if chats.is_empty() {
         return Ok(());
@@ -80,7 +80,7 @@ pub(super) async fn abort_execution_on_shutdown(
     let tasks: Vec<_> = chats
         .into_iter()
         .map(|chat| {
-            let execution = execution.coordinator.clone();
+            let execution = runtime.coordinator.clone();
             let logger = logger.clone();
             tokio::task::spawn_local(async move {
                 if let Err(error) = execution.abort_for_shutdown(&chat).await {

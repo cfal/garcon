@@ -110,7 +110,7 @@ impl ControllerResources {
         // executors and flushes stores (server/controller/server.ts:903,930-957).
         let executor_cleanup = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
             if let Some(chats) = &self.chats {
-                chats.execution.manager.drain_mutations().await;
+                chats.execution.runtime.manager.drain_mutations().await;
             }
             close!(executor_changes, |changes| changes.stop().await);
         })

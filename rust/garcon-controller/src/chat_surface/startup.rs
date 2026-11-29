@@ -535,8 +535,8 @@ pub(crate) async fn start_chat_surface(
         settings: settings.clone(),
         store,
         ledger: ledger.clone(),
-        adoption: execution.adoption.clone(),
-        executors: &execution.manager,
+        adoption: execution.runtime.adoption.clone(),
+        executors: &execution.runtime.manager,
         sockets: &sockets,
         logger: Rc::new(ControllerAgentLogger(create_logger("transcript-search"))),
         activities: activities.clone(),
@@ -748,8 +748,8 @@ impl StartedChatSurface {
         self.order_tasks.close();
         self.startup_tasks.close();
         self.carryover.quiesce();
-        let reserved = self.execution.coordinator.begin_shutdown();
-        self.execution.manager.quiesce();
+        let reserved = self.execution.runtime.coordinator.begin_shutdown();
+        self.execution.runtime.manager.quiesce();
         self.execution.handoffs.shutdown();
         reserved
     }
@@ -797,8 +797,13 @@ impl StartedChatSurface {
         let mut error = None;
         record_error(
             &mut error,
-            abort_execution_on_shutdown(&self.execution, reserved, SHUTDOWN_TIMEOUT, &self.logger)
-                .await,
+            abort_execution_on_shutdown(
+                &self.execution.runtime,
+                reserved,
+                SHUTDOWN_TIMEOUT,
+                &self.logger,
+            )
+            .await,
             self.logger.as_ref(),
         );
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
@@ -807,10 +812,18 @@ impl StartedChatSurface {
             self.execution.handoffs.wait_for_recovery().await;
             record_error(
                 &mut error,
-                self.execution.coordinator.wait_for_dispatches().await,
+                self.execution
+                    .runtime
+                    .coordinator
+                    .wait_for_dispatches()
+                    .await,
                 self.logger.as_ref(),
             );
-            self.execution.coordinator.wait_for_execution_owners().await;
+            self.execution
+                .runtime
+                .coordinator
+                .wait_for_execution_owners()
+                .await;
             self.agent_commands.drain().await;
             self.preamble_selection.drain().await;
             // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
@@ -829,12 +842,12 @@ impl StartedChatSurface {
         drop(self.settings_changes);
         drop(self.metadata_changes);
         drop(self.agent_command_subscriptions.take());
-        self.execution.unsubscribe();
+        self.execution.runtime.unsubscribe();
         self.search.close().await;
         self.carryover.close();
         record_error(
             &mut error,
-            self.execution.manager.dispose().await,
+            self.execution.runtime.manager.dispose().await,
             self.logger.as_ref(),
         );
         record_error(&mut error, self.ledger.close(), self.logger.as_ref());
