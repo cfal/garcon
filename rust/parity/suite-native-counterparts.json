@@ -1,5 +1,7 @@
 {
+  "tests/server/cli-runtime-startup.test.ts": "rust/garcon-controller/tests/controller_only/cli_runtime_startup.rs",
   "tests/server/delegated-start-interleavings.test.ts": "rust/garcon-controller/src/server/tests/agent_command_faults.rs",
+  "tests/server/execution-worker-process.test.ts": "rust/garcon-server/tests/remote_client/worker_process.rs",
   "tests/server/executor-cli-response-limits.test.ts": "rust/garcon-server/tests/remote_client/cli_response_limits.rs",
   "tests/server/executor-git-prefetch-cancellation.test.ts": "rust/garcon-server/tests/remote_client/git_prefetch_cancellation.rs",
   "tests/server/executor-history-cancellation.test.ts": "rust/garcon-server/tests/remote_client/history_cancellation.rs",

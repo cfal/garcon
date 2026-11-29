@@ -30,3 +30,5 @@ mod scheduler_isolation;
 mod session_replacement;
 mod terminals;
 mod usage_and_cli_update;
+#[cfg(unix)]
+mod worker_process;
