@@ -50,6 +50,7 @@ use garcon_stores::{
         access::ApiProviderAccess, assignments::ApiProviderAssignmentStore, store::ApiProviderStore,
     },
     executors::config_store::ExecutorConfigStore,
+    settings::SettingsStore,
 };
 use serde_json::json;
 use tokio::task::LocalSet;
@@ -327,6 +328,9 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                     .as_deref(),
                 Some("synthetic-session")
             );
+            let settings = SettingsStore::open(root.to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
             let mut handles = reads
                 .bind_runtime(Box::new({
                     let adoption = adoption.clone();
@@ -338,6 +342,7 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
                             preamble_selection: fixture.clone(),
                             chat_mutation_lock: Rc::default(),
                             launch_context: fixture,
+                            settings,
                             max_sessions: 50.0,
                         })
                     }
