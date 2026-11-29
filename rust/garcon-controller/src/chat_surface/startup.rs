@@ -20,6 +20,7 @@ use garcon_base::{
     errors::NamedError,
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_logger},
+    subscription::Subscription,
     unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_chats::{
@@ -129,7 +130,7 @@ pub(crate) struct StartedChatSurface {
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
     off_permissions: Box<dyn Fn()>,
-    off_archive_changes: Box<dyn FnOnce()>,
+    settings_changes: Subscription,
     order_tasks: TaskTracker,
     startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
@@ -557,7 +558,7 @@ pub(crate) async fn start_chat_surface(
         ownership: opened.ownership.clone(),
         clock,
     });
-    let off_archive_changes = super::archive_changes::wire_archive_changes(&settings, &sockets);
+    let settings_changes = super::settings_changes::wire_settings_changes(&settings, &sockets);
     Ok(StartedChatSurface {
         routes,
         fork_handoff,
@@ -578,7 +579,7 @@ pub(crate) async fn start_chat_surface(
         wiring,
         search,
         off_permissions,
-        off_archive_changes,
+        settings_changes,
         order_tasks,
         startup_tasks,
         logger,
@@ -617,7 +618,7 @@ impl StartedChatSurface {
     pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
         self.order_tasks.close();
         self.order_tasks.wait().await;
-        (self.off_archive_changes)();
+        drop(self.settings_changes);
         let metadata = self.metadata.clone();
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.reader.close();
