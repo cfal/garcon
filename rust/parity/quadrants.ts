@@ -25,10 +25,10 @@ async function run(args: string[]): Promise<number> {
     const path = values[quadrant];
     if (path) rows.push({ quadrant, ...compareOutcomes(original, await readReports(path)) });
   }
-  console.log('| Quadrant | Same outcome | Different outcome | Failed in both |');
-  console.log('| --- | ---: | ---: | ---: |');
-  for (const { quadrant, same, differences, failedBoth } of rows) {
-    console.log(`| ${quadrant} | ${same} | ${differences.length} | ${failedBoth} |`);
+  console.log('| Quadrant | Passed in both | Different outcome | Failed in both | Skipped in both |');
+  console.log('| --- | ---: | ---: | ---: | ---: |');
+  for (const { quadrant, passedBoth, differences, failedBoth, skippedBoth } of rows) {
+    console.log(`| ${quadrant} | ${passedBoth} | ${differences.length} | ${failedBoth.length} | ${skippedBoth.length} |`);
   }
   for (const { quadrant, differences, positionalPairings } of rows) {
     for (const pairing of positionalPairings) console.log(`${quadrant}: ${describePositionalPairing(pairing)}`);
@@ -36,7 +36,7 @@ async function run(args: string[]): Promise<number> {
       console.log(`DIFFERS ${quadrant}: ${test}: original=${expected} quadrant=${actual}`);
     }
   }
-  return rows.some((row) => row.differences.length > 0) ? 1 : 0;
+  return rows.some((row) => row.differences.length > 0 || row.failedBoth.length > 0) ? 1 : 0;
 }
 
 if (import.meta.main) {

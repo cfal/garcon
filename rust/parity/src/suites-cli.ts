@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { SERVER_SUITE_TIMEOUT_MS, withServerSuiteLane } from '../../../integration-tests/support/server-suite-lane.js';
+import { SUITE_LAUNCH_LOG } from '../../../integration-tests/support/suite-launch-evidence.js';
 import { parseJunit } from '../compare-junit.js';
+import nativeCounterparts from '../suite-native-counterparts.json';
 import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
-import { compareSuite, originalOnlyKey, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
+import { compareSuite, hasStackEvidence, originalOnlyKey, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 
 const lanes = {
   local: 'in-process',
@@ -105,27 +107,30 @@ export async function selectSuites(cwd: string, selectors: readonly string[]): P
 export async function runSuite(
   cwd: string, file: string, xml: string, env: NodeJS.ProcessEnv, withLane = withServerSuiteLane,
 ): Promise<SuiteRun> {
-  await rm(xml, { force: true });
+  const launchLog = `${xml}.launches`;
+  await Promise.all([rm(xml, { force: true }), rm(launchLog, { force: true })]);
   const isServer = file.startsWith('tests/server/');
   const timeout = isServer ? SERVER_SUITE_TIMEOUT_MS : file.startsWith('tests/e2e/') ? 60_000 : 120_000;
   const run = async (prepared: NodeJS.ProcessEnv) => {
     const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', `--timeout=${timeout}`,
       '--reporter=junit', `--reporter-outfile=${xml}`, resolve(cwd, file)],
-    { cwd, env: prepared, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
+    { cwd, env: { ...prepared, [SUITE_LAUNCH_LOG]: launchLog }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
     return Promise.all([child.exited, new Response(child.stderr).text()]);
   };
   const [exit, stderr] = isServer ? await withLane([file], env, run) : await run(env);
-  const raw = await readFile(xml, 'utf8').catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error;
-    return '';
+  const read = (path: string) => readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
   });
+  const [raw, logged] = await Promise.all([read(xml), read(launchLog)]);
   const outcomes = parseJunit(raw);
+  const launches = new Set(logged.split('\n').filter(Boolean));
   const failed = [...outcomes.values()].some((group) => group.includes('fail'));
   if (outcomes.size === 0 || !/<\/testsuites>\s*$/.test(raw) || exit !== (failed ? 1 : 0)) {
     const diagnostic = stderr.trim().split('\n').slice(-8).join(' ').slice(-1500);
-    return { outcomes, error: `Incomplete test run (exit ${exit}): ${diagnostic}` };
+    return { outcomes, launches, error: `Incomplete test run (exit ${exit}): ${diagnostic}` };
   }
-  return { outcomes };
+  return { outcomes, launches };
 }
 
 async function originalOnlyByFile(repoRoot: string, files: readonly string[]) {
@@ -169,6 +174,13 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     const files = await selectSuites(cwd, selectors);
     const originalSide = left[0] === right[0] ? undefined : left[0] === 'original' ? 'left' : 'right';
     const originalOnly = originalSide ? await originalOnlyByFile(repoRoot, files) : new Map<string, OriginalOnlyTest[]>();
+    const counterparts: Readonly<Record<string, string>> = nativeCounterparts;
+    for (const file of files) {
+      const path = counterparts[file];
+      if (path && !(await stat(resolve(repoRoot, inside(repoRoot, path)))).isFile()) {
+        throw new Error(`Not a native counterpart file: ${path}.`);
+      }
+    }
     await checkBinaries(left, suiteEnvironment(repoRoot, selectedLanes[0], left));
     await checkBinaries(right, suiteEnvironment(repoRoot, selectedLanes[0], right));
     const bun = bunCheck('replay', Bun.version, await pinnedBunVersion(repoRoot), false);
@@ -179,7 +191,10 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     let different = false;
     try {
       for (const lane of selectedLanes) {
-        const counters = { equal: 0, differing: 0, 'original-only': 0, originalOnlyTests: 0, failedBoth: 0 };
+        const counters = {
+          equal: 0, differing: 0, 'original-only': 0, 'failed-in-both': 0, 'skipped-in-both': 0, 'in-process': 0,
+          originalOnlyTests: 0, failedBoth: 0, skippedBoth: 0,
+        };
         const leftEnv = suiteEnvironment(repoRoot, lane, left);
         const rightEnv = suiteEnvironment(repoRoot, lane, right);
         for (const file of files) {
@@ -187,25 +202,33 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           const before = await runSuite(cwd, file, xml, leftEnv);
           const after = await runSuite(cwd, file, xml, rightEnv);
           const tests = originalOnly.get(file);
-          const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined);
+          const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined,
+            hasStackEvidence(before, after, left, right));
           const location = `${lane} integration-tests/${file}`;
           counters[result.status]++;
           counters.originalOnlyTests += result.originalOnly.length;
-          counters.failedBoth += result.failedBoth;
+          counters.failedBoth += result.failedBoth.length;
+          counters.skippedBoth += result.skippedBoth.length;
           for (const { test, expected, actual } of result.differences) details.push(`DIFFERS ${location} :: ${test}: left=${expected}, right=${actual}`);
           for (const error of result.errors) details.push(`ERROR ${location}: ${error}`);
           for (const entry of result.originalOnly) details.push(`ORIGINAL ONLY ${location} :: ${entry.name}: original=pass, native=${entry.outcome}. ${entry.reason} Native: ${entry.nativeCounterpart}`);
-          if (result.failedBoth) details.push(`FAILED BOTH ${location}: ${result.failedBoth} test(s)`);
+          for (const test of result.failedBoth) details.push(`FAILED BOTH ${location} :: ${test}`);
+          for (const test of result.skippedBoth) details.push(`SKIPPED BOTH ${location} :: ${test}`);
+          if (result.inProcess) {
+            const counterpart = counterparts[file];
+            details.push(`IN-PROCESS (TypeScript only) ${location}: no paired launch of a compared component. Native: ${counterpart ?? 'none'}`);
+            if (!counterpart) different = true;
+          }
         }
-        different ||= counters.differing > 0;
-        rows.push(`| ${lane} | ${counters.equal} | ${counters.differing} | ${counters['original-only']} | ${counters.originalOnlyTests} | ${counters.failedBoth} |`);
+        different ||= counters.differing > 0 || counters.failedBoth > 0;
+        rows.push(`| ${lane} | ${counters.equal} | ${counters.differing} | ${counters['failed-in-both']} | ${counters['skipped-in-both']} | ${counters['in-process']} | ${counters['original-only']} | ${counters.originalOnlyTests} | ${counters.failedBoth} | ${counters.skippedBoth} |`);
       }
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
     const report = [`Stacks (controller, worker, CLI): left=${left.join(',')}; right=${right.join(',')}. Bun ${Bun.version}.`, '',
-      '| Lane | Equal files | Differing files | Original-only files | Original-only tests | Tests failed in both |',
-      '| --- | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
+      '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | In-process (TypeScript only) files | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
     if (values.report) await writeFile(resolve(repoRoot, values.report), report);
     console.log(report.trimEnd());
     return different ? 1 : 0;

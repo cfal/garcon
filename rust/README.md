@@ -523,9 +523,8 @@ bun ../rust/parity/compare-junit.ts /tmp/original.xml /tmp/front-door.xml
 grep -c ^diverge /tmp/shadow.log
 ```
 
-A suite that fails under both controllers is not a parity failure, but it is
-not evidence either; only tests that pass under the original count toward the
-comparison.
+A test that fails or skips under both controllers is reported separately;
+neither is a passing parity result. Shared failures fail the gate.
 
 ## Harness modes
 
@@ -545,9 +544,9 @@ bun rust/parity/quadrants.ts --original original.xml --rust-worker rust-worker.x
 ```
 
 Use JUnit reports from corresponding runs of the same tests and lanes. The
-quadrant report lists outcome mismatches, including missing tests, and counts
-shared failures separately within the matching outcomes. It exits 1 on any
-mismatch.
+quadrant report lists outcome mismatches, including missing tests, and keeps
+shared failures and skips out of the passing totals. It exits 1 on any
+mismatch or shared failure.
 
 Both JUnit comparers keep file, classname, and test name as the identity. If
 Bun emits the same title for several parameterized cases, the comparers pair
@@ -577,10 +576,16 @@ dependencies as in the integration-test workflow.
 
 Each file runs in a separate Bun process on each stack with concurrency one.
 Server files use the same lane setup as the regular integration runner.
-The report names missing or changed test outcomes and counts shared test
-failures separately; shared failures do not prove parity. The runner exits 1
-on differences or incomplete suite runs and 2 on an invalid invocation or
-setup error. [`suite-original-only.json`](parity/suite-original-only.json)
+The report names missing or changed outcomes, shared failures, and shared
+skips. To count as equal, a file must have comparable tests, all passing, and
+both sides must have launched at least one component under comparison. The
+fixtures log controller, worker, and CLI launches, so an unchanged original
+controller cannot count as evidence for a worker-only comparison. If a file
+runs but has no paired launch, it is listed separately with its [native test
+counterpart](parity/suite-native-counterparts.json) or `none`. Differences,
+shared failures, incomplete suite runs, and missing counterparts exit 1;
+invalid invocation or setup errors exit 2.
+[`suite-original-only.json`](parity/suite-original-only.json)
 lists exact JUnit identities for original-only controller tests, with the
 reason and native test source. These cases still run, but only the listed
 passing original occurrences are reported separately from the parity counts.
