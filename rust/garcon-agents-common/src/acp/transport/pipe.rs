@@ -26,6 +26,7 @@ use super::{
     AcpProcess, AcpSignal, AcpSpawnSpec, AcpStdin, AcpStdinHandle, ExitedFuture, StdinReport,
 };
 use crate::acp::errors::boxed;
+use crate::spawn_failure::spawn_failure;
 
 type Waited = Shared<LocalBoxFuture<'static, Result<i32, Rc<io::Error>>>>;
 const BUN_STDIN_CHUNK: usize = 4096;
@@ -46,7 +47,9 @@ pub(super) fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> 
             command.env(name, value);
         }
     }
-    let mut child = command.spawn()?;
+    let mut child = command
+        .spawn()
+        .map_err(|error| spawn_failure(&spec.command, error))?;
     let pid = Rc::new(Cell::new(child.id()));
     let stdout = child
         .stdout

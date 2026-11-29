@@ -17,16 +17,22 @@
 //!   `ENOENT: no such file or directory, posix_spawn 'path'`.
 //! - Any other launch failure keeps the operating system's text.
 
-use std::{error::Error, ffi::OsStr, io};
-
-use garcon_base::errors::NamedError;
+use std::{ffi::OsStr, io};
 
 use crate::which::which;
 
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+struct MissingExecutable {
+    message: String,
+    #[source]
+    error: io::Error,
+}
+
 /// The failure to report for a process that could not be started with
 /// `binary`: the one Bun reports for an executable it cannot find, or
-/// `error` as it is.
-pub fn spawn_failure(binary: impl AsRef<OsStr>, error: io::Error) -> Box<dyn Error> {
+/// `error` unchanged. A translated error keeps the original OS error as its source.
+pub fn spawn_failure(binary: impl AsRef<OsStr>, error: io::Error) -> io::Error {
     let binary = binary.as_ref();
     let name = binary.to_string_lossy();
     let explicit = binary.as_encoded_bytes().contains(&b'/')
@@ -37,24 +43,23 @@ pub fn spawn_failure(binary: impl AsRef<OsStr>, error: io::Error) -> Box<dyn Err
         which(binary).is_none()
     };
     if !missing {
-        return error.into();
+        return error;
     }
     let message = if explicit {
         format!("ENOENT: no such file or directory, posix_spawn '{name}'")
     } else {
         format!("Executable not found in $PATH: \"{name}\"")
     };
-    NamedError {
-        name: "Error".to_owned(),
-        message,
-        code: Some("ENOENT".to_owned()),
-    }
-    .into()
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        MissingExecutable { message, error },
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io;
+    #[cfg(unix)]
+    use std::error::Error;
 
     use garcon_base::errors::{ErrorInput, has_node_error_code};
 
@@ -79,10 +84,7 @@ mod tests {
             error.to_string(),
             "Executable not found in $PATH: \"garcon-no-such-executable-6d21e7\""
         );
-        assert!(has_node_error_code(
-            ErrorInput::Error(error.as_ref()),
-            "ENOENT"
-        ));
+        assert!(has_node_error_code(ErrorInput::Error(&error), "ENOENT"));
     }
 
     #[cfg(unix)]
@@ -90,7 +92,9 @@ mod tests {
     fn a_missing_path_reports_the_failed_posix_spawn() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("missing");
-        let error = spawn_failure(&path, failed_launch(&path));
+        let failure = failed_launch(&path);
+        let raw_os_error = failure.raw_os_error();
+        let error = spawn_failure(&path, failure);
         assert_eq!(
             error.to_string(),
             format!(
@@ -98,32 +102,22 @@ mod tests {
                 path.display()
             )
         );
-        assert!(has_node_error_code(
-            ErrorInput::Error(error.as_ref()),
-            "ENOENT"
-        ));
+        assert!(has_node_error_code(ErrorInput::Error(&error), "ENOENT"));
+        let source = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
+        assert_eq!(source.raw_os_error(), raw_os_error);
     }
 
     #[test]
     fn a_name_on_the_path_keeps_the_failure_that_stopped_it() {
         let error = spawn_failure("sh", io::Error::other("launch failed"));
         assert_eq!(error.to_string(), "launch failed");
-        assert!(!has_node_error_code(
-            ErrorInput::Error(error.as_ref()),
-            "ENOENT"
-        ));
+        assert!(!has_node_error_code(ErrorInput::Error(&error), "ENOENT"));
     }
 
     #[test]
     fn a_path_that_exists_keeps_a_failure_other_than_a_missing_file() {
         let error = spawn_failure("/bin/sh", io::Error::from(io::ErrorKind::PermissionDenied));
-        assert_eq!(
-            error.downcast_ref::<io::Error>().unwrap().kind(),
-            io::ErrorKind::PermissionDenied
-        );
-        assert!(!has_node_error_code(
-            ErrorInput::Error(error.as_ref()),
-            "ENOENT"
-        ));
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(!has_node_error_code(ErrorInput::Error(&error), "ENOENT"));
     }
 }
