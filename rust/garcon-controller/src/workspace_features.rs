@@ -78,13 +78,14 @@ pub struct WorkspaceFeaturesOptions<'a> {
 pub struct WorkspaceFeatures {
     reviews: Rc<PullRequestReviewsRuntime>,
     notifier: Rc<TelegramNotifier>,
+    telegram_writes: tokio_util::task::TaskTracker,
+    attention: Rc<AttentionTracker>,
     observers: Option<Observers>,
     routes: RouteMap<Route>,
 }
 
 struct Observers {
     _reviews: [Subscription; 2],
-    _tracker: Rc<AttentionTracker>,
     _settings_broadcast: SettingsBroadcast,
 }
 
@@ -204,9 +205,9 @@ pub fn compose_workspace_features(
     }));
     let observers = Observers {
         _reviews: [off_transcript, off_chat_removed],
-        _tracker: tracker,
         _settings_broadcast: settings_broadcast,
     };
+    let telegram_writes = tokio_util::task::TaskTracker::new();
     let routes = compose_routes([
         &create_pull_request_review_routes(reviews.clone()),
         &create_app_settings_routes(settings.clone(), remote_settings.clone()),
@@ -215,11 +216,14 @@ pub fn compose_workspace_features(
             telegram,
             settings,
             remote_settings,
+            writes: telegram_writes.clone(),
         }),
     ])?;
     Ok(WorkspaceFeatures {
         reviews,
         notifier,
+        telegram_writes,
+        attention: tracker,
         observers: Some(observers),
         routes,
     })
@@ -280,7 +284,17 @@ impl WorkspaceFeatures {
 
     pub fn stop(&mut self) {
         self.observers.take();
+        self.attention.stop();
         self.reviews.stop();
+    }
+
+    pub async fn drain_reviews(&self) {
+        self.reviews.drain().await;
+    }
+
+    pub async fn drain_telegram(&self) {
+        self.telegram_writes.close();
+        tokio::join!(self.telegram_writes.wait(), self.attention.drain());
     }
 
     pub fn close(&self) {

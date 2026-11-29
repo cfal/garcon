@@ -47,6 +47,7 @@ pub struct PullRequestReviewPoster {
     changed: Rc<dyn Fn()>,
     clock: Rc<dyn Clock>,
     posting_pulls: RefCell<HashMap<String, String>>,
+    tasks: tokio_util::task::TaskTracker,
 }
 
 struct Posting {
@@ -80,6 +81,7 @@ impl PullRequestReviewPoster {
             changed,
             clock,
             posting_pulls: RefCell::default(),
+            tasks: tokio_util::task::TaskTracker::new(),
         }
     }
 
@@ -196,20 +198,26 @@ impl PullRequestReviewPoster {
         };
         let sha = sha.to_owned();
         // A dropped HTTP reply cannot free a posting slot while GitHub may still receive the mutation.
-        tokio::task::spawn_local(async move {
-            let poster = posting.poster.clone();
-            let mut creating = false;
-            let result = match poster
-                .deliver(&run, &repository, identity, &sha, body, &mut creating)
-                .await
-            {
-                Ok(()) => Ok(()),
-                Err(error) => poster.record_failure(&run, creating, error.as_ref()),
-            };
-            drop(posting);
-            result
-        })
-        .await?
+        self.tasks
+            .spawn_local(async move {
+                let poster = posting.poster.clone();
+                let mut creating = false;
+                let result = match poster
+                    .deliver(&run, &repository, identity, &sha, body, &mut creating)
+                    .await
+                {
+                    Ok(()) => Ok(()),
+                    Err(error) => poster.record_failure(&run, creating, error.as_ref()),
+                };
+                drop(posting);
+                result
+            })
+            .await?
+    }
+
+    pub(super) async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
     }
 
     async fn deliver(

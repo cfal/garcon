@@ -1,10 +1,54 @@
-use std::future::ready;
+use std::{future::ready, time::Duration};
 
 use garcon_chats::store::ChatRemovalReason;
 use garcon_stores::shares::SharePublication;
 use tokio::{sync::oneshot, task::LocalSet};
 
 use super::start_with_chats;
+
+#[tokio::test]
+async fn shutdown_keeps_the_renderer_open_for_an_accepted_share() {
+    const CHAT: &str = "1787000000000001";
+
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, _, controller) = start_with_chats(&[CHAT]).await;
+            let (shares, writes) = controller.chats().share_test_handles()();
+            let (release, held) = oneshot::channel();
+            let pending = writes.spawn_local(async move {
+                held.await.unwrap();
+                shares
+                    .publish(
+                        CHAT,
+                        SharePublication {
+                            chat_id: CHAT.into(),
+                            title: "Synthetic share".into(),
+                            agent_id: "codex".into(),
+                            model: "fixture-model".into(),
+                            project_path: "/fixture".into(),
+                            shared_at: "2026-01-01T00:00:00.000Z".into(),
+                            origin: None,
+                            content_start_ordinal: 1,
+                        },
+                        vec![],
+                        None,
+                    )
+                    .await
+            });
+            let shutdown = tokio::task::spawn_local(controller.shutdown());
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while !writes.is_closed() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            release.send(()).unwrap();
+            pending.await.unwrap().unwrap();
+            shutdown.await.unwrap().unwrap();
+        })
+        .await;
+}
 
 #[tokio::test]
 async fn shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain() {

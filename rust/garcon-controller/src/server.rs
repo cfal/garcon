@@ -777,6 +777,7 @@ mod tests {
         enum FailedStage {
             Artifacts,
             Stores,
+            Journal,
             Listener,
         }
 
@@ -785,6 +786,7 @@ mod tests {
                 for stage in [
                     FailedStage::Artifacts,
                     FailedStage::Stores,
+                    FailedStage::Journal,
                     FailedStage::Listener,
                 ] {
                     let root = tempfile::tempdir().unwrap();
@@ -803,6 +805,13 @@ mod tests {
                             }
                             FailedStage::Stores => {
                                 std::fs::write(workspace.join("chats.json"), "not json").unwrap();
+                            }
+                            FailedStage::Journal => {
+                                std::fs::write(
+                                    workspace.join("agent-ownership-journal.json"),
+                                    "not json",
+                                )
+                                .unwrap();
                             }
                             FailedStage::Listener => {}
                         }
@@ -1082,6 +1091,35 @@ mod tests {
         holder.await.unwrap();
         shutdown.await.unwrap();
         assert_eq!(local.0.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn shutdown_drains_a_command_after_its_waiter_disconnects() {
+        const CHAT: &str = "1787000000000001";
+
+        LocalSet::new()
+            .run_until(async {
+                let (_root, _workspace, local, controller) = start_with_chats(&[CHAT]).await;
+                let support = controller
+                    .chats()
+                    .execution
+                    .session_commands
+                    .support
+                    .clone();
+                let chat = garcon_contract::chat_id::ChatId::parse_str(CHAT).unwrap();
+                let finished = Rc::new(Cell::new(false));
+                let marked = finished.clone();
+                let reply = support.with_chat_mutation_locks(
+                    std::slice::from_ref(&chat),
+                    move |_| async move {
+                        marked.set(true);
+                        Ok(())
+                    },
+                );
+                assert_shutdown_drains_parked_write(controller, &local, CHAT, reply).await;
+                assert!(finished.get());
+            })
+            .await;
     }
 
     #[tokio::test]

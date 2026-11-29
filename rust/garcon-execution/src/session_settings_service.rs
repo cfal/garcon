@@ -38,7 +38,7 @@ use garcon_stores::api_providers::endpoint_resolver::{
 };
 use serde_json::Value;
 use tokio::sync::oneshot;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     chat_execution_coordinator::ChatExecutionCoordinator,
@@ -254,6 +254,7 @@ pub struct AgentSessionSettingsServiceOptions {
 pub struct AgentSessionSettingsService {
     options: AgentSessionSettingsServiceOptions,
     deadline: Box<dyn Fn() -> f64>,
+    mutations: TaskTracker,
 }
 
 struct PreparedUpdate<'a> {
@@ -279,7 +280,13 @@ impl AgentSessionSettingsService {
         Self {
             options,
             deadline: Box::new(deadline),
+            mutations: TaskTracker::new(),
         }
+    }
+
+    pub async fn drain(&self) {
+        self.mutations.close();
+        self.mutations.wait().await;
     }
 
     pub async fn validate_configuration(
@@ -349,7 +356,7 @@ impl AgentSessionSettingsService {
         // An abandoned waiter cannot release either lock before persistence and cleanup settle.
         let policy = self.options.unhandled_rejections.clone();
         let (done, wait) = oneshot::channel();
-        tokio::task::spawn_local(async move {
+        self.mutations.spawn_local(async move {
             if let Err(Err(error)) = done.send(operation.await) {
                 policy.report(execution_error_input(error.as_ref()));
             }

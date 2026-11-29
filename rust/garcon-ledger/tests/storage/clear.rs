@@ -447,12 +447,15 @@ async fn dropping_clear_waiter_keeps_the_lock_and_releases_only_after_cancellati
             assert!(futures::poll!(&mut pending).is_pending());
             drop(pending);
             held.await.unwrap();
+            let mut drained = Box::pin(f.clear.drain());
+            assert!(futures::poll!(&mut drained).is_pending());
             let key = format!("chat:{CHAT}");
             let mut waiter = Box::pin(f.mutation_lock.run_exclusive(&key, || ready(()), None));
             assert!(futures::poll!(&mut waiter).is_pending());
             assert_eq!(f.execution.released.get(), 0);
             signal.cancel();
             continue_clear.send(()).unwrap();
+            drained.await;
             waiter.await.unwrap();
             assert_eq!(f.execution.released.get(), 1);
             assert_eq!(f.reopened.get(), 1);

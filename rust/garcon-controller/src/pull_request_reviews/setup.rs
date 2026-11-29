@@ -91,6 +91,14 @@ impl PullRequestReviewsRuntime {
         }
     }
 
+    pub async fn drain(&self) {
+        if let Some(service) = &self.service {
+            service.scanner.drain().await;
+            service.runner.drain().await;
+            service.poster.drain().await;
+        }
+    }
+
     pub fn close(&self) {
         if let Some(service) = &self.service {
             service.store.close();

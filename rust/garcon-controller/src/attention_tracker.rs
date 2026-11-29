@@ -28,7 +28,7 @@ use garcon_ledger::{
 use garcon_stores::{settings::SettingsStore, telegram_settings_store::TelegramSettingsStore};
 use indexmap::{IndexMap, IndexSet};
 use std::{borrow::Cow, cell::RefCell, error::Error, future::Future, pin::Pin, rc::Rc};
-use tokio::task::spawn_local;
+use tokio_util::task::TaskTracker;
 
 use crate::telegram::TelegramNotifier;
 
@@ -162,7 +162,8 @@ pub struct AttentionTracker {
     telegram: Rc<dyn AttentionTelegram>,
     logger: Rc<dyn Logger>,
     state: RefCell<State>,
-    _subscriptions: Vec<Subscription>,
+    subscriptions: RefCell<Vec<Subscription>>,
+    deliveries: TaskTracker,
 }
 
 impl AttentionTracker {
@@ -172,7 +173,8 @@ impl AttentionTracker {
             telegram,
             logger: Rc::new(create_logger("notifications:attention-tracker")),
             state: RefCell::default(),
-            _subscriptions: Vec::new(),
+            subscriptions: RefCell::default(),
+            deliveries: TaskTracker::new(),
         }
     }
 
@@ -185,10 +187,21 @@ impl AttentionTracker {
     ) -> Rc<Self> {
         let chats = host.chats.clone();
         Rc::new_cyclic(|owner| {
-            let mut tracker = Self::new(Rc::new(host), telegram);
-            tracker._subscriptions = Self::subscribe(owner, agents, queue, &chats).into();
+            let tracker = Self::new(Rc::new(host), telegram);
+            tracker
+                .subscriptions
+                .replace(Self::subscribe(owner, agents, queue, &chats).into());
             tracker
         })
+    }
+
+    pub fn stop(&self) {
+        self.subscriptions.borrow_mut().clear();
+    }
+
+    pub async fn drain(&self) {
+        self.deliveries.close();
+        self.deliveries.wait().await;
     }
 
     fn subscribe(
@@ -535,7 +548,7 @@ impl AttentionTracker {
             Ok(Some((recipient, html))) => {
                 let delivery = self.telegram.send_html(&recipient, &html);
                 let (logger, chat) = (self.logger.clone(), chat.to_owned());
-                spawn_local(async move {
+                self.deliveries.spawn_local(async move {
                     if !delivery.await {
                         logger.warn(&format!(
                             "attention: telegram delivery failed for chat {chat}"

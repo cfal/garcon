@@ -196,6 +196,7 @@ pub struct ChatRegistry {
     options: ChatRegistryOptions,
     write_lock: Mutex<()>,
     listeners: ListenerSet<RegistryCallback>,
+    writes: tokio_util::task::TaskTracker,
 }
 
 struct State {
@@ -258,6 +259,7 @@ impl ChatRegistry {
             options,
             write_lock: Mutex::new(()),
             listeners: ListenerSet::default(),
+            writes: tokio_util::task::TaskTracker::new(),
             state: RefCell::new(State {
                 snapshot,
                 revision: 0,

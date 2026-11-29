@@ -1,4 +1,4 @@
-use std::{cell::RefCell, path::Path, rc::Rc};
+use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
 
 use garcon_base::{log::Logger, subscription::Subscription};
 use garcon_chats::{
@@ -139,12 +139,13 @@ impl TranscriptArtifactRoutes {
         self.revocation.replace(Some(subscription));
     }
 
-    pub(super) async fn close(&self) {
+    pub(super) async fn close(&self, timeout: Duration) -> ExecutorResult<()> {
         drop(self.revocation.borrow_mut().take());
         self.writes.close();
         self.limiter.dispose();
+        let drained = tokio::time::timeout(timeout, self.writes.wait()).await;
         self.rendering.close();
-        self.writes.wait().await;
+        drained.map_err(|_| "server: transcript artifact drain timed out".into())
     }
 
     #[cfg(test)]

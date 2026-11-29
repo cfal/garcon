@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use garcon_base::log::{Logger, create_logger};
 use indexmap::IndexSet;
 use tokio::time::{Instant, sleep_until};
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::transcript_store::{
     CarryOverStoreError, CarryOverSweepResult, CarryOverTranscriptStore,
@@ -24,6 +24,7 @@ pub struct CarryOverGarbageCollectorDeps {
 pub struct CarryOverGarbageCollector {
     deps: Rc<CarryOverGarbageCollectorDeps>,
     scheduled: Rc<RefCell<Option<CancellationToken>>>,
+    tasks: TaskTracker,
 }
 
 impl CarryOverGarbageCollector {
@@ -31,6 +32,7 @@ impl CarryOverGarbageCollector {
         Self {
             deps: Rc::new(deps),
             scheduled: Rc::default(),
+            tasks: TaskTracker::new(),
         }
     }
 
@@ -53,7 +55,7 @@ impl CarryOverGarbageCollector {
         *scheduled = Some(cancelled.clone());
         let collector = self.clone();
         let when = Instant::now() + CARRYOVER_GC_DELAY;
-        tokio::task::spawn_local(async move {
+        self.tasks.spawn_local(async move {
             tokio::select! {
                 biased;
                 () = cancelled.cancelled() => return,
@@ -71,6 +73,11 @@ impl CarryOverGarbageCollector {
         if let Some(cancel) = self.scheduled.borrow_mut().take() {
             cancel.cancel();
         }
+    }
+
+    pub async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
     }
 
     pub async fn sweep(&self) -> Result<(), CarryOverStoreError> {

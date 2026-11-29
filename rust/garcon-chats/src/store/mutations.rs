@@ -1,4 +1,4 @@
-use std::{future::Future, rc::Rc};
+use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
@@ -219,13 +219,6 @@ impl State {
 
 fn invalid(message: impl Into<String>) -> RegistryError {
     RegistryError::Invalid(message.into())
-}
-
-// Once admitted, a write must finish even if its caller drops the response future.
-async fn finish_write<T: 'static>(
-    write: impl Future<Output = Result<T, RegistryError>> + 'static,
-) -> Result<T, RegistryError> {
-    tokio::task::spawn_local(write).await?
 }
 
 fn check_binding(entry: &ChatRegistryEntry) -> Result<(), RegistryError> {
@@ -460,13 +453,16 @@ impl ChatRegistry {
     }
 
     fn schedule_save(self: &Rc<Self>) {
+        if self.writes.is_closed() {
+            return;
+        }
         let cancel = tokio_util::sync::CancellationToken::new();
         if let Some(old) = self.state.borrow_mut().timer.replace(cancel.clone()) {
             old.cancel();
         }
         let registry = Rc::downgrade(self);
         let delay = self.options.save_delay;
-        tokio::task::spawn_local(async move {
+        self.writes.spawn_local(async move {
             tokio::select! { biased;
                 () = cancel.cancelled() => {},
                 () = tokio::time::sleep(delay) => {
@@ -523,7 +519,15 @@ impl ChatRegistry {
 
     pub async fn flush(self: &Rc<Self>) -> Result<(), RegistryError> {
         let owner = self.clone();
-        finish_write(async move { owner.flush_ordered().await }).await
+        self.writes
+            .spawn_local(async move { owner.flush_ordered().await })
+            .await?
+    }
+
+    pub async fn drain(&self) {
+        self.writes.close();
+        self.cancel_save();
+        self.writes.wait().await;
     }
 
     async fn flush_ordered(&self) -> Result<(), RegistryError> {
@@ -675,12 +679,13 @@ impl ChatRegistry {
             return Ok(None);
         };
         let owner = self.clone();
-        finish_write(async move {
-            owner
-                .finish_live_write(entry, previous, revision, events)
-                .await
-        })
-        .await
+        self.writes
+            .spawn_local(async move {
+                owner
+                    .finish_live_write(entry, previous, revision, events)
+                    .await
+            })
+            .await?
     }
 
     async fn finish_live_write(
@@ -835,7 +840,9 @@ impl ChatRegistry {
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         let owner = self.clone();
         let id = id.to_owned();
-        finish_write(async move { owner.write_phased(&id, update).await }).await
+        self.writes
+            .spawn_local(async move { owner.write_phased(&id, update).await })
+            .await?
     }
 
     async fn write_phased(

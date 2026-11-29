@@ -31,11 +31,8 @@ use garcon_stores::pull_request_reviews::store::{
     PullRequestReviewStore, REVIEW_HISTORY_BATCH_SIZE, StoredRepository,
 };
 use indexmap::IndexMap;
-use tokio::{
-    task::spawn_local,
-    time::{self, Instant, MissedTickBehavior},
-};
-use tokio_util::sync::CancellationToken;
+use tokio::time::{self, Instant, MissedTickBehavior};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{
     GhServiceSource,
@@ -86,6 +83,7 @@ struct State {
 pub struct PullRequestReviewScanner {
     deps: PullRequestReviewScannerDeps,
     state: RefCell<State>,
+    tasks: TaskTracker,
 }
 
 impl PullRequestReviewScanner {
@@ -93,6 +91,7 @@ impl PullRequestReviewScanner {
         Self {
             deps,
             state: RefCell::default(),
+            tasks: TaskTracker::new(),
         }
     }
 
@@ -102,7 +101,7 @@ impl PullRequestReviewScanner {
             previous.cancel();
         }
         let scanner = Rc::downgrade(self);
-        spawn_local(async move {
+        self.tasks.spawn_local(async move {
             let mut ticks = time::interval_at(Instant::now() + TICK, TICK);
             ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
             loop {
@@ -124,6 +123,11 @@ impl PullRequestReviewScanner {
             timer.cancel();
         }
         state.maintenance_requested.clear();
+    }
+
+    pub(super) async fn drain(&self) {
+        self.tasks.close();
+        self.tasks.wait().await;
     }
 
     pub fn auto_review_status(
@@ -201,7 +205,7 @@ impl PullRequestReviewScanner {
                 .last_attempt
                 .insert(repository.id.clone(), self.deps.clock.now_ms());
             let scanner = self.clone();
-            spawn_local(async move {
+            self.tasks.spawn_local(async move {
                 if let Err(error) = scanner.scan(&repository).await {
                     warn("Pull request review scan stopped.", error.as_ref());
                 }
@@ -443,7 +447,7 @@ impl PullRequestReviewScanner {
             return;
         }
         let (scanner, id) = (self.clone(), id.to_owned());
-        spawn_local(async move {
+        self.tasks.spawn_local(async move {
             while scanner.running() {
                 let before = scanner.state.borrow_mut().maintenance_requested.remove(&id);
                 let Some(before) = before else {

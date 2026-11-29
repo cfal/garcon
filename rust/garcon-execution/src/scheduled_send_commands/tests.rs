@@ -176,6 +176,7 @@ async fn run_case(test: Case) -> Value {
         adoption: view.clone(),
         chat_mutation_lock: Rc::default(),
         now: Rc::new(|| 0.0),
+        tasks: Default::default(),
     };
     let selection = if test.selection.is_absent() {
         Some(ScheduledPromptExecutionSelection {

@@ -117,6 +117,7 @@ async fn fixture(
         adoption: adoption.clone(),
         chat_mutation_lock: Rc::new(KeyedLock::new()),
         now: Rc::new(|| 0.0),
+        tasks: Default::default(),
     };
     (support, transcripts, adoption, parent.view_id)
 }
