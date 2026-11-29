@@ -1,0 +1,16 @@
+{
+  "module": "server/controller/settings/generation-config-source.ts",
+  "tests": [],
+  "inputs": "rust/garcon-execution/tests/inputs/generation-config-source.jsonl",
+  "guards": [],
+  "jsonArguments": [
+    {
+      "fn": "hasExplicitGenerationSelection",
+      "argument": 0
+    }
+  ],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 6,
+  "sha256": "ef34a6fa67d9559d069f828d1e2a41a11f4770e1bc71913cd486d54eb114349b"
+}

@@ -1,0 +1,23 @@
+{
+  "name": "search-transcript-disabled",
+  "description": "Transcript search validation, disabled status and maintenance, and stale navigation over a seeded catalog.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"search-epoch\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    {"name":"status-disabled","http":{"method":"GET","path":"/api/v1/chats/search/status"}},
+    {"name":"search-empty","http":{"method":"POST","path":"/api/v1/chats/search","json":{}}},
+    {"name":"search-prefix-invalid","http":{"method":"POST","path":"/api/v1/chats/search","json":{"query":"marker","mode":"prefix","offset":1,"snippetLimit":1}}},
+    {"name":"search-disabled","http":{"method":"POST","path":"/api/v1/chats/search","json":{"query":" marker ","chatIds":["1000000000000001","1000000000000001"]}}},
+    {"name":"navigate-invalid","http":{"method":"POST","path":"/api/v1/chats/search/navigate","json":{"chatId":"1000000000000001","transcriptViewId":"old-view","ordinal":0}}},
+    {"name":"navigate-missing","http":{"method":"POST","path":"/api/v1/chats/search/navigate","json":{"chatId":"1000000000000002","transcriptViewId":"old-view","ordinal":1}}},
+    {"name":"navigate-stale","http":{"method":"POST","path":"/api/v1/chats/search/navigate","json":{"chatId":"1000000000000001","transcriptViewId":"old-view","ordinal":1}}},
+    {"name":"rebuild-disabled","http":{"method":"POST","path":"/api/v1/chats/search/rebuild","json":{}}},
+    {"name":"status-unchanged","http":{"method":"GET","path":"/api/v1/chats/search/status"}}
+  ]
+}

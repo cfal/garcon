@@ -80,6 +80,12 @@ synthetic repository with fixed author, dates, and content; `gh` also installs
 the repository's fake GitHub CLI in the private PATH, with no credentials.
 `server.terminalFixture: "quiet-shell"` runs a fixed prompt-free peer on the
 real terminal service so attachment snapshots do not depend on prompt timing.
+`server.modelFixture: "openai-sse"` seeds one direct chat and a credential-free
+loopback model with a fixed SSE response. A receipt step with
+`waitForTurnReceipt: true` releases that response and polls pending receipts
+for up to ten seconds so later steps see committed output.
+`server.modelFixture: "openai-sse-git"` uses the same loopback server with
+fixed commit-message and Git-name replies.
 
 ```bash
 bun run parity:record        # run the original twice per scenario, write golden/

@@ -1,0 +1,689 @@
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use futures::future::LocalBoxFuture;
+use garcon_base::{domain_error::DomainError, keyed_lock::KeyedLock};
+use garcon_chats::{
+    agent_child_turn_replies::{ChildTurnReceipt, ChildTurnTerminals},
+    agent_command_composition::{
+        AgentCommandComposition, AgentCommandCompositionOptions, AgentTicketCommands,
+    },
+    agent_command_replies::{
+        AgentCommandContext, AgentCommandControl, AgentCommandNotice, AgentCommandNotices,
+        AgentCommandReplyContext, AgentCommandSource, ServerControlDisposition, ServerControlInput,
+    },
+    agent_resume_controller::{
+        AgentResumeCommands, AgentResumeController, AgentResumeFailure, AgentResumeRequest,
+    },
+    agent_schedule_controller::{
+        AgentCommandScheduler, AgentScheduleController, AgentScheduleError,
+    },
+    agent_start_controller::{
+        AcceptedAgentStart, AgentStartCommands, AgentStartController, AgentStartControllerOptions,
+        AgentStartFailure, AgentStartRequest, AgentStartSelection,
+    },
+    agent_stop_controller::{AgentStopCommands, AgentStopController, AgentStopRequest},
+    chat_id_allocator::ChatIdAllocator,
+    chat_id_discovery_controller::{
+        ChatIdDiscoveryController, ChatIdDiscoveryControllerOptions, ChatIdDiscoveryExecution,
+        ChatIdDiscoveryRequest,
+    },
+    inter_agent_message_controller::{
+        InterAgentControlOffer, InterAgentMessageAdoption, InterAgentMessageController,
+        InterAgentMessageControllerOptions, InterAgentMessageExecution, InterAgentMessageRequest,
+    },
+    registry_contracts::ChatRegistryEntry,
+    store::{ChatRegistry, NewChatRegistryEntry},
+};
+use garcon_contract::{
+    agent_settings::create_empty_agent_settings,
+    agents::AgentCatalog,
+    chat_id::{ChatId, parse_chat_id},
+    error_codes::ErrorCode,
+    garcon_command_results::parse_garcon_command_result,
+    garcon_commands::GarconEdgeCommand,
+    garcon_resume_agent::parse_garcon_resume_agent,
+    garcon_schedule::parse_garcon_schedule,
+    garcon_start_agent::{GarconStartAgentCommand, parse_garcon_start_agent},
+    garcon_stop_agent::parse_garcon_stop_agent,
+    garcon_ticket_command::GarconTicketCommand,
+    model_catalog::ModelCatalogResponse,
+    preambles::ChatPreambleSelection,
+    scheduled_prompts::{ScheduleForChatRequest, ScheduledPrompt},
+    settings::{
+        DEFAULT_REMOTE_FEATURE_SETTINGS, RemoteExecutionDefaults, default_execution_defaults,
+    },
+    start_selection::{ResolvedModelSelection, ResolvedStartSelection, StartSelectionError},
+};
+use garcon_js::{ManualClock, OptionalNullable};
+use garcon_ledger::{
+    contracts::{TranscriptViewId, transcript_view_id},
+    garcon_command_publication::{AgentCommandSource as CommittedSource, GarconCommandDispatch},
+    sqlite_operations::LedgerResult,
+};
+use serde_json::{Value, json};
+use tokio::{sync::oneshot, task::LocalSet};
+use tokio_util::sync::CancellationToken;
+
+const SOURCE: &str = "1000000000000001";
+const TARGET: &str = "1000000000000002";
+const OTHER: &str = "1000000000000003";
+const VIEW: &str = "11111111-1111-4111-8111-111111111111";
+const NEXT_VIEW: &str = "22222222-2222-4222-8222-222222222222";
+const SCHEDULE: &str = "33333333-3333-4333-8333-333333333333";
+const AT: &str = "1970-01-01T00:00:00.000Z";
+const EXECUTOR: &str = "44444444-4444-4444-8444-444444444444";
+
+fn id(id: &str) -> ChatId {
+    parse_chat_id(&json!(id)).unwrap()
+}
+
+fn source() -> AgentCommandSource {
+    AgentCommandSource {
+        chat_id: SOURCE.into(),
+        view_id: transcript_view_id(VIEW).unwrap(),
+        request_ordinal: 2,
+        run_id: Some("fixture-run".into()),
+        at: AT.into(),
+    }
+}
+
+async fn until(mut condition: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !condition() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("operation settled");
+}
+
+#[derive(Default)]
+struct Fixture {
+    lock: Rc<KeyedLock>,
+    events: RefCell<Vec<Value>>,
+    control: RefCell<Vec<ServerControlInput>>,
+    requests: RefCell<Vec<ScheduleForChatRequest>>,
+    cancel: RefCell<Option<CancellationToken>>,
+    active_turn: RefCell<Option<oneshot::Receiver<()>>>,
+    next_view: Cell<bool>,
+    target_removed: Cell<bool>,
+    failure: Cell<Option<ErrorCode>>,
+    stop_remove: Cell<bool>,
+    start: Rc<Cell<bool>>,
+}
+
+impl Fixture {
+    fn context(self: &Rc<Self>) -> AgentCommandContext {
+        AgentCommandContext {
+            replies: AgentCommandReplyContext {
+                chat_exists: Rc::new(|id| id == SOURCE),
+                notices: self.clone(),
+                execution: self.clone(),
+                chat_mutation_lock: self.lock.clone(),
+                clock: Rc::new(ManualClock::new(0)),
+            },
+            is_enabled: Rc::new(|| true),
+        }
+    }
+
+    fn messages(self: &Rc<Self>) -> Rc<InterAgentMessageController> {
+        let fixture = self.clone();
+        InterAgentMessageController::new(InterAgentMessageControllerOptions {
+            chat_exists: Rc::new(move |id| id == TARGET && !fixture.target_removed.get()),
+            adoption: self.clone(),
+            execution: self.clone(),
+            notices: self.clone(),
+            chat_mutation_lock: self.lock.clone(),
+            is_enabled: Rc::new(|| true),
+            on_disposition: None,
+            on_error: None,
+        })
+    }
+}
+
+impl AgentCommandNotices for Fixture {
+    fn existing_current_view(&self, _: &str) -> LedgerResult<Option<TranscriptViewId>> {
+        Ok(Some(transcript_view_id(if self.next_view.get() {
+            NEXT_VIEW
+        } else {
+            VIEW
+        })?))
+    }
+    fn append_notice(
+        &self,
+        chat: &str,
+        view: &TranscriptViewId,
+        notice: AgentCommandNotice,
+    ) -> LedgerResult<()> {
+        self.events.borrow_mut().push(json!({"chatId":chat,"viewId":view,"title":notice.title,"content":notice.content,"detail":notice.detail,"at":notice.at}));
+        Ok(())
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentCommandControl for Fixture {
+    async fn deliver_server_control_input(
+        &self,
+        _: &str,
+        input: ServerControlInput,
+        _: &CancellationToken,
+    ) -> LedgerResult<ServerControlDisposition> {
+        self.control.borrow_mut().push(input);
+        Ok(ServerControlDisposition::Delivered)
+    }
+    async fn queue_server_control_input(
+        &self,
+        _: &str,
+        _: ServerControlInput,
+        _: &CancellationToken,
+    ) -> LedgerResult<ServerControlDisposition> {
+        panic!("unexpected queue")
+    }
+}
+
+#[async_trait(?Send)]
+impl InterAgentMessageAdoption for Fixture {
+    async fn ensure(&self, _: &str, _: &CancellationToken) -> LedgerResult<TranscriptViewId> {
+        Ok(transcript_view_id(if self.next_view.get() {
+            NEXT_VIEW
+        } else {
+            VIEW
+        })?)
+    }
+}
+
+#[async_trait(?Send)]
+impl InterAgentMessageExecution for Fixture {
+    async fn offer_server_control_input(
+        &self,
+        _: &str,
+        input: ServerControlInput,
+        signal: &CancellationToken,
+        deadline: f64,
+    ) -> LedgerResult<InterAgentControlOffer> {
+        assert!(deadline.is_finite());
+        self.control.borrow_mut().push(input);
+        self.cancel.replace(Some(signal.clone()));
+        if let Some(code) = self.failure.get() {
+            return Err(DomainError::new(code, "fixture error", 409, false).into());
+        }
+        if let Some(settled) = self.active_turn.take() {
+            return Ok(InterAgentControlOffer::AfterTurn(Box::pin(async move {
+                Ok(settled.await?)
+            })));
+        }
+        Ok(InterAgentControlOffer::Delivered)
+    }
+    async fn queue_server_control_input(
+        &self,
+        _: &str,
+        input: ServerControlInput,
+        _: &CancellationToken,
+    ) -> LedgerResult<()> {
+        self.control.borrow_mut().push(input);
+        Ok(())
+    }
+}
+
+fn request(recipients: &[&str], hide_sender: bool) -> InterAgentMessageRequest {
+    InterAgentMessageRequest {
+        source_chat_id: SOURCE.into(),
+        source_view_id: transcript_view_id(VIEW).unwrap(),
+        request_at: AT.into(),
+        recipients: recipients.iter().map(|chat| id(chat)).collect(),
+        hide_sender,
+        body: "fixture <&>".into(),
+    }
+}
+
+#[tokio::test]
+async fn fans_out_independently_and_preserves_recipient_order_in_one_partial_outcome() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::default());
+            fixture
+                .messages()
+                .request(request(&[OTHER, TARGET, SOURCE], false));
+            until(|| fixture.events.borrow().len() == 2).await;
+            let control = fixture.control.borrow();
+            assert_eq!(
+                control[0].content,
+                "<garcon-message from=\"1000000000000001\">\nfixture <&>\n</garcon-message>"
+            );
+            let rows = fixture.events.borrow();
+            assert_eq!(
+                rows[0]["detail"],
+                json!({"type":"inter-agent-message-received","fromChatId":SOURCE})
+            );
+            assert_eq!(
+                rows[1]["detail"],
+                json!({"type":"inter-agent-message-outcome","results":[
+                    {"chatId":OTHER,"status":"failed","reason":"target-not-found"},
+                    {"chatId":TARGET,"status":"delivered"},
+                    {"chatId":SOURCE,"status":"failed","reason":"self-send"},
+                ]})
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn waits_for_a_running_turn_without_holding_the_target_lock_then_queues_to_the_current_view()
+{
+    LocalSet::new().run_until(async {
+        let fixture = Rc::new(Fixture::default());
+        let (settle, settled) = oneshot::channel();
+        fixture.active_turn.replace(Some(settled));
+        let messages = fixture.messages();
+        messages.request(request(&[TARGET], true));
+        until(|| fixture.control.borrow().len() == 1).await;
+        let target_key = format!("chat:{TARGET}");
+        tokio::time::timeout(Duration::from_secs(5), fixture.lock.run_exclusive(&target_key, || async {
+            fixture.next_view.set(true);
+            settle.send(()).unwrap();
+        }, None)).await.unwrap().unwrap();
+        until(|| fixture.events.borrow().len() == 1).await;
+        let controls = fixture.control.borrow();
+        assert_eq!(controls[0].transcript_view_id.as_str(), VIEW);
+        assert_eq!(controls[1].transcript_view_id.as_str(), NEXT_VIEW);
+        assert_eq!(serde_json::to_value(&controls[1].receipt.as_ref().unwrap().detail).unwrap()["fromChatId"], Value::Null);
+        assert_eq!(fixture.events.borrow()[0]["detail"]["results"][0]["status"], "queued");
+    }).await;
+}
+
+#[tokio::test]
+async fn classifies_provider_rejection_and_discards_a_waiter_without_receipts() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::default());
+            fixture
+                .failure
+                .set(Some(ErrorCode::STEER_PROVIDER_REJECTED));
+            let messages = fixture.messages();
+            messages.request(request(&[TARGET], true));
+            until(|| fixture.events.borrow().len() == 1).await;
+            assert_eq!(
+                fixture.events.borrow()[0]["detail"]["results"][0]["reason"],
+                "provider-rejected"
+            );
+            fixture.failure.set(None);
+            let (settle, settled) = oneshot::channel();
+            fixture.active_turn.replace(Some(settled));
+            messages.request(request(&[TARGET], true));
+            until(|| fixture.control.borrow().len() == 2).await;
+            messages.discard_source(SOURCE);
+            assert!(fixture.cancel.borrow().as_ref().unwrap().is_cancelled());
+            settle.send(()).unwrap();
+            tokio::task::yield_now().await;
+            assert_eq!(fixture.control.borrow().len(), 2);
+            assert_eq!(fixture.events.borrow().len(), 1);
+        })
+        .await;
+}
+
+#[async_trait(?Send)]
+impl AgentCommandScheduler for Fixture {
+    async fn schedule_for_chat(
+        &self,
+        request: ScheduleForChatRequest,
+    ) -> Result<ScheduledPrompt, AgentScheduleError> {
+        self.requests.borrow_mut().push(request);
+        Err(AgentScheduleError::OutcomeUnknown {
+            schedule_id: SCHEDULE.into(),
+            cause: "fixture persistence uncertainty".into(),
+        })
+    }
+}
+
+impl AgentTicketCommands for Fixture {
+    fn request(&self, _: AgentCommandSource, _: GarconTicketCommand) -> LedgerResult<()> {
+        panic!("unexpected ticket command")
+    }
+    fn discard_source(&self, _: &str) {}
+    fn shutdown(&self) {}
+}
+
+#[tokio::test]
+async fn dispatches_committed_requests_using_current_feature_settings() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            registry
+                .add_chat(NewChatRegistryEntry::new(
+                    id(SOURCE),
+                    "codex".into(),
+                    "fixture-model".into(),
+                    "/fixture".into(),
+                    ChatPreambleSelection {
+                        revision: 0,
+                        ordered_preamble_ids: Vec::new(),
+                    },
+                ))
+                .unwrap();
+            let fixture = Rc::new(Fixture::default());
+            let root_feature = Rc::new(Cell::new(true));
+            let composition = AgentCommandComposition::default();
+            let cmd = GarconEdgeCommand::Schedule(
+                parse_garcon_schedule("<garcon-schedule in=\"5m\" />").unwrap(),
+            );
+            let view = transcript_view_id(VIEW).unwrap();
+            let dispatch = || GarconCommandDispatch::Request {
+                source: CommittedSource {
+                    chat_id: SOURCE,
+                    view_id: &view,
+                    request_ordinal: 2,
+                    run_id: None,
+                    at: AT,
+                },
+                command: &cmd,
+            };
+            assert_eq!(
+                composition.dispatch(dispatch()).unwrap_err().to_string(),
+                "Agent schedule controller is not initialized"
+            );
+            composition
+                .initialize(AgentCommandCompositionOptions {
+                    registry,
+                    adoption: fixture.clone(),
+                    control: fixture.clone(),
+                    message_execution: fixture.clone(),
+                    discovery_execution: fixture.clone(),
+                    notices: fixture.clone(),
+                    chat_mutation_lock: fixture.lock.clone(),
+                    clock: Rc::new(ManualClock::new(0)),
+                    settings: Rc::new({
+                        let flag = root_feature.clone();
+                        move || {
+                            let mut settings = DEFAULT_REMOTE_FEATURE_SETTINGS.agent_commands;
+                            settings.enabled = flag.get();
+                            settings.schedule = true;
+                            settings
+                        }
+                    }),
+                    execution_defaults: Rc::new(|| RemoteExecutionDefaults {
+                        global: default_execution_defaults(),
+                        by_agent: Default::default(),
+                    }),
+                    selection: fixture.clone(),
+                    start_commands: fixture.clone(),
+                    resume_commands: fixture.clone(),
+                    stop_commands: fixture.clone(),
+                    turns: fixture.clone(),
+                    chat_ids: Rc::new(ChatIdAllocator::new(Rc::new(ManualClock::new(
+                        1_000_000_001_000,
+                    )))),
+                    scheduler: fixture.clone(),
+                    tickets: Box::new({
+                        let fixture = fixture.clone();
+                        move |_| fixture
+                    }),
+                })
+                .unwrap();
+            root_feature.set(false);
+            composition.dispatch(dispatch()).unwrap();
+            until(|| !fixture.control.borrow().is_empty()).await;
+            assert_eq!(fixture.events.borrow()[0]["detail"]["reason"], "disabled");
+            assert!(fixture.requests.borrow().is_empty());
+            root_feature.set(true);
+            composition.dispatch(dispatch()).unwrap();
+            until(|| fixture.control.borrow().len() == 2).await;
+            assert_eq!(fixture.requests.borrow().len(), 1);
+            assert_eq!(
+                fixture.events.borrow()[1]["detail"]["status"],
+                "outcome-unknown"
+            );
+            composition.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn schedules_only_the_source_chat_and_preserves_the_unknown_outcome() {
+    LocalSet::new().run_until(async {
+        let fixture = Rc::new(Fixture::default());
+        let controller = AgentScheduleController::new(fixture.context(), fixture.clone());
+        let command = parse_garcon_schedule("<garcon-schedule in=\"5m\" />").unwrap();
+        controller.request(source(), command);
+        until(|| !fixture.control.borrow().is_empty()).await;
+        assert_eq!(serde_json::to_value(&fixture.requests.borrow()[0]).unwrap(), json!({"chatId":SOURCE,"firstRun":{"type":"after","minutes":5},"intervalMinutes":null,"endAtUtc":null,"busyBehavior":"queue","prompt":"<garcon-schedule-action />"}));
+        let control = fixture.control.borrow();
+        let result = parse_garcon_command_result(&control[0].content).unwrap();
+        assert_eq!(serde_json::to_value(result).unwrap(), json!({"type":"agent-schedule-outcome","requestViewId":VIEW,"requestOrdinal":2,"status":"outcome-unknown","scheduleId":SCHEDULE}));
+    }).await;
+}
+
+impl ChatIdDiscoveryExecution for Fixture {
+    fn deliver_control_input(
+        &self,
+        _: &ChatIdDiscoveryRequest,
+        _: String,
+        _: CancellationToken,
+        on_control_run: Rc<dyn Fn(String)>,
+    ) -> LedgerResult<LocalBoxFuture<'static, LedgerResult<()>>> {
+        on_control_run("control-run".into());
+        Ok(Box::pin(async { Ok(()) }))
+    }
+}
+
+#[tokio::test]
+async fn suppresses_uncorrelated_markers_after_its_control_turn() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::default());
+            let controller = ChatIdDiscoveryController::new(ChatIdDiscoveryControllerOptions {
+                execution: fixture.clone(),
+                notices: fixture.clone(),
+                is_enabled: Rc::new(|| true),
+                on_error: None,
+            });
+            let mut input = ChatIdDiscoveryRequest {
+                chat_id: SOURCE.into(),
+                view_id: transcript_view_id(VIEW).unwrap(),
+                run_id: Some("initial-run".into()),
+                at: AT.into(),
+            };
+            controller.request(input.clone());
+            until(|| fixture.events.borrow().len() == 1).await;
+            input.run_id = Some("control-run".into());
+            controller.request(input.clone());
+            input.run_id = None;
+            controller.request(input);
+            tokio::task::yield_now().await;
+            assert_eq!(fixture.events.borrow().len(), 1);
+            assert_eq!(
+                fixture.events.borrow()[0]["detail"]["type"],
+                "chat-id-disclosure"
+            );
+        })
+        .await;
+}
+
+impl ChildTurnTerminals for Fixture {
+    fn wait_for_turn_terminal(
+        &self,
+        _: &str,
+        _: &str,
+        _: CancellationToken,
+    ) -> LocalBoxFuture<'static, LedgerResult<Option<ChildTurnReceipt>>> {
+        panic!("unexpected terminal observation")
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentStartSelection for Fixture {
+    async fn catalog(
+        &self,
+        agent_id: &str,
+        executor_id: &str,
+    ) -> LedgerResult<ModelCatalogResponse> {
+        assert_eq!((agent_id, executor_id), ("codex", EXECUTOR));
+        Ok(ModelCatalogResponse {
+            catalog: AgentCatalog {
+                agents: Vec::new(),
+                api_providers: Vec::new(),
+            },
+        })
+    }
+
+    fn resolve(
+        &self,
+        _: &ModelCatalogResponse,
+        _: &GarconStartAgentCommand,
+        _: &RemoteExecutionDefaults,
+        parent: &ChatRegistryEntry,
+    ) -> Result<ResolvedStartSelection, StartSelectionError> {
+        Ok(ResolvedStartSelection {
+            model_selection: ResolvedModelSelection {
+                model: parent.model.clone(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                model_protocol: None,
+            },
+            permission_mode: parent.permission_mode,
+            thinking_mode: parent.thinking_mode,
+            agent_settings: create_empty_agent_settings(&parent.agent_id),
+        })
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentStartCommands for Fixture {
+    async fn submit_agent_command_start_locked(
+        &self,
+        input: AgentStartRequest<'_>,
+        _: &CancellationToken,
+        _: f64,
+    ) -> Result<AcceptedAgentStart, AgentStartFailure> {
+        assert_eq!(
+            (input.parent_chat_id, input.executor_id, input.project_path),
+            (SOURCE, EXECUTOR, "/fixture")
+        );
+        assert_eq!(input.selection.model_selection.model, "fixture-model");
+        let snapshot = input.transcript_snapshot.unwrap();
+        assert_eq!(
+            (
+                snapshot.source_chat_id,
+                snapshot.view_id.as_str(),
+                snapshot.ordinal
+            ),
+            (SOURCE, VIEW, 2)
+        );
+        self.next_view.set(true);
+        let started = self.start.clone();
+        Ok(AcceptedAgentStart {
+            turn_id: "fixture-turn".into(),
+            start: Box::new(move || started.set(true)),
+        })
+    }
+}
+
+#[tokio::test]
+async fn opens_the_accepted_gate_even_if_parent_reporting_is_stale() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let mut new = NewChatRegistryEntry::new(id(SOURCE), "codex".into(), "fixture-model".into(), "/fixture".into(), ChatPreambleSelection { revision: 0, ordered_preamble_ids: Vec::new() });
+        new.entry.executor_id = OptionalNullable::some(EXECUTOR.into());
+        registry.add_chat(new).unwrap();
+        let fixture = Rc::new(Fixture::default());
+        let controller = AgentStartController::new(AgentStartControllerOptions {
+            context: fixture.context(), registry, selection: fixture.clone(), commands: fixture.clone(),
+            execution_defaults: Rc::new(|| RemoteExecutionDefaults { global: default_execution_defaults(), by_agent: Default::default() }),
+            chat_ids: Rc::new(ChatIdAllocator::new(Rc::new(ManualClock::new(1_000_000_001_000)))),
+            turns: fixture.clone(),
+                new_id: Rc::new(|| "fixture-id".into()),
+        });
+        controller.request(source(), parse_garcon_start_agent("<garcon-start-agent ref=\"fixture\" async=\"true\" fork=\"true\">\nfixture\n</garcon-start-agent>").unwrap());
+        until(|| fixture.start.get()).await;
+        assert!(fixture.events.borrow().is_empty());
+        assert!(fixture.control.borrow().is_empty());
+    }).await;
+}
+
+#[async_trait(?Send)]
+impl AgentResumeCommands for Fixture {
+    async fn submit_agent_command_resume_locked(
+        &self,
+        _: AgentResumeRequest<'_>,
+        _: &CancellationToken,
+        _: f64,
+    ) -> Result<String, AgentResumeFailure> {
+        panic!("unexpected resume")
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentStopCommands for Fixture {
+    async fn submit_agent_command_stop_locked(
+        &self,
+        input: AgentStopRequest<'_>,
+        _: &CancellationToken,
+    ) -> LedgerResult<()> {
+        assert_eq!(input.chat_id, TARGET);
+        self.stop_remove.set(input.remove);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn rejects_non_delegated_resume_and_only_stops_a_direct_child() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let mut new = NewChatRegistryEntry::new(
+                id(TARGET),
+                "codex".into(),
+                "fixture-model".into(),
+                "/fixture".into(),
+                ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids: Vec::new(),
+                },
+            );
+            new.entry.parent_chat_id = Some(id(SOURCE));
+            registry.add_chat(new).unwrap();
+            let fixture = Rc::new(Fixture::default());
+            let starts = AgentResumeController::new(
+                fixture.context(),
+                registry.clone(),
+                fixture.clone(),
+                fixture.clone(),
+                Rc::new(|| "fixture-request".into()),
+            );
+            starts.request(
+                source(),
+                parse_garcon_resume_agent(&format!(
+                    "<garcon-resume-agent ref=\"fixture\" chat-id=\"{OTHER}\">\nfixture\n</garcon-resume-agent>"
+                ))
+                .unwrap(),
+            );
+            let stops = AgentStopController::new(fixture.context(), registry, fixture.clone());
+            stops.request(
+                source(),
+                parse_garcon_stop_agent(&format!(
+                    "<garcon-stop-agent chat-id=\"{SOURCE}\" remove=\"true\" />"
+                ))
+                .unwrap(),
+            );
+            stops.request(
+                source(),
+                parse_garcon_stop_agent(&format!(
+                    "<garcon-stop-agent chat-id=\"{TARGET}\" remove=\"true\" />"
+                ))
+                .unwrap(),
+            );
+            until(|| fixture.stop_remove.get() && !fixture.control.borrow().is_empty()).await;
+            assert_eq!(
+                fixture.events.borrow()[0]["detail"]["reason"],
+                "not-delegated"
+            );
+        })
+        .await;
+}

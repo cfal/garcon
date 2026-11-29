@@ -18,6 +18,7 @@ use garcon_agents_common::{
     },
     lifecycle::process_exit_fence::DEFAULT_TIMINGS,
 };
+use garcon_base::errors::NamedError;
 use garcon_contract::{chat_modes::PermissionMode, chat_types::ChatMessage};
 use garcon_interface::{
     host::AgentEnvironmentReader,
@@ -28,6 +29,7 @@ use garcon_interface::{
 use garcon_js::{Clock, ManualClock};
 use serde_json::json;
 use tokio::{fs, io::AsyncWriteExt, process::Command, task::LocalSet, time::timeout};
+use tokio_util::sync::CancellationToken;
 
 const ID: &str = "T-00000000-0000-4000-8000-000000000001";
 
@@ -175,4 +177,38 @@ async fn replays_the_export_and_preserves_one_shot_exit_diagnostics() {
             .to_string(),
         "Amp command failed with code 9: Synthetic diagnostic"
     );
+}
+
+#[tokio::test]
+async fn cancelling_an_in_flight_export_returns_an_abort_error() {
+    let root = tempfile::tempdir().unwrap();
+    let host = conformance_host("amp", root.path()).unwrap();
+    let runtime = AmpCliRuntime::new(
+        config(root.path()).await,
+        host.logger,
+        Rc::new(ManualClock::new(0)),
+        DEFAULT_TIMINGS,
+    );
+    let signal = CancellationToken::new();
+    let cwd = root.path().to_str().unwrap();
+    let started = root.path().join("export-started");
+    let cancel = async {
+        while !fs::try_exists(&started).await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        signal.cancel();
+    };
+    let (result, ()) = timeout(Duration::from_secs(5), async {
+        tokio::join!(
+            runtime.export_thread("cancel-export", cwd, Some(&signal)),
+            cancel
+        )
+    })
+    .await
+    .expect("the child started and the export observed cancellation");
+    let error = result.unwrap_err();
+    let error = error.downcast_ref::<NamedError>().unwrap();
+    assert_eq!(error.name, "AbortError");
+    assert_eq!(error.message, "The operation was aborted.");
+    assert_eq!(error.code, None);
 }

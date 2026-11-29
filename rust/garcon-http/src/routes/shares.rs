@@ -1,5 +1,9 @@
 //! Share publication, status, revocation and the public JSON snapshot.
 
+mod page;
+
+pub use page::{SharedPageOptions, create_shared_page_routes};
+
 use std::{borrow::Cow, error::Error, rc::Rc};
 
 use garcon_base::{

@@ -1,9 +1,14 @@
+pub mod agent_turn_receipt;
 pub mod api_providers;
 pub mod auth;
+pub mod chat_boards;
+pub mod chat_canvases;
+pub mod chat_commands;
 pub mod chat_details;
 pub mod chat_export;
 pub mod chat_messages;
 pub mod chat_rows;
+pub mod chat_search_routes;
 pub mod chat_snapshot;
 pub mod chats;
 pub mod combined_messages;

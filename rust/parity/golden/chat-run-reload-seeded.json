@@ -1,0 +1,601 @@
+{
+  "scenario": "chat-run-reload-seeded",
+  "cases": [
+    {
+      "name": "reject-invalid-run",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "clientRequestId is required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/run"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "receipt-missing-query",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "chatId and turnId are required",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "receipt-unknown-turn",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Turn receipt not found",
+            "errorCode": "TURN_RECEIPT_NOT_FOUND",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId=unknown"
+        },
+        "status": 404
+      },
+      "noise": []
+    },
+    {
+      "name": "target",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "success": true,
+            "transcriptViewId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/rows?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-stale-run",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Transcript view foreign-view was replaced by {{uuid}}",
+            "errorCode": "STALE_TRANSCRIPT_VIEW",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/run"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-reload-unknown-chat",
+      "expected": {
+        "close": null,
+        "frames": [
+          {
+            "chatId": "1000000000000002",
+            "clientRequestId": "unknown",
+            "code": "SESSION_NOT_FOUND",
+            "message": "Chat not found: 1000000000000002",
+            "requestType": "chat-reload",
+            "retryable": false,
+            "type": "client-request-error"
+          }
+        ],
+        "opened": true,
+        "protocol": "garcon-v1",
+        "refusal": null,
+        "request": {
+          "auth": "token",
+          "path": "/ws",
+          "protocols": [
+            "(default)"
+          ]
+        }
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-reload-before-session",
+      "expected": {
+        "close": null,
+        "frames": [
+          {
+            "chatId": "1000000000000001",
+            "clientRequestId": "no-session",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "1000000000000001",
+            "clientRequestId": "no-session",
+            "code": "HISTORY_LOAD_FAILED",
+            "message": "This chat has no native history available to reload.",
+            "requestType": "chat-reload",
+            "retryable": false,
+            "type": "client-request-error"
+          }
+        ],
+        "opened": true,
+        "protocol": "garcon-v1",
+        "refusal": null,
+        "request": {
+          "auth": "token",
+          "path": "/ws",
+          "protocols": [
+            "(default)"
+          ]
+        }
+      },
+      "noise": []
+    },
+    {
+      "name": "run",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "fixture-run",
+            "commandType": "agent-run",
+            "lineage": null,
+            "parentChatId": null,
+            "status": "accepted",
+            "success": true,
+            "turnId": "{{uuid}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "location": "/tools/garcon/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{uuid}}",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/run"
+        },
+        "status": 202
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-concurrent-run",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "control": {
+              "queue": {
+                "entries": [],
+                "pause": null,
+                "recentlyDispatched": [],
+                "reorderRevision": 0,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": null,
+              "version": 0
+            },
+            "error": "Another chat turn already owns execution",
+            "errorCode": "SESSION_BUSY",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/run"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "create-during-run",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "queue-command",
+            "commandType": "queue-entry-create",
+            "control": {
+              "queue": {
+                "entries": [
+                  {
+                    "attachments": [],
+                    "content": "Synthetic queued prompt",
+                    "createdAt": "{{timestamp}}",
+                    "id": "{{uuid}}",
+                    "kind": "turn",
+                    "revision": 1,
+                    "updatedAt": "{{timestamp}}"
+                  }
+                ],
+                "pause": null,
+                "recentlyDispatched": [],
+                "reorderRevision": 0,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "entryId": "{{uuid}}",
+            "status": "accepted",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/queue/entries"
+        },
+        "status": 202
+      },
+      "noise": []
+    },
+    {
+      "name": "duplicate-create-during-run",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "queue-command",
+            "commandType": "queue-entry-create",
+            "control": {
+              "queue": {
+                "entries": [
+                  {
+                    "attachments": [],
+                    "content": "Synthetic queued prompt",
+                    "createdAt": "{{timestamp}}",
+                    "id": "{{uuid}}",
+                    "kind": "turn",
+                    "revision": 1,
+                    "updatedAt": "{{timestamp}}"
+                  }
+                ],
+                "pause": null,
+                "recentlyDispatched": [],
+                "reorderRevision": 0,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "entryId": "{{uuid}}",
+            "status": "duplicate",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/queue/entries"
+        },
+        "status": 202
+      },
+      "noise": []
+    },
+    {
+      "name": "delete-during-run",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "delete-queue-command",
+            "commandType": "queue-entry-delete",
+            "control": {
+              "queue": {
+                "entries": [],
+                "pause": null,
+                "recentlyDispatched": [],
+                "reorderRevision": 0,
+                "steeringEntryId": null
+              },
+              "serverInstanceId": "{{uuid}}",
+              "updatedAt": "{{timestamp}}",
+              "version": 2
+            },
+            "entryId": "{{create-during-run.body.entryId}}",
+            "status": "accepted",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "DELETE",
+          "path": "/api/v1/chats/queue/entries"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "completed-receipt",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "fixture-run",
+            "output": {
+              "availability": "available",
+              "completeness": "complete",
+              "text": "Synthetic assistant reply"
+            },
+            "settledAt": "{{timestamp}}",
+            "state": "completed",
+            "turnId": "{{run.body.turnId}}",
+            "updatedAt": "{{timestamp}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{run.body.turnId}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "retry-run",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "fixture-run",
+            "commandType": "agent-run",
+            "lineage": null,
+            "parentChatId": null,
+            "status": "duplicate",
+            "success": true,
+            "turnId": "{{run.body.turnId}}"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "location": "/tools/garcon/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{run.body.turnId}}",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/run"
+        },
+        "status": 202
+      },
+      "noise": []
+    },
+    {
+      "name": "conflicting-retry",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "clientRequestId was reused with different payload",
+            "errorCode": "IDEMPOTENCY_CONFLICT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/chats/run"
+        },
+        "status": 409
+      },
+      "noise": []
+    },
+    {
+      "name": "reload",
+      "expected": {
+        "close": null,
+        "frames": [
+          {
+            "chatId": "1000000000000001",
+            "clientRequestId": "reload",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "1000000000000001",
+            "clientRequestId": "reload",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "1000000000000001",
+            "clientRequestId": "reload",
+            "phase": "saving",
+            "rows": 2,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "1000000000000001",
+            "clientRequestId": "reload",
+            "hasMore": false,
+            "lastOrdinal": 3,
+            "messages": [
+              {
+                "message": {
+                  "content": "Synthetic prompt",
+                  "timestamp": "{{timestamp}}",
+                  "type": "user-message"
+                },
+                "ordinal": 2
+              },
+              {
+                "message": {
+                  "content": "Synthetic assistant reply",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 3
+              }
+            ],
+            "nextBeforeOrdinal": null,
+            "pageNewestOrdinal": 3,
+            "pageOldestOrdinal": 2,
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-reloaded"
+          }
+        ],
+        "opened": true,
+        "protocol": "garcon-v1",
+        "refusal": null,
+        "request": {
+          "auth": "token",
+          "path": "/ws",
+          "protocols": [
+            "(default)"
+          ]
+        }
+      },
+      "noise": []
+    },
+    {
+      "name": "old-view-stale",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Transcript view changed while paging",
+            "errorCode": "STALE_TRANSCRIPT_VIEW",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{target.body.transcriptViewId}}"
+        },
+        "status": 409
+      },
+      "noise": []
+    }
+  ]
+}
