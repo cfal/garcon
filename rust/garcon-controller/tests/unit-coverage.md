@@ -12,7 +12,7 @@ every title by name.
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
-| server/controller/__tests__/architecture-budgets.test.js | 4 | unreviewed |  |
+| server/controller/__tests__/architecture-budgets.test.js | 4 | not applicable | All four titles count TypeScript files or lines against reviewed TypeScript limits, including a TypeScript-only grandfather list and chat-execution footprint. Those numeric limits and paths do not transfer to Rust; the Rust crate boundaries are documented in `rust/RULES.md`. |
 | server/controller/__tests__/config.test.js | 21 | recording | `tests/cases/config` (176 cases) includes the full flag-vs-environment fixture in `tests/oracles/config.cases.ts`, replayed by `tests/config.rs::recorded_configuration_cases_match`. The same Rust file pins the other configuration behaviors. |
 | server/controller/__tests__/error-codes.test.js | 3 | tests | garcon-contract `src/error_codes.rs::registry_has_no_duplicate` and `recognizes_registered_codes`; `tests/recorded_cases.rs::error_codes_cases_match` exercises the registry parser across the Bun recording. |
 | server/controller/__tests__/execution-control-plane.test.js | 2 | unreviewed |  |
