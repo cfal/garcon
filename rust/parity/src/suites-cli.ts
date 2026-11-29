@@ -13,6 +13,7 @@ import { evidencePath, writeSuiteReport } from './suite-evidence.js';
 import { compareSuite, hasStackEvidence, originalOnlyKey, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, loadSuiteTraces, trackTraceRegressions } from './suite-trace-check.js';
 import { readTraces } from './traces.js';
+import { STARTUP_SEARCH_STATUS } from './trace-unstable.js';
 
 const lanes = {
   local: 'in-process',
@@ -196,6 +197,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     const rows = [];
     const details = [];
     let different = false;
+    let startupExcluded = false;
     try {
       for (const lane of selectedLanes) {
         const traces = await loadSuiteTraces(repoRoot, lane);
@@ -211,12 +213,15 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           const location = `${lane} ${suite}`;
           let traceFailed = false;
           let traceRegression = false;
+          const startupFrames = { left: 0, right: 0 };
           const run = async (side: 'left' | 'right', stack: Stack, env: NodeJS.ProcessEnv): Promise<SuiteRun> => {
             if (!traces?.goldens.has(suite)) return runSuite(cwd, file, xml, env);
             const traceDir = join(directory, 'trace');
             await rm(traceDir, { recursive: true, force: true });
-            const result = await runSuite(cwd, file, xml, { ...env, GARCON_TEST_TRACE_DIR: traceDir, GARCON_TEST_TRACE_STABLE_BROADCASTS: '1' });
-            const actual = await readTraces(traceDir, 'jsonl', true);
+            const result = await runSuite(cwd, file, xml, { ...env, GARCON_TEST_TRACE_DIR: traceDir });
+            const excluded = { startupSearchStatus: 0 };
+            const actual = await readTraces(traceDir, 'jsonl', true, excluded);
+            startupFrames[side] = excluded.startupSearchStatus;
             const comparison = compareSuiteTrace(suite, traces, actual, stack[0]);
             const tracked = trackTraceRegressions(comparison, suite, traces, stack[0]);
             counters.traced += comparison.total;
@@ -245,6 +250,12 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           };
           const before = await run('left', left, leftEnv);
           const after = await run('right', right, rightEnv);
+          if (traces?.goldens.has(suite)) {
+            startupExcluded ||= startupFrames.left + startupFrames.right > 0;
+            if (startupFrames.left || startupFrames.right) {
+              details.push(`TRACE EXCLUSION ${location}: startup search status frames left out, left ${startupFrames.left}, right ${startupFrames.right}.`);
+            }
+          }
           const tests = originalOnly.get(file);
           const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined,
             hasStackEvidence(before, after, left, right));
@@ -269,7 +280,9 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
-    const report = [`Stacks (controller, worker, CLI): left=${left.join(',')}; right=${right.join(',')}. Bun ${Bun.version}.`, '',
+    const report = [`Stacks (controller, worker, CLI): left=${left.join(',')}; right=${right.join(',')}. Bun ${Bun.version}.`,
+      ...(startupExcluded ? [`The projection leaves out the startup search status frame (${STARTUP_SEARCH_STATUS.reason}); its publication is pinned by ${STARTUP_SEARCH_STATUS.pinnedBy.join(' and ')}.`] : []),
+      '',
       '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | In-process (TypeScript only) files | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both | Traced tests | Files with open trace regressions | Open trace regressions | New or stale trace regressions |',
       '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
     await writeSuiteReport(repoRoot, report, selectors, values.report, values.evidence);

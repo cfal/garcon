@@ -2,9 +2,14 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { junitTestIdentity, parseJunit } from '../../compare-junit.js';
 import { compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, type Traces } from '../traces.js';
 import { contractHeaders } from '../capture.js';
-import { traceGroup } from '../trace-unstable.js';
+import { runSuite } from '../suites-cli.js';
+import type { TraceRecord } from '../trace-sink.js';
+import { namedTracePattern } from '../traces-cli.js';
+import { STARTUP_SEARCH_STATUS, traceGroup } from '../trace-unstable.js';
+import type { Json } from '../wildcard.js';
 
 test('records contract response headers without incidental headers', () => {
   expect(contractHeaders(new Headers({
@@ -43,6 +48,62 @@ test('orders HTTP and replies separately from arrival within each chat and event
       broadcasts: { 'chat-1 > changed': ['earlier', 'later'], 'chat-2 > changed': ['other chat'] },
     },
   });
+});
+
+test('leaves out the startup search status frame and keeps every later search status in order', () => {
+  const search = STARTUP_SEARCH_STATUS.group;
+  const chat = traceGroup('1234567890123456', 'chat-messages');
+  const status = (phase: string, total = 0): Json => ({
+    type: 'transcript-search-status', status: {
+      version: 1, phase, chats: { total, indexed: 0, pending: 0, failed: 0, unindexed: 0 },
+      queuedJobs: 0, backlogRows: 0, resync: null, activeChat: null, lastErrorCode: null, updatedAt: '{{timestamp}}',
+    },
+  });
+  const exchange = (path: string, features?: Json): Json => ({
+    request: { method: features ? 'PUT' : 'GET', path }, status: 200, headers: {},
+    ...(features ? { requestBody: { kind: 'json', value: { features } } } : {}),
+  });
+  const disable = exchange('/api/v1/app/settings', { transcriptSearch: { enabled: false } });
+  const records: TraceRecord[] = [
+    { test: 'one', order: 0, stream: 'broadcasts', group: search, socket: 1, value: status('disabled') },
+    { test: 'one', order: 1, stream: 'http', socket: 1, value: disable },
+    { test: 'one', order: 2, stream: 'broadcasts', group: search, socket: 1, value: status('disabled') },
+    // A late socket whose first status answers its own settings update keeps that status.
+    { test: 'one', order: 3, stream: 'http', socket: 2, value: disable },
+    { test: 'one', order: 4, stream: 'broadcasts', group: search, socket: 2, value: status('disabled') },
+    // An unrelated settings update and a search read publish nothing, so the next status is the startup frame.
+    { test: 'one', order: 5, stream: 'http', socket: 3, value: exchange('/api/v1/app/settings', { agentCommands: {} }) },
+    { test: 'one', order: 6, stream: 'http', socket: 3, value: exchange('/api/v1/chats/search/status') },
+    { test: 'one', order: 7, stream: 'broadcasts', group: search, socket: 3, value: status('disabled') },
+    { test: 'one', order: 8, stream: 'broadcasts', group: search, socket: 4, value: status('ready') },
+    { test: 'one', order: 9, stream: 'broadcasts', group: search, socket: 4, value: status('disabled') },
+    { test: 'two', order: 10, stream: 'broadcasts', group: search, socket: 1, value: status('disabled') },
+    { test: 'two', order: 11, stream: 'broadcasts', group: chat, socket: 1, value: { type: 'chat-messages' } },
+    { test: 'two', order: 12, stream: 'broadcasts', group: search, socket: 2, value: status('disabled', 1) },
+    { test: 'two', order: 13, stream: 'broadcasts', group: search, socket: 2, value: status('disabled') },
+    { test: 'three', order: 14, stream: 'broadcasts', group: search, value: status('disabled') },
+    { test: 'four', order: 15, stream: 'http', value: {
+      request: { method: 'POST', path: '/api/v1/chats/search/rebuild' }, status: 200,
+    } },
+    { test: 'four', order: 16, stream: 'broadcasts', group: search, value: status('disabled') },
+  ];
+  const excluded = { startupSearchStatus: 0 };
+  expect(groupTrace(records, true, excluded)).toEqual({
+    one: {
+      broadcasts: { [search]: { 1: [status('disabled')], 2: [status('disabled')], 4: [status('ready'), status('disabled')] } },
+      broadcastOrder: {},
+    },
+    two: {
+      broadcasts: { [chat]: { 1: [{ type: 'chat-messages' }] }, [search]: { 2: [status('disabled', 1), status('disabled')] } },
+      broadcastOrder: { 1: { 1234567890123456: [{ type: 'chat-messages' }] } },
+    },
+    three: { broadcasts: {}, broadcastOrder: {} },
+    four: { broadcasts: { [search]: { 1: [status('disabled')] } }, broadcastOrder: {} },
+  });
+  expect(excluded.startupSearchStatus).toBe(4);
+  const full = groupTrace(records) as Record<string, { http: Json[]; broadcasts: Record<string, Json[]> }>;
+  expect(full.one?.broadcasts[search]).toEqual([status('disabled'), status('disabled'), status('ready'), status('disabled')]);
+  expect(full.one?.http).toHaveLength(4);
 });
 
 test('matches stable values and wildcards but reports order and shape differences', () => {
@@ -159,7 +220,8 @@ test('names traces under conditional and parameterized describes', async () => {
   const repoRoot = resolve(import.meta.dir, '../../../..');
   const suite = 'rust/parity/src/__tests__/fixtures/trace-describe.suite.ts';
   try {
-    const run = Bun.spawn([process.execPath, 'test', `./${suite}`], {
+    const report = join(directory, 'outcomes.xml');
+    const run = Bun.spawn([process.execPath, 'test', '--reporter=junit', `--reporter-outfile=${report}`, `./${suite}`], {
       cwd: repoRoot,
       env: { ...process.env, GARCON_TEST_TRACE_DIR: directory },
       stdout: 'ignore',
@@ -168,13 +230,47 @@ test('names traces under conditional and parameterized describes', async () => {
     const [code, error] = await Promise.all([run.exited, new Response(run.stderr).text()]);
     expect({ code, error }).toMatchObject({ code: 0 });
     const traces = await readTraces(directory, 'jsonl');
-    expect(Object.keys(traces.get(suite) ?? {}).sort()).toEqual([
+    const names = Object.keys(traces.get(suite) ?? {}).sort();
+    expect(names).toEqual([
       'if > same',
+      'properties > permission=false (one %s)',
+      'properties > permission=true (two)',
+      'properties > unresolved $missing first',
+      'properties > unresolved $missing second',
       'row first > skipIf > same',
       'row second > skipIf > same',
+      'specifiers > 0 first 2 3.5 %j %%',
+      'specifiers > 1 %s %i 4 %j %%',
       'todoIf > same',
     ]);
+    // Bun writes nested describe paths in another order, so only single-level describes share a label.
+    const parameterized = /^(?:properties|specifiers) > /;
+    const junitNames = [...parseJunit(await Bun.file(report).text()).keys()]
+      .map(key => junitTestIdentity(key).slice(1).filter(Boolean).join(' > '))
+      .filter(name => parameterized.test(name));
+    expect(junitNames.sort()).toEqual(names.filter(name => parameterized.test(name)));
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('a replay pattern selects exactly the named trace as Bun filters titles', async () => {
+  const repoRoot = resolve(import.meta.dir, '../../../..');
+  const suite = 'rust/parity/src/__tests__/fixtures/trace-describe.suite.ts';
+  // Bun lists a nested describe path innermost first in JUnit, so the title segments are compared as a set.
+  const segments = (label: string) => label.split(' > ').sort();
+  for (const name of ['properties > permission=true (two)', 'properties > unresolved $missing second', 'row second > skipIf > same']) {
+    const directory = await mkdtemp(join(tmpdir(), 'parity-trace-fixture-'));
+    try {
+      const run = await runSuite(repoRoot, suite, join(directory, 'selected.xml'),
+        { ...process.env, GARCON_TEST_TRACE_DIR: directory }, undefined, namedTracePattern(name));
+      expect(run.error).toBeUndefined();
+      const passed = [...run.outcomes].filter(([, group]) => group.includes('pass'))
+        .map(([key]) => junitTestIdentity(key).slice(1).filter(Boolean).join(' > '));
+      expect(passed.map(segments)).toEqual([segments(name)]);
+      expect(Object.keys((await readTraces(directory, 'jsonl', true)).get(suite) ?? {})).toEqual([name]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   }
 });

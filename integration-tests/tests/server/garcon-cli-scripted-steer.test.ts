@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { userContents } from '../../support/chat-assertions.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
-import { cliCommand, cliConnectionArguments, withCliFixture } from '../../support/cli-fixture.js';
+import { cliConnectionArguments, spawnCli, withCliFixture } from '../../support/cli-fixture.js';
 import { expectFinished, LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
 import {
@@ -20,8 +20,7 @@ function runCli(arguments_: string[]): Promise<{
   stdout: string;
   stderr: string;
 }> {
-  const child = Bun.spawn({
-    cmd: [...cliCommand(), ...arguments_],
+  const child = spawnCli(arguments_, {
     cwd: REPO_ROOT,
     env: cliEnvironment(),
     stdout: 'pipe',
