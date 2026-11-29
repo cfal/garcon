@@ -94,9 +94,6 @@ pub struct LocalExecutorContext<'a> {
     pub credentials: Rc<dyn AgentApiProviderReader>,
 }
 
-type StartLocal<'a> =
-    Box<dyn FnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>> + 'a>;
-
 pub(crate) const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub struct Controller {
@@ -114,18 +111,20 @@ pub struct Controller {
 
 /// Runs the native controller in the calling process.
 pub fn run_native(startup: NativeStartup, local: Rc<dyn ExecutionRuntimeApi>) -> ExitCode {
-    run_native_with_local(startup, |_| Ok(local))
+    run_native_with_local(startup, async move |_| Ok(local))
 }
 
 /// Builds Local on the controller's LocalSet after the workspace and provider
 /// policy are open and before the listener is bound.
 pub fn run_native_with_local(
     startup: NativeStartup,
-    start_local: impl FnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
+    start_local: impl AsyncFnOnce(
+        LocalExecutorContext<'_>,
+    ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
 ) -> ExitCode {
     let result = startup.0.and_then(|config| {
         if let Some(config) = config {
-            run_process(config, Box::new(start_local))
+            run_process(config, start_local)
         } else {
             print!("{HELP_TEXT}");
             Ok(())
@@ -140,7 +139,12 @@ pub fn run_native_with_local(
     }
 }
 
-fn run_process(config: ServerConfig, start_local: StartLocal<'_>) -> Result<(), Box<dyn Error>> {
+fn run_process(
+    config: ServerConfig,
+    start_local: impl AsyncFnOnce(
+        LocalExecutorContext<'_>,
+    ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
+) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -149,7 +153,9 @@ fn run_process(config: ServerConfig, start_local: StartLocal<'_>) -> Result<(), 
 
 async fn run_until_shutdown(
     config: ServerConfig,
-    start_local: StartLocal<'_>,
+    start_local: impl AsyncFnOnce(
+        LocalExecutorContext<'_>,
+    ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
 ) -> Result<(), Box<dyn Error>> {
     #[cfg(unix)]
     let shutdown_signal = {
@@ -185,12 +191,12 @@ impl Controller {
         config: ServerConfig,
         local: Rc<dyn ExecutionRuntimeApi>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::start_with_local(config, |_| Ok(local)).await
+        Self::start_with_local(config, async move |_| Ok(local)).await
     }
 
     pub async fn start_with_local(
         config: ServerConfig,
-        start_local: impl FnOnce(
+        start_local: impl AsyncFnOnce(
             LocalExecutorContext<'_>,
         ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
     ) -> Result<Self, Box<dyn Error>> {
@@ -199,7 +205,7 @@ impl Controller {
 
     async fn start_with_resources(
         config: ServerConfig,
-        start_local: impl FnOnce(
+        start_local: impl AsyncFnOnce(
             LocalExecutorContext<'_>,
         ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
         mut resources: ControllerResources,
@@ -347,7 +353,9 @@ async fn bind_controller(
     lease: &ControllerLease,
     shutting_down: Rc<Cell<bool>>,
     logger: &ScopedLogger,
-    start_local: impl FnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
+    start_local: impl AsyncFnOnce(
+        LocalExecutorContext<'_>,
+    ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
     resources: &mut ControllerResources,
 ) -> Result<BoundController, Box<dyn Error>> {
     let path = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
@@ -413,7 +421,8 @@ async fn bind_controller(
         config,
         workspace_dir: lease.workspace_dir(),
         credentials: providers.local_credentials(),
-    })?;
+    })
+    .await?;
     let chats = resources.chats.insert(
         start_chat_surface(ChatSurfaceOptions {
             workspace: lease.workspace_dir(),
@@ -527,6 +536,24 @@ async fn bind_controller(
             Rc::new(logger.clone()),
         );
     resources.model_catalog_subscriptions = Some(model_catalog_subscriptions);
+    let provider_routes = providers.routes(
+        &browser_sockets,
+        &model_catalog_cache,
+        Rc::new({
+            let registry = chats.registry();
+            let ownership = chats.ownership.clone();
+            let scheduled = scheduled.clone();
+            let reviews = features.reviews();
+            let settings = settings.clone();
+            move |id| {
+                registry.references_api_provider(id)
+                    || ownership.references_api_provider(id)
+                    || scheduled.references_api_provider(id)
+                    || reviews.references_api_provider(id)
+                    || settings.references_api_provider(id)
+            }
+        }),
+    );
     let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
         &chats.execution,
         providers.access(),
@@ -605,7 +632,7 @@ async fn bind_controller(
         &create_terminal_routes(chats.terminals.clone()),
         &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
         &provider_catalog_routes,
-        &providers.routes(&browser_sockets, &model_catalog_cache),
+        &provider_routes,
         &generation_routes,
         &folder_routes,
         &saved_search_routes,
@@ -755,7 +782,7 @@ mod tests {
                         config.port = occupied.local_addr().unwrap().port();
                     }
                     let local = Rc::new(DisposeProbe::default());
-                    let result = Controller::start_with_local(config, |_| {
+                    let result = Controller::start_with_local(config, async |_| {
                         match stage {
                             FailedStage::Artifacts => {
                                 std::fs::write(workspace.join("shares"), "not a directory")
@@ -766,7 +793,7 @@ mod tests {
                             }
                             FailedStage::Listener => {}
                         }
-                        Ok(local.clone())
+                        Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>)
                     })
                     .await;
                     assert!(result.is_err());
@@ -824,11 +851,14 @@ mod tests {
                 let resources = ControllerResources::default();
                 let closed = resources.closed.clone();
                 let local = Rc::new(DisposeProbe::default());
-                let error =
-                    Controller::start_with_resources(config, |_| Ok(local.clone()), resources)
-                        .await
-                        .err()
-                        .expect("the occupied listener port must fail startup");
+                let error = Controller::start_with_resources(
+                    config,
+                    async |_| Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>),
+                    resources,
+                )
+                .await
+                .err()
+                .expect("the occupied listener port must fail startup");
                 assert_eq!(
                     error.downcast_ref::<std::io::Error>().unwrap().kind(),
                     std::io::ErrorKind::AddrInUse,
@@ -870,10 +900,13 @@ mod tests {
                 let resources = ControllerResources::default();
                 let closed = resources.closed.clone();
                 let local = Rc::new(DisposeProbe::default());
-                let controller =
-                    Controller::start_with_resources(config, |_| Ok(local.clone()), resources)
-                        .await
-                        .unwrap();
+                let controller = Controller::start_with_resources(
+                    config,
+                    async |_| Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>),
+                    resources,
+                )
+                .await
+                .unwrap();
                 let (release, hold) = tokio::sync::oneshot::channel();
                 let (entered, started) = tokio::sync::oneshot::channel();
                 controller
