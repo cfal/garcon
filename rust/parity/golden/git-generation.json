@@ -1,0 +1,259 @@
+{
+  "scenario": "git-generation",
+  "cases": [
+    {
+      "name": "invalid-name",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid Git name suggestion request.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/generate-name"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-query",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Git body-routed requests do not accept query parameters",
+            "errorCode": "GIT_INVALID_INPUT",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/generate-name?executorId=local"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "invalid-commit-input",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Missing required parameters: project and files.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/generate-commit-message"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "bad-agent",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid agent.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/generate-commit-message"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "bad-reasoning-mode",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Invalid reasoning effort.",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/generate-commit-message"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "no-staged-changes",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "No staged changes found for selected files.",
+            "errorCode": "commit_message_no_staged_files",
+            "retryable": false,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/generate-commit-message"
+        },
+        "status": 400
+      },
+      "noise": []
+    },
+    {
+      "name": "stage-change",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "executorId": "local",
+            "instanceId": "{{uuid}}",
+            "success": true
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/stage-paths"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "unavailable-repository",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Executor is unavailable",
+            "errorCode": "EXECUTOR_UNAVAILABLE",
+            "retryable": true,
+            "success": false
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/generate-commit-message"
+        },
+        "status": 503
+      },
+      "noise": []
+    },
+    {
+      "name": "commit-message",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "directoryPrefix": "example.txt",
+            "message": "example.txt: fix(repo): record the staged change\n\nSynthetic detail."
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/generate-commit-message"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "branch-name",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "fixture-branch"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/git/generate-name"
+        },
+        "status": 200
+      },
+      "noise": []
+    }
+  ]
+}
