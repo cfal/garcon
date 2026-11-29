@@ -218,7 +218,7 @@ pub(crate) async fn read_path(build_dir: &Path, pathname: &str) -> Option<(PathB
     Some((path, Bytes::from(contents)))
 }
 
-async fn read_text(build_dir: &Path, pathname: &str) -> Option<String> {
+pub(crate) async fn read_text(build_dir: &Path, pathname: &str) -> Option<String> {
     let (_, bytes) = read_path(build_dir, pathname).await?;
     let text = String::from_utf8_lossy(&bytes);
     Some(match text.strip_prefix('\u{feff}') {

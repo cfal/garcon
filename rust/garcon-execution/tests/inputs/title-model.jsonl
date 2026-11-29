@@ -1,0 +1,6 @@
+{"fn":"titleModelQueryTrace","args":[{"persisted":{"enabled":false,"agentId":"synthetic","model":"manual-model"},"use":"automatic","ready":false}]}
+{"fn":"titleModelQueryTrace","args":[{"persisted":{"enabled":false,"agentId":"synthetic","model":"manual-model","executorId":"123e4567-e89b-42d3-a456-426614174000","apiProviderId":"profile","modelEndpointId":"endpoint","modelProtocol":"anthropic-messages","thinkingMode":"xhigh"},"use":"on-demand","ready":false}]}
+{"fn":"titleModelQueryTrace","args":[{"persisted":{"enabled":false},"use":"on-demand","ready":true}]}
+{"fn":"titleModelQueryTrace","args":[{"persisted":{"enabled":true},"use":"on-demand","ready":false}]}
+{"fn":"titleModelQueryTrace","args":[{"persisted":null,"use":"automatic","ready":true}]}
+{"fn":"titleModelQueryTrace","args":[{"persisted":{"enabled":true},"use":"automatic","ready":false}]}

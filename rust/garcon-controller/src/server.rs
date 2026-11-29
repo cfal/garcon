@@ -421,6 +421,10 @@ async fn bind_controller(
         workspace: lease.workspace_dir(),
         base_path: config.base_path.clone(),
         trust_proxy: config.trust_proxy_enabled,
+        shared_page: garcon_http::routes::shares::SharedPageOptions {
+            web_build_dir: PathBuf::from(&config.web_build_dir),
+            public_url: config.public_url.clone(),
+        },
         instance_id: runtime.identity.instance_id.clone(),
         local: local.clone(),
         config: executors.clone(),
@@ -510,6 +514,7 @@ async fn bind_controller(
             ),
             &create_ticket_routes(&tickets),
             &chats.routes,
+            &chats.search_routes,
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
             &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),
             &create_git_routes(chats.execution.manager.clone(), git_budget_ms),

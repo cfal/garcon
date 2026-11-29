@@ -1,6 +1,11 @@
-use std::error::Error;
+use std::{collections::HashSet, error::Error};
 
-use garcon_contract::chat_title_contracts::{CHAT_TITLE_MAX_BYTES, is_chat_title_within_limit};
+use garcon_contract::{
+    chat_id::ChatId,
+    chat_title_contracts::{
+        CHAT_TITLE_MAX_BYTES, fit_derived_chat_title, is_chat_title_within_limit,
+    },
+};
 use garcon_js::trim;
 use serde_json::Value;
 
@@ -59,6 +64,36 @@ impl SettingsStore {
             Ok(match update_name(settings, chat_id, trim(title))? {
                 Some(notification) => Mutation::Save(true, vec![notification]),
                 None => Mutation::Unchanged(true),
+            })
+        })
+        .await
+    }
+
+    pub async fn set_derived_session_name(
+        &self,
+        chat: &ChatId,
+        source: &ChatId,
+        list_chat_ids: impl FnOnce() -> Vec<ChatId>,
+        resolve_title: impl Fn(&ChatId, Option<&str>) -> String,
+    ) -> Result<String, Box<dyn Error>> {
+        self.mutate(|settings| {
+            let title_for =
+                |id: &ChatId| resolve_title(id, settings.chat_names[id.as_str()].as_str());
+            let source_title = title_for(source);
+            let occupied = list_chat_ids()
+                .iter()
+                .filter(|id| *id != chat)
+                .map(title_for)
+                .collect::<HashSet<_>>();
+            let mut suffix = 1;
+            let mut title = fit_derived_chat_title(&source_title, &format!(" ({suffix})"));
+            while occupied.contains(&title) {
+                suffix += 1;
+                title = fit_derived_chat_title(&source_title, &format!(" ({suffix})"));
+            }
+            Ok(match update_name(settings, chat, &title)? {
+                Some(notification) => Mutation::Save(title, vec![notification]),
+                None => Mutation::Unchanged(title),
             })
         })
         .await

@@ -16,6 +16,7 @@ use garcon_contract::{
         AgentRunCommandRequest, AgentTurnAcknowledgement, AgentTurnCommandResponse, CommandStatus,
         PermissionFallbackPolicy,
     },
+    chat_id::parse_chat_id,
     chat_modes::PermissionMode,
     chat_tag_mutations::{
         ApplyChatTagDeltaRequest, CHAT_TAG_ERROR_CODES, ChatTagSaveFailedCode,
@@ -23,6 +24,7 @@ use garcon_contract::{
     },
     error_codes::ErrorCode,
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
+    user_message_presentation::UserMessagePresentation,
 };
 use garcon_js::{OptionalNullable, json::Opaque};
 use garcon_ledger::store::TranscriptLedgerStore;
@@ -35,7 +37,8 @@ use crate::{
     chat_command_settlement::ChatCommandSettlement,
     command_ledger::{
         CommandLedger, CommandLedgerRecord, CommandLedgerStatus, LedgerAcceptInput,
-        PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key, command_payload_hash,
+        LedgerAcceptResult, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
+        command_payload_hash,
     },
     command_support::{
         CommandSupport, QuestionReplyInput, accepted_record, assert_content, assert_question_reply,
@@ -48,7 +51,7 @@ use crate::{
     turn_identity::TurnCommandType,
     types::{
         AcceptedDirectInput, AcceptedExecutionCommand, ChatExecutionCommands,
-        DirectInputScheduleOutcome, ExecutionOperationResult,
+        DirectInputPreparation, DirectInputScheduleOutcome, ExecutionOperationResult,
     },
 };
 
@@ -72,6 +75,16 @@ impl DiagnosticError for CommandExecutionControlError {
 #[derive(Debug, thiserror::Error)]
 #[error("Handoff input must go through the handoff command path")]
 pub struct RunRequiresHandoff;
+
+pub struct ScheduleAcceptedHttpRun {
+    pub content: String,
+    pub client_message_id: String,
+    pub options: RunAgentTurnOptions,
+    pub user_message_presentation: Option<UserMessagePresentation>,
+    pub admission_deadline: Option<f64>,
+    pub preparation: Option<Rc<dyn DirectInputPreparation>>,
+    pub handoff: bool,
+}
 
 pub struct SessionCommands {
     pub support: CommandSupport,
@@ -102,11 +115,15 @@ impl SessionCommands {
             .await
     }
 
-    async fn submit_direct_run_locked(
+    /// The caller holds the chat mutation lock and supplies its original deadline.
+    pub async fn submit_direct_run_locked(
         &self,
         input: AgentRunCommandRequest,
         deadline: f64,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        if input.handoff.is_some() {
+            return Err(RunRequiresHandoff.into());
+        }
         let chat_id = input.chat_id.as_str();
         self.support
             .assert_current_transcript_view(chat_id, &input.transcript_view_id)
@@ -130,13 +147,11 @@ impl SessionCommands {
             .ledger
             .get_record(&command_ledger_key("agent-run", chat_id, request))
             .await;
-        let response = if let Some(record) = replay_direct(existing, &payload)? {
-            self.schedule(record, true, &input, message, deadline)
-                .await?
+        let accepted = if let Some(record) = replay_direct(&self.support, existing, &payload)? {
+            LedgerAcceptResult::Duplicate { record }
         } else {
             self.assert_run_selection(&input)?;
-            let accepted = self
-                .ledger
+            self.ledger
                 .accept(&LedgerAcceptInput {
                     command_type: "agent-run".into(),
                     chat_id: chat_id.into(),
@@ -145,38 +160,58 @@ impl SessionCommands {
                     turn_id: Some((self.new_id)()),
                     entry_id: None,
                 })
-                .await?;
-            let (record, duplicate) = accepted_record(accepted)?;
-            self.schedule(record, duplicate, &input, message, deadline)
                 .await?
+        };
+        let accepted = self
+            .schedule_accepted_http_run_locked(
+                accepted,
+                ScheduleAcceptedHttpRun {
+                    content: input.command.clone(),
+                    client_message_id: message.into(),
+                    options: RunAgentTurnOptions {
+                        images: input.images.clone(),
+                        transcript_view_id: Some(input.transcript_view_id.clone()),
+                        excluded_resend_ordinals: run_exclusions(&input),
+                        command_type: Some(TurnCommandType::AgentRun),
+                        ..run_options_for_command(&input)
+                    },
+                    user_message_presentation: input.user_message_presentation.clone(),
+                    admission_deadline: Some(deadline),
+                    preparation: None,
+                    handoff: false,
+                },
+            )
+            .await?;
+        let response = AgentTurnCommandResponse {
+            accepted,
+            relationships: Default::default(),
+            chat: OptionalNullable::ABSENT,
         };
         Ok(self.apply_post_admission_tags(response, &input).await)
     }
 
-    async fn schedule(
+    /// Schedules a ledger acceptance while the caller holds the affected chat
+    /// locks. Fork and handoff supply their preparation; they project their own
+    /// response after admission.
+    pub async fn schedule_accepted_http_run_locked(
         &self,
-        record: CommandLedgerRecord,
-        mut duplicate: bool,
-        input: &AgentRunCommandRequest,
-        message: &str,
-        deadline: f64,
-    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        accepted: LedgerAcceptResult,
+        input: ScheduleAcceptedHttpRun,
+    ) -> ExecutionOperationResult<AgentTurnAcknowledgement> {
+        let (record, mut duplicate) = accepted_record(accepted)?;
         let turn = record
             .turn_id
             .clone()
             .filter(|turn| !turn.is_empty())
             .ok_or_else(|| format!("Agent turn command {} has no turnId", record.key))?;
-        let chat = input.chat_id.as_str();
+        let chat_id = parse_chat_id(&serde_json::Value::String(record.chat_id.clone()))?;
+        let chat = chat_id.as_str();
         if !duplicate || record.status == CommandLedgerStatus::Accepted {
             let options = RunAgentTurnOptions {
-                images: input.images.clone(),
                 client_request_id: Some(record.client_request_id.clone()),
-                client_message_id: Some(message.into()),
-                transcript_view_id: Some(input.transcript_view_id.clone()),
-                excluded_resend_ordinals: run_exclusions(input),
+                client_message_id: Some(input.client_message_id),
                 turn_id: Some(turn.clone()),
-                command_type: Some(TurnCommandType::AgentRun),
-                ..run_options_for_command(input)
+                ..input.options
             };
             let scheduled = self
                 .queue
@@ -188,41 +223,41 @@ impl SessionCommands {
                         turn_id: Some(turn.clone()),
                         entry_id: None,
                     },
-                    content: input.command.clone(),
+                    content: input.content,
                     options,
-                    user_message_presentation: input.user_message_presentation.clone(),
+                    user_message_presentation: input.user_message_presentation,
                     settlement: Rc::new(ChatCommandSettlement::new(self.ledger.clone())),
-                    admission_deadline: Some(deadline),
+                    admission_deadline: input.admission_deadline,
                     dispatch: None,
-                    preparation: None,
+                    preparation: input.preparation,
                 })
                 .await;
             match scheduled {
                 Ok(outcome) => duplicate |= outcome == DirectInputScheduleOutcome::Duplicate,
                 Err(error) => {
-                    return Err(
-                        with_current_execution_control(self.queue.as_ref(), chat, error).await,
-                    );
+                    return Err(with_current_execution_control(
+                        self.queue.as_ref(),
+                        chat,
+                        error,
+                        input.handoff,
+                    )
+                    .await);
                 }
             }
         }
-        Ok(AgentTurnCommandResponse {
-            accepted: AgentTurnAcknowledgement {
-                success: true,
-                command_type: record.command_type,
-                client_request_id: record.client_request_id,
-                chat_id: input.chat_id.clone(),
-                turn_id: turn,
-                accepted_at: record.accepted_at,
-                status: if duplicate {
-                    CommandStatus::Duplicate
-                } else {
-                    CommandStatus::Accepted
-                },
-                tag_mutation: None,
+        Ok(AgentTurnAcknowledgement {
+            success: true,
+            command_type: record.command_type,
+            client_request_id: record.client_request_id,
+            chat_id,
+            turn_id: turn,
+            accepted_at: record.accepted_at,
+            status: if duplicate {
+                CommandStatus::Duplicate
+            } else {
+                CommandStatus::Accepted
             },
-            relationships: Default::default(),
-            chat: OptionalNullable::ABSENT,
+            tag_mutation: None,
         })
     }
 
@@ -427,6 +462,7 @@ fn requested<'a>(input: &'a OptionalNullable<String>, stored: Option<&'a str>) -
 }
 
 fn replay_direct(
+    support: &CommandSupport,
     existing: Option<CommandLedgerRecord>,
     payload: &Opaque,
 ) -> ExecutionOperationResult<Option<CommandLedgerRecord>> {
@@ -444,29 +480,7 @@ fn replay_direct(
         {
             return Ok(None);
         }
-        if matches!(
-            record.status,
-            CommandLedgerStatus::Failed | CommandLedgerStatus::Rejected
-        ) {
-            let code = match record.error_code().map(String::as_str) {
-                Some("PREAMBLE_SLASH_COMMAND_BLOCKED") => {
-                    Some(ErrorCode::PREAMBLE_SLASH_COMMAND_BLOCKED)
-                }
-                Some("PREAMBLE_SELECTION_COMPOSITION_INVALID") => {
-                    Some(ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID)
-                }
-                _ => None,
-            };
-            let message = record
-                .error()
-                .map_or("The previous execution did not complete", String::as_str);
-            return Err(validation(
-                code.unwrap_or(ErrorCode::INTERNAL_ERROR),
-                message,
-                if code.is_some() { 422 } else { 409 },
-            )
-            .into());
-        }
+        support.throw_recorded_execution_failure(&record)?;
     }
     Ok(Some(record))
 }
@@ -475,6 +489,7 @@ async fn with_current_execution_control(
     queue: &dyn ChatExecutionCommands,
     chat: &str,
     error: Box<dyn Error>,
+    handoff: bool,
 ) -> Box<dyn Error> {
     if let Some(domain) = as_domain_error(&*error)
         && domain.code == ErrorCode::SESSION_BUSY
@@ -482,8 +497,16 @@ async fn with_current_execution_control(
     {
         return Box::new(CommandExecutionControlError {
             validation: CommandValidationError::new(
-                domain.code,
-                &domain.message,
+                if handoff {
+                    ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE
+                } else {
+                    domain.code
+                },
+                if handoff {
+                    "Agent handoff requires an idle chat with an empty queue."
+                } else {
+                    &domain.message
+                },
                 domain.status,
                 domain.retryable,
             ),

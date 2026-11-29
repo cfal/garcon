@@ -1,0 +1,6 @@
+{"fn":"shellQuote","args":[""]}
+{"fn":"shellQuote","args":["plain"]}
+{"fn":"shellQuote","args":["a'b''c'"]}
+{"fn":"shellQuote","args":["$HOME; $(echo 'text')\nnext line"]}
+{"fn":"shellQuote","args":["C:\\with space\\\"file\""]}
+{"fn":"shellQuote","args":["\u212a\ud83d\ude80\t\u0000"]}
