@@ -3,6 +3,8 @@ mod executor_routes;
 mod generation_routes;
 mod provider_catalog_routes;
 mod provider_utility_routes;
+#[cfg(test)]
+mod reverse_cli_startup_test;
 mod runtime_environment;
 mod unavailable_local_executor;
 
@@ -18,6 +20,7 @@ use garcon_base::server_runtime::{
     ServerListener, ServerRuntimeState, advertised_server_url, create_server_runtime_state,
     log_server_ready, publish_server_runtime, remove_server_runtime,
 };
+use garcon_base::subscription::Subscription;
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
@@ -32,13 +35,16 @@ use garcon_http::routes::chat_boards::create_chat_board_routes;
 use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
     auth::AuthRoutes,
+    chat_commands::create_fork_handoff_routes,
     create_edge_routes,
     executors::{create_executor_connection_routes, create_executor_management_routes},
     files::create_files_routes,
+    folders::create_folder_routes,
     gh::create_gh_routes,
     git::create_git_routes,
     project_resolution::create_project_resolution_routes,
     saved_searches::create_saved_search_routes,
+    session_name::create_session_name_routes,
     r#static::StaticRoutes,
     terminals::create_terminal_routes,
     tickets::create_ticket_routes,
@@ -95,6 +101,7 @@ pub struct Controller {
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     executor_changes: executor_routes::ExecutorChanges,
+    model_catalog_subscriptions: [Subscription; 2],
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
@@ -254,6 +261,7 @@ impl Controller {
             providers,
             executors,
             executor_changes,
+            model_catalog_subscriptions,
             tickets,
             boards,
             canvases,
@@ -299,6 +307,7 @@ impl Controller {
             providers,
             executors,
             executor_changes,
+            model_catalog_subscriptions,
             tickets,
             boards,
             canvases,
@@ -320,6 +329,8 @@ impl Controller {
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
         let reserved = self.chats.quiesce_execution();
+        self.providers.stop_observing();
+        drop(self.model_catalog_subscriptions);
         self.logger.info("server: shutting down...");
         self.listener_shutdown.cancel();
         self.browser_sockets.shutdown().await;
@@ -358,6 +369,7 @@ struct BoundController {
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     executor_changes: executor_routes::ExecutorChanges,
+    model_catalog_subscriptions: [Subscription; 2],
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
@@ -470,7 +482,9 @@ async fn bind_controller(
             move |executor_id| manager.upgrade()?.inbound_link(executor_id)
         })?);
         let settings = chats.settings.clone();
+        let folder_routes = create_folder_routes(&settings, clock.clone());
         let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
+        let session_name_routes = create_session_name_routes(&settings, chats.registry());
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
             &chats.execution,
             providers.access(),
@@ -483,11 +497,12 @@ async fn bind_controller(
             chats.execution.title_generator.clone(),
             config.trust_proxy_enabled,
         )?;
-        let model_catalog_cache = provider_catalog_routes::create_model_catalog_cache(
-            &chats.execution,
-            clock.clone(),
-            Rc::new(logger.clone()),
-        );
+        let (model_catalog_cache, model_catalog_subscriptions) =
+            provider_catalog_routes::create_model_catalog_cache(
+                &chats.execution.manager,
+                clock.clone(),
+                Rc::new(logger.clone()),
+            );
         let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
             &chats.execution,
             providers.access(),
@@ -546,6 +561,7 @@ async fn bind_controller(
             &provider_utility_routes,
             &create_ticket_routes(&tickets),
             &chats.routes,
+            &create_fork_handoff_routes(chats.fork_handoff.clone()),
             &chats.search_routes,
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
             &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),
@@ -555,7 +571,9 @@ async fn bind_controller(
             &provider_catalog_routes,
             &providers.routes(&browser_sockets, &model_catalog_cache),
             &generation_routes,
+            &folder_routes,
             &saved_search_routes,
+            &session_name_routes,
             &catalog_routes,
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),
@@ -598,10 +616,19 @@ async fn bind_controller(
             runtime_file,
             tickets,
             executor_sockets,
+            model_catalog_subscriptions,
         ))
     }
     .await;
-    let (router, listener, address, runtime_file, tickets, executor_sockets) = match bound {
+    let (
+        router,
+        listener,
+        address,
+        runtime_file,
+        tickets,
+        executor_sockets,
+        model_catalog_subscriptions,
+    ) = match bound {
         Ok(bound) => bound,
         Err(error) => {
             let reserved = chats.quiesce_execution();
@@ -633,6 +660,7 @@ async fn bind_controller(
         providers,
         executors,
         executor_changes,
+        model_catalog_subscriptions,
         tickets,
         boards,
         canvases,
@@ -651,6 +679,8 @@ async fn bind_listener(
         config.http_idle_timeout_seconds.0 as u8,
     )
     .await?;
+    #[cfg(test)]
+    reverse_cli_startup_test::pause_listener_bind().await;
     let address = listener.local_addr()?;
     let origin = config
         .runtime_origin
@@ -679,7 +709,7 @@ mod tests {
     use tokio::net::TcpStream;
     use tokio::task::LocalSet;
 
-    fn config(root: &Path) -> ServerConfig {
+    pub(super) fn config(root: &Path) -> ServerConfig {
         let args = vec![
             "--port=0".to_string(),
             "--base-path=/fixture".to_string(),
@@ -729,6 +759,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shutdown_waits_for_tracked_startup_work_before_disposing_local() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let local = Rc::new(DisposeProbe::default());
+                let controller = Controller::start(config(root.path()), local.clone())
+                    .await
+                    .unwrap();
+                let (release, held) = tokio::sync::oneshot::channel();
+                let (entered, started) = tokio::sync::oneshot::channel();
+                controller.chats.startup_tasks().spawn_local(async move {
+                    entered.send(()).unwrap();
+                    held.await.unwrap();
+                });
+                started.await.unwrap();
+                let mut shutdown = Box::pin(controller.shutdown());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(100), &mut shutdown)
+                        .await
+                        .is_err()
+                );
+                assert_eq!(local.0.get(), 0);
+                release.send(()).unwrap();
+                shutdown.await.unwrap();
+                assert_eq!(local.0.get(), 1);
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn publishes_readiness_state_before_serving_and_removes_it_on_shutdown() {
         LocalSet::new().run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -757,6 +819,29 @@ mod tests {
             assert!(!lock.exists());
             assert!(TcpStream::connect(addr).await.is_err());
         }).await;
+    }
+
+    #[tokio::test]
+    async fn stopping_model_catalog_observation_releases_both_callbacks() {
+        LocalSet::new()
+            .run_until(async {
+                let dir = tempfile::tempdir().unwrap();
+                let controller =
+                    Controller::start(config(dir.path()), Rc::new(UnavailableLocalExecutor))
+                        .await
+                        .unwrap();
+                let manager = controller.chats.execution.manager.clone();
+                let (cache, subscriptions) = provider_catalog_routes::create_model_catalog_cache(
+                    &manager,
+                    Rc::new(garcon_js::SystemClock),
+                    Rc::new(create_logger("test")),
+                );
+                assert_eq!(Rc::weak_count(&cache), 2);
+                drop(subscriptions);
+                assert_eq!(Rc::weak_count(&cache), 0);
+                controller.shutdown().await.unwrap();
+            })
+            .await;
     }
 
     #[tokio::test]

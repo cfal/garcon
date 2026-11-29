@@ -551,6 +551,7 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         &routes::chat_boards::create_chat_board_routes(&boards),
         &routes::chat_canvases::create_canvas_routes(&canvases),
         &routes::executors::create_executor_connection_routes(&executors, None, "/tools".into()),
+        &routes::folders::create_folder_routes(&settings, Rc::new(garcon_js::SystemClock)),
         &routes::preambles::create_preamble_routes(&catalogs.preambles),
         &routes::saved_searches::create_saved_search_routes(
             &settings,
@@ -656,6 +657,10 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "PATCH /api/v1/terminals",
             "DELETE /api/v1/terminals",
             "POST /api/v1/chats/combined-messages",
+            "POST /api/v1/chats/fork",
+            "POST /api/v1/chats/fork-run",
+            "POST /api/v1/chats/handoff-run",
+            "POST /api/v1/chats/agent-handoff",
             "POST /api/v1/chats/rows",
             "POST /api/v1/chats/search",
             "POST /api/v1/chats/search/navigate",
@@ -665,6 +670,7 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "PATCH /api/v1/executors/:executorId",
             "POST /api/v1/executors",
             "POST /api/v1/files/directories",
+            "PUT /api/v1/app/session-name",
             "PUT /api/v1/chats/last-selected",
             "PUT /api/v1/files/text",
         ])

@@ -10,7 +10,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-async-compression = { version = "0.4", features = ["tokio", "gzip", "zlib", "zstd"] }
 async-trait.workspace = true
 base64 = "0.23"
 bytes.workspace = true
@@ -43,6 +42,7 @@ tokio-util = { workspace = true, features = ["io", "rt"] }
 url.workspace = true
 uuid = { version = "1", features = ["v4"] }
 yawc = { version = "0.5.0", default-features = false, features = ["zlib"] }
+zstd = { version = "0.14", default-features = false }
 
 [dev-dependencies]
 garcon-cases.workspace = true

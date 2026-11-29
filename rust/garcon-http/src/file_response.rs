@@ -1,15 +1,19 @@
 //! Owns one open representation until the HTTP consumer finishes or disconnects.
 
-use std::{convert::Infallible, io, path::Path};
+use std::{
+    convert::Infallible,
+    io::{self, Write},
+    path::Path,
+};
 
-use async_compression::tokio::bufread::{GzipEncoder, ZlibEncoder, ZstdEncoder};
 use bytes::Bytes;
-use futures::TryStreamExt;
+use flate2::{Compress, Compression, FlushCompress, Status};
+use futures::{StreamExt, TryStreamExt, stream};
 use http_body_util::{BodyExt, Full, StreamBody, combinators::UnsyncBoxBody};
 use hyper::body::Frame;
 use tokio::{
     fs::File,
-    io::{AsyncRead, AsyncReadExt, AsyncSeekExt, BufReader, SeekFrom},
+    io::{AsyncRead, AsyncReadExt, AsyncSeekExt, SeekFrom},
 };
 use tokio_util::io::ReaderStream;
 
@@ -68,21 +72,97 @@ impl FileResponseBody {
         // the selected span. Hyper only polls it as the connection can write.
         let reader = self.file.take(length);
         Ok(match encoding {
-            Some(Encoding::Gzip) => stream_body(GzipEncoder::new(BufReader::with_capacity(
-                FILE_CHUNK_BYTES,
-                reader,
-            ))),
-            Some(Encoding::Deflate) => stream_body(ZlibEncoder::new(BufReader::with_capacity(
-                FILE_CHUNK_BYTES,
-                reader,
-            ))),
-            Some(Encoding::Zstd) => stream_body(ZstdEncoder::new(BufReader::with_capacity(
-                FILE_CHUNK_BYTES,
-                reader,
-            ))),
+            Some(encoding) => compressed_body(reader, encoding),
             None => stream_body(reader),
         })
     }
+}
+
+enum FileEncoder {
+    Deflate(Compress),
+    Zstd(zstd::stream::write::Encoder<'static, Vec<u8>>),
+}
+
+impl FileEncoder {
+    fn new(encoding: Encoding) -> io::Result<Self> {
+        let level = Compression::default();
+        Ok(match encoding {
+            Encoding::Gzip => Self::Deflate(Compress::new_gzip(level, 15)),
+            Encoding::Deflate => Self::Deflate(Compress::new(level, true)),
+            Encoding::Zstd => Self::Zstd(zstd::stream::write::Encoder::new(Vec::new(), 0)?),
+        })
+    }
+
+    fn encode(&mut self, input: &[u8]) -> io::Result<Vec<u8>> {
+        match self {
+            Self::Deflate(encoder) => deflate(encoder, input, FlushCompress::None),
+            Self::Zstd(encoder) => {
+                encoder.write_all(input)?;
+                Ok(std::mem::take(encoder.get_mut()))
+            }
+        }
+    }
+
+    fn finish(self) -> io::Result<Vec<u8>> {
+        match self {
+            Self::Deflate(mut encoder) => deflate(&mut encoder, &[], FlushCompress::Finish),
+            Self::Zstd(encoder) => encoder.finish(),
+        }
+    }
+}
+
+fn deflate(encoder: &mut Compress, input: &[u8], flush: FlushCompress) -> io::Result<Vec<u8>> {
+    let start = encoder.total_in();
+    let mut output = Vec::new();
+    loop {
+        output.reserve(FILE_CHUNK_BYTES);
+        let consumed = (encoder.total_in() - start) as usize;
+        let status = encoder.compress_vec(&input[consumed..], &mut output, flush)?;
+        if status == Status::StreamEnd
+            || (flush == FlushCompress::None && encoder.total_in() - start == input.len() as u64)
+        {
+            return Ok(output);
+        }
+    }
+}
+
+fn compressed_body(
+    reader: impl AsyncRead + Send + Unpin + 'static,
+    encoding: Encoding,
+) -> HttpResponseBody {
+    let reader = ReaderStream::with_capacity(reader, FILE_CHUNK_BYTES);
+    let chunks = stream::try_unfold(Some((reader, None)), move |state| async move {
+        let Some((mut reader, mut encoder)) = state else {
+            return Ok(None);
+        };
+        loop {
+            let input = reader.next().await.transpose()?;
+            // Offloads one input chunk at a time. A slow client holds encoder
+            // state, not a blocking thread or a queue of precompressed chunks.
+            let (next, output) = tokio::task::spawn_blocking(move || {
+                let mut encoder = match encoder {
+                    Some(encoder) => encoder,
+                    None => FileEncoder::new(encoding)?,
+                };
+                if let Some(input) = input {
+                    let output = encoder.encode(&input)?;
+                    Ok::<_, io::Error>((Some(encoder), output))
+                } else {
+                    Ok((None, encoder.finish()?))
+                }
+            })
+            .await??;
+            match next {
+                Some(next) if output.is_empty() => encoder = Some(next),
+                next => {
+                    let chunk = (!output.is_empty())
+                        .then(|| (Bytes::from(output), next.map(|next| (reader, Some(next)))));
+                    return Ok(chunk);
+                }
+            }
+        }
+    });
+    StreamBody::new(chunks.map_ok(Frame::data)).boxed_unsync()
 }
 
 fn stream_body(reader: impl AsyncRead + Send + 'static) -> HttpResponseBody {
@@ -146,6 +226,48 @@ mod tests {
             7,
             "nothing after the range was read"
         );
+    }
+
+    #[test]
+    fn streaming_compression_does_not_run_on_the_current_thread() {
+        tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let release = crate::asset_cache::occupy_only_blocking_thread().await;
+                static INPUT: [u8; FILE_CHUNK_BYTES * 2] = [b'a'; FILE_CHUNK_BYTES * 2];
+                let mut body = compressed_body(&INPUT[..], Encoding::Gzip);
+                let mut first = std::pin::pin!(body.frame());
+                assert!(futures::poll!(first.as_mut()).is_pending());
+                tokio::spawn(async {}).await.unwrap();
+                drop(release);
+                assert!(first.await.unwrap().unwrap().is_data());
+            });
+    }
+
+    #[tokio::test]
+    async fn every_streaming_encoding_preserves_the_selected_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("span.txt");
+        let bytes: Vec<_> = (0..(FILE_CHUNK_BYTES * 3))
+            .map(|index| (index.wrapping_mul(137) ^ (index >> 6)) as u8)
+            .collect();
+        tokio::fs::write(&path, &bytes).await.unwrap();
+        for encoding in [Encoding::Gzip, Encoding::Deflate, Encoding::Zstd] {
+            let body = FileResponseBody::open(&path)
+                .await
+                .unwrap()
+                .into_body(1, (bytes.len() - 2) as u64, Some(encoding))
+                .await
+                .unwrap();
+            let encoded = body.collect().await.unwrap().to_bytes();
+            assert_eq!(
+                encoding.decode(&encoded).unwrap(),
+                &bytes[1..bytes.len() - 1]
+            );
+        }
     }
 
     struct ObservedReader {

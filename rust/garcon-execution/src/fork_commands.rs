@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::domain_error::DomainError;
-use garcon_chats::{chat_list_projector::ChatListProjector, registry_contracts::ChatRegistryEntry};
+use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::{
     chat_command_contracts::{
         ForkChatCommandRequest, ForkChatResponse, ForkRunCommandRequest, ForkRunCommandResponse,
@@ -23,6 +23,7 @@ use crate::{
     attachment_admission::{
         AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
     },
+    command_chat_projection::CommandChatProjection,
     command_ledger::{
         CommandLedgerChange, CommandLedgerDetail, CommandLedgerStatus, CommandTerminalStatus,
         ForkPreparationPhase, ForkPreparationState, LedgerAcceptInput, LedgerAcceptResult,
@@ -49,7 +50,7 @@ mod tests;
 pub struct ForkCommands {
     pub session: Rc<SessionCommands>,
     pub fork: Rc<ForkChatService>,
-    pub projector: Rc<ChatListProjector>,
+    pub projector: Rc<CommandChatProjection>,
 }
 
 struct ForkSelection {
@@ -90,7 +91,7 @@ impl ForkCommands {
                         if duplicate && record.status == CommandLedgerStatus::Finished {
                             return Ok(ForkChatResponse {
                                 success: true,
-                                chat: project_command_chat(&this.projector, &input.chat_id)?,
+                                chat: this.projector.require_chat(&input.chat_id).await?.0,
                             });
                         }
                         Some(record.key)
@@ -134,7 +135,7 @@ impl ForkCommands {
                 result?;
                 Ok(ForkChatResponse {
                     success: true,
-                    chat: project_command_chat(&this.projector, &input.chat_id)?,
+                    chat: this.projector.require_chat(&input.chat_id).await?.0,
                 })
             })
             .await
@@ -267,7 +268,7 @@ impl ForkCommands {
         Ok(ForkRunCommandResponse {
             accepted,
             relationships: Default::default(),
-            chat: project_command_chat(&self.projector, &input.chat_id)?,
+            chat: self.projector.require_chat(&input.chat_id).await?.0,
         })
     }
 
@@ -344,24 +345,6 @@ impl ForkCommands {
             allow_handoff_fork: input.allow_handoff_fork.unwrap_or(false),
         })
     }
-}
-
-pub(crate) fn project_command_chat(
-    projector: &ChatListProjector,
-    chat: &ChatId,
-) -> ExecutionOperationResult<garcon_contract::chat_list::ChatListEntry> {
-    projector
-        .build_one(chat)?
-        .map(|entry| entry.0)
-        .ok_or_else(|| {
-            crate::command_validation_error::CommandValidationError::new(
-                ErrorCode::INTERNAL_ERROR,
-                format!("Session could not be projected after a successful command: {chat}"),
-                500,
-                true,
-            )
-            .into()
-        })
 }
 
 pub(crate) fn assert_agent_available(

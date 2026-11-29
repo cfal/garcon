@@ -6,7 +6,6 @@ use async_trait::async_trait;
 use garcon_base::log::{Logger, create_logger};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
-    chat_list_projector::ChatListProjector,
     metadata_store::MetadataIndex,
     preambles::boundary::{LifecyclePreambleBoundaryKind, create_preamble_boundary_binding},
     registry_contracts::ChatRegistryEntry,
@@ -30,15 +29,14 @@ use crate::{
     attachment_admission::{
         AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
     },
+    command_chat_projection::CommandChatProjection,
     command_ledger::{
         CommandLedgerStatus, LedgerAcceptInput, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
     },
     command_support::{assert_content, require_message_id, require_request_id, validation},
     directory::AgentDirectory,
     fork_chat::inherit_chat_presentation,
-    fork_commands::{
-        assert_agent_available, normalize_source_thinking, project_command_chat, source_chat,
-    },
+    fork_commands::{assert_agent_available, normalize_source_thinking, source_chat},
     session_commands::{ScheduleAcceptedHttpRun, SessionCommands},
     session_types::RunAgentTurnOptions,
     turn_identity::TurnCommandType,
@@ -54,7 +52,7 @@ pub struct SelfHandoffCommands {
     pub ownership: Rc<AgentOwnershipJournal>,
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
-    pub projector: Rc<ChatListProjector>,
+    pub projector: Rc<CommandChatProjection>,
     pub new_ownership_epoch: Option<Rc<dyn Fn() -> String>>,
 }
 
@@ -194,7 +192,7 @@ impl SelfHandoffCommands {
         Ok(ForkRunCommandResponse {
             accepted,
             relationships: Default::default(),
-            chat: project_command_chat(&self.projector, chat)?,
+            chat: self.projector.require_chat(chat).await?.0,
         })
     }
 }

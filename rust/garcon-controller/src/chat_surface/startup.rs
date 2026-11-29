@@ -38,13 +38,14 @@ use garcon_chats::{
 };
 use garcon_contract::{chat_id::parse_chat_id, executors::LOCAL_EXECUTOR_ID};
 use garcon_execution::{
-    command_support::CommandSupport, directory::AgentDirectory,
-    preamble_selection::StoredPreambleSelection, session_settings_service::SettingsCommitCallback,
+    command_chat_projection::CommandChatProjection, command_support::CommandSupport,
+    directory::AgentDirectory, preamble_selection::StoredPreambleSelection,
+    session_settings_service::SettingsCommitCallback,
 };
 use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    routes::shares::SharedPageOptions,
+    routes::{chat_commands::ForkHandoffRoutes, shares::SharedPageOptions},
     server_event_wiring::ServerEventWiring,
     terminal_controller::TerminalController,
     ws::{BrowserChatServices, BrowserSockets},
@@ -65,10 +66,12 @@ use garcon_stores::{
     settings::SettingsStore,
 };
 use indexmap::IndexMap;
+use tokio_util::task::TaskTracker;
 
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
     carryover::CarryoverLifecycle,
+    fork_handoff::{ForkHandoffOptions, bind_fork_handoff},
     runtime_binding::{RuntimeBindingOptions, abort_execution_on_shutdown, runtime_bindings},
 };
 
@@ -105,6 +108,7 @@ struct OpenedChatStores {
 
 pub(crate) struct StartedChatSurface {
     pub(crate) routes: RouteMap<Route>,
+    pub(crate) fork_handoff: ForkHandoffRoutes,
     pub(crate) search_routes: RouteMap<Route>,
     pub(crate) settings: Rc<SettingsStore>,
     pub(crate) sockets: Rc<BrowserSockets>,
@@ -122,6 +126,7 @@ pub(crate) struct StartedChatSurface {
     wiring: Rc<ServerEventWiring>,
     search: SearchSurface,
     off_permissions: Box<dyn Fn()>,
+    startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
 }
 
@@ -484,7 +489,14 @@ pub(crate) async fn start_chat_surface(
         transcripts: store.clone(),
         settings: settings.clone(),
         metadata: surface.metadata.clone(),
-        projector: surface.projector.clone(),
+        projector: Rc::new(CommandChatProjection {
+            projector: surface.projector.clone(),
+            capture_fanout: Rc::new({
+                let wiring = wiring.clone();
+                let ledger = ledger.clone();
+                move |chat| wiring.capture_commit_fanout(&ledger, chat)
+            }),
+        }),
         preambles,
         boards: boards.clone(),
         handoffs: HandoffSurface {
@@ -506,8 +518,9 @@ pub(crate) async fn start_chat_surface(
     let execution = execution.bind_commands(commands);
     artifacts.bind_share_revocation(&chats, logger.clone());
     events.replace(Rc::downgrade(&wiring));
+    let startup_tasks = TaskTracker::new();
     let handoffs = execution.handoffs.clone();
-    tokio::task::spawn_local(async move { handoffs.recover_pending_handoffs().await });
+    startup_tasks.spawn_local(async move { handoffs.recover_pending_handoffs().await });
     let search = SearchSurface::start(SearchSurfaceOptions {
         workspace,
         registry: &chats,
@@ -522,8 +535,16 @@ pub(crate) async fn start_chat_surface(
     })
     .await;
     search_index.replace(Rc::downgrade(&search.index));
+    let fork_handoff = bind_fork_handoff(ForkHandoffOptions {
+        execution: &execution,
+        settings: settings.clone(),
+        metadata: surface.metadata.clone(),
+        ownership: opened.ownership.clone(),
+        clock,
+    });
     Ok(StartedChatSurface {
         routes: surface.routes,
+        fork_handoff,
         search_routes: search.routes(chats.clone(), surface.projector),
         settings,
         sockets,
@@ -541,12 +562,14 @@ pub(crate) async fn start_chat_surface(
         wiring,
         search,
         off_permissions,
+        startup_tasks,
         logger,
     })
 }
 
 impl StartedChatSurface {
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
+        self.startup_tasks.close();
         self.carryover.quiesce();
         let reserved = self.execution.coordinator.begin_shutdown();
         self.execution.manager.quiesce();
@@ -561,11 +584,16 @@ impl StartedChatSurface {
     pub(crate) fn repair_metadata(&self) {
         let wiring = self.wiring.clone();
         let logger = self.logger.clone();
-        tokio::task::spawn_local(async move {
+        self.startup_tasks.spawn_local(async move {
             if let Err(error) = wiring.repair_chat_metadata().await {
                 logger.warn(&format!("Metadata repair failed: {error}"));
             }
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn startup_tasks(&self) -> &TaskTracker {
+        &self.startup_tasks
     }
 
     pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
@@ -580,6 +608,8 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         );
         self.artifacts.close().await;
+        self.startup_tasks.wait().await;
+        self.execution.handoffs.wait_for_recovery().await;
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
             record_error(
                 &mut error,
