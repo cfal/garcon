@@ -536,6 +536,7 @@ async fn bind_controller(
             &provider_utility_routes,
             &create_ticket_routes(&tickets),
             &chats.routes,
+            &chats.command_routes()?,
             &create_fork_handoff_routes(chats.fork_handoff.clone()),
             &chats.search_routes,
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),

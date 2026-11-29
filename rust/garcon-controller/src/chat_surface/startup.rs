@@ -43,7 +43,7 @@ use garcon_execution::{
     session_settings_service::SettingsCommitCallback,
 };
 use garcon_http::{
-    compose_routes::{RouteMap, compose_routes},
+    compose_routes::{DuplicateRoute, RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
         chat_archive::create_chat_archive_routes, chat_commands::ForkHandoffRoutes,
@@ -74,6 +74,7 @@ use tokio_util::task::TaskTracker;
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
     carryover::CarryoverLifecycle,
+    commands::{ChatReloadOptions, chat_command_routes, chat_reload_handler},
     fork_handoff::{ForkHandoffOptions, bind_fork_handoff},
     runtime_binding::{RuntimeBindingOptions, abort_execution_on_shutdown, runtime_bindings},
 };
@@ -103,6 +104,7 @@ struct OpenedChatStores {
     storage: ChatReadStorage,
     ownership: Rc<AgentOwnershipJournal>,
     carryover: Rc<CarryoverLifecycle>,
+    carryover_archive: Rc<CarryOverTranscriptStore>,
     compaction: Rc<dyn CarryOverCompaction>,
     metadata: Rc<MetadataIndex>,
     metadata_source: Rc<LedgerMetadataSource>,
@@ -173,6 +175,7 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
+    let unhandled_rejections = Rc::new(install_unhandled_rejection_policy(logger.clone()));
     let provider_access = providers.access();
     let preambles = Rc::new(StoredPreambleSelection(preambles));
     let events = Rc::new(RefCell::new(Weak::<ServerEventWiring>::new()));
@@ -236,7 +239,7 @@ pub(crate) async fn start_chat_surface(
                     ))
                 })
             }),
-            unhandled_rejections: Rc::new(install_unhandled_rejection_policy(logger.clone())),
+            unhandled_rejections: unhandled_rejections.clone(),
         },
         {
             let opened = &mut opened;
@@ -311,7 +314,7 @@ pub(crate) async fn start_chat_surface(
                     CarryoverLifecycle::start(&storage.registry, &ownership, &carryover).await?;
                 let adoption = storage.transcript_adoption(
                     foundation.directory.clone(),
-                    carryover,
+                    carryover.clone(),
                     Some(Rc::new(move |chat_id| {
                         if let Some(index) = search_index.borrow().upgrade() {
                             index.catalog_may_have_changed(chat_id);
@@ -360,6 +363,7 @@ pub(crate) async fn start_chat_surface(
                     storage,
                     ownership,
                     carryover: carryover_lifecycle,
+                    carryover_archive: carryover,
                     compaction,
                     metadata,
                     metadata_source,
@@ -436,9 +440,20 @@ pub(crate) async fn start_chat_surface(
         ])?;
         let sockets = bind_browser(
             BrowserChatServices {
-                subscriptions: surface.socket.subscriptions.clone(),
-                session_state: surface.socket.session_state.clone(),
-                reload: surface.socket.reload.clone(),
+                subscriptions: surface.subscriptions.clone(),
+                session_state: surface.session_state.clone(),
+                reload: Some(chat_reload_handler(
+                    &execution,
+                    ChatReloadOptions {
+                        chats: chats.clone(),
+                        ledger: ledger.clone(),
+                        reader: surface.reader.clone(),
+                        carryover: opened.carryover_archive.clone(),
+                        chat_mutation_lock: opened.chat_mutation_lock.clone(),
+                        unhandled_rejections,
+                        clock: clock.clone(),
+                    },
+                )),
             },
             terminals.clone(),
         )?;
@@ -586,6 +601,14 @@ pub(crate) async fn start_chat_surface(
 }
 
 impl StartedChatSurface {
+    pub(crate) fn command_routes(&self) -> Result<RouteMap<Route>, DuplicateRoute> {
+        chat_command_routes(
+            &self.chats,
+            &self.execution,
+            self.fork_handoff.handoff.clone(),
+        )
+    }
+
     pub(crate) fn quiesce_execution(&self) -> Vec<String> {
         self.startup_tasks.close();
         self.carryover.quiesce();
