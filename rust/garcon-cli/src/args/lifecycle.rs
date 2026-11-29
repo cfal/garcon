@@ -4,7 +4,7 @@ use garcon_contract::{
     ask_user_question_response::{
         AskUserQuestionDecisionResponse, normalize_ask_user_question_decision_response,
     },
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     chat_modes::{
         PERMISSION_MODE_VALUES, THINKING_MODE_VALUES, is_permission_mode, is_thinking_mode,
     },
@@ -264,7 +264,7 @@ pub(super) fn parse_consultation(
     });
     let agent_id = parsed.text("agent");
     if resume {
-        let chat_id = parse_chat_id(&json!(args[0])).map_err(|error| {
+        let chat_id = ChatId::parse_str(args[0]).map_err(|error| {
             argument_error("resume chat ID must be a valid Garcon chat ID").with_cause(error)
         })?;
         return Ok(Command::Resume(
@@ -284,7 +284,7 @@ pub(super) fn parse_consultation(
     let parent_chat_id = parsed
         .text("parent")
         .map(|value| {
-            parse_chat_id(&json!(value)).map_err(|error| {
+            ChatId::parse_str(value).map_err(|error| {
                 argument_error("--parent must be a valid Garcon chat ID").with_cause(error)
             })
         })

@@ -18,6 +18,7 @@ use garcon_base::{
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, create_logger},
     stored_json::parse_stored_json,
+    subscription::Subscription,
 };
 use garcon_contract::{
     chat_id::ChatId, executors::LOCAL_EXECUTOR_ID, ws_events::ChatProjectPathUpdatedPayload,
@@ -385,6 +386,20 @@ impl ChatRegistry {
 
     pub fn subscribe(&self, listener: RegistryListener) {
         self.listeners.borrow_mut().push(listener);
+    }
+
+    pub fn subscribe_scoped(self: &Rc<Self>, listener: RegistryListener) -> Subscription {
+        let entry: RegistryListener = Rc::new(move |event| listener(event));
+        self.subscribe(entry.clone());
+        let registry = Rc::downgrade(self);
+        Subscription::new(move || {
+            if let Some(registry) = registry.upgrade() {
+                registry
+                    .listeners
+                    .borrow_mut()
+                    .retain(|registered| !Rc::ptr_eq(registered, &entry));
+            }
+        })
     }
 
     fn emit(&self, event: RegistryEvent) -> Result<(), RegistryError> {

@@ -1,11 +1,3 @@
 [
-  {"method":"DELETE","path":"/api/v1/api-providers"},
-  {"method":"PUT","path":"/api/v1/chats/tags"},
-  {"method":"GET","path":"/api/v1/chats/tags"},
-  {"method":"PATCH","path":"/api/v1/chats/tags"},
-  {"method":"PATCH","path":"/api/v1/chats/tags/delta"},
-  {"method":"POST","path":"/api/v1/chats/tag-transition"},
-  {"method":"PUT","path":"/api/v1/chats/parent"},
-  {"method":"POST","path":"/api/v1/tickets/project-default","noStore":true},
-  {"method":"GET","path":"/api/v1/chats/ticket-source","noStore":true}
+  {"method":"DELETE","path":"/api/v1/api-providers"}
 ]

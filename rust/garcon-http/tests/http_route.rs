@@ -258,16 +258,11 @@ async fn only_recognized_unported_routes_return_the_marker_and_are_logged() {
             let log = root.path().join("unported.log");
             let mut config = options(Rc::new(Cell::new(false)), false);
             config.unported_log = Some(log.clone());
-            let router = HttpRouter::new(
-                compose_routes::RouteMap::new(),
-                config,
-                Rc::new(FixtureAuth),
-            )
-            .unwrap();
+            let router = HttpRouter::new(unported_fixture(), config, Rc::new(FixtureAuth)).unwrap();
             let (addr, shutdown) = start(router).await;
             for (method, path) in [
-                ("POST", "/wrong/api/v1/tickets/project-default"),
-                ("PUT", "/tools/api/v1/tickets/project-default"),
+                ("POST", "/wrong/api/v1/unported-fixture"),
+                ("PUT", "/tools/api/v1/unported-fixture"),
                 ("GET", "/tools/unknown"),
             ] {
                 let result = exchange(addr, method, path, HOST).await;
@@ -275,25 +270,18 @@ async fn only_recognized_unported_routes_return_the_marker_and_are_logged() {
                 assert!(result.ends_with("\r\n\r\nNot found"), "{result}");
                 assert!(!result.contains("x-garcon-rs-unported:"), "{result}");
             }
-            let result =
-                exchange(addr, "POST", "/tools/api/v1/tickets/project-default", HOST).await;
+            let result = exchange(addr, "POST", "/tools/api/v1/unported-fixture", HOST).await;
             assert!(result.starts_with("HTTP/1.1 401 "), "{result}");
             assert!(result.contains("cache-control: no-store"), "{result}");
             let duplicate = format!("{AUTHORIZED}Authorization: Bearer surplus\r\n");
-            let result = exchange(
-                addr,
-                "POST",
-                "/tools/api/v1/tickets/project-default",
-                &duplicate,
-            )
-            .await;
+            let result = exchange(addr, "POST", "/tools/api/v1/unported-fixture", &duplicate).await;
             assert!(result.starts_with("HTTP/1.1 401 "), "{result}");
             assert!(result.contains("AUTH_SESSION_INVALID"), "{result}");
             assert!(!log.exists());
             let result = exchange(
                 addr,
                 "POST",
-                "/tools/api/v1/tickets/project-default?project=default",
+                "/tools/api/v1/unported-fixture?project=default",
                 AUTHORIZED,
             )
             .await;
@@ -302,11 +290,25 @@ async fn only_recognized_unported_routes_return_the_marker_and_are_logged() {
             assert!(result.ends_with(r#"{"error":"not ported"}"#), "{result}");
             assert_eq!(
                 tokio::fs::read_to_string(log).await.unwrap(),
-                "POST /tools/api/v1/tickets/project-default\n"
+                "POST /tools/api/v1/unported-fixture\n"
             );
             shutdown.cancel();
         })
         .await;
+}
+
+fn unported_fixture() -> compose_routes::RouteMap<Route> {
+    compose_routes::RouteMap::from([(
+        "/api/v1/unported-fixture".into(),
+        [(
+            Method::POST,
+            Route::Unported(RouteMetadata {
+                no_store: true,
+                ..Default::default()
+            }),
+        )]
+        .into(),
+    )])
 }
 
 #[tokio::test]
@@ -326,10 +328,8 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
                 assert!(context.principal.is_none());
                 Ok(Response::new(Some(Bytes::from_static(b"public"))))
             });
-            let routes = compose_routes::RouteMap::from([(
-                "/fixture".into(),
-                [(Method::GET, public)].into(),
-            )]);
+            let mut routes = unported_fixture();
+            routes.insert("/fixture".into(), [(Method::GET, public)].into());
             let router = HttpRouter::new(
                 routes,
                 options(closing.clone(), false),
@@ -353,7 +353,7 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
             let result = exchange(
                 addr,
                 "POST",
-                "/tools/api/v1/tickets/project-default",
+                "/tools/api/v1/unported-fixture",
                 "Host: a b\r\n",
             )
             .await;
@@ -361,7 +361,7 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
             let result = exchange(
                 addr,
                 "POST",
-                "/tools/api/v1/tickets/project-default",
+                "/tools/api/v1/unported-fixture",
                 &format!("{AUTHORIZED}{CLI_SERVER_INSTANCE_HEADER}: obsolete\r\n"),
             )
             .await;
@@ -625,6 +625,13 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/chats/search/status",
             "GET /api/v1/chats/share/status",
             "GET /api/v1/chats/snapshot",
+            "GET /api/v1/chats/tags",
+            "GET /api/v1/chats/ticket-source",
+            "PATCH /api/v1/chats/tags",
+            "PATCH /api/v1/chats/tags/delta",
+            "POST /api/v1/chats/tag-transition",
+            "PUT /api/v1/chats/parent",
+            "PUT /api/v1/chats/tags",
             "GET /api/v1/chats/turn-receipt",
             "GET /api/v1/chats/running",
             "GET /api/v1/chats/validate-start",
@@ -711,6 +718,7 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /shared/:token",
             "GET /shared/llm/:token",
             "GET /api/v1/terminals",
+            "POST /api/v1/tickets/project-default",
             "POST /api/v1/terminals",
             "PATCH /api/v1/terminals",
             "DELETE /api/v1/terminals",

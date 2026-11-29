@@ -10,7 +10,7 @@ use garcon_base::{
 };
 use garcon_chats::chat_row_service::ChatRowService;
 use garcon_contract::{
-    chat_id::parse_chat_id,
+    chat_id::ChatId,
     chat_row_contracts::{
         AddChatRowRequest, ChatRowUnpairedSurrogates,
         parse_add_chat_row_request_with_unpaired_surrogates,
@@ -44,7 +44,7 @@ pub fn create_chat_row_routes(service: &Rc<ChatRowService>) -> RouteMap<Route> {
                     .ok_or_else(|| {
                         DomainError::new_validation("chatId query parameter is required")
                     })?;
-                let chat_id = parse_chat_id(&Value::String(raw_id.into_owned()))
+                let chat_id = ChatId::parse_str(&raw_id)
                     .map_err(|error| DomainError::new_validation(error.to_string()))?;
                 let response = service
                     .target(chat_id.as_str(), request.body().cancellation())

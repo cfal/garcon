@@ -3,9 +3,8 @@
 use std::cell::RefCell;
 
 use garcon_js::{Clock, SystemClock, performance_now_ms, performance_time_origin_ms};
-use serde_json::Value;
 
-use crate::chat_id::{ChatId, InvalidChatIdError, parse_chat_id};
+use crate::chat_id::{ChatId, InvalidChatIdError};
 
 const MIN_CANONICAL_EPOCH_MS: f64 = 1_000_000_000_000.0;
 const MAX_SAFE_EPOCH_MS: f64 = 9_007_199_254_740_991.0 / 1_000.0;
@@ -29,7 +28,7 @@ impl ClientChatIdGenerator {
             _ => i128::from(wall_clock.now_ms()) * 1000,
         };
         let next = observed.max(self.last_issued + 1);
-        let id = parse_chat_id(&Value::String(next.to_string()))?;
+        let id = ChatId::parse_str(&next.to_string())?;
         self.last_issued = next;
         Ok(id)
     }
