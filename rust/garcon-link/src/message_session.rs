@@ -471,13 +471,18 @@ mod tests {
 
     use super::*;
 
+    #[derive(Default)]
     struct TestSocket {
         writable: Cell<bool>,
         sent: RefCell<Vec<String>>,
+        fail_next_write: Cell<bool>,
     }
 
     impl SessionSocket for TestSocket {
         fn send(&self, body: String) -> Result<(), SessionError> {
+            if self.fail_next_write.replace(false) {
+                return Err(Rc::new(MessageContinuityError("write failed")));
+            }
             self.sent.borrow_mut().push(body);
             Ok(())
         }
@@ -507,7 +512,7 @@ mod tests {
         .unwrap();
         let socket = Rc::new(TestSocket {
             writable: Cell::new(writable),
-            sent: RefCell::default(),
+            ..Default::default()
         });
         assert!(session.attach(socket.clone()).is_ok());
         (session, socket)
@@ -660,5 +665,183 @@ mod tests {
                 session.close(None);
             })
             .await;
+    }
+
+    #[derive(Default)]
+    struct Observations {
+        delivered: RefCell<Vec<String>>,
+        failed: RefCell<Vec<String>>,
+        reject_inbound: Cell<bool>,
+    }
+
+    impl Observations {
+        fn session(
+            self: &Rc<Self>,
+            limits: (Option<usize>, Option<usize>, Option<usize>),
+        ) -> Rc<MessageSession> {
+            let (max_queued_frames, max_queued_bytes, max_frame_bytes) = limits;
+            MessageSession::new(MessageSessionOptions {
+                deliver: Rc::new({
+                    let observed = self.clone();
+                    move |body| {
+                        if observed.reject_inbound.get() {
+                            return Err(Rc::new(MessageContinuityError("invalid payload")));
+                        }
+                        observed.delivered.borrow_mut().push(body);
+                        Ok(())
+                    }
+                }),
+                failed: Rc::new({
+                    let observed = self.clone();
+                    move |error| observed.failed.borrow_mut().push(error.to_string())
+                }),
+                max_queued_frames,
+                max_queued_bytes,
+                max_frame_bytes,
+                availability_changed: None,
+                budget: None,
+                lane: RpcLane::Primary,
+            })
+            .unwrap()
+        }
+    }
+
+    #[test]
+    fn writable_socket_delivers_in_order_without_retaining_sent_messages() {
+        let observed = Rc::new(Observations::default());
+        let peer = observed.session((None, None, None));
+        let socket = Rc::new(TestSocket {
+            writable: Cell::new(true),
+            ..Default::default()
+        });
+        let attachment = peer.attach(socket.clone()).unwrap();
+        peer.send("first".into()).unwrap();
+        peer.send("second".into()).unwrap();
+        attachment.receive("reply".into());
+        assert_eq!(*socket.sent.borrow(), ["first", "second"]);
+        assert_eq!(*observed.delivered.borrow(), ["reply"]);
+        assert_eq!((peer.queued_frames(), peer.queued_bytes()), (0, 0));
+        peer.close(None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn producer_offers_preserve_the_rest_of_the_queue_for_rpc() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let observed = Rc::new(Observations::default());
+                let peer = observed.session((None, Some(64), None));
+                let socket = Rc::new(TestSocket::default());
+                let _connection = peer.attach(socket.clone()).unwrap();
+                assert!(peer.offer("producer-1".into()));
+                assert!(!peer.offer("producer-2".into()));
+                peer.send("rpc-reply".into()).unwrap();
+                assert_eq!(peer.queued_frames(), 2);
+                assert!(!peer.try_send("terminal output".repeat(2)));
+                socket.writable.set(true);
+                tokio::time::advance(Duration::from_millis(30)).await;
+                tokio::task::yield_now().await;
+                let last = format!("producer-2:{}", "x".repeat(30));
+                assert!(peer.offer(last.clone()));
+                assert_eq!(
+                    *socket.sent.borrow(),
+                    ["producer-1".to_owned(), "rpc-reply".to_owned(), last]
+                );
+                assert_eq!(peer.queued_bytes(), 0);
+                assert!(observed.failed.borrow().is_empty());
+                peer.close(None);
+                assert!(!peer.offer("late".into()));
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn disconnect_clears_the_queue_once_and_never_accepts_a_replacement_socket() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let observed = Rc::new(Observations::default());
+                let peer = observed.session((None, None, None));
+                let connection = peer.attach(Rc::new(TestSocket::default())).unwrap();
+                peer.send("unsent".into()).unwrap();
+                connection.disconnected();
+                connection.receive("late".into());
+                assert!(!peer.connected());
+                assert_eq!(peer.queued_bytes(), 0);
+                assert!(observed.delivered.borrow().is_empty());
+                assert_eq!(
+                    peer.send("retry".into()).unwrap_err().to_string(),
+                    "Executor connection lost"
+                );
+                let error = peer.attach(Rc::new(TestSocket::default())).err().unwrap();
+                assert_eq!(error.to_string(), "Executor connection lost");
+                connection.disconnected();
+                assert_eq!(*observed.failed.borrow(), ["Executor connection lost"]);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn exhausted_frame_and_queue_limits_retire_the_session() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for limits in [
+                    (Some(1), None, None),
+                    (None, Some(5), None),
+                    (None, None, Some(5)),
+                ] {
+                    let observed = Rc::new(Observations::default());
+                    let peer = observed.session(limits);
+                    let _connection = peer.attach(Rc::new(TestSocket::default())).unwrap();
+                    if limits.0.is_some() {
+                        peer.send("first".into()).unwrap();
+                    }
+                    assert!(!peer.can_admit("second"));
+                    let error = peer.send("second".into()).unwrap_err();
+                    assert!(error.to_string().contains("budget exhausted"));
+                    assert_eq!(observed.failed.borrow().len(), 1);
+                    assert_eq!(peer.queued_frames(), 0);
+                    assert!(!peer.connected());
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_write_failure_retires_the_session_and_clears_its_pending_queue() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let observed = Rc::new(Observations::default());
+                let peer = observed.session((None, None, None));
+                let socket = Rc::new(TestSocket::default());
+                let _connection = peer.attach(socket.clone()).unwrap();
+                peer.send("queued".into()).unwrap();
+                socket.writable.set(true);
+                socket.fail_next_write.set(true);
+                assert_eq!(
+                    peer.send("first write".into()).unwrap_err().to_string(),
+                    "write failed"
+                );
+                assert!(!peer.connected());
+                assert_eq!(peer.queued_frames(), 0);
+                assert!(socket.sent.borrow().is_empty());
+                assert_eq!(*observed.failed.borrow(), ["write failed"]);
+            })
+            .await;
+    }
+
+    #[test]
+    fn inbound_frame_size_and_receiver_errors_both_retire_the_session() {
+        for (body, reason) in [
+            ("oversized", "Message exceeds frame budget"),
+            ("valid", "invalid payload"),
+        ] {
+            let observed = Rc::new(Observations::default());
+            observed.reject_inbound.set(true);
+            let peer = observed.session((None, None, Some(5)));
+            let socket = Rc::new(TestSocket::default());
+            let connection = peer.attach(socket).unwrap();
+            connection.receive(body.into());
+            assert!(!peer.connected());
+            assert_eq!(*observed.failed.borrow(), [reason]);
+        }
     }
 }
