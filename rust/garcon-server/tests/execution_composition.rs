@@ -24,8 +24,8 @@ use garcon_contract::{
     preambles::{ChatPreambleSelection, Preamble},
 };
 use garcon_controller::execution::{
-    ExecutionAdoption, ExecutionFoundation, ExecutionRuntimeBindings, ExecutionStartup,
-    ExecutionStores,
+    ExecutionAdoption, ExecutionFoundation, ExecutionRuntimeBindings, ExecutionRuntimeHandles,
+    ExecutionStartup, ExecutionStores,
 };
 use garcon_execution::{
     agent_registry::AdoptionChatRegistry,
@@ -55,6 +55,10 @@ use garcon_stores::{
 use serde_json::json;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
+
+#[cfg(unix)]
+#[path = "support/provider_admission_receipts.rs"]
+mod provider_admission_receipts;
 
 fn unexpected<T>() -> ExecutionOperationResult<T> {
     Err("unexpected fixture operation".into())
@@ -155,11 +159,9 @@ async fn options(
     }
 }
 
-async fn bind_stores(
-    workspace: &Path,
+async fn assert_retains_executor_references(
     foundation: &ExecutionFoundation,
-) -> ExecutionOperationResult<ExecutionStores> {
-    let fixture = Rc::new(Idle);
+) -> ExecutionOperationResult<()> {
     let id = foundation
         .manager
         .create(
@@ -184,6 +186,15 @@ async fn bind_stores(
     );
     drop(release);
     foundation.manager.remove(id, None).await?;
+    Ok(())
+}
+
+async fn bind_stores(
+    workspace: &Path,
+    foundation: &ExecutionFoundation,
+) -> ExecutionOperationResult<ExecutionStores> {
+    let fixture = Rc::new(Idle);
+    let retain_chat = foundation.retain_executor_references.clone();
     let chats = ChatRegistry::open_with_options(
         workspace,
         ChatRegistryOptions {
@@ -234,6 +245,34 @@ async fn bind_stores(
     })
 }
 
+async fn build_execution(
+    workspace: &Path,
+    foundation: &ExecutionFoundation,
+    stores: ExecutionStores,
+) -> ExecutionRuntimeHandles {
+    let settings = SettingsStore::open(workspace.to_str().unwrap(), Default::default())
+        .await
+        .unwrap();
+    let fixture = Rc::new(Idle);
+    foundation
+        .build_execution(
+            "process-instance".into(),
+            Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
+                "test",
+            )))),
+            stores,
+            ExecutionRuntimeBindings {
+                preamble_selection: fixture.clone(),
+                chat_mutation_lock: Rc::default(),
+                launch_context: fixture,
+                settings,
+                on_settings_committed: None,
+                max_sessions: 50.0,
+            },
+        )
+        .unwrap()
+}
+
 #[tokio::test]
 async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_controls() {
     LocalSet::new()
@@ -252,32 +291,15 @@ async fn startup_brings_up_the_manager_before_the_stores_and_uses_process_local_
             .await
             .unwrap();
             assert!(Rc::ptr_eq(&foundation.manager.config, &executor_config));
+            assert_retains_executor_references(&foundation)
+                .await
+                .unwrap();
             let stores = bind_stores(root, &foundation).await.unwrap();
             let adoption = stores.adoption.clone();
             let registry = stores.chats.clone();
             let store = stores.ledger_store.clone();
             let ledger = stores.ledger.clone();
-            let settings = SettingsStore::open(root.to_str().unwrap(), Default::default())
-                .await
-                .unwrap();
-            let fixture = Rc::new(Idle);
-            let mut handles = foundation
-                .build_execution(
-                    "process-instance".into(),
-                    Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
-                        "test",
-                    )))),
-                    stores,
-                    ExecutionRuntimeBindings {
-                        preamble_selection: fixture.clone(),
-                        chat_mutation_lock: Rc::default(),
-                        launch_context: fixture,
-                        settings,
-                        on_settings_committed: None,
-                        max_sessions: 50.0,
-                    },
-                )
-                .unwrap();
+            let mut handles = build_execution(root, &foundation, stores).await;
             assert!(handles.manager.is_ready("local"));
             assert!(Rc::ptr_eq(&handles.manager.config, &executor_config));
             assert_eq!(
