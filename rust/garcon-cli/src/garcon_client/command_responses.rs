@@ -1,11 +1,14 @@
 use garcon_contract::{
     chat_command_contracts::{
-        AgentTurnAcknowledgement, AgentTurnCommandResponse, CommandStatus, ForkChatResponse,
-        ForkRunCommandResponse, PartialChatRelationships, StartChatCommandResponse,
+        AgentStopResponse, AgentTurnAcknowledgement, AgentTurnCommandResponse,
+        CommandAcceptedResponse, CommandStatus, ForkChatResponse, ForkRunCommandResponse,
+        PartialChatRelationships, StartChatCommandResponse,
     },
+    chat_execution_control::parse_chat_execution_control_state,
     chat_id::{ChatId, parse_chat_id},
     chat_list::{ChatListEntry, parse_chat_list_response},
     chat_parentage::parse_chat_lineage,
+    chat_stop::ChatStopOutcome,
     chat_tag_mutations::normalize_command_tag_mutation_outcome,
 };
 use garcon_js::OptionalNullable;
@@ -26,40 +29,78 @@ fn acceptance_error() -> CliError {
 }
 
 fn parse_accepted_response(value: &Value) -> Result<AgentTurnAcknowledgement, CliError> {
-    let required_string = |key: &str| {
-        value[key]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(acceptance_error)
-    };
+    let accepted = parse_command_accepted(value)?;
+    Ok(AgentTurnAcknowledgement {
+        success: accepted.success,
+        command_type: accepted.command_type,
+        client_request_id: accepted.client_request_id,
+        chat_id: accepted.chat_id.ok_or_else(acceptance_error)?,
+        turn_id: accepted.turn_id.ok_or_else(acceptance_error)?,
+        status: accepted.status,
+        accepted_at: accepted.accepted_at,
+        tag_mutation: accepted.tag_mutation,
+    })
+}
+
+pub(super) fn parse_command_accepted(value: &Value) -> Result<CommandAcceptedResponse, CliError> {
     let tag_mutation = value
         .get("tagMutation")
         .map(|raw| normalize_command_tag_mutation_outcome(raw).ok_or_else(acceptance_error))
         .transpose()?;
-    if value["success"] != true {
-        return Err(acceptance_error());
+    let mut accepted = parse_acceptance_base(value, acceptance_error)?;
+    accepted.turn_id = value["turnId"].as_str().map(str::to_owned);
+    accepted.tag_mutation = tag_mutation;
+    Ok(accepted)
+}
+
+fn parse_acceptance_base(
+    value: &Value,
+    invalid: impl Fn() -> CliError,
+) -> Result<CommandAcceptedResponse, CliError> {
+    let required_string = |key: &str| value[key].as_str().map(str::to_owned).ok_or_else(&invalid);
+    if value["success"] != true || !value["chatId"].is_string() {
+        return Err(invalid());
     }
     let status = match value["status"].as_str() {
         Some("accepted") => CommandStatus::Accepted,
         Some("duplicate") => CommandStatus::Duplicate,
-        _ => return Err(acceptance_error()),
+        _ => return Err(invalid()),
     };
-    let chat_id = parse_chat_id(&value["chatId"]).map_err(|_| {
-        if value["chatId"].is_string() {
-            submission_error("server returned an uncorrelated command acceptance")
-        } else {
-            acceptance_error()
-        }
-    })?;
-    Ok(AgentTurnAcknowledgement {
+    let command_type = required_string("commandType")?;
+    let client_request_id = required_string("clientRequestId")?;
+    let accepted_at = required_string("acceptedAt")?;
+    let chat_id = parse_chat_id(&value["chatId"])
+        .map_err(|_| submission_error("server returned an uncorrelated command acceptance"))?;
+    Ok(CommandAcceptedResponse {
         success: true,
-        command_type: required_string("commandType")?,
-        client_request_id: required_string("clientRequestId")?,
-        chat_id,
-        turn_id: required_string("turnId")?,
+        command_type,
+        client_request_id,
+        chat_id: Some(chat_id),
+        turn_id: None,
         status,
-        accepted_at: required_string("acceptedAt")?,
-        tag_mutation,
+        accepted_at,
+        tag_mutation: None,
+    })
+}
+
+pub(super) fn parse_stop_response(value: &Value) -> Result<AgentStopResponse, CliError> {
+    let invalid = || submission_error("server returned an invalid stop response");
+    let outcome = match value["outcome"].as_str() {
+        Some("interrupt-requested") => ChatStopOutcome::InterruptRequested,
+        Some("already-idle") => ChatStopOutcome::AlreadyIdle,
+        Some("failed") => ChatStopOutcome::Failed,
+        _ => return Err(invalid()),
+    };
+    let accepted = parse_acceptance_base(value, invalid)?;
+    let control = parse_chat_execution_control_state(&value["control"])
+        .ok_or_else(|| submission_error("server returned an invalid stop control state"))?;
+    let chat_id = accepted.chat_id.as_ref().ok_or_else(invalid)?;
+    let relationships = parse_relationships(value, chat_id.as_str())?;
+    Ok(AgentStopResponse {
+        accepted,
+        outcome,
+        control,
+        relationships,
     })
 }
 
@@ -174,6 +215,23 @@ pub(super) fn require_correlation(
     if response.command_type != command_type
         || response.client_request_id != request_id
         || &response.chat_id != chat_id
+    {
+        return Err(submission_error(
+            "server returned an uncorrelated command acceptance",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn require_command_correlation(
+    response: &CommandAcceptedResponse,
+    command_type: &str,
+    request_id: &str,
+    chat_id: &ChatId,
+) -> Result<(), CliError> {
+    if response.command_type != command_type
+        || response.client_request_id != request_id
+        || response.chat_id.as_ref() != Some(chat_id)
     {
         return Err(submission_error(
             "server returned an uncorrelated command acceptance",

@@ -1,11 +1,15 @@
 use std::{path::Path, process::ExitCode};
 
 use garcon_cli::{
+    automation_output::{CliAutomationContext, resume_async_json_envelope, stop_json_envelope},
     catalog_selection::{RequestedModelSelection, RequestedStartSelection},
+    chat_control::{ResumeChatAsyncInput, resume_chat_async, stop_chat},
     chat_export::{ExportCliCommand, run_chat_export},
     chat_fork::{ChatForkDependencies, create_fork, settle_fork_run, submit_fork_run},
     chat_handoff::{HandoffCliCommand, run_chat_handoff},
+    chat_permission::{PermissionControl, PermissionDecision, run_permission_decision},
     chat_read::{ReadCliCommand, run_chat_read},
+    chat_status::{StatusCliCommand, run_chat_status},
     chat_wait::{WaitCliCommand, run_chat_wait},
     connection_options::CliConnectionOptions,
     consultation::{
@@ -80,6 +84,42 @@ async fn run_child(config: &str, args: &[String]) -> ExitCode {
                 runtime: RuntimeSelection::Controller,
                 server_url: None,
             };
+            if argv[0] == "status" {
+                let parsed = parse_options(
+                    &argv,
+                    &[
+                        OptionSpec::new("messages", OptionType::String),
+                        OptionSpec::new("json", OptionType::Boolean),
+                    ],
+                )
+                .unwrap();
+                run_chat_status(
+                    &StatusCliCommand {
+                        connection,
+                        chat_id: parse_chat_id(&serde_json::json!(parsed.positionals[1])).unwrap(),
+                        message_limit: parsed
+                            .text("messages")
+                            .map_or(10, |value| value.parse().unwrap()),
+                        json: parsed.flag("json"),
+                    },
+                    &client,
+                    &mut CliOutput::for_process(),
+                    None,
+                )
+                .await
+                .map_err(|error| {
+                    let error = error.diagnostic();
+                    CliError::new(error.phase, error.message.clone(), error.exit_code)
+                })?;
+                return Ok(false);
+            }
+            if matches!(
+                argv[0],
+                "resume-async" | "stop" | "permission-decision" | "permission-answer"
+            ) {
+                run_control_command(&argv, &client).await?;
+                return Ok(false);
+            }
             if matches!(argv[0], "fork" | "fork-async") {
                 run_fork_command(&argv, &client).await?;
                 return Ok(false);
@@ -307,6 +347,96 @@ async fn run_child(config: &str, args: &[String]) -> ExitCode {
             ExitCode::from(error.exit_code as u8)
         }
     }
+}
+
+async fn run_control_command(argv: &[&str], client: &GarconClient) -> Result<(), CliError> {
+    let parsed = parse_options(
+        argv,
+        &[
+            OptionSpec::new("json", OptionType::Boolean),
+            OptionSpec::new("allow-steer", OptionType::Boolean),
+            OptionSpec::new("run", OptionType::String),
+            OptionSpec::new("server-instance", OptionType::String),
+            OptionSpec::new("answers", OptionType::String),
+        ],
+    )
+    .unwrap();
+    let chat_id = parse_chat_id(&serde_json::json!(parsed.positionals[1])).unwrap();
+    let context = CliAutomationContext {
+        workspace: client.workspace_name.as_deref(),
+        server_instance_id: client.server_instance_id(),
+    };
+    let diagnostic = |error: garcon_cli::garcon_client::GarconClientError| {
+        let error = error.diagnostic();
+        CliError::new(error.phase, error.message.clone(), error.exit_code)
+    };
+    let create_id = || uuid::Uuid::new_v4().to_string();
+    let mut output = CliOutput::for_process();
+    match argv[0] {
+        "resume-async" => {
+            let result = resume_chat_async(
+                ResumeChatAsyncInput {
+                    chat_id: &chat_id,
+                    content: parsed.positionals[2],
+                    allow_steer: parsed.flag("allow-steer"),
+                    user_message_presentation: None,
+                },
+                client,
+                None,
+                create_id,
+            )
+            .await
+            .map_err(diagnostic)?;
+            if parsed.flag("json") {
+                let value = resume_async_json_envelope(context, &result.response, result.delivery);
+                output
+                    .result(&serde_json::to_string_pretty(&value).unwrap())
+                    .unwrap();
+            } else {
+                output
+                    .sent(
+                        chat_id.as_str(),
+                        result.delivery,
+                        &result.response.accepted.turn_id,
+                    )
+                    .unwrap();
+            }
+        }
+        "stop" => {
+            let response = stop_chat(&chat_id, client, None, create_id)
+                .await
+                .map_err(diagnostic)?;
+            let value = stop_json_envelope(context, &response)?;
+            output
+                .result(&serde_json::to_string_pretty(&value).unwrap())
+                .unwrap();
+        }
+        "permission-answer" | "permission-decision" => {
+            let control = PermissionControl {
+                chat_id,
+                permission_occurrence_id: parsed.positionals[2].into(),
+                run_id: parsed.text("run").unwrap().into(),
+                server_instance_id: parsed.text("server-instance").unwrap().into(),
+            };
+            let decision = if let Some(answers) = parsed.text("answers") {
+                PermissionDecision::Answer(garcon_js::json::from_str(answers).unwrap())
+            } else {
+                PermissionDecision::Boolean(parsed.positionals[3] == "allow")
+            };
+            run_permission_decision(
+                &control,
+                &decision,
+                parsed.flag("json"),
+                client,
+                &mut output,
+                None,
+            )
+            .await
+            .map_err(diagnostic)?;
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
 }
 
 async fn run_fork_command(argv: &[&str], client: &GarconClient) -> Result<(), CliError> {

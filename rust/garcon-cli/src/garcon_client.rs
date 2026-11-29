@@ -5,9 +5,11 @@ use std::{future::Future, time::Duration};
 use garcon_contract::{
     agent_turn_receipt::{AgentTurnReceipt, parse_agent_turn_receipt},
     chat_command_contracts::{
-        AgentRunCommandRequest, AgentTurnCommandResponse, ForkChatCommandRequest, ForkChatResponse,
-        ForkRunCommandRequest, ForkRunCommandResponse, StartChatCommandRequest,
-        StartChatCommandResponse,
+        AgentRunCommandRequest, AgentStopCommandRequest, AgentStopResponse,
+        AgentTurnCommandResponse, CommandAcceptedResponse, ForkChatCommandRequest,
+        ForkChatResponse, ForkRunCommandRequest, ForkRunCommandResponse,
+        PermissionDecisionCommandRequest, StartChatCommandRequest, StartChatCommandResponse,
+        SteerCommandRequest,
     },
     chat_export_contracts::{
         TranscriptExportCategory, TranscriptExportFormat, TranscriptExportResponse,
@@ -196,6 +198,22 @@ fn is_ambiguous_submission_error(error: &GarconClientError) -> bool {
     }
 }
 
+fn is_ambiguous_steer_submission_error(error: &GarconClientError) -> bool {
+    match error {
+        GarconClientError::Http(error) => {
+            error.error_code.is_none()
+                && (matches!(error.status, 408 | 425 | 429) || error.status >= 500)
+        }
+        error => is_ambiguous_submission_error(error),
+    }
+}
+
+fn is_ambiguous_permission_submission_error(error: &GarconClientError) -> bool {
+    is_ambiguous_submission_error(error)
+        && !matches!(error, GarconClientError::Http(error)
+            if matches!(error.error_code.as_deref(), Some("PERMISSION_DECISION_OUTCOME_UNKNOWN" | "PERMISSION_DECISION_NOT_DELIVERED")))
+}
+
 fn submission_recovery_error(message: impl Into<String>) -> CliError {
     CliError::new(
         CliErrorPhase::TransportRecovery,
@@ -369,6 +387,78 @@ impl GarconClient {
             command_responses::require_correlation(
                 &response.accepted,
                 "agent-run",
+                &request.client_request_id,
+                &request.chat_id,
+            )?;
+            Ok(response)
+        })
+        .await
+    }
+
+    pub async fn steer_chat(
+        &self,
+        request: &SteerCommandRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<AgentTurnCommandResponse, GarconClientError> {
+        let submit = CorrelatedSubmission {
+            route: "/api/v1/chats/steer",
+            timeout: Some(REQUEST_TIMEOUT),
+            description: format!("the command for chat {}", request.chat_id),
+            ambiguous: is_ambiguous_steer_submission_error,
+        };
+        self.submit_correlated(submit, request, signal, |value| {
+            let response = parse_run_response(value)?;
+            command_responses::require_correlation(
+                &response.accepted,
+                "steer",
+                &request.client_request_id,
+                &request.chat_id,
+            )?;
+            Ok(response)
+        })
+        .await
+    }
+
+    pub async fn stop_chat(
+        &self,
+        request: &AgentStopCommandRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<AgentStopResponse, GarconClientError> {
+        let submit = CorrelatedSubmission {
+            route: "/api/v1/chats/stop",
+            timeout: Some(REQUEST_TIMEOUT),
+            description: format!("the stop command for chat {}", request.chat_id),
+            ambiguous: is_ambiguous_submission_error,
+        };
+        self.submit_correlated(submit, request, signal, |value| {
+            let response = command_responses::parse_stop_response(value)?;
+            command_responses::require_command_correlation(
+                &response.accepted,
+                "agent-stop",
+                &request.client_request_id,
+                &request.chat_id,
+            )?;
+            Ok(response)
+        })
+        .await
+    }
+
+    pub async fn decide_permission(
+        &self,
+        request: &PermissionDecisionCommandRequest,
+        signal: Option<&CancellationToken>,
+    ) -> Result<CommandAcceptedResponse, GarconClientError> {
+        let submit = CorrelatedSubmission {
+            route: "/api/v1/chats/permissions/decision",
+            timeout: Some(REQUEST_TIMEOUT),
+            description: format!("the permission decision for chat {}", request.chat_id),
+            ambiguous: is_ambiguous_permission_submission_error,
+        };
+        self.submit_correlated(submit, request, signal, |value| {
+            let response = command_responses::parse_command_accepted(value)?;
+            command_responses::require_command_correlation(
+                &response,
+                "permission-decision",
                 &request.client_request_id,
                 &request.chat_id,
             )?;

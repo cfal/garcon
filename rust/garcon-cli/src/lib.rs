@@ -1,13 +1,17 @@
 pub mod abortable_delay;
 pub mod atomic_document_output;
+pub mod automation_output;
 pub mod catalog_output;
 pub mod catalog_query;
 pub mod catalog_selection;
 pub mod chat_catalog;
+pub mod chat_control;
 pub mod chat_export;
 pub mod chat_fork;
 pub mod chat_handoff;
+pub mod chat_permission;
 pub mod chat_read;
+pub mod chat_status;
 pub mod chat_wait;
 pub mod connection_options;
 pub mod consultation;
