@@ -460,6 +460,14 @@ still mounting into:
 - Single-implementation traits without a test double, the carryover type parameter threaded through the ledger, chat identifiers passed as `&str` in signatures.
 - At `remove-fallback`: the seven front-door modules of `garcon-server` go, and `AssetCache` becomes single-threaded.
 
+A structure review at ed2c7afb3 (303,000 production lines, 193,000 test lines,
+284 test binaries) adds to that pass, with the test layout rule in
+`RULES.md` applying to new files now:
+
+- Before the lift: the 29 `remote_client_*.rs` binaries of `garcon-server` become one, and the link-only one moves to `garcon-link` (interface); the remaining tests that write an executable in the test process use `garcon_cases::fixtures::write_executable` (link, agent-codex); raw evidence logs are ignored (harness).
+- At the lift, with the front door: the unported-route scaffolding in `garcon-http`, the front-door replay report, and the benchmark's front-door mode.
+- After the lift: about 264 `tests/*.rs` binaries consolidated to at most two per crate; one shared Bun oracle helper in `garcon-cases` in place of 165 copies of the spawn; the four thread-local test hooks replaced by constructor hooks; `garcon-agent-opencode`'s nested `src/agents/opencode` flattened; 57 `mod.rs` files converted; the crates grouped into role directories that match the structure test; the seven sidecar coverage inventories retired in favour of the tables.
+
 ## Open questions
 
 The six questions of 2026-11-28 are decided in ADR-029, ADR-030, and

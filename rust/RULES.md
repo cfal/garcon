@@ -328,6 +328,15 @@ the user corrects how a port behaves, the correction is added under
   suffix: `scripts/__tests__/test-inventory.test.js` fails the server lane
   on any test-named file that no lane discovers, and it is part of the gate.
 
+- Layout of new tests: unit tests that reach private items live in `src/`
+  (an inline `tests` module or `src/<module>/tests.rs`), never reached through
+  a `#[path]` into `tests/`. Integration tests go into at most two binaries per
+  crate, `tests/<suite>/main.rs` with one module per subject, because each
+  `tests/*.rs` file links the whole crate graph again. Assets that are not
+  Rust live under `tests/cases`, `tests/inputs`, `tests/oracles` or
+  `tests/fixtures`, and `tests/unit-coverage.md` is the crate's only coverage
+  table. Existing files are consolidated in the reshape pass, not piecemeal.
+
 ## Build
 
 - Nothing intensive runs on the development machine (ADR-026): it has been
