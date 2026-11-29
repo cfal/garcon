@@ -5,8 +5,9 @@ use garcon_agent_cursor::{
     CursorAgentIntegration,
     cursor_transcript_source::CursorTranscriptSource,
     history_loader::{
-        cursor_acp_store_db_path, cursor_stream_json_store_db_path,
-        load_importable_cursor_chat_messages_by_session_id,
+        CursorMessageBlob, cursor_acp_store_db_path, cursor_store_db_path,
+        cursor_stream_json_store_db_path, load_importable_cursor_chat_messages_by_session_id,
+        normalize_cursor_blobs,
     },
 };
 use garcon_agents_common::direct::conformance_host::conformance_host;
@@ -165,10 +166,221 @@ fn blob(connection: &rusqlite::Connection, id: &str, value: &Value) {
         .unwrap();
 }
 
+#[test]
+fn builds_acp_and_stream_json_paths_and_rejects_unsafe_session_ids() {
+    use md5::{Digest, Md5};
+
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().to_str().unwrap();
+    let project = "/repo/synthetic";
+    let hash = format!("{:x}", Md5::digest(project));
+    let preferred = format!("{home}/acp-sessions/{SESSION}/store.db");
+    assert_eq!(
+        cursor_acp_store_db_path(SESSION, Some(home)).unwrap(),
+        preferred
+    );
+    assert_eq!(
+        cursor_store_db_path(SESSION, project, Some(home)).unwrap(),
+        preferred
+    );
+    assert_eq!(
+        cursor_stream_json_store_db_path(SESSION, project, Some(home)).unwrap(),
+        format!("{home}/chats/{hash}/{SESSION}/store.db")
+    );
+    assert!(
+        cursor_stream_json_store_db_path("../session", project, Some(home))
+            .unwrap_err()
+            .to_string()
+            .contains("Invalid Cursor session id")
+    );
+}
+
+#[test]
+fn falls_back_to_stream_json_store_paths_when_no_acp_store_exists() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().to_str().unwrap();
+    let path = cursor_stream_json_store_db_path(SESSION, home, Some(home)).unwrap();
+    std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
+    std::fs::write(&path, "stream db").unwrap();
+    assert_eq!(
+        cursor_store_db_path(SESSION, home, Some(home)).unwrap(),
+        path
+    );
+}
+
 #[tokio::test]
-async fn matches_bun_on_the_same_read_only_acp_and_stream_json_stores() {
+async fn raises_a_clear_error_when_the_cursor_store_is_missing() {
+    let root = tempfile::tempdir().unwrap();
+    let error = load_error(root.path().to_str().unwrap(), CancellationToken::new()).await;
+    assert_eq!(error.to_string(), "Cursor transcript database not found");
+}
+
+fn normalize<const N: usize>(entries: [Value; N]) -> Vec<Value> {
+    let blobs: Vec<_> = entries
+        .into_iter()
+        .enumerate()
+        .map(|(index, content)| CursorMessageBlob {
+            id: format!("blob-{index}"),
+            rowid: index as i64 + 1,
+            sequence: Some(index as u64 + 1),
+            content,
+        })
+        .collect();
+    normalize_cursor_blobs(&blobs, &CancellationToken::new())
+        .unwrap()
+        .iter()
+        .map(|message| serde_json::to_value(message).unwrap())
+        .collect()
+}
+
+#[test]
+fn normalizes_cursor_blobs_into_canonical_chat_messages() {
+    let messages = normalize([
+        json!({"role":"user", "timestamp":"2026-05-22T01:00:00.000Z",
+            "providerOptions":{"cursor":{"requestId":"synthetic-request"}},
+            "content":[{"type":"text","text":"<user_query>Synthetic prompt</user_query>"},{"type":"user_info","text":"hidden"}]}),
+        json!({"role":"assistant", "timestamp":"2026-05-22T01:00:01.000Z", "content":[
+            {"type":"reasoning","text":"Inspecting files"},
+            {"type":"tool-call","toolName":"ApplyPatch","toolCallId":"tool-1","args":"{\"path\":\"file.txt\",\"patch\":\"*** Begin Patch\"}"},
+            {"type":"text","text":"Synthetic reply"}]}),
+        json!({"role":"tool", "timestamp":"2026-05-22T01:00:02.000Z",
+            "providerOptions":{"cursor":{"highLevelToolCallResult":{"toolCallId":"tool-1"}}},
+            "content":[{"type":"tool-result","result":"{\"ok\":true}"}]}),
+    ]);
+    assert_eq!(
+        messages
+            .iter()
+            .map(|m| m["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "user-message",
+            "thinking",
+            "apply-patch-tool-use",
+            "assistant-message",
+            "tool-result"
+        ]
+    );
+    assert_eq!(messages[0]["content"], "Synthetic prompt");
+    assert_eq!(
+        messages[0]["metadata"]["upstreamRequestId"],
+        "synthetic-request"
+    );
+    assert_eq!(messages[2]["patch"], "*** Begin Patch");
+    assert_eq!(messages[4]["content"], json!({"ok":true}));
+}
+
+fn user_query(parts: Value) {
+    let messages =
+        normalize([json!({"role":"user","timestamp":"2026-05-22T01:00:00.000Z","content":parts})]);
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["type"], "user-message");
+    assert_eq!(messages[0]["content"], "Synthetic prompt");
+}
+
+#[test]
+fn unwraps_user_queries_when_cursor_prefixes_them_with_timestamp_metadata() {
+    user_query(json!([
+        {"type":"text","text":"<system_reminder>Ask mode is active.</system_reminder>"},
+        {"type":"text","text":"<timestamp>Friday, May 22, 2026, 9:31 AM (UTC)</timestamp>\n<user_query>\nSynthetic prompt\n</user_query>"}
+    ]));
+}
+
+#[test]
+fn keeps_the_user_query_when_cursor_combines_metadata_and_query_tags_in_one_part() {
+    user_query(json!([{"type":"text","text":concat!(
+        "<system_reminder>Ask mode is active.</system_reminder>\n", "<timestamp>Friday, May 22, 2026, 9:31 AM (UTC)</timestamp>\n",
+        "<user_query>\nSynthetic prompt\n</user_query>"
+    )}]));
+}
+
+#[test]
+fn normalizes_cursor_glob_and_read_tool_results_from_high_level_metadata() {
+    let glob = json!({"files":["./files/a.ini","./files/b.ini"],"totalFiles":2});
+    let read = json!({"content":"setting=value\n","totalLines":1,"fileSize":14,"path":"/repo/files/a.ini",
+        "readRange":{"startLine":1,"endLine":1}});
+    let tool = |id: &str, name: &str, payload: Value| {
+        json!({"role":"tool",
+            "providerOptions":{"cursor":{"highLevelToolCallResult":{"output":{"success":payload}}}},
+            "content":[{"type":"tool-result","toolCallId":id,"toolName":name,"result":"fallback"}]
+        })
+    };
+    let messages = normalize([
+        json!({"role":"assistant","content":[
+            {"type":"tool-call","toolName":"Glob","toolCallId":"glob","args":{"glob_pattern":"files/*.ini"}},
+            {"type":"tool-call","toolName":"Read","toolCallId":"read","args":{"path":"/repo/files/a.ini"}}
+        ]}),
+        tool("glob", "Glob", glob),
+        tool("read", "Read", read.clone()),
+    ]);
+    assert_eq!(
+        messages
+            .iter()
+            .map(|m| m["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "glob-tool-use",
+            "read-tool-use",
+            "tool-result",
+            "tool-result"
+        ]
+    );
+    assert_eq!(messages[0]["pattern"], "files/*.ini");
+    assert_eq!(messages[1]["filePath"], "/repo/files/a.ini");
+    assert_eq!(
+        messages[2]["content"],
+        json!({"filenames":["./files/a.ini","./files/b.ini"],"numFiles":2})
+    );
+    assert_eq!(messages[3]["content"], read);
+}
+
+#[tokio::test]
+async fn loads_cursor_store_db_blobs() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().to_str().unwrap();
+    let db = store(&cursor_acp_store_db_path(SESSION, Some(home)).unwrap());
+    blob(
+        &db,
+        "user_blob",
+        &json!({"role":"user","timestamp":"2026-05-22T02:00:00.000Z","content":"<user_query>Synthetic prompt</user_query>"}),
+    );
+    blob(
+        &db,
+        "assistant_blob",
+        &json!({"role":"assistant","timestamp":"2026-05-22T02:00:01.000Z","content":"Synthetic reply"}),
+    );
+    drop(db);
+    let messages = load_importable_cursor_chat_messages_by_session_id(
+        SESSION.into(),
+        home.into(),
+        Some(home.into()),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let messages: Vec<_> = messages
+        .iter()
+        .map(|m| serde_json::to_value(m).unwrap())
+        .collect();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["type"], "user-message");
+    assert_eq!(messages[0]["content"], "Synthetic prompt");
+    assert_eq!(messages[1]["type"], "assistant-message");
+}
+
+#[tokio::test]
+async fn keeps_binary_conversation_graph_ordering_stable() {
+    for scenario in ["acp", "stream"] {
+        compare_wire_store(scenario).await;
+    }
+}
+
+#[tokio::test]
+async fn read_every_message_in_graph_order_without_holding_the_event_loop_for_the_whole_store() {
+    compare_wire_store("long").await;
+}
+
+async fn compare_wire_store(scenario: &str) {
     tokio::time::timeout(Duration::from_secs(15), async {
-        for scenario in ["acp", "stream", "long"] {
             let root = tempfile::tempdir().unwrap();
             let home = root.path().to_str().unwrap();
             let project = root.path().join("project").to_string_lossy().into_owned();
@@ -198,7 +410,6 @@ async fn matches_bun_on_the_same_read_only_acp_and_stream_json_stores() {
                 let first = actual.bytes().zip(original.bytes()).take_while(|(left, right)| left == right).count();
                 panic!("{scenario} differs from Bun at byte {first}; lengths {} vs {}", actual.len(), original.len());
             }
-        }
     }).await.unwrap();
 }
 
@@ -235,22 +446,77 @@ async fn rows(
     Ok(batches.into_iter().flatten().collect())
 }
 
+fn history_importers(
+    home: &str,
+    root: &Path,
+) -> (Rc<dyn AgentHistoryImport>, Rc<dyn AgentHistoryImport>) {
+    let integration = CursorAgentIntegration::with_transcript_source(
+        conformance_host("cursor", root).unwrap(),
+        Rc::new(CursorTranscriptSource {
+            cursor_home: Some(home.into()),
+        }),
+    );
+    (
+        integration.legacy_history_import.unwrap(),
+        integration.native_history_import.unwrap(),
+    )
+}
+
 #[tokio::test]
-async fn legacy_absence_is_empty_but_native_absence_and_invalid_stores_remain_errors() {
+async fn retries_the_same_store_after_an_unreadable_legacy_source() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().to_str().unwrap();
-        let host = conformance_host("cursor", root.path()).unwrap();
-        let integration = CursorAgentIntegration::with_transcript_source(
-            host,
-            Rc::new(CursorTranscriptSource {
-                cursor_home: Some(home.into()),
-            }),
-        );
-        let legacy = integration.legacy_history_import.unwrap();
-        let native = integration.native_history_import.unwrap();
+        let (legacy, _) = history_importers(home, root.path());
         let request = request(home, SESSION);
         assert!(rows(&*legacy, request.clone()).await.unwrap().is_empty());
+        let path = cursor_acp_store_db_path(SESSION, Some(home)).unwrap();
+        std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
+        std::fs::write(&path, "not a sqlite database").unwrap();
+        assert!(rows(&*legacy, request.clone()).await.is_err());
+        std::fs::remove_file(&path).unwrap();
+        drop(store(&path));
+        assert!(rows(&*legacy, request).await.unwrap().is_empty());
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn retries_the_same_store_after_an_invalid_user_record() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_str().unwrap();
+        let (legacy, _) = history_importers(home, root.path());
+        let request = request(home, SESSION);
+        assert!(rows(&*legacy, request.clone()).await.unwrap().is_empty());
+        let db = store(&cursor_acp_store_db_path(SESSION, Some(home)).unwrap());
+        blob(
+            &db,
+            "invalid-message",
+            &json!({"role":"user","content":[{"type":"text"}]}),
+        );
+        assert_eq!(
+            rows(&*legacy, request.clone())
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Cursor transcript message has an invalid content part"
+        );
+        db.execute("DELETE FROM blobs", []).unwrap();
+        assert!(rows(&*legacy, request).await.unwrap().is_empty());
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn distinguishes_valid_empty_native_history_from_selected_store_failures() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_str().unwrap();
+        let (_, native) = history_importers(home, root.path());
+        let request = request(home, SESSION);
         let missing = rows(&*native, request.clone()).await.unwrap_err();
         assert_eq!(missing.to_string(), "Cursor transcript database not found");
         assert_eq!(
@@ -261,27 +527,24 @@ async fn legacy_absence_is_empty_but_native_absence_and_invalid_stores_remain_er
         let path = cursor_acp_store_db_path(SESSION, Some(home)).unwrap();
         std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
         std::fs::write(&path, "not a sqlite database").unwrap();
-        assert!(rows(&*legacy, request.clone()).await.is_err());
         assert!(rows(&*native, request.clone()).await.is_err());
         std::fs::remove_file(&path).unwrap();
 
         let db = store(&path);
+        assert!(rows(&*native, request.clone()).await.unwrap().is_empty());
         blob(
             &db,
             "invalid-message",
             &json!({"role":"user","content":[{"type":"text"}]}),
         );
-        for importer in [&*legacy, &*native] {
-            assert_eq!(
-                rows(importer, request.clone())
-                    .await
-                    .unwrap_err()
-                    .to_string(),
-                "Cursor transcript message has an invalid content part"
-            );
-        }
+        assert_eq!(
+            rows(&*native, request.clone())
+                .await
+                .unwrap_err()
+                .to_string(),
+            "Cursor transcript message has an invalid content part"
+        );
         db.execute("DELETE FROM blobs", []).unwrap();
-        assert!(rows(&*legacy, request.clone()).await.unwrap().is_empty());
         assert!(rows(&*native, request).await.unwrap().is_empty());
     })
     .await
@@ -290,7 +553,7 @@ async fn legacy_absence_is_empty_but_native_absence_and_invalid_stores_remain_er
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_present_broken_acp_symlink_blocks_the_stream_json_fallback_until_removed() {
+async fn rejects_an_invalid_preferred_store_before_using_the_fallback_and_retries_after_repair() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().to_str().unwrap();

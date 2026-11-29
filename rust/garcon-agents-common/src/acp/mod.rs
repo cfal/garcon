@@ -18,6 +18,6 @@ pub mod turn_prompts;
 
 /// JavaScript semantics of the JSON values the ACP modules read.
 mod json_values;
-#[cfg(test)]
-pub(crate) mod testing;
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing;
 mod timers;

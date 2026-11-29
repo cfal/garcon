@@ -7,7 +7,9 @@ use std::{path::Path, rc::Rc, time::Duration};
 use garcon_agent_antigravity::{
     antigravity_account::AntigravityAccount,
     antigravity_auth::antigravity_login_environment,
-    antigravity_models::run_antigravity_models,
+    antigravity_models::{
+        AntigravityCliResult, create_antigravity_catalog, run_antigravity_models,
+    },
     config::{AntigravityConfig, child_environment},
 };
 use garcon_agents_common::direct::conformance_host::conformance_host;
@@ -41,6 +43,77 @@ fn catalog_request(strict: bool, require_native_discovery: bool) -> AgentCatalog
 
 fn error_code(error: Box<dyn std::error::Error>) -> Code {
     error.downcast::<AgentIntegrationError>().unwrap().code
+}
+
+#[tokio::test]
+async fn puts_native_default_first_independently_of_discovered_ids() {
+    use garcon_interface::services::AgentCatalog;
+
+    bounded(async {
+        let root = tempfile::tempdir().unwrap();
+        for (stdout, expected) in [
+            ("", vec![("default", "Default")]),
+            (
+                "model-a\tModel A\ndefault\tOther",
+                vec![("default", "Default"), ("model-a", "Model A")],
+            ),
+        ] {
+            let catalog = create_antigravity_catalog(
+                Rc::new(move || {
+                    Box::pin(async move {
+                        Ok(AntigravityCliResult {
+                            stdout: stdout.into(),
+                            stderr: String::new(),
+                            exit_code: Some(0),
+                        })
+                    })
+                }),
+                logger(root.path()),
+            );
+            let snapshot = catalog.snapshot(catalog_request(true, true)).await.unwrap();
+            assert_eq!(snapshot.default_model, "default");
+            assert_eq!(
+                snapshot
+                    .models
+                    .iter()
+                    .map(|model| (model.value.as_str(), model.label.as_str()))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn accepts_a_successful_listing_with_a_diagnostic_on_stderr() {
+    use garcon_interface::services::AgentCatalog;
+
+    bounded(async {
+        let root = tempfile::tempdir().unwrap();
+        let catalog = create_antigravity_catalog(
+            Rc::new(|| {
+                Box::pin(async {
+                    Ok(AntigravityCliResult {
+                        stdout: "m\tModel\n".into(),
+                        stderr: "Using current profile".into(),
+                        exit_code: Some(0),
+                    })
+                })
+            }),
+            logger(root.path()),
+        );
+        let snapshot = catalog.snapshot(catalog_request(true, true)).await.unwrap();
+        assert_eq!(
+            snapshot
+                .models
+                .iter()
+                .map(|model| model.value.as_str())
+                .collect::<Vec<_>>(),
+            ["default", "m"]
+        );
+    })
+    .await;
 }
 
 #[tokio::test]
