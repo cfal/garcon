@@ -28,7 +28,7 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, ManualClock};
 use serde_json::json;
-use tokio::{fs, io::AsyncWriteExt, process::Command, task::LocalSet, time::timeout};
+use tokio::{fs, io::AsyncWriteExt, process::Command, sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 const ID: &str = "T-00000000-0000-4000-8000-000000000001";
@@ -58,6 +58,7 @@ fn request(
     root: &Path,
     command: &str,
     events: Rc<RefCell<Vec<AgentRuntimeEvent>>>,
+    terminal: Rc<Notify>,
 ) -> AmpStartRequest {
     AmpStartRequest {
         command: command.to_owned(),
@@ -71,7 +72,13 @@ fn request(
             admission: None,
             operation: AgentRuntimeOperation {
                 run_id: command.to_owned(),
-                publish: Rc::new(move |event| events.borrow_mut().push(event)),
+                publish: Rc::new(move |event| {
+                    let ended = matches!(event, AgentRuntimeEvent::RunEnded { .. });
+                    events.borrow_mut().push(event);
+                    if ended {
+                        terminal.notify_one();
+                    }
+                }),
             },
         },
     }
@@ -86,7 +93,8 @@ async fn publishes_web_input_suppresses_local_echoes_and_acknowledges_steering()
             let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
             let runtime = AmpCliRuntime::new(config(root.path()).await, host.logger, clock, DEFAULT_TIMINGS);
             let events = Rc::new(RefCell::new(Vec::new()));
-            let started = runtime.start_session(request(root.path(), "hold", events.clone())).await.unwrap();
+            let terminal = Rc::new(Notify::new());
+            let started = runtime.start_session(request(root.path(), "hold", events.clone(), terminal.clone())).await.unwrap();
             assert_eq!(started.agent_session_id, ID);
             assert_eq!(started.native_path.as_deref(), Some(format!("!amp:{ID}").as_str()));
             assert!(events.borrow().iter().any(|event| matches!(event, AgentRuntimeEvent::Steerable)));
@@ -97,6 +105,7 @@ async fn publishes_web_input_suppresses_local_echoes_and_acknowledges_steering()
                 client_message_id: "synthetic-steer".to_owned(), prepare_delivery: Rc::new(|| async { Ok(()) }.boxed_local()),
             };
             assert_eq!(runtime.steer(steer(target.clone())).await.unwrap(), AgentSteerResult::Accepted);
+            terminal.notified().await;
             assert!(matches!(runtime.steer(steer(target)).await.unwrap(), AgentSteerResult::Rejected { reason: AgentSteerRejectionReason::NoActiveTurn, .. }));
             {
                 let events = events.borrow();
@@ -106,7 +115,8 @@ async fn publishes_web_input_suppresses_local_echoes_and_acknowledges_steering()
                 assert!(events.iter().any(|event| matches!(event, AgentRuntimeEvent::RunEnded { outcome: ProviderRunOutcome::Finished { final_response: Some(AgentFinalResponse::Text { text }) }, .. } if text == "Reply: continue")));
             }
 
-            runtime.run_turn(AmpResumeRequest { start: request(root.path(), "fail", events.clone()), agent_session_id: ID.to_owned() }).await.unwrap();
+            runtime.run_turn(AmpResumeRequest { start: request(root.path(), "fail", events.clone(), terminal.clone()), agent_session_id: ID.to_owned() }).await.unwrap();
+            terminal.notified().await;
             assert!(events.borrow().iter().any(|event| matches!(event, AgentRuntimeEvent::RunEnded { outcome: ProviderRunOutcome::Failed { error: Some(error) }, .. } if error.message.as_deref() == Some("Amp process exited before result (code 7)"))));
             runtime.shutdown();
         }).await.unwrap();

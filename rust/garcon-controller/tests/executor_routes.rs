@@ -1,0 +1,100 @@
+use std::{collections::BTreeMap, net::SocketAddr, rc::Rc, time::Duration};
+
+use garcon_controller::{
+    config::{ConfigEnvironment, parse_server_config},
+    server::{Controller, UnavailableLocalExecutor},
+};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    task::LocalSet,
+};
+
+async fn exchange(address: SocketAddr, method: &str, path: &str, value: Value) -> (String, Value) {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let body = value.to_string();
+    stream.write_all(format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len(),
+    ).as_bytes()).await.unwrap();
+    let mut wire = String::new();
+    stream.read_to_string(&mut wire).await.unwrap();
+    let (head, body) = wire.split_once("\r\n\r\n").unwrap();
+    (head.into(), garcon_js::json::parse(body).unwrap())
+}
+
+async fn read_event(socket: &mut TcpStream) -> Value {
+    assert_eq!(socket.read_u8().await.unwrap(), 0x81);
+    let size = match socket.read_u8().await.unwrap() {
+        126 => usize::from(socket.read_u16().await.unwrap()),
+        size => usize::from(size),
+    };
+    let mut frame = vec![0; size];
+    socket.read_exact(&mut frame).await.unwrap();
+    garcon_js::json::from_slice(&frame).unwrap()
+}
+
+#[tokio::test]
+async fn executor_mutations_and_broadcast_share_the_managers_wire_snapshot() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let args = [
+                "--port=0".to_owned(),
+                "--bind-address=0.0.0.0".to_owned(),
+                format!("--config-dir={}", root.path().join("config").display()),
+                format!("--workspace-dir={}", root.path().join("workspace").display()),
+                "--public-url=https://executor.example.invalid".to_owned(),
+            ];
+            let mut config = parse_server_config(
+                &args,
+                &ConfigEnvironment {
+                    variables: &BTreeMap::new(),
+                    server_root: "/fixture",
+                    process_home: "/fixture/home",
+                },
+            ).unwrap();
+            config.auth_disabled = true;
+            let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor)).await.unwrap();
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            tokio::time::timeout(Duration::from_secs(4), async {
+                let mut ws = TcpStream::connect(address).await.unwrap();
+                ws.write_all(b"GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+                    .await.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(ws.read_u8().await.unwrap());
+                }
+                assert!(head.starts_with(b"HTTP/1.1 101 "));
+
+                let (head, created) = exchange(address, "POST", "/api/v1/executors",
+                    json!({"label":"Remote fixture","direction":"executor-connects"})).await;
+                assert!(head.starts_with("HTTP/1.1 200 "), "{head}: {created}");
+                assert!(head.contains("\r\ncache-control: no-store"), "{head}");
+                let id = created["id"].as_str().unwrap();
+                assert!(created["connectionUrl"].as_str().unwrap()
+                    .starts_with(&format!("wss://executor.example.invalid/executor/{id}#secret=")));
+                let (_, list) = exchange(address, "GET", "/api/v1/executors", Value::Null).await;
+                assert_eq!(list["executors"][0]["id"], "local");
+                assert_eq!(list["executors"][1]["id"], id);
+                assert_eq!(list["executors"][1]["label"], "Remote fixture");
+                let event = read_event(&mut ws).await;
+                assert_eq!(event["type"], "executors-changed");
+                assert_eq!(event["executors"].to_string(), list["executors"].to_string());
+                assert_eq!(list["executors"][1].as_object().unwrap().keys().nth(4).unwrap(), "allowControllerCli");
+
+                let path = format!("/api/v1/executors/{id}");
+                let (head, updated) = exchange(address, "PATCH", &path, json!({"label":"Renamed"})).await;
+                assert!(head.starts_with("HTTP/1.1 200 "), "{head}: {updated}");
+                assert_eq!(updated["executors"][1]["label"], "Renamed");
+                assert_eq!(read_event(&mut ws).await["executors"].to_string(), updated["executors"].to_string());
+                let (head, removed) = exchange(address, "DELETE", &path, Value::Null).await;
+                assert!(head.starts_with("HTTP/1.1 200 "), "{head}: {removed}");
+                assert_eq!(removed["executors"].as_array().unwrap().len(), 1);
+                assert_eq!(read_event(&mut ws).await["executors"].to_string(), removed["executors"].to_string());
+            }).await.unwrap();
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}

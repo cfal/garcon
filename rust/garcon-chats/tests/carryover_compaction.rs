@@ -167,6 +167,12 @@ impl CarryOverCompactionAgents for Agents {
 
 #[tokio::test]
 async fn compaction_progress_permission_gate_and_retry_trace_match_bun() {
+    tokio::task::LocalSet::new()
+        .run_until(check_bun_compaction_trace())
+        .await;
+}
+
+async fn check_bun_compaction_trace() {
     let output = Command::new("bun")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -314,6 +320,12 @@ fn selection_input(signal: &CancellationToken) -> CarryOverCompactionInput<'_> {
 
 #[tokio::test(start_paused = true)]
 async fn a_stalled_compaction_selection_times_out_without_aborting_the_caller() {
+    tokio::task::LocalSet::new()
+        .run_until(check_selection_timeout())
+        .await;
+}
+
+async fn check_selection_timeout() {
     let seen = Rc::default();
     let service = stalled_service(Rc::clone(&seen));
     let caller = CancellationToken::new();
@@ -324,10 +336,9 @@ async fn a_stalled_compaction_selection_times_out_without_aborting_the_caller() 
     assert!(futures::poll!(&mut plan).is_pending());
     assert!(!selection.is_cancelled());
 
-    tokio::time::advance(Duration::from_millis(1)).await;
-    let Poll::Ready(Err(error)) = futures::poll!(&mut plan) else {
-        panic!("selection was still pending at the 110-second deadline");
-    };
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(1);
+    let error = plan.await.unwrap_err();
+    assert_eq!(tokio::time::Instant::now(), deadline);
     let domain = as_domain_error(error.as_ref()).unwrap();
     assert_eq!(domain.code, ErrorCode::CARRYOVER_COMPACTION_UNAVAILABLE);
     assert_eq!(domain.status, 422);
@@ -342,6 +353,12 @@ async fn a_stalled_compaction_selection_times_out_without_aborting_the_caller() 
 
 #[tokio::test(start_paused = true)]
 async fn caller_abort_is_not_reported_as_a_compaction_selection_timeout() {
+    tokio::task::LocalSet::new()
+        .run_until(check_selection_caller_abort())
+        .await;
+}
+
+async fn check_selection_caller_abort() {
     let seen = Rc::default();
     let service = stalled_service(Rc::clone(&seen));
     let caller = CancellationToken::new();

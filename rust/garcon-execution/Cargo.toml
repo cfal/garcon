@@ -23,6 +23,7 @@ garcon-ledger.workspace = true
 garcon-link.workspace = true
 garcon-stores.workspace = true
 indexmap.workspace = true
+regress = { version = "0.12", features = ["utf16"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
