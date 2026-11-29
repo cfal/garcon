@@ -12,6 +12,7 @@ const STARTUP_TIMEOUT_MS = 45000;
 const SHUTDOWN_TIMEOUT_MS = 15000;
 const SMOKE_CHAT_ID = '1767225600000000';
 const basePath = Bun.argv.find(argument => argument.startsWith('--base-path='))?.slice('--base-path='.length) ?? '';
+const piBinary = Bun.argv.find(argument => argument.startsWith('--pi-path='))?.slice('--pi-path='.length) ?? PI_BINARY;
 const EXPECTED_BUNDLED_PREAMBLES = [
   ['5c3a9b1c-f675-4bca-9a8f-239cd4c38b87', 'Garcon: Chat identity'],
   ['36edcbed-0d64-4d8e-b3df-3f1b1f8602b9', 'Garcon: Inter-chat messages'],
@@ -55,7 +56,7 @@ function isolatedServerEnvironment(piAgentDir) {
   environment.PI_CODING_AGENT_DIR = piAgentDir;
   environment.PI_OFFLINE = '1';
   environment.PI_TELEMETRY = '0';
-  environment.GARCON_PI_BINARY = PI_BINARY;
+  environment.GARCON_PI_BINARY = piBinary;
   return environment;
 }
 
@@ -162,7 +163,7 @@ async function assertPiModelDiscovery(url, apiFetch, executorId = '') {
   }
 }
 
-async function assertCompiledExecutor(url, executablePath, workspaceDir, apiFetch, piAgentDir) {
+async function assertCompiledExecutor(url, executorCommand, workspaceDir, apiFetch, piAgentDir) {
   const response = await apiFetch(`${url}/api/v1/executors`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -178,7 +179,7 @@ async function assertCompiledExecutor(url, executablePath, workspaceDir, apiFetc
   connection.hostname = '127.0.0.1';
   const worker = Bun.spawn({
     cmd: [
-      executablePath, 'executor',
+      ...executorCommand,
       '--no-tls', '--config-dir', path.join(workspaceDir, 'worker'),
       '--project-base-dir', workspaceDir,
     ],
@@ -326,13 +327,15 @@ function parseExecutablePaths(argv) {
 async function run() {
   const executablePaths = parseExecutablePaths(Bun.argv.slice(2));
   const executablePath = executablePaths.server;
+  const executorPath = Bun.argv.find(argument => argument.startsWith('--executor-path='))?.slice('--executor-path='.length);
+  const executorCommand = executorPath ? [path.resolve(executorPath)] : [executablePath, 'executor'];
   if (!(await Bun.file(executablePath).exists())) {
     throw new Error(`Missing executable at ${executablePath}. Run "bun run build-exe:compile" first.`);
   }
   if (!(await Bun.file(executablePaths.cli).exists())) {
     throw new Error(`Missing CLI executable at ${executablePaths.cli}. Run "bun run build-exe:compile" first.`);
   }
-  if (!Bun.which(PI_BINARY)) {
+  if (!Bun.which(piBinary)) {
     throw new Error('Missing pinned Pi CLI. Run "bun run setup:integration" before build-exe:smoke.');
   }
   const cliHelp = Bun.spawnSync([executablePaths.cli, '--help']);
@@ -340,9 +343,10 @@ async function run() {
     throw new Error(`CLI executable help smoke check failed for ${executablePaths.cli}.`);
   }
 
-  const workspaceDir = await mkdtemp(path.join(os.tmpdir(), 'garcon-exe-smoke-'));
-  const configDir = path.join(workspaceDir, 'config');
-  const piAgentDir = await preparePiModelDiscoveryFixture(workspaceDir);
+  const fixtureDir = await mkdtemp(path.join(os.tmpdir(), 'garcon-exe-smoke-'));
+  const workspaceDir = path.join(fixtureDir, 'workspace');
+  const configDir = path.join(fixtureDir, 'config');
+  const piAgentDir = await preparePiModelDiscoveryFixture(fixtureDir);
   const credentials = { username: 'smoke', password: crypto.randomUUID() };
   await mkdir(configDir, { mode: 0o700 });
   await writeFile(path.join(configDir, 'auth.json'), JSON.stringify({
@@ -384,7 +388,7 @@ async function run() {
     }
     await assertBundledPreambles(started.url, apiFetch);
     await assertPiModelDiscovery(started.url, apiFetch);
-    await assertCompiledExecutor(started.url, executablePath, workspaceDir, apiFetch, piAgentDir);
+    await assertCompiledExecutor(started.url, executorCommand, workspaceDir, apiFetch, piAgentDir);
     await stopProcess(child);
 
     await writeFile(
@@ -479,7 +483,7 @@ async function run() {
     );
   } finally {
     await stopProcess(child);
-    await rm(workspaceDir, { recursive: true, force: true });
+    await rm(fixtureDir, { recursive: true, force: true });
   }
 
   console.log(`Smoke check passed for ${executablePath} and ${executablePaths.cli}`);
