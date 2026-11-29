@@ -389,6 +389,123 @@ fn prepared(epoch: &str) -> PreparedCarryover {
     }
 }
 
+fn take_prepared() -> TakePreparedCarryover<'static> {
+    TakePreparedCarryover {
+        chat_id: "chat-1",
+        transcript_view_id: "view-1",
+        target_agent_id: "synthetic",
+        target_executor_id: None,
+        target_ownership_epoch: Some("epoch-1"),
+        client_request_id: Some("request-1"),
+    }
+}
+
+#[test]
+fn consumes_a_matching_result_once() {
+    let store = PreparedCarryoverStore::default();
+    let value = prepared("epoch-1");
+    let expected = value.result.clone();
+    store.deposit(value);
+    assert_eq!(store.take(take_prepared()), Some(expected));
+    assert_eq!(store.take(take_prepared()), None);
+}
+
+#[test]
+fn discards_a_result_after_a_mismatched_fence() {
+    for (field, input) in [
+        (
+            "view",
+            TakePreparedCarryover {
+                transcript_view_id: "view-2",
+                ..take_prepared()
+            },
+        ),
+        (
+            "agent",
+            TakePreparedCarryover {
+                target_agent_id: "other-agent",
+                ..take_prepared()
+            },
+        ),
+        (
+            "executor",
+            TakePreparedCarryover {
+                target_executor_id: Some("22222222-2222-4222-8222-222222222222"),
+                ..take_prepared()
+            },
+        ),
+        (
+            "ownership",
+            TakePreparedCarryover {
+                target_ownership_epoch: Some("epoch-2"),
+                ..take_prepared()
+            },
+        ),
+        (
+            "request",
+            TakePreparedCarryover {
+                client_request_id: Some("request-2"),
+                ..take_prepared()
+            },
+        ),
+        (
+            "missing request",
+            TakePreparedCarryover {
+                client_request_id: None,
+                ..take_prepared()
+            },
+        ),
+    ] {
+        let store = PreparedCarryoverStore::default();
+        store.deposit(prepared("epoch-1"));
+        assert_eq!(
+            store.take(input),
+            None,
+            "{field} mismatch returned stale data"
+        );
+        assert_eq!(
+            store.take(take_prepared()),
+            None,
+            "{field} mismatch did not consume the stale slot"
+        );
+    }
+}
+
+#[test]
+fn replaces_an_older_result_and_discards_idempotently() {
+    let store = PreparedCarryoverStore::default();
+    store.deposit(prepared("epoch-1"));
+    let new = || PreparedCarryover {
+        result: CarryOverOutcome::Complete {
+            context: CarriedContext {
+                prefix: "replacement".into(),
+                summary_truncated: None,
+            },
+        },
+        ..prepared("epoch-1")
+    };
+    let replacement = new();
+    let expected = replacement.result.clone();
+    store.deposit(replacement);
+    assert_eq!(store.take(take_prepared()), Some(expected.clone()));
+
+    store.deposit(new());
+    store.deposit(PreparedCarryover {
+        chat_id: "chat-2".into(),
+        ..new()
+    });
+    store.discard("chat-1");
+    store.discard("chat-1");
+    assert_eq!(store.take(take_prepared()), None);
+    assert_eq!(
+        store.take(TakePreparedCarryover {
+            chat_id: "chat-2",
+            ..take_prepared()
+        }),
+        Some(expected)
+    );
+}
+
 fn context_input(signal: Option<&CancellationToken>) -> CreateCarriedContextInput<'_> {
     CreateCarriedContextInput {
         on_compaction_started: None,
