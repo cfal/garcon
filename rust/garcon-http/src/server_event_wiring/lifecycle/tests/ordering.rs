@@ -13,6 +13,7 @@ const WAIT: Duration = Duration::from_secs(5);
 const AT: &str = "2026-08-12T00:00:00.000Z";
 
 #[tokio::test]
+<<<<<<< HEAD
 async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_terminal_enqueue() {
     LocalSet::new()
         .run_until(async {
@@ -47,10 +48,25 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
                 .coordinator
                 .complete_direct_turn(&reservation)
                 .await
+=======
+async fn terminal_processing_includes_a_control_turn_waiting_for_retirement() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open_with_coordinator_reservations(workspace.path()).await;
+            let identity = TurnIdentity {
+                turn_id: Some(TURN.into()),
+                client_request_id: Some(REQUEST.into()),
+            };
+            fixture
+                .coordinator
+                .reserve_direct_turn(CHAT, &identity)
+>>>>>>> da7a323f4
                 .unwrap();
             fixture.wiring.wait_for_idle().await.unwrap();
             fixture.events.borrow_mut().clear();
 
+<<<<<<< HEAD
             let (enter, entered) = oneshot::channel();
             let (release, held) = oneshot::channel::<()>();
             let barrier = RefCell::new(Some((enter, held)));
@@ -193,6 +209,77 @@ async fn interrupted_terminal_keeps_its_phase_when_a_successor_activates_before_
                 matches!(event, ServerWsMessage::AgentRunFinished(_))
             }).unwrap();
             assert!(phase < terminal);
+=======
+            let settled = Rc::new(tokio::sync::Notify::new());
+            let _subscription = fixture.coordinator.on_turn_settled({
+                let settled = settled.clone();
+                move |chat, turn| {
+                    if chat == CHAT && turn.turn_id.as_deref() == Some(TURN) {
+                        settled.notify_one();
+                    }
+                    Ok(())
+                }
+            });
+            let successor = tokio::task::spawn_local({
+                let coordinator = fixture.coordinator.clone();
+                async move {
+                    settled.notified().await;
+                    coordinator
+                        .reserve_direct_turn(
+                            CHAT,
+                            &TurnIdentity {
+                                turn_id: Some("control".into()),
+                                client_request_id: None,
+                            },
+                        )
+                        .unwrap()
+                }
+            });
+            let turn = TurnEventMetadata {
+                turn_id: identity.turn_id,
+                client_request_id: identity.client_request_id,
+                ..Default::default()
+            };
+            let ListenerWork::Pending(terminal) = fixture.wiring.agent_terminal(
+                fixture.coordinator.clone(),
+                CHAT,
+                Some(&turn),
+                Terminal::Finished(0, AgentRunCompletionOutcome::Finished),
+                fixture.clock.clone(),
+            ) else {
+                panic!("terminal settlement must be queued");
+            };
+            timeout(WAIT, terminal).await.unwrap().unwrap();
+            let successor = timeout(WAIT, successor).await.unwrap().unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+
+            let order: Vec<_> = fixture
+                .events
+                .borrow()
+                .iter()
+                .filter_map(|event| match event {
+                    ServerWsMessage::ChatProcessingUpdated(event) => {
+                        Some(("processing", event.phase))
+                    }
+                    ServerWsMessage::AgentRunFinished(_) => Some(("finished", None)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                order,
+                [
+                    ("processing", Some(ChatProcessingPhase::Running)),
+                    ("finished", None)
+                ]
+            );
+
+            fixture
+                .coordinator
+                .release_direct_turn(&successor)
+                .await
+                .unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+>>>>>>> da7a323f4
         })
         .await;
 }
