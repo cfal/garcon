@@ -113,6 +113,13 @@ impl ServerEventWiring {
                 let Some(wiring) = wiring.upgrade() else {
                     return Ok(());
                 };
+                if let RegistryEvent::ChatAdded(chat) = event
+                    && wiring.deps.processing.phase(chat.as_str()).is_some()
+                {
+                    // A first-turn chat reserves execution before its registry entry exists, so
+                    // the existence guard drops that reservation's processing broadcast.
+                    wiring.schedule_processing(chat);
+                }
                 if let RegistryEvent::ChatProjectPathUpdated(path) = event {
                     mark_search_catalog_dirty(&path.chat_id);
                     (wiring.deps.publish)(ServerWsMessage::ChatProjectPathUpdated(
