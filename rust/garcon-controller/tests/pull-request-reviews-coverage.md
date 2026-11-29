@@ -8,27 +8,33 @@ written as the original writes them. The rows of the files stand in the table of
 
 ## poster.test.ts
 
-| Original title | Rust counterpart or missing assertion |
+Counterparts in `src/pull_request_reviews/poster/tests.rs` drive the poster
+and its SQLite store through scripted executor outcomes. The executor-side
+actor race and lost GitHub reply are separately exercised by
+`garcon-runtime/src/gh/tests.rs` (`fences_changed_repositories_accounts_and_pr_heads_before_posting`
+and `never_confirms_written_comments_after_a_transport_or_identity_failure`).
+
+| Original title | Rust counterpart |
 | --- | --- |
-| does not post head A when head B is scanned during the executor actor preflight | Missing. |
-| retains a delivered comment after a network error and reconciles after push and closure | garcon-controller `src/pull_request_reviews/setup/tests.rs` `retains_unknown_delivery_and_reconciles_the_same_comment_without_posting_twice` carries this title under another name; it still needs the original's name. |
-| records a definite HTTP rejection as failed and allows disconnecting | Missing. |
-| preserves the executor's ${outcome} delivery outcome when posting | Missing. |
-| does not lock the connection when runtime preflight rejects a ${failure} | Missing. |
-| preserves an earlier unknown outcome when the recovery read is rejected | Missing. |
-| explicitly abandons an unresolved post for ${reason} without resending or deleting its audit | Missing. |
-| cannot abandon a post while its executor call is in flight | Missing. |
-| coordinates connections on different executors for ${host} | Missing. |
-| does not overwrite durable admission when the executor returns an unclassified failure | Missing. |
-| does not publish a delayed target after a newer scan invalidates the review | Missing. |
-| reconciles an unknown post after the pull request ${state === 'open' ? 'moves to another head' : 'closes'} | Missing. |
-| retries ${failure} minimization without posting a second comment | Missing. |
-| keeps cleanup failure visible if the posted marker disappears | Missing. |
-| keeps ${status} posting recovery visible beyond the recent-run limit | Missing. |
-| persists the posting actor before dispatching a comment | Missing. |
-| does not resend an unknown post after switching GitHub accounts | Missing. |
-| recovers the attempted actor marker under a different viewer without mutating comments | Missing. |
-| does not resend an unknown attempt when its marker appears under another actor | Missing. |
+| does not post head A when head B is scanned during the executor actor preflight | `does_not_post_head_a_when_head_b_is_scanned_during_the_executor_actor_preflight` |
+| retains a delivered comment after a network error and reconciles after push and closure | `retains_a_delivered_comment_after_a_network_error_and_reconciles_after_push_and_closure` |
+| records a definite HTTP rejection as failed and allows disconnecting | `records_a_definite_http_rejection_as_failed_and_allows_disconnecting` |
+| preserves the executor's ${outcome} delivery outcome when posting | `preserves_the_executors_delivery_outcome_when_posting` |
+| does not lock the connection when runtime preflight rejects a ${failure} | `does_not_lock_the_connection_when_runtime_preflight_rejects_a_missing_checkout_or_invalid_comment` |
+| preserves an earlier unknown outcome when the recovery read is rejected | `preserves_an_earlier_unknown_outcome_when_the_recovery_read_is_rejected` |
+| explicitly abandons an unresolved post for ${reason} without resending or deleting its audit | `explicitly_abandons_an_unresolved_post_without_resending_or_deleting_its_audit` |
+| cannot abandon a post while its executor call is in flight | `cannot_abandon_a_post_while_its_executor_call_is_in_flight` |
+| coordinates connections on different executors for ${host} | `coordinates_connections_on_different_executors_for_each_host` |
+| does not overwrite durable admission when the executor returns an unclassified failure | `does_not_overwrite_durable_admission_when_the_executor_returns_an_unclassified_failure` |
+| does not publish a delayed target after a newer scan invalidates the review | `does_not_publish_a_delayed_target_after_a_newer_scan_invalidates_the_review` |
+| reconciles an unknown post after the pull request ${state === 'open' ? 'moves to another head' : 'closes'} | `reconciles_an_unknown_post_after_the_pull_request_moves_to_another_head_or_closes` |
+| retries ${failure} minimization without posting a second comment | `retries_throw_or_false_minimization_without_posting_a_second_comment` |
+| keeps cleanup failure visible if the posted marker disappears | `keeps_cleanup_failure_visible_if_the_posted_marker_disappears` |
+| keeps ${status} posting recovery visible beyond the recent-run limit | `keeps_unknown_or_posted_recovery_visible_beyond_the_recent_run_limit` |
+| persists the posting actor before dispatching a comment | `persists_the_posting_actor_before_dispatching_a_comment` |
+| does not resend an unknown post after switching GitHub accounts | `does_not_resend_an_unknown_post_after_switching_github_accounts` |
+| recovers the attempted actor marker under a different viewer without mutating comments | `recovers_the_attempted_actor_marker_under_a_different_viewer_without_mutating_comments` |
+| does not resend an unknown attempt when its marker appears under another actor | `does_not_resend_an_unknown_attempt_when_its_marker_appears_under_another_actor` |
 
 ## pull-request-reviews.test.ts
 
