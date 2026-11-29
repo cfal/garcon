@@ -74,7 +74,10 @@ impl TagArchiveState for Unused {
     }
 }
 
-async fn commands(root: &Path, queue: Rc<ChatExecutionCoordinator>) -> Rc<SessionCommands> {
+pub(super) async fn commands(
+    root: &Path,
+    queue: Rc<ChatExecutionCoordinator>,
+) -> Rc<SessionCommands> {
     let chats = chat_registry(root).await.unwrap();
     let lock = Rc::new(KeyedLock::new());
     let directory = Rc::new(AgentDirectory::new(Rc::new(Offline)));

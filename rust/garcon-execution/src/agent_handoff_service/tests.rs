@@ -78,6 +78,8 @@ struct Runtime {
     journal: Rc<AgentOwnershipJournal>,
     reopen_failures: Cell<usize>,
     reopen_attempts: Cell<usize>,
+    hold_reopen: RefCell<Option<tokio::sync::oneshot::Receiver<()>>>,
+    reopen_started: Notify,
     committed: Notify,
 }
 #[async_trait(?Send)]
@@ -95,6 +97,11 @@ impl HandoffRuntimePorts for Runtime {
     async fn reopen_producer(&self, chat: &str) -> ExecutionOperationResult<()> {
         assert!(!self.journal.has_pending(chat));
         self.reopen_attempts.set(self.reopen_attempts.get() + 1);
+        self.reopen_started.notify_one();
+        let hold = self.hold_reopen.take();
+        if let Some(hold) = hold {
+            hold.await?;
+        }
         if self.reopen_failures.get() > 0 {
             self.reopen_failures.set(self.reopen_failures.get() - 1);
             return Err("Synthetic producer reopen failure".into());
@@ -170,6 +177,8 @@ async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
         journal: ownership.clone(),
         reopen_failures: Cell::new(0),
         reopen_attempts: Cell::new(0),
+        hold_reopen: RefCell::default(),
+        reopen_started: Notify::new(),
         committed: Notify::new(),
     });
     (
@@ -432,6 +441,37 @@ async fn resumes_background_recovery_at_producer_reopen_after_the_journal_is_dis
             assert_recovered(&service, 2);
             runtime.committed.notified().await;
             assert_eq!(runtime.reopen_attempts.get(), REQUEST_ATTEMPTS + 1);
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn replacement_recovery_waits_for_the_disowned_attempt_to_settle() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let (finish, held) = tokio::sync::oneshot::channel();
+            runtime.hold_reopen.replace(Some(held));
+            let old = service.ensure_recovery(intent.clone(), RecoveryStep::LedgerBoundary);
+            let run = {
+                let service = service.clone();
+                let old = old.clone();
+                tokio::task::spawn_local(async move { service.recover(old, 0).await })
+            };
+            runtime.reopen_started.notified().await;
+            service.recoveries.borrow_mut().remove(&intent.operation_id);
+            old.stop.cancel();
+            let next = service.ensure_recovery(intent, RecoveryStep::Producer);
+            service.schedule(next, 0);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            finish.send(()).unwrap();
+            run.await.unwrap();
+            runtime.reopen_started.notified().await;
+            assert_eq!(runtime.reopen_attempts.get(), 2);
             assert_recovered(&service, 2);
         })
         .await;
