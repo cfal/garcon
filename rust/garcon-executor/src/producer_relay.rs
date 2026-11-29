@@ -152,6 +152,14 @@ struct Unsent {
 }
 
 impl ProducerRelay {
+    #[cfg(feature = "test-support")]
+    pub(crate) fn with_test_grace(ms: u64) -> Rc<Self> {
+        Self::new(ProducerRelayOptions {
+            grace: Duration::from_millis(ms),
+            ..Default::default()
+        })
+    }
+
     pub(crate) fn new(options: ProducerRelayOptions) -> Rc<Self> {
         Rc::new(Self {
             state: RefCell::default(),

@@ -16,6 +16,9 @@ mod producer_relay;
 mod terminal_rpc_server;
 mod worker;
 
+#[cfg(feature = "test-support")]
+pub use worker::testing;
+
 pub use worker::{
     Executor, ExecutorIntegrationOptions, ExecutorOptions, ExecutorWorkerOptions, WorkerConnection,
 };

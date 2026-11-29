@@ -36,6 +36,38 @@ use super::working_path_token::{
 
 const MAX_ENCODED_RESPONSE_BYTES: usize = GIT_MAX_RESULT_BYTES - 512 * 1024;
 
+#[cfg(feature = "test-support")]
+pub mod testing {
+    use super::{Rc, RefCell};
+    use futures::future::LocalBoxFuture;
+    use garcon_base::subscription::Subscription;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum PrefetchPhase {
+        Queued,
+        Loading,
+        Settled,
+    }
+
+    type Hook = Rc<dyn Fn(PrefetchPhase) -> LocalBoxFuture<'static, ()>>;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    pub fn observe_prefetch(hook: Hook) -> Subscription {
+        let previous = HOOK.replace(Some(hook));
+        Subscription::new(move || drop(HOOK.replace(previous)))
+    }
+
+    pub(in crate::git) async fn phase(phase: PrefetchPhase) {
+        let hook = HOOK.with_borrow(Clone::clone);
+        if let Some(hook) = hook {
+            hook(phase).await;
+        }
+    }
+}
+
 fn encoded_member_bytes(path: &str, value: &impl Serialize) -> serde_json::Result<usize> {
     // The encoded key and value exclude braces and reserve a colon and a comma.
     Ok(serde_json::to_vec(path)?.len() + serde_json::to_vec(value)?.len() + 2)
@@ -79,6 +111,8 @@ impl GitReviewDocumentOperations {
     ) -> ExecutorResult<Response> {
         // The FIFO lock only serializes prefetches. The future stays in the caller's Git operation scope.
         let _prefetch = if options.purpose == GitReviewBodyPurpose::Prefetch {
+            #[cfg(feature = "test-support")]
+            testing::phase(testing::PrefetchPhase::Queued).await;
             let guard = if let Some(signal) = context.signal {
                 tokio::select! {
                     biased;
@@ -198,6 +232,10 @@ impl GitReviewDocumentOperations {
             .filter(|file| !cached.contains_key(&file.path))
             .collect();
         if !missing.is_empty() {
+            #[cfg(feature = "test-support")]
+            if options.purpose == GitReviewBodyPurpose::Prefetch {
+                testing::phase(testing::PrefetchPhase::Loading).await;
+            }
             let totals = loaded_git_review_body_totals(cached.values());
             let loaded = load_review_diff_batches(document, &missing, context, totals).await?;
             if mutable {
