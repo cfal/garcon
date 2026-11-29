@@ -167,7 +167,7 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
     );
 }
 
-/// The single-role binaries of ADR-023. The controller's appears with its crate.
+/// The single-role binaries of ADR-023.
 const THIN_MAINS: [&str; 2] = [
     "garcon-executor/src/main.rs",
     "garcon-controller/src/main.rs",
@@ -176,9 +176,8 @@ const THIN_MAINS: [&str; 2] = [
 #[test]
 fn single_role_binaries_stay_thin_mains() {
     for path in THIN_MAINS {
-        let Ok(main) = std::fs::read_to_string(workspace_root().join(path)) else {
-            continue;
-        };
+        let main = std::fs::read_to_string(workspace_root().join(path))
+            .unwrap_or_else(|error| panic!("{path} must exist: {error}"));
         let code_lines = main
             .lines()
             .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with("//"))
@@ -188,8 +187,4 @@ fn single_role_binaries_stay_thin_mains() {
             "{path} has {code_lines} lines of code; startup belongs in the library"
         );
     }
-    assert!(
-        workspace_root().join(THIN_MAINS[0]).is_file(),
-        "the executor binary is missing"
-    );
 }

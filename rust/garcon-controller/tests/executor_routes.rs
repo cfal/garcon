@@ -1,15 +1,128 @@
-use std::{collections::BTreeMap, net::SocketAddr, rc::Rc, time::Duration};
+use std::{cell::Cell, collections::BTreeMap, net::SocketAddr, rc::Rc, time::Duration};
 
+use garcon_base::log::create_logger;
 use garcon_controller::{
     config::{ConfigEnvironment, parse_server_config},
     server::{Controller, UnavailableLocalExecutor},
 };
+use garcon_execution::{
+    executor_manager::{ExecutorManager, ExecutorManagerOptions},
+    remote_client::RemoteExecutorClientFactory,
+};
+use garcon_http::{
+    http_route_types::HttpRouteContext,
+    routes::executors::{ExecutorManagementOperation, ExecutorManagementRoutes},
+};
+use garcon_stores::executors::config_store::ExecutorConfigStore;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
     task::LocalSet,
 };
+use url::Url;
+
+#[tokio::test]
+async fn queued_executor_mutations_recheck_the_captured_delegated_grant() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let config = ExecutorConfigStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let target = config
+                .create(
+                    json!({"direction":"executor-connects","label":"Fixture"}),
+                    None,
+                )
+                .await
+                .unwrap()
+                .id;
+            let manager = ExecutorManager::start(ExecutorManagerOptions {
+                local: Rc::new(UnavailableLocalExecutor),
+                config,
+                remote_factory: Rc::new(RemoteExecutorClientFactory),
+                resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
+                logger: Rc::new(create_logger("executor-route-test")),
+            })
+            .await
+            .unwrap();
+            let routes = ExecutorManagementRoutes::new(
+                manager.clone(),
+                Some("https://fixture.invalid".into()),
+                String::new(),
+            );
+            let peer = SocketAddr::from(([127, 0, 0, 1], 0));
+            for (operation, suffix, body) in [
+                (
+                    ExecutorManagementOperation::Create,
+                    String::new(),
+                    json!({"direction":"executor-connects","label":"Denied"}),
+                ),
+                (
+                    ExecutorManagementOperation::Update,
+                    format!("/{target}"),
+                    json!({"label":"Denied"}),
+                ),
+                (
+                    ExecutorManagementOperation::Remove,
+                    format!("/{target}"),
+                    Value::Null,
+                ),
+            ] {
+                let current = Rc::new(Cell::new(true));
+                let previous = manager.update(
+                    target.clone(),
+                    json!({"label":"Previous"}),
+                    Some(Rc::new({
+                        let current = current.clone();
+                        move || {
+                            current.set(false);
+                            Ok(())
+                        }
+                    })),
+                );
+                let context = HttpRouteContext::delegated(
+                    "11111111-1111-4111-8111-111111111111".into(),
+                    peer,
+                    move || {
+                        if current.get() {
+                            Ok(())
+                        } else {
+                            Err(garcon_base::domain_error::DomainError::new(
+                                garcon_contract::error_codes::ErrorCode::CLI_ACCESS_DENIED,
+                                "Delegated fixture lease retired",
+                                403,
+                                false,
+                            ))
+                        }
+                    },
+                );
+                assert!(context.assert_current().is_ok());
+                let url = Url::parse(&format!(
+                    "http://controller.invalid/api/v1/executors{suffix}"
+                ))
+                .unwrap();
+                let reply = routes
+                    .handle(operation, body, &url, None, context)
+                    .await
+                    .unwrap();
+                assert_eq!(reply.status(), 403);
+                assert_eq!(
+                    garcon_js::json::parse(
+                        std::str::from_utf8(reply.body().as_ref().unwrap()).unwrap()
+                    )
+                    .unwrap()["errorCode"],
+                    "CLI_ACCESS_DENIED"
+                );
+                previous.await.unwrap();
+                assert_eq!(manager.config.list().len(), 1);
+                assert_eq!(manager.config.require(&target).unwrap().label, "Previous");
+            }
+            manager.dispose().await.unwrap();
+        })
+        .await;
+}
 
 async fn exchange(address: SocketAddr, method: &str, path: &str, value: Value) -> (String, Value) {
     let mut stream = TcpStream::connect(address).await.unwrap();
