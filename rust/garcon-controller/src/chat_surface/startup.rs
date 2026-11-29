@@ -375,6 +375,7 @@ pub(crate) async fn start_chat_surface(
     let store = opened.storage.transcript.store.clone();
     let surface = ChatReadStartup {
         artifacts: artifacts.clone(),
+        fitting: opened.carryover.fitting.clone(),
         registry: chats.clone(),
         settings: settings.clone(),
         transcript: opened.storage.transcript,

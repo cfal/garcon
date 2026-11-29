@@ -30,6 +30,7 @@ use garcon_chats::{
     native_activity_page_reader::NativeActivityReaders,
     registry_contracts::{CarryOverSegmentRef, ChatRegistryEntry},
     store::{ChatRegistry, ChatRegistryOptions},
+    token_fitting::client::TokenFittingWorker,
 };
 use garcon_contract::{
     chat_activity::ChatRunOutcome, chat_id::ChatId, chat_view::ResendCandidate,
@@ -188,6 +189,7 @@ pub(crate) struct ChatReadPorts {
 
 pub(crate) struct ChatReadStartup {
     artifacts: Rc<TranscriptArtifactRoutes>,
+    fitting: Rc<TokenFittingWorker>,
     pub registry: Rc<ChatRegistry>,
     pub settings: Rc<SettingsStore>,
     pub transcript: TranscriptStorage,
@@ -310,6 +312,7 @@ impl ChatReadStartup {
                 &metadata,
                 &projector,
                 &reader,
+                &self.fitting,
             )?,
             &create_chat_list_routes(&Rc::new(ChatListRoutes {
                 registry: self.registry.clone(),
