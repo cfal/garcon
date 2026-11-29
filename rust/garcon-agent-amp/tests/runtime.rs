@@ -44,6 +44,9 @@ const SIBLING_ID: &str = "T-00000000-0000-4000-8000-000000000002";
 // The name is nowhere on the PATH of a test machine.
 const MISSING: &str = "garcon-amp-missing-91d3c6";
 
+#[path = "runtime/process_exit.rs"]
+mod process_exit;
+
 struct Fixture(String);
 
 impl AgentEnvironmentReader for Fixture {
@@ -877,12 +880,17 @@ fn assert_amp_reply(events: &[AgentRuntimeEvent]) {
 struct Admission {
     signal: CancellationToken,
     hold: Option<(Notify, Notify)>,
+    reason: Option<&'static str>,
 }
 
 #[async_trait(?Send)]
 impl AgentExecutionAdmission for Admission {
     fn signal(&self) -> &CancellationToken {
         &self.signal
+    }
+
+    fn abort_reason(&self) -> Option<String> {
+        self.reason.map(str::to_owned)
     }
 
     async fn mark_started(&self) -> ExecutorResult<()> {
@@ -931,6 +939,7 @@ async fn admission_cancellation_rejects_a_real_blocked_pipe_write_after_child_ex
                 start.execution.admission = Some(Rc::new(Admission {
                     signal: signal.clone(),
                     hold: None,
+                    reason: None,
                 }));
                 start.command = "x".repeat(4 * 1024 * 1024);
                 let starting = tokio::task::spawn_local({
@@ -1083,6 +1092,7 @@ async fn stop_pending_write(resume: bool, action: StopPath) {
     start.execution.admission = Some(Rc::new(Admission {
         signal: signal.clone(),
         hold: None,
+        reason: None,
     }));
     start.command = "x".repeat(4 * 1024 * 1024);
     let launch = tokio::task::spawn_local({
