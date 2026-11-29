@@ -113,8 +113,8 @@ impl ProviderConfiguration {
     fn observe_changes(&self, notify: Rc<dyn Fn() -> ExecutorResult<()>>) {
         self.stop_observing();
         self.subscriptions.replace(Some([
-            Subscription::new(self.access.store.on_changed(notify.clone())),
-            Subscription::new(self.access.assignments.on_changed(notify)),
+            self.access.store.on_changed(notify.clone()),
+            self.access.assignments.on_changed(notify),
         ]));
     }
 

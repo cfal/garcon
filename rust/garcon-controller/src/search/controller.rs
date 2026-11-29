@@ -42,9 +42,8 @@ use garcon_search::{
     rows::HistoricalSearchMessageRow,
     schema::{SearchChatStatus, SearchSyncMode},
     transcript_search_service::{
-        SearchFrameSource, SearchServiceError, SearchStatusListener, SearchStatusSubscription,
-        TranscriptSearchRequest, TranscriptSearchService, TranscriptSearchSyncFrame,
-        TranscriptSearchSyncRequest,
+        SearchFrameSource, SearchServiceError, SearchStatusListener, TranscriptSearchRequest,
+        TranscriptSearchService, TranscriptSearchSyncFrame, TranscriptSearchSyncRequest,
     },
     worker_protocol::ReaderSearch,
 };
@@ -239,7 +238,7 @@ impl TranscriptSearchController {
         self.deps.service.query_stats()
     }
 
-    pub fn on_status_changed(&self, listener: SearchStatusListener) -> SearchStatusSubscription {
+    pub fn on_status_changed(&self, listener: SearchStatusListener) -> Subscription {
         self.deps.service.on_status_changed(listener)
     }
 

@@ -425,7 +425,7 @@ impl ExecutionFoundation {
                 unsubscribe_session_cache,
                 unsubscribe_transcript,
                 availability,
-                Subscription::new(unsubscribe_title),
+                unsubscribe_title,
                 unsubscribe_run_ended,
             ],
         })

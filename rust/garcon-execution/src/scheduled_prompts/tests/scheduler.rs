@@ -1,6 +1,6 @@
 use super::*;
 use crate::scheduled_prompts::scheduler::*;
-use garcon_base::domain_error::DomainError;
+use garcon_base::{domain_error::DomainError, subscription::Subscription};
 use garcon_contract::{
     agents::AgentExecutionPolicy,
     error_codes::ErrorCode,
@@ -215,6 +215,7 @@ struct Fixture {
     cron: Rc<FakeCron>,
     clock: Rc<ManualClock>,
     invalidations: Rc<RefCell<Vec<ScheduledPromptsInvalidationReason>>>,
+    _subscription: Subscription,
     workspace: tempfile::TempDir,
 }
 
@@ -252,7 +253,8 @@ impl Fixture {
         });
         let invalidations = Rc::new(RefCell::new(Vec::new()));
         let trace = invalidations.clone();
-        scheduler.on_invalidated(Rc::new(move |reason| trace.borrow_mut().push(reason)));
+        let subscription =
+            scheduler.on_invalidated(Rc::new(move |reason| trace.borrow_mut().push(reason)));
         Self {
             scheduler,
             store,
@@ -262,6 +264,7 @@ impl Fixture {
             cron,
             clock,
             invalidations,
+            _subscription: subscription,
             workspace,
         }
     }

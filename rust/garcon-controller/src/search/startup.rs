@@ -31,7 +31,7 @@ use garcon_interface::{
 use garcon_js::json::Opaque;
 use garcon_ledger::{service::TranscriptLedgerService, store::TranscriptLedgerStore};
 use garcon_search::transcript_search_service::{
-    SearchStatusSubscription, TranscriptSearchService, TranscriptSearchServiceOptions,
+    TranscriptSearchService, TranscriptSearchServiceOptions,
 };
 use garcon_stores::settings::SettingsStore;
 use tokio_util::sync::CancellationToken;
@@ -60,7 +60,7 @@ pub(crate) struct SearchSurfaceOptions<'a> {
 pub(crate) struct SearchSurface {
     pub index: Rc<TranscriptSearchController>,
     settings: Rc<TranscriptSearchSettingsCoordinator>,
-    status_subscription: SearchStatusSubscription,
+    status_subscription: Subscription,
     registry_subscription: Subscription,
     off_availability: Subscription,
 }
