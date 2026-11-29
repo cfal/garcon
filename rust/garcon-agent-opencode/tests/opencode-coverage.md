@@ -20,9 +20,9 @@ another name is named, and still needs the original's name.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| composes the provider facets without reading environment during construction | Missing. `src/agents/opencode/integration.rs` `opencode_conforms_to_the_integration_contract` asserts the facets only; not the lazy environment read, the project path updates, `auth`, `commands`, or the absent transcript search. |
-| preserves version 1 settings and native-session envelopes | Missing. `src/agents/opencode/integration.rs` `resolves_a_path_only_legacy_session_without_starting_opencode` builds a version 1 envelope; `defaults()` and the `!opencode:` envelope are not asserted. |
-| cancels native-history lease acquisition without cancelling shared startup | Missing. `src/agents/opencode/endpoint_coordinator/tests.rs` `cancellation_while_a_client_is_being_acquired_does_not_leak_a_lease`; the startup signal staying open and the absent late reads are not. |
+| composes the provider facets without reading environment during construction | `src/integration/tests/coverage.rs`: `composes_the_provider_facets_without_reading_environment_during_construction`. |
+| preserves version 1 settings and native-session envelopes | `src/integration/tests/coverage.rs`: `preserves_version_1_settings_and_native_session_envelopes`. |
+| cancels native-history lease acquisition without cancelling shared startup | `src/integration/tests/coverage.rs`: `cancels_native_history_lease_acquisition_without_cancelling_shared_startup`. |
 ## abort.test.js
 
 | Original title | Rust counterpart or missing assertion |
