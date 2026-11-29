@@ -358,17 +358,25 @@ fn relationships(registry: &ChatRegistry, chat_id: &str) -> PartialChatRelations
 }
 
 pub fn create_chat_clear_routes(service: Rc<TranscriptClearService>) -> RouteMap<Route> {
+    clear_routes(async move |request, signal| service.clear(request, signal).await)
+}
+
+fn clear_routes(
+    clear: impl AsyncFn(
+        garcon_contract::chat_clear::ClearChatRequest,
+        tokio_util::sync::CancellationToken,
+    ) -> Result<garcon_contract::chat_clear::ClearChatResponse, Box<dyn Error>>
+    + 'static,
+) -> RouteMap<Route> {
+    let clear = Rc::new(clear);
     let post = Route::new(Default::default(), move |request, _, _| {
-        let service = service.clone();
+        let clear = clear.clone();
         async move {
             let signal = request.body().cancellation().clone();
             let body = read_json_body(request).await?;
             let outcome = async {
                 let input = parse_clear_chat_request(&body).map_err(validation)?;
-                Ok(json_response(
-                    StatusCode::OK,
-                    &service.clear(input, signal).await?,
-                )?)
+                Ok(json_response(StatusCode::OK, &clear(input, signal).await?)?)
             }
             .await;
             outcome.or_else(|error: Box<dyn Error>| unknown_error_response(error.as_ref()))
@@ -376,6 +384,9 @@ pub fn create_chat_clear_routes(service: Rc<TranscriptClearService>) -> RouteMap
     });
     RouteMap::from([("/api/v1/chats/clear".into(), [(Method::POST, post)].into())])
 }
+
+#[cfg(test)]
+mod clear_tests;
 
 fn validation(
     error: garcon_contract::command_request_validation::CommandRequestValidationError,
