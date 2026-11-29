@@ -21,6 +21,7 @@ mod abort;
 mod fork;
 mod forking;
 mod idle_retirement;
+mod operation_routing;
 mod server_death;
 mod session_activation;
 mod steering;
@@ -29,8 +30,9 @@ type Reply = (ExecutorResult<OpenCodeSdkResult>, oneshot::Sender<()>);
 type Call = (OpenCodeRequest, Map<String, Value>);
 type RequestObserver = Rc<dyn Fn(OpenCodeRequest)>;
 
-/// What a `session.promptAsync` call answers when no reply is held for it.
-enum PromptAsync {
+/// What one call answers before the default reply, as the original's
+/// `mockRejectedValueOnce` and `mockResolvedValueOnce` chains do.
+enum Answer {
     Failure(OpenCodeSdkResult),
     Reject(String),
 }
@@ -70,7 +72,9 @@ struct Client {
     scripted: RefCell<Option<mpsc::UnboundedSender<ObservedRequest>>>,
     // Every request in call order, for assertions about which call precedes which.
     calls: RefCell<Vec<Call>>,
-    prompt_async: RefCell<VecDeque<PromptAsync>>,
+    answers: RefCell<VecDeque<(OpenCodeRequest, Answer)>>,
+    // What `session.create` returns, in call order.
+    sessions: RefCell<VecDeque<Value>>,
     prompt_async_reply: Cell<Option<oneshot::Receiver<Reply>>>,
     // Sees each request as it is made, in call order.
     on_request: RefCell<Option<RequestObserver>>,
@@ -122,11 +126,18 @@ impl OpenCodeClient for Client {
             let _ = consumed.send(());
             return result;
         }
-        if operation == OpenCodeRequest::SessionPromptAsync {
-            return match self.prompt_async.borrow_mut().pop_front() {
-                Some(PromptAsync::Failure(result)) => Ok(result),
-                Some(PromptAsync::Reject(message)) => Err(error("Error", &message)),
-                None => Ok(OpenCodeSdkResult::success(json!({}), 200)),
+        let answer = {
+            let mut answers = self.answers.borrow_mut();
+            answers
+                .iter()
+                .position(|(called, _)| *called == operation)
+                .and_then(|index| answers.remove(index))
+                .map(|(_, answer)| answer)
+        };
+        if let Some(answer) = answer {
+            return match answer {
+                Answer::Failure(result) => Ok(result),
+                Answer::Reject(message) => Err(error("Error", &message)),
             };
         }
         if operation == OpenCodeRequest::SessionPrompt {
@@ -141,9 +152,17 @@ impl OpenCodeClient for Client {
         {
             return Ok(OpenCodeSdkResult::success(receive.await?, 200));
         }
+        if operation == OpenCodeRequest::SessionCreate
+            && let Some(id) = self.sessions.borrow_mut().pop_front()
+        {
+            return Ok(OpenCodeSdkResult::success(json!({"id": id}), 200));
+        }
         Ok(OpenCodeSdkResult::success(
             match operation {
                 OpenCodeRequest::SessionCreate => json!({"id": "new-session"}),
+                OpenCodeRequest::PermissionReply
+                | OpenCodeRequest::QuestionReply
+                | OpenCodeRequest::QuestionReject => json!({}),
                 _ => json!(true),
             },
             200,
@@ -179,6 +198,13 @@ impl OpenCodeClient for Client {
     }
 }
 
+impl Client {
+    /// Scripts what the next call of `operation` answers.
+    fn answer(&self, operation: OpenCodeRequest, answer: Answer) {
+        self.answers.borrow_mut().push_back((operation, answer));
+    }
+}
+
 struct InstanceFixture {
     instance: Rc<OpenCodeInstance>,
     client: Rc<Client>,
@@ -207,7 +233,8 @@ impl InstanceFixture {
             next_subscription: Cell::new(None),
             scripted: RefCell::new(None),
             calls: RefCell::default(),
-            prompt_async: RefCell::default(),
+            answers: RefCell::default(),
+            sessions: RefCell::default(),
             prompt_async_reply: Cell::new(None),
             on_request: RefCell::new(None),
         });

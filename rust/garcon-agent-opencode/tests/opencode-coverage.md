@@ -231,35 +231,38 @@ another name is named, and still needs the original's name.
 | preserves the metadata-inheritance collision warning | Not applicable: reaches the collision warning through accessors that return a different ID on each read, which a JSON value cannot express. |
 ## operation-routing.test.js
 
-| Original title | Rust counterpart or missing assertion |
+All counterparts are in `src/agents/opencode/opencode/tests/operation_routing.rs`.
+
+| Original title | Rust counterpart |
 | --- | --- |
-| captures only the final HTTP assistant multipart response, independently of streamed parts | recording `prompt-response`. |
-| [TLV5-L07.07-OPENCODE-UNIT-01] preserves an established operation when a replacement start fails | Missing. |
-| [TLV5-L07.05-OPENCODE-UNIT-01] logs and drops output without an operation identity | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
-| quietly drops fork replay from unknown sessions but warns for managed sessions | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
-| [TLV5-PERM.09-OPENCODE-UNIT-01] logs and drops a permission without an operation identity | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
-| logs and drops a question without an operation identity | recording `turn-events` (`shouldWarnForUnroutedOpenCodeEvent`). |
-| routes an OpenCode question and retains its capability after a failed reply | Missing. |
-| rejects an OpenCode question when the generic question response is skipped | Missing. |
-| rejects an owned question that has no renderable prompts | `src/agents/opencode/permissions/tests.rs` `rejects_an_unrenderable_question_without_publishing_a_permission` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "rejects an empty question request instead of leaving the turn blocked". |
-| treats a missing unrenderable-question request as already settled | Missing. |
-| treats a missing manual-bypass permission request as already settled | Missing. |
-| routes a task child permission through its exact parent operation and hides child output | `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "surfaces a task child blocker without exposing its transcript". |
-| routes a task child question through its exact parent operation | `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "surfaces a nested task blocker through its exact ancestor operation". |
-| reports a turn steerable once OpenCode records its prompt | Missing. |
-| [TLV5-L07.03-OPENCODE-UNIT-01] publishes late named rows and permissions through the operation that produced them | `integration-tests/tests/server/opencode-scripted-model.test.ts` "[TLV5-L07.03-OPENCODE-SCRIPTED-01] accumulates transcript and preview across a second turn". |
-| drops old session-scoped terminal events after a successor binds | `integration-tests/tests/server/opencode-event-stream.test.ts` "fails an active turn before reconnect and ignores late events from the retired turn". |
-| keeps an exact permission capability pending after a failed forward | Missing. |
-| [TLV5-PERM.01-OPENCODE-UNIT-01] [TLV5-PERM.04-OPENCODE-UNIT-01] keeps reused provider permission ids bound to separate decision capabilities | Missing. |
-| [TLV5-L07.04-OPENCODE-UNIT-01] does not cross-route equal provider message identities from different sessions | `tests/pure/operation_routes.rs` `does_not_resolve_unnamed_events_or_cross_session_identity_boundaries` carries this title under another name; it still needs the original's name. |
-| publishes separate automatic boundaries while hiding compaction summary chains | recording `compaction-routing`; `integration-tests/tests/server/opencode-scripted-compaction.test.ts` "threshold compaction shows a boundary and pins native markers". |
-| keeps an automatic summary failure internal when the prompt fails | Missing. |
-| routes a post-compaction answer and hides provider-created user bookkeeping | `integration-tests/tests/server/opencode-scripted-compaction.test.ts` "first-turn overflow compacts without replay and continues". |
-| drops compaction parts without a session or an observed prompt exactly once | recording `compaction-routing` (`adoptPartRoute`). |
-| drops compaction parts for completed and aborted sessions exactly once | recording `compaction-routing` (`adoptPartRoute`). |
-| does not adopt into another session after the owning route retires | Missing. |
-| drops malformed compaction identities once without transcript content | Missing. |
-| logs one fixed warning when compaction identities collide | Missing. the collision warning is asserted at the route level by `refuses_malformed_and_colliding_compaction_identities_without_logging`, which asserts no log in its own scenario. |
+| captures only the final HTTP assistant multipart response, independently of streamed parts | `captures_only_the_final_http_assistant_multipart_response_independently_of_streamed_parts` |
+| [TLV5-L07.07-OPENCODE-UNIT-01] preserves an established operation when a replacement start fails | `preserves_an_established_operation_when_a_replacement_start_fails` |
+| [TLV5-L07.05-OPENCODE-UNIT-01] logs and drops output without an operation identity | `logs_and_drops_output_without_an_operation_identity` |
+| quietly drops fork replay from unknown sessions but warns for managed sessions | `quietly_drops_fork_replay_from_unknown_sessions_but_warns_for_managed_sessions` |
+| [TLV5-PERM.09-OPENCODE-UNIT-01] logs and drops a permission without an operation identity | `logs_and_drops_a_permission_without_an_operation_identity` |
+| logs and drops a question without an operation identity | `logs_and_drops_a_question_without_an_operation_identity` |
+| routes an OpenCode question and retains its capability after a failed reply | `routes_an_open_code_question_and_retains_its_capability_after_a_failed_reply` |
+| rejects an OpenCode question when the generic question response is skipped | `rejects_an_open_code_question_when_the_generic_question_response_is_skipped` |
+| rejects an owned question that has no renderable prompts | `rejects_an_owned_question_that_has_no_renderable_prompts` |
+| treats a missing unrenderable-question request as already settled | `treats_a_missing_unrenderable_question_request_as_already_settled` |
+| treats a missing manual-bypass permission request as already settled | `treats_a_missing_manual_bypass_permission_request_as_already_settled` |
+| routes a task child permission through its exact parent operation and hides child output | `routes_a_task_child_permission_through_its_exact_parent_operation_and_hides_child_output` |
+| routes a task child question through its exact parent operation | `routes_a_task_child_question_through_its_exact_parent_operation` |
+| reports a turn steerable once OpenCode records its prompt | `reports_a_turn_steerable_once_opencode_records_its_prompt` |
+| [TLV5-L07.03-OPENCODE-UNIT-01] publishes late named rows and permissions through the operation that produced them | `publishes_late_named_rows_and_permissions_through_the_operation_that_produced_them` |
+| drops old session-scoped terminal events after a successor binds | `drops_old_session_scoped_terminal_events_after_a_successor_binds` |
+| keeps an exact permission capability pending after a failed forward | `keeps_an_exact_permission_capability_pending_after_a_failed_forward` |
+| [TLV5-PERM.01-OPENCODE-UNIT-01] [TLV5-PERM.04-OPENCODE-UNIT-01] keeps reused provider permission ids bound to separate decision capabilities | `keeps_reused_provider_permission_ids_bound_to_separate_decision_capabilities` |
+| [TLV5-L07.04-OPENCODE-UNIT-01] does not cross-route equal provider message identities from different sessions | `does_not_cross_route_equal_provider_message_identities_from_different_sessions` |
+| publishes separate automatic boundaries while hiding compaction summary chains | `publishes_separate_automatic_boundaries_while_hiding_compaction_summary_chains` |
+| keeps an automatic summary failure internal when the prompt fails | `keeps_an_automatic_summary_failure_internal_when_the_prompt_fails` |
+| routes a post-compaction answer and hides provider-created user bookkeeping | `routes_a_post_compaction_answer_and_hides_provider_created_user_bookkeeping` |
+| drops compaction parts without a session or an observed prompt exactly once | `drops_compaction_parts_without_a_session_or_an_observed_prompt_exactly_once` |
+| drops compaction parts for completed and aborted sessions exactly once | `drops_compaction_parts_for_completed_and_aborted_sessions_exactly_once` |
+| does not adopt into another session after the owning route retires | `does_not_adopt_into_another_session_after_the_owning_route_retires` |
+| drops malformed compaction identities once without transcript content | `drops_malformed_compaction_identities_once_without_transcript_content` |
+| logs one fixed warning when compaction identities collide | `logs_one_fixed_warning_when_compaction_identities_collide` |
+
 ## permissions.test.js
 
 | Original title | Rust counterpart or missing assertion |

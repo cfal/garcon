@@ -656,11 +656,10 @@ async fn quiesces_an_unconfirmed_steering_delivery_before_the_next_turn() {
     LocalSet::new()
         .run_until(async {
             let instance = InstanceFixture::new(true);
-            instance
-                .client
-                .prompt_async
-                .borrow_mut()
-                .push_back(PromptAsync::Reject("steering transport failed".to_owned()));
+            instance.client.answer(
+                OpenCodeRequest::SessionPromptAsync,
+                Answer::Reject("steering transport failed".to_owned()),
+            );
             let runtime = runtime(&[&instance]);
             let published = Published::default();
             let mut fixture = Steering::start(runtime, instance, &published).await;
@@ -714,11 +713,10 @@ async fn retires_the_provider_process_after_an_unconfirmed_steer_on_a_finished_t
     LocalSet::new()
         .run_until(async {
             let first = InstanceFixture::new(true);
-            first
-                .client
-                .prompt_async
-                .borrow_mut()
-                .push_back(PromptAsync::Reject("steering transport failed".to_owned()));
+            first.client.answer(
+                OpenCodeRequest::SessionPromptAsync,
+                Answer::Reject("steering transport failed".to_owned()),
+            );
             let first_client = first.client.clone();
             let closed = first.closed.clone();
             let replacement = InstanceFixture::new(true);
@@ -972,13 +970,12 @@ async fn reports_a_provider_rejection_after_delivery_preparation_without_accepti
     LocalSet::new()
         .run_until(async {
             let instance = InstanceFixture::new(true);
-            instance
-                .client
-                .prompt_async
-                .borrow_mut()
-                .push_back(PromptAsync::Failure(OpenCodeSdkResult::thrown(
+            instance.client.answer(
+                OpenCodeRequest::SessionPromptAsync,
+                Answer::Failure(OpenCodeSdkResult::thrown(
                     json!({"message": "active session is not running"}),
-                )));
+                )),
+            );
             let runtime = runtime(&[&instance]);
             let published = Published::default();
             let mut fixture = Steering::start(runtime, instance, &published).await;
