@@ -143,16 +143,26 @@ pub(crate) async fn start_chat_surface(
         clock,
         bind_browser,
     } = options;
-    let artifacts = Rc::new(
-        TranscriptArtifactRoutes::open(
-            workspace,
-            base_path,
-            trust_proxy,
-            shared_page,
-            clock.clone(),
-        )
-        .await?,
-    );
+    let artifacts = match TranscriptArtifactRoutes::open(
+        workspace,
+        base_path,
+        trust_proxy,
+        shared_page,
+        clock.clone(),
+    )
+    .await
+    {
+        Ok(artifacts) => Rc::new(artifacts),
+        Err(error) => {
+            // The manager takes over Local disposal only after this stage.
+            if let Err(dispose) = local.dispose().await {
+                logger.warn(&format!(
+                    "Failed to dispose Local after startup failure: {dispose}"
+                ));
+            }
+            return Err(error);
+        }
+    };
     let provider_access = providers.access();
     let preambles = Rc::new(StoredPreambleSelection(preambles));
     let events = Rc::new(RefCell::new(Weak::<ServerEventWiring>::new()));
@@ -356,7 +366,9 @@ pub(crate) async fn start_chat_surface(
     let mut execution = match execution {
         Ok(execution) => execution,
         Err(error) => {
+            artifacts.close().await;
             if let Some(opened) = opened {
+                opened.carryover.close();
                 let mut cleanup_error = None;
                 record_error(
                     &mut cleanup_error,
@@ -438,6 +450,7 @@ pub(crate) async fn start_chat_surface(
             mark_search_catalog_dirty.clone(),
         ) {
             off_permissions();
+            boards.drain().await;
             return Err(error);
         }
         Ok((surface, sockets, wiring, off_permissions, boards))
@@ -447,6 +460,8 @@ pub(crate) async fn start_chat_surface(
         Ok(bound) => bound,
         Err(error) => {
             execution.unsubscribe();
+            artifacts.close().await;
+            opened.carryover.close();
             let mut cleanup_error = None;
             record_error(
                 &mut cleanup_error,

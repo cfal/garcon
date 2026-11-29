@@ -578,7 +578,8 @@ async fn bind_controller(
         )?
         .with_browser_sockets(browser_sockets.clone())
         .with_executor_sockets(executor_sockets.clone());
-        let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
+        // Installed before the listener binds, as in the original: remote executors are already
+        // dialing and must not find the controller CLI still initializing.
         chats
             .execution
             .manager
@@ -589,6 +590,7 @@ async fn bind_controller(
                 Rc::new(move || shutting_down.get()),
                 chats.activities.clone(),
             )));
+        let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
         Ok::<_, Box<dyn Error>>((
             router,
             listener,
@@ -606,6 +608,7 @@ async fn bind_controller(
             if let Err(dispose) = chats.dispose(reserved).await {
                 logger.warn(&format!("Failed to dispose chat surface: {dispose}"));
             }
+            boards.drain().await;
             return Err(error);
         }
     };
@@ -693,6 +696,36 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn failed_start_awaits_local_disposal_before_and_after_manager_ownership() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        LocalSet::new()
+            .run_until(async {
+                for fail_artifacts in [true, false] {
+                    let root = tempfile::tempdir().unwrap();
+                    let mut config = config(root.path());
+                    let occupied = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+                    let workspace = PathBuf::from(&config.workspace_dir);
+                    if !fail_artifacts {
+                        config.port = occupied.local_addr().unwrap().port();
+                    }
+                    let local = Rc::new(DisposeProbe::default());
+                    let result = Controller::start_with_local(config, |_| {
+                        if fail_artifacts {
+                            std::fs::write(workspace.join("shares"), "not a directory").unwrap();
+                        }
+                        Ok(local.clone())
+                    })
+                    .await;
+                    assert!(result.is_err());
+                    assert_eq!(local.0.get(), 1, "failed before manager: {fail_artifacts}");
+                    assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
+                }
+            })
+            .await;
     }
 
     #[tokio::test]
