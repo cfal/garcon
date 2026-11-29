@@ -12,6 +12,8 @@ use tokio::{sync::oneshot, task::LocalSet};
 
 use super::*;
 
+mod gaps;
+
 const AT: &str = "2024-01-01T00:00:00Z";
 
 #[derive(Deserialize)]

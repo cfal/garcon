@@ -51,6 +51,9 @@ use super::{
     selection::{AutoReviewDecision, ReviewEligibilityInput, decide_queued_auto_review},
 };
 
+#[cfg(test)]
+mod tests;
+
 const PERMISSION_STOP_RETRY: Duration = Duration::from_secs(30);
 const PERMISSION_TIMEOUT_MS: i64 = PULL_REQUEST_REVIEW_PERMISSION_TIMEOUT_MINUTES as i64 * 60_000;
 
