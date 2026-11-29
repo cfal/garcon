@@ -411,3 +411,6 @@ pub fn create_auth_routes(auth: &Rc<AuthRoutes>) -> RouteMap<Route> {
     })
     .collect()
 }
+
+#[cfg(test)]
+mod tests;
