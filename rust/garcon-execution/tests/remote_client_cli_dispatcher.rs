@@ -346,6 +346,90 @@ async fn grants_and_target_validation_precede_dispatch_and_stale_reply_publicati
         .await;
 }
 
+#[tokio::test]
+async fn dispatcher_requires_management_before_executor_and_provider_assignment_writes() {
+    LocalSet::new()
+        .run_until(async {
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let service = dispatcher(Fixture({
+                let calls = calls.clone();
+                move |request: CliHttpRequest, context: DelegatedCliContext| {
+                    assert_eq!(context.executor_id(), ORIGIN);
+                    context.assert_current().unwrap();
+                    calls.borrow_mut().push(request.operation.as_str());
+                    async { Some(response(200, r#"{"success":true}"#, None)) }
+                }
+            }));
+            let management = Rc::new(Cell::new(false));
+            let access = CliDispatchAccess::from_rpc(
+                &endpoint(RpcLane::Bulk, "bulk"),
+                CancellationToken::new(),
+                Rc::new(|| Ok(())),
+                Rc::new({
+                    let management = management.clone();
+                    move || {
+                        if management.get() {
+                            Ok(())
+                        } else {
+                            Err(DomainError::new(
+                                ErrorCode::CLI_ACCESS_DENIED,
+                                "Executor management grant denied",
+                                403,
+                                false,
+                            ))
+                        }
+                    }
+                }),
+            );
+            for (index, (operation, executor, body)) in [
+                ("POST /api/v1/executors", None, json!({"label":"Fixture"})),
+                (
+                    "PATCH /api/v1/executors/:executorId",
+                    Some(TARGET),
+                    json!({"label":"Fixture"}),
+                ),
+                ("DELETE /api/v1/executors/:executorId", Some(TARGET), Value::Null),
+                ("PUT /api/v1/api-provider-assignments", None, Value::Null),
+                ("DELETE /api/v1/api-provider-assignments", None, Value::Null),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut input = request(operation, body);
+                if let Some(executor) = executor {
+                    input["http"]["executorId"] = json!(executor);
+                }
+                if operation.ends_with("/api-provider-assignments") {
+                    input["http"]["query"] = json!([
+                        ["executorId", TARGET],
+                        ["apiProviderId", "fixture-provider"],
+                    ]);
+                }
+                let (guard, register) = record_guard();
+                let denied = service.request(&input, &access, &register).await;
+                assert!(
+                    matches!(denied, Err(ref error) if code(error.as_ref()) == ErrorCode::CLI_ACCESS_DENIED),
+                    "{operation}: {denied:?}",
+                );
+                assert_eq!(calls.borrow().len(), index, "{operation}");
+                assert!(guard.borrow().is_none(), "{operation}");
+
+                management.set(true);
+                let reply = service.request(&input, &access, &register).await.unwrap();
+                assert_eq!(reply.status, 200, "{operation}");
+                assert_eq!(calls.borrow()[index], operation);
+                let guard = guard.borrow_mut().take().unwrap();
+                management.set(false);
+                assert_eq!(
+                    code(guard(100).unwrap_err().as_ref()),
+                    ErrorCode::CLI_OUTCOME_UNKNOWN,
+                    "{operation}",
+                );
+            }
+        })
+        .await;
+}
+
 struct Blocked;
 
 impl SessionSocket for Blocked {
