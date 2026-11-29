@@ -11,7 +11,8 @@ use garcon_js::{clock::ManualClock, date_parse::date_parse};
 use garcon_ledger::{
     codec::StoredLedgerRow,
     contracts::{
-        LedgerRowData, LedgerRowDraft, TranscriptView, TranscriptViewId, transcript_view_id,
+        LedgerPreambleSelectionChangedNoticeDetail, LedgerRowData, LedgerRowDraft, TranscriptView,
+        TranscriptViewId, transcript_view_id,
     },
     errors::LedgerError,
     service::{
@@ -55,6 +56,60 @@ fn cli_presentation() -> CliPresentation {
         "customStyle": {"lightAccent":"#112233","darkAccent":"#445566"},
     }))
     .unwrap()
+}
+
+#[tokio::test]
+async fn selection_change_notices_fan_out_in_commit_order_once() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            let chat = "selection";
+            let view = transcript_view_id(ROW_VIEW).unwrap();
+            initialize(&store, chat, ROW_VIEW, &[]);
+            let service = TranscriptLedgerService::new(store, Default::default());
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let observed = events.clone();
+            let _off = service.subscribe(Rc::new(move |event| {
+                observed.borrow_mut().push(event);
+                TranscriptCommitWork::Complete(Ok(()))
+            }));
+            let append = |revision| {
+                service
+                    .append_selection_change_notice(
+                        chat,
+                        &view,
+                        AT,
+                        &LedgerPreambleSelectionChangedNoticeDetail {
+                            client_message_id: format!("synthetic-selection-{revision}"),
+                            request_fingerprint: format!("fixture-{revision}"),
+                            selection_revision: revision,
+                            preambles: vec![],
+                        },
+                    )
+                    .unwrap()
+            };
+            let first = append(1);
+            let second = append(2);
+            let duplicate = append(1);
+            assert!(first.inserted && second.inserted && !duplicate.inserted);
+            assert_eq!(first.row, duplicate.row);
+            service.capture_after_commit_dispatch(chat, || ()).await;
+            let events: Vec<_> = events
+                .borrow()
+                .iter()
+                .map(|event| event.as_ref().clone())
+                .collect();
+            assert_eq!(
+                events,
+                [first.row, second.row].map(|row| TranscriptCommitEvent::Rows {
+                    chat_id: chat.into(),
+                    view_id: view.clone(),
+                    rows: vec![row]
+                })
+            );
+        })
+        .await;
 }
 
 fn commit_summary(event: &TranscriptCommitEvent) -> Value {

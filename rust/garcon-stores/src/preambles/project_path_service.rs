@@ -7,16 +7,16 @@ use garcon_contract::{
 };
 use garcon_js::OptionalNullable;
 
-use super::errors::PreambleDomainError;
+use super::{Result, errors::PreambleDomainError};
 
-pub(super) async fn resolve_project_path(
+pub async fn resolve_project_path(
     inspect: &dyn ProjectInspector,
     project_path: String,
     executor_id: OptionalNullable<ExecutorId>,
-) -> Result<String, PreambleDomainError> {
+) -> Result<String> {
     let reason = match inspect
         .inspect(project_path.clone(), executor_id, None)
-        .await
+        .await?
     {
         ProjectResolution::Available {
             effective_project_key,
@@ -45,5 +45,5 @@ pub(super) async fn resolve_project_path(
             403,
         ),
     };
-    Err(PreambleDomainError::new(code, message, status))
+    Err(PreambleDomainError::new(code, message, status).into())
 }
