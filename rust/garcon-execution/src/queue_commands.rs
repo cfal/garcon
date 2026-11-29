@@ -89,7 +89,8 @@ impl QueueCommands {
             .await
     }
 
-    async fn create_locked(
+    /// The caller holds the chat mutation lock and has checked the transcript view.
+    pub async fn create_locked(
         &self,
         input: QueueEntryCreateCommandRequest,
         deadline: f64,

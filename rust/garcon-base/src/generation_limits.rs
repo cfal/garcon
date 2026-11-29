@@ -19,6 +19,15 @@ pub struct GenerationRequestSignal {
 }
 
 impl GenerationRequestSignal {
+    /// Follows the caller's signal with no deadline of its own.
+    pub fn without_timeout(external: &CancellationToken) -> Self {
+        Self {
+            token: external.clone(),
+            timed_out: Rc::new(Cell::new(false)),
+            timer: None,
+        }
+    }
+
     pub fn token(&self) -> &CancellationToken {
         &self.token
     }
