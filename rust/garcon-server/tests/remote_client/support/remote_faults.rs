@@ -6,13 +6,7 @@ mod provider;
 pub mod turns;
 mod watchdog;
 
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    rc::Rc,
-    sync::{PoisonError, RwLock},
-    time::Duration,
-};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use garcon_base::{
     executor_connection_url::create_executor_secret,
@@ -55,27 +49,11 @@ pub use provider::{
     start,
 };
 use watchdog::enter;
-pub use watchdog::mark;
+pub use watchdog::{mark, run_guarded};
 
 const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 // This bounds one dial direction (setup, body, and disposal), not a product deadline.
 pub const LIMIT: Duration = Duration::from_secs(120);
-
-static TEST_EXECUTION: RwLock<()> = RwLock::new(());
-
-pub fn run_shared(name: &'static str, test: impl FnOnce()) {
-    let _admitted = TEST_EXECUTION
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
-    watchdog::run_guarded(name, test);
-}
-
-pub fn run_exclusive(name: &'static str, test: impl FnOnce()) {
-    let _admitted = TEST_EXECUTION
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    watchdog::run_guarded(name, test);
-}
 
 #[derive(Clone, Copy)]
 pub struct FixtureLimits {
