@@ -1,5 +1,10 @@
-//! Existing-chat input admission. Handoff, deletion, permission decisions,
-//! stop, compaction, and project-path changes are not yet exported here.
+//! Existing-chat input admission, Stop, Interrupt and Send, and permission decisions.
+
+mod permission;
+mod stop;
+
+pub use permission::PermissionCommandRouter;
+pub use stop::StopCommandResponse;
 
 use std::{error::Error, rc::Rc};
 
