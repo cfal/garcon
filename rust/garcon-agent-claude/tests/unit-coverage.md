@@ -21,7 +21,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server-agents/claude/src/agents/claude/__tests__/cli-runtime.test.js | 68 | unreviewed |  |
 | server-agents/claude/src/agents/claude/__tests__/cli-updates.test.ts | 1 | unreviewed |  |
 | server-agents/claude/src/agents/claude/__tests__/cli-version.test.js | 7 | unreviewed |  |
-| server-agents/claude/src/agents/claude/__tests__/cli.test.js | 56 | unreviewed |  |
+| server-agents/claude/src/agents/claude/__tests__/cli.test.js | 55 | unreviewed |  |
 | server-agents/claude/src/agents/claude/__tests__/compaction.test.js | 8 | unreviewed |  |
 | server-agents/claude/src/agents/claude/__tests__/context-window-control.test.ts | 6 | unreviewed |  |
 | server-agents/claude/src/agents/claude/__tests__/disk-attachments.test.js | 3 | unreviewed |  |
