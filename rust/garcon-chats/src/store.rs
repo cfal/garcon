@@ -18,6 +18,7 @@ use garcon_base::{
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, create_logger},
     stored_json::parse_stored_json,
+    subscription::{ListenerRegistration, unsubscribe_from},
 };
 use garcon_contract::{
     chat_id::ChatId, executors::LOCAL_EXECUTOR_ID, ws_events::ChatProjectPathUpdatedPayload,
@@ -209,7 +210,7 @@ pub struct ChatRegistry {
     loaded_from_disk: bool,
     options: ChatRegistryOptions,
     write_lock: Mutex<()>,
-    listeners: RefCell<Vec<RegistryListener>>,
+    listeners: Rc<RefCell<Vec<RegistryListener>>>,
 }
 
 struct State {
@@ -271,7 +272,7 @@ impl ChatRegistry {
             loaded_from_disk,
             options,
             write_lock: Mutex::new(()),
-            listeners: RefCell::new(Vec::new()),
+            listeners: Rc::default(),
             state: RefCell::new(State {
                 snapshot,
                 revision: 0,
@@ -383,8 +384,10 @@ impl ChatRegistry {
                 .any(|stored| stored.entry.api_provider_id.as_deref() == Some(id))
     }
 
-    pub fn subscribe(&self, listener: RegistryListener) {
+    pub fn subscribe(&self, listener: RegistryListener) -> ListenerRegistration {
+        let unsubscribe = unsubscribe_from(&self.listeners, &listener);
         self.listeners.borrow_mut().push(listener);
+        unsubscribe
     }
 
     fn emit(&self, event: RegistryEvent) -> Result<(), RegistryError> {

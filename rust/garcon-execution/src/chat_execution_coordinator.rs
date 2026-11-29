@@ -21,6 +21,7 @@ use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, error_metadata},
     keyed_lock::KeyedLock,
     log::{Logger, ScopedLogger, create_logger},
+    subscription::{ListenerRegistration, unsubscribe_from},
     unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
 use garcon_contract::{
@@ -329,7 +330,7 @@ pub struct ChatExecutionCoordinator {
     steer_input: Rc<SteerInputDelivery>,
     queued_steers: Rc<QueuedSteerDelivery>,
     control_input: ControlInputDelivery,
-    listeners: RefCell<Vec<Listener>>,
+    listeners: Rc<RefCell<Vec<Listener>>>,
     new_id: Rc<dyn Fn() -> String>,
     logger: ScopedLogger,
 }
@@ -475,7 +476,7 @@ impl ChatExecutionCoordinator {
                 steer_input,
                 queued_steers,
                 control_input,
-                listeners: RefCell::default(),
+                listeners: Rc::default(),
                 new_id,
                 logger: create_logger("queue"),
             }
@@ -490,8 +491,11 @@ impl ChatExecutionCoordinator {
     fn listen(
         &self,
         listener: impl for<'a> Fn(CoordinatorEvent<'a>) -> ExecutionOperationResult<()> + 'static,
-    ) {
-        self.listeners.borrow_mut().push(Rc::new(listener));
+    ) -> ListenerRegistration {
+        let listener: Listener = Rc::new(listener);
+        let unsubscribe = unsubscribe_from(&self.listeners, &listener);
+        self.listeners.borrow_mut().push(listener);
+        unsubscribe
     }
 
     fn emit(&self, event: CoordinatorEvent<'_>) -> ExecutionOperationResult<()> {
@@ -525,24 +529,27 @@ impl ChatExecutionCoordinator {
             Option<&TurnIdentity>,
         ) -> ExecutionOperationResult<()>
         + 'static,
-    ) {
+    ) -> ListenerRegistration {
         self.listen(move |event| {
             if let CoordinatorEvent::SessionStopped(chat, outcome, intent, turn) = event {
                 callback(chat, outcome, intent, turn)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
-    pub fn on_chat_idle(&self, callback: impl Fn(&str) -> ExecutionOperationResult<()> + 'static) {
+    pub fn on_chat_idle(
+        &self,
+        callback: impl Fn(&str) -> ExecutionOperationResult<()> + 'static,
+    ) -> ListenerRegistration {
         self.listen(move |event| {
             if let CoordinatorEvent::ChatIdle(chat) = event {
                 callback(chat)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
     pub fn on_project_unavailable(
@@ -561,14 +568,14 @@ impl ChatExecutionCoordinator {
     pub fn on_turn_failed(
         &self,
         callback: impl Fn(&str, &str, &RunAgentTurnOptions) -> ExecutionOperationResult<()> + 'static,
-    ) {
+    ) -> ListenerRegistration {
         self.listen(move |event| {
             if let CoordinatorEvent::TurnFailed(chat, message, options) = event {
                 callback(chat, message, options)
             } else {
                 Ok(())
             }
-        });
+        })
     }
 
     pub fn on_turn_settled(

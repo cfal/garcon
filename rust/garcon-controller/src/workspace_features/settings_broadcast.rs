@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use garcon_base::log::{Logger, create_logger};
+use garcon_base::{
+    log::{Logger, create_logger},
+    subscription::Subscription,
+};
 use garcon_contract::ws_events::SettingsChangedMessage;
 use garcon_http::routes::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use garcon_stores::{
@@ -14,9 +17,13 @@ use crate::telegram::TelegramNotifier;
 type Publish = dyn Fn(Vec<u8>);
 
 pub(super) struct SettingsBroadcast {
+    _subscriptions: [Subscription; 2],
+    _callback: Rc<BroadcastCallback>,
+}
+
+struct BroadcastCallback {
     source: Rc<dyn RemoteSettingsSource>,
     publish: Rc<Publish>,
-    unsubscribe_settings: Option<Box<dyn FnOnce()>>,
 }
 
 impl SettingsBroadcast {
@@ -26,27 +33,20 @@ impl SettingsBroadcast {
         notifier: &Rc<TelegramNotifier>,
         source: Rc<dyn RemoteSettingsSource>,
         publish: Rc<Publish>,
-    ) -> Rc<Self> {
-        let mut broadcast = Self {
-            source,
-            publish,
-            unsubscribe_settings: None,
-        };
-        let callback = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
-            broadcast.unsubscribe_settings = Some(Box::new(settings.on_change(Rc::new({
-                let weak = weak.clone();
-                move |change| {
-                    if matches!(change, SettingsChange::RemoteSettings)
-                        && let Some(broadcast) = weak.upgrade()
-                    {
-                        broadcast.publish();
-                    }
-                    Ok(())
+    ) -> Self {
+        let callback = Rc::new(BroadcastCallback { source, publish });
+        let off_settings = settings.on_change(Rc::new({
+            let weak = Rc::downgrade(&callback);
+            move |change| {
+                if matches!(change, SettingsChange::RemoteSettings)
+                    && let Some(broadcast) = weak.upgrade()
+                {
+                    broadcast.publish();
                 }
-            }))));
-            broadcast
-        });
-        telegram.on_changed(Rc::new({
+                Ok(())
+            }
+        }));
+        let off_telegram = telegram.on_changed(Rc::new({
             let weak = Rc::downgrade(&callback);
             let telegram = Rc::downgrade(telegram);
             let notifier = Rc::downgrade(notifier);
@@ -60,9 +60,17 @@ impl SettingsBroadcast {
                 Ok(())
             }
         }));
-        callback
+        Self {
+            _subscriptions: [
+                Subscription::new(off_settings),
+                off_telegram.into_subscription(),
+            ],
+            _callback: callback,
+        }
     }
+}
 
+impl BroadcastCallback {
     fn publish(self: &Rc<Self>) {
         let current = Rc::downgrade(self);
         let source = self.source.clone();
@@ -84,14 +92,6 @@ impl SettingsBroadcast {
                     .warn(&format!("failed to broadcast settings-changed: {error}")),
             }
         });
-    }
-}
-
-impl Drop for SettingsBroadcast {
-    fn drop(&mut self) {
-        if let Some(unsubscribe) = self.unsubscribe_settings.take() {
-            unsubscribe();
-        }
     }
 }
 

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
+use garcon_base::executor_path::to_executor_path;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::server_runtime::{
     ServerListener, ServerRuntimeState, advertised_server_url, create_server_runtime_state,
@@ -74,7 +75,7 @@ use self::catalog_configuration::CatalogConfiguration;
 use super::chat_surface::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
 use super::config::{HELP_TEXT, ServerConfig};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
-use super::pull_request_reviews::setup::PullRequestReviewHandle;
+use super::pull_request_reviews::setup::PullRequestReviewsRuntime;
 use super::workspace_features::{
     WorkspaceFeatures, WorkspaceFeaturesOptions, compose_workspace_features,
 };
@@ -105,7 +106,6 @@ pub struct Controller {
     executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
     features: WorkspaceFeatures,
-    review_handle: PullRequestReviewHandle,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     executor_changes: executor_routes::ExecutorChanges,
@@ -242,7 +242,6 @@ impl Controller {
             executor_sockets,
             chats,
             features,
-            review_handle,
             providers,
             executors,
             executor_changes,
@@ -279,8 +278,6 @@ impl Controller {
             },
         );
         chats.repair_metadata();
-        // Review chats start only now that the controller's terminal consumers are installed.
-        let _ = features.start();
         Ok(Self {
             address,
             runtime_file,
@@ -293,7 +290,6 @@ impl Controller {
             executor_sockets,
             chats,
             features,
-            review_handle,
             providers,
             executors,
             executor_changes,
@@ -313,17 +309,15 @@ impl Controller {
         self.local.clone()
     }
 
-    /// The review service as the API provider policy holds it: every provider
-    /// is referenced until the service is composed.
-    pub fn review_handle(&self) -> PullRequestReviewHandle {
-        self.review_handle.clone()
+    pub fn reviews(&self) -> Rc<PullRequestReviewsRuntime> {
+        self.features.reviews()
     }
 
     pub async fn lease_lost(&self) {
         self.lease_lost.cancelled().await;
     }
 
-    pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
+    pub async fn shutdown(mut self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
         self.features.stop();
         let reserved = self.chats.quiesce_execution();
@@ -367,7 +361,6 @@ struct BoundController {
     executor_sockets: Rc<ExecutorSockets>,
     chats: StartedChatSurface,
     features: WorkspaceFeatures,
-    review_handle: PullRequestReviewHandle,
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     executor_changes: executor_routes::ExecutorChanges,
@@ -475,8 +468,7 @@ async fn bind_controller(
         }),
     })
     .await?;
-    let review_handle = PullRequestReviewHandle::default();
-    let features = match compose_workspace_features(WorkspaceFeaturesOptions {
+    let mut features = match compose_workspace_features(WorkspaceFeaturesOptions {
         workspace: lease.workspace_dir(),
         execution: &chats.execution,
         registry: chats.registry(),
@@ -486,8 +478,14 @@ async fn bind_controller(
         telegram,
         providers: providers.access().store.clone(),
         clock: clock.clone(),
-        review_handle: review_handle.clone(),
-        project_base_path: config.project_base_path.clone(),
+        project_base_path: chats
+            .execution
+            .manager
+            .local_project_base_path()
+            .map_or_else(
+                || to_executor_path(&config.project_base_path, None),
+                str::to_owned,
+            ),
         search_settings: chats.search_settings(),
     }) {
         Ok(features) => features,
@@ -639,6 +637,7 @@ async fn bind_controller(
                 Rc::new(move || shutting_down.get()),
                 chats.activities.clone(),
             )));
+        features.start()?;
         let (listener, address, runtime_file) = bind_listener(config, &runtime, logger).await?;
         Ok::<_, Box<dyn Error>>((
             router,
@@ -662,6 +661,7 @@ async fn bind_controller(
     ) = match bound {
         Ok(bound) => bound,
         Err(error) => {
+            features.stop();
             features.close();
             let reserved = chats.quiesce_execution();
             if let Err(dispose) = chats.dispose(reserved).await {
@@ -690,7 +690,6 @@ async fn bind_controller(
         executor_sockets,
         chats,
         features,
-        review_handle,
         providers,
         executors,
         executor_changes,
@@ -809,6 +808,39 @@ mod tests {
                     assert_eq!(local.0.get(), 1, "failed stage: {stage:?}");
                     assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
                 }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn review_dispatcher_failure_aborts_startup_before_binding() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+        use crate::workspace_features::CLOSE_REVIEWS_ON_START;
+        use garcon_base::domain_error::as_domain_error;
+        use garcon_contract::error_codes::ErrorCode;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let mut config = config(root.path());
+                let runtime_file = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
+                let lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+                let occupied = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+                config.port = occupied.local_addr().unwrap().port();
+                let local = Rc::new(DisposeProbe::default());
+
+                CLOSE_REVIEWS_ON_START.set(true);
+                let result = Controller::start(config, local.clone()).await;
+                CLOSE_REVIEWS_ON_START.set(false);
+                let error = result.err().unwrap();
+                assert_eq!(
+                    as_domain_error(error.as_ref()).map(|error| error.code),
+                    Some(ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE),
+                    "{error}"
+                );
+                assert_eq!(local.0.get(), 1);
+                assert!(!Path::new(&runtime_file).exists());
+                assert!(!lock.exists());
             })
             .await;
     }
@@ -1515,23 +1547,64 @@ mod tests {
             .await;
     }
 
+    async fn get_fixture_route(controller: &Controller, path: &str) -> (String, String) {
+        let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /fixture{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut response = String::new();
+        tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        (head.lines().next().unwrap().to_owned(), body.to_owned())
+    }
+
+    #[tokio::test]
+    async fn settings_snapshot_uses_local_project_base_path_with_an_offline_fallback() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        LocalSet::new()
+            .run_until(async {
+                let configured_path = r"C:\configured\projects";
+                let local_path = "C:/from-local/projects";
+                let fallback = if cfg!(windows) {
+                    "C:/configured/projects"
+                } else {
+                    configured_path
+                };
+                for (reported, expected) in [(Some(local_path), local_path), (None, fallback)] {
+                    let root = tempfile::tempdir().unwrap();
+                    let mut config = config(root.path());
+                    config.auth_disabled = true;
+                    config.project_base_path = configured_path.into();
+                    let local =
+                        Rc::new(reported.map_or_else(
+                            DisposeProbe::default,
+                            DisposeProbe::with_project_base_path,
+                        ));
+                    let controller = Controller::start(config, local).await.unwrap();
+                    let (status, body) =
+                        get_fixture_route(&controller, "/api/v1/app/settings").await;
+                    controller.shutdown().await.unwrap();
+                    assert!(status.starts_with("HTTP/1.1 200 "), "{status}: {body}");
+                    let settings = garcon_js::json::parse(&body).unwrap();
+                    assert_eq!(settings["projectBasePath"], expected);
+                }
+            })
+            .await;
+    }
+
     #[tokio::test]
     async fn serves_the_review_routes_from_the_features_composed_after_the_chat_surface() {
-        async fn get(address: SocketAddr, path: &str) -> (String, String) {
-            let mut stream = TcpStream::connect(address).await.unwrap();
-            stream
-                .write_all(format!("GET /fixture{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes())
-                .await
-                .unwrap();
-            let mut response = String::new();
-            tokio::time::timeout(Duration::from_secs(3), stream.read_to_string(&mut response))
-                .await
-                .unwrap()
-                .unwrap();
-            let (head, body) = response.split_once("\r\n\r\n").unwrap();
-            (head.lines().next().unwrap().to_owned(), body.to_owned())
-        }
-
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
@@ -1540,21 +1613,22 @@ mod tests {
                 let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
                     .await
                     .unwrap();
-                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
-                let (status, body) = get(address, "/api/v1/pull-request-reviews").await;
+                let (status, body) =
+                    get_fixture_route(&controller, "/api/v1/pull-request-reviews").await;
                 assert!(status.starts_with("HTTP/1.1 200 "), "{status}: {body}");
                 let snapshot = garcon_js::json::parse(&body).unwrap();
                 assert_eq!(
                     garcon_js::json::stringify(&snapshot),
                     r#"{"revision":0,"repositories":[],"inbox":[],"recentRuns":[]}"#
                 );
-                let (status, _) = get(address, "/api/v1/pull-request-reviews/runs/recovery").await;
+                let (status, _) =
+                    get_fixture_route(&controller, "/api/v1/pull-request-reviews/runs/recovery")
+                        .await;
                 assert!(status.starts_with("HTTP/1.1 200 "), "{status}");
-                let handle = controller.review_handle();
-                assert!(handle.get().is_some());
-                assert!(!handle.references_api_provider("unused"));
+                let reviews = controller.reviews();
+                assert!(!reviews.references_api_provider("unused"));
                 controller.shutdown().await.unwrap();
-                assert!(handle.references_api_provider("unused"));
+                assert!(reviews.references_api_provider("unused"));
             })
             .await;
     }

@@ -1,10 +1,6 @@
 //! Ports `server/controller/pull-request-reviews/setup.ts`.
 
-use std::{
-    cell::{Cell, OnceCell},
-    path::Path,
-    rc::Rc,
-};
+use std::{cell::Cell, path::Path, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::log::{Logger, create_logger};
@@ -44,28 +40,6 @@ pub struct PullRequestReviewsDeps {
     pub retain_executor_references: Option<RetainExecutorReferences>,
     pub on_invalidated: Rc<dyn Fn(u64) -> ExecutorResult<()>>,
     pub clock: Rc<dyn Clock>,
-}
-
-/// The review service as the rest of the controller holds it. The shell hands
-/// the handle out before the service is composed; unbound, as with unreadable
-/// storage, it reports every provider as referenced.
-#[derive(Clone, Default)]
-pub struct PullRequestReviewHandle(Rc<OnceCell<Rc<PullRequestReviewsRuntime>>>);
-
-impl PullRequestReviewHandle {
-    pub fn bind(&self, reviews: Rc<PullRequestReviewsRuntime>) -> bool {
-        self.0.set(reviews).is_ok()
-    }
-
-    pub fn get(&self) -> Option<Rc<PullRequestReviewsRuntime>> {
-        self.0.get().cloned()
-    }
-
-    pub fn references_api_provider(&self, id: &str) -> bool {
-        self.0
-            .get()
-            .is_none_or(|reviews| reviews.references_api_provider(id).unwrap_or(true))
-    }
 }
 
 pub struct PullRequestReviewsRuntime {
@@ -122,9 +96,13 @@ impl PullRequestReviewsRuntime {
         }
     }
 
-    pub fn references_api_provider(&self, id: &str) -> ExecutorResult<bool> {
-        self.service.as_ref().map_or(Ok(true), |service| {
-            service.repositories.references_api_provider(id)
+    /// Fails closed while review storage is unavailable.
+    pub fn references_api_provider(&self, id: &str) -> bool {
+        self.service.as_ref().is_none_or(|service| {
+            service
+                .repositories
+                .references_api_provider(id)
+                .unwrap_or(true)
         })
     }
 
