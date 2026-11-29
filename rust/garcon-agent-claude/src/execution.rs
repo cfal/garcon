@@ -374,7 +374,10 @@ mod tests {
         chat_modes::{PermissionMode, ThinkingMode},
         transcript_seed::CarriedContext,
     };
-    use garcon_interface::{execution::AgentExecutionAdmission, host::AgentEnvironmentReader};
+    use garcon_interface::{
+        execution::AgentExecutionAdmission, host::AgentEnvironmentReader,
+        transcript::AgentChatReference,
+    };
     use tokio::{sync::mpsc, task::LocalSet};
     use tokio_util::sync::CancellationToken;
 
@@ -528,5 +531,326 @@ mod tests {
         );
         assert!(!error.retryable);
         assert!(provider.running_sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_models_before_native_path_creation_runtime_admission_or_activation() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut provider, mut request) = fixture(root.path());
+        provider.new_session_id =
+            Rc::new(|| panic!("invalid selection must not allocate a native session"));
+        provider.runtime = ClaudeCli::with_executable_reader(
+            Rc::new(|| panic!("invalid selection must not consult the executable")),
+            provider.logger.clone(),
+        );
+        let (_, mut resume) = fixture(root.path());
+        request.context.model = "custom[99k]".into();
+        resume.context.model = request.context.model.clone();
+        let publish: AgentRuntimePublisher =
+            Rc::new(|_| panic!("invalid selection must not publish"));
+        let start = provider.start(request, publish.clone()).await.unwrap_err();
+        let resume = provider
+            .resume(
+                AgentRuntimeResumeRequest {
+                    context: resume.context,
+                    agent_session_id: "synthetic-native-id".into(),
+                    native_session: None,
+                    prompt: resume.prompt,
+                    attachments: resume.attachments,
+                },
+                publish,
+            )
+            .await
+            .unwrap_err();
+        for failure in [start, resume] {
+            assert_eq!(
+                failure
+                    .downcast_ref::<AgentIntegrationError>()
+                    .unwrap()
+                    .code,
+                AgentIntegrationErrorCode::INVALID_SETTINGS,
+            );
+        }
+        assert!(provider.running_sessions().is_empty());
+        assert!(
+            tokio::fs::read_dir(root.path())
+                .await
+                .unwrap()
+                .next_entry()
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    fn path_update_request(
+        context: AgentRuntimeExecutionContext,
+        target: &std::path::Path,
+        agent_session_id: Option<String>,
+        native_session: Option<AgentNativeSessionRef>,
+    ) -> AgentProjectPathUpdateRequest {
+        AgentProjectPathUpdateRequest {
+            chat: AgentChatReference {
+                chat_id: context.chat_id,
+                agent_id: "claude".into(),
+                agent_session_id,
+                project_path: context.project_path,
+                model: context.model,
+                native_session,
+                carry_over_revision: "synthetic-carry".into(),
+                native_seed_receipt: None,
+                settings: context.settings,
+            },
+            next_project_path: target.to_str().unwrap().into(),
+            signal: CancellationToken::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn returns_a_relocated_native_session_while_preserving_the_endpoint_binding() {
+        let root = tempfile::tempdir().unwrap();
+        let previous = root.path().join("project-a");
+        let next = root.path().join("project-b");
+        for path in [&previous, &next] {
+            tokio::fs::create_dir(path).await.unwrap();
+        }
+        let (provider, mut request) = fixture(root.path());
+        request.context.project_path = previous.to_str().unwrap().into();
+        let config_dir = root.path().join("config");
+        let id = "synthetic-native-id";
+        let source = create_claude_native_path(
+            &request.context.project_path,
+            id,
+            &ClaudeNativePathOptions {
+                home_dir: root.path().to_str().unwrap(),
+                config_home_dir: config_dir.to_str(),
+                logger: None,
+            },
+        )
+        .await
+        .unwrap();
+        tokio::fs::create_dir_all(std::path::Path::new(&source).parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(&source, "synthetic transcript\n")
+            .await
+            .unwrap();
+        let encoded = provider.native_sessions.encode(PathNativeSessionValue {
+            path: Some(source.clone()),
+            agent_session_id: Some(id.into()),
+            model_endpoint_id: Some("synthetic-endpoint".into()),
+        });
+        let prep = provider
+            .prepare_project_path_update(path_update_request(
+                request.context,
+                &next,
+                Some(id.into()),
+                encoded,
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let envelope = prep.native_session();
+        let native = provider
+            .native_sessions
+            .decode(envelope.as_option().copied())
+            .unwrap();
+        assert_eq!(native.agent_session_id.as_deref(), Some(id));
+        assert_eq!(
+            native.model_endpoint_id.as_deref(),
+            Some("synthetic-endpoint")
+        );
+        let destination = native.path.unwrap();
+        assert_ne!(destination, source);
+        assert_eq!(
+            tokio::fs::read_to_string(&destination).await.unwrap(),
+            "synthetic transcript\n"
+        );
+        prep.rollback().await.unwrap();
+        assert!(!tokio::fs::try_exists(&destination).await.unwrap());
+        assert_eq!(
+            tokio::fs::read_to_string(source).await.unwrap(),
+            "synthetic transcript\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn does_not_require_a_native_transcript_for_an_unstarted_chat() {
+        let root = tempfile::tempdir().unwrap();
+        let (provider, request) = fixture(root.path());
+        let result = provider
+            .prepare_project_path_update(path_update_request(
+                request.context,
+                &root.path().join("next"),
+                None,
+                None,
+            ))
+            .await
+            .unwrap();
+        assert!(result.is_none());
+        assert!(!root.path().join("config").exists());
+    }
+
+    #[cfg(unix)]
+    fn version_process(
+        exit: oneshot::Receiver<i32>,
+    ) -> crate::cli_process_transport::ClaudeSubprocess {
+        crate::cli_process_transport::ClaudeSubprocess {
+            stdin: None,
+            stdout: Some(Box::pin(&b"2.1.238 (Claude Code)\n"[..])),
+            stderr: None,
+            exited: Box::pin(async move { Ok(exit.await.unwrap()) }),
+            pid: None,
+            kill: Rc::new(|_| panic!("fixture version probe should settle on its own")),
+        }
+    }
+
+    #[cfg(unix)]
+    async fn assert_failed_start(
+        events: &mut mpsc::UnboundedReceiver<AgentRuntimeEvent>,
+        expected_run: &str,
+        expected_message: &str,
+    ) {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let AgentRuntimeEvent::RunEnded {
+            run_id,
+            outcome: ProviderRunOutcome::Failed { error: Some(error) },
+            ..
+        } = event
+        else {
+            panic!("expected exactly one failed run");
+        };
+        assert_eq!(run_id, expected_run);
+        assert_eq!(error.code, "PROVIDER_FAILURE");
+        assert_eq!(error.message.as_deref(), Some(expected_message));
+        assert!(events.try_recv().is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn emits_an_exact_terminal_when_startup_admission_is_aborted_after_detachment() {
+        use crate::cli_process_transport::override_subprocess_spawn;
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (mut provider, mut request) = fixture(root.path());
+                provider.runtime =
+                    ClaudeCli::new(Rc::new(|| "synthetic-cli".into()), provider.logger.clone());
+                let cancelled = CancellationToken::new();
+                request.context.admission = Rc::new(Admission(cancelled.clone()));
+                let (exit, exited) = oneshot::channel();
+                let process = RefCell::new(Some(version_process(exited)));
+                let _spawn = override_subprocess_spawn(Rc::new(move |options| {
+                    assert_eq!(options.arguments, ["--version"]);
+                    Ok(process.take().unwrap())
+                }));
+                let (publish, mut events) = mpsc::unbounded_channel();
+                let established = provider
+                    .start(request, Rc::new(move |event| publish.send(event).unwrap()))
+                    .await
+                    .unwrap();
+                let Some(AgentRuntimeEvent::Session { session }) = events.recv().await else {
+                    panic!("expected native binding before abort");
+                };
+                assert_eq!(session, established);
+                cancelled.cancel();
+                exit.send(0).unwrap();
+                assert_failed_start(&mut events, "synthetic-run", "The operation was aborted.")
+                    .await;
+                assert!(provider.running_sessions().is_empty());
+                provider.runtime.shutdown().await;
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn tlv5_l07_07_claude_unit_01_keeps_a_delayed_failed_start_on_the_publisher_that_created_it()
+     {
+        use crate::cli_process_transport::override_subprocess_spawn;
+        use std::cell::Cell;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (mut provider, first) = fixture(root.path());
+                let (_, mut replacement) = fixture(root.path());
+                let binaries = Cell::new(0);
+                provider.runtime = ClaudeCli::new(
+                    Rc::new(move || {
+                        binaries.set(binaries.get() + 1);
+                        format!("synthetic-cli-{}", binaries.get()).into()
+                    }),
+                    provider.logger.clone(),
+                );
+                let sessions = Cell::new(0);
+                provider.new_session_id = Rc::new(move || {
+                    sessions.set(sessions.get() + 1);
+                    format!("synthetic-native-{}", sessions.get())
+                });
+                replacement.context.run_id = "run-replacement".into();
+                let (first_exit, first_exited) = oneshot::channel();
+                let (replacement_exit, replacement_exited) = oneshot::channel();
+                let processes = RefCell::new([
+                    Some(version_process(first_exited)),
+                    Some(version_process(replacement_exited)),
+                ]);
+                let _spawn = override_subprocess_spawn(Rc::new(move |options| {
+                    assert_eq!(options.arguments, ["--version"]);
+                    let index = if options.executable == "synthetic-cli-1" {
+                        0
+                    } else {
+                        1
+                    };
+                    Ok(processes.borrow_mut()[index].take().unwrap())
+                }));
+                let (publish_first, mut first_events) = mpsc::unbounded_channel();
+                let (publish_replacement, mut replacement_events) = mpsc::unbounded_channel();
+                provider
+                    .start(
+                        first,
+                        Rc::new(move |event| publish_first.send(event).unwrap()),
+                    )
+                    .await
+                    .unwrap();
+                provider
+                    .start(
+                        replacement,
+                        Rc::new(move |event| publish_replacement.send(event).unwrap()),
+                    )
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    first_events.recv().await,
+                    Some(AgentRuntimeEvent::Session { .. })
+                ));
+                assert!(matches!(
+                    replacement_events.recv().await,
+                    Some(AgentRuntimeEvent::Session { .. })
+                ));
+
+                first_exit.send(5).unwrap();
+                assert_failed_start(
+                    &mut first_events,
+                    "synthetic-run",
+                    "Claude CLI version probe exited with code 5",
+                )
+                .await;
+                assert!(replacement_events.try_recv().is_err());
+                replacement_exit.send(6).unwrap();
+                assert_failed_start(
+                    &mut replacement_events,
+                    "run-replacement",
+                    "Claude CLI version probe exited with code 6",
+                )
+                .await;
+                assert!(first_events.try_recv().is_err());
+                assert!(provider.running_sessions().is_empty());
+                provider.runtime.shutdown().await;
+            })
+            .await;
     }
 }
