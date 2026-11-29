@@ -180,6 +180,9 @@ struct Dispatch {
     calls: RefCell<Vec<(String, String)>>,
     before: RefCell<Option<Rc<dyn Fn()>>>,
     fail: Cell<bool>,
+    hold: Cell<bool>,
+    entered: Notify,
+    proceed: Notify,
 }
 
 #[async_trait::async_trait(?Send)]
@@ -194,6 +197,10 @@ impl ScheduledPromptDispatch for Dispatch {
             .push((prompt.id.clone(), occurrence.into()));
         if let Some(callback) = self.before.borrow().as_ref() {
             callback();
+        }
+        if self.hold.get() {
+            self.entered.notify_one();
+            self.proceed.notified().await;
         }
         if self.fail.get() {
             return Err("Synthetic\n dispatch failure".into());
@@ -734,6 +741,46 @@ async fn real_cron_fires_at_utc_instant_and_hour_and_can_be_stopped() {
             clock.advance(3_600_000);
             tokio::time::advance(Duration::from_secs(3600)).await;
             assert_eq!(count.get(), 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn drain_awaits_a_callback_left_running_by_a_stopped_timer() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let f = Fixture::new().await;
+                f.dispatcher.hold.set(true);
+                let created = f.scheduler.create(0, &definition(FIRST)).await.unwrap();
+                f.time(FIRST);
+                // The timer task is not what the scheduler tracks; the callback it runs is.
+                let callback = f.cron.at(FIRST).callback.clone();
+                let firing = tokio::task::spawn_local(async move { callback().await });
+                f.dispatcher.entered.notified().await;
+
+                f.scheduler.stop();
+                let mut drain = Box::pin(f.scheduler.drain());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(100), &mut drain)
+                        .await
+                        .is_err()
+                );
+                assert!(f.scheduler.snapshot().run_log.is_empty());
+
+                f.dispatcher.proceed.notify_one();
+                firing.await.unwrap();
+                drain.await;
+                let log = f.scheduler.snapshot().run_log;
+                assert_eq!(log.len(), 1);
+                assert_eq!(log[0].outcome, ScheduledPromptRunOutcome::Sent);
+                assert_eq!(
+                    *f.dispatcher.calls.borrow(),
+                    [(created.scheduled_prompt.id, FIRST.into())]
+                );
+            })
+            .await
+            .unwrap();
         })
         .await;
 }

@@ -130,6 +130,20 @@ impl ScheduledPrompts {
         self.scheduler.stop();
     }
 
+    /// Awaits the writes and callbacks that `stop` found in flight.
+    pub async fn drain(&self) {
+        self.scheduler.drain().await;
+    }
+
+    /// Runs schedule work the way a route does.
+    #[cfg(test)]
+    pub(crate) fn spawn_tracked<T: 'static>(
+        &self,
+        work: impl std::future::Future<Output = T> + 'static,
+    ) -> tokio::task::JoinHandle<T> {
+        self.scheduler.spawn_tracked(work)
+    }
+
     pub fn routes(&self) -> RouteMap<Route> {
         create_scheduled_prompt_routes(&self.scheduler)
     }
