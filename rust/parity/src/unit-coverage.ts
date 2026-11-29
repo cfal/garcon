@@ -78,14 +78,18 @@ export function parseCoverageTable(text: string): { rows: (CoverageRow & { line:
   const problems: string[] = [];
   const lines = text.split('\n');
   const isHeader = (line: string) => cells(line).join('|') === COVERAGE_COLUMNS.join('|');
-  const isSeparator = (line: string) => cells(line).every((cell) => /^:?-+:?$/.test(cell));
+  const isSeparator = (line: string) => {
+    const values = cells(line);
+    return values.length === COVERAGE_COLUMNS.length && values.every((cell) => /^:?-+:?$/.test(cell));
+  };
   const readRow = (line: string, index: number) => {
     const number = index + 1;
-    const [file, count, status, coverage, ...extra] = cells(line);
-    if (extra.length > 0) {
-      problems.push(`line ${number}: expected ${COVERAGE_COLUMNS.length} columns, found ${COVERAGE_COLUMNS.length + extra.length}`);
+    const values = cells(line);
+    if (values.length !== COVERAGE_COLUMNS.length) {
+      problems.push(`line ${number}: expected ${COVERAGE_COLUMNS.length} columns, found ${values.length}`);
       return;
     }
+    const [file, count, status, coverage] = values;
     if (!isOriginalTestFile(file)) {
       problems.push(`line ${number}: "${file}" is not an original unit test file`);
       return;

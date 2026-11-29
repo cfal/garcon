@@ -81,6 +81,8 @@ test('reads the rows of a disposition table and names each malformed row', () =>
     '| cli/__tests__/d.test.ts | 1 | not applicable | |',
     '| web/src/x.test.ts | 1 | tests | not an original file |',
     '| cli/__tests__/e.test.ts | 1 | tests | one column too many | x |',
+    '| cli/__tests__/c.test.ts | 1 | tests |',
+    '| cli/__tests__/f.test.ts | 1 |',
   ].join('\n');
   const statuses = COVERAGE_STATUSES.join(', ');
   expect(parseCoverageTable(malformed).problems).toEqual([
@@ -90,7 +92,18 @@ test('reads the rows of a disposition table and names each malformed row', () =>
     'line 6: "cli/__tests__/d.test.ts" is "not applicable" without naming what covers it or why it does not apply',
     'line 7: "web/src/x.test.ts" is not an original unit test file',
     'line 8: expected 4 columns, found 5',
+    'line 9: expected 4 columns, found 3',
+    'line 10: expected 4 columns, found 2',
   ]);
+  const shortSeparator = ['| Original file | Tests | Status | Coverage |', '| --- | ---: | --- |', '| cli/__tests__/c.test.ts | 1 | tests | `c.rs` |'].join('\n');
+  expect(parseCoverageTable(shortSeparator)).toEqual({
+    rows: [{ file: 'cli/__tests__/c.test.ts', tests: 1, status: 'tests', coverage: '`c.rs`', line: 3 }],
+    problems: [
+      'line 2: row outside a table with the columns "Original file | Tests | Status | Coverage"',
+      'line 2: expected 4 columns, found 3',
+      'line 3: row outside a table with the columns "Original file | Tests | Status | Coverage"',
+    ],
+  });
   expect(parseCoverageTable('# No table\n').problems).toHaveLength(1);
 });
 
