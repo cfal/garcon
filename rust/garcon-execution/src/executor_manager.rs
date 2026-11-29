@@ -39,7 +39,6 @@ use garcon_interface::{
     host::{AgentResolveCredentialRequest, AgentResolvedCredential},
     integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration},
     resources::{ExecutorCallOptions, ExecutorResult},
-    testing::{AgentIntegrationConformanceOptions, validate_agent_integration},
 };
 use garcon_link::{socket_admission::ExecutorSocketAdmission, websocket_link::WebSocketLink};
 use garcon_stores::executors::config_store::{
@@ -717,11 +716,7 @@ async fn load_integrations(
         if integrations.contains_key(id) {
             return Err(format!("Duplicate agent integration ID: {id}").into());
         }
-        validate_agent_integration(AgentIntegrationConformanceOptions {
-            integration_id: id,
-            api_version: AGENT_INTEGRATION_API_VERSION,
-            integration: &integration,
-        })?;
+        integration.validate_contract(id, AGENT_INTEGRATION_API_VERSION)?;
         if garcon_js::trim(&integration.descriptor.label).is_empty() {
             return Err(format!("Agent integration {id} has an empty label").into());
         }

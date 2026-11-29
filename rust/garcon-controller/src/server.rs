@@ -3,6 +3,8 @@ mod executor_routes;
 mod generation_routes;
 mod provider_catalog_routes;
 mod provider_utility_routes;
+#[cfg(test)]
+mod reverse_cli_startup_test;
 mod runtime_environment;
 mod unavailable_local_executor;
 
@@ -18,6 +20,7 @@ use garcon_base::server_runtime::{
     ServerListener, ServerRuntimeState, advertised_server_url, create_server_runtime_state,
     log_server_ready, publish_server_runtime, remove_server_runtime,
 };
+use garcon_base::subscription::Subscription;
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
 use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
@@ -32,6 +35,7 @@ use garcon_http::routes::chat_boards::create_chat_board_routes;
 use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
     auth::AuthRoutes,
+    chat_commands::create_fork_handoff_routes,
     create_edge_routes,
     executors::{create_executor_connection_routes, create_executor_management_routes},
     files::create_files_routes,
@@ -40,6 +44,7 @@ use garcon_http::routes::{
     git::create_git_routes,
     project_resolution::create_project_resolution_routes,
     saved_searches::create_saved_search_routes,
+    session_name::create_session_name_routes,
     r#static::StaticRoutes,
     terminals::create_terminal_routes,
     tickets::create_ticket_routes,
@@ -66,11 +71,12 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::chat_surface::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
-use super::config::{HELP_TEXT, ServerConfig, initialize_server_config, is_help_requested};
+use super::config::{HELP_TEXT, ServerConfig};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
 
+pub use runtime_environment::{NativeStartup, install as install_runtime_environment};
 pub use unavailable_local_executor::UnavailableLocalExecutor;
 
 pub struct LocalExecutorContext<'a> {
@@ -96,6 +102,7 @@ pub struct Controller {
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     executor_changes: executor_routes::ExecutorChanges,
+    model_catalog_subscriptions: [Subscription; 2],
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
@@ -106,28 +113,25 @@ pub struct Controller {
 }
 
 /// Runs the native controller in the calling process.
-///
-/// # Safety
-/// Call before starting other threads; startup changes the process environment.
-pub unsafe fn run_native(args: &[String], local: Rc<dyn ExecutionRuntimeApi>) -> ExitCode {
-    // SAFETY: the caller guarantees the startup environment can be changed.
-    unsafe { run_native_with_local(args, |_| Ok(local)) }
+pub fn run_native(startup: NativeStartup, local: Rc<dyn ExecutionRuntimeApi>) -> ExitCode {
+    run_native_with_local(startup, |_| Ok(local))
 }
 
 /// Builds Local on the controller's LocalSet after the workspace and provider
 /// policy are open and before the listener is bound.
-/// # Safety
-/// Call before starting other threads; startup changes the process environment.
-pub unsafe fn run_native_with_local(
-    args: &[String],
+pub fn run_native_with_local(
+    startup: NativeStartup,
     start_local: impl FnOnce(LocalExecutorContext<'_>) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
 ) -> ExitCode {
-    if is_help_requested(args) {
-        print!("{HELP_TEXT}");
-        return ExitCode::SUCCESS;
-    }
-    // SAFETY: callers guarantee the startup environment can be changed.
-    match unsafe { run_process(args, Box::new(start_local)) } {
+    let result = startup.0.and_then(|config| {
+        if let Some(config) = config {
+            run_process(config, Box::new(start_local))
+        } else {
+            print!("{HELP_TEXT}");
+            Ok(())
+        }
+    });
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             create_logger("server").error(&format!("Failed to start or stop server: {error}"));
@@ -136,34 +140,11 @@ pub unsafe fn run_native_with_local(
     }
 }
 
-unsafe fn run_process(args: &[String], start_local: StartLocal<'_>) -> Result<(), Box<dyn Error>> {
-    if args.first().is_some_and(|argument| argument == "executor") {
-        return Err("The native controller does not run the executor subcommand".into());
-    }
-    let server_root = install_root()?;
-    let config = initialize_server_config(args, &server_root.to_string_lossy())?;
-    // SAFETY: the native entry point is single threaded and has not built the runtime yet.
-    unsafe { runtime_environment::install(&config.config_dir) };
+fn run_process(config: ServerConfig, start_local: StartLocal<'_>) -> Result<(), Box<dyn Error>> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     tokio::task::LocalSet::new().block_on(&runtime, run_until_shutdown(config, start_local))
-}
-
-fn install_root() -> std::io::Result<PathBuf> {
-    let executable = std::env::current_exe()?;
-    let cwd = std::env::current_dir()?;
-    let installed = executable
-        .ancestors()
-        .skip(1)
-        .find(|root| root.join("web/build").is_dir());
-    if let Some(installed) = installed {
-        Ok(installed.to_path_buf())
-    } else if cwd.join("web/build").is_dir() {
-        Ok(cwd)
-    } else {
-        Ok(executable.parent().map_or(cwd, Path::to_path_buf))
-    }
 }
 
 async fn run_until_shutdown(
@@ -255,6 +236,7 @@ impl Controller {
             providers,
             executors,
             executor_changes,
+            model_catalog_subscriptions,
             tickets,
             boards,
             canvases,
@@ -300,6 +282,7 @@ impl Controller {
             providers,
             executors,
             executor_changes,
+            model_catalog_subscriptions,
             tickets,
             boards,
             canvases,
@@ -321,6 +304,8 @@ impl Controller {
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
         self.shutting_down.set(true);
         let reserved = self.chats.quiesce_execution();
+        self.providers.stop_observing();
+        drop(self.model_catalog_subscriptions);
         self.logger.info("server: shutting down...");
         self.listener_shutdown.cancel();
         self.browser_sockets.shutdown().await;
@@ -359,6 +344,7 @@ struct BoundController {
     providers: ProviderConfiguration,
     executors: Rc<ExecutorConfigStore>,
     executor_changes: executor_routes::ExecutorChanges,
+    model_catalog_subscriptions: [Subscription; 2],
     tickets: Rc<TicketRuntime>,
     boards: Rc<ChatBoardService>,
     canvases: Rc<CanvasStore>,
@@ -473,6 +459,7 @@ async fn bind_controller(
         let settings = chats.settings.clone();
         let folder_routes = create_folder_routes(&settings, clock.clone());
         let saved_search_routes = create_saved_search_routes(&settings, clock.clone());
+        let session_name_routes = create_session_name_routes(&settings, chats.registry());
         let provider_utility_routes = provider_utility_routes::create_provider_utility_routes(
             &chats.execution,
             providers.access(),
@@ -485,11 +472,12 @@ async fn bind_controller(
             chats.execution.title_generator.clone(),
             config.trust_proxy_enabled,
         )?;
-        let model_catalog_cache = provider_catalog_routes::create_model_catalog_cache(
-            &chats.execution,
-            clock.clone(),
-            Rc::new(logger.clone()),
-        );
+        let (model_catalog_cache, model_catalog_subscriptions) =
+            provider_catalog_routes::create_model_catalog_cache(
+                &chats.execution.manager,
+                clock.clone(),
+                Rc::new(logger.clone()),
+            );
         let provider_catalog_routes = provider_catalog_routes::create_provider_catalog_routes(
             &chats.execution,
             providers.access(),
@@ -548,10 +536,15 @@ async fn bind_controller(
             &provider_utility_routes,
             &create_ticket_routes(&tickets),
             &chats.routes,
+            &create_fork_handoff_routes(chats.fork_handoff.clone()),
             &chats.search_routes,
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
             &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),
             &create_git_routes(chats.execution.manager.clone(), git_budget_ms),
+            &generation_routes::create_git_generation_routes(
+                &chats.execution,
+                chats.settings.clone(),
+            ),
             &create_terminal_routes(chats.terminals.clone()),
             &create_project_resolution_routes(chats.registry(), chats.execution.manager.clone()),
             &provider_catalog_routes,
@@ -559,6 +552,7 @@ async fn bind_controller(
             &generation_routes,
             &folder_routes,
             &saved_search_routes,
+            &session_name_routes,
             &catalog_routes,
             &create_chat_board_routes(&boards),
             &create_canvas_routes(&canvases),
@@ -601,10 +595,19 @@ async fn bind_controller(
             runtime_file,
             tickets,
             executor_sockets,
+            model_catalog_subscriptions,
         ))
     }
     .await;
-    let (router, listener, address, runtime_file, tickets, executor_sockets) = match bound {
+    let (
+        router,
+        listener,
+        address,
+        runtime_file,
+        tickets,
+        executor_sockets,
+        model_catalog_subscriptions,
+    ) = match bound {
         Ok(bound) => bound,
         Err(error) => {
             let reserved = chats.quiesce_execution();
@@ -636,6 +639,7 @@ async fn bind_controller(
         providers,
         executors,
         executor_changes,
+        model_catalog_subscriptions,
         tickets,
         boards,
         canvases,
@@ -654,6 +658,8 @@ async fn bind_listener(
         config.http_idle_timeout_seconds.0 as u8,
     )
     .await?;
+    #[cfg(test)]
+    reverse_cli_startup_test::pause_listener_bind().await;
     let address = listener.local_addr()?;
     let origin = config
         .runtime_origin
@@ -682,7 +688,7 @@ mod tests {
     use tokio::net::TcpStream;
     use tokio::task::LocalSet;
 
-    fn config(root: &Path) -> ServerConfig {
+    pub(super) fn config(root: &Path) -> ServerConfig {
         let args = vec![
             "--port=0".to_string(),
             "--base-path=/fixture".to_string(),
@@ -792,6 +798,29 @@ mod tests {
             assert!(!lock.exists());
             assert!(TcpStream::connect(addr).await.is_err());
         }).await;
+    }
+
+    #[tokio::test]
+    async fn stopping_model_catalog_observation_releases_both_callbacks() {
+        LocalSet::new()
+            .run_until(async {
+                let dir = tempfile::tempdir().unwrap();
+                let controller =
+                    Controller::start(config(dir.path()), Rc::new(UnavailableLocalExecutor))
+                        .await
+                        .unwrap();
+                let manager = controller.chats.execution.manager.clone();
+                let (cache, subscriptions) = provider_catalog_routes::create_model_catalog_cache(
+                    &manager,
+                    Rc::new(garcon_js::SystemClock),
+                    Rc::new(create_logger("test")),
+                );
+                assert_eq!(Rc::weak_count(&cache), 2);
+                drop(subscriptions);
+                assert_eq!(Rc::weak_count(&cache), 0);
+                controller.shutdown().await.unwrap();
+            })
+            .await;
     }
 
     #[tokio::test]
