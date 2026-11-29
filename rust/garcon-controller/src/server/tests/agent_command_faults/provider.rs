@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::Rc,
 };
 
@@ -7,17 +7,24 @@ use async_trait::async_trait;
 use futures::{StreamExt, stream};
 use garcon_base::listener_set::ListenerSet;
 use garcon_contract::{
+    agent_execution::AgentEndpointSelection,
     agent_integration::{
         AgentDescriptor, AgentSettingDescriptor, AgentSettingKind, AgentSettingsEnvelope,
     },
     agents::AgentModelOption,
-    api_providers::ApiProviderModelDiscoveryResponse,
+    api_providers::{ApiProtocol, ApiProviderModelDiscoveryResponse},
     chat_modes::{PermissionMode, ThinkingMode},
+    chat_types::ToolUseChatMessage,
     project_resolution::ProjectResolution,
     tickets::TicketProjectDefault,
 };
 use garcon_interface::{
-    execution::AgentRunningSession,
+    execution::{
+        AgentConfigurationValidation, AgentPrepareProjectPathUpdateRequest,
+        AgentPreparedProjectPathUpdate, AgentProjectPathUpdates, AgentRunningSession,
+        AgentSessionConfiguration, AgentSessionConfigurationUpdate,
+        AgentSessionConfigurationUpdates,
+    },
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectInspectRequest,
         ExecutionProjectInspectResponse, ExecutionProjectService, ExecutionRuntimeApi,
@@ -31,22 +38,27 @@ use garcon_interface::{
     files::ExecutionFilesService,
     git::{ExecutionGhService, ExecutionGitService},
     integration::AgentIntegration,
+    native_fork::{AgentNativeFork, AgentNativeForkOutcome, AgentNativeForkRequest},
     native_history::{
         AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
         AgentImportedTranscriptRow, AgentNativeActivity, AgentNativeActivityProbe,
         AgentNativeActivityResult,
     },
     producer::{
-        AgentEstablishedSession, AgentPermissionRespondRequest, AgentPermissions,
-        AgentProducerBindRequest, AgentProducerControlEvent, AgentProducerEvent,
-        AgentProducerNotification, AgentProducerNotificationEvent, AgentProducers, AgentRunOutcome,
+        AgentEstablishedSession, AgentPermissionRespondRequest, AgentPermissionResponseCapability,
+        AgentPermissions, AgentProducerBindRequest, AgentProducerControlEvent, AgentProducerEvent,
+        AgentProducerNotification, AgentProducerNotificationEvent, AgentProducerPermission,
+        AgentProducers, AgentRequestedPermission, AgentRunOutcome,
     },
     resources::{
-        AgentInstanceCallOptions, AgentProducerBinding, AgentResourceScope, ExecutorCallOptions,
-        ExecutorResult, create_agent_resource_ref,
+        AgentInstanceCallOptions, AgentPermissionResponseKind, AgentProducerBinding,
+        AgentProjectPathPreparation, AgentResourceScope, ExecutorCallOptions, ExecutorResult,
+        create_agent_resource_ref,
     },
     services::{
-        AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentLifecycle, AgentMigration,
+        AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentEndpoints, AgentLifecycle,
+        AgentMigration, AgentSteerFailureOutcome, AgentSteerRequest, AgentSteerResult,
+        AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest, AgentSteering,
         AgentTranslateLegacyModelRequest, AgentTranslateLegacyNativeSessionRequest,
         AgentTranslateLegacySettingsRequest,
     },
@@ -63,8 +75,9 @@ pub(super) const MODEL: &str = "synthetic-model";
 const INSTANCE: &str = "command-fixture";
 
 pub(super) struct Local {
-    integration: Rc<AgentIntegration>,
+    integrations: Vec<Rc<AgentIntegration>>,
     base: String,
+    project_delay: Rc<Cell<std::time::Duration>>,
 }
 
 impl Local {
@@ -73,6 +86,21 @@ impl Local {
     }
 
     pub(super) fn for_agent(base: String, provider: &Rc<Provider>, agent: &str) -> Self {
+        Self {
+            integrations: vec![Self::integration_for(provider, agent)],
+            base,
+            project_delay: provider.project_delay.clone(),
+        }
+    }
+
+    pub(super) fn with_agent(mut self, provider: &Rc<Provider>, agent: &str) -> Self {
+        self.integrations
+            .push(Self::integration_for(provider, agent));
+        self
+    }
+
+    fn integration_for(provider: &Rc<Provider>, agent: &str) -> Rc<AgentIntegration> {
+        assert_eq!(provider.agent_id.get_or_init(|| agent.into()), agent);
         let mut defaults = settings();
         defaults.owner_id = agent.into();
         let integration = AgentIntegration {
@@ -80,12 +108,23 @@ impl Local {
                 id: agent.into(),
                 label: "Synthetic agent".into(),
                 icon: None,
-                supported_permission_modes: vec![PermissionMode::Default],
-                supported_thinking_modes: vec![ThinkingMode::None],
+                supported_permission_modes: vec![
+                    PermissionMode::Default,
+                    PermissionMode::ManualBypass,
+                ],
+                supported_thinking_modes: vec![
+                    ThinkingMode::None,
+                    ThinkingMode::Medium,
+                    ThinkingMode::Ultra,
+                ],
                 supports_images: false,
-                supports_project_path_update: false,
+                supports_project_path_update: provider.project_path_updates.get(),
                 requires_native_path_for_project_path_update: false,
-                supported_endpoint_protocols: vec![],
+                supported_endpoint_protocols: if provider.endpoint_fixture.get() {
+                    vec![ApiProtocol::OpenAiCompatible]
+                } else {
+                    vec![]
+                },
                 configuration: vec![],
             },
             literal_execution: None,
@@ -110,24 +149,33 @@ impl Local {
             auth: None,
             commands: None,
             compaction: None,
-            forking: None,
-            steering: None,
-            endpoints: None,
+            forking: provider
+                .forking_enabled
+                .get()
+                .then(|| provider.clone() as Rc<dyn AgentNativeFork>),
+            steering: provider
+                .steering_enabled
+                .get()
+                .then(|| provider.clone() as Rc<dyn AgentSteering>),
+            endpoints: provider
+                .endpoint_fixture
+                .get()
+                .then(|| provider.clone() as Rc<dyn AgentEndpoints>),
             single_query: None,
-            legacy_history_import: None,
+            legacy_history_import: Some(provider.clone()),
             native_history_import: Some(provider.clone()),
             native_activity: Some(provider.clone()),
             native_sessions: None,
-            configuration_validation: None,
-            session_configuration: None,
-            project_path_updates: None,
+            configuration_validation: Some(provider.clone()),
+            session_configuration: Some(provider.clone()),
+            project_path_updates: provider
+                .project_path_updates
+                .get()
+                .then(|| provider.clone() as Rc<dyn AgentProjectPathUpdates>),
             usage_history: None,
             cli_updates: None,
         };
-        Self {
-            integration: Rc::new(integration),
-            base,
-        }
+        Rc::new(integration)
     }
 }
 
@@ -146,7 +194,11 @@ impl ExecutionRuntimeApi for Local {
             executor_id: self.id().into(),
             instance_id: INSTANCE.into(),
             project_base_path: self.base.clone(),
-            integration_ids: vec![self.integration.descriptor.id.clone()],
+            integration_ids: self
+                .integrations
+                .iter()
+                .map(|agent| agent.descriptor.id.clone())
+                .collect(),
             services: ExecutorServices {
                 files: false,
                 git: false,
@@ -162,15 +214,19 @@ impl ExecutionRuntimeApi for Local {
         agent: &str,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<AgentIntegration>> {
-        assert_eq!(agent, self.integration.descriptor.id);
-        Ok(self.integration.clone())
+        Ok(self
+            .integrations
+            .iter()
+            .find(|integration| integration.descriptor.id == agent)
+            .unwrap()
+            .clone())
     }
 
     async fn get_project_service(
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
-        Ok(Rc::new(Project))
+        Ok(Rc::new(Project(self.project_delay.take())))
     }
 
     async fn discover_api_provider_models(
@@ -213,7 +269,7 @@ impl ExecutionRuntimeApi for Local {
     }
 }
 
-struct Project;
+struct Project(std::time::Duration);
 
 #[async_trait(?Send)]
 impl ExecutionProjectService for Project {
@@ -230,6 +286,9 @@ impl ExecutionProjectService for Project {
         request: ExecutionProjectInspectRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionProjectInspectResponse> {
+        if !self.0.is_zero() {
+            tokio::time::sleep(self.0).await;
+        }
         Ok(ExecutionProjectInspectResponse {
             resolution: ProjectResolution::Available {
                 effective_project_key: request.project_path,
@@ -249,6 +308,23 @@ impl ExecutionProjectService for Project {
 
 #[derive(Default)]
 pub(super) struct Provider {
+    pub(super) endpoint_fixture: Cell<bool>,
+    pub(super) validated_endpoints: RefCell<Vec<AgentEndpointSelection>>,
+    agent_id: OnceCell<String>,
+    pub(super) project_delay: Rc<Cell<std::time::Duration>>,
+    pub(super) request_permission: Cell<bool>,
+    pub(super) decisions: RefCell<Vec<AgentPermissionRespondRequest>>,
+    pub(super) forking_enabled: Cell<bool>,
+    pub(super) fork_delay: Cell<std::time::Duration>,
+    pub(super) forks: RefCell<Vec<AgentNativeForkRequest>>,
+    pub(super) steering_enabled: Cell<bool>,
+    pub(super) steer_available: Cell<bool>,
+    pub(super) steer_outcome_unknown: Cell<bool>,
+    pub(super) steers: RefCell<Vec<AgentSteerRequest>>,
+    pub(super) abort_count: Cell<usize>,
+    pub(super) project_path_updates: Cell<bool>,
+    pub(super) project_path_refusal: Cell<bool>,
+    pub(super) prepared_project_paths: RefCell<Vec<AgentPrepareProjectPathUpdateRequest>>,
     pub(super) catalog_model: Cell<Option<(&'static str, bool)>>,
     listeners: Rc<ListenerSet<Listener>>,
     pub(super) start: Cell<Option<oneshot::Sender<Launch>>>,
@@ -256,8 +332,11 @@ pub(super) struct Provider {
     pub(super) start_count: Cell<usize>,
     pub(super) resumed: RefCell<Vec<String>>,
     pub(super) history: RefCell<Vec<AgentImportedTranscriptRow>>,
+    pub(super) import_failure: Cell<Option<&'static str>>,
     pub(super) import_barrier: Cell<Option<Barrier>>,
     pub(super) before_resume: Cell<Option<ResumeObserver>>,
+    pub(super) before_configuration: Cell<Option<ConfigurationObserver>>,
+    pub(super) configuration_applies: RefCell<Vec<AgentSessionConfigurationUpdate>>,
     pub(super) before_start: Cell<Option<StartObserver>>,
     pub(super) resume_barrier: Cell<Option<Barrier>>,
     pub(super) native_at: Cell<Option<&'static str>>,
@@ -267,6 +346,7 @@ pub(super) struct Provider {
 type Barrier = (oneshot::Sender<()>, oneshot::Receiver<()>);
 type ResumeObserver = Box<dyn FnOnce(&AgentResumeRequestV5)>;
 type StartObserver = Box<dyn FnOnce(&AgentStartRequestV5) -> ExecutorResult<()>>;
+type ConfigurationObserver = Box<dyn FnOnce(&AgentSessionConfiguration) -> ExecutorResult<()>>;
 type Listener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 
 pub(super) struct Launch {
@@ -295,18 +375,12 @@ pub(super) fn session() -> AgentEstablishedSession {
     }
 }
 
-fn scope() -> AgentResourceScope {
-    AgentResourceScope {
-        executor_id: "local".into(),
-        instance_id: INSTANCE.into(),
-        integration_id: AGENT.into(),
-    }
-}
-
 fn handle(context: &AgentExecutionContextV5) -> AgentExecutionHandle {
-    create_agent_resource_ref(scope(), AgentExecutionKind::Execution, || {
-        context.run_id.clone()
-    })
+    create_agent_resource_ref(
+        context.producer_binding.scope.clone(),
+        AgentExecutionKind::Execution,
+        || context.run_id.clone(),
+    )
 }
 
 fn publish(
@@ -325,6 +399,14 @@ fn publish(
 }
 
 impl Provider {
+    fn own_scope(&self) -> AgentResourceScope {
+        AgentResourceScope {
+            executor_id: "local".into(),
+            instance_id: INSTANCE.into(),
+            integration_id: self.agent_id.get().unwrap().clone(),
+        }
+    }
+
     fn started(&self, context: &AgentExecutionContextV5) -> ExecutorResult<()> {
         publish(
             &self.listeners,
@@ -365,11 +447,21 @@ impl AgentExecutionV5 for Provider {
             release.await?;
         }
         self.started(&context)?;
+        let mut established = session();
+        if self.agent_id.get().unwrap() != AGENT {
+            let id = self.agent_id.get().unwrap();
+            established.agent_session_id = format!("synthetic-{id}-session");
+            established.native_session = Some(AgentNativeSessionRef {
+                owner_id: id.clone(),
+                schema_version: 1,
+                value: json!({"id":established.agent_session_id}).into(),
+            });
+        }
         publish(
             &self.listeners,
             &context,
             AgentProducerNotificationEvent::Provider(AgentProducerEvent::Session {
-                session: session(),
+                session: established,
             }),
         )?;
         Ok(handle(&context))
@@ -386,6 +478,38 @@ impl AgentExecutionV5 for Provider {
         self.resumed.borrow_mut().push(request.prompt);
         let context = request.context;
         self.started(&context)?;
+        if self.request_permission.replace(false) {
+            let occurrence = "synthetic-permission";
+            let response = create_agent_resource_ref(
+                self.own_scope(),
+                AgentPermissionResponseKind::PermissionResponse,
+                || "synthetic-permission-handle".into(),
+            );
+            publish(
+                &self.listeners,
+                &context,
+                AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
+                    run_id: context.run_id.clone(),
+                    permission: AgentProducerPermission::Requested {
+                        lifecycle: AgentRequestedPermission::Requested {
+                            permission_occurrence_id: occurrence.into(),
+                            requested_tool: Box::new(ToolUseChatMessage::Bash {
+                                timestamp: super::AT.into(),
+                                tool_id: "synthetic-tool".into(),
+                                command: "printf synthetic".into(),
+                                description: None,
+                            }),
+                            options: vec![],
+                            reason: None,
+                        },
+                        decision: AgentPermissionResponseCapability {
+                            permission_occurrence_id: occurrence.into(),
+                            response,
+                        },
+                    },
+                }),
+            )?;
+        }
         let result = handle(&context);
         let listeners = self.listeners.clone();
         let finish = move || {
@@ -419,6 +543,7 @@ impl AgentExecutionV5 for Provider {
         _: AgentExecutionHandle,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<bool> {
+        self.abort_count.set(self.abort_count.get() + 1);
         Ok(true)
     }
 
@@ -433,7 +558,7 @@ impl AgentExecutionV5 for Provider {
 #[async_trait(?Send)]
 impl AgentProducers for Provider {
     fn scope(&self) -> ExecutorResult<AgentResourceScope> {
-        Ok(scope())
+        Ok(self.own_scope())
     }
 
     async fn bind(
@@ -441,7 +566,7 @@ impl AgentProducers for Provider {
         request: AgentProducerBindRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        assert_eq!(request.binding.scope, scope());
+        assert_eq!(request.binding.scope, self.own_scope());
         Ok(())
     }
 
@@ -464,10 +589,13 @@ impl AgentProducers for Provider {
 impl AgentPermissions for Provider {
     async fn respond(
         &self,
-        _: AgentPermissionRespondRequest,
-        _: Option<ExecutorCallOptions>,
+        request: AgentPermissionRespondRequest,
+        options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        Err("Unexpected fixture permission response".into())
+        assert_eq!(request.response.id, "synthetic-permission-handle");
+        assert!(options.unwrap().dispatch_deadline.is_some());
+        self.decisions.borrow_mut().push(request);
+        Ok(())
     }
 }
 
@@ -494,6 +622,19 @@ impl AgentCatalog for Provider {
             requires_strict_model_discovery: false,
             generation: None,
         })
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentEndpoints for Provider {
+    async fn validate(
+        &self,
+        selection: AgentEndpointSelection,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        assert!(options.unwrap().dispatch_deadline.is_some());
+        self.validated_endpoints.borrow_mut().push(selection);
+        Ok(())
     }
 }
 
@@ -539,15 +680,146 @@ impl AgentHistoryImport for Provider {
         _: Option<AgentInstanceCallOptions>,
     ) -> AgentHistoryStream<'_> {
         let barrier = self.import_barrier.take();
+        let failure = self.import_failure.take();
         let rows = self.history.borrow().clone();
         stream::once(async move {
             if let Some((entered, release)) = barrier {
                 entered.send(()).unwrap();
                 release.await?;
             }
+            if let Some(message) = failure {
+                return Err(message.into());
+            }
             Ok(rows)
         })
         .boxed_local()
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentNativeFork for Provider {
+    async fn fork(
+        &self,
+        request: AgentNativeForkRequest,
+        _: Option<AgentInstanceCallOptions>,
+    ) -> ExecutorResult<AgentNativeForkOutcome> {
+        assert!(!request.signal.is_cancelled());
+        let delay = self.fork_delay.get();
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+            assert!(!request.signal.is_cancelled());
+        }
+        self.forks.borrow_mut().push(request);
+        Ok(AgentNativeForkOutcome::Unmaterialized)
+    }
+
+    async fn discard(
+        &self,
+        _: AgentEstablishedSession,
+        _: CancellationToken,
+        _: Option<AgentInstanceCallOptions>,
+    ) -> ExecutorResult<()> {
+        panic!("fixture does not materialize a native fork");
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentSteering for Provider {
+    async fn capture_target(
+        &self,
+        _: AgentSteerTargetRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Option<AgentSteerTarget>> {
+        Ok(self.steer_available.get().then(|| {
+            create_agent_resource_ref(self.own_scope(), AgentSteerTargetKind::SteerTarget, || {
+                "synthetic-steer-target".into()
+            })
+        }))
+    }
+
+    async fn steer(
+        &self,
+        request: AgentSteerRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentSteerResult> {
+        assert!(request.target.is_some());
+        self.steers.borrow_mut().push(request);
+        if self.steer_outcome_unknown.get() {
+            return Ok(AgentSteerResult::Failed {
+                outcome: AgentSteerFailureOutcome::Unknown,
+                message: "Synthetic steer transport closed".into(),
+            });
+        }
+        Ok(AgentSteerResult::Accepted)
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentConfigurationValidation for Provider {
+    async fn validate(
+        &self,
+        configuration: AgentSessionConfiguration,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        self.before_configuration.take().map_or(Ok(()), |check| {
+            assert!(!options.unwrap().signal.unwrap().is_cancelled());
+            check(&configuration)
+        })
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentSessionConfigurationUpdates for Provider {
+    async fn apply(
+        &self,
+        session_id: &str,
+        update: AgentSessionConfigurationUpdate,
+        _: AgentSessionConfiguration,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        assert_eq!(session_id, session().agent_session_id);
+        assert!(options.unwrap().dispatch_deadline.is_some());
+        self.configuration_applies.borrow_mut().push(update);
+        Ok(())
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentProjectPathUpdates for Provider {
+    async fn prepare(
+        &self,
+        request: AgentPrepareProjectPathUpdateRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Option<AgentPreparedProjectPathUpdate>> {
+        use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+
+        self.prepared_project_paths.borrow_mut().push(request);
+        if self.project_path_refusal.get() {
+            return Err(AgentIntegrationError::new(
+                AgentIntegrationErrorCode::PROJECT_PATH_DESTINATION_REJECTED,
+                "Destination directory belongs to another project",
+                false,
+                None,
+            )
+            .into());
+        }
+        Ok(None)
+    }
+
+    async fn commit(
+        &self,
+        _: AgentProjectPathPreparation,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        panic!("fixture does not return a provider preparation handle");
+    }
+
+    async fn rollback(
+        &self,
+        _: AgentProjectPathPreparation,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        panic!("fixture does not return a provider preparation handle");
     }
 }
 
