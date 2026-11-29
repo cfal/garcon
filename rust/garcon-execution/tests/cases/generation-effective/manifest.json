@@ -1,0 +1,26 @@
+{
+  "module": "server/controller/settings/generation-effective.ts",
+  "tests": [
+    "server/controller/settings/__tests__/generation-effective.test.js"
+  ],
+  "inputs": "rust/garcon-execution/tests/inputs/generation-effective.jsonl",
+  "guards": [],
+  "jsonArguments": [
+    {
+      "fn": "resolveEffectiveGenerationConfig",
+      "argument": 0
+    },
+    {
+      "fn": "resolveEffectiveGenerationUiConfig",
+      "argument": 0
+    },
+    {
+      "fn": "resolveGenerationUiSnapshot",
+      "argument": 0
+    }
+  ],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 73,
+  "sha256": "ef6501d3052e1098d505b0b1e58cedeea6633c6320af02a00e7a56a520c06729"
+}

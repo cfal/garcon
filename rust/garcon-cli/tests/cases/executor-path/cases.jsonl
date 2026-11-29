@@ -1,0 +1,16 @@
+{"id":"isAbsoluteExecutorPath#0","fn":"isAbsoluteExecutorPath","args":["/project"],"result":true,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:1"}
+{"id":"isAbsoluteExecutorPath#1","fn":"isAbsoluteExecutorPath","args":["//project"],"result":true,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:2"}
+{"id":"isAbsoluteExecutorPath#2","fn":"isAbsoluteExecutorPath","args":["C:\\project"],"result":true,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:3"}
+{"id":"isAbsoluteExecutorPath#3","fn":"isAbsoluteExecutorPath","args":["c:/project"],"result":true,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:4"}
+{"id":"isAbsoluteExecutorPath#4","fn":"isAbsoluteExecutorPath","args":["C:project"],"result":false,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:5"}
+{"id":"isAbsoluteExecutorPath#5","fn":"isAbsoluteExecutorPath","args":["\\\\server\\share\\project"],"result":true,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:6"}
+{"id":"isAbsoluteExecutorPath#6","fn":"isAbsoluteExecutorPath","args":["\\\\server\\share"],"result":true,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:7"}
+{"id":"isAbsoluteExecutorPath#7","fn":"isAbsoluteExecutorPath","args":["\\\\server"],"result":false,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:8"}
+{"id":"isAbsoluteExecutorPath#8","fn":"isAbsoluteExecutorPath","args":["\\project"],"result":false,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:9"}
+{"id":"isAbsoluteExecutorPath#9","fn":"isAbsoluteExecutorPath","args":["R:/abc\u0000def"],"result":false,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:10"}
+{"id":"isAbsoluteExecutorPath#10","fn":"isAbsoluteExecutorPath","args":["K:/project"],"result":true,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:11"}
+{"id":"isAbsoluteExecutorPath#11","fn":"isAbsoluteExecutorPath","args":["ſ:/project"],"result":true,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:12"}
+{"id":"isAbsoluteExecutorPath#12","fn":"isAbsoluteExecutorPath","args":["ı:/project"],"result":false,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:13"}
+{"id":"isAbsoluteExecutorPath#13","fn":"isAbsoluteExecutorPath","args":["relative"],"result":false,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:14"}
+{"id":"isAbsoluteExecutorPath#14","fn":"isAbsoluteExecutorPath","args":[false],"result":false,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:15"}
+{"id":"isAbsoluteExecutorPath#15","fn":"isAbsoluteExecutorPath","args":[null],"result":false,"origin":"rust/garcon-cli/tests/inputs/executor-path.jsonl:16"}

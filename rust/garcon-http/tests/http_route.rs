@@ -103,20 +103,26 @@ async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let file = root.path().join("data.txt");
+            let dir = root.path().to_owned();
             let route = Route::with_file_body(
                 RouteMetadata {
                     no_auth: true,
                     ..Default::default()
                 },
                 move |_, url, _| {
-                    let file = file.clone();
+                    let file = dir.join(if url.path().starts_with("/short") {
+                        "short.txt"
+                    } else if url.path().starts_with("/empty") {
+                        "empty.txt"
+                    } else {
+                        "data.txt"
+                    });
                     async move {
                         let file = FileResponseBody::open(&file).await?;
                         let mut response = Response::builder()
                             .header(CONTENT_TYPE, "text/plain; charset=utf-8")
                             .header(ETAG, "\"current\"");
-                        if url.path() != "/implicit" {
+                        if !url.path().ends_with("implicit") {
                             response = response.header(CONTENT_LENGTH, file.len());
                         }
                         Ok(response.body(RouteBody::File(file))?)
@@ -124,10 +130,16 @@ async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
                 },
             );
             let router = HttpRouter::new(
-                ["/explicit", "/implicit"]
-                    .into_iter()
-                    .map(|path| (path.into(), [(Method::GET, route.clone())].into()))
-                    .collect(),
+                [
+                    "/explicit",
+                    "/implicit",
+                    "/short-implicit",
+                    "/short-explicit",
+                    "/empty-implicit",
+                ]
+                .into_iter()
+                .map(|path| (path.into(), [(Method::GET, route.clone())].into()))
+                .collect(),
                 HttpRouteOptions {
                     base_path: String::new(),
                     ..options(Rc::new(Cell::new(false)), false)
@@ -170,6 +182,29 @@ async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
                 serde_json::json!({ "stoppedBeforeEof": true, "cancelled": true })
             );
             original.as_object_mut().unwrap().shift_remove("consumer");
+            // On HEAD with Range fallback Bun sends chunked, but Hyper sends no framing header.
+            for index in [13, 14] {
+                let case = &mut original["responses"][index];
+                assert_eq!(case["headers"]["transfer-encoding"], "chunked");
+                case["headers"]
+                    .as_object_mut()
+                    .unwrap()
+                    .shift_remove("transfer-encoding");
+                assert_eq!(native["responses"][index]["headers"], serde_json::json!({}));
+                assert_eq!(
+                    garcon_js::json::as_number(&native["responses"][index]["length"]),
+                    Some(0.0)
+                );
+            }
+            for (index, (native, original)) in native["responses"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(original["responses"].as_array().unwrap())
+                .enumerate()
+            {
+                assert_eq!(native, original, "wire file-response case {index}");
+            }
             assert_eq!(native, original);
         })
         .await;
@@ -462,6 +497,9 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     use garcon_stores::executors::config_store::ExecutorConfigStore;
     use garcon_stores::snippets::setup::initialize_snippet_and_preamble_stores;
     use garcon_stores::tickets::{service::TicketServiceOptions, setup::initialize_tickets};
+    use garcon_stores::{
+        chat_boards::setup::initialize_chat_board_service, chat_canvas::store::CanvasStore,
+    };
 
     let config = tempfile::tempdir().unwrap();
     let edge_routes = LocalSet::new()
@@ -471,6 +509,10 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         .await
         .unwrap();
     let directory = config.path().to_str().unwrap();
+    let boards = initialize_chat_board_service(directory, None)
+        .await
+        .unwrap();
+    let canvases = CanvasStore::new(directory, Rc::new(garcon_js::SystemClock));
     ApiProviderAssignmentStore::initialize_fresh_workspace(config.path())
         .await
         .unwrap();
@@ -503,6 +545,8 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     let routes = compose_routes::compose_routes([
         &edge_routes,
         &routes::api_providers::create_api_provider_routes(providers),
+        &routes::chat_boards::create_chat_board_routes(&boards),
+        &routes::chat_canvases::create_canvas_routes(&canvases),
         &routes::executors::create_executor_connection_routes(&executors, None, "/tools".into()),
         &routes::preambles::create_preamble_routes(&catalogs.preambles),
         &routes::snippets::create_snippet_routes(&catalogs.snippets),
@@ -581,6 +625,8 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             "GET /api/v1/git/graph",
             "GET /api/v1/projects/resolve",
             "GET /api/v1/shared",
+            "GET /shared/:token",
+            "GET /shared/llm/:token",
             "GET /api/v1/terminals",
             "POST /api/v1/terminals",
             "PATCH /api/v1/terminals",

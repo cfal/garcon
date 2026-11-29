@@ -1,0 +1,31 @@
+{
+  "name": "chat-run-reload-seeded",
+  "description": "Direct Run receipt and deduplication with a loopback model, followed by explicit native-history Reload.",
+  "server": {
+    "basePath": "/tools/garcon",
+    "modelFixture": "openai-sse",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    { "name": "reject-invalid-run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": {} } },
+    { "name": "receipt-missing-query", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001" } },
+    { "name": "receipt-unknown-turn", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId=unknown" } },
+    { "name": "target", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "reject-stale-run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "clientRequestId": "stale-run", "clientMessageId": "stale-input", "chatId": "1000000000000001", "transcriptViewId": "foreign-view", "command": "Not sent" } } },
+    { "name": "reject-reload-unknown-chat", "ws": { "path": "/ws", "send": [{ "type": "chat-reload", "clientRequestId": "unknown", "chatId": "1000000000000002" }], "frames": 1 } },
+    { "name": "reject-reload-before-session", "ws": { "path": "/ws", "send": [{ "type": "chat-reload", "clientRequestId": "no-session", "chatId": "1000000000000001" }], "frames": 2 } },
+    { "name": "run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "clientRequestId": "fixture-run", "clientMessageId": "fixture-input", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "command": "Synthetic prompt" } } },
+    { "name": "reject-concurrent-run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "clientRequestId": "busy-run", "clientMessageId": "busy-input", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "command": "Not sent while busy" } } },
+    { "name": "create-during-run", "http": { "method": "POST", "path": "/api/v1/chats/queue/entries", "json": { "clientRequestId": "queue-command", "clientMessageId": "queue-message", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "content": "Synthetic queued prompt" } } },
+    { "name": "duplicate-create-during-run", "http": { "method": "POST", "path": "/api/v1/chats/queue/entries", "json": { "clientRequestId": "queue-command", "clientMessageId": "queue-message", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "content": "Synthetic queued prompt" } } },
+    { "name": "delete-during-run", "http": { "method": "DELETE", "path": "/api/v1/chats/queue/entries", "json": { "clientRequestId": "delete-queue-command", "chatId": "1000000000000001", "entryId": "{{create-during-run.body.entryId}}" } } },
+    { "name": "completed-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{run.body.turnId}}", "waitForTurnReceipt": true } },
+    { "name": "retry-run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "clientRequestId": "fixture-run", "clientMessageId": "fixture-input", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "command": "Synthetic prompt" } } },
+    { "name": "conflicting-retry", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "clientRequestId": "fixture-run", "clientMessageId": "fixture-input", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "command": "Changed synthetic prompt" } } },
+    { "name": "reload", "ws": { "path": "/ws", "send": [{ "type": "chat-reload", "clientRequestId": "reload", "chatId": "1000000000000001" }], "frames": 4 } },
+    { "name": "old-view-stale", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{target.body.transcriptViewId}}" } }
+  ]
+}
