@@ -1,3 +1,5 @@
+mod session_setup;
+
 use std::cell::Cell;
 
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
