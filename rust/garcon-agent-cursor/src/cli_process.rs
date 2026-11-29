@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::errors::NamedError;
+use garcon_agents_common::spawn_failure::spawn_failure;
 use garcon_interface::resources::ExecutorResult;
 use tokio::{
     io::AsyncReadExt,
@@ -33,7 +33,7 @@ pub(crate) async fn output(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|error| spawn_error(&binary, error))?;
+        .map_err(|error| spawn_failure(&binary, error))?;
     // INFALLIBLE: both streams were configured as pipes.
     let mut stdout = child.stdout.take().expect("stdout pipe");
     let mut stderr = child.stderr.take().expect("stderr pipe");
@@ -49,24 +49,6 @@ pub(crate) async fn output(
         stderr: decode(&err),
         exit: exit.map(exit_code),
     })
-}
-
-fn spawn_error(binary: &str, error: io::Error) -> Box<dyn std::error::Error> {
-    if error.kind() != io::ErrorKind::NotFound {
-        return error.into();
-    }
-    let explicit = binary.contains('/') || cfg!(windows) && binary.contains('\\');
-    let message = if explicit {
-        format!("ENOENT: no such file or directory, posix_spawn '{binary}'")
-    } else {
-        format!("Executable not found in $PATH: \"{binary}\"")
-    };
-    NamedError {
-        name: "Error".into(),
-        message,
-        code: Some("ENOENT".into()),
-    }
-    .into()
 }
 
 async fn wait_for_exit(child: &mut Child, timeout: Duration) -> io::Result<ExitStatus> {

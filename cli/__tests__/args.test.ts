@@ -5,7 +5,7 @@ import {
   ASK_USER_QUESTION_MAX_SELECTED_OPTIONS,
 } from '@garcon/common/chat-command-contracts';
 import { PREAMBLE_MAX_COUNT } from '@garcon/common/preambles';
-import { CLI_HELP, parseCliArgs } from '../args.js';
+import { CLI_HELP, parseCliArgs as parseOriginalCliArgs, type CliEnvironment } from '../args.js';
 import { CliError } from '../errors.js';
 
 const CHAT_ID = '1785337200123456';
@@ -13,6 +13,10 @@ const PARENT_CHAT_ID = '1785337200123455';
 const PREAMBLE_ID = '3502b645-222b-49d2-ac39-1c91f9fb1174';
 const SECOND_PREAMBLE_ID = '3502b645-222b-49d2-ac39-1c91f9fb1175';
 const ENV = { HOME: '/home/test' };
+
+function parseCliArgs(argv: readonly string[], env: CliEnvironment, cwd = '/synthetic') {
+  return parseOriginalCliArgs(argv, { ...ENV, ...env }, cwd);
+}
 
 describe('parseCliArgs', () => {
   test('parses a write-capable new chat without forcing plan mode', () => {

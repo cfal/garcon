@@ -35,3 +35,14 @@
 {"fn":"parseTicketOptions","args":[["comment","G-1","--body","Synthetic","--stdin"]]}
 {"fn":"parseTicketOptions","args":[["create","--title","Task","--stdin"]]}
 {"fn":"parseTicketOptions","args":[["close","G-1","--expected-revision","1","--stdin"]]}
+{"fn":"parseTicketOptions","args":[["create","--title","Task"]]}
+{"fn":"parseTicketOptions","args":[["create","--title","Task","--project","Release"]]}
+{"fn":"parseTicketOptions","args":[["list"]]}
+{"fn":"parseTicketOptions","args":[["view","G-1"]]}
+{"fn":"parseTicketOptions","args":[["list","--from-chat","1000000000000001"]]}
+{"fn":"parseTicketOptions","args":[["list","--limit","1e2"]]}
+{"fn":"parseTicketOptions","args":[["read","G-1","--comment-limit","0","--before-comment-sequence","2","--expected-collection-revision","0"]]}
+{"fn":"parseTicketOptions","args":[["history","G-1","--expected-collection-revision","2"]]}
+{"fn":"parseTicketOptions","args":[["claim","G-1","--expected-revision","0"]]}
+{"fn":"parseTicketOptions","args":[["create","--title","Task","--description","Synthetic","--stdin"]]}
+{"fn":"parseTicketOptions","args":[["comment","G-1","--body","Synthetic","--request-id","11111111-1111-4111-8111-111111111111"]]}
