@@ -10,7 +10,7 @@ use std::{cell::Cell, rc::Rc};
 use async_trait::async_trait;
 use garcon_base::{domain_error::DomainError, interactive_deadline::read_before, log::Logger};
 use garcon_chats::{
-    chat_list_projector::{ChatListProjector, ProjectedChatListEntry},
+    chat_list_projector::ProjectedChatListEntry,
     metadata_store::MetadataIndex,
     preambles::boundary::{LifecyclePreambleBoundaryKind, create_preamble_boundary_binding},
     store::{ChatRegistry, ChatRemovalReason, NewChatRegistryEntry},
@@ -46,6 +46,7 @@ use crate::{
     },
     catalog_service::AgentCatalogService,
     chat_command_settlement::ChatCommandSettlement,
+    command_chat_projection::CommandChatProjection,
     command_ledger::{
         CommandLedger, CommandLedgerChange, CommandLedgerRecord, CommandLedgerStatus,
         LedgerAcceptInput, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
@@ -144,7 +145,7 @@ pub struct StartCommands {
     pub transcript_service: Rc<TranscriptLedgerService>,
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
-    pub projector: Rc<ChatListProjector>,
+    pub projector: Rc<CommandChatProjection>,
     pub manager: Rc<ExecutorManager>,
     pub directory: Rc<AgentDirectory>,
     pub catalog: Rc<AgentCatalogService>,
@@ -195,11 +196,11 @@ impl StartCommands {
     ) -> ExecutionOperationResult<StartChatResponse> {
         let id = input.chat_id.clone();
         if let Some(record) = self.replay_start(&input, None).await? {
-            return self.response(id, record, CommandStatus::Duplicate);
+            return self.response(id, record, CommandStatus::Duplicate).await;
         }
         let input = self.normalize_start(input, deadline, None).await?;
         let record = self.admit_start(input, deadline, None).await?;
-        self.response(id, record, CommandStatus::Accepted)
+        self.response(id, record, CommandStatus::Accepted).await
     }
 
     async fn replay_start(
@@ -610,7 +611,7 @@ impl StartCommands {
         });
     }
 
-    fn response(
+    async fn response(
         &self,
         chat_id: ChatId,
         record: CommandLedgerRecord,
@@ -623,14 +624,7 @@ impl StartCommands {
         let chat = if status == CommandStatus::Duplicate && !self.support.chats.has_chat(&chat_id) {
             None
         } else {
-            Some(self.projector.build_one(&chat_id)?.ok_or_else(|| {
-                CommandValidationError::new(
-                    ErrorCode::INTERNAL_ERROR,
-                    format!("Session could not be projected after a successful command: {chat_id}"),
-                    500,
-                    true,
-                )
-            })?)
+            Some(self.projector.require_chat(&chat_id).await?)
         };
         Ok(StartChatResponse {
             success: true,

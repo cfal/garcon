@@ -2,6 +2,7 @@
 
 mod artifacts;
 mod carryover;
+mod fork_handoff;
 mod runtime_binding;
 mod startup;
 

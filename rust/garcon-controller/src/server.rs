@@ -33,6 +33,7 @@ use garcon_http::routes::chat_boards::create_chat_board_routes;
 use garcon_http::routes::chat_canvases::create_canvas_routes;
 use garcon_http::routes::{
     auth::AuthRoutes,
+    chat_commands::create_fork_handoff_routes,
     create_edge_routes,
     executors::{create_executor_connection_routes, create_executor_management_routes},
     files::create_files_routes,
@@ -556,6 +557,7 @@ async fn bind_controller(
             &provider_utility_routes,
             &create_ticket_routes(&tickets),
             &chats.routes,
+            &create_fork_handoff_routes(chats.fork_handoff.clone()),
             &chats.search_routes,
             &create_files_routes(chats.registry(), chats.execution.manager.clone()),
             &create_gh_routes(chats.execution.manager.clone(), git_budget_ms),

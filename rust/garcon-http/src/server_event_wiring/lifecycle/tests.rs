@@ -453,6 +453,90 @@ impl Drop for Fixture {
 }
 
 #[tokio::test]
+async fn command_projection_waits_for_prior_commit_fanout_but_not_later_commits() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            let view = fixture
+                .store
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: None,
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .unwrap();
+            let hold_fanout = || {
+                let (release, hold) = oneshot::channel();
+                drop(
+                    fixture
+                        .wiring
+                        .queue
+                        .schedule(CHAT, "test barrier", async move {
+                            hold.await?;
+                            Ok(())
+                        }),
+                );
+                release
+            };
+            let append = |id| {
+                fixture
+                    .ledger
+                    .append_chat_row(
+                        CHAT,
+                        AppendChatRowInput {
+                            view_id: &view.view_id,
+                            client_message_id: id,
+                            presentation: &CliPresentation::Info,
+                            format: CliRowFormat::Plain,
+                            disclosure: CliBodyDisclosure::Expanded,
+                            title: None,
+                            content: "Synthetic transcript row",
+                        },
+                    )
+                    .unwrap();
+            };
+            let first = hold_fanout();
+            let (dispatched, dispatch) = oneshot::channel();
+            let dispatched = RefCell::new(Some(dispatched));
+            let off = fixture.ledger.subscribe(Rc::new(move |_| {
+                if let Some(dispatched) = dispatched.take() {
+                    dispatched.send(()).unwrap();
+                }
+                TranscriptCommitWork::Complete(Ok(()))
+            }));
+            append("before-projection");
+            let mut before_projection = fixture.wiring.capture_commit_fanout(&fixture.ledger, CHAT);
+            assert!(futures::poll!(&mut before_projection).is_pending());
+            dispatch.await.unwrap();
+            off();
+            let later = hold_fanout();
+            append("after-projection");
+            first.send(()).unwrap();
+            before_projection.await;
+            let published_rows = || {
+                fixture
+                    .events
+                    .borrow()
+                    .iter()
+                    .filter(|event| matches!(event, ServerWsMessage::ChatMessages(_)))
+                    .count()
+            };
+            assert_eq!(published_rows(), 1);
+            later.send(()).unwrap();
+            fixture
+                .wiring
+                .capture_commit_fanout(&fixture.ledger, CHAT)
+                .await;
+            assert_eq!(published_rows(), 2);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn publishes_a_committed_row_before_stop_and_keeps_the_captured_phase() {
     tokio::task::LocalSet::new()
         .run_until(async {
