@@ -548,3 +548,26 @@ pub fn parse_cli_http_response(value: &Value) -> Result<CliHttpResponse, DomainE
         wire_order,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executor_and_provider_assignment_writes_require_management() {
+        let executor = "/api/v1/executors/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        for (method, path) in [
+            ("POST", "/api/v1/executors"),
+            ("PATCH", executor),
+            ("DELETE", executor),
+            ("PUT", "/api/v1/api-provider-assignments"),
+            ("DELETE", "/api/v1/api-provider-assignments"),
+        ] {
+            let matched = cli_route(method, path).unwrap();
+            let policy = cli_policy(matched.operation, &Value::Null);
+            assert!(policy.management, "{method} {path}");
+            assert!(policy.mutation, "{method} {path}");
+            assert_eq!(policy.lane, RpcLane::Bulk, "{method} {path}");
+        }
+    }
+}

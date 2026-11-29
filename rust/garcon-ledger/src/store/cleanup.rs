@@ -154,3 +154,77 @@ fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::TranscriptLedgerStoreOptions;
+
+    #[tokio::test]
+    async fn missing_cleanup_root_is_empty_but_an_unreadable_root_is_an_error() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("ledgers");
+        let store = TranscriptLedgerStore::new(
+            root.to_str().unwrap(),
+            TranscriptLedgerStoreOptions::default(),
+        )
+        .unwrap();
+        fs::remove_dir(&root).unwrap();
+        assert!(
+            store
+                .remove_unregistered_chat_directories(Some(&HashSet::new()))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        fs::write(&root, "not a directory").unwrap();
+        let expected = fs::read_dir(&root).unwrap_err().kind();
+        assert_ne!(expected, io::ErrorKind::NotFound);
+        let failure = store
+            .remove_unregistered_chat_directories(Some(&HashSet::new()))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            failure.downcast_ref::<io::Error>().unwrap().kind(),
+            expected
+        );
+        assert_eq!(fs::read(&root).unwrap(), b"not a directory");
+    }
+
+    #[test]
+    fn sweeps_regular_trash_entries_as_files_and_directories_as_trees() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("file"), "old").unwrap();
+        let directory = root.path().join("directory");
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join("ledger.sqlite"), "old").unwrap();
+        sweep_trash(root.path());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn metadata_and_unlink_only_suppress_not_found() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("missing");
+        assert!(entry_type(&path).unwrap().is_none());
+        ignore_missing(fs::remove_file(&path)).unwrap();
+
+        fs::write(&path, "not a directory").unwrap();
+        let invalid = path.join("child");
+        let metadata_failure = fs::symlink_metadata(&invalid).unwrap_err();
+        assert_ne!(metadata_failure.kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            entry_type(&invalid).unwrap_err().kind(),
+            metadata_failure.kind()
+        );
+        let remove_failure = fs::remove_file(&invalid).unwrap_err();
+        assert_ne!(remove_failure.kind(), io::ErrorKind::NotFound);
+        let expected = remove_failure.kind();
+        assert_eq!(
+            ignore_missing(Err(remove_failure)).unwrap_err().kind(),
+            expected
+        );
+    }
+}
