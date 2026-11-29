@@ -7,6 +7,8 @@ import { runtimeProofPayload } from '../../../../common/server-runtime.ts';
 import { scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from '../../../../cli/__tests__/schedule-fixtures.ts';
 import catalog from '../fixtures/catalog-query.json';
 import chatCatalog from '../fixtures/chat-catalog.json';
+import { searchCatalog, searchFixture } from './search-fixtures.ts';
+import { statusFixture } from './status-fixtures.ts';
 
 const rustBinary = process.argv[2];
 const rustHarness = process.argv[3];
@@ -32,18 +34,23 @@ const ticket = { id: 'G-1', number: 1, revision: 1, title: 'Synthetic task', des
 const document = 'Synthetic transcript.\n\n';
 const messages = [
   { ordinal: 1, message: { type: 'user-message', timestamp: startedAt, content: 'Synthetic request' } },
-  { ordinal: 2, message: { type: 'thinking-message', timestamp: startedAt, content: 'Synthetic reasoning' } },
+  { ordinal: 2, message: { type: 'thinking', timestamp: startedAt, content: 'Synthetic reasoning' } },
   { ordinal: 3, message: { type: 'assistant-message', timestamp: startedAt, content: 'Synthetic response' } },
 ];
+const toolMessages = [...messages, { ordinal: 4, message: {
+  type: 'bash-tool-use', timestamp: startedAt, toolId: 'tool-1', command: 'printf synthetic',
+} }, { ordinal: 5, message: {
+  type: 'tool-result', timestamp: startedAt, toolId: 'tool-1', content: { text: 'Synthetic result' }, isError: false,
+} }];
 const paginatedMessages = Array.from({ length: 405 }, (_, index) => ({
   ordinal: index + 1,
-  message: { type: [1, 201, 405].includes(index + 1) ? 'assistant-message' : 'thinking-message',
+  message: { type: [1, 201, 405].includes(index + 1) ? 'assistant-message' : 'thinking',
     timestamp: startedAt, content: `Synthetic message ${index + 1}` },
 }));
 const sparseMessages = [
   messages[0]!,
   { ordinal: 350, message: { type: 'assistant-message', timestamp: startedAt, content: 'Synthetic next visible row' } },
-  { ordinal: 400, message: { type: 'thinking-message', timestamp: startedAt, content: 'Synthetic latest hidden row' } },
+  { ordinal: 400, message: { type: 'thinking', timestamp: startedAt, content: 'Synthetic latest hidden row' } },
 ];
 const connection = { connectionUrl: `wss://synthetic.invalid/executor#secret=${'A'.repeat(43)}`, noTls: false, allowUnverifiedTls: false };
 const settings = {
@@ -63,7 +70,9 @@ const executor = { id: executorId, label: 'Synthetic', enabled: true, kind: 'rem
   executorServices: { files: true, git: false, gh: false, terminals: true, directoryCreation: false } };
 
 let mode = 'proxy';
-let targetRequests: unknown[] = [];
+let targetRequests: {
+  path: string; query: string; bearer: string | null; instance: string | null; method: string; body: string;
+}[] = [];
 let redirected = 0;
 let proxyRequests = 0;
 let submission: { chatId: string; clientRequestId: string } | undefined;
@@ -96,7 +105,7 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       const challenge = url.searchParams.get('challenge') ?? '';
       const replaced = (mode === 'wait-restarted' && targetRequests.some((entry) => (entry as { path: string }).path === '/api/v1/chats/turn-receipt'))
         || (mode === 'consult-restarted' && submissionCount > 0);
-      const executorGateway = mode.startsWith('gateway-') || mode.startsWith('selection-executor');
+      const executorGateway = mode.startsWith('gateway-') || mode.startsWith('selection-executor') || mode === 'search-role-tool';
       const endpointId = executorGateway ? gatewayInstanceId : instanceId;
       if (mode === 'selection-executor-busy') return new Response('', { status: 503 });
       return Response.json({ schemaVersion: 1, instanceId: endpointId, proof: createHmac('sha256', capability)
@@ -107,7 +116,8 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       if (mode === 'selection-executor-context') return new Response('', { status: 503 });
       const changed = mode === 'gateway-restarted' && targetRequests.some((entry) => (entry as { path: string }).path === '/api/v1/chats/turn-receipt');
       return Response.json({ serverInstanceId: changed ? 'synthetic-replacement' : instanceId,
-        defaultExecutorId: mode.startsWith('gateway-') || mode.startsWith('selection-executor') ? executorId : 'local', workspaceName: 'synthetic' });
+        defaultExecutorId: mode.startsWith('gateway-') || mode.startsWith('selection-executor') || mode === 'search-role-tool'
+          ? executorId : 'local', workspaceName: 'synthetic' });
     case '/api/v1/models':
       if (mode === 'consult-handoff') return Response.json({ catalog: { ...catalog.catalog,
         agents: [...catalog.catalog.agents, { ...catalog.catalog.agents[0], id: 'synthetic-agent',
@@ -128,19 +138,20 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       }
       return Response.json(settings);
     case '/api/v1/chats':
-      return Response.json(chatCatalog);
+      return Response.json(searchCatalog(mode, chatCatalog));
     case '/api/v1/chats/search': {
-      if (mode === 'search-disabled') return Response.json({ error: 'Synthetic disabled', errorCode: 'TRANSCRIPT_SEARCH_DISABLED' }, { status: 400 });
+      if (mode === 'search-disabled') return Response.json({ error: 'Synthetic disabled', errorCode: 'TRANSCRIPT_SEARCH_DISABLED' }, { status: 409 });
       if (mode === 'search-timeout') return Response.json({ error: 'Synthetic timeout', errorCode: 'SEARCH_TIMEOUT' }, { status: 503 });
+      if (mode === 'search-unavailable') return Response.json({ error: 'Synthetic unavailable', errorCode: 'SEARCH_INDEX_UNAVAILABLE', retryable: true }, { status: 503 });
       const { query, offset, limit, snippetLimit } = JSON.parse(body);
       const outOfRange = mode === 'search-offset';
-      return Response.json({ query, mode: 'page', snippetLimit, results: outOfRange ? [] : [{
-        chatId, transcriptViewId: 'view-1', score: 1, matchedMessageCount: 1,
+      return Response.json(searchFixture(mode, { query, mode: 'page', snippetLimit, results: outOfRange ? [] : [{
+        chatId, transcriptViewId: 'synthetic-view', score: 1, matchedMessageCount: 1,
         snippets: [{ ordinal: 2, role: 'assistant', timestamp: startedAt, text: 'Synthetic\n search result' }],
       }], page: { offset, limit, total: 1, hasMore: false, nextOffset: null },
         index: { indexedChatCount: 1, pendingChatCount: outOfRange ? 0 : 1, failedChatCount: 0, unindexedChatCount: 0,
           unsupportedChatCount: 0, resultsTruncated: false, failedChats: [], failedChatsOmittedCount: 0 },
-        removedStaleResultCount: 0 });
+        removedStaleResultCount: 0 }));
     }
     case '/api/v1/chats/search/status':
       return Response.json(searchStatus);
@@ -176,7 +187,7 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
         disclosure: submitted.disclosure, status: 'appended', timestamp: startedAt });
     }
     case '/api/v1/chats/snapshot': {
-      if (mode === 'status-missing') return Response.json({ error: 'Synthetic missing chat', errorCode: 'SESSION_NOT_FOUND' }, { status: 404 });
+      if (mode.endsWith('status-missing')) return Response.json({ error: 'Synthetic missing chat', errorCode: 'SESSION_NOT_FOUND' }, { status: 404 });
       const limit = Number(url.searchParams.get('limit'));
       const tool = mode === 'status-question' ? {
         type: 'ask-user-question-tool-use', timestamp: startedAt, toolId: 'tool-1', questions: [
@@ -184,12 +195,12 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
           { id: 'q2', prompt: 'Synthetic acknowledgment', options: [] },
         ],
       } : { type: 'bash-tool-use', timestamp: startedAt, toolId: 'tool-1', command: 'printf synthetic' };
-      const rows = mode === 'status-question' || mode === 'status-permission'
+      const rows = mode === 'status-question' || mode.endsWith('status-permission')
         ? [{ permissionOccurrenceId: 'permission-1', runId: 'run-1', transcript: { transcriptViewId: 'view-1', afterOrdinal: 0 },
           displayOrder: 0, message: { type: 'permission-request', timestamp: startedAt, permissionOccurrenceId: 'permission-1',
             requestedTool: tool, reason: 'Synthetic approval reason' } }]
         : [];
-      return Response.json({
+      return Response.json(statusFixture(mode, {
         observedAt: startedAt, messageLimit: limit,
         chat: { id: chatId, executorId, title: mode === 'status-permission' ? '\u001b[31mSynthetic' : 'Synthetic', agentId: 'codex', agentOwnershipEpoch: 'epoch-1',
           carryOverRevision: 'carry-v1:0', model: 'synthetic-model', apiProviderId: null, modelEndpointId: null, modelProtocol: null,
@@ -198,18 +209,19 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
         processingPhase: mode === 'status-question' ? 'stopping' : null,
         control: { serverInstanceId: instanceId, queue: { entries: [], steeringEntryId: null, recentlyDispatched: [], pause: null, reorderRevision: 0 }, version: 0, updatedAt: null },
         transientFeed: { serverInstanceId: instanceId, chatId, transcriptViewId: 'view-1', transientRevision: rows.length, rows },
-        transcript: limit === 0 ? { availability: 'not-requested' } : mode === 'consult-degraded' || mode === 'status-degraded'
+        transcript: limit === 0 ? { availability: 'not-requested' } : ['consult-degraded', 'status-degraded', 'status-render-queue'].includes(mode)
           ? { availability: 'unavailable', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true, message: 'Synthetic unavailable transcript' }
           : { availability: 'available', transcriptViewId: 'view-1', messages: [], lastOrdinal: 0, pageOldestOrdinal: 0,
             pageNewestOrdinal: 0, nextBeforeOrdinal: null, hasMore: false },
-      });
+      }));
     }
     case '/api/v1/chats/fork':
     case '/api/v1/chats/fork-run': {
       const parsed = JSON.parse(body);
       submission = parsed;
       submissionCount++;
-      if (mode === 'fork-collision' && submissionCount === 1) return Response.json({ error: 'Synthetic collision', errorCode: 'CHAT_ID_COLLISION' }, { status: 409 });
+      if (mode.endsWith('-collision') && submissionCount === 1) return Response.json({ error: 'Synthetic collision', errorCode: 'CHAT_ID_COLLISION' }, { status: 409 });
+      if (mode === 'fork-conflict') return Response.json({ error: 'Synthetic conflict', errorCode: 'IDEMPOTENCY_CONFLICT' }, { status: 409 });
       if (mode === 'fork-unknown') return Response.json({ error: 'Synthetic loss' }, { status: 503 });
       if (mode === 'fork-run-recover' && submissionCount === 1) {
         submittedBody = body;
@@ -230,10 +242,15 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
       const parsed = JSON.parse(body);
       submission = parsed;
       submissionCount++;
-      if (mode.startsWith('gateway-admission-')) return Response.json({ error: 'Synthetic rejected before dispatch',
-        errorCode: mode.slice('gateway-admission-'.length), retryable: false }, { status: 503 });
-      if (['control-busy', 'control-steer', 'control-steer-definite', 'control-steer-uncertain', 'control-flip'].includes(mode)
-          && (submissionCount === 1 || mode === 'control-busy')) {
+      if (mode.startsWith('gateway-admission-')) {
+        const errorCode = mode.slice('gateway-admission-'.length);
+        const status = errorCode === 'CLI_CONTROLLER_CHANGED' ? 409 : errorCode === 'CLI_ACCESS_DENIED' ? 403 : 503;
+        return Response.json({ error: 'Synthetic rejected before dispatch', errorCode, retryable: status === 503 }, { status });
+      }
+      if (mode === 'control-busy-500') return Response.json({ error: 'Synthetic busy', errorCode: 'SESSION_BUSY' }, { status: 500 });
+      if (mode === 'control-agent-mismatch') return Response.json({ error: 'Synthetic mismatch', errorCode: 'EXPECTED_AGENT_MISMATCH' }, { status: 409 });
+      if ((mode.startsWith('control-steer') || ['control-busy', 'control-flip', 'control-exhausted'].includes(mode))
+          && (submissionCount === 1 || mode === 'control-busy' || mode === 'control-exhausted')) {
         submittedBody = body;
         return Response.json({ error: 'Synthetic busy', errorCode: 'SESSION_BUSY' }, { status: 409 });
       }
@@ -259,15 +276,27 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
         return Response.json({ error: 'Synthetic unavailable',
           errorCode: earlier ? 'CLI_OUTCOME_UNKNOWN' : 'CLI_SERVICE_BUSY' }, { status: 503 });
       }
-      if (mode === 'control-flip') return Response.json({ error: 'Synthetic turn changed', errorCode: 'STEER_TURN_CHANGED' }, { status: 409 });
+      if (mode === 'control-flip' || mode === 'control-exhausted') return Response.json({ error: 'Synthetic turn changed', errorCode: 'STEER_TURN_CHANGED' }, { status: 409 });
+      if (mode.startsWith('control-steer-rejected-')) {
+        const errorCode = mode.slice('control-steer-rejected-'.length);
+        return Response.json({ error: 'Synthetic steer rejection', errorCode }, {
+          status: errorCode === 'STEER_TURN_UNAVAILABLE' ? 500 : errorCode === 'INVALID_AUTH' ? 401 : 409,
+        });
+      }
       if (mode === 'control-steer-definite') return Response.json({ error: 'Synthetic upstream failure', errorCode: 'STEER_OUTCOME_UNKNOWN' }, { status: 503 });
+      if (mode === 'control-steer-ambiguous') {
+        if (submissionCount === 2) submittedBody = body;
+        else if (submittedBody !== body) throw new Error('Steer recovery changed its wire body');
+        return Response.json({ error: 'Synthetic response lost' }, { status: 502 });
+      }
       return Response.json({ success: true, commandType: 'steer', chatId, turnId, clientRequestId: parsed.clientRequestId,
         status: 'accepted', acceptedAt: startedAt, parentChatId: null, lineage: null });
     }
     case '/api/v1/chats/stop': {
       const parsed = JSON.parse(body);
       return Response.json({ success: true, commandType: 'agent-stop', chatId, clientRequestId: parsed.clientRequestId,
-        status: 'accepted', acceptedAt: startedAt, outcome: mode === 'control-stop-failed' ? 'failed' : 'interrupt-requested',
+        status: 'accepted', acceptedAt: startedAt, outcome: mode === 'control-stop-failed' ? 'failed'
+          : mode === 'control-stop-idle' ? 'already-idle' : 'interrupt-requested',
         parentChatId: null, lineage: null,
         control: { serverInstanceId: instanceId, queue: { entries: [], steeringEntryId: null, recentlyDispatched: [], pause: null, reorderRevision: 0 }, version: 0, updatedAt: null } });
     }
@@ -335,7 +364,8 @@ const endpoint = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request
     case '/api/v1/chats/messages': {
       if (mode === 'read-stale') return Response.json({ error: 'Synthetic stale view', errorCode: 'STALE_TRANSCRIPT_VIEW' }, { status: 409 });
       if (mode === 'read-degraded') return Response.json({ historyState: { kind: 'degraded', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true }, chatId, messages: [] });
-      const rows = mode === 'read-paginated' ? paginatedMessages : mode === 'read-sparse' ? sparseMessages : messages;
+      const rows = mode === 'read-paginated' ? paginatedMessages : mode === 'read-sparse' ? sparseMessages
+        : mode === 'read-tool-results' || mode === 'read-tool-calls' || mode.startsWith('search-role-') ? toolMessages : messages;
       const limit = Number(url.searchParams.get('limit'));
       const lastOrdinal = rows.at(-1)?.ordinal ?? 0;
       const before = Math.min(Number(url.searchParams.get('beforeOrdinal') ?? lastOrdinal + 1), lastOrdinal + 1);
@@ -581,6 +611,8 @@ try {
     ['read-json', ['read', chatId, '1', '--json']], ['read-human', ['read', chatId, '1']],
     ['read-paginated', ['read', chatId, '201', '--json']],
     ['read-sparse', ['read', chatId, '1', '-B', '0', '-A', '1', '--json']],
+    ['read-tool-calls', ['read', chatId, '4', '--include', 'tool-calls', '--json']],
+    ['read-tool-results', ['read', chatId, '5', '--include', 'tool-results', '--json']],
     ['read-filtered-anchor', ['read', chatId, '2']], ['read-retained-anchor', ['read', chatId, '2', '--include', 'reasoning']],
     ['read-stale', ['read', chatId, '1', '--transcript-view-id', 'old']], ['read-degraded', ['read', chatId, '1']],
   ] as const;
@@ -600,6 +632,14 @@ try {
     if (mode === 'read-sparse' && (original.status !== 0
       || JSON.parse(original.stdout).messages.map(({ ordinal }: { ordinal: number }) => ordinal).join() !== '1,350')) {
       throw new Error(`Sparse history fixture did not cross the empty interval: ${JSON.stringify(original)}`);
+    }
+    if (mode.startsWith('read-tool-')) {
+      if (original.status !== 0) throw new Error(`Read fixture did not reach formatting: ${JSON.stringify(original)}`);
+      const kinds = JSON.parse(original.stdout).messages.map(({ message }: { message: { type: string } }) => message.type);
+      const expected = mode === 'read-tool-results' ? 'tool-result' : 'bash-tool-use';
+      if (!kinds.includes(expected) || kinds.includes(expected === 'tool-result' ? 'bash-tool-use' : 'tool-result')) {
+        throw new Error(`Read fixture did not isolate tool calls and results: ${JSON.stringify(original)}`);
+      }
     }
     output.push(original);
     if (rust) {
@@ -642,11 +682,27 @@ try {
       }
     }
   }
-  for (mode of ['fork-plain', 'fork-collision', 'fork-unknown', 'fork-wrong-source', 'fork-run', 'fork-async', 'fork-run-recover']) {
+  for (mode of ['fork-plain', 'fork-collision', 'fork-conflict', 'fork-unknown', 'fork-wrong-source',
+    'fork-run', 'fork-async', 'fork-run-recover', 'fork-run-collision', 'fork-empty']) {
     const args = [mode === 'fork-async' ? 'fork-async' : 'fork', chatId,
       ...(mode.startsWith('fork-run') || mode === 'fork-async' ? ['Synthetic fork prompt'] : []),
-      ...(mode === 'fork-plain' ? ['--allow-handoff-fork'] : [])];
+      ...(['fork-plain', 'fork-collision', 'fork-run-collision'].includes(mode) ? ['--allow-handoff-fork'] : []),
+      ...(mode === 'fork-empty' ? ['-'] : [])];
     const original = await run([...base, ...args]);
+    const requests = original.targetRequests.filter((entry) => entry.path === '/api/v1/chats/fork' || entry.path === '/api/v1/chats/fork-run');
+    if (mode.endsWith('-collision')) {
+      if (original.status !== 0 || requests.length !== 2) throw new Error(`Expected a successful fork after a collision: ${JSON.stringify(original)}`);
+      const [first, second] = requests.map((entry) => JSON.parse(entry.body));
+      if (!first.allowHandoffFork || !second.allowHandoffFork || first.sourceChatId !== chatId
+        || second.sourceChatId !== chatId || first.chatId === second.chatId
+        || (mode === 'fork-run-collision' && (first.clientRequestId === second.clientRequestId || first.clientMessageId === second.clientMessageId))) {
+        throw new Error(`Fork did not preserve consent and allocate fresh identities: ${JSON.stringify(original)}`);
+      }
+    }
+    if ((mode === 'fork-conflict' && (requests.length !== 1 || original.status === 0))
+      || (mode === 'fork-empty' && (original.targetRequests.length || original.status !== 2))) {
+      throw new Error(`Fork fixture did not reach the intended rejection: ${JSON.stringify(original)}`);
+    }
     output.push(original);
     if (rust) {
       const actual = await run([...rust, ...args]);
@@ -655,7 +711,13 @@ try {
       }
     }
   }
-  for (mode of ['control-run', 'control-busy', 'control-steer', 'control-steer-definite', 'control-flip', 'control-stop', 'control-stop-failed',
+  const steerRejections = ['STEER_NOT_DELIVERED', 'STEER_TURN_NOT_STEERABLE', 'STEER_PROVIDER_REJECTED',
+    'SERVER_SHUTTING_DOWN', 'STEER_CAPACITY_EXHAUSTED', 'VALIDATION_FAILED', 'INVALID_AUTH', 'SESSION_NOT_FOUND',
+    'STEER_TURN_UNAVAILABLE'];
+  for (mode of ['control-run', 'control-run-no-steer', 'control-busy', 'control-busy-500', 'control-agent-mismatch',
+    'control-steer', 'control-steer-definite', 'control-steer-ambiguous', 'control-flip', 'control-exhausted',
+    ...steerRejections.map((code) => `control-steer-rejected-${code}`),
+    'control-stop', 'control-stop-idle', 'control-stop-failed',
     'control-steer-uncertain', 'control-permission', 'control-permission-unknown', 'control-permission-invalid', 'control-permission-answer',
     'control-permission-answer-text', 'control-permission-answer-invalid']) {
     const args = mode.startsWith('control-permission')
@@ -664,11 +726,26 @@ try {
           : ['permission-decision', chatId, 'permission-1', mode === 'control-permission-invalid' ? 'allow' : 'deny']),
         '--run', 'run-1', '--server-instance', instanceId, ...(mode.endsWith('-text') ? [] : ['--json'])]
       : mode.startsWith('control-stop') ? ['stop', chatId, '--json'] : ['resume-async', chatId, 'Synthetic follow-up',
-        ...(mode !== 'control-busy' ? ['--allow-steer', '--json'] : [])];
+        ...(!['control-busy', 'control-run-no-steer'].includes(mode) ? ['--allow-steer', '--json'] : []),
+        ...(mode === 'control-flip' ? ['--message-style', 'info', '--message-title', 'Synthetic context'] : [])];
     const original = await run([...base, ...args]);
-    if (mode === 'control-steer-uncertain'
-      && original.targetRequests.filter((entry) => (entry as { path: string }).path === '/api/v1/chats/steer').length !== 2) {
-      throw new Error(`Fixture did not exercise uncertain steer recovery: ${JSON.stringify(original)}`);
+    const routes = original.targetRequests.filter((entry) => ['/api/v1/chats/run', '/api/v1/chats/steer'].includes(entry.path));
+    const delivered = routes.map(({ path }) => path.split('/').at(-1)).join(',');
+    const expected = mode === 'control-flip' || mode === 'control-exhausted' ? 'run,steer,run'
+      : mode === 'control-steer-uncertain' ? 'run,steer,steer'
+      : mode === 'control-steer-ambiguous' ? 'run,steer,steer,steer'
+      : mode.startsWith('control-steer') ? 'run,steer' : mode.startsWith('control-stop') || mode.startsWith('control-permission') ? ''
+      : mode === 'control-busy-500' ? 'run,run,run' : 'run';
+    if (delivered !== expected) throw new Error(`Expected ${expected}, exercised ${delivered}: ${JSON.stringify(original)}`);
+    if (mode === 'control-flip') {
+      const [run, steer, retried] = routes.map((request) => request.body);
+      if (!run || !steer || run !== retried
+        || JSON.parse(run).clientRequestId === JSON.parse(steer).clientRequestId
+        || JSON.parse(run).clientMessageId === JSON.parse(steer).clientMessageId
+        || JSON.stringify(JSON.parse(run).userMessagePresentation) !== JSON.stringify(JSON.parse(steer).userMessagePresentation)
+        || JSON.parse(steer).userMessagePresentation?.title !== 'Synthetic context') {
+        throw new Error(`Route switch did not preserve request identity and presentation: ${JSON.stringify(original)}`);
+      }
     }
     output.push(original);
     if (rust) {
@@ -678,13 +755,26 @@ try {
       }
     }
   }
-  for (mode of ['status-missing', 'status-json', 'status-degraded', 'status-permission', 'status-question']) {
+  const questionShapes = ['options', 'text', 'text-options', 'notes', 'all', 'empty', 'mixed-options', 'mixed-text'];
+  for (mode of ['status-missing', 'gateway-status-missing', 'status-json', 'status-degraded', 'status-permission',
+    'gateway-status-permission', 'status-question', 'status-render-messages', 'status-render-queue',
+    ...questionShapes.flatMap((shape) => [`controller-status-question-${shape}`, `gateway-status-question-${shape}`])]) {
+    const executor = mode.startsWith('gateway-');
+    const templates = mode.includes('-status-question-');
     const args = ['status', chatId, ...(mode === 'status-json' ? ['--json'] : []),
-      ...(mode === 'status-permission' || mode === 'status-question' ? ['--messages', '0'] : [])];
-    const original = await run([...base, ...args]);
+      ...(mode === 'status-render-messages' ? ['--messages', '11']
+        : mode.endsWith('status-permission') || mode === 'status-question' || templates ? ['--messages', '0'] : [])];
+    const connection = ['--config-dir', executor ? gatewayRoot : root, '--runtime', executor ? 'executor' : 'controller'];
+    const original = await run([process.execPath, 'cli/main.ts', ...connection, ...args]);
+    const snapshotReads = original.targetRequests.filter(({ path }) => path === '/api/v1/chats/snapshot');
+    if (snapshotReads.length !== 1 || !snapshotReads[0]?.query.includes(`chatId=${chatId}`)
+      || (mode.endsWith('status-missing') ? original.status !== 2 : original.status !== 0)
+      || (templates && (!original.stdout.includes('command template:') || original.stdout.includes('allow command:')))) {
+      throw new Error(`Status fixture did not exercise the expected snapshot: ${JSON.stringify(original)}`);
+    }
     output.push(original);
-    if (rust) {
-      const actual = await run([...rust, ...args]);
+    if (rustBinary) {
+      const actual = await run([rustBinary, ...connection, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Status command mismatch: ${JSON.stringify({ expected: original, actual })}`);
       }
@@ -733,6 +823,12 @@ try {
     ['chats-human', 'chats'], ['chats-json', 'chats', '--filter', `id:${chatId}`, '--json'],
     ['search-human', 'search', 'synthetic', '--snippets', '1'], ['search-json', 'search', 'synthetic', '--json'],
     ['search-filter', 'search', 'synthetic', '--filter', `id:${chatId}`],
+    ['search-parent-dates', 'search', 'synthetic', '--filter', 'parent:1785337200123457 created-before:2026-09-02 updated-after:2026-09-02'],
+    ['search-candidate-limit', 'search', 'synthetic', '--filter', 'project:/garcon'],
+    ['search-literal', 'search', '#731'], ['search-unsafe', 'search', '"synthetic phrase"'],
+    ['search-unsafe-json', 'search', '"synthetic phrase"', '--json'],
+    ['search-empty', 'search', 'synthetic'], ['search-empty-positive', 'search', 'synthetic'],
+    ['search-coverage', 'search', '#731'], ['search-stale', 'search', 'synthetic'], ['search-unavailable', 'search', 'synthetic'],
     ['search-offset', 'search', 'synthetic', '--offset', '2'], ['search-timeout', 'search', 'synthetic'],
     ['search-disabled', 'search', 'synthetic'], ['search-status', 'transcript-search', 'status'],
     ['search-status-json', 'transcript-search', 'status', '--json'],
@@ -752,11 +848,59 @@ try {
   for (const [which, ...args] of chatCases) {
     mode = which;
     const original = await run([...base, ...args]);
+    const searchRequest = original.targetRequests.find(({ path }) => path === '/api/v1/chats/search');
+    if (mode === 'search-candidate-limit' && (searchRequest || original.status !== 2 || !original.stderr.includes('10000 or fewer'))) {
+      throw new Error(`Search exceeded its candidate bound: ${JSON.stringify(original)}`);
+    }
+    if (mode === 'search-parent-dates' || mode === 'search-human') {
+      const candidates = JSON.parse(searchRequest?.body ?? '{}').chatIds;
+      if (JSON.stringify(candidates) !== JSON.stringify(mode === 'search-parent-dates' ? [chatId] : undefined)) {
+        throw new Error(`Unexpected search candidates: ${JSON.stringify(original)}`);
+      }
+    }
+    if (['search-literal', 'search-unsafe', 'search-unsafe-json', 'search-empty', 'search-empty-positive',
+      'search-coverage', 'search-stale'].includes(mode) && original.status !== 0) {
+      throw new Error(`Search fixture did not reach formatting: ${JSON.stringify(original)}`);
+    }
     output.push(original);
     if (rust) {
       const actual = await run([...rust, ...args]);
       if (JSON.stringify(actual) !== JSON.stringify(original)) {
         throw new Error(`Chat operation mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+  }
+  for (const [role, categories] of [['user', ''], ['assistant', 'reasoning'], ['tool', 'tools,permissions'], ['system', 'handoffs']]) {
+    mode = `search-role-${role}`;
+    const executor = role === 'tool';
+    const connection = ['--config-dir', executor ? gatewayRoot : root, '--runtime', executor ? 'executor' : 'controller'];
+    const args = [...connection, 'search', 'synthetic'];
+    const original = await run([process.execPath, 'cli/main.ts', ...args]);
+    const hint = original.stdout.split('\n').find((line) => line.startsWith('  read: '));
+    const expectedRoot = executor ? '<root>/gateway' : '<root>';
+    const expectedHint = `  read: garcon-cli --config-dir '${expectedRoot}' --runtime '${executor ? 'executor' : 'controller'}' read '${chatId}' '${executor ? '4' : '2'}' --transcript-view-id 'synthetic-view'`
+      + (categories ? ` --include '${categories}'` : '');
+    if (original.status !== 0 || hint !== expectedHint) throw new Error(`Unexpected search read hint: ${JSON.stringify(original)}`);
+    output.push(original);
+    if (rustBinary) {
+      const actual = await run([rustBinary, ...args]);
+      if (JSON.stringify(actual) !== JSON.stringify(original)) {
+        throw new Error(`Search read hint mismatch: ${JSON.stringify({ expected: original, actual })}`);
+      }
+    }
+    if (role === 'assistant' || role === 'tool') {
+      const readArgs = [...connection, 'read', chatId, executor ? '4' : '2', '--transcript-view-id', 'synthetic-view',
+        '--include', categories, '--json'];
+      const original = await run([process.execPath, 'cli/main.ts', ...readArgs]);
+      if (original.status !== 0 || JSON.parse(original.stdout).anchorOrdinal !== (executor ? 4 : 2)) {
+        throw new Error(`Search hint could not read the hidden anchor: ${JSON.stringify(original)}`);
+      }
+      output.push(original);
+      if (rustBinary) {
+        const actual = await run([rustBinary, ...readArgs]);
+        if (JSON.stringify(actual) !== JSON.stringify(original)) {
+          throw new Error(`Search anchor mismatch: ${JSON.stringify({ expected: original, actual })}`);
+        }
       }
     }
   }
@@ -805,7 +949,8 @@ async function run(args: string[]) {
   const env = { ...process.env, HTTP_PROXY: proxyUrl, http_proxy: proxyUrl,
     HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl, ALL_PROXY: proxyUrl, all_proxy: proxyUrl, NO_PROXY: noProxy, no_proxy: noProxy };
   const child = Bun.spawn(args, {
-    env, stdout: 'pipe', stderr: 'pipe', stdin: mode === 'ticket-stdin' ? new Blob(['Synthetic stdin']) : 'ignore',
+    env, stdout: 'pipe', stderr: 'pipe', stdin: mode === 'ticket-stdin' ? new Blob(['Synthetic stdin'])
+      : mode === 'fork-empty' ? new Blob([' \n ']) : 'ignore',
   });
   const [stdout, stderr, status] = await Promise.all([
     new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,

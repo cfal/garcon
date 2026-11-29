@@ -212,6 +212,60 @@ async fn wait_missing_receipt_never_invents_a_workspace_or_prints_success() {
     }
 }
 
+#[tokio::test]
+async fn rejects_a_receipt_for_a_different_turn_or_client_request() {
+    for base in [
+        AgentTurnReceiptBase {
+            turn_id: "other-turn".into(),
+            ..base()
+        },
+        AgentTurnReceiptBase {
+            client_request_id: "other-request".into(),
+            ..base()
+        },
+    ] {
+        let time = Time::default();
+        let client = Client::new([Ok(AgentTurnReceipt::Pending(PendingAgentTurnReceipt::new(
+            base,
+        )))]);
+        let error = poll_turn_receipt(&client, CHAT, TURN, REQUEST, None, &time)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "server returned a receipt for a different turn"
+        );
+        assert!(time.delays.borrow().is_empty());
+        assert_eq!(client.verifications.get(), 0);
+    }
+}
+
+#[tokio::test]
+async fn recognizes_authentication_loss_caused_by_a_server_restart() {
+    let mut client = Client::new([Err(http(401, None))]);
+    client.restarted = true;
+    let error = poll_turn_receipt(&client, CHAT, TURN, REQUEST, None, &Time::default())
+        .await
+        .unwrap_err();
+    assert_eq!(error.diagnostic().phase, CliErrorPhase::TransportRecovery);
+    assert!(error.to_string().contains("restarted"));
+    assert_eq!(client.verifications.get(), 1);
+}
+
+#[tokio::test]
+async fn bounds_a_continuous_outage_even_while_runtime_verification_succeeds() {
+    let client = Client::new((0..8).map(|_| Err(http(503, None))));
+    let error = poll_turn_receipt(&client, CHAT, TURN, REQUEST, None, &Time::default())
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("accepted chat may still be running")
+    );
+    assert!(client.responses.borrow().is_empty());
+}
+
 fn wait_command(runtime: RuntimeSelection, json: bool) -> WaitCliCommand {
     WaitCliCommand {
         connection: CliConnectionOptions {
