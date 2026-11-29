@@ -1,5 +1,6 @@
 //! Existing-chat input admission, deletion, Stop, Interrupt and Send, and permission decisions.
 
+mod compact;
 mod delete;
 mod permission;
 mod stop;
