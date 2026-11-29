@@ -358,6 +358,10 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
 
 export async function captureStep(server: StartedServer, step: ScenarioStep, placeholders: Placeholders): Promise<Capture> {
   if (step.http) {
+    if (step.http.waitForModelRequest) {
+      if (!server.waitForModelRequest) throw new Error('No held model turn to wait for');
+      await server.waitForModelRequest();
+    }
     if (!step.http.waitForTurnReceipt) return captureHttp(server, step.http, placeholders);
     server.releaseModelResponse?.();
     const signal = AbortSignal.timeout(10_000);
