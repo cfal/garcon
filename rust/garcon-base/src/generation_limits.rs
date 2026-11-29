@@ -8,7 +8,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::errors::NamedError;
+use crate::errors::{abort_error, timeout_error};
 
 pub const GENERATION_PROVIDER_TIMEOUT_MS: u64 = 110_000;
 
@@ -34,11 +34,7 @@ impl GenerationRequestSignal {
 
     pub fn abort_error(&self) -> Box<dyn Error> {
         if self.timed_out.get() {
-            Box::new(NamedError {
-                name: "TimeoutError".into(),
-                message: "The operation timed out.".into(),
-                code: None,
-            })
+            timeout_error()
         } else {
             abort_error()
         }
@@ -88,12 +84,4 @@ pub fn create_generation_request_signal(
         timed_out,
         timer,
     }
-}
-
-pub fn abort_error() -> Box<dyn Error> {
-    Box::new(NamedError {
-        name: "AbortError".into(),
-        message: "The operation was aborted.".into(),
-        code: None,
-    })
 }

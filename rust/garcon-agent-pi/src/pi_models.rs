@@ -13,7 +13,7 @@ use garcon_agents_common::{
     shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
     spawn_failure::spawn_failure,
 };
-use garcon_base::errors::{ErrorInput, NamedError, has_node_error_code};
+use garcon_base::errors::{ErrorInput, NamedError, abort_error, has_node_error_code};
 use garcon_contract::agents::AgentModelOption;
 use garcon_interface::{
     model_discovery_error::ModelDiscoveryUnavailableError, resources::ExecutorResult,
@@ -166,7 +166,7 @@ pub async fn get_pi_available_models(
     };
     let result: ExecutorResult<(String, String, ExitStatus)> = tokio::select! {
         biased;
-        _ = signal.cancelled() => Err(aborted().into()),
+        _ = signal.cancelled() => Err(abort_error()),
         settled = settle => settled.map_err(Into::into),
     };
     stop_discovery_process(&mut child, pid, &stopped).await?;
@@ -345,7 +345,7 @@ impl PiModelCatalogService {
         match wait_unless_aborted(pending, signal).await? {
             DiscoveryOutcome::Models(models) => Ok(models),
             DiscoveryOutcome::Unavailable(error) => Err(error.into()),
-            DiscoveryOutcome::Aborted => Err(aborted().into()),
+            DiscoveryOutcome::Aborted => Err(abort_error()),
         }
     }
 
@@ -481,17 +481,9 @@ impl State {
     }
 }
 
-pub(crate) fn aborted() -> NamedError {
-    NamedError {
-        name: "AbortError".to_owned(),
-        message: "The operation was aborted.".to_owned(),
-        code: None,
-    }
-}
-
 pub(crate) fn check_abort(signal: &CancellationToken) -> ExecutorResult<()> {
     if signal.is_cancelled() {
-        return Err(aborted().into());
+        return Err(abort_error());
     }
     Ok(())
 }

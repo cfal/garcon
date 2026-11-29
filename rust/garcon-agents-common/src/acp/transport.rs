@@ -17,7 +17,7 @@ use std::task::Poll;
 
 use futures::future::LocalBoxFuture;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::json::{Opaque, stringify};
+use garcon_js::json::{Opaque, is_truthy, stringify};
 use garcon_js::{number_to_string, trim};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -26,7 +26,6 @@ use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::sleep;
 
 use super::errors::{AcpRpcError, boxed, plain_error, shared, shared_error};
-use super::json_values::is_truthy;
 use super::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
 use super::timers::delay;
 
