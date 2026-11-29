@@ -1,5 +1,8 @@
 use std::process::Command;
 
+#[path = "controller_only/cli_runtime_startup.rs"]
+mod cli_runtime_startup;
+
 #[test]
 fn controller_only_binary_serves_its_workspace_without_starting_an_executor() {
     let root = tempfile::tempdir().unwrap();
