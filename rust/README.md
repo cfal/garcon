@@ -78,6 +78,14 @@ traversal, non-ASCII path segments, and malformed or non-ASCII JSON bodies.
 `server.projectFixture` accepts only `git` or `gh`. Both create the same
 synthetic repository with fixed author, dates, and content; `gh` also installs
 the repository's fake GitHub CLI in the private PATH, with no credentials.
+`server.terminalFixture: "quiet-shell"` runs a fixed prompt-free peer on the
+real terminal service so attachment snapshots do not depend on prompt timing.
+`server.modelFixture: "openai-sse"` seeds one direct chat and a credential-free
+loopback model with a fixed SSE response. A receipt step with
+`waitForTurnReceipt: true` releases that response and polls pending receipts
+for up to ten seconds so later steps see committed output.
+`server.modelFixture: "openai-sse-git"` uses the same loopback server with
+fixed commit-message and Git-name replies.
 
 ```bash
 bun run parity:record        # run the original twice per scenario, write golden/
@@ -99,7 +107,8 @@ lengths can include the length of the original's temporary workspace path.
 On a build replay, HTTP 501 with `X-Garcon-Rs-Unported: 1` means the build
 does not serve that case yet; a 501 without the marker is compared normally.
 A WebSocket reply with `"garconRsUnported": true` has the same meaning. The
-step captures a reply matched by `clientRequestId` or a marked `ws-fault`
+step captures a reply matched by `clientRequestId`, a typed terminal frame
+matched by `attachmentId`, or a marked `ws-fault`
 without an ID; an unmarked reply compares normally.
 A step is blocked if an unavailable earlier response supplies a required
 placeholder, directly or through another blocked step. It is not sent.
@@ -126,7 +135,8 @@ What is compared, per case:
   placeholders below are applied, so a large body that holds a value of the
   server start is still compared.
 - WebSocket: whether the upgrade succeeded, the negotiated subprotocol, the
-  replies to the step's own requests (matched by `clientRequestId`), the close
+  replies to the step's own requests (matched by `clientRequestId` or a typed
+  terminal frame's `attachmentId`), the close
   code and reason of a connection the server accepted and then closed, and for
   a refused upgrade the raw HTTP status and body, which WebSocket clients do
   not expose. A refused upgrade has no close record: the code and reason a

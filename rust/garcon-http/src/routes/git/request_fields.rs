@@ -1,6 +1,7 @@
 use std::error::Error;
 
 use garcon_base::{
+    domain_error::DomainError,
     errors::{ErrorInput, js_string},
     http_body::{JsonBodyError, parse_json_body},
 };
@@ -106,7 +107,9 @@ pub(super) async fn read_input(
         return Err(invalid_fields(method));
     };
     let executor_id = parse_executor_id(fields.get("executorId").unwrap_or(&Value::Null))
-        .ok_or(GitInputError::Validation("Invalid executor ID"))?;
+        .ok_or_else(|| {
+            GitInputError::Failure(DomainError::new_validation("Invalid executor ID").into())
+        })?;
     for key in ["force", "detach", "includeUntracked"] {
         if fields.get(key).is_some_and(|field| !field.is_boolean()) {
             return Err(invalid(format!("Invalid {key}")));

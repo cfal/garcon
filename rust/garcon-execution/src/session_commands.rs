@@ -12,22 +12,22 @@ use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
 };
 use garcon_contract::{
-    async_user_questions::async_question_reply_text,
     chat_command_contracts::{
         AgentRunCommandRequest, AgentTurnAcknowledgement, AgentTurnCommandResponse, CommandStatus,
         PermissionFallbackPolicy,
     },
+    chat_id::parse_chat_id,
     chat_modes::PermissionMode,
     chat_tag_mutations::{
         ApplyChatTagDeltaRequest, CHAT_TAG_ERROR_CODES, ChatTagSaveFailedCode,
         ChatTagSaveUnknownCode, CommandTagMutationOutcome,
     },
-    chat_types::ChatMessage,
     error_codes::ErrorCode,
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
+    user_message_presentation::UserMessagePresentation,
 };
 use garcon_js::{OptionalNullable, json::Opaque};
-use garcon_ledger::{contracts::LedgerRowData, store::TranscriptLedgerStore};
+use garcon_ledger::store::TranscriptLedgerStore;
 
 use crate::{
     agent_run_command_input::{agent_run_command_payload, run_exclusions, run_options_for_command},
@@ -41,7 +41,8 @@ use crate::{
         command_payload_hash,
     },
     command_support::{
-        CommandSupport, assert_content, require_message_id, require_request_id, validation,
+        CommandSupport, QuestionReplyInput, accepted_record, assert_content, assert_question_reply,
+        idempotency_conflict, require_message_id, require_request_id, validation,
     },
     command_validation_error::CommandValidationError,
     control_state::StoredChatExecutionControlState,
@@ -50,7 +51,7 @@ use crate::{
     turn_identity::TurnCommandType,
     types::{
         AcceptedDirectInput, AcceptedExecutionCommand, ChatExecutionCommands,
-        DirectInputScheduleOutcome, ExecutionOperationResult,
+        DirectInputPreparation, DirectInputScheduleOutcome, ExecutionOperationResult,
     },
 };
 
@@ -74,6 +75,16 @@ impl DiagnosticError for CommandExecutionControlError {
 #[derive(Debug, thiserror::Error)]
 #[error("Handoff input must go through the handoff command path")]
 pub struct RunRequiresHandoff;
+
+pub struct ScheduleAcceptedHttpRun {
+    pub content: String,
+    pub client_message_id: String,
+    pub options: RunAgentTurnOptions,
+    pub user_message_presentation: Option<UserMessagePresentation>,
+    pub admission_deadline: Option<f64>,
+    pub preparation: Option<Rc<dyn DirectInputPreparation>>,
+    pub handoff: bool,
+}
 
 pub struct SessionCommands {
     pub support: CommandSupport,
@@ -104,16 +115,31 @@ impl SessionCommands {
             .await
     }
 
-    async fn submit_direct_run_locked(
+    /// The caller holds the chat mutation lock and supplies its original deadline.
+    pub async fn submit_direct_run_locked(
         &self,
         input: AgentRunCommandRequest,
         deadline: f64,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        if input.handoff.is_some() {
+            return Err(RunRequiresHandoff.into());
+        }
         let chat_id = input.chat_id.as_str();
         self.support
             .assert_current_transcript_view(chat_id, &input.transcript_view_id)
             .await?;
-        self.assert_question_reply(&input)?;
+        assert_question_reply(
+            &self.support.chats,
+            &self.transcripts,
+            QuestionReplyInput {
+                chat_id,
+                transcript_view_id: &input.transcript_view_id,
+                content: &input.command,
+                expected_agent_id: input.expected_agent_id.as_deref(),
+                expected_epoch: input.expected_agent_ownership_epoch.as_deref(),
+                reply: input.question_reply.as_ref(),
+            },
+        )?;
         let request = require_request_id(&input.client_request_id)?;
         let message = require_message_id(&input.client_message_id)?;
         let payload = agent_run_command_payload(&input, message)?;
@@ -121,13 +147,11 @@ impl SessionCommands {
             .ledger
             .get_record(&command_ledger_key("agent-run", chat_id, request))
             .await;
-        let response = if let Some(record) = replay_direct(existing, &payload)? {
-            self.schedule(record, true, &input, message, deadline)
-                .await?
+        let accepted = if let Some(record) = replay_direct(&self.support, existing, &payload)? {
+            LedgerAcceptResult::Duplicate { record }
         } else {
             self.assert_run_selection(&input)?;
-            let accepted = self
-                .ledger
+            self.ledger
                 .accept(&LedgerAcceptInput {
                     command_type: "agent-run".into(),
                     chat_id: chat_id.into(),
@@ -136,42 +160,58 @@ impl SessionCommands {
                     turn_id: Some((self.new_id)()),
                     entry_id: None,
                 })
-                .await?;
-            let (record, duplicate) = match accepted {
-                LedgerAcceptResult::Accepted { record } => (record, false),
-                LedgerAcceptResult::Duplicate { record } => (record, true),
-                LedgerAcceptResult::Conflict { .. } => return Err(idempotency_conflict().into()),
-            };
-            self.schedule(record, duplicate, &input, message, deadline)
                 .await?
+        };
+        let accepted = self
+            .schedule_accepted_http_run_locked(
+                accepted,
+                ScheduleAcceptedHttpRun {
+                    content: input.command.clone(),
+                    client_message_id: message.into(),
+                    options: RunAgentTurnOptions {
+                        images: input.images.clone(),
+                        transcript_view_id: Some(input.transcript_view_id.clone()),
+                        excluded_resend_ordinals: run_exclusions(&input),
+                        command_type: Some(TurnCommandType::AgentRun),
+                        ..run_options_for_command(&input)
+                    },
+                    user_message_presentation: input.user_message_presentation.clone(),
+                    admission_deadline: Some(deadline),
+                    preparation: None,
+                    handoff: false,
+                },
+            )
+            .await?;
+        let response = AgentTurnCommandResponse {
+            accepted,
+            relationships: Default::default(),
+            chat: OptionalNullable::ABSENT,
         };
         Ok(self.apply_post_admission_tags(response, &input).await)
     }
 
-    async fn schedule(
+    /// Schedules a ledger acceptance while the caller holds the affected chat
+    /// locks. Fork and handoff supply their preparation; they project their own
+    /// response after admission.
+    pub async fn schedule_accepted_http_run_locked(
         &self,
-        record: CommandLedgerRecord,
-        mut duplicate: bool,
-        input: &AgentRunCommandRequest,
-        message: &str,
-        deadline: f64,
-    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        accepted: LedgerAcceptResult,
+        input: ScheduleAcceptedHttpRun,
+    ) -> ExecutionOperationResult<AgentTurnAcknowledgement> {
+        let (record, mut duplicate) = accepted_record(accepted)?;
         let turn = record
             .turn_id
             .clone()
             .filter(|turn| !turn.is_empty())
             .ok_or_else(|| format!("Agent turn command {} has no turnId", record.key))?;
-        let chat = input.chat_id.as_str();
+        let chat_id = parse_chat_id(&serde_json::Value::String(record.chat_id.clone()))?;
+        let chat = chat_id.as_str();
         if !duplicate || record.status == CommandLedgerStatus::Accepted {
             let options = RunAgentTurnOptions {
-                images: input.images.clone(),
                 client_request_id: Some(record.client_request_id.clone()),
-                client_message_id: Some(message.into()),
-                transcript_view_id: Some(input.transcript_view_id.clone()),
-                excluded_resend_ordinals: run_exclusions(input),
+                client_message_id: Some(input.client_message_id),
                 turn_id: Some(turn.clone()),
-                command_type: Some(TurnCommandType::AgentRun),
-                ..run_options_for_command(input)
+                ..input.options
             };
             let scheduled = self
                 .queue
@@ -183,41 +223,41 @@ impl SessionCommands {
                         turn_id: Some(turn.clone()),
                         entry_id: None,
                     },
-                    content: input.command.clone(),
+                    content: input.content,
                     options,
-                    user_message_presentation: input.user_message_presentation.clone(),
+                    user_message_presentation: input.user_message_presentation,
                     settlement: Rc::new(ChatCommandSettlement::new(self.ledger.clone())),
-                    admission_deadline: Some(deadline),
+                    admission_deadline: input.admission_deadline,
                     dispatch: None,
-                    preparation: None,
+                    preparation: input.preparation,
                 })
                 .await;
             match scheduled {
                 Ok(outcome) => duplicate |= outcome == DirectInputScheduleOutcome::Duplicate,
                 Err(error) => {
-                    return Err(
-                        with_current_execution_control(self.queue.as_ref(), chat, error).await,
-                    );
+                    return Err(with_current_execution_control(
+                        self.queue.as_ref(),
+                        chat,
+                        error,
+                        input.handoff,
+                    )
+                    .await);
                 }
             }
         }
-        Ok(AgentTurnCommandResponse {
-            accepted: AgentTurnAcknowledgement {
-                success: true,
-                command_type: record.command_type,
-                client_request_id: record.client_request_id,
-                chat_id: input.chat_id.clone(),
-                turn_id: turn,
-                accepted_at: record.accepted_at,
-                status: if duplicate {
-                    CommandStatus::Duplicate
-                } else {
-                    CommandStatus::Accepted
-                },
-                tag_mutation: None,
+        Ok(AgentTurnAcknowledgement {
+            success: true,
+            command_type: record.command_type,
+            client_request_id: record.client_request_id,
+            chat_id,
+            turn_id: turn,
+            accepted_at: record.accepted_at,
+            status: if duplicate {
+                CommandStatus::Duplicate
+            } else {
+                CommandStatus::Accepted
             },
-            relationships: Default::default(),
-            chat: OptionalNullable::ABSENT,
+            tag_mutation: None,
         })
     }
 
@@ -374,73 +414,6 @@ impl SessionCommands {
         Ok(())
     }
 
-    fn assert_question_reply(
-        &self,
-        input: &AgentRunCommandRequest,
-    ) -> ExecutionOperationResult<()> {
-        let Some(reply) = input.question_reply.as_ref() else {
-            return Ok(());
-        };
-        let chat_id = input.chat_id.as_str();
-        if self.support.chats.get_chat(chat_id).is_none_or(|chat| {
-            input.expected_agent_id.as_ref() != Some(&chat.agent_id)
-                || input.expected_agent_ownership_epoch.as_ref()
-                    != Some(&chat.agent_ownership_epoch)
-        }) {
-            return Err(validation(
-                ErrorCode::STALE_CHAT_OWNERSHIP,
-                "The question belongs to a previous chat owner",
-                409,
-            )
-            .into());
-        }
-        let invalid_source = || {
-            validation(
-                ErrorCode::VALIDATION_FAILED,
-                "The question source or reply text is invalid",
-                400,
-            )
-        };
-        let view = self.transcripts.current_view(chat_id)?;
-        let (Some(source), Some(view)) = (reply.source.as_ref(), view) else {
-            return Err(invalid_source().into());
-        };
-        if source.chat_id != chat_id
-            || source.transcript_view_id != input.transcript_view_id
-            || view.view_id.as_str() != source.transcript_view_id
-            || source.ordinal < view.content_start_ordinal
-            || source.ordinal > self.transcripts.high_watermark(chat_id)?.ordinal
-            || input.command != async_question_reply_text(reply)
-        {
-            return Err(invalid_source().into());
-        }
-        let rows = self.transcripts.replay_rows(
-            chat_id,
-            &view.view_id,
-            source.ordinal.saturating_sub(1),
-            source.ordinal,
-            1,
-        )?;
-        if let Some(LedgerRowData::ProviderRow {
-            message: ChatMessage::Assistant(message),
-        }) = rows.first().map(|row| &row.data)
-            && let Some(questions) = &message.questions
-            && questions
-                .questions
-                .iter()
-                .find(|question| question.id == reply.question_id)
-                .is_some_and(|question| question.prompt == reply.question)
-        {
-            return Ok(());
-        }
-        Err(validation(
-            ErrorCode::VALIDATION_FAILED,
-            "The source does not contain this question",
-            400,
-        )
-        .into())
-    }
-
     async fn apply_post_admission_tags(
         &self,
         mut response: AgentTurnCommandResponse,
@@ -488,15 +461,8 @@ fn requested<'a>(input: &'a OptionalNullable<String>, stored: Option<&'a str>) -
     }
 }
 
-fn idempotency_conflict() -> CommandValidationError {
-    validation(
-        ErrorCode::IDEMPOTENCY_CONFLICT,
-        "clientRequestId was reused with different payload",
-        409,
-    )
-}
-
 fn replay_direct(
+    support: &CommandSupport,
     existing: Option<CommandLedgerRecord>,
     payload: &Opaque,
 ) -> ExecutionOperationResult<Option<CommandLedgerRecord>> {
@@ -514,29 +480,7 @@ fn replay_direct(
         {
             return Ok(None);
         }
-        if matches!(
-            record.status,
-            CommandLedgerStatus::Failed | CommandLedgerStatus::Rejected
-        ) {
-            let code = match record.error_code().map(String::as_str) {
-                Some("PREAMBLE_SLASH_COMMAND_BLOCKED") => {
-                    Some(ErrorCode::PREAMBLE_SLASH_COMMAND_BLOCKED)
-                }
-                Some("PREAMBLE_SELECTION_COMPOSITION_INVALID") => {
-                    Some(ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID)
-                }
-                _ => None,
-            };
-            let message = record
-                .error()
-                .map_or("The previous execution did not complete", String::as_str);
-            return Err(validation(
-                code.unwrap_or(ErrorCode::INTERNAL_ERROR),
-                message,
-                if code.is_some() { 422 } else { 409 },
-            )
-            .into());
-        }
+        support.throw_recorded_execution_failure(&record)?;
     }
     Ok(Some(record))
 }
@@ -545,6 +489,7 @@ async fn with_current_execution_control(
     queue: &dyn ChatExecutionCommands,
     chat: &str,
     error: Box<dyn Error>,
+    handoff: bool,
 ) -> Box<dyn Error> {
     if let Some(domain) = as_domain_error(&*error)
         && domain.code == ErrorCode::SESSION_BUSY
@@ -552,8 +497,16 @@ async fn with_current_execution_control(
     {
         return Box::new(CommandExecutionControlError {
             validation: CommandValidationError::new(
-                domain.code,
-                &domain.message,
+                if handoff {
+                    ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE
+                } else {
+                    domain.code
+                },
+                if handoff {
+                    "Agent handoff requires an idle chat with an empty queue."
+                } else {
+                    &domain.message
+                },
                 domain.status,
                 domain.retryable,
             ),

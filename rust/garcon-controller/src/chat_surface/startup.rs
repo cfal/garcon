@@ -9,6 +9,10 @@ use crate::execution::{
     ExecutionReadBindings, ExecutionReadHandles, ExecutionStartup, start_execution_reads,
 };
 use crate::provider_configuration::ProviderConfiguration;
+use crate::search::{
+    controller::TranscriptSearchController,
+    startup::{SearchSurface, SearchSurfaceOptions},
+};
 use async_trait::async_trait;
 use garcon_base::{
     KeyedLock,
@@ -34,7 +38,9 @@ use garcon_execution::directory::AgentDirectory;
 use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::Route,
+    routes::shares::SharedPageOptions,
     server_event_wiring::ServerEventWiring,
+    terminal_controller::TerminalController,
     ws::{BrowserChatServices, BrowserSockets},
 };
 use garcon_interface::{
@@ -49,14 +55,18 @@ use garcon_ledger::{
 use garcon_stores::{executors::config_store::ExecutorConfigStore, settings::SettingsStore};
 use indexmap::IndexMap;
 
-use super::{ChatReadPorts, ChatReadStartup, ChatReadStorage};
+use super::{ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes};
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
-type BindBrowser = dyn FnOnce(BrowserChatServices) -> ExecutorResult<Rc<BrowserSockets>>;
+type BindBrowser =
+    dyn FnOnce(BrowserChatServices, Rc<TerminalController>) -> ExecutorResult<Rc<BrowserSockets>>;
 
 pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) workspace: &'a Path,
+    pub(crate) base_path: String,
+    pub(crate) trust_proxy: bool,
+    pub(crate) shared_page: SharedPageOptions,
     pub(crate) instance_id: String,
     pub(crate) local: Rc<dyn ExecutionRuntimeApi>,
     pub(crate) config: Rc<ExecutorConfigStore>,
@@ -76,14 +86,18 @@ struct OpenedChatStores {
 
 pub(crate) struct StartedChatSurface {
     pub(crate) routes: RouteMap<Route>,
+    pub(crate) search_routes: RouteMap<Route>,
     pub(crate) settings: Rc<SettingsStore>,
     pub(crate) sockets: Rc<BrowserSockets>,
+    pub(crate) terminals: Rc<TerminalController>,
     pub(crate) execution: ExecutionReadHandles,
     chats: Rc<ChatRegistry>,
     ledger: Rc<TranscriptLedgerService>,
     metadata: Rc<MetadataIndex>,
     reader: Rc<TranscriptViewReader>,
+    artifacts: Rc<TranscriptArtifactRoutes>,
     wiring: Rc<ServerEventWiring>,
+    search: SearchSurface,
     off_permissions: Box<dyn Fn()>,
     logger: Rc<dyn Logger>,
 }
@@ -93,6 +107,9 @@ pub(crate) async fn start_chat_surface(
 ) -> ExecutorResult<StartedChatSurface> {
     let ChatSurfaceOptions {
         workspace,
+        base_path,
+        trust_proxy,
+        shared_page,
         instance_id,
         local,
         config,
@@ -101,12 +118,24 @@ pub(crate) async fn start_chat_surface(
         clock,
         bind_browser,
     } = options;
+    let artifacts = Rc::new(
+        TranscriptArtifactRoutes::open(
+            workspace,
+            base_path,
+            trust_proxy,
+            shared_page,
+            clock.clone(),
+        )
+        .await?,
+    );
     let provider_access = providers.access();
     let events = Rc::new(RefCell::new(Weak::<ServerEventWiring>::new()));
+    let search_index = Rc::new(RefCell::new(Weak::<TranscriptSearchController>::new()));
     let mut opened = None;
     let execution = start_execution_reads(
         ExecutionStartup {
             executor_config: config.clone(),
+            provider_access: provider_access.clone(),
             server_instance_id: instance_id.clone(),
             local,
             resolve_credential: Rc::new(move |executor, _, request| {
@@ -130,6 +159,7 @@ pub(crate) async fn start_chat_surface(
         {
             let opened = &mut opened;
             let (clock, logger, events) = (clock.clone(), logger.clone(), events.clone());
+            let search_index = search_index.clone();
             let ledger_instance_id = instance_id.clone();
             move |foundation| async move {
                 providers.bind_executor_retention(foundation.retain_executor_references.clone())?;
@@ -196,8 +226,13 @@ pub(crate) async fn start_chat_surface(
                 let adoption = storage.transcript_adoption(
                     foundation.directory,
                     carryover,
-                    None,
-                    Rc::new(AdoptionLogger(create_logger("transcript-adoption"))),
+                    Some(Rc::new(move |chat_id| {
+                        if let Some(index) = search_index.borrow().upgrade() {
+                            index.catalog_may_have_changed(chat_id);
+                        }
+                        Ok(())
+                    })),
+                    Rc::new(ControllerAgentLogger(create_logger("transcript-adoption"))),
                     clock.clone(),
                 );
                 let (metadata, metadata_source) = storage.open_metadata(workspace, clock).await?;
@@ -255,7 +290,9 @@ pub(crate) async fn start_chat_surface(
     let chats = opened.storage.registry.clone();
     let settings = opened.storage.settings.clone();
     let ledger = opened.storage.transcript.service.clone();
+    let store = opened.storage.transcript.store.clone();
     let surface = ChatReadStartup {
+        artifacts: artifacts.clone(),
         registry: chats.clone(),
         settings: settings.clone(),
         transcript: opened.storage.transcript,
@@ -294,17 +331,23 @@ pub(crate) async fn start_chat_surface(
         },
     }
     .compose();
+    let terminals = TerminalController::new(execution.manager.clone());
+    let activities = Rc::new(ActivityTracker::new(performance_now_ms));
     let bound = surface.and_then(|surface| {
-        let sockets = bind_browser(BrowserChatServices {
-            subscriptions: surface.socket.subscriptions.clone(),
-            session_state: surface.socket.session_state.clone(),
-        })?;
+        let sockets = bind_browser(
+            BrowserChatServices {
+                subscriptions: surface.socket.subscriptions.clone(),
+                session_state: surface.socket.session_state.clone(),
+                reload: surface.socket.reload.clone(),
+            },
+            terminals.clone(),
+        )?;
         let (wiring, off_permissions) = surface.wire_events(
             chats.clone(),
             &ledger,
             &execution,
             &sockets,
-            Rc::new(ActivityTracker::new(performance_now_ms)),
+            activities.clone(),
         );
         Ok((surface, sockets, wiring, off_permissions))
     });
@@ -324,16 +367,34 @@ pub(crate) async fn start_chat_surface(
         }
     };
     events.replace(Rc::downgrade(&wiring));
+    let search = SearchSurface::start(SearchSurfaceOptions {
+        workspace,
+        registry: &chats,
+        settings: settings.clone(),
+        store,
+        ledger: ledger.clone(),
+        adoption: execution.adoption.clone(),
+        executors: &execution.manager,
+        sockets: &sockets,
+        logger: Rc::new(ControllerAgentLogger(create_logger("transcript-search"))),
+        activities,
+    })
+    .await;
+    search_index.replace(Rc::downgrade(&search.index));
     Ok(StartedChatSurface {
         routes: surface.routes,
+        search_routes: search.routes(chats.clone(), surface.projector),
         settings,
         sockets,
+        terminals,
         execution,
         chats,
         ledger,
         metadata: surface.metadata,
         reader: surface.reader,
+        artifacts,
         wiring,
+        search,
         off_permissions,
         logger,
     })
@@ -359,6 +420,7 @@ impl StartedChatSurface {
         let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
         self.execution.manager.quiesce();
         self.reader.close();
+        self.artifacts.close().await;
         let mut error = None;
         let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, self.wiring.wait_for_idle()).await;
         record_error(
@@ -368,6 +430,7 @@ impl StartedChatSurface {
         );
         (self.off_permissions)();
         self.execution.unsubscribe();
+        self.search.close().await;
         record_error(
             &mut error,
             self.execution.manager.dispose().await,
@@ -404,29 +467,29 @@ fn record_error(
     }
 }
 
-struct AdoptionLogger(garcon_base::log::ScopedLogger);
+struct ControllerAgentLogger(garcon_base::log::ScopedLogger);
 
-type AdoptionFields = IndexMap<String, Opaque>;
+type AgentLogFields = IndexMap<String, Opaque>;
 
-impl AgentLogger for AdoptionLogger {
-    fn debug(&self, message: &str, fields: Option<&AdoptionFields>) {
-        self.0.debug(&adoption_log(message, fields));
+impl AgentLogger for ControllerAgentLogger {
+    fn debug(&self, message: &str, fields: Option<&AgentLogFields>) {
+        self.0.debug(&format_agent_log(message, fields));
     }
 
-    fn info(&self, message: &str, fields: Option<&AdoptionFields>) {
-        self.0.info(&adoption_log(message, fields));
+    fn info(&self, message: &str, fields: Option<&AgentLogFields>) {
+        self.0.info(&format_agent_log(message, fields));
     }
 
-    fn warn(&self, message: &str, fields: Option<&AdoptionFields>) {
-        self.0.warn(&adoption_log(message, fields));
+    fn warn(&self, message: &str, fields: Option<&AgentLogFields>) {
+        self.0.warn(&format_agent_log(message, fields));
     }
 
-    fn error(&self, message: &str, fields: Option<&AdoptionFields>) {
-        self.0.error(&adoption_log(message, fields));
+    fn error(&self, message: &str, fields: Option<&AgentLogFields>) {
+        self.0.error(&format_agent_log(message, fields));
     }
 }
 
-fn adoption_log(message: &str, fields: Option<&AdoptionFields>) -> String {
+fn format_agent_log(message: &str, fields: Option<&AgentLogFields>) -> String {
     match fields.and_then(|fields| serde_json::to_string(fields).ok()) {
         Some(fields) => format!("{message} {fields}"),
         None => message.into(),

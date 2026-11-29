@@ -1,0 +1,13 @@
+{
+  "module": "cli/terminal-output.ts",
+  "tests": [
+    "cli/__tests__/terminal-output.test.ts"
+  ],
+  "inputs": "rust/garcon-cli/tests/inputs/terminal-output.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 126,
+  "sha256": "e76df4e5261d63cca095defda1f72119b0219268cf851dc4420b19fd84dcc39b"
+}

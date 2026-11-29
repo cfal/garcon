@@ -1,0 +1,18 @@
+{
+  "module": "server/controller/chats/agent-delegation.ts",
+  "tests": [
+    "rust/garcon-chats/tests/oracles/agent-delegation.cases.ts"
+  ],
+  "inputs": "rust/garcon-chats/tests/inputs/agent-delegation.jsonl",
+  "guards": [],
+  "jsonArguments": [
+    {
+      "fn": "isDirectDelegatedChild",
+      "argument": 2
+    }
+  ],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 72,
+  "sha256": "af553f5369019053656a0ca8777bf5ed09026464baefaa580db22cf3c43f5844"
+}

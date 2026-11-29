@@ -21,7 +21,7 @@ use garcon_execution::{
     control_state::to_client_chat_execution_control_state, types::ChatExecutionQueries,
 };
 
-use super::chat_subscribe::ChatSubscriptions;
+use super::{chat_reload::ChatReloadHandler, chat_subscribe::ChatSubscriptions};
 
 const RECONNECT_CONTROL_READ_CONCURRENCY: f64 = 8.0;
 
@@ -39,6 +39,7 @@ pub trait ChatSessionState {
 pub struct BrowserChatServices {
     pub subscriptions: Rc<dyn ChatSubscriptions>,
     pub session_state: Rc<dyn ChatSessionState>,
+    pub reload: Option<Rc<ChatReloadHandler>>,
 }
 
 pub struct ChatSessionStateHandler {

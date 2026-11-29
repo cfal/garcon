@@ -1,5 +1,6 @@
 //! Controller composition for the ledger-backed chat read surface.
 
+mod artifacts;
 mod startup;
 
 pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
@@ -69,6 +70,8 @@ use garcon_ledger::{
 use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
 
 use crate::execution::{ExecutionAdoption, ExecutionReadHandles};
+
+use self::artifacts::TranscriptArtifactRoutes;
 
 pub(crate) struct ChatReadStorage {
     pub registry: Rc<ChatRegistry>,
@@ -182,6 +185,7 @@ pub(crate) struct ChatReadPorts {
 }
 
 pub(crate) struct ChatReadStartup {
+    artifacts: Rc<TranscriptArtifactRoutes>,
     pub registry: Rc<ChatRegistry>,
     pub settings: Rc<SettingsStore>,
     pub transcript: TranscriptStorage,
@@ -198,6 +202,7 @@ pub(crate) struct ChatReadStartup {
 
 pub(crate) struct ChatReadSurface {
     pub routes: RouteMap<Route>,
+    pub projector: Rc<ChatListProjector>,
     pub reader: Rc<TranscriptViewReader>,
     pub metadata: Rc<MetadataIndex>,
     pub metadata_source: Rc<LedgerMetadataSource>,
@@ -218,7 +223,7 @@ impl ChatReadStartup {
         let metadata_source = self.metadata_source;
         let feeds = Rc::new(ChatTransientFeedStore::new(self.server_instance_id)?);
         let selection = Rc::new(InMemoryLastSelectedChatState::default());
-        let settings: Rc<dyn ChatListSettings> = Rc::new(ListSettings(self.settings));
+        let settings: Rc<dyn ChatListSettings> = Rc::new(ListSettings(self.settings.clone()));
         let processing = Rc::new(ChatProcessingActivity {
             running: Rc::new(RegistryRunningChats(self.ports.agents.clone())),
             reservations: Rc::new(ExecutionReservations(self.ports.execution.clone())),
@@ -297,6 +302,13 @@ impl ChatReadStartup {
             )),
         });
         let routes = compose_routes([
+            &self.artifacts.routes(
+                &self.registry,
+                &self.settings,
+                &metadata,
+                &projector,
+                &reader,
+            )?,
             &create_chat_list_routes(&Rc::new(ChatListRoutes {
                 registry: self.registry.clone(),
                 settings,
@@ -310,7 +322,7 @@ impl ChatReadStartup {
                 archived_logical_count: self.ports.archived_logical_count,
             })),
             &create_chat_snapshot_routes(&Rc::new(ChatSnapshotRoutes {
-                summaries: projector,
+                summaries: projector.clone(),
                 execution: self.ports.execution.clone(),
                 pages: reader.clone(),
                 feeds: feeds.clone(),
@@ -352,9 +364,11 @@ impl ChatReadStartup {
         let socket = BrowserChatServices {
             subscriptions,
             session_state,
+            reload: None,
         };
         Ok(ChatReadSurface {
             routes,
+            projector,
             reader,
             metadata,
             metadata_source,

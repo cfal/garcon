@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { request as httpRequest, validateHeaderName, validateHeaderValue, type IncomingMessage } from 'node:http';
 import { gunzipSync, inflateSync, zstdDecompressSync } from 'node:zlib';
+import { parseTerminalStreamClientMessage, parseTerminalStreamServerMessage } from '../../../common/terminal.js';
 import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
 import type { StartedServer } from './environment.js';
 import { expandJson, expandPlaceholders, type Placeholders } from './placeholders.js';
@@ -166,12 +167,12 @@ function incomingHeaders(response: IncomingMessage): Headers {
   return headers;
 }
 
-async function rawHttpResponse(url: URL, method: string, headers: string[], body: string | undefined) {
+async function rawHttpResponse(url: URL, method: string, headers: string[], body: string | undefined, signal: AbortSignal) {
   // Fetch combines duplicate fields; node:http's flat header array writes
   // them as separate lines. This mode must supply its own Host and framing.
   const response = await new Promise<IncomingMessage>((resolve, reject) => {
     const outgoing = httpRequest(url, {
-      method, headers, agent: false, signal: AbortSignal.timeout(30_000),
+      method, headers, agent: false, signal,
     }, resolve);
     outgoing.on('error', reject);
     outgoing.end(body);
@@ -181,7 +182,8 @@ async function rawHttpResponse(url: URL, method: string, headers: string[], body
   return { status: response.statusCode ?? 0, headers: incomingHeaders(response), bytes: Buffer.concat(chunks) };
 }
 
-async function captureHttp(server: StartedServer, step: HttpStep, placeholders: Placeholders): Promise<CapturedExchange> {
+async function captureHttp(server: StartedServer, step: HttpStep, placeholders: Placeholders,
+  signal = AbortSignal.timeout(30_000)): Promise<CapturedExchange> {
   const auth = step.auth ?? 'token';
   const headers = new Headers();
   for (const [name, value] of Object.entries(step.headers ?? {})) headers.set(name, expandPlaceholders(value, placeholders.values));
@@ -212,7 +214,7 @@ async function captureHttp(server: StartedServer, step: HttpStep, placeholders: 
     if (body !== undefined && !hasHeader('content-length') && !hasHeader('transfer-encoding')) {
       headers.set('Content-Length', String(Buffer.byteLength(body)));
     }
-    response = await rawHttpResponse(target, step.method, [...headers, ...raw].flat(), body);
+    response = await rawHttpResponse(target, step.method, [...headers, ...raw].flat(), body, signal);
   } else {
     // Redirects are recorded rather than followed. Decode the body ourselves
     // so encoders that produce different bytes for the same content compare equal.
@@ -222,7 +224,7 @@ async function captureHttp(server: StartedServer, step: HttpStep, placeholders: 
       body,
       redirect: 'manual',
       decompress: false,
-      signal: AbortSignal.timeout(30_000),
+      signal,
     });
     response = { status: fetched.status, headers: fetched.headers, bytes: new Uint8Array(await fetched.arrayBuffer()) };
   }
@@ -290,8 +292,13 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
   const url = requestUrl(server, step, placeholders).replace(/^http/, 'ws');
   const socket = new WebSocket(url, protocols);
   const frames: Json[] = [];
+  const messages = (step.send ?? []).map((message) => expandJson(message, placeholders));
   const requestIds = new Set((step.send ?? []).flatMap((message) =>
     isObject(message) && typeof message.clientRequestId === 'string' ? [message.clientRequestId] : []));
+  const attachmentIds = new Set(messages.flatMap((message) => {
+    const terminal = parseTerminalStreamClientMessage(message);
+    return terminal?.attachmentId ? [terminal.attachmentId] : [];
+  }));
   let opened = false;
   let close: CapturedSocket['close'] = null;
   const quietMs = step.quietMs ?? DEFAULT_QUIET_MS;
@@ -310,8 +317,8 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
     const deadline = setTimeout(finish, 15_000);
     socket.onopen = () => {
       opened = true;
-      for (const message of step.send ?? []) {
-        socket.send(expandPlaceholders(JSON.stringify(expandJson(message, placeholders)), placeholders.values));
+      for (const message of messages) {
+        socket.send(expandPlaceholders(JSON.stringify(message), placeholders.values));
       }
       armQuietTimer();
     };
@@ -319,9 +326,11 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
       const frame = parseFrame(event.data);
       const requestId = isObject(frame) ? frame.clientRequestId : undefined;
       const matched = typeof requestId === 'string' && requestIds.has(requestId);
+      const terminal = attachmentIds.size > 0 ? parseTerminalStreamServerMessage(frame) : null;
+      const matchedTerminal = terminal?.attachmentId !== undefined && attachmentIds.has(terminal.attachmentId);
       const uncorrelatedUnportedFault = requestId === undefined && isObject(frame)
         && frame.type === 'ws-fault' && isUnportedFrame(frame);
-      if (!matched && !uncorrelatedUnportedFault) return;
+      if (!matched && !matchedTerminal && !uncorrelatedUnportedFault) return;
       frames.push(frame);
       if (step.frames !== undefined && frames.length >= step.frames) {
         finish();
@@ -347,7 +356,17 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
   };
 }
 
-export function captureStep(server: StartedServer, step: ScenarioStep, placeholders: Placeholders): Promise<Capture> {
-  if (step.http) return captureHttp(server, step.http, placeholders);
+export async function captureStep(server: StartedServer, step: ScenarioStep, placeholders: Placeholders): Promise<Capture> {
+  if (step.http) {
+    if (!step.http.waitForTurnReceipt) return captureHttp(server, step.http, placeholders);
+    server.releaseModelResponse?.();
+    const signal = AbortSignal.timeout(10_000);
+    for (;;) {
+      const capture = await captureHttp(server, step.http, placeholders, signal);
+      if (capture.status !== 200 || capture.body.kind !== 'json'
+        || !isObject(capture.body.value) || capture.body.value.state !== 'pending') return capture;
+      await Bun.sleep(25);
+    }
+  }
   return captureWebSocket(server, step.ws!, placeholders);
 }

@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import {
   parseQueueEntryCreateCommandRequest, parseQueueEntryDeleteCommandRequest,
   parseQueueEntryMoveCommandRequest, parseQueueEntryReplaceCommandRequest,
+  parseQueueEntrySteerCommandRequest,
+  parseSteerCommandRequest,
 } from '../../../../common/chat-command-contracts.ts';
 import { parseChatId } from '../../../../common/chat-id.ts';
 import { KeyedPromiseLock } from '../../../../server/common/keyed-lock.ts';
@@ -11,6 +13,7 @@ import { toClientChatExecutionControlState, type StoredChatExecutionControlState
 import { CommandLedger } from '../../../../server/controller/commands/command-ledger.ts';
 import { CommandSupport } from '../../../../server/controller/commands/command-support.ts';
 import { QueueCommands } from '../../../../server/controller/commands/queue-commands.ts';
+import { SteerCommands } from '../../../../server/controller/commands/steer-commands.ts';
 
 const CHAT = parseChatId('1783725900000000');
 
@@ -47,10 +50,16 @@ export async function queueCommandsTrace(steps: [string, Record<string, unknown>
     });
     const deps = {
       ledger, queue, chatMutationLock: new KeyedPromiseLock(),
-      chats: { getChat: (id: string) => id === CHAT ? chat : undefined },
-      agents: { currentTranscriptViewId: async () => 'view-1', executionPolicy: () => 'literal' },
+      chats: { getChat: (id: string) => id === CHAT ? { ...chat, projectPath: '/project' } : undefined },
+      agents: {
+        currentTranscriptViewId: async () => 'view-1', executionPolicy: () => 'literal',
+        steeringSupport: () => 'unknown',
+      },
+      fileMentions: { resolve: async (content: string) => `resolved: ${content}` },
     };
-    const commands = new QueueCommands(new CommandSupport(deps as ConstructorParameters<typeof CommandSupport>[0]));
+    const support = new CommandSupport(deps as ConstructorParameters<typeof CommandSupport>[0]);
+    const commands = new QueueCommands(support);
+    const steer = new SteerCommands(support);
     const values: unknown[] = [];
     for (const [op, fields] of steps) {
       const input = { chatId: CHAT, clientMessageId: 'message', transcriptViewId: 'view-1', ...fields };
@@ -60,6 +69,8 @@ export async function queueCommandsTrace(steps: [string, Record<string, unknown>
           case 'replace': values.push(await commands.submitQueueEntryReplace(parseQueueEntryReplaceCommandRequest(input))); break;
           case 'delete': values.push(await commands.submitQueueEntryDelete(parseQueueEntryDeleteCommandRequest(input))); break;
           case 'move': values.push(await commands.submitQueueEntryMove(parseQueueEntryMoveCommandRequest(input))); break;
+          case 'steer': values.push(await steer.submit(parseSteerCommandRequest(input))); break;
+          case 'steer-entry': values.push(await steer.submitQueueEntry(parseQueueEntrySteerCommandRequest(input))); break;
           case 'clear':
           case 'pause':
           case 'resume':
@@ -78,9 +89,9 @@ export async function queueCommandsTrace(steps: [string, Record<string, unknown>
           default: throw new Error(`Unknown operation: ${op}`);
         }
       } catch (error) {
-        const failure = error as Error & { code?: string; status?: number; control?: StoredChatExecutionControlState };
+        const failure = error as Error & { code?: string; status?: number; deliveryOutcome?: string; control?: StoredChatExecutionControlState };
         const control = failure.control && toClientChatExecutionControlState(failure.control);
-        values.push({ error: { name: failure.name, code: failure.code, status: failure.status, message: failure.message, control } });
+        values.push({ error: { name: failure.name, code: failure.code, status: failure.status, message: failure.message, deliveryOutcome: failure.deliveryOutcome, control } });
       }
     }
     await queue.waitForExecutionOwners();
