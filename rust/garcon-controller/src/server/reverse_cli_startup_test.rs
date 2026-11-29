@@ -5,9 +5,9 @@ use std::{
     time::Duration,
 };
 
+use garcon_base::executor_connection_url::{create_executor_secret, executor_connection_url};
 use garcon_js::json::Opaque;
 use garcon_link::{
-    connection_url::{create_executor_secret, executor_connection_url},
     link_handshake::LinkRole,
     rpc::RpcCallOptions,
     rpc_connection::{ExecutorRpcConnection, RpcConnectionOptions},

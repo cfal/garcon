@@ -37,7 +37,6 @@ use tokio_tungstenite::tungstenite::handshake::server::create_response_with_body
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use crate::connection_url::is_executor_secret;
 use crate::failure_reason::{Failure, failure_reason};
 use crate::link_handshake::{LinkDialTarget, LinkHello, LinkRole, parse_link_hello};
 use crate::message_queue_budget::{MessageQueueBudget, MessageQueueSnapshot};
@@ -52,6 +51,7 @@ use crate::rpc_protocol::EXECUTOR_PROTOCOL_REVISION;
 use crate::session_socket::{SESSION_SOCKET_BUFFER_BYTES, SessionSocketFrames};
 use crate::session_transport::{Listeners, SessionTransport, SessionTransportOptions};
 use crate::socket_admission::{ExecutorSocketAdmission, SocketAdmissionLease};
+use garcon_contract::executors::is_executor_secret;
 
 pub const EXECUTOR_NOISE_CONTEXT: &str = "garcon-executor/v1";
 pub const REDIAL_DELAYS_MS: &[u64] = &[0, 5000, 5000, 10000, 10000, 10000, 10000, 10000, 30000];
