@@ -10,7 +10,7 @@ use garcon_execution::{
 use garcon_http::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    routes::api_providers::create_api_provider_routes,
+    routes::api_providers::{ProviderReferenceCheck, create_api_provider_routes},
     ws::{BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::{
@@ -91,14 +91,21 @@ impl ProviderConfiguration {
         &self,
         sockets: &Rc<BrowserSockets>,
         catalog_cache: &Rc<ModelCatalogResponseCache>,
+        is_referenced: ProviderReferenceCheck,
     ) -> RouteMap<Route> {
-        let notify = Rc::new({
-            let sockets = Rc::downgrade(sockets);
+        let clear_catalog = Rc::new({
             let catalog_cache = Rc::downgrade(catalog_cache);
             move || {
                 if let Some(catalog_cache) = catalog_cache.upgrade() {
                     catalog_cache.clear(None);
                 }
+            }
+        });
+        let notify = Rc::new({
+            let sockets = Rc::downgrade(sockets);
+            let clear_catalog = clear_catalog.clone();
+            move || {
+                clear_catalog();
                 if let Some(sockets) = sockets.upgrade() {
                     let payload = serde_json::to_vec(&ApiProvidersInvalidatedMessage::new())?;
                     sockets.publish(CHAT_TOPIC, &payload.into());
@@ -107,7 +114,11 @@ impl ProviderConfiguration {
             }
         });
         self.observe_changes(notify);
-        create_api_provider_routes(ApiProviderService::new(self.access.clone()))
+        create_api_provider_routes(
+            ApiProviderService::new(self.access.clone()),
+            is_referenced,
+            clear_catalog,
+        )
     }
 
     fn observe_changes(&self, notify: Rc<dyn Fn() -> ExecutorResult<()>>) {
