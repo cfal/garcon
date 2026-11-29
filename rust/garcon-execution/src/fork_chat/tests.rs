@@ -419,7 +419,7 @@ async fn tlv5_fork_05_builds_the_target_ledger_before_registration_and_matches_b
                 let store = service.ledger.clone();
                 let published = Rc::new(Cell::new(false));
                 let seen = published.clone();
-                service.registry.subscribe(Rc::new(move |event| {
+                let _subscription = service.registry.subscribe(Rc::new(move |event| {
                     if matches!(event, RegistryEvent::ChatAdded(chat) if chat.as_str() == TARGET) {
                         assert!(store.existing_current_view(TARGET)?.is_some());
                         seen.set(true);

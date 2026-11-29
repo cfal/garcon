@@ -221,7 +221,7 @@ async fn real_worker(worker: &Worker, controller_dials: bool) {
         });
         (client, link, child)
     } else {
-        let secret = create_executor_secret();
+        let secret = create_executor_secret().unwrap();
         let (client, link) = controller(secret.clone());
         let address = link.listen(0, "0.0.0.0", None).await.unwrap();
         let address = executor_connection_url(&address, &secret).unwrap();

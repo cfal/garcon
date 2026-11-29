@@ -3,9 +3,8 @@ use std::future::Future;
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
-use garcon_base::errors::ErrorInput;
 use garcon_base::http_body::get_token_from_request;
-use garcon_base::http_error::{json_error, json_error_from_unknown};
+use garcon_base::http_error::json_error;
 use garcon_contract::auth::{
     AuthStatusResponse, AuthTokenIdentity, AuthUser, AuthUserResponse, AuthValidationError,
     LogoutResponse,
@@ -25,7 +24,7 @@ use crate::compose_routes::RouteMap;
 use crate::http_route_types::{
     HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal,
 };
-use crate::json_route::json_response;
+use crate::json_route::{json_response, unknown_error_response};
 use crate::listener::HttpRequest;
 use crate::rate_limit::{InvalidRateLimits, RateLimited, RateLimiter, RateLimits};
 
@@ -293,9 +292,7 @@ where
                 let mut response = match result {
                     Ok(response) => response,
                     Err(error) => {
-                        let response = if let Some(error) =
-                            error.downcast_ref::<AuthValidationError>()
-                        {
+                        if let Some(error) = error.downcast_ref::<AuthValidationError>() {
                             json_error(
                                 error.to_string(),
                                 400.0,
@@ -303,6 +300,7 @@ where
                                 Some(false),
                                 None,
                             )?
+                            .map(Some)
                         } else if let Some(error) = error.downcast_ref::<RateLimited>() {
                             json_error(
                                 error.to_string(),
@@ -311,10 +309,10 @@ where
                                 Some(true),
                                 None,
                             )?
+                            .map(Some)
                         } else {
-                            json_error_from_unknown(ErrorInput::Error(&*error), None, None, None)?
-                        };
-                        response.map(Some)
+                            unknown_error_response(error.as_ref())?
+                        }
                     }
                 };
                 response

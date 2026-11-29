@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::error::Error;
 use std::future::Future;
+use std::io;
 use std::rc::Rc;
 
 use garcon_base::executor_connection_url::{
@@ -174,7 +175,7 @@ pub struct ExecutorConfigStore {
     writes: TaskTracker,
     writer: Rc<dyn ConfigWriter>,
     executor_id: fn() -> String,
-    executor_secret: fn() -> String,
+    executor_secret: fn() -> io::Result<String>,
 }
 
 impl ExecutorConfigStore {
@@ -192,7 +193,7 @@ impl ExecutorConfigStore {
         workspace: &str,
         writer: Rc<dyn ConfigWriter>,
         executor_id: fn() -> String,
-        executor_secret: fn() -> String,
+        executor_secret: fn() -> io::Result<String>,
     ) -> Result<Rc<Self>> {
         let path = native::join(&[workspace, "executors.json"]);
         assert_private_file(&path).await?;
@@ -280,7 +281,7 @@ impl ExecutorConfigStore {
                         RemoteExecutorConnection::ExecutorConnects {
                             advertised_url: address,
                         },
-                        (store.executor_secret)(),
+                        (store.executor_secret)()?,
                         false,
                     )
                 }
@@ -639,6 +640,34 @@ mod tests {
 
     fn create(label: &str) -> Value {
         json!({"direction":"executor-connects","label":label})
+    }
+
+    #[tokio::test]
+    async fn secret_generation_failure_does_not_publish_or_write_an_executor() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let store = ExecutorConfigStore::open_with(
+                    root.path().to_str().unwrap(),
+                    Rc::new(JsonFileStore::default()),
+                    || uuid::Uuid::new_v4().to_string(),
+                    || Err(io::Error::other("synthetic entropy failure")),
+                )
+                .await
+                .unwrap();
+                let error = store
+                    .create(create("Candidate"), Some("https://synthetic.test".into()))
+                    .await
+                    .err()
+                    .expect("credential generation should fail");
+                assert_eq!(
+                    error.downcast_ref::<io::Error>().unwrap().to_string(),
+                    "synthetic entropy failure"
+                );
+                assert!(store.list().is_empty());
+                assert!(!root.path().join("executors.json").exists());
+            })
+            .await;
     }
 
     #[tokio::test]

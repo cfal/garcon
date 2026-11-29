@@ -1,5 +1,6 @@
 //! Ports `server/remote/transport/rpc.ts`.
 
+use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
@@ -627,7 +628,8 @@ pub struct ExecutorRpc {
     new_id: Rc<dyn Fn() -> String>,
     activity: Option<Rc<ActivityTracker>>,
     log: ScopedLogger,
-    unsubscribe: RefCell<Option<Box<dyn Fn()>>>,
+    message_subscription: RefCell<Option<Subscription>>,
+    owned_subscriptions: RefCell<Vec<Subscription>>,
     state: RefCell<State>,
 }
 
@@ -671,7 +673,8 @@ impl ExecutorRpc {
                 .unwrap_or_else(|| Rc::new(|| uuid::Uuid::new_v4().to_string())),
             activity: continuity.activity,
             log: create_logger("executor-rpc"),
-            unsubscribe: RefCell::default(),
+            message_subscription: RefCell::default(),
+            owned_subscriptions: RefCell::default(),
             state: RefCell::new(State::new(continuity.recovering)),
         });
         let weak = Rc::downgrade(&rpc);
@@ -681,14 +684,19 @@ impl ExecutorRpc {
                 Some(rpc) => rpc.receive(body),
                 None => Ok(()),
             }));
-        *rpc.unsubscribe.borrow_mut() = Some(Box::new(unsubscribe));
+        rpc.message_subscription.replace(Some(unsubscribe));
         let weak = Rc::downgrade(&rpc);
-        let _unsubscribe_failure = rpc.transport.on_failure(Rc::new(move |_| {
+        let failure = rpc.transport.on_failure(Rc::new(move |_| {
             if let Some(rpc) = weak.upgrade() {
                 rpc.retire_unknown();
             }
         }));
+        rpc.retain_subscription(failure);
         rpc
+    }
+
+    pub fn retain_subscription(&self, subscription: Subscription) {
+        self.owned_subscriptions.borrow_mut().push(subscription);
     }
 
     fn retired(&self) -> bool {
@@ -720,9 +728,7 @@ impl ExecutorRpc {
                 std::mem::take(&mut state.late_results),
             )
         };
-        if let Some(unsubscribe) = self.unsubscribe.borrow_mut().take() {
-            unsubscribe();
-        }
+        drop(self.message_subscription.take());
         for call in pending.into_values() {
             if call.journaled
                 && let Some(parked) = &self.parked

@@ -1,11 +1,8 @@
 //! Browser HTTP controls for executor-owned terminals.
 
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_base::{
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error,
-};
+use garcon_base::http_error::json_error;
 use garcon_contract::{
     executors::parse_executor_id,
     terminal::{
@@ -20,7 +17,7 @@ use serde_json::Value;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body},
     terminal_controller::{TerminalController, delegated_authority},
 };
 
@@ -37,11 +34,7 @@ pub fn create_terminal_routes(controller: Rc<TerminalController>) -> RouteMap<Ro
                 let body = if operation == Method::GET {
                     Value::Null
                 } else {
-                    match parse_json_body(request).await {
-                        Ok(body) => body,
-                        Err(JsonBodyError::Malformed(error)) => return Err(error.into()),
-                        Err(JsonBodyError::Read(error)) => return Err(error as Box<dyn Error>),
-                    }
+                    read_json_body(request).await?
                 };
                 let Some(principal) = context.principal else {
                     return terminal_error(TerminalError::with_status(

@@ -1,11 +1,8 @@
 //! Ports `server/controller/routes/combined-messages.ts`.
 
-use std::{error::Error, rc::Rc};
+use std::rc::Rc;
 
-use garcon_base::{
-    http_body::{JsonBodyError, parse_json_body},
-    http_error::json_error,
-};
+use garcon_base::http_error::json_error;
 use garcon_chats::{
     chat_message_reader::{ResendCandidates, TranscriptAnchorPageReader},
     chat_processing_activity::ChatProcessingActivity,
@@ -23,7 +20,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route::response,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, read_json_body},
     listener::HttpRequest,
 };
 
@@ -50,11 +47,7 @@ pub fn create_combined_message_routes(deps: &Rc<CombinedMessageRoutes>) -> Route
 
 async fn combined_messages(deps: &CombinedMessageRoutes, request: HttpRequest) -> RouteResult {
     let signal = request.body().cancellation().clone();
-    let body = match parse_json_body(request).await {
-        Ok(body) => body,
-        Err(JsonBodyError::Malformed(error)) => return Err(error.into()),
-        Err(JsonBodyError::Read(error)) => return Err(error as Box<dyn Error>),
-    };
+    let body = read_json_body(request).await?;
     let input = match parse_transcript_anchor_request(&body) {
         Ok(input) => input,
         Err(error) => {

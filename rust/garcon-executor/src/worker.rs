@@ -472,7 +472,7 @@ impl Worker {
         })
     }
 
-    fn on_session(self: &Rc<Self>) -> Result<impl Fn() + use<>, SessionError> {
+    fn on_session(self: &Rc<Self>) -> Result<Subscription, SessionError> {
         let worker = Rc::downgrade(self);
         self.link.on_session(Rc::new(move |transport| {
             if let Some(worker) = worker.upgrade() {
@@ -565,7 +565,7 @@ impl Worker {
             },
         )?;
         let server = ExecutorRpcServer::new(api, &connection.primary, Rc::clone(&self.relay));
-        let endpoint = Subscription::new(connection.on_endpoint(Rc::new({
+        let endpoint = connection.on_endpoint(Rc::new({
             let server = Rc::downgrade(&server);
             move |endpoint| {
                 if let Some(server) = server.upgrade() {
@@ -573,8 +573,8 @@ impl Worker {
                 }
                 Ok(())
             }
-        }))?);
-        let failure = Subscription::new(transport.on_failure(Rc::new({
+        }))?;
+        let failure = transport.on_failure(Rc::new({
             let worker = Rc::downgrade(self);
             let connection = Rc::downgrade(&connection);
             move |_| {
@@ -589,8 +589,8 @@ impl Worker {
                     }
                 }
             }
-        })));
-        let availability = Subscription::new(transport.on_availability(Rc::new({
+        }));
+        let availability = transport.on_availability(Rc::new({
             let executor_id = transport.executor_id.clone();
             let runtime_id = self.link.runtime_id.clone();
             move |available| {
@@ -604,7 +604,7 @@ impl Worker {
                     );
                 }
             }
-        })));
+        }));
         self.serving.replace(Some(Serving {
             _subscriptions: [endpoint, failure, availability],
             connection: Rc::clone(&connection),
@@ -732,12 +732,12 @@ async fn serve_leased(
             None
         }
     };
-    let link_error = Subscription::new(link.on_error(Rc::new(|failure| {
+    let link_error = link.on_error(Rc::new(|failure| {
         if should_log_link_failure(failure) {
             warn_frame("executor-unavailable", failure);
         }
-    })));
-    let link_closure = Subscription::new(link.on_closure(Rc::new({
+    }));
+    let link_closure = link.on_closure(Rc::new({
         let worker = Rc::downgrade(&worker);
         move |closure| {
             let diagnostics = worker.upgrade().and_then(|worker| {
@@ -762,10 +762,10 @@ async fn serve_leased(
                 },
             );
         }
-    })));
+    }));
     let session = worker.on_session();
     let result = async {
-        let _session = Subscription::new(session.map_err(startup_link_error)?);
+        let _session = session.map_err(startup_link_error)?;
         let signal = ShutdownSignal::new()?;
         match options.connection {
             WorkerConnection::Listen {
@@ -1022,7 +1022,7 @@ mod tests {
     async fn authenticated_worker_describes_its_services_and_resolves_credentials() {
         LocalSet::new()
             .run_until(async {
-                let secret = create_executor_secret();
+                let secret = create_executor_secret().unwrap();
                 let project = tempfile::tempdir().unwrap();
                 let root = project.path().to_str().unwrap();
                 let mut listener = WebSocketLinkOptions::new(LinkRole::Worker, secret.clone());

@@ -4,9 +4,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
-    errors::ErrorInput,
     http_body::{MalformedJsonError, fetch_header_value},
-    http_error::json_error_from_unknown,
 };
 use garcon_chats::chat_row_service::ChatRowService;
 use garcon_contract::{
@@ -27,7 +25,7 @@ use serde_json::Value;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, unknown_error_response},
     listener::HttpRequest,
 };
 
@@ -84,9 +82,7 @@ pub fn create_chat_row_routes(service: &Rc<ChatRowService>) -> RouteMap<Route> {
 fn no_store(result: RouteResult) -> RouteResult {
     let mut reply = match result {
         Ok(reply) => reply,
-        Err(error) => {
-            json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?.map(Some)
-        }
+        Err(error) => unknown_error_response(error.as_ref())?,
     };
     reply
         .headers_mut()

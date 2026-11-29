@@ -4,9 +4,7 @@ use std::{error::Error, ops::Deref, rc::Rc};
 
 use garcon_base::{
     domain_error::{DomainError, transcript_unavailable_message},
-    errors::ErrorInput,
     executor_disconnect::as_agent_call_error,
-    http_error::json_error_from_unknown,
     log::{Logger, create_logger},
 };
 use garcon_chats::{
@@ -37,7 +35,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, unknown_error_response},
 };
 
 pub struct ChatSnapshotRoutes {
@@ -61,10 +59,10 @@ pub fn create_chat_snapshot_routes(deps: &Rc<ChatSnapshotRoutes>) -> RouteMap<Ro
                             "snapshot failed for chat {}: {error}",
                             query.chat_id
                         ));
-                        error_response(error.as_ref())
+                        unknown_error_response(error.as_ref())
                     }
                 },
-                Err(error) => error_response(&error),
+                Err(error) => unknown_error_response(&error),
             }?;
             reply
                 .headers_mut()
@@ -79,7 +77,7 @@ impl ChatSnapshotRoutes {
     async fn snapshot(&self, query: &SnapshotQuery) -> RouteResult {
         let observed_at = to_iso_string(self.clock.now_ms())?;
         let Some(summary) = self.summaries.build_summary(&query.chat_id)? else {
-            return error_response(&DomainError::new(
+            return unknown_error_response(&DomainError::new(
                 ErrorCode::SESSION_NOT_FOUND,
                 "Session not found",
                 404,
@@ -110,10 +108,6 @@ impl ChatSnapshotRoutes {
             ),
         )?)
     }
-}
-
-fn error_response(error: &(dyn Error + 'static)) -> RouteResult {
-    Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None)?.map(Some))
 }
 
 struct SnapshotQuery {

@@ -43,6 +43,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check the lift difference inventory
+        if: github.event_name == 'workflow_dispatch' && inputs.native
+        run: bun test --max-concurrency=1 rust/parity/src/__tests__/known-differences-inventory.test.ts
+
       - name: Check Rust formatting
         run: cargo fmt --manifest-path rust/Cargo.toml --all --check
 

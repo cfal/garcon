@@ -2,9 +2,7 @@
 
 use std::rc::Rc;
 
-use garcon_base::{
-    domain_error::DomainError, errors::ErrorInput, http_error::json_error_from_unknown,
-};
+use garcon_base::domain_error::DomainError;
 use garcon_contract::{
     executors::LOCAL_EXECUTOR_ID,
     usage::{is_usage_window_in_range, parse_usage_read_request},
@@ -17,7 +15,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResponse, RouteResult},
-    json_route::json_response,
+    json_route::{json_response, unknown_error_response},
 };
 
 use super::executor_target::requested_executor;
@@ -47,10 +45,7 @@ pub fn create_usage_routes(usage: Rc<UsageService>, read_timeout_ms: u64) -> Rou
             let mut response = match result {
                 Ok(response) => response,
                 Err(_) if signal.is_cancelled() => Response::builder().status(499).body(None)?,
-                Err(error) => {
-                    json_error_from_unknown(ErrorInput::Error(error.as_ref()), None, None, None)?
-                        .map(Some)
-                }
+                Err(error) => unknown_error_response(error.as_ref())?,
             };
             no_store(&mut response);
             Ok(response)
