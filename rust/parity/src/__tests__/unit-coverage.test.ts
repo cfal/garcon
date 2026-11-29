@@ -60,7 +60,7 @@ test('reads the rows of a disposition table and names each malformed row', () =>
     '| cli/__tests__/retired.test.ts | 1 | not applicable | Superseded by `args.test.ts`. |',
     '| cli/__tests__/new.test.ts | 2 | unreviewed | |',
     '',
-    'A paragraph after the table is not a row.',
+    'A paragraph, then a row that a merge left without its header.',
     '| cli/__tests__/ignored.test.ts | 1 | tests | outside the table |',
   ].join('\n');
   expect(parseCoverageTable(table)).toEqual({
@@ -69,8 +69,9 @@ test('reads the rows of a disposition table and names each malformed row', () =>
       { file: 'cli/__tests__/main.test.ts', tests: 3, status: 'suite', coverage: '`garcon-cli` process cases', line: 6 },
       { file: 'cli/__tests__/retired.test.ts', tests: 1, status: 'not applicable', coverage: 'Superseded by `args.test.ts`.', line: 7 },
       { file: 'cli/__tests__/new.test.ts', tests: 2, status: 'unreviewed', coverage: '', line: 8 },
+      { file: 'cli/__tests__/ignored.test.ts', tests: 1, status: 'tests', coverage: 'outside the table', line: 11 },
     ],
-    problems: [],
+    problems: ['line 11: row outside a table with the columns "Original file | Tests | Status | Coverage"'],
   });
   const malformed = [
     header.trimEnd(),
@@ -148,6 +149,35 @@ test('fails on a missing, duplicated, stale or miscounted row and summarises eac
     expect(settled.domains).toEqual([
       { table: 'rust/garcon-cli/tests/unit-coverage.md', files: 3, tests: 4, unreviewed: 1, notApplicable: 1 },
       { table: 'rust/garcon-contract/tests/unit-coverage.md', files: 1, tests: 1, unreviewed: 0, notApplicable: 0 },
+    ]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test('fails when a merge leaves a file twice in one table, reviewed or not', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
+  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const row = (status: string, coverage: string) => `| cli/__tests__/args.test.ts | 1 | ${status} | ${coverage} |\n`;
+  const write = (content: string) => {
+    for (const dir of ['cli/__tests__', 'rust/garcon-cli/tests']) mkdirSync(join(fixture, dir), { recursive: true });
+    writeFileSync(join(fixture, 'cli/__tests__/args.test.ts'), "test('a', () => {});\n");
+    writeFileSync(join(fixture, table), content);
+  };
+  try {
+    // A conflicting merge keeps the blank table above the reviewed one.
+    write(header + row('unreviewed', '') + '\n' + header + row('tests', '`args.rs`: `a`'));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([
+      `${table}:7: "cli/__tests__/args.test.ts" already has a row in ${table}`,
+    ]);
+    expect(reviewUnitCoverage(fixture).domains).toEqual([
+      { table, files: 1, tests: 1, unreviewed: 1, notApplicable: 0 },
+    ]);
+    // A merge can also keep the second copy without its header.
+    write(header + row('unreviewed', '') + '\n' + row('tests', '`args.rs`: `a`'));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([
+      `${table}: line 5: row outside a table with the columns "Original file | Tests | Status | Coverage"`,
+      `${table}:5: "cli/__tests__/args.test.ts" already has a row in ${table}`,
     ]);
   } finally {
     rmSync(fixture, { recursive: true, force: true });

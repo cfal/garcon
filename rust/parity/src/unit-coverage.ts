@@ -72,40 +72,61 @@ export function listCoverageTables(root: string): string[] {
     .sort();
 }
 
-/** Reads a disposition table; a problem names the line it is about. */
+/** Reads every table of a disposition file; a problem names the line it is about. */
 export function parseCoverageTable(text: string): { rows: (CoverageRow & { line: number })[]; problems: string[] } {
   const rows: (CoverageRow & { line: number })[] = [];
   const problems: string[] = [];
   const lines = text.split('\n');
-  const header = lines.findIndex((line) => cells(line).join('|') === COVERAGE_COLUMNS.join('|'));
-  if (header < 0 || !cells(lines[header + 1] ?? '').every((cell) => /^:?-+:?$/.test(cell))) {
-    return { rows, problems: [`expected the columns "${COVERAGE_COLUMNS.join(' | ')}" and a separator row`] };
-  }
-  for (const [index, line] of lines.slice(header + 2).entries()) {
-    if (!line.startsWith('|')) break;
-    const number = header + index + 3;
+  const isHeader = (line: string) => cells(line).join('|') === COVERAGE_COLUMNS.join('|');
+  const isSeparator = (line: string) => cells(line).every((cell) => /^:?-+:?$/.test(cell));
+  const readRow = (line: string, index: number) => {
+    const number = index + 1;
     const [file, count, status, coverage, ...extra] = cells(line);
     if (extra.length > 0) {
       problems.push(`line ${number}: expected ${COVERAGE_COLUMNS.length} columns, found ${COVERAGE_COLUMNS.length + extra.length}`);
-      continue;
+      return;
     }
     if (!isOriginalTestFile(file)) {
       problems.push(`line ${number}: "${file}" is not an original unit test file`);
-      continue;
+      return;
     }
     if (!/^\d+$/.test(count)) {
       problems.push(`line ${number}: "${file}" declares "${count}" tests, which is not a whole number`);
-      continue;
+      return;
     }
     if (!(COVERAGE_STATUSES as readonly string[]).includes(status)) {
       problems.push(`line ${number}: "${file}" has status "${status}", expected one of ${COVERAGE_STATUSES.join(', ')}`);
-      continue;
+      return;
     }
     if (status !== 'unreviewed' && coverage === '') {
       problems.push(`line ${number}: "${file}" is "${status}" without naming what covers it or why it does not apply`);
-      continue;
+      return;
     }
     rows.push({ file, tests: Number(count), status: status as CoverageStatus, coverage, line: number });
+  };
+  let tables = 0;
+  let index = 0;
+  while (index < lines.length) {
+    if (!isHeader(lines[index])) {
+      // A merge can leave rows without their header; they still count as rows.
+      if (lines[index].startsWith('|')) {
+        problems.push(`line ${index + 1}: row outside a table with the columns "${COVERAGE_COLUMNS.join(' | ')}"`);
+        readRow(lines[index], index);
+      }
+      index += 1;
+      continue;
+    }
+    tables += 1;
+    index += 1;
+    if (!isSeparator(lines[index] ?? '')) continue;
+    index += 1;
+    while (lines[index]?.startsWith('|')) {
+      readRow(lines[index], index);
+      index += 1;
+    }
+  }
+  if (tables === 0) {
+    problems.unshift(`expected the columns "${COVERAGE_COLUMNS.join(' | ')}" and a separator row`);
   }
   return { rows, problems };
 }

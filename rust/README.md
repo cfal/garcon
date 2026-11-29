@@ -465,11 +465,13 @@ counts of every table:
 bun test ./rust/parity/src/__tests__/unit-coverage.test.ts
 ```
 
-It fails when a file has no row or has two, when a row names a file that does
-not exist, when the `Tests` count is stale, and on a malformed row. A new
-original test file fails it until it has a row; a moved test takes its row
-along. The checker reads the path and the count of a row; what the `Coverage`
-cell claims is the owner's statement.
+It fails when a file has no row or has more than one, whatever the other rows
+say, when a row names a file that does not exist, when the `Tests` count is
+stale, and on a malformed row. A new original test file fails it until it has
+a row; a moved test takes its row along. Every table in a file is read, and a
+row left without its header is a problem, so a merge that keeps two copies of
+a table fails. The checker reads the path and the count of a row; what the
+`Coverage` cell claims is the owner's statement.
 
 Rows start in the table of the crate that owns the original's directory. An
 owner may move a row to the table of the crate that actually covers the file.
