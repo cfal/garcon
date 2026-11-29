@@ -61,7 +61,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/routes/__tests__/snippets.test.js | 4 | unreviewed |  |
 | server/controller/routes/__tests__/static.test.js | 16 | unreviewed |  |
 | server/controller/routes/__tests__/tag-normalization.test.js | 1 | unreviewed |  |
-| server/controller/routes/__tests__/telegram.test.js | 10 | unreviewed |  |
+| server/controller/routes/__tests__/telegram.test.js | 10 | tests | `parity/scenarios/telegram.json`, `telegram-seeded.json` and `telegram-token-test.json` (52 recorded answers), replayed by `src/routes/telegram/tests.rs`: `unconfigured_telegram_routes_match_the_original_server`, `seeded_telegram_routes_match_the_original_server`, `token_tests_without_a_saved_token_match_the_original_server`; `configured_routes_save_the_token_link_the_recipient_and_send_the_test_message` covers the configured route sequence. No title is ported by name; every request of the file has a recorded answer. |
 | server/controller/routes/__tests__/terminals.test.js | 3 | unreviewed |  |
 | server/controller/routes/__tests__/tickets.test.js | 14 | unreviewed |  |
 | server/controller/routes/__tests__/usage.test.ts | 3 | unreviewed |  |
