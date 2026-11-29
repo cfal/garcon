@@ -2,6 +2,7 @@
 
 mod artifacts;
 mod carryover;
+mod runtime_binding;
 mod startup;
 
 pub(crate) use startup::{ChatSurfaceOptions, StartedChatSurface, start_chat_surface};
