@@ -50,19 +50,16 @@ mod unix {
         cell::RefCell,
         future::pending,
         io,
-        os::unix::{
-            fs::PermissionsExt,
-            process::{CommandExt, ExitStatusExt},
-        },
+        os::unix::{fs::PermissionsExt, process::ExitStatusExt},
         process::Stdio,
         time::Duration,
     };
 
-    use garcon_agents_common::spawn_failure::spawn_failure;
-    use nix::{
-        sys::signal::{Signal, killpg},
-        unistd::Pid,
+    use garcon_agents_common::{
+        lifecycle::process_control::{TerminationSignal, signal_group, spawn_in_own_session},
+        spawn_failure::spawn_failure,
     };
+    use nix::sys::signal::Signal;
     use tokio::{
         fs,
         io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
@@ -119,19 +116,9 @@ mod unix {
         if let Some(environment) = options.environment {
             command.env_clear().envs(environment);
         }
-        // SAFETY: the child calls only the async-signal-safe setsid before exec.
-        unsafe {
-            command
-                .as_std_mut()
-                .pre_exec(|| nix::unistd::setsid().map(|_| ()).map_err(Into::into));
-        }
-        let mut child = command
-            .spawn()
+        let mut child = spawn_in_own_session(&mut command)
             .map_err(|error| spawn_failure(options.executable, error))?;
-        let pid = child
-            .id()
-            .and_then(|pid| i32::try_from(pid).ok())
-            .map(Pid::from_raw);
+        let pid = child.id().and_then(|pid| i32::try_from(pid).ok());
         let output = RefCell::new(options.output);
         let mut escalation = Escalation::default();
         let captured = supervise(&mut child, pid, options.signal, &output, &mut escalation).await;
@@ -158,7 +145,7 @@ mod unix {
         // Descendants retain their termination grace even if the shell exits first.
         if let Some(deadline) = escalation.deadline.filter(|_| !escalation.sent) {
             sleep_until(deadline).await;
-            signal_group(pid, Signal::SIGKILL);
+            signal_session(pid, TerminationSignal::Sigkill);
         }
         result
     }
@@ -174,7 +161,7 @@ mod unix {
 
     async fn supervise(
         child: &mut Child,
-        pid: Option<Pid>,
+        pid: Option<i32>,
         signal: &CancellationToken,
         output: &Output<'_>,
         escalation: &mut Escalation,
@@ -228,7 +215,7 @@ mod unix {
                     terminate(pid, escalation);
                 }
                 _ = wait_for(escalation.deadline), if !escalation.sent => {
-                    signal_group(pid, Signal::SIGKILL);
+                    signal_session(pid, TerminationSignal::Sigkill);
                     escalation.sent = true;
                 }
                 exit = child.wait(), if status.is_none() => {
@@ -240,22 +227,22 @@ mod unix {
                 _ = wait_for(drain_deadline), if !drained => {
                     complete = false;
                     drained = true;
-                    signal_group(pid, Signal::SIGKILL);
+                    signal_session(pid, TerminationSignal::Sigkill);
                 }
             }
         }
     }
 
-    fn terminate(pid: Option<Pid>, escalation: &mut Escalation) {
-        signal_group(pid, Signal::SIGTERM);
+    fn terminate(pid: Option<i32>, escalation: &mut Escalation) {
+        signal_session(pid, TerminationSignal::Sigterm);
         escalation
             .deadline
             .get_or_insert_with(|| Instant::now() + KILL_GRACE);
     }
 
-    fn signal_group(pid: Option<Pid>, signal: Signal) {
+    fn signal_session(pid: Option<i32>, signal: TerminationSignal) {
         if let Some(pid) = pid {
-            let _ = killpg(pid, signal);
+            let _ = signal_group(pid, signal);
         }
     }
 

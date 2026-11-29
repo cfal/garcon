@@ -217,7 +217,7 @@ async fn a_blocked_stdin_write_or_close_cannot_prevent_retirement_escalation() {
                     exited: Box::pin(async { exited.await.unwrap() }),
                     kill: Rc::new(move |sent| {
                         signal.send(sent).unwrap();
-                        if sent == ClaudeProcessSignal::Kill {
+                        if sent == ClaudeProcessSignal::Sigkill {
                             exit.take().unwrap().send(Ok(137)).unwrap();
                         }
                         Ok(())
@@ -236,10 +236,10 @@ async fn a_blocked_stdin_write_or_close_cannot_prevent_retirement_escalation() {
                 if !block_write {
                     (&mut closing).await.unwrap();
                 }
-                assert_eq!(signals.recv().await, Some(ClaudeProcessSignal::Term));
+                assert_eq!(signals.recv().await, Some(ClaudeProcessSignal::Sigterm));
                 assert_eq!(tokio::time::Instant::now() - start, PROCESS_EXIT_GRACE);
                 assert!(events.exits.try_recv().is_err());
-                assert_eq!(signals.recv().await, Some(ClaudeProcessSignal::Kill));
+                assert_eq!(signals.recv().await, Some(ClaudeProcessSignal::Sigkill));
                 assert_eq!(
                     tokio::time::Instant::now() - start,
                     PROCESS_EXIT_GRACE + PROCESS_EXIT_TERM
@@ -312,7 +312,7 @@ async fn only_a_started_write_failure_kills_and_reports_before_returning() {
                 pending.await.unwrap_err().to_string(),
                 "Claude CLI stdin write timed out"
             );
-            assert_eq!(signals.try_recv().unwrap(), ClaudeProcessSignal::Term);
+            assert_eq!(signals.try_recv().unwrap(), ClaudeProcessSignal::Sigterm);
             assert!(transport.killed());
             assert_eq!(
                 events.failures.try_recv().unwrap().kind,

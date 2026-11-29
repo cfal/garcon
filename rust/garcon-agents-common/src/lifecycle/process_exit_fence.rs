@@ -14,16 +14,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::execution::admission::check_signal;
 
+use super::process_control::{TerminationSignal, terminate_gracefully};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminationTimings {
     pub term_ms: u64,
     pub kill_ms: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TerminationSignal {
-    Sigterm,
-    Sigkill,
 }
 
 pub trait TerminatingProcess {
@@ -128,18 +124,19 @@ impl ProcessExitFence {
         });
 
         // Exit observation, not signal delivery, releases admission.
-        let _ = process.kill(TerminationSignal::Sigterm);
-        let timings = self.timings;
-        let deadline = tokio::time::Instant::now() + Duration::from_millis(timings.term_ms);
+        let termination = terminate_gracefully(
+            Duration::from_millis(self.timings.term_ms),
+            Duration::from_millis(self.timings.kill_ms),
+            move |signal| {
+                let _ = process.kill(signal);
+                Ok::<_, std::convert::Infallible>(())
+            },
+            move |deadline| exited_by(observed_by_attempt.clone(), deadline),
+        );
         tokio::task::spawn_local(async move {
-            let mut exited = exited_by(observed_by_attempt.clone(), deadline).await;
-            if !exited {
-                // An unconfirmed exit remains fenced.
-                let _ = process.kill(TerminationSignal::Sigkill);
-                let deadline = tokio::time::Instant::now() + Duration::from_millis(timings.kill_ms);
-                exited = exited_by(observed_by_attempt, deadline).await;
-            }
-            attempt.outcome.send_replace(Some(exited));
+            attempt
+                .outcome
+                .send_replace(Some(termination.await.is_ok_and(|exit| exit.is_some())));
         });
 
         async move {
@@ -202,11 +199,11 @@ impl ProcessExitFence {
 async fn exited_by(
     mut observed: watch::Receiver<Option<bool>>,
     deadline: tokio::time::Instant,
-) -> bool {
+) -> Option<()> {
     match tokio::time::timeout_at(deadline, observed.wait_for(|observed| observed.is_some())).await
     {
-        Ok(Ok(observed)) => *observed == Some(true),
-        _ => false,
+        Ok(Ok(observed)) if *observed == Some(true) => Some(()),
+        _ => None,
     }
 }
 
@@ -278,16 +275,10 @@ mod tests {
         }
 
         fn kill(&self, signal: TerminationSignal) -> io::Result<()> {
-            let signal = match signal {
-                TerminationSignal::Sigterm => libc::SIGTERM,
-                TerminationSignal::Sigkill => libc::SIGKILL,
-            };
-            // SAFETY: `kill` reads only the process id and the signal number.
-            if unsafe { libc::kill(self.pid as libc::pid_t, signal) } == 0 {
-                Ok(())
-            } else {
-                Err(io::Error::last_os_error())
-            }
+            crate::lifecycle::process_control::signal_process(
+                self.pid.try_into().map_err(io::Error::other)?,
+                signal,
+            )
         }
     }
 

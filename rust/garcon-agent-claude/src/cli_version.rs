@@ -8,15 +8,15 @@ use std::{
 };
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
+use garcon_agents_common::lifecycle::process_control::terminate_gracefully;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, trim};
 use indexmap::IndexMap;
 use regress::Regex;
-use tokio::io::AsyncReadExt;
+use tokio::{io::AsyncReadExt, time::Instant};
 
 use crate::cli_process_transport::{
-    ClaudeExitStatus, ClaudeProcessOptions, ClaudeProcessSignal, ProcessOutput,
-    spawn_claude_subprocess_with_stdin,
+    ClaudeExitStatus, ClaudeProcessOptions, ProcessOutput, spawn_claude_subprocess_with_stdin,
 };
 
 pub type CliVersion = [Number; 3];
@@ -61,12 +61,12 @@ fn version_text(version: CliVersion) -> String {
 
 async fn wait_for_version_exit(
     status: ClaudeExitStatus,
-    timeout: Duration,
-) -> Result<Option<i32>, String> {
+    deadline: Instant,
+) -> Option<Result<i32, String>> {
     tokio::select! {
         biased;
-        status = status => status.map(Some),
-        () = tokio::time::sleep(timeout) => Ok(None),
+        status = status => Some(status),
+        () = tokio::time::sleep_until(deadline) => None,
     }
 }
 
@@ -107,17 +107,18 @@ async fn probe_claude_cli_version(binary: OsString) -> Result<CliVersion, String
     let stdout = tokio::task::spawn_local(read_probe_output(process.stdout));
     let stderr = tokio::task::spawn_local(read_probe_output(process.stderr));
     let exited = process.exited.shared();
-    let mut exit_code = wait_for_version_exit(exited.clone(), VERSION_PROBE_TIMEOUT).await?;
-    if exit_code.is_none() {
-        (process.kill)(ClaudeProcessSignal::Term).map_err(|error| error.to_string())?;
-        exit_code = wait_for_version_exit(exited.clone(), VERSION_PROBE_EXIT_GRACE).await?;
-    }
-    if exit_code.is_none() {
-        (process.kill)(ClaudeProcessSignal::Kill).map_err(|error| error.to_string())?;
-        exit_code = wait_for_version_exit(exited, VERSION_PROBE_EXIT_GRACE).await?;
-    }
-    let exit_code = exit_code
-        .ok_or_else(|| "Claude CLI version probe did not exit after SIGKILL".to_owned())?;
+    let exit_code =
+        match wait_for_version_exit(exited.clone(), Instant::now() + VERSION_PROBE_TIMEOUT).await {
+            Some(exit_code) => exit_code?,
+            None => terminate_gracefully(
+                VERSION_PROBE_EXIT_GRACE,
+                VERSION_PROBE_EXIT_GRACE,
+                |signal| (process.kill)(signal).map_err(|error| error.to_string()),
+                |deadline| wait_for_version_exit(exited.clone(), deadline),
+            )
+            .await?
+            .ok_or_else(|| "Claude CLI version probe did not exit after SIGKILL".to_owned())??,
+        };
     let (output, error_output) = tokio::try_join!(
         async { stdout.await.map_err(|error| error.to_string())? },
         async { stderr.await.map_err(|error| error.to_string())? },

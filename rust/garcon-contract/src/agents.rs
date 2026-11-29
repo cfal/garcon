@@ -1,9 +1,6 @@
 //! Ports `common/agents.ts`.
 
-use std::sync::LazyLock;
-
 use garcon_js::Number;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -110,13 +107,10 @@ pub struct AgentCatalog {
     pub api_providers: Vec<ApiProviderCatalogEntry>,
 }
 
-static SAFE_ID_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9_-]{1,63}$").expect("SAFE_ID_RE compiles"));
-
 /// Whether `value` is the ID of an agent: two to sixty-four lower-case
 /// letters, digits, underscores, or hyphens, the first of them a letter.
 pub fn is_agent_id(value: &Value) -> bool {
-    value.as_str().is_some_and(|id| SAFE_ID_RE.is_match(id))
+    crate::safe_id::is_safe_id(value)
 }
 
 /// Whether `value` already says how a chat executes the agent: its execution
