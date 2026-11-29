@@ -28,6 +28,9 @@ use garcon_cli::{
     schedule_commands::run_schedule_command,
     shared_options::SHARED_PARSE_OPTIONS,
     terminal_receipt::write_terminal_result,
+    ticket_args::{parse_ticket_cli_command, ticket_parse_options},
+    ticket_commands::{apply_ticket_stdin, run_ticket_command},
+    ticket_stdin::read_ticket_stdin,
 };
 use garcon_contract::{
     chat_export_contracts::{TranscriptExportCategory, TranscriptExportFormat},
@@ -84,6 +87,30 @@ async fn run_child(config: &str, args: &[String]) -> ExitCode {
                 runtime: RuntimeSelection::Controller,
                 server_url: None,
             };
+            if argv[0] == "ticket" {
+                let specs = ticket_parse_options()
+                    .chain([OptionSpec::new("json", OptionType::Boolean)])
+                    .collect::<Vec<_>>();
+                let parsed = parse_options(&argv, &specs).unwrap();
+                let mut command = parse_ticket_cli_command(&parsed, connection, config)?;
+                if command.reads_body_from_stdin {
+                    let text = read_ticket_stdin(tokio::io::stdin(), None).await?;
+                    command = apply_ticket_stdin(command, &text)?;
+                }
+                run_ticket_command(
+                    &command,
+                    &client,
+                    &mut CliOutput::for_process(),
+                    None,
+                    || {},
+                )
+                .await
+                .map_err(|error| {
+                    let error = error.diagnostic();
+                    CliError::new(error.phase, error.message.clone(), error.exit_code)
+                })?;
+                return Ok(false);
+            }
             if argv[0] == "status" {
                 let parsed = parse_options(
                     &argv,
