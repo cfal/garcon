@@ -1,6 +1,6 @@
 //! Ports `server/controller/pull-request-reviews/setup.ts`.
 
-use garcon_base::reference_retention::RetainReferences;
+use garcon_base::{reference_retention::RetainReferences, tracked_tasks::TrackedTasks};
 use std::{cell::Cell, path::Path, rc::Rc};
 
 use async_trait::async_trait;
@@ -20,8 +20,6 @@ use garcon_stores::pull_request_reviews::{
     store::{PullRequestReviewStore, ReviewRunCursor},
 };
 use serde_json::Value;
-
-use crate::workspace_tasks::WorkspaceTasks;
 
 use super::{
     GhServiceSource,
@@ -46,7 +44,7 @@ pub struct PullRequestReviewsDeps {
 
 pub struct PullRequestReviewsRuntime {
     service: Option<PullRequestReviews>,
-    tasks: WorkspaceTasks,
+    tasks: TrackedTasks,
 }
 
 struct PullRequestReviews {
@@ -60,7 +58,7 @@ struct PullRequestReviews {
 
 impl PullRequestReviewsRuntime {
     pub fn initialize(workspace: &Path, deps: PullRequestReviewsDeps) -> Self {
-        let tasks = WorkspaceTasks::default();
+        let tasks = TrackedTasks::default();
         let service = PullRequestReviewStore::open(workspace)
             .and_then(|store| PullRequestReviews::new(Rc::new(store), deps, &tasks));
         let service = match service {
@@ -141,7 +139,7 @@ impl PullRequestReviews {
     fn new(
         store: Rc<PullRequestReviewStore>,
         deps: PullRequestReviewsDeps,
-        tasks: &WorkspaceTasks,
+        tasks: &TrackedTasks,
     ) -> ExecutorResult<Self> {
         store.interrupt_active_runs(&to_iso_string(deps.clock.now_ms())?)?;
         let changed = invalidation(&store, deps.on_invalidated, tasks.clone());
@@ -199,7 +197,7 @@ type Invalidate = dyn Fn(u64) -> ExecutorResult<()>;
 fn invalidation(
     store: &Rc<PullRequestReviewStore>,
     invalidate: Rc<Invalidate>,
-    tasks: WorkspaceTasks,
+    tasks: TrackedTasks,
 ) -> Rc<dyn Fn()> {
     let store = Rc::downgrade(store);
     let scheduled = Rc::new(Cell::new(false));

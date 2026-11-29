@@ -36,13 +36,131 @@ export interface CoverageReview {
 }
 
 const DECLARATION = /(?:^|[^\w$.])(?:test|it)(?:\.[a-zA-Z]+)*\s*(?:\(|`)/g;
+const REGEX_KEYWORDS = /^(?:await|case|delete|do|else|in|instanceof|new|of|return|typeof|void|yield)$/;
+const REGEX_OPENERS = new Set(['(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '']);
+const WHITESPACE = new Set([' ', '\t', '\n', '\r', '\f', '\v', ' ', '﻿']);
+// The global expression finds the next special character; the sticky ones match only at `lastIndex`.
+const NEXT_SPECIAL = /['"`{}/]/g;
+const STRING = /'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/y;
+const TEMPLATE_TEXT = /(?:\\.|[^`$]|\$(?!\{))*/y;
+const REGEX_LITERAL = /(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])*\//y;
+
+/** Runs a global or sticky expression from `index`: the next match, or one starting there, or null. */
+function at(expression: RegExp, source: string, index: number): RegExpExecArray | null {
+  expression.lastIndex = index;
+  return expression.exec(source);
+}
+
+/** Blanks string literals, template text, regular expressions and comments, keeping code and line breaks. */
+function codeOnly(source: string): string {
+  // The brace depths of the open template expressions; text and code alternate.
+  const templates: number[] = [];
+  let text = false;
+  let previous = '';
+  let index = 0;
+  let kept = 0;
+  let out = '';
+  // Moves to `to`, blanking everything but line breaks.
+  const skip = (to: number) => {
+    const stop = Math.min(to, source.length);
+    out += source.slice(kept, index) + source.slice(index, stop).replace(/[^\n]/g, ' ');
+    index = stop;
+    kept = stop;
+  };
+  while (index < source.length) {
+    if (text) {
+      const end = index + (at(TEMPLATE_TEXT, source, index)?.[0].length ?? 0);
+      skip(end);
+      if (source[index] === '`') {
+        skip(index + 1);
+        templates.pop();
+      } else if (source[index] === '$') {
+        templates.push(0);
+        skip(index + 2);
+      }
+      text = false;
+      continue;
+    }
+    const special = at(NEXT_SPECIAL, source, index);
+    if (!special) break;
+    const char = special[0];
+    // The last code character decides whether a slash starts a regular expression.
+    let before = special.index - 1;
+    while (before >= 0 && WHITESPACE.has(source[before])) before -= 1;
+    previous = before < 0 ? '' : source[before];
+    index = special.index;
+    if (char === '/') {
+      if (source[index + 1] === '/') {
+        const end = source.indexOf('\n', index);
+        skip(end < 0 ? source.length : end);
+        previous = '}';
+      } else if (source[index + 1] === '*') {
+        const end = source.indexOf('*/', index + 2);
+        skip(end < 0 ? source.length : end + 2);
+        previous = '}';
+      } else if (REGEX_OPENERS.has(previous) || REGEX_KEYWORDS.test(identifierBefore(source, index))) {
+        const literal = at(REGEX_LITERAL, source, index + 1);
+        // A slash that opens no regular expression is a division.
+        if (literal) skip(literal.index + literal[0].length);
+        else index += 1;
+      } else index += 1;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      const literal = at(STRING, source, index);
+      const end = source.indexOf('\n', index);
+      skip(literal ? literal.index + literal[0].length : end < 0 ? source.length : end);
+      previous = '"';
+      continue;
+    }
+    // The opening backtick stays: a tagged template is still a call.
+    if (char === '`') {
+      templates.push(0);
+      text = true;
+      index += 1;
+      continue;
+    }
+    if (char === '}' && templates.length > 0) {
+      if (templates.at(-1) === 0) {
+        // The expression of a template literal ends and its text resumes.
+        templates.pop();
+        skip(index + 1);
+        text = true;
+        continue;
+      }
+      templates[templates.length - 1] = Number(templates.at(-1)) - 1;
+    } else if (char === '{' && templates.length > 0) {
+      templates[templates.length - 1] = Number(templates.at(-1)) + 1;
+    }
+    index += 1;
+  }
+  return out + source.slice(kept);
+}
+
+function identifierBefore(source: string, end: number): string {
+  let start = end;
+  while (start > 0 && /\s/.test(source[start - 1])) start -= 1;
+  const word = start;
+  while (start > 0 && word - start < 10 && /[\w$]/.test(source[start - 1])) start -= 1;
+  return source.slice(start, word);
+}
+
+/** Returns the index of the slash that closes a regular expression, or null when the slash divides. */
+function regexEnd(source: string, start: number): number | null {
+  for (let cursor = start + 1; cursor < source.length && source[cursor] !== '\n';) {
+    if (source[cursor] === '\\') cursor += 2;
+    else if (source[cursor] === '[') {
+      do cursor += 1; while (cursor < source.length && source[cursor] !== ']' && source[cursor] !== '\n');
+      cursor += 1;
+    } else if (source[cursor] === '/') return cursor;
+    else cursor += 1;
+  }
+  return null;
+}
 
 /** Counts declared tests once per declaration; a parameterised table counts once. */
 export function countTests(source: string): number {
-  return source.split('\n').reduce(
-    (count, line) => count + (line.replace(/\/\/.*$/, '').match(DECLARATION)?.length ?? 0),
-    0,
-  );
+  return codeOnly(source).match(DECLARATION)?.length ?? 0;
 }
 
 export function isOriginalTestFile(file: string): boolean {
@@ -72,40 +190,65 @@ export function listCoverageTables(root: string): string[] {
     .sort();
 }
 
-/** Reads a disposition table; a problem names the line it is about. */
+/** Reads every table of a disposition file; a problem names the line it is about. */
 export function parseCoverageTable(text: string): { rows: (CoverageRow & { line: number })[]; problems: string[] } {
   const rows: (CoverageRow & { line: number })[] = [];
   const problems: string[] = [];
   const lines = text.split('\n');
-  const header = lines.findIndex((line) => cells(line).join('|') === COVERAGE_COLUMNS.join('|'));
-  if (header < 0 || !cells(lines[header + 1] ?? '').every((cell) => /^:?-+:?$/.test(cell))) {
-    return { rows, problems: [`expected the columns "${COVERAGE_COLUMNS.join(' | ')}" and a separator row`] };
-  }
-  for (const [index, line] of lines.slice(header + 2).entries()) {
-    if (!line.startsWith('|')) break;
-    const number = header + index + 3;
-    const [file, count, status, coverage, ...extra] = cells(line);
-    if (extra.length > 0) {
-      problems.push(`line ${number}: expected ${COVERAGE_COLUMNS.length} columns, found ${COVERAGE_COLUMNS.length + extra.length}`);
-      continue;
+  const isHeader = (line: string) => cells(line).join('|') === COVERAGE_COLUMNS.join('|');
+  const isSeparator = (line: string) => {
+    const values = cells(line);
+    return values.length === COVERAGE_COLUMNS.length && values.every((cell) => /^:?-+:?$/.test(cell));
+  };
+  const readRow = (line: string, index: number) => {
+    const number = index + 1;
+    const values = cells(line);
+    if (values.length !== COVERAGE_COLUMNS.length) {
+      problems.push(`line ${number}: expected ${COVERAGE_COLUMNS.length} columns, found ${values.length}`);
+      return;
     }
+    const [file, count, status, coverage] = values;
     if (!isOriginalTestFile(file)) {
       problems.push(`line ${number}: "${file}" is not an original unit test file`);
-      continue;
+      return;
     }
     if (!/^\d+$/.test(count)) {
       problems.push(`line ${number}: "${file}" declares "${count}" tests, which is not a whole number`);
-      continue;
+      return;
     }
     if (!(COVERAGE_STATUSES as readonly string[]).includes(status)) {
       problems.push(`line ${number}: "${file}" has status "${status}", expected one of ${COVERAGE_STATUSES.join(', ')}`);
-      continue;
+      return;
     }
     if (status !== 'unreviewed' && coverage === '') {
       problems.push(`line ${number}: "${file}" is "${status}" without naming what covers it or why it does not apply`);
-      continue;
+      return;
     }
     rows.push({ file, tests: Number(count), status: status as CoverageStatus, coverage, line: number });
+  };
+  let tables = 0;
+  let index = 0;
+  while (index < lines.length) {
+    if (!isHeader(lines[index])) {
+      // A merge can leave rows without their header; they still count as rows.
+      if (lines[index].startsWith('|')) {
+        problems.push(`line ${index + 1}: row outside a table with the columns "${COVERAGE_COLUMNS.join(' | ')}"`);
+        readRow(lines[index], index);
+      }
+      index += 1;
+      continue;
+    }
+    tables += 1;
+    index += 1;
+    if (!isSeparator(lines[index] ?? '')) continue;
+    index += 1;
+    while (lines[index]?.startsWith('|')) {
+      readRow(lines[index], index);
+      index += 1;
+    }
+  }
+  if (tables === 0) {
+    problems.unshift(`expected the columns "${COVERAGE_COLUMNS.join(' | ')}" and a separator row`);
   }
   return { rows, problems };
 }

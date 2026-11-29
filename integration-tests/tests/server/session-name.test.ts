@@ -6,6 +6,7 @@ import workspace from '../../../rust/parity/scenarios/workspace-seeded.json';
 import { startServer } from '../../../rust/parity/src/environment.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { controllerLaunch } from '../../support/garcon-process.js';
+import { recordSuiteLaunch } from '../../support/suite-launch-evidence.js';
 
 test('a committed session name is broadcast to connected clients', async () => {
   const chatId = '1000000000000001';
@@ -18,6 +19,7 @@ test('a committed session name is broadcast to connected clients', async () => {
   });
   let client: GarconTestClient | undefined;
   try {
+    await recordSuiteLaunch('controller', launch.controller);
     client = await GarconTestClient.connect(server.baseUrl, { authToken: server.token });
     const cursor = client.markEvents();
     expect(await client.put<UpdateChatTitleResponse>('/api/v1/app/session-name', { chatId, title }))

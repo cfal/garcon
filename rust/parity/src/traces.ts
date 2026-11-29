@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import { traceGroup, type TraceExclusion } from './trace-unstable.js';
@@ -8,15 +8,21 @@ import type { TraceRecord } from './trace-sink.js';
 type Tests = Record<string, Json>;
 export type Traces = Map<string, Tests>;
 type Streams = { http: Json[]; replies: Json[]; broadcasts: Record<string, Json[]> };
+type BroadcastStreams = Pick<Streams, 'broadcasts'> & { broadcastOrder: Record<string, Array<{ type: string }>> };
+const causalEvents = new Set(['chat-messages', 'chat-processing-updated', 'chat-session-stopped', 'agent-run-finished', 'agent-run-failed']);
 
-export function groupTrace(records: TraceRecord[]): Tests {
-  const tests = new Map<string, Streams>();
+export function groupTrace(records: TraceRecord[], broadcastsOnly = false): Tests {
+  const tests = new Map<string, Streams | BroadcastStreams>();
   for (const { test, stream, group, value } of records.sort((a, b) => a.order - b.order)) {
-    const streams = tests.get(test) ?? { http: [], replies: [], broadcasts: {} };
+    const streams = tests.get(test) ?? (broadcastsOnly ? { broadcasts: {}, broadcastOrder: {} } : { http: [], replies: [], broadcasts: {} });
     if (stream === 'broadcasts') {
       if (group === undefined) throw new Error(`A broadcast for ${test} has no chat/type group`);
       (streams.broadcasts[group] ??= []).push(value);
-    } else {
+      if ('broadcastOrder' in streams) {
+        const [chat, type] = JSON.parse(group) as [string | null, string];
+        if (chat && causalEvents.has(type)) (streams.broadcastOrder[chat] ??= []).push({ type });
+      }
+    } else if ('http' in streams) {
       streams[stream].push(value);
     }
     tests.set(test, streams);
@@ -24,12 +30,17 @@ export function groupTrace(records: TraceRecord[]): Tests {
   return Object.fromEntries(tests);
 }
 
-export async function readTraces(directory: string, ext: 'json' | 'jsonl'): Promise<Traces> {
+export async function readTraces(directory: string, ext: 'json' | 'jsonl', broadcastsOnly = false): Promise<Traces> {
   const traces: Traces = new Map();
+  const exists = await stat(directory).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!exists) return traces;
   const files = (await Array.fromAsync(new Bun.Glob(`**/*.{test,suite}.*.${ext}`).scan(directory))).sort();
   for (const file of files) {
     const text = await readFile(join(directory, file), 'utf8');
-    const tests = ext === 'json' ? JSON.parse(text) as Tests : groupTrace(text.trimEnd().split('\n').map((line) => JSON.parse(line) as TraceRecord));
+    const tests = ext === 'json' ? JSON.parse(text) as Tests
+      : groupTrace(text.trimEnd().split('\n').map((line) => JSON.parse(line) as TraceRecord), broadcastsOnly);
     traces.set(file.slice(0, -ext.length - 1), tests);
   }
   return traces;
@@ -98,7 +109,14 @@ function differing(samples: (Json | undefined)[], path = '$'): Difference | null
 
 function withoutGroups(sample: Json | undefined, groups: ReadonlySet<string>): Json | undefined {
   if (!isObject(sample) || !isObject(sample.broadcasts) || !groups.size) return sample;
-  return { ...sample, broadcasts: Object.fromEntries(Object.entries(sample.broadcasts).filter(([key]) => !groups.has(key))) };
+  const projected = { ...sample, broadcasts: Object.fromEntries(Object.entries(sample.broadcasts).filter(([key]) => !groups.has(key))) };
+  if (!isObject(sample.broadcastOrder)) return projected;
+  const broadcastOrder = Object.fromEntries(Object.entries(sample.broadcastOrder).flatMap<[string, Json]>(([chat, order]) => {
+    if (!Array.isArray(order)) return [[chat, order]];
+    const retained = order.filter(event => !isObject(event) || typeof event.type !== 'string' || !groups.has(traceGroup(chat, event.type)));
+    return retained.length ? [[chat, retained]] : [];
+  }));
+  return { ...projected, broadcastOrder };
 }
 
 function withoutPaths(sample: Json | undefined, paths: ReadonlySet<string> | undefined, path = '$'): Json | undefined {

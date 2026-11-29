@@ -14,7 +14,7 @@ test('distinguishes same-name cases within a file and classifies their outcomes'
   expect([...original.values()].flat()).toEqual(['pass', 'fail', 'skip']);
   const candidate = parseJunit(xml.replace('<failure type="AssertionError" />', ''));
   expect(compareOutcomes(original, candidate)).toEqual({
-    same: 2, failedBoth: 0, positionalPairings: [],
+    passedBoth: 1, failedBoth: [], skippedBoth: ['tests/a.test.ts > is skipped'], positionalPairings: [],
     differences: [{ test: 'tests/a.test.ts > other & suite > passes & settles', expected: 'fail', actual: 'pass' }],
   });
 });
@@ -24,7 +24,7 @@ test('pairs repeated Bun parameterized titles by occurrence without losing failu
   const original = parseJunit(entry('<failure/>') + entry(''));
   const same = compareOutcomes(original, original);
   expect(same).toEqual({
-    same: 2, failedBoth: 1, differences: [],
+    passedBoth: 1, failedBoth: ['tests/executor-cli.test.ts > executor > named=%s (occurrence 1)'], skippedBoth: [], differences: [],
     positionalPairings: [{ test: 'tests/executor-cli.test.ts > executor > named=%s', paired: 2, original: 2, candidate: 2 }],
   });
   const swapped = compareOutcomes(original, parseJunit(entry('') + entry('<failure/>')));

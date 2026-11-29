@@ -1,9 +1,10 @@
 //! Ports `server/controller/notifications/attention-tracker.ts`.
 
-use crate::{telegram::TelegramNotifier, workspace_tasks::WorkspaceTasks};
+use crate::telegram::TelegramNotifier;
 use garcon_base::{
     log::{Logger, create_logger},
     subscription::Subscription,
+    tracked_tasks::TrackedTasks,
 };
 use garcon_chats::{
     chat_title::resolve_chat_title,
@@ -161,7 +162,7 @@ pub struct AttentionTracker {
     logger: Rc<dyn Logger>,
     state: RefCell<State>,
     subscriptions: RefCell<Vec<Subscription>>,
-    deliveries: WorkspaceTasks,
+    deliveries: TrackedTasks,
 }
 
 impl AttentionTracker {
@@ -172,7 +173,7 @@ impl AttentionTracker {
             logger: Rc::new(create_logger("notifications:attention-tracker")),
             state: RefCell::default(),
             subscriptions: RefCell::default(),
-            deliveries: WorkspaceTasks::default(),
+            deliveries: TrackedTasks::default(),
         }
     }
 

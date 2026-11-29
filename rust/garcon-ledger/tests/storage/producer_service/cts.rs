@@ -3,18 +3,18 @@ use std::{cell::RefCell, rc::Rc};
 use garcon_contract::{chat_command_contracts::PermissionDecisionPayload, chat_types::ChatMessage};
 use garcon_interface::producer::{
     AgentEstablishedSession, AgentProducerEvent, AgentProducerPermission, AgentProducerSink,
-    AgentRunFailureDetail, AgentRunOutcome,
+    AgentRunFailureDetail, AgentRunOutcome, AgentTerminalPermission,
 };
 use garcon_js::{clock::ManualClock, date_parse::date_parse};
 use garcon_ledger::{
     contracts::{LedgerRow, LedgerRowData, RunOrigin, RunOutcome},
-    errors::LedgerError,
+    errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::GarconCommandDispatch,
     presentation::ledger_rows_to_messages,
     projection::message_for_conversation_row,
     service::{
-        TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
-        TranscriptLedgerServiceOptions,
+        PermissionActionability, TranscriptCommitEvent, TranscriptCommitWork,
+        TranscriptLedgerService, TranscriptLedgerServiceOptions,
     },
     store::TranscriptLedgerStore,
 };
@@ -151,6 +151,108 @@ async fn tlv5_l05_03_core_unit_01_commits_named_late_output_after_an_accepted_ru
             fixture.assert_session(4, "late-session");
         })
         .await;
+}
+
+#[tokio::test]
+async fn reports_a_cache_listener_failure_without_rejecting_an_accepted_session() {
+    LocalSet::new().run_until(async {
+        let reported = Rc::new(RefCell::new(Vec::new()));
+        let errors = reported.clone();
+        let f = Fixture::with_options(|_, options| {
+            options.on_listener_error = Some(Rc::new(move |error| errors.borrow_mut().push(error.to_string())));
+        });
+        let _failed = f.service.subscribe_session_committed(Rc::new(|_| Err("synthetic cache unavailable".into())));
+        let session = Rc::new(RefCell::new(None));
+        let observed = session.clone();
+        let store = f.store.clone();
+        let _healthy = f.service.subscribe_session_committed(Rc::new(move |event| {
+            let durable = store.current_session(CHAT)?.unwrap();
+            assert_eq!(event.row, &durable);
+            observed.replace(Some(durable));
+            Ok(())
+        }));
+        let commits = Rc::new(RefCell::new(Vec::new()));
+        let broadcast = commits.clone();
+        let _broadcast = f.service.subscribe(Rc::new(move |event| {
+            broadcast.borrow_mut().push(event);
+            TranscriptCommitWork::Complete(Ok(()))
+        }));
+
+        f.session("session-one");
+        f.assert_session(1, "session-one");
+        assert_eq!(&*reported.borrow(), &["synthetic cache unavailable"]);
+        assert_eq!(*session.borrow(), f.store.current_session(CHAT).unwrap());
+        assert!(commits.borrow().is_empty());
+        f.service.drain_commit_notifications().await;
+        let commits = commits.borrow();
+        assert_eq!(commits.len(), 1);
+        assert!(matches!(commits[0].as_ref(), TranscriptCommitEvent::Session { row, .. } if Some(row.as_ref()) == session.borrow().as_ref()));
+    }).await;
+}
+
+#[tokio::test]
+async fn rejects_invalid_session_authority_before_committing_it() {
+    LocalSet::new().run_until(async {
+        let f = Fixture::new();
+        for (data, message) in [
+            (json!({"agentSessionId":"session-one", "nativeSession":{"ownerId":"other", "schemaVersion":1,"value":{}}, "nativeSeedReceipt":null}), format!("Native session owner mismatch for {CHAT}")),
+            (json!({"agentSessionId":"session-one", "nativeSession":null, "nativeSeedReceipt":{
+                "agentSessionId":"session-two", "placement":"user-prefix", "format":"v3-xml", "codeUnitLength":1, "sha256":"a".repeat(64)
+            }}), "Stored native seed receipt session mismatch".into()),
+        ] {
+            let session = serde_json::from_value(data).unwrap();
+            let error = f.sink.publish(AgentProducerEvent::Session { session }).unwrap_err();
+            assert_eq!(error.to_string(), message);
+            assert_eq!(f.store.high_watermark(CHAT).unwrap().ordinal, 0);
+            assert!(f.store.current_session(CHAT).unwrap().is_none());
+        }
+        f.session("session-one");
+        f.assert_session(1, "session-one");
+    }).await;
+}
+
+#[tokio::test]
+async fn rejects_malformed_producer_rows_before_they_reach_sqlite() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new();
+            let AgentProducerEvent::Rows { rows: mut invalid } = rows("invalid") else {
+                unreachable!()
+            };
+            let ChatMessage::Assistant(message) = &mut invalid[0].message else {
+                unreachable!()
+            };
+            message.timestamp.clear();
+            let error = f
+                .sink
+                .publish(AgentProducerEvent::Rows { rows: invalid })
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "row timestamp must be a non-empty string"
+            );
+            f.assert_row_kinds(&[]);
+            f.sink.publish(rows("valid")).unwrap();
+            f.assert_row_kinds(&["provider-row"]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn keeps_a_deleted_chat_sink_fenced_when_the_same_chat_id_is_recreated() {
+    LocalSet::new().run_until(async {
+        let f = Fixture::new();
+        f.sink.publish(rows("deleted output")).unwrap();
+        f.service.close_chat(CHAT).unwrap();
+        f.store.delete_chat(CHAT).unwrap();
+        initialize(&f.store, CHAT, VIEW, &[]);
+        let replacement = f.service.open_producer(CHAT, OWNER).unwrap().sink();
+
+        assert!(f.sink.publish(rows("stale output")).unwrap_err().is::<TranscriptSinkClosedError>());
+        replacement.publish(rows("replacement output")).unwrap();
+        let durable = f.assert_row_kinds(&["provider-row"]);
+        assert!(matches!(&durable[0].data, LedgerRowData::ProviderRow { message: ChatMessage::Assistant(message) } if message.content == "replacement output"));
+    }).await;
 }
 
 #[tokio::test]
@@ -328,6 +430,159 @@ async fn tlv5_perm_04_core_unit_01_keeps_distinct_permission_occurrences_separat
 }
 
 #[tokio::test]
+async fn tlv5_perm_05_core_unit_01_applies_a_delayed_cancellation_only_to_its_exact_reused_occurrence()
+ {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.begin(RUN);
+            fixture
+                .sink
+                .publish(permission(OCCURRENCE, OCCURRENCE))
+                .unwrap();
+            let mut second = permission(LATE_OCCURRENCE, LATE_OCCURRENCE);
+            let AgentProducerEvent::Permission {
+                permission: AgentProducerPermission::Requested { decision, .. },
+                ..
+            } = &mut second
+            else {
+                panic!("expected a permission request");
+            };
+            decision.response.id = "second-response".into();
+            let expected = decision.clone();
+            fixture.sink.publish(second).unwrap();
+            fixture
+                .sink
+                .publish(AgentProducerEvent::Permission {
+                    run_id: RUN.into(),
+                    permission: AgentProducerPermission::Terminal {
+                        lifecycle: AgentTerminalPermission::Cancelled {
+                            permission_occurrence_id: OCCURRENCE.into(),
+                            reason: None,
+                        },
+                    },
+                })
+                .unwrap();
+            assert!(matches!(
+                fixture
+                    .service
+                    .claim_permission_resolution(&control(OCCURRENCE))
+                    .unwrap_err()
+                    .downcast_ref(),
+                Some(LedgerError::PermissionNotActionable)
+            ));
+            let surviving = fixture
+                .service
+                .claim_permission_resolution(&control(LATE_OCCURRENCE))
+                .unwrap();
+            assert_eq!(surviving.decision, expected);
+            fixture.assert_row_kinds(&[
+                "permission-requested",
+                "permission-requested",
+                "permission-cancelled",
+            ]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_perm_10_restores_a_claimed_permission_after_a_failed_forward_only_while_its_run_remains_active()
+ {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let restored = Rc::new(RefCell::new(Vec::new()));
+            let seen = restored.clone();
+            let _subscription =
+                fixture
+                    .service
+                    .subscribe_permission_actionability_changed(Rc::new(move |event| {
+                        if matches!(event.actionability, PermissionActionability::Actionable) {
+                            seen.borrow_mut()
+                                .push(event.control.permission_occurrence_id.clone());
+                        }
+                        Ok(())
+                    }));
+            fixture.begin(RUN);
+            fixture
+                .sink
+                .publish(permission(OCCURRENCE, OCCURRENCE))
+                .unwrap();
+            fixture
+                .sink
+                .publish(permission(LATE_OCCURRENCE, LATE_OCCURRENCE))
+                .unwrap();
+            let claim = fixture
+                .service
+                .claim_permission_resolution(&control(OCCURRENCE))
+                .unwrap();
+            let other = fixture
+                .service
+                .claim_permission_resolution(&control(LATE_OCCURRENCE))
+                .unwrap();
+
+            fixture
+                .service
+                .abandon_permission_resolution(&claim)
+                .unwrap();
+            assert_eq!(&*restored.borrow(), &[OCCURRENCE]);
+            fixture.assert_row_kinds(&["permission-requested", "permission-requested"]);
+            assert!(matches!(
+                fixture
+                    .service
+                    .claim_permission_resolution(&control(LATE_OCCURRENCE))
+                    .unwrap_err()
+                    .downcast_ref(),
+                Some(LedgerError::PermissionNotActionable)
+            ));
+            let retry = fixture
+                .service
+                .claim_permission_resolution(&control(OCCURRENCE))
+                .unwrap();
+            assert_eq!(retry.decision, claim.decision);
+            assert_ne!(retry.claim_id, claim.claim_id);
+            fixture
+                .service
+                .abandon_permission_resolution(&claim)
+                .unwrap();
+            let result = fixture
+                .service
+                .complete_permission_resolution(
+                    &retry,
+                    PermissionDecisionPayload {
+                        allow: true,
+                        always_allow: None,
+                        response: None,
+                    },
+                )
+                .unwrap();
+            assert_eq!(result.ordinal, 3);
+
+            fixture.terminal(RUN, AgentRunOutcome::Interrupted);
+            fixture
+                .service
+                .abandon_permission_resolution(&other)
+                .unwrap();
+            assert_eq!(&*restored.borrow(), &[OCCURRENCE]);
+            assert!(matches!(
+                fixture
+                    .service
+                    .claim_permission_resolution(&control(LATE_OCCURRENCE))
+                    .unwrap_err()
+                    .downcast_ref(),
+                Some(LedgerError::PermissionNotActionable)
+            ));
+            fixture.assert_row_kinds(&[
+                "permission-requested",
+                "permission-requested",
+                "permission-resolved",
+                "run-ended",
+            ]);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn commits_late_permission_facts_without_making_them_actionable() {
     LocalSet::new()
         .run_until(async {
@@ -433,8 +688,48 @@ fn reopen_without_in_memory_state(
     first_store.close().unwrap();
     drop((service, sink, first_store));
     let store = store(root.path());
-    let service = TranscriptLedgerService::new(store.clone(), Default::default());
+    let service = TranscriptLedgerService::new(
+        store.clone(),
+        TranscriptLedgerServiceOptions {
+            server_instance_id: Some(INSTANCE.into()),
+            ..Default::default()
+        },
+    );
     (root, store, service)
+}
+
+#[tokio::test]
+async fn tlv5_perm_07_core_restart_01_keeps_permission_history_but_restores_no_actionability_after_restart()
+ {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.begin(RUN);
+            fixture
+                .sink
+                .publish(permission(OCCURRENCE, OCCURRENCE))
+                .unwrap();
+            let durable = fixture.assert_row_kinds(&["permission-requested"]);
+            assert!(
+                fixture
+                    .service
+                    .claim_permission_resolution(&control(OCCURRENCE))
+                    .is_ok()
+            );
+            fixture.service.close().unwrap();
+
+            let (_root, reopened, service) = reopen_without_in_memory_state(fixture);
+            assert!(service.active_run_id(CHAT).is_none());
+            assert!(matches!(
+                service
+                    .claim_permission_resolution(&control(OCCURRENCE))
+                    .unwrap_err()
+                    .downcast_ref(),
+                Some(LedgerError::PermissionNotActionable)
+            ));
+            assert_eq!(reopened.current_rows(CHAT).unwrap(), durable);
+        })
+        .await;
 }
 
 #[tokio::test]

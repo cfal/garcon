@@ -1,0 +1,189 @@
+use std::{cell::Cell, collections::BTreeSet, future::poll_fn, task::Poll};
+
+use garcon_ledger::sqlite_operations::run_transaction;
+use rusqlite::Connection;
+
+#[test]
+fn cts_coverage_lists_every_requirement_exactly_once() {
+    let catalog = include_str!("../../../docs/transcript-ledger-v5-cts.md");
+    let mut requirements = BTreeSet::new();
+    let mut in_registry = false;
+    for line in catalog.lines() {
+        if line.starts_with("## ") {
+            in_registry = matches!(
+                line,
+                "## Atomic Requirement Registry"
+                    | "## Accepted-Loss Negative Contracts"
+                    | "## Outside-Design Robustness Requirements"
+            );
+        }
+        if in_registry && let Some(row) = line.strip_prefix("| TLV5-") {
+            let id = row.split_whitespace().next().unwrap();
+            assert!(requirements.insert(id), "duplicate catalog ID TLV5-{id}");
+        }
+    }
+    for line in include_str!("cts-coverage.md").lines() {
+        let Some(row) = line.strip_prefix("| [`TLV5-") else {
+            continue;
+        };
+        let (id, columns) = row.split_once('`').unwrap();
+        assert!(
+            requirements.remove(id),
+            "extra or duplicate mapped ID TLV5-{id}"
+        );
+        let mut cells = columns.split(" | ").skip(1);
+        let state = cells.next().unwrap();
+        let evidence = cells.next().unwrap();
+        assert!(
+            matches!(state, "covered" | "partial" | "missing"),
+            "invalid state for TLV5-{id}"
+        );
+        assert_eq!(
+            state == "missing",
+            evidence == "-",
+            "invalid evidence state for TLV5-{id}"
+        );
+    }
+    assert!(
+        requirements.is_empty(),
+        "unmapped CTS requirements: {requirements:?}"
+    );
+}
+
+#[test]
+fn tlv5_adopt_01_core_static_01_keeps_legacy_adoption_and_native_reload_facets_at_separate_call_sites()
+ {
+    let adoption_adapter = include_str!("../../garcon-execution/src/agent_registry/adoption.rs");
+    let adoption = include_str!("../src/adoption.rs");
+    let reload_adapter = include_str!("../../garcon-execution/src/transcript_mutation.rs");
+    let reload = include_str!("../src/reload.rs");
+    let fork = include_str!("../../garcon-execution/src/fork_native_history_reader.rs");
+    assert!(adoption_adapter.contains(".legacy_history_import"));
+    for source in [adoption_adapter, adoption] {
+        assert!(!source.contains("native_history_import"));
+        assert!(!source.contains("import_native_history_drafts"));
+    }
+    for source in [reload_adapter, reload, fork] {
+        assert!(source.contains("native_history_import"));
+        assert!(!source.contains("legacy_history_import"));
+    }
+}
+
+#[test]
+fn tlv5_adopt_09_server_static_01_wires_genesis_adoption_to_the_lossless_frozen_prefix_source() {
+    let adoption = include_str!("../src/adoption.rs");
+    let source = include_str!("../../garcon-chats/src/carryover/transcript_store/adoption.rs");
+    assert!(adoption.contains(".load_all("));
+    assert!(source.contains("self.load_all(carryover, Some(&signal))"));
+    assert!(!source.contains("load_projection_source"));
+}
+
+#[test]
+fn tlv5_l11_02_only_an_absent_view_can_enter_genesis_import() {
+    let adoption = include_str!("../src/adoption.rs");
+    let (_, ensure) = adoption.split_once("pub async fn ensure(").unwrap();
+    let (ensure, locked) = ensure.split_once("async fn ensure_locked(").unwrap();
+    let (locked, _) = locked.split_once("let integration =").unwrap();
+    for check in [ensure, locked] {
+        assert!(check.contains("if let Some(view) = self.options.store.current_view(chat_id)?"));
+        assert!(check.contains("return Ok(view);"));
+    }
+    let reader = include_str!("../src/view_reader.rs");
+    for fallback in [
+        "legacy_history_import",
+        "native_history_import",
+        "seed_current_view",
+    ] {
+        assert!(
+            !reader.contains(fallback),
+            "reader acquired a reconstruction path: {fallback}"
+        );
+    }
+}
+
+#[test]
+fn tlv5_page_08_store_static_01_derives_continuation_from_the_bounded_row_query_without_an_existence_query()
+ {
+    for source in [
+        include_str!("../src/store.rs"),
+        include_str!("../src/raw_page.rs"),
+    ] {
+        let source = source.to_ascii_lowercase();
+        let words = source.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(!words.contains("select 1 as found from transcript_rows"));
+        assert!(!source.contains("has_older"));
+    }
+}
+
+#[test]
+fn tlv5_obs_02_uses_bounded_replay_pages_without_the_temporary_slow_replay_watchdog() {
+    let subscribe = include_str!("../../garcon-http/src/ws/chat_subscribe.rs");
+    let reader = include_str!("../src/view_reader.rs");
+    assert!(subscribe.contains(".replay("));
+    assert!(reader.contains("CHAT_MESSAGES_MAX_LIMIT"));
+    for source in [subscribe, reader] {
+        let source = source.to_ascii_lowercase();
+        for marker in [
+            "slow_replay_warning_ms",
+            "watch_slow_replay",
+            "chat-subscribe replay is still pending",
+        ] {
+            assert!(
+                !source.contains(marker),
+                "temporary replay instrumentation: {marker}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tlv5_l05_02_the_local_sink_only_accepts_events_and_does_not_expose_a_retry_protocol() {
+    let source = include_str!("../../garcon-interface/src/producer.rs");
+    let (_, events) = source.split_once("pub enum AgentProducerEvent {").unwrap();
+    let (events, sink) = events.split_once("pub trait AgentProducerSink {").unwrap();
+    let (sink, _) = sink.split_once('}').unwrap();
+    assert_eq!(
+        sink.trim(),
+        "fn publish(&self, event: AgentProducerEvent) -> ExecutorResult<()>;"
+    );
+    for field in [
+        "event_id",
+        "producer_id",
+        "sequence:",
+        "retry:",
+        "deduplication_id",
+    ] {
+        assert!(
+            !events.contains(field),
+            "local event carries recovery identity: {field}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn tlv5_l06_01_commits_synchronous_work_before_polling_a_returned_future() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE evidence (ordinal INTEGER NOT NULL)")
+        .unwrap();
+    let polled = Cell::new(false);
+    let after = run_transaction(&db, || {
+        assert!(!db.is_autocommit());
+        db.execute("INSERT INTO evidence VALUES (1)", [])?;
+        Ok(poll_fn(|_| {
+            assert!(db.is_autocommit());
+            polled.set(true);
+            Poll::Ready(())
+        }))
+    })
+    .unwrap();
+    assert!(db.is_autocommit());
+    assert!(!polled.get());
+    let count = db
+        .query_row("SELECT count(*) FROM evidence", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+    after.await;
+    assert!(polled.get());
+}

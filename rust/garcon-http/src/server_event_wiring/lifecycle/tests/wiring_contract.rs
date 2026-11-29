@@ -1,5 +1,7 @@
+use garcon_contract::chat_activity::{ChatActivityStatus, ChatRunOutcome};
 use garcon_contract::chat_view::ResendCandidate;
-use garcon_interface::producer::AgentRunFailureDetail;
+use garcon_execution::types::ChatExecutionCommands;
+use garcon_interface::{execution::AgentExecutionAdmission, producer::AgentRunFailureDetail};
 use tokio::{task::LocalSet, time::timeout};
 
 use super::*;
@@ -16,6 +18,37 @@ async fn idle(fixture: &Fixture) {
         .await
         .unwrap()
         .unwrap();
+}
+
+async fn report_failure(fixture: &Fixture, from_agent: bool, turn_id: &str, message: &str) {
+    let turn = TurnEventMetadata {
+        turn_id: Some(turn_id.into()),
+        ..Default::default()
+    };
+    if from_agent {
+        fixture.agents.events().track_turn(CHAT, &turn).unwrap();
+        timeout(
+            WAIT,
+            fixture.agents.events().publish_run_failed(
+                CHAT,
+                turn_id,
+                &AgentRunFailureDetail {
+                    code: "INTERNAL_ERROR".into(),
+                    message: Some(message.into()),
+                },
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+    } else {
+        fixture.wiring.queue_failure(
+            chat_id(CHAT).unwrap(),
+            message.into(),
+            turn,
+            fixture.clock.clone(),
+        );
+    }
 }
 
 #[tokio::test]
@@ -262,6 +295,394 @@ async fn broadcasts_committed_output_before_failed_and_interrupted_terminals() {
                     assert!(!events.iter().any(|event| matches!(event, ServerWsMessage::AgentRunFailed(_))));
                 }
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn publishes_a_dispatch_failure_once_when_the_agent_reports_first() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            fixture.accept_run().await;
+            let release = fixture.commit_row().await;
+            let turn = TurnEventMetadata {
+                turn_id: Some(TURN.into()),
+                client_request_id: Some(REQUEST.into()),
+                command_type: Some(TurnCommandType::AgentRun),
+                ..Default::default()
+            };
+            fixture.agents.events().track_turn(CHAT, &turn).unwrap();
+            let detail = AgentRunFailureDetail {
+                code: "INTERNAL_ERROR".into(),
+                message: Some("Synthetic agent failure".into()),
+            };
+            let mut failed = Box::pin(
+                fixture
+                    .agents
+                    .events()
+                    .publish_run_failed(CHAT, TURN, &detail, None),
+            );
+            assert!(futures::poll!(&mut failed).is_pending());
+            assert!(fixture.events.borrow().is_empty());
+            release.send(()).unwrap();
+            timeout(WAIT, failed).await.unwrap();
+            fixture.wiring.queue_failure(
+                chat_id(CHAT).unwrap(),
+                "Synthetic late queue failure".into(),
+                turn,
+                fixture.clock.clone(),
+            );
+            idle(&fixture).await;
+            let events = fixture.events.borrow();
+            assert!(matches!(
+                events.first(),
+                Some(ServerWsMessage::ChatMessages(_))
+            ));
+            let reported: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    ServerWsMessage::AgentRunFailed(failed) => Some(failed),
+                    _ => None,
+                })
+                .collect();
+            assert!(
+                matches!(reported.as_slice(), [event] if event.turn_id.as_deref() == Some(TURN)
+            && event.error == "Synthetic agent failure")
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_deduplicate_failures_without_a_turn_or_request_identity() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            let release = fixture.commit_row().await;
+            for message in ["Synthetic first failure", "Synthetic second failure"] {
+                fixture.wiring.queue_failure(
+                    chat_id(CHAT).unwrap(),
+                    message.into(),
+                    TurnEventMetadata::default(),
+                    fixture.clock.clone(),
+                );
+            }
+            release.send(()).unwrap();
+            idle(&fixture).await;
+            let events = fixture.events.borrow();
+            assert!(matches!(
+                events.first(),
+                Some(ServerWsMessage::ChatMessages(_))
+            ));
+            let failures: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    ServerWsMessage::AgentRunFailed(failure) => Some(failure.error.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                failures,
+                ["Synthetic first failure", "Synthetic second failure"]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shows_a_startup_failure_without_validated_metadata_or_a_ledger_terminal() {
+    LocalSet::new().run_until(async {
+        for agent in [false, true] {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            let view = fixture.initialize_empty_view();
+            let chat = chat_id(CHAT).unwrap();
+            assert!(fixture.wiring.deps.metadata.get_chat_metadata(&chat).is_none());
+            report_failure(&fixture, agent, TURN, "Synthetic startup failure").await;
+            idle(&fixture).await;
+            assert_eq!(fixture.store.last_run_outcome(&chat, &view).await.unwrap(), None);
+            assert_eq!(fixture.wiring.deps.metadata.get_run_outcome(&chat), Some(ChatRunOutcome::Failed));
+            let events = fixture.events.borrow();
+            assert!(events.iter().any(|event| matches!(event, ServerWsMessage::ChatActivityUpdated(activity)
+                if activity.chat_id == CHAT && activity.activity_status == Some(ChatActivityStatus::Error))));
+            assert!(events.iter().any(|event| matches!(event, ServerWsMessage::AgentRunFailed(failure)
+                if failure.error == "Synthetic startup failure")));
+            assert!(!events.iter().any(|event| matches!(event, ServerWsMessage::ChatMessages(_))));
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn clears_the_previous_failure_when_input_is_accepted_while_processing_stays_idle() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            fixture.initialize_empty_view();
+            let chat = chat_id(CHAT).unwrap();
+            fixture.wiring.queue_failure(
+                chat.clone(),
+                "Synthetic old failure".into(),
+                TurnEventMetadata::default(),
+                fixture.clock.clone(),
+            );
+            idle(&fixture).await;
+            assert_eq!(
+                fixture.wiring.deps.metadata.get_run_outcome(&chat),
+                Some(ChatRunOutcome::Failed)
+            );
+            let cursor = fixture.events.borrow().len();
+            fixture
+                .coordinator
+                .create_chat_queue_entry(CHAT, "Synthetic accepted input".into(), None)
+                .await
+                .unwrap();
+            assert_eq!(fixture.wiring.deps.metadata.get_run_outcome(&chat), None);
+            idle(&fixture).await;
+            assert!(matches!(&fixture.events.borrow()[cursor..],
+                [ServerWsMessage::ChatActivityUpdated(activity)]
+                    if activity.chat_id == CHAT && activity.activity_status.is_none()));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retains_pre_adoption_run_authority_when_an_existing_chat_settles() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            assert!(fixture.store.current_view(CHAT).unwrap().is_none());
+            let reservation = fixture
+                .coordinator
+                .reserve_direct_turn(
+                    CHAT,
+                    &TurnIdentity {
+                        turn_id: Some(TURN.into()),
+                        client_request_id: None,
+                    },
+                )
+                .unwrap();
+            fixture
+                .coordinator
+                .release_direct_turn(&reservation)
+                .await
+                .unwrap();
+            fixture.initialize_empty_view();
+            let chat = chat_id(CHAT).unwrap();
+            let metadata = &fixture.wiring.deps.metadata;
+            assert!(
+                metadata
+                    .capture_failure_attempt(&chat, Some("older-turn"))
+                    .is_none()
+            );
+            let attempt = metadata.capture_failure_attempt(&chat, Some(TURN));
+            assert!(metadata.record_failed_attempt(attempt.as_ref()));
+            idle(&fixture).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn forgets_activity_for_failed_starts_that_never_registered_a_chat() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            for missing in ["1000000000000002", "1000000000000003", "1000000000000004"] {
+                assert!(!fixture.wiring.deps.registry.has_chat(missing));
+                let reservation = fixture
+                    .coordinator
+                    .reserve_direct_turn(
+                        missing,
+                        &TurnIdentity {
+                            turn_id: Some(TURN.into()),
+                            client_request_id: None,
+                        },
+                    )
+                    .unwrap();
+                fixture
+                    .coordinator
+                    .fail_direct_turn(&reservation)
+                    .await
+                    .unwrap();
+                assert!(!fixture.coordinator.owns_execution(missing));
+                fixture
+                    .store
+                    .initialize_current_view(
+                        missing,
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &[],
+                        },
+                    )
+                    .unwrap();
+                let metadata = &fixture.wiring.deps.metadata;
+                // An abandoned reservation must not fence a subsequent view's first activity.
+                assert!(
+                    metadata
+                        .capture_failure_attempt(&chat_id(missing).unwrap(), Some("later-turn"))
+                        .is_some()
+                );
+            }
+            idle(&fixture).await;
+            assert!(fixture.events.borrow().is_empty());
+        })
+        .await;
+}
+
+async fn settle_reserved_attempt(fixture: &Fixture, id: &str) {
+    let reservation = fixture
+        .coordinator
+        .reserve_direct_turn(
+            CHAT,
+            &TurnIdentity {
+                turn_id: Some(id.into()),
+                client_request_id: None,
+            },
+        )
+        .unwrap();
+    fixture
+        .coordinator
+        .release_direct_turn(&reservation)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn records_a_failure_for_a_run_that_executed_while_later_input_was_queued() {
+    LocalSet::new()
+        .run_until(async {
+            for from_agent in [false, true] {
+                let workspace = tempfile::tempdir().unwrap();
+                let fixture = Fixture::open(workspace.path()).await;
+                fixture.initialize_empty_view();
+                settle_reserved_attempt(&fixture, TURN).await;
+                fixture
+                    .coordinator
+                    .create_chat_queue_entry(CHAT, "Synthetic later input".into(), None)
+                    .await
+                    .unwrap();
+                report_failure(&fixture, from_agent, TURN, "Synthetic failure").await;
+                idle(&fixture).await;
+                let chat = chat_id(CHAT).unwrap();
+                assert_eq!(
+                    fixture.wiring.deps.metadata.get_run_outcome(&chat),
+                    Some(ChatRunOutcome::Failed)
+                );
+                assert_eq!(last_activity(&fixture), Some(ChatActivityStatus::Error));
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_a_failure_for_a_run_superseded_by_a_later_start() {
+    LocalSet::new()
+        .run_until(async {
+            for from_agent in [false, true] {
+                let workspace = tempfile::tempdir().unwrap();
+                let fixture = Fixture::open(workspace.path()).await;
+                fixture.initialize_empty_view();
+                settle_reserved_attempt(&fixture, TURN).await;
+                settle_reserved_attempt(&fixture, "later-turn").await;
+                report_failure(&fixture, from_agent, TURN, "Synthetic stale failure").await;
+                idle(&fixture).await;
+                assert_eq!(
+                    fixture
+                        .wiring
+                        .deps
+                        .metadata
+                        .get_run_outcome(&chat_id(CHAT).unwrap()),
+                    None
+                );
+                assert_ne!(last_activity(&fixture), Some(ChatActivityStatus::Error));
+            }
+        })
+        .await;
+}
+
+fn last_activity(fixture: &Fixture) -> Option<ChatActivityStatus> {
+    fixture
+        .events
+        .borrow()
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            ServerWsMessage::ChatActivityUpdated(activity) if activity.chat_id == CHAT => {
+                Some(activity.activity_status)
+            }
+            _ => None,
+        })
+        .flatten()
+}
+
+#[tokio::test]
+async fn keeps_stop_behind_transcript_fanout_with_multiple_synchronous_observers() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open_with_coordinator_reservations(workspace.path()).await;
+            let observers = Rc::new(RefCell::new(Vec::new()));
+            let _subscriptions = ["first", "second"].map(|name| {
+                let observers = observers.clone();
+                fixture
+                    .agents
+                    .subscribe_transcript_commits(Rc::new(move |_| {
+                        observers.borrow_mut().push(name);
+                        ListenerWork::Synchronous(Ok(()))
+                    }))
+            });
+            fixture.accept_run().await;
+            let reservation = fixture
+                .coordinator
+                .reserve_direct_turn(
+                    CHAT,
+                    &TurnIdentity {
+                        turn_id: Some(TURN.into()),
+                        client_request_id: Some(REQUEST.into()),
+                    },
+                )
+                .unwrap();
+            idle(&fixture).await;
+            fixture.events.borrow_mut().clear();
+            let release = fixture.commit_row().await;
+            assert_eq!(*observers.borrow(), ["first", "second"]);
+
+            let stopped = timeout(WAIT, fixture.coordinator.stop_active_turn(CHAT))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(stopped.outcome, ChatStopOutcome::InterruptRequested);
+            assert!(reservation.execution_admission.signal().is_cancelled());
+            assert!(fixture.events.borrow().is_empty());
+            release.send(()).unwrap();
+            idle(&fixture).await;
+
+            let events = fixture.events.borrow();
+            let rows = events
+                .iter()
+                .position(|event| matches!(event, ServerWsMessage::ChatMessages(_)))
+                .unwrap();
+            let stopped = events
+                .iter()
+                .position(|event| {
+                    matches!(event, ServerWsMessage::ChatSessionStopped(stopped)
+            if stopped.chat_id == CHAT)
+                })
+                .unwrap();
+            let idle = events
+                .iter()
+                .rposition(|event| {
+                    matches!(event, ServerWsMessage::ChatProcessingUpdated(phase)
+            if phase.chat_id == CHAT && phase.phase.is_none())
+                })
+                .unwrap();
+            assert!(rows < stopped && stopped < idle);
         })
         .await;
 }

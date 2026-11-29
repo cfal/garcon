@@ -398,6 +398,7 @@ impl Fixture {
         .await;
         let wiring = ServerEventWiring::new(ServerEventWiringDeps {
             registry,
+            ledger: ledger.clone(),
             metadata,
             processing: Rc::new(ChatProcessingActivity {
                 running: processing.clone(),
@@ -451,7 +452,7 @@ impl Fixture {
             )
             .unwrap();
         let subscriptions = [
-            wiring.wire_transcript(&agents, &ledger),
+            wiring.wire_transcript(&agents),
             execution_events,
             agents.bind_transcript_commits(&ledger, commands.clone()),
         ];
@@ -469,6 +470,20 @@ impl Fixture {
             clock,
             subscriptions,
         }
+    }
+
+    fn initialize_empty_view(&self) -> garcon_ledger::contracts::TranscriptViewId {
+        self.store
+            .initialize_current_view(
+                CHAT,
+                InitializeViewInput {
+                    view_id: None,
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap()
+            .view_id
     }
 
     async fn commit_row(&self) -> oneshot::Sender<()> {
@@ -491,22 +506,12 @@ impl Fixture {
             }
             TranscriptCommitWork::Complete(Ok(()))
         }));
-        let view = self
-            .store
-            .initialize_current_view(
-                CHAT,
-                InitializeViewInput {
-                    view_id: None,
-                    content_start_ordinal: 1,
-                    rows: &[],
-                },
-            )
-            .unwrap();
+        let view_id = self.initialize_empty_view();
         self.ledger
             .append_chat_row(
                 CHAT,
                 AppendChatRowInput {
-                    view_id: &view.view_id,
+                    view_id: &view_id,
                     client_message_id: "row-1",
                     presentation: &CliPresentation::Info,
                     format: CliRowFormat::Plain,
@@ -574,10 +579,7 @@ async fn releasing_event_subscriptions_stops_fanout_while_the_sources_stay_live(
                     .unwrap();
             };
             append("observed");
-            fixture
-                .wiring
-                .capture_commit_fanout(&fixture.ledger, CHAT)
-                .await;
+            fixture.wiring.capture_commit_fanout(CHAT).await;
             fixture.agents.events().publish_session(CHAT).await;
             assert!(
                 fixture
@@ -598,10 +600,7 @@ async fn releasing_event_subscriptions_stops_fanout_while_the_sources_stay_live(
             drop((transcript, execution));
             fixture.events.borrow_mut().clear();
             append("unobserved");
-            fixture
-                .wiring
-                .capture_commit_fanout(&fixture.ledger, CHAT)
-                .await;
+            fixture.wiring.capture_commit_fanout(CHAT).await;
             fixture.agents.events().publish_session(CHAT).await;
             fixture.wiring.wait_for_idle().await.unwrap();
             assert!(fixture.events.borrow().is_empty());
@@ -666,7 +665,7 @@ async fn command_projection_waits_for_prior_commit_fanout_but_not_later_commits(
                 TranscriptCommitWork::Complete(Ok(()))
             }));
             append("before-projection");
-            let mut before_projection = fixture.wiring.capture_commit_fanout(&fixture.ledger, CHAT);
+            let mut before_projection = fixture.wiring.capture_commit_fanout(CHAT);
             assert!(futures::poll!(&mut before_projection).is_pending());
             dispatch.await.unwrap();
             drop(off);
@@ -684,10 +683,7 @@ async fn command_projection_waits_for_prior_commit_fanout_but_not_later_commits(
             };
             assert_eq!(published_rows(), 1);
             later.send(()).unwrap();
-            fixture
-                .wiring
-                .capture_commit_fanout(&fixture.ledger, CHAT)
-                .await;
+            fixture.wiring.capture_commit_fanout(CHAT).await;
             assert_eq!(published_rows(), 2);
         })
         .await;

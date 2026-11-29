@@ -1,18 +1,14 @@
 //! Runs the production worker with synthetic provider facets in integration tests.
 
 use super::*;
-use garcon_interface::{
-    host::AgentHost, integration::AGENT_INTEGRATION_API_VERSION, resources::AgentResourceScope,
-};
+use garcon_interface::{host::AgentHost, integration::AGENT_INTEGRATION_API_VERSION};
 
 struct FixtureClass<'a, F> {
     id: &'a str,
     create: Cell<Option<F>>,
 }
 
-impl<F: FnOnce(AgentResourceScope) -> AgentIntegration> AgentIntegrationClass
-    for FixtureClass<'_, F>
-{
+impl<F: FnOnce(AgentHost) -> AgentIntegration> AgentIntegrationClass for FixtureClass<'_, F> {
     fn integration_id(&self) -> &str {
         self.id
     }
@@ -22,7 +18,7 @@ impl<F: FnOnce(AgentResourceScope) -> AgentIntegration> AgentIntegrationClass
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
-        self.create.take().unwrap()(host.scope)
+        self.create.take().unwrap()(host)
     }
 }
 
@@ -32,6 +28,13 @@ pub struct WorkerFixture {
     gateway: RefCell<Option<CliGateway>>,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct WorkerFixtureRelayOptions {
+    pub grace_ms: Option<u64>,
+    pub superseded_grace_ms: Option<u64>,
+    pub retained_bytes: Option<usize>,
+}
+
 impl WorkerFixture {
     pub fn start(
         link: Rc<WebSocketLink>,
@@ -39,8 +42,8 @@ impl WorkerFixture {
         project: &str,
         environment: ChildEnvironment,
         integration_id: &str,
-        grace_ms: Option<u64>,
-        create: impl FnOnce(AgentResourceScope) -> AgentIntegration,
+        relay: WorkerFixtureRelayOptions,
+        create: impl FnOnce(AgentHost) -> AgentIntegration,
     ) -> ExecutorResult<Self> {
         let mut worker = Worker::new(
             link.clone(),
@@ -48,9 +51,11 @@ impl WorkerFixture {
             project.into(),
             environment.clone(),
         );
-        if let Some(ms) = grace_ms {
-            Rc::get_mut(&mut worker).unwrap().relay = ProducerRelay::with_test_grace(ms);
-        }
+        Rc::get_mut(&mut worker).unwrap().relay = ProducerRelay::with_test_limits(
+            relay.grace_ms,
+            relay.superseded_grace_ms,
+            relay.retained_bytes,
+        );
         let class = FixtureClass {
             id: integration_id,
             create: Cell::new(Some(create)),
@@ -64,8 +69,18 @@ impl WorkerFixture {
                 child_environment: Some(environment),
                 integrations: Some(ExecutorIntegrationOptions {
                     workspace_dir: project.into(),
-                    resolve_credential: Rc::new(|_| {
-                        Box::pin(async { Err("Unexpected fixture credential request".into()) })
+                    resolve_credential: Rc::new({
+                        let worker = Rc::downgrade(&worker);
+                        move |request| {
+                            let connection = worker.upgrade().and_then(|worker| {
+                                worker
+                                    .serving
+                                    .borrow()
+                                    .as_ref()
+                                    .map(|serving| serving.connection.clone())
+                            });
+                            Box::pin(resolve_credential(connection, request))
+                        }
                     }),
                 }),
             },
@@ -101,6 +116,18 @@ impl WorkerFixture {
         .await?;
         self.gateway.replace(Some(gateway));
         Ok(())
+    }
+
+    pub fn journal_size(&self) -> usize {
+        self.worker.journal.size()
+    }
+
+    pub fn running_journaled_calls(&self) -> usize {
+        self.worker.journal.running()
+    }
+
+    pub fn relay_binding_count(&self) -> usize {
+        self.worker.relay.test_binding_count()
     }
 
     pub async fn dispose(self) {

@@ -2,14 +2,19 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_contract::git_error::GitServiceError;
+use garcon_interface::errors::{
+    AGENT_INTEGRATION_ERROR_CODES, AgentCallError, AgentDeliveryOutcome, AgentIntegrationError,
+};
 use garcon_js::json::{Opaque, parse};
-use garcon_link::limits::RPC_CALL_LIMIT;
+use garcon_link::limits::{PRIMARY_SMALL_RPC_BYTES, RPC_CALL_LIMIT};
 use garcon_link::message_session::{MessageSessionAttachment, SessionError, SessionSocket};
 use garcon_link::rpc::{
     ExecutorRpc, ExecutorRpcContinuity, ParkedRpcCalls, RpcCallOptions, RpcResult, RpcTimeout,
 };
 use garcon_link::rpc_admission::RpcAdmissionBudgets;
+use garcon_link::rpc_lane::RpcLane;
 use garcon_link::session_transport::{SessionTransport, SessionTransportOptions};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -73,6 +78,161 @@ fn rpc_with_parked(id: &str, parked: Option<Rc<ParkedRpcCalls>>) -> Rc<ExecutorR
             ..ExecutorRpcContinuity::default()
         },
     )
+}
+
+#[tokio::test]
+async fn every_provider_code_is_accepted_with_and_without_a_delivery_outcome() {
+    LocalSet::new()
+        .run_until(async {
+            let rpc = rpc();
+            let wire = Rc::new(Wire::default());
+            let peer = rpc.transport.attach(wire.clone()).unwrap();
+            for code in AGENT_INTEGRATION_ERROR_CODES {
+                for with_outcome in [false, true] {
+                    let pending = rpc.call(
+                        "test",
+                        "execution.runningSessions",
+                        Opaque::from_value(Value::Null),
+                        Default::default(),
+                    );
+                    let mut error =
+                        json!({"code":code.as_str(), "message":"Synthetic failure", "retryable":false});
+                    if with_outcome {
+                        error["outcome"] = json!("rejected");
+                    }
+                    peer.receive(
+                        json!({"type":"error","id":wire.latest_id(),"error":error}).to_string(),
+                    );
+                    let error = within(pending).await.unwrap_err();
+                    let provider = if with_outcome {
+                        let call = error.downcast_ref::<AgentCallError>().unwrap();
+                        assert_eq!(call.outcome, AgentDeliveryOutcome::Rejected);
+                        &**call
+                    } else {
+                        error.downcast_ref::<AgentIntegrationError>().unwrap()
+                    };
+                    assert_eq!(
+                        (provider.code, provider.message.as_str(), provider.retryable),
+                        (*code, "Synthetic failure", false)
+                    );
+                    assert!(rpc.transport.connected());
+                }
+            }
+            rpc.transport.close(None);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn malformed_provider_errors_retire_the_endpoint_and_settle_its_caller() {
+    LocalSet::new()
+        .run_until(async {
+            for fields in [
+                json!({"code":"NOT_A_PROVIDER_CODE"}),
+                json!({"code":123}),
+                json!({"code":"toString"}),
+                json!({"code":"PROVIDER_FAILURE","domain":"unknown"}),
+                json!({"code":"PROVIDER_FAILURE","domain":null}),
+            ] {
+                let rpc = rpc();
+                let wire = Rc::new(Wire::default());
+                let peer = rpc.transport.attach(wire.clone()).unwrap();
+                let pending = rpc.call(
+                    "test",
+                    "execution.runningSessions",
+                    Opaque::from_value(Value::Null),
+                    Default::default(),
+                );
+                let mut error = fields.as_object().unwrap().clone();
+                error.insert("message".into(), json!("Synthetic failure"));
+                error.insert("retryable".into(), json!(false));
+                peer.receive(
+                    json!({"type":"error","id":wire.latest_id(),"error":error}).to_string(),
+                );
+                let error = within(pending).await.unwrap_err();
+                assert_eq!(
+                    as_agent_call_error(error.as_ref()).unwrap().outcome,
+                    AgentDeliveryOutcome::Unknown
+                );
+                assert!(!rpc.transport.connected(), "{fields}");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn primary_small_call_caps_preserve_git_and_cli_mutation_error_contracts_over_rpc() {
+    LocalSet::new().run_until(async {
+        let primary = endpoint(RpcLane::Primary);
+        let wire = Rc::new(Wire::default());
+        let peer = primary.transport.attach(wire.clone()).unwrap();
+        let large = "x".repeat(PRIMARY_SMALL_RPC_BYTES);
+        primary.handle(Rc::new({
+            let large = large.clone();
+            move |_, _, _, _| {
+                let reply = json!({"large":large});
+                Box::pin(async move { Ok(Some(Opaque::from_value(reply))) })
+            }
+        }));
+        let request = Opaque::from_value(json!({"input":{"projectPath":large},"budgetMs":1000}));
+        let error = primary.call("", "git.getQuickSummary", request, Default::default()).await.unwrap_err();
+        let error = error.downcast_ref::<GitServiceError>().unwrap();
+        assert_eq!(error.code.as_str(), "GIT_REQUEST_TOO_LARGE");
+        assert!(wire.sent.borrow().is_empty());
+        for (index, (method, request, code)) in [
+            ("git.getQuickSummary", json!({"input":{"projectPath":"/project"},"budgetMs":1000}), "GIT_RESULT_TOO_LARGE"),
+            ("controllerCli.request", json!({"expectedServerInstanceId":"synthetic","http":{"operation":"POST /api/v1/chats/stop","query":[],"body":{}}}), "CLI_OUTCOME_UNKNOWN"),
+            ("controllerCli.describe", Value::Null, "CLI_RESULT_TOO_LARGE"),
+        ].into_iter().enumerate() {
+            let id = format!("incoming-{index}");
+            peer.receive(json!({
+                "type":"request", "id":id, "seq":index+1, "integrationId":"", "method":method, "request":request
+            }).to_string());
+            within(async {
+                while wire.sent.borrow().len() <= index {
+                    yield_now().await;
+                }
+            }).await;
+            let frames = wire.sent.borrow();
+            assert_eq!(frames[index]["type"], "error");
+            assert_eq!(frames[index]["id"], id);
+            assert_eq!(frames[index]["error"]["code"], code);
+        }
+        assert!(primary.transport.connected());
+        primary.transport.close(None);
+    }).await;
+}
+
+fn endpoint(lane: RpcLane) -> Rc<ExecutorRpc> {
+    ExecutorRpc::new(
+        SessionTransport::new(
+            format!("{lane:?}"),
+            "peer".into(),
+            Rc::new(|_| {}),
+            SessionTransportOptions {
+                lane,
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+        ExecutorRpcContinuity::default(),
+    )
+}
+
+#[tokio::test]
+async fn a_primary_only_frame_retires_only_the_bulk_endpoint() {
+    LocalSet::new()
+        .run_until(async {
+            let primary = endpoint(RpcLane::Primary);
+            let bulk = endpoint(RpcLane::Bulk);
+            let _primary_peer = primary.transport.attach(Rc::new(Wire::default())).unwrap();
+            let bulk_peer = bulk.transport.attach(Rc::new(Wire::default())).unwrap();
+            bulk_peer.receive(json!({"type":"producer-ack","acknowledgements":[]}).to_string());
+            assert!(!bulk.transport.connected());
+            assert!(primary.transport.connected());
+            primary.transport.close(None);
+        })
+        .await;
 }
 
 #[derive(Clone, Copy, Debug)]

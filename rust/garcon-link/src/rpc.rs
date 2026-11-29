@@ -618,6 +618,9 @@ impl RpcJournalOwner for JournalOwner {
     }
 }
 
+#[cfg(feature = "test-support")]
+type TestBeforeCall = Rc<dyn Fn(&str, &RpcCallOptions)>;
+
 pub struct ExecutorRpc {
     pub transport: Rc<SessionTransport>,
     parked: Option<Rc<ParkedRpcCalls>>,
@@ -628,9 +631,13 @@ pub struct ExecutorRpc {
     new_id: Rc<dyn Fn() -> String>,
     activity: Option<Rc<ActivityTracker>>,
     log: ScopedLogger,
+    #[cfg(test)]
+    test_logger: RefCell<Option<Rc<dyn Logger>>>,
     message_subscription: RefCell<Option<Subscription>>,
     owned_subscriptions: RefCell<Vec<Subscription>>,
     state: RefCell<State>,
+    #[cfg(feature = "test-support")]
+    test_before_call: RefCell<Option<TestBeforeCall>>,
 }
 
 impl ExecutorRpc {
@@ -673,9 +680,13 @@ impl ExecutorRpc {
                 .unwrap_or_else(|| Rc::new(|| uuid::Uuid::new_v4().to_string())),
             activity: continuity.activity,
             log: create_logger("executor-rpc"),
+            #[cfg(test)]
+            test_logger: RefCell::default(),
             message_subscription: RefCell::default(),
             owned_subscriptions: RefCell::default(),
             state: RefCell::new(State::new(continuity.recovering)),
+            #[cfg(feature = "test-support")]
+            test_before_call: RefCell::default(),
         });
         let weak = Rc::downgrade(&rpc);
         let unsubscribe = rpc
@@ -856,6 +867,11 @@ impl ExecutorRpc {
         await_reply(self.start_call(integration_id, method, request, None, options))
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn set_test_before_call(&self, hook: TestBeforeCall) {
+        self.test_before_call.replace(Some(hook));
+    }
+
     /// Sends a reverse CLI request without normalizing away its body escapes.
     pub fn call_controller_cli_raw(
         self: &Rc<Self>,
@@ -884,6 +900,13 @@ impl ExecutorRpc {
         options: RpcCallOptions,
     ) -> Result<oneshot::Receiver<RpcResult>, SessionError> {
         use AgentDeliveryOutcome::NotDispatched;
+        #[cfg(feature = "test-support")]
+        {
+            let hook = self.test_before_call.borrow().clone();
+            if let Some(hook) = hook {
+                hook(method, &options);
+            }
+        }
         let timeout = match options.timeout {
             RpcTimeout::Default => Some(DEFAULT_RPC_TIMEOUT_MS),
             RpcTimeout::None => None,
@@ -1703,7 +1726,12 @@ impl ExecutorRpc {
 
     fn log_failure(&self, frame: &ExecutorRpcRequest, error: &(dyn Error + 'static)) {
         if is_parse_error(error) {
-            self.log.warn(&format!(
+            let logger: &dyn Logger = &self.log;
+            #[cfg(test)]
+            let test_logger = self.test_logger.borrow().clone();
+            #[cfg(test)]
+            let logger = test_logger.as_deref().unwrap_or(logger);
+            logger.warn(&format!(
                 "Executor call failed on malformed data: {}",
                 json!({
                     "callId": frame.id, "integrationId": frame.integration_id, "method": frame.method,
@@ -1880,6 +1908,87 @@ mod tests {
         *to_worker.outgoing.borrow_mut() = Some(Rc::new(worker_endpoint));
         *to_controller.outgoing.borrow_mut() = Some(Rc::new(controller_endpoint));
         (controller, worker)
+    }
+
+    #[derive(Default)]
+    struct Warnings(RefCell<Vec<String>>);
+
+    impl Logger for Warnings {
+        fn debug(&self, _: &str) {}
+        fn info(&self, _: &str) {}
+        fn warn(&self, line: &str) {
+            self.0.borrow_mut().push(line.to_owned());
+        }
+        fn error(&self, _: &str) {}
+    }
+
+    #[tokio::test]
+    async fn provider_parse_failures_are_sanitized_and_logged_only_at_the_throwing_rpc() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                for method in ["singleQuery.run", "execution.start"] {
+                    let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
+                    let (controller, worker) = pair(
+                        "synthetic",
+                        RpcLane::Primary,
+                        ExecutorRpcContinuity {
+                            parked: Some(Rc::default()),
+                            new_id: Some(Rc::new(|| "synthetic-call".into())),
+                            ..Default::default()
+                        },
+                        ExecutorRpcContinuity {
+                            journal: Some(journal.clone()),
+                            ..Default::default()
+                        },
+                    );
+                    let controller_log = Rc::new(Warnings::default());
+                    let worker_log = Rc::new(Warnings::default());
+                    controller.test_logger.replace(Some(controller_log.clone()));
+                    worker.test_logger.replace(Some(worker_log.clone()));
+                    worker.handle(Rc::new(|_, _, _, _| {
+                        Box::pin(async {
+                            let error = parse(r#"{"value": SYNTHETIC_SENTINEL}"#).unwrap_err();
+                            Err(Rc::new(error) as SessionError)
+                        })
+                    }));
+                    let error = controller
+                        .call(
+                            "synthetic-agent",
+                            method,
+                            Opaque::from_value(Value::Null),
+                            Default::default(),
+                        )
+                        .await
+                        .unwrap_err();
+                    let failure = error.downcast_ref::<AgentIntegrationError>().unwrap();
+                    assert_eq!(failure.code, AgentIntegrationErrorCode::PROVIDER_FAILURE);
+                    assert_eq!(failure.message, "Malformed data");
+                    assert!(controller_log.0.borrow().is_empty());
+                    let log = worker_log.0.borrow();
+                    let [message] = log.as_slice() else {
+                        panic!("expected one redacted RPC warning: {log:?}");
+                    };
+                    let detail = parse(
+                        message
+                            .strip_prefix("Executor call failed on malformed data: ")
+                            .unwrap(),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        detail,
+                        json!({
+                            "callId": "synthetic-call", "integrationId": "synthetic-agent",
+                            "method": method, "reason": "Malformed data"
+                        })
+                    );
+                    assert!(!message.contains("SYNTHETIC_SENTINEL"));
+                    assert!(controller.transport.connected());
+                    controller.transport.close(None);
+                    worker.transport.close(None);
+                    journal.dispose();
+                }
+            })
+            .await;
     }
 
     #[tokio::test]

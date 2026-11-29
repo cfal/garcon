@@ -19,11 +19,13 @@ use garcon_contract::{
 use garcon_js::Number;
 use garcon_ledger::{
     contracts::{
-        LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptView, transcript_view_id,
+        LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptView,
+        transcript_view_id,
     },
     errors::LedgerError,
     sqlite_operations::LedgerResult,
     store::{TranscriptLedgerStore, TranscriptReadSignal},
+    ticket_outcome_query::TICKET_OUTCOME_QUERY_SQL,
     view_reader::{
         TranscriptHistoryUnavailableError, TranscriptViewAdoption, TranscriptViewReader,
     },
@@ -333,6 +335,88 @@ async fn ticket_source_resolution_does_not_adopt_a_missing_or_replaced_view() {
         TicketSourceResolution::TranscriptReloaded {
             chat_id: CHAT_ID.into()
         }
+    );
+}
+
+#[test]
+fn finds_only_exact_correlation_deterministically_without_scanning_or_changing_source_facts() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    let outcome = |view: &str, ordinal| {
+        LedgerRowDraft {
+        at: AT.into(), provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: "Synthetic ticket outcome".into(),
+            detail: LedgerNoticeDetail::Other(json!({
+                "type":"ticket-command-outcome", "command":"create", "ref":"synthetic", "status":"ok",
+                "ticketId":"G-1", "revision":1, "requestViewId":view, "requestOrdinal":ordinal
+            }).into()),
+        },
+    }
+    };
+    initialize(
+        &store,
+        CHAT_ID,
+        VIEW,
+        &[
+            notice("Synthetic private request"),
+            outcome("wrong-view", 1),
+            outcome(VIEW, 2),
+            outcome(VIEW, 1),
+            outcome(VIEW, 1),
+        ],
+    );
+    let reader = reader(&store);
+    let source = TicketSource {
+        chat_id: CHAT_ID.into(),
+        transcript_view_id: VIEW.into(),
+        ordinal: 1,
+    };
+    let before = store.current_rows(CHAT_ID).unwrap();
+    assert_eq!(
+        reader.resolve_ticket_source(&source, None).unwrap(),
+        TicketSourceResolution::Found {
+            target: TicketSource {
+                ordinal: 4,
+                ..source.clone()
+            },
+        }
+    );
+    assert_eq!(source.ordinal, 1);
+    assert_eq!(
+        reader
+            .resolve_ticket_source(
+                &TicketSource {
+                    ordinal: 99,
+                    ..source
+                },
+                None
+            )
+            .unwrap(),
+        TicketSourceResolution::OutcomeUnavailable {
+            chat_id: CHAT_ID.into()
+        }
+    );
+    assert_eq!(store.current_rows(CHAT_ID).unwrap(), before);
+
+    let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
+    let mut explain = db
+        .prepare(&format!("EXPLAIN QUERY PLAN {TICKET_OUTCOME_QUERY_SQL}"))
+        .unwrap();
+    let plan: Vec<String> = explain
+        .query_map(rusqlite::params![VIEW, VIEW, 1], |row| row.get(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        plan.iter().any(|detail| detail.starts_with(
+            "SEARCH transcript_rows USING INDEX transcript_ticket_outcome_correlation"
+        ))
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|detail| detail.starts_with("SCAN transcript_rows"))
     );
 }
 

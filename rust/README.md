@@ -495,8 +495,9 @@ ports:
 - `Original file` is the repository path of a `*.test.*` or `*.spec.*` file
   under `server/**/__tests__`, `server-agents/**/__tests__`,
   `common/__tests__` or `cli/__tests__`. It appears in exactly one table.
-- `Tests` is the number of declarations in the file; an `it.each` table counts
-  once. The checker recounts the file, so the row changes with it.
+- `Tests` is the number of declarations in the file: a call or a tagged
+  template of `test` or `it`, an `it.each` table once. The checker recounts
+  the file, so the row changes with it.
 - `Status` is `tests` (Rust tests), `recording` (a directory under
   `tests/cases`), `suite` (an integration or scripted suite), `not applicable`
   (with the reason), or `unreviewed`, the state a row starts in.
@@ -510,10 +511,13 @@ counts of every table:
 bun test ./rust/parity/src/__tests__/unit-coverage.test.ts
 ```
 
-It fails when a file has no row or has two, when a row names a file that does
-not exist, when the `Tests` count is stale, and on a malformed row. A new
-original test file fails it until it has a row; a moved test takes its row
-along. The checker reads the path and the count of a row; what the `Coverage`
+It fails when a file has no row or has more than one, whatever the other rows
+say, when a row names a file that does not exist, when the `Tests` count is
+stale, and on a malformed row: the separator and every row need exactly the
+four columns. A new original test file fails it until it has a row; a moved
+test takes its row along. Every table in a file is read, and a row left
+without its header is a problem, so a merge that keeps two copies of a table
+fails. The checker reads the path and the count of a row; what the `Coverage`
 cell claims is the owner's statement.
 
 Rows start in the table of the crate that owns the original's directory. An
@@ -568,9 +572,8 @@ bun ../rust/parity/compare-junit.ts /tmp/original.xml /tmp/front-door.xml
 grep -c ^diverge /tmp/shadow.log
 ```
 
-A suite that fails under both controllers is not a parity failure, but it is
-not evidence either; only tests that pass under the original count toward the
-comparison.
+A test that fails or skips under both controllers is reported separately;
+neither is a passing parity result. Shared failures fail the gate.
 
 ## Harness modes
 
@@ -590,9 +593,9 @@ bun rust/parity/quadrants.ts --original original.xml --rust-worker rust-worker.x
 ```
 
 Use JUnit reports from corresponding runs of the same tests and lanes. The
-quadrant report lists outcome mismatches, including missing tests, and counts
-shared failures separately within the matching outcomes. It exits 1 on any
-mismatch.
+quadrant report lists outcome mismatches, including missing tests, and keeps
+shared failures and skips out of the passing totals. It exits 1 on any
+mismatch or shared failure.
 
 Both JUnit comparers keep file, classname, and test name as the identity. If
 Bun emits the same title for several parameterized cases, the comparers pair
@@ -620,12 +623,25 @@ use the same command: select `--lanes local` with `tests/e2e` or `tests/chromium
 after building the SPA and installing the pinned browsers and their system
 dependencies as in the integration-test workflow.
 
+For a lift evidence run, pass `--evidence <full commit SHA>` of the source and
+binaries under test. The runner writes the report to `rust/parity/evidence/<SHA>/`
+even when outcomes differ; `--report` then names the Markdown file in that
+directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
+build-machine mirror has no `.git`. Pull the evidence directory back through
+the wrapper and commit the reports, not the raw test logs or temporary JUnit files.
+
 Each file runs in a separate Bun process on each stack with concurrency one.
 Server files use the same lane setup as the regular integration runner.
-The report names missing or changed test outcomes and counts shared test
-failures separately; shared failures do not prove parity. The runner exits 1
-on differences or incomplete suite runs and 2 on an invalid invocation or
-setup error. [`suite-original-only.json`](parity/suite-original-only.json)
+The report names missing or changed outcomes, shared failures, and shared
+skips. To count as equal, a file must have comparable tests, all passing, and
+both sides must have launched at least one component under comparison. The
+fixtures log controller, worker, and CLI launches, so an unchanged original
+controller cannot count as evidence for a worker-only comparison. If a file
+runs but has no paired launch, it is listed separately with its [native test
+counterpart](parity/suite-native-counterparts.json) or `none`. Differences,
+shared failures, incomplete suite runs, and missing counterparts exit 1;
+invalid invocation or setup errors exit 2.
+[`suite-original-only.json`](parity/suite-original-only.json)
 lists exact JUnit identities for original-only controller tests, with the
 reason and native test source. These cases still run, but only the listed
 passing original occurrences are reported separately from the parity counts.
@@ -720,6 +736,25 @@ Trace recording is off unless that variable is set.
 bun rust/parity/cli.ts traces record --suite integration-tests/tests/server/tickets.test.ts --out "$HOME/tmp/golden"
 (cd integration-tests && GARCON_TEST_TRACE_DIR="$HOME/tmp/run" bun test --max-concurrency=1 tests/server/tickets.test.ts)
 bun rust/parity/cli.ts traces compare "$HOME/tmp/golden" "$HOME/tmp/run"
+```
+
+The suite runner checks committed broadcast goldens under
+`rust/parity/suite-traces/<lane>/` for each selected file and stack. Record
+these with `traces record --broadcasts-only` and the matching execution lane;
+the projection retains broadcast payloads and the per-chat order of row,
+processing, and terminal events, without HTTP bodies or direct replies. A
+missing trace or different broadcast fails the suite comparison, except for
+the exact first divergences in [the open trace regression list](parity/suite-trace-regressions.json).
+These are not approved differences or passing parity. A changed divergence or
+an entry whose trace now matches fails the suite comparison too. Exclusions
+and open regressions are counted separately in the same outcome report.
+
+To replay one trace on the Rust controller and see adjacent events on both
+sides of the first divergence:
+
+```bash
+bun rust/parity/cli.ts traces replay --suite tests/server/chat-lifecycle.test.ts \
+  --test 'chat lifecycle > preserves provider context across direct turns'
 ```
 
 Recordings use two sequential runs with the pinned Bun and the original
