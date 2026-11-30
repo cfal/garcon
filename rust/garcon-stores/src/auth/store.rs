@@ -1,9 +1,10 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::io;
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
+use garcon_base::event_loop::microtask_hop;
 use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
@@ -146,6 +147,14 @@ pub struct AuthWriteFailure {
     pub renamed: bool,
 }
 
+struct PendingWrite<'a>(&'a Cell<bool>);
+
+impl Drop for PendingWrite<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 #[async_trait::async_trait(?Send)]
 pub trait AuthWriter {
     async fn write(&self, path: &str, value: &Value) -> Result<(), AuthWriteFailure>;
@@ -183,6 +192,7 @@ pub struct AuthAccountStore {
     state: RefCell<StoredState>,
     lock: KeyedLock,
     writer: Rc<dyn AuthWriter>,
+    write_in_flight: Cell<bool>,
     clock: Rc<dyn Clock>,
     listeners: ListenerSet<AuthListener>,
     logger: ScopedLogger,
@@ -235,6 +245,7 @@ impl AuthAccountStore {
             }),
             lock: KeyedLock::new(),
             writer,
+            write_in_flight: Cell::new(false),
             clock,
             listeners: ListenerSet::default(),
             logger: create_logger("auth:store"),
@@ -246,7 +257,14 @@ impl AuthAccountStore {
     }
 
     pub async fn snapshot(&self) -> Result<Rc<AuthSnapshot>, DomainError> {
-        tokio::task::yield_now().await;
+        // A pending publication can fence the snapshot on the next microtask.
+        if self.write_in_flight.get() {
+            microtask_hop().await;
+        }
+        self.cached_snapshot()
+    }
+
+    pub(super) fn cached_snapshot(&self) -> Result<Rc<AuthSnapshot>, DomainError> {
         self.assert_healthy()?;
         Ok(Rc::clone(&self.state.borrow().snapshot))
     }
@@ -442,7 +460,7 @@ impl AuthAccountStore {
 
     async fn persist_sessions(&self, candidate: Vec<AuthBrowserSession>) -> Result<(), BoxError> {
         let data = json!({ "version": 1, "sessions": &candidate });
-        match self.writer.write(&self.sessions_file_path, &data).await {
+        match self.write(&self.sessions_file_path, &data).await {
             Ok(()) => self.state.borrow_mut().sessions = candidate,
             Err(error) if error.renamed => {
                 self.state.borrow_mut().sessions = candidate;
@@ -466,7 +484,7 @@ impl AuthAccountStore {
 
     async fn persist(&self, candidate: &Rc<AuthSnapshot>) -> Result<(), BoxError> {
         let data = serde_json::to_value(&**candidate)?;
-        match self.writer.write(&self.file_path, &data).await {
+        match self.write(&self.file_path, &data).await {
             Ok(()) => Ok(()),
             Err(error) if error.renamed => {
                 self.state.borrow_mut().snapshot = Rc::clone(candidate);
@@ -486,6 +504,12 @@ impl AuthAccountStore {
                 .into())
             }
         }
+    }
+
+    async fn write(&self, path: &str, data: &Value) -> Result<(), AuthWriteFailure> {
+        self.write_in_flight.set(true);
+        let _pending = PendingWrite(&self.write_in_flight);
+        self.writer.write(path, data).await
     }
 
     fn after_now(&self, expires_at_ms: u64) -> bool {

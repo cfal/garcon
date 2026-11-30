@@ -1,9 +1,11 @@
 use std::error::Error;
+use std::future::Future;
 use std::io;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
 use garcon_base::domain_error::DomainError;
+use garcon_base::event_loop::microtask_hop;
 use garcon_contract::auth::{AuthTokenIdentity, parse_auth_token_identity};
 use garcon_js::{Clock, Number, is_safe_integer, json::as_number, utf16};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
@@ -165,12 +167,13 @@ impl AuthTokens {
         store: &AuthAccountStore,
         token: Option<&str>,
         ignore_expiration: bool,
+        snapshot: impl Future<Output = Result<Rc<AuthSnapshot>, DomainError>>,
     ) -> Result<Option<VerifiedAuthClaims>, DomainError> {
         store.assert_healthy()?;
         let Some(token) = token.filter(|token| !token.is_empty()) else {
             return Ok(None);
         };
-        let snapshot = store.snapshot().await?;
+        let snapshot = snapshot.await?;
         store.assert_healthy()?;
         Ok(self.verify_signed(&snapshot, token, ignore_expiration))
     }
@@ -180,7 +183,32 @@ impl AuthTokens {
         store: &AuthAccountStore,
         token: Option<&str>,
     ) -> Result<Option<VerifiedAuthClaims>, DomainError> {
-        let claims = self.verify_signed_claims(store, token, false).await?;
+        self.verify_current_claims(store, token, store.snapshot())
+            .await
+    }
+
+    pub async fn verify_upgrade_token_claims(
+        &self,
+        store: &AuthAccountStore,
+        token: Option<&str>,
+    ) -> Result<Option<VerifiedAuthClaims>, DomainError> {
+        self.verify_current_claims(store, token, async {
+            // The upgrade handler rechecks shutdown after authentication.
+            microtask_hop().await;
+            store.cached_snapshot()
+        })
+        .await
+    }
+
+    async fn verify_current_claims(
+        &self,
+        store: &AuthAccountStore,
+        token: Option<&str>,
+        snapshot: impl Future<Output = Result<Rc<AuthSnapshot>, DomainError>>,
+    ) -> Result<Option<VerifiedAuthClaims>, DomainError> {
+        let claims = self
+            .verify_signed_claims(store, token, false, snapshot)
+            .await?;
         store.assert_healthy()?;
         Ok(claims.filter(|claims| Self::is_current_browser_principal(store, claims)))
     }
@@ -190,7 +218,9 @@ impl AuthTokens {
         store: &AuthAccountStore,
         token: Option<&str>,
     ) -> Result<Option<VerifiedAuthClaims>, DomainError> {
-        let claims = self.verify_signed_claims(store, token, true).await?;
+        let claims = self
+            .verify_signed_claims(store, token, true, store.snapshot())
+            .await?;
         store.assert_healthy()?;
         Ok(claims)
     }
