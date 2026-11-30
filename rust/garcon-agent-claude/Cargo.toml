@@ -34,5 +34,6 @@ uuid = { version = "1", features = ["v4"] }
 garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+libc = "0.2"
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
