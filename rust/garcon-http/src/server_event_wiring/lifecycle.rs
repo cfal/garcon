@@ -7,6 +7,7 @@ use std::{
 use futures::FutureExt;
 use garcon_base::{
     domain_error::DomainErrorKind,
+    event_loop::microtask_hop,
     log::{Logger, create_logger},
 };
 use garcon_chats::{
@@ -740,7 +741,7 @@ impl ServerEventWiring {
             .await;
         // The original awaits terminal settlement before projecting the phase,
         // allowing a control turn waiting on retirement to reserve first.
-        tokio::task::yield_now().await;
+        microtask_hop().await;
         self.lifecycle
             .inline_terminal_releases
             .borrow_mut()

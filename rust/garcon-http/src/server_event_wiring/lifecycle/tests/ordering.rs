@@ -693,6 +693,98 @@ async fn terminal_processing_includes_a_control_turn_waiting_for_retirement() {
 }
 
 #[tokio::test]
+async fn terminal_projects_idle_before_a_successor_arrives_from_io() {
+    use std::{io::Write, pin::pin};
+    use tokio::{io::AsyncReadExt, net::TcpListener};
+
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open_with_coordinator_reservations(workspace.path()).await;
+            let identity = TurnIdentity {
+                turn_id: Some(TURN.into()),
+                client_request_id: None,
+            };
+            fixture
+                .coordinator
+                .reserve_direct_turn(CHAT, &identity)
+                .unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            fixture.events.borrow_mut().clear();
+
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let peer =
+                RefCell::new(std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap());
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (armed, waiting) = oneshot::channel();
+            let successor = tokio::task::spawn_local({
+                let coordinator = fixture.coordinator.clone();
+                async move {
+                    let mut byte = [0];
+                    let mut read = pin!(socket.read_exact(&mut byte));
+                    assert!(futures::poll!(&mut read).is_pending());
+                    armed.send(()).unwrap();
+                    read.await.unwrap();
+                    coordinator
+                        .reserve_direct_turn(
+                            CHAT,
+                            &TurnIdentity {
+                                turn_id: Some("later-io-turn".into()),
+                                client_request_id: None,
+                            },
+                        )
+                        .unwrap()
+                }
+            });
+            waiting.await.unwrap();
+            let _retired = fixture.coordinator.on_turn_settled(move |_, turn| {
+                if turn.turn_id.as_deref() == Some(TURN) {
+                    peer.borrow_mut().write_all(b"x")?;
+                }
+                Ok(())
+            });
+            let turn = TurnEventMetadata {
+                turn_id: identity.turn_id,
+                ..Default::default()
+            };
+            let ListenerWork::Pending(terminal) = fixture.wiring.agent_terminal(
+                fixture.coordinator.clone(),
+                CHAT,
+                Some(&turn),
+                Terminal::Finished(0, AgentRunCompletionOutcome::Finished),
+                fixture.clock.clone(),
+            ) else {
+                panic!("terminal settlement must be queued")
+            };
+            timeout(WAIT, terminal).await.unwrap().unwrap();
+            let successor = timeout(WAIT, successor).await.unwrap().unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+
+            let order: Vec<_> = fixture
+                .events
+                .borrow()
+                .iter()
+                .filter_map(|event| match event {
+                    ServerWsMessage::ChatProcessingUpdated(event) if event.phase.is_none() => {
+                        Some("idle")
+                    }
+                    ServerWsMessage::ChatProcessingUpdated(_) => Some("running"),
+                    ServerWsMessage::AgentRunFinished(_) => Some("finished"),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(order, ["idle", "finished", "running"]);
+            fixture
+                .coordinator
+                .release_direct_turn(&successor)
+                .await
+                .unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn queues_processing_and_stop_after_the_committed_prefix_but_before_later_rows() {
     LocalSet::new()
         .run_until(async {
