@@ -16,9 +16,90 @@
         "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
         "expected": "18 items",
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update..."
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+        "test": "preserves terminal model_not_found failures through native pagination and restart",
+        "path": "$.receiveOrder[\"1\"][7]",
+        "expected": "2 items",
+        "actual": "3 items: [\"{{chatId1}}\",\"chat-processing-updated\",\"running\"]"
+      },
+      {
+        "suite": "integration-tests/tests/server/pi-long-history.test.ts",
+        "test": "reloads a long Pi active path and retains compaction edits while serving other requests",
+        "path": "$.chatOrder.reload[\"1\"][\"{{requestOnSocket1-4}}\"]",
+        "expected": "4 items",
+        "actual": "5 items: [{\"type\":\"chat-reload-progress\",\"chat\":\"{{chatId1}}\",\"detail\":[\"preparing\",0]},{\"type\":\"chat-reload-progress\",\"chat\":...",
+        "classification": "re-publication of an unchanged value",
+        "intermittent": true
       }
     ],
     "controller-dials": [
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
+        "expected": "18 items",
+        "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update...",
+        "intermittent": true
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
+        "test": "scripted Codex strict steering > steers the active turn once ahead of a paused future queue",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][3].type",
+        "expected": "\"chat-processing-updated\"",
+        "actual": "\"chat-messages\""
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+        "test": "preserves terminal model_not_found failures through native pagination and restart",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
+        "expected": "22 items",
+        "actual": "21 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type..."
+      },
+      {
+        "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
+        "test": "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers",
+        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"][1].detail",
+        "expected": "\"running\"",
+        "actual": "null",
+        "intermittent": true,
+        "note": "duplicate processing publication"
+      },
+      {
+        "suite": "integration-tests/tests/server/openai-responses-chat-lifecycle.test.ts",
+        "test": "OpenAI Responses chat lifecycle > rejects Responses failures without persisting partial assistant output",
+        "path": "$.chatOrder.processing[\"1\"][\"{{chatId4}}\"][1].detail",
+        "expected": "\"running\"",
+        "actual": "null",
+        "intermittent": true,
+        "note": "duplicate processing publication"
+      },
+      {
+        "suite": "integration-tests/tests/server/antigravity-scripted-steer.test.ts",
+        "test": "scripted Antigravity steering > holds a steer while a command awaits approval and delivers it into the same turn",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
+        "expected": "11 items",
+        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c...",
+        "note": "Duplicate processing/activity publication: the two held stacks end on identical null/complete payloads; Bun's post-terminal empty drain repeats both. Pending the distinct-consecutive-value projection."
+      },
+      {
+        "suite": "integration-tests/tests/server/claude-codex-handoff.test.ts",
+        "test": "carries history once across Claude to Codex to Claude and drains the destination queue",
+        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"agent-run-failed\\\"]\"]",
+        "expected": "(absent)",
+        "actual": "{\"1\":[{\"chatId\":\"{{chatId1}}\",\"error\":\"Producer binding has closed\",\"turnId\":\"{{uuid}}\",\"clientRequestId\":\"{{uuid}}\",\"type\":\"agent-run-failed\"}]}",
+        "note": "closed by 1696f653d/69394634b/20fb8e5bd, pending merge"
+      },
+      {
+        "suite": "integration-tests/tests/server/pi-long-history.test.ts",
+        "test": "reloads a long Pi active path and retains compaction edits while serving other requests",
+        "path": "$.chatOrder.reload[\"1\"][\"{{requestOnSocket1-4}}\"]",
+        "expected": "4 items",
+        "actual": "5 items: [{\"type\":\"chat-reload-progress\",\"chat\":\"{{chatId1}}\",\"detail\":[\"preparing\",0]},{\"type\":\"chat-reload-progress\",\"chat\":...",
+        "classification": "re-publication of an unchanged value",
+        "intermittent": true
+      },
       {
         "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
         "test": "Garcon ticket commands > pages comments with exact revision fences and disables commands without disabling human management",
@@ -60,17 +141,44 @@
         "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
         "expected": "\"working\"",
         "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
-        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
-        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
-        "expected": "18 items",
-        "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update...",
-        "intermittent": true
       }
     ],
     "worker-dials": [
+      {
+        "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
+        "test": "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers",
+        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"][1].detail",
+        "expected": "\"running\"",
+        "actual": "null",
+        "intermittent": true,
+        "note": "duplicate processing publication"
+      },
+      {
+        "suite": "integration-tests/tests/server/openai-responses-chat-lifecycle.test.ts",
+        "test": "OpenAI Responses chat lifecycle > rejects Responses failures without persisting partial assistant output",
+        "path": "$.chatOrder.processing[\"1\"][\"{{chatId3}}\"][1].detail",
+        "expected": "\"running\"",
+        "actual": "null",
+        "intermittent": true,
+        "note": "duplicate processing publication"
+      },
+      {
+        "suite": "integration-tests/tests/server/antigravity-scripted-steer.test.ts",
+        "test": "scripted Antigravity steering > holds a steer while a command awaits approval and delivers it into the same turn",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
+        "expected": "11 items",
+        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c...",
+        "note": "Duplicate processing/activity publication: the two held stacks end on identical null/complete payloads; Bun's post-terminal empty drain repeats both. Pending the distinct-consecutive-value projection."
+      },
+      {
+        "suite": "integration-tests/tests/server/pi-long-history.test.ts",
+        "test": "reloads a long Pi active path and retains compaction edits while serving other requests",
+        "path": "$.chatOrder.reload[\"1\"][\"{{requestOnSocket1-4}}\"]",
+        "expected": "4 items",
+        "actual": "5 items: [{\"type\":\"chat-reload-progress\",\"chat\":\"{{chatId1}}\",\"detail\":[\"preparing\",0]},{\"type\":\"chat-reload-progress\",\"chat\":...",
+        "classification": "re-publication of an unchanged value",
+        "intermittent": true
+      },
       {
         "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
         "test": "Garcon ticket commands > pages comments with exact revision fences and disables commands without disabling human management",

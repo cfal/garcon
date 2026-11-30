@@ -16,7 +16,7 @@ use futures::{
 };
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
-    event_loop::EventLoopSteps,
+    event_loop::{EventLoopSteps, microtask_hop, spawn_started},
     keyed_lock::LockAborted,
     log::{Logger, create_logger},
 };
@@ -369,11 +369,12 @@ impl AgentHandoffService {
             .borrow_mut()
             .insert(id.clone(), active.clone());
         let service = self.clone();
-        self.tasks.spawn_local(async move {
+        spawn_started(self.tasks.track_future(async move {
             service.attempt_recovery(&recovery, retry).await;
+            microtask_hop().await;
             service.attempts.borrow_mut().remove(&id);
             let _ = done.send(());
-        });
+        }));
         active.await;
     }
 
@@ -470,20 +471,32 @@ impl AgentHandoffService {
                         RecoveryStep::Fenced
                     }
                 } else {
-                    self.deps
+                    let applied = self
+                        .deps
                         .ownership
                         .apply_handoff_decision(&intent.operation_id)
-                        .await?;
+                        .await;
+                    if recovering {
+                        microtask_hop().await;
+                    }
+                    applied?;
                     RecoveryStep::Journal
                 }
             }
             RecoveryStep::Journal => {
-                if self.is_pending(intent)
-                    && let Err(error) = self
-                        .deps
+                let completed = if self.is_pending(intent) {
+                    self.deps
                         .ownership
                         .complete_handoff(&intent.operation_id)
                         .await
+                } else {
+                    Ok(())
+                };
+                if recovering {
+                    // Recovery awaits even when the journal is already complete.
+                    microtask_hop().await;
+                }
+                if let Err(error) = completed
                     && self.is_pending(intent)
                 {
                     return Err(error);
@@ -491,7 +504,11 @@ impl AgentHandoffService {
                 RecoveryStep::Producer
             }
             RecoveryStep::Producer => {
-                self.deps.runtime.reopen_producer(&intent.chat_id).await?;
+                let reopened = self.deps.runtime.reopen_producer(&intent.chat_id).await;
+                if recovering {
+                    microtask_hop().await;
+                }
+                reopened?;
                 return Ok(None);
             }
             RecoveryStep::Fenced => RecoveryStep::Fenced,

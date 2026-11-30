@@ -12,6 +12,7 @@ use std::{
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::{
+    event_loop::{microtask_hop, spawn_started},
     executor_disconnect::{
         EXECUTOR_DISCONNECTED_BEFORE_START, EXECUTOR_DISCONNECTED_MID_TURN, as_agent_call_error,
     },
@@ -56,6 +57,9 @@ use super::{
 
 const ACK_DELAY: Duration = Duration::from_millis(250);
 const UNREADABLE_EVENT: &str = "An event from the executor could not be read, so this turn's outcome is unknown. Native history may contain additional output.";
+
+#[cfg(test)]
+mod tests;
 
 type ProducerListener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 type LaunchSend =
@@ -373,9 +377,23 @@ impl RemoteProducers {
         let id = self.integration_id.clone();
         let sessions = self.sessions.clone();
         // A Stop belongs to the worker that could have admitted this launch.
-        tokio::task::spawn_local(async move {
+        spawn_started(async move {
             let _ = sessions
-                .call(&id, "producers.cancelLaunch", request, options)
+                .send(RpcLane::Primary, options.clone(), |session| {
+                    let rpc_options = session.rpc_options(&options);
+                    let id = &id;
+                    let request = request.clone();
+                    async move {
+                        // The original acquires inline but awaits the acquired session before sending.
+                        microtask_hop().await;
+                        session
+                            .backing
+                            .rpc
+                            .call(id, "producers.cancelLaunch", request, rpc_options)
+                            .await
+                            .map_err(own_rpc_error)
+                    }
+                })
                 .await;
         });
     }

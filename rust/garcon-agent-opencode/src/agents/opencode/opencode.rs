@@ -3,7 +3,6 @@
 use std::{
     cell::{Cell, RefCell},
     error::Error,
-    ffi::OsStr,
     rc::{Rc, Weak},
 };
 
@@ -11,9 +10,8 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_agents_common::{
-    execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome},
-    which::which,
+use garcon_agents_common::execution::runtime_events::{
+    AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome,
 };
 use garcon_base::event_loop::spawn_started;
 use garcon_interface::{
@@ -424,7 +422,7 @@ impl OpenCodeRuntime {
         }
         let available = !self.options.requires_executable
             || (self.config.is_test_environment)()
-            || which(OsStr::new("opencode")).is_some();
+            || (self.options.find_executable)();
         self.available.set(Some(available));
         available
     }
@@ -688,6 +686,8 @@ impl OpenCodeRuntime {
                     );
                 }
             }
+            // Releases the slot for a later attempt. The original keeps a promise that
+            // was rejected before its first await; see parity/known-differences.md.
             runtime.startup.take();
             runtime.startup_signal.take();
             let _ = send.send(result.map_err(garcon_base::errors::share_error));
@@ -701,7 +701,7 @@ impl OpenCodeRuntime {
     ) -> ExecutorResult<Rc<OpenCodeInstance>> {
         if self.options.requires_executable
             && !(self.config.is_test_environment)()
-            && which(OsStr::new("opencode")).is_none()
+            && !(self.options.find_executable)()
         {
             return Err(error("Error", "opencode executable not found in $PATH"));
         }

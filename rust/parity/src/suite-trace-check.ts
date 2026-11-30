@@ -109,7 +109,8 @@ export function compareNamedTrace(
 
 export function trackTraceRegressions(comparison: ReturnType<typeof compareSuiteTrace>, suite: string,
   fixtures: SuiteTraces, controller: 'original' | 'rust') {
-  const skipped = new Set(comparison.notCompared.map(entry => entry.test));
+  // A stale golden is re-recorded before its listed divergences can be judged.
+  const skipped = new Set([...comparison.notCompared.map(entry => entry.test), ...comparison.stale.map(entry => entry.test)]);
   const listed = new Map((controller === 'rust' ? fixtures.regressions ?? [] : [])
     .filter(entry => entry.suite === suite && !skipped.has(entry.test)).map(entry => [entry.test, entry]));
   const open: TraceDifference[] = [];
