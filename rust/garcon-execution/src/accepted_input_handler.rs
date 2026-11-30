@@ -292,6 +292,7 @@ impl AcceptedInputHandler {
                     &command.chat_id,
                     &QueueEntryInput {
                         content: input.content,
+                        raw_content: input.raw_content,
                         images: input.images,
                         command: Some(queue_identity(&input.command)),
                         submission: Some(StoredQueueSubmissionIdentity {
@@ -330,6 +331,7 @@ impl AcceptedInputHandler {
                     &ReplaceQueueEntryInput {
                         entry_id: input.command.entry_id.clone(),
                         content: input.content,
+                        raw_content: input.raw_content,
                         expected_revision: input.expected_revision,
                         command: Some(queue_identity(&input.command)),
                     },

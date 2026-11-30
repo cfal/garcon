@@ -136,6 +136,7 @@ async fn schedule_once(outcome: Result<ScheduledPrompt, AgentScheduleError>) -> 
 
 fn scheduled_prompt() -> ScheduledPrompt {
     ScheduledPrompt {
+        raw_prompt: None,
         id: SCHEDULE.into(),
         enabled: true,
         name: None,

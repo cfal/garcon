@@ -126,6 +126,12 @@ fn remove_deleted(path: &Path) {
     }
 }
 
+#[cfg(test)]
+pub(super) fn probe_removal_warning(root: &Path) {
+    // The filesystem rejects this component before permissions can affect the outcome.
+    remove_deleted(&root.join(format!("synthetic-private-target-{}", "x".repeat(512))));
+}
+
 fn entry_type(path: &Path) -> io::Result<Option<fs::FileType>> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => Ok(Some(metadata.file_type())),

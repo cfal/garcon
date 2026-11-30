@@ -67,6 +67,7 @@ export function stepTexts(step: ScenarioStep): string[] {
     ...(http ? [
       http.path ?? '',
       http.originPath ?? '',
+      http.waitForQueueFailure ?? '',
       ...Object.values(http.headers ?? {}),
       ...(http.rawHeaders?.map(([, value]) => value) ?? []),
       http.body ?? '',

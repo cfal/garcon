@@ -202,7 +202,7 @@ async fn lock_held_http_admission_retains_the_original_scheduled_retry_policy() 
                         let (commands, input) = (commands.clone(), input.clone());
                         move |deadline| async move {
                             commands
-                                .submit_http_run_locked(&input, Some(deadline))
+                                .submit_http_run_locked(&input, None, Some(deadline))
                                 .await
                         }
                     });

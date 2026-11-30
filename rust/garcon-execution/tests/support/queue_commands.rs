@@ -308,12 +308,12 @@ async fn run_step(
         "steer" => serde_json::to_value(steer.submit(parse_steer_command_request(&input)?).await?)?,
         "create" => serde_json::to_value(
             commands
-                .create(parse_queue_entry_create_command_request(&input)?)
+                .create(parse_queue_entry_create_command_request(&input)?, None)
                 .await?,
         )?,
         "replace" => serde_json::to_value(
             commands
-                .replace(parse_queue_entry_replace_command_request(&input)?)
+                .replace(parse_queue_entry_replace_command_request(&input)?, None)
                 .await?,
         )?,
         "delete" => serde_json::to_value(

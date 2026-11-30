@@ -1,0 +1,17 @@
+{
+  "name": "shell-scheduled-surrogates",
+  "description": "Saving and editing a future Shell schedule retains the exact lone UTF-16 code unit in the prompt, including after restart.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    {"name":"create-schedule","http":{"method":"POST","path":"/api/v1/scheduled-prompts","headers":{"Content-Type":"application/json"},"body":"{\"expectedRevision\":0,\"scheduledPrompt\":{\"schedule\":{\"type\":\"once\",\"runAtUtc\":\"2099-01-01T00:00:00.000Z\"},\"target\":{\"type\":\"new-chat\",\"agentId\":\"shell\",\"model\":\"bash\",\"executorId\":\"local\",\"projectPath\":\"{{projectDir}}\",\"permissionMode\":\"default\",\"thinkingMode\":\"none\",\"agentSettingsById\":{\"shell\":{\"ownerId\":\"shell\",\"schemaVersion\":1,\"values\":{}}},\"preambleChoice\":{\"mode\":\"defaults\"},\"tags\":[],\"apiProviderId\":null,\"modelEndpointId\":null,\"modelProtocol\":null},\"prompt\":\": > scheduled-must-not-run; # \\ud800\"}}"}},
+    {"name":"edit-schedule","http":{"method":"PUT","path":"/api/v1/scheduled-prompts","headers":{"Content-Type":"application/json"},"body":"{\"expectedRevision\":1,\"id\":\"{{create-schedule.body.scheduledPrompt.id}}\",\"scheduledPrompt\":{\"schedule\":{\"type\":\"once\",\"runAtUtc\":\"2099-01-01T00:00:00.000Z\"},\"target\":{\"type\":\"new-chat\",\"agentId\":\"shell\",\"model\":\"bash\",\"executorId\":\"local\",\"projectPath\":\"{{projectDir}}\",\"permissionMode\":\"default\",\"thinkingMode\":\"none\",\"agentSettingsById\":{\"shell\":{\"ownerId\":\"shell\",\"schemaVersion\":1,\"values\":{}}},\"preambleChoice\":{\"mode\":\"defaults\"},\"tags\":[],\"apiProviderId\":null,\"modelEndpointId\":null,\"modelProtocol\":null},\"prompt\":\": > scheduled-must-not-run; # \\udc01\"}}"}},
+    {"name":"restart-keeps-raw-prompt","restart":true},
+    {"name":"schedule-readback","http":{"method":"GET","path":"/api/v1/scheduled-prompts"}}
+  ]
+}

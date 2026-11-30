@@ -403,6 +403,20 @@ export async function captureStep(server: StartedServer, step: ScenarioStep, pla
       await server.waitForModelRequest();
     }
     if (step.http.waitForChatMetadata) await waitForChatMetadata(server, step.http, placeholders);
+    if (step.http.waitForQueueFailure) {
+      const entryId = expandPlaceholders(step.http.waitForQueueFailure, placeholders.values);
+      const signal = AbortSignal.timeout(10_000);
+      for (;;) {
+        const capture = await captureHttp(server, step.http, placeholders, signal);
+        if (capture.status !== 200 || capture.body.kind !== 'json') return capture;
+        const body = capture.body.value;
+        const control = isObject(body) && body.control;
+        const queue = isObject(control) && control.queue;
+        const pause = isObject(queue) && queue.pause;
+        if (isObject(pause) && pause.kind === 'queued-turn-failed' && pause.entryId === entryId) return capture;
+        await Bun.sleep(25);
+      }
+    }
     if (!step.http.waitForTurnReceipt) return captureHttp(server, step.http, placeholders);
     server.releaseModelResponse?.();
     const signal = AbortSignal.timeout(10_000);

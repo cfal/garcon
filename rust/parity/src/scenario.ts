@@ -21,6 +21,7 @@ export interface HttpStep {
   auth?: RequestAuth;
   waitForModelRequest?: true;
   waitForTurnReceipt?: true;
+  waitForQueueFailure?: string;
   waitForChatMetadata?: true;
 }
 
@@ -131,6 +132,11 @@ export function assertScenario(value: unknown, file: string): asserts value is S
     if (step.http?.waitForTurnReceipt !== undefined && (step.http.waitForTurnReceipt !== true
       || step.http.method !== 'GET' || step.http.path?.split('?')[0] !== '/api/v1/chats/turn-receipt')) {
       throw new Error(`${file}: ${step.name}: waitForTurnReceipt applies only to GET /api/v1/chats/turn-receipt`);
+    }
+    if (step.http?.waitForQueueFailure !== undefined && (typeof step.http.waitForQueueFailure !== 'string'
+      || !step.http.waitForQueueFailure || step.http.method !== 'GET'
+      || step.http.path?.split('?')[0] !== '/api/v1/chats/queue')) {
+      throw new Error(`${file}: ${step.name}: waitForQueueFailure needs an entry ID on GET /api/v1/chats/queue`);
     }
     if (step.http?.waitForChatMetadata !== undefined && (step.http.waitForChatMetadata !== true
       || step.http.method !== 'GET' || step.http.path?.split('?')[0] !== '/api/v1/chats/details')) {

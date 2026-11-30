@@ -114,7 +114,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_PERMISSION_ALLOWED_PROMPT_{{marker}}",
+                  "content": "SCRIPTED_OPENCODE_PERMISSION_ALLOWED_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -151,10 +151,10 @@
                         "printf *"
                       ],
                       "metadata": {
-                        "command": "printf %s SCRIPTED_OPENCODE_PERMISSION_ALLOWED_OUTPUT_{{marker}} > allowed-marker.txt"
+                        "command": "printf %s SCRIPTED_OPENCODE_PERMISSION_ALLOWED_OUTPUT_{{marker2}} > allowed-marker.txt"
                       },
                       "patterns": [
-                        "printf %s SCRIPTED_OPENCODE_PERMISSION_ALLOWED_OUTPUT_{{marker}} > allowed-marker.txt"
+                        "printf %s SCRIPTED_OPENCODE_PERMISSION_ALLOWED_OUTPUT_{{marker2}} > allowed-marker.txt"
                       ],
                       "permission": "bash",
                       "tool": {
@@ -203,7 +203,7 @@
             "messages": [
               {
                 "message": {
-                  "command": "printf %s SCRIPTED_OPENCODE_PERMISSION_ALLOWED_OUTPUT_{{marker}} > allowed-marker.txt",
+                  "command": "printf %s SCRIPTED_OPENCODE_PERMISSION_ALLOWED_OUTPUT_{{marker2}} > allowed-marker.txt",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_allowed",
                   "type": "bash-tool-use"
@@ -234,7 +234,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_PERMISSION_ALLOWED_REPLY_{{marker}}",
+                  "content": "SCRIPTED_OPENCODE_PERMISSION_ALLOWED_REPLY_{{marker3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -300,10 +300,10 @@
                         "printf *"
                       ],
                       "metadata": {
-                        "command": "printf %s SCRIPTED_OPENCODE_PERMISSION_ALLOWED_OUTPUT_{{marker}} > allowed-marker.txt"
+                        "command": "printf %s SCRIPTED_OPENCODE_PERMISSION_ALLOWED_OUTPUT_{{marker2}} > allowed-marker.txt"
                       },
                       "patterns": [
-                        "printf %s SCRIPTED_OPENCODE_PERMISSION_ALLOWED_OUTPUT_{{marker}} > allowed-marker.txt"
+                        "printf %s SCRIPTED_OPENCODE_PERMISSION_ALLOWED_OUTPUT_{{marker2}} > allowed-marker.txt"
                       ],
                       "permission": "bash",
                       "tool": {
@@ -681,7 +681,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_PERMISSION_MANUAL_BYPASS_PROMPT_{{marker}}",
+                  "content": "SCRIPTED_OPENCODE_PERMISSION_MANUAL_BYPASS_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -711,7 +711,7 @@
             "messages": [
               {
                 "message": {
-                  "command": "printf %s SCRIPTED_OPENCODE_PERMISSION_MANUAL_BYPASS_OUTPUT_{{marker}} > manual-bypass-marker.txt",
+                  "command": "printf %s SCRIPTED_OPENCODE_PERMISSION_MANUAL_BYPASS_OUTPUT_{{marker2}} > manual-bypass-marker.txt",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_manual_bypass",
                   "type": "bash-tool-use"
@@ -742,7 +742,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_PERMISSION_MANUAL_BYPASS_REPLY_{{marker}}",
+                  "content": "SCRIPTED_OPENCODE_PERMISSION_MANUAL_BYPASS_REPLY_{{marker3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -2509,7 +2509,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_PERMISSION_BYPASS_PROMPT_{{marker}}",
+                  "content": "SCRIPTED_OPENCODE_PERMISSION_BYPASS_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2539,7 +2539,7 @@
             "messages": [
               {
                 "message": {
-                  "command": "printf %s SCRIPTED_OPENCODE_PERMISSION_BYPASS_OUTPUT_{{marker}} > bypass-marker.txt",
+                  "command": "printf %s SCRIPTED_OPENCODE_PERMISSION_BYPASS_OUTPUT_{{marker2}} > bypass-marker.txt",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_bypass",
                   "type": "bash-tool-use"
@@ -2570,7 +2570,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_PERMISSION_BYPASS_REPLY_{{marker}}",
+                  "content": "SCRIPTED_OPENCODE_PERMISSION_BYPASS_REPLY_{{marker3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -5000,7 +5000,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_PERMISSION_REJECTED_PROMPT_{{marker}}",
+                  "content": "SCRIPTED_OPENCODE_PERMISSION_REJECTED_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -5120,7 +5120,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_PERMISSION_REJECTED_REPLY_{{marker}}",
+                  "content": "SCRIPTED_OPENCODE_PERMISSION_REJECTED_REPLY_{{marker2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -6178,7 +6178,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_PERMISSION_TASK_CHILD_PROMPT_{{marker}}",
+                  "content": "SCRIPTED_OPENCODE_PERMISSION_TASK_CHILD_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -6279,7 +6279,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "<task id=\"{{opencodeSessionId1}}\" state=\"completed\">\n<task_result>\nSCRIPTED_OPENCODE_PERMISSION_TASK_CHILD_REPLY_{{marker}}\n</task_result>\n</task>"
+                    "raw": "<task id=\"{{opencodeSessionId1}}\" state=\"completed\">\n<task_result>\nSCRIPTED_OPENCODE_PERMISSION_TASK_CHILD_REPLY_{{marker2}}\n</task_result>\n</task>"
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
@@ -6300,7 +6300,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_PERMISSION_TASK_PARENT_REPLY_{{marker}}",
+                  "content": "SCRIPTED_OPENCODE_PERMISSION_TASK_PARENT_REPLY_{{marker3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },

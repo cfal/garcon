@@ -42,8 +42,9 @@ async fn post(route: &Route, images: Value) -> (StatusCode, Value) {
 async fn post_queue_entries_validates_attachments_with_the_direct_send_rules() {
     let calls = Rc::new(Cell::new(0));
     let dispatched = calls.clone();
-    let route = queue_entry_create_route(async move |input| {
+    let route = queue_entry_create_route(async move |input, raw_content| {
         dispatched.set(dispatched.get() + 1);
+        assert!(raw_content.is_none());
         assert_eq!(input.chat_id.as_str(), CHAT);
         assert_eq!(input.content, "");
         assert_eq!(

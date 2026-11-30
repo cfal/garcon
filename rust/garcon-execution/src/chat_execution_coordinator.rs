@@ -834,6 +834,7 @@ impl ChatExecutionCoordinator {
             .create(
                 chat_id,
                 &QueueEntryInput {
+                    raw_content: None,
                     content,
                     images: Vec::new(),
                     command,

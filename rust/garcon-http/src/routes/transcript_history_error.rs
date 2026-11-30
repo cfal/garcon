@@ -170,4 +170,29 @@ mod tests {
         assert!(!line.contains(CHAT));
         assert!(!line.contains(PRIVATE));
     }
+
+    #[test]
+    fn tlv5_test_09_probes_generic_history_error_forwarding() {
+        const PRIVATE: &str = "synthetic-private-generic-history-error";
+        let logs = Logs::default();
+        let logger = ScopedLogger::with_sink("routes:chats", LogLevel::Debug, &logs);
+        let reply =
+            describe_history_error(&std::io::Error::other(PRIVATE), "diagnostic-chat", &logger)
+                .unwrap();
+        assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body: Value = garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap();
+        assert_eq!(body["errorCode"], "INTERNAL_ERROR");
+        assert!(!body.to_string().contains(PRIVATE));
+        let records = logs.0.borrow();
+        let [(level, line)] = records.as_slice() else {
+            panic!("unexpected log events: {records:?}");
+        };
+        assert_eq!(*level, LogMethod::Error);
+        assert!(
+            line.starts_with(
+                "[routes:chats] sessions: error reading messages for diagnostic-chat:"
+            )
+        );
+        eprintln!("Native generic history diagnostic: {line}");
+    }
 }

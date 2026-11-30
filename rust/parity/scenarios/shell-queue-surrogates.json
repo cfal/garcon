@@ -1,0 +1,30 @@
+{
+  "name": "shell-queue-surrogates",
+  "description": "Raw Shell queue create and edit requests settle as failed turns without creating their marker files; neither queue entry recovers after restart.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    {"name":"start","http":{"method":"POST","path":"/api/v1/chats/start","json":{"agentId":"shell","model":"sh","executorId":"local","projectPath":"{{projectDir}}","permissionMode":"default","thinkingMode":"none","origin":"interactive","chatId":"1000000000000001","clientRequestId":"start-shell","clientMessageId":"start-input","agentSettings":{"ownerId":"shell","schemaVersion":1,"values":{}},"command":"while [ ! -d release-shell-queue ]; do /bin/sleep 0.05; done"}}},
+    {"name":"view","http":{"method":"GET","path":"/api/v1/chats/rows?chatId=1000000000000001"}},
+    {"name":"queue-create","http":{"method":"POST","path":"/api/v1/chats/queue/entries","headers":{"Content-Type":"application/json"},"body":"{\"chatId\":\"1000000000000001\",\"transcriptViewId\":\"{{view.body.transcriptViewId}}\",\"clientRequestId\":\"queue-create-input\",\"clientMessageId\":\"queue-create-input\",\"content\":\": > create-must-not-run; # \\ud800\"}"}},
+    {"name":"queue-ordinary","http":{"method":"POST","path":"/api/v1/chats/queue/entries","json":{"chatId":"1000000000000001","transcriptViewId":"{{view.body.transcriptViewId}}","clientRequestId":"queue-edit-input","clientMessageId":"queue-edit-input","content":":"}}},
+    {"name":"pause","http":{"method":"POST","path":"/api/v1/chats/queue/pause","json":{"chatId":"1000000000000001"}}},
+    {"name":"release-start","http":{"method":"POST","path":"/api/v1/files/directories?path={{projectDir}}","json":{"name":"release-shell-queue"}}},
+    {"name":"start-receipt","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{start.body.turnId}}","waitForTurnReceipt":true}},
+    {"name":"drain-create","http":{"method":"POST","path":"/api/v1/chats/queue/resume","json":{"chatId":"1000000000000001","pauseId":"{{pause.body.control.queue.pause.id}}"}}},
+    {"name":"create-refused","http":{"method":"GET","path":"/api/v1/chats/queue?chatId=1000000000000001","waitForQueueFailure":"{{queue-create.body.entryId}}"}},
+    {"name":"no-create-effect","http":{"method":"GET","path":"/api/v1/files/revision?projectPath={{projectDir}}&path=create-must-not-run"}},
+    {"name":"queue-edit","http":{"method":"PUT","path":"/api/v1/chats/queue/entries","headers":{"Content-Type":"application/json"},"body":"{\"chatId\":\"1000000000000001\",\"entryId\":\"{{queue-ordinary.body.entryId}}\",\"expectedRevision\":1,\"clientRequestId\":\"queue-edit\",\"content\":\": > edit-must-not-run; # \\udc01\"}"}},
+    {"name":"queue-untouched","http":{"method":"POST","path":"/api/v1/chats/queue/entries","json":{"chatId":"1000000000000001","transcriptViewId":"{{view.body.transcriptViewId}}","clientRequestId":"unexecuted-input","clientMessageId":"unexecuted-input","content":":"}}},
+    {"name":"drain-edit","http":{"method":"POST","path":"/api/v1/chats/queue/resume","json":{"chatId":"1000000000000001","pauseId":"{{create-refused.body.control.queue.pause.id}}"}}},
+    {"name":"edit-refused","http":{"method":"GET","path":"/api/v1/chats/queue?chatId=1000000000000001","waitForQueueFailure":"{{queue-ordinary.body.entryId}}"}},
+    {"name":"no-edit-effect","http":{"method":"GET","path":"/api/v1/files/revision?projectPath={{projectDir}}&path=edit-must-not-run"}},
+    {"name":"restart-after-refusal","restart":true},
+    {"name":"queue-does-not-recover","http":{"method":"GET","path":"/api/v1/chats/queue?chatId=1000000000000001"}}
+  ]
+}
