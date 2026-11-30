@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { assistantContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
@@ -6,9 +7,12 @@ import type { OpenCodeRequestObservation } from '../../support/opencode-process-
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import {
   openCodeNativeSession,
+  readExecutionSupervisorStates,
+  readOpenCodeSessionRows,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
+  waitForSupervisorExit,
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
@@ -136,6 +140,52 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: reply, afterIndex: cursor });
       expect(model.requests()).toHaveLength(2);
       expect(model.requests()[1]?.lastUserText).toBe(steer.content);
+    });
+  }, 120_000);
+
+  test('[TLV5-L05.05-OPENCODE-SCRIPTED-01] does not recover a model delta lost before OpenCode persisted it', async () => {
+    await withLedgerFixture('opencode-crash-before-persist', async (fixture, { model }) => {
+      const chatId = fixture.newChatId();
+      const firstReply = 'Synthetic settled OpenCode reply';
+      model.scriptTurn([chatCompletionsText(firstReply)]);
+      const cursor = fixture.client.markEvents();
+      const first = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: 'Synthetic first OpenCode input',
+      }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: firstReply, afterIndex: cursor });
+      const native = await openCodeNativeSession(fixture, chatId);
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      const connection = await transport.activeGlobalConnectionId();
+      const lostDelta = 'SYNTHETIC_UNPERSISTED_OPENCODE_DELTA';
+      await transport.holdGlobalStreamThroughMarkers(connection, lostDelta, lostDelta);
+      model.scriptFault({ kind: 'stream-stall', text: lostDelta });
+
+      const input = 'Synthetic OpenCode input before crash';
+      const start = scriptedOpenCodeRunRequest({ chatId, command: input });
+      await fixture.client.runChat(start);
+      await transport.waitForStartMarkerHeld(connection);
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      const before = probeTranscriptLedger(ledger);
+      expect(before.at(-1)).toMatchObject({
+        kind: 'user-input', clientMessageId: start.clientMessageId,
+        value: { message: { content: input } },
+      });
+      expect(before.filter(({ kind }) => kind === 'run-ended')).toHaveLength(1);
+      expect(JSON.stringify(before)).not.toContain(lostDelta);
+      expect(JSON.stringify(readOpenCodeSessionRows(native).parts)).not.toContain(lostDelta);
+
+      const supervisors = await readExecutionSupervisorStates(fixture);
+      expect(supervisors).toHaveLength(1);
+      await fixture.crashAndRestartGarcon({ beforeStart: () => waitForSupervisorExit(supervisors) });
+      expect(await openCodeNativeSession(fixture, chatId)).toEqual(native);
+      expect(JSON.stringify(readOpenCodeSessionRows(native).parts)).not.toContain(lostDelta);
+      expect(probeTranscriptLedger(ledger)).toEqual(before);
+      const page = await fixture.client.getMessages(chatId);
+      expect(assistantContents(page.messages)).toEqual([firstReply]);
+      expect(page.resendCandidates).toEqual([{ ordinal: before.at(-1)!.ordinal, content: input, attachmentNames: [] }]);
+      expect((await fixture.client.listChats()).sessions.find(({ id }) => id === chatId)?.isProcessing).toBe(false);
+      expect((await fixture.client.getExecutionControl(chatId)).queue.entries).toEqual([]);
+      expect(model.requests()).toHaveLength(2);
     });
   }, 120_000);
 });
