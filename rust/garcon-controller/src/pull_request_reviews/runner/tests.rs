@@ -123,6 +123,56 @@ async fn finish_first(commands: &Commands) {
 }
 
 #[tokio::test]
+async fn enters_scheduled_start_before_the_review_pump_returns() {
+    on_local_set(async {
+        let root = tempfile::tempdir().unwrap();
+        let queue = queue(root.path());
+        let gate = Gate::new();
+        queue.commands.start_gate.replace(Some(gate.clone()));
+        queue
+            .runner
+            .enqueue(REPOSITORY, &queue_pull(7.0, json!({})), Trigger::Manual)
+            .unwrap();
+        queue.runner.start().unwrap();
+        let mut entered = std::pin::pin!(gate.started());
+        assert!(futures::poll!(&mut entered).is_ready());
+        assert!(!queue.commands.started("chat-1"));
+        gate.release();
+        until(|| queue.commands.started("chat-1")).await;
+        finish_first(&queue.commands).await;
+        queue.runner.stop();
+        queue.runner.deps.tasks.close();
+        queue.runner.deps.tasks.wait().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn enters_review_chat_naming_before_waiting_for_the_turn() {
+    on_local_set(async {
+        let root = tempfile::tempdir().unwrap();
+        let queue = queue(root.path());
+        let queued = queue
+            .runner
+            .enqueue(REPOSITORY, &queue_pull(7.0, json!({})), Trigger::Manual)
+            .unwrap();
+        let (repository, chat) = queue.runner.claim(&queued).unwrap().unwrap();
+        let gate = Gate::new();
+        queue.commands.name_gate.replace(Some(gate.clone()));
+        let mut run = std::pin::pin!(queue.runner.run(queued, repository, chat));
+        assert!(futures::poll!(&mut run).is_pending());
+        let mut entered = std::pin::pin!(gate.started());
+        assert!(futures::poll!(&mut entered).is_ready());
+        gate.release();
+        finish_first(&queue.commands).await;
+        run.await.unwrap();
+        queue.runner.deps.tasks.close();
+        queue.runner.deps.tasks.wait().await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn rechecks_settings_before_starting_a_queued_automatic_review() {
     on_local_set(async {
         for changes in [

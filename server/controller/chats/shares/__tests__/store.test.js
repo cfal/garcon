@@ -335,7 +335,11 @@ describe('ShareStore', () => {
     const held = heldRendering();
     const store = createStore(held.rendering);
     await store.init();
-    const created = await store.publish('chat-1', publication(), rows('hello'));
+    const emptyRevoke = store.revokeShareByChatId('chat-1');
+    const creation = store.publish('chat-1', publication(), rows('hello'));
+    expect(held.publications).toBe(0);
+    expect(await emptyRevoke).toBe(false);
+    const created = await creation;
     const hold = held.holdNext();
     const republished = store.publish('chat-1', publication({ title: 'Updated title' }), rows('hello', 'updated'));
     await hold.entered;

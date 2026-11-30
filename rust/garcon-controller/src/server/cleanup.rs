@@ -72,46 +72,42 @@ impl ControllerResources {
             };
         }
 
-        // Stops the timers before the first await. What they left running is drained
-        // once the listener has stopped adding work.
-        drop(self.event_loop_reporting.take());
-        let scheduled = self.scheduled.take();
-        if let Some(scheduled) = &scheduled {
-            scheduled.stop();
-            closed!("scheduled");
-        }
-        if let Some(features) = &mut self.features {
-            features.stop();
-        }
-        let reserved = self
-            .chats
-            .as_ref()
-            .map(StartedChatSurface::quiesce_execution)
-            .unwrap_or_default();
-        if let Some(providers) = &self.providers {
-            providers.stop_observing();
-            closed!("provider observers");
-        }
-        close!(model_catalog_subscriptions, |subscriptions| drop(
-            subscriptions
-        ));
-        if let Some(listener) = &listener {
+        if listener.is_some() {
             logger.info("server: shutting down...");
-            listener.stop.cancel();
         }
-        if let Some(chats) = &self.chats {
-            drain!("browser socket drain", chats.sockets.shutdown());
-            closed!("browser sockets");
-        }
-        let listener_result = match listener {
-            Some(listener) => listener.task.await,
-            None => Ok(()),
+        drop(self.event_loop_reporting.take());
+        let quiesced = {
+            let browser_drain = self.chats.as_ref().map(|chats| chats.sockets.shutdown());
+            let mut quiesced = self
+                .chats
+                .as_ref()
+                .map(StartedChatSurface::quiesce_execution);
+            if let Some(providers) = &self.providers {
+                providers.stop_observing();
+                closed!("provider observers");
+            }
+            close!(model_catalog_subscriptions, |subscriptions| drop(
+                subscriptions
+            ));
+            if let Some(scheduled) = &self.scheduled {
+                scheduled.stop();
+                closed!("scheduled");
+            }
+            if let Some(features) = &mut self.features {
+                features.stop();
+            }
+            if let (Some(chats), Some(quiesced)) = (&self.chats, &mut quiesced)
+                && let Err(error) = chats.abort_for_shutdown(quiesced).await
+            {
+                logger.warn(&format!("server: shutdown cleanup error: {error}"));
+                drain_error.get_or_insert(error);
+            }
+            if let Some(browser_drain) = browser_drain {
+                drain!("browser socket drain", browser_drain);
+                closed!("browser sockets");
+            }
+            quiesced
         };
-        // No request can add schedule work once the listener has stopped.
-        if let Some(scheduled) = &scheduled {
-            drain!("scheduled prompt drain", scheduled.drain());
-        }
-        close!(auth_routes, |auth| drain!("auth drain", auth.drain()));
         close!(executors, |executors| drain!(
             "executor config drain",
             executors.drain()
@@ -125,23 +121,34 @@ impl ControllerResources {
             close!(executor_changes, |changes| changes.stop().await);
         });
         drop(self.executor_changes.take());
-        if let Some(features) = &self.features {
-            let mut feature_drain = std::pin::pin!(features.drain());
-            if let Err(error) =
-                drain_phase(logger, "workspace feature drain", &mut feature_drain).await
-            {
-                features.cancel_pending();
-                // Only task destruction remains after cancellation.
-                feature_drain.await;
-                drain_error.get_or_insert(error);
+        let (chats_result, chat_resources) = match self.chats.take().zip(quiesced) {
+            Some((chats, quiesced)) => {
+                let retained = (chats.boards.clone(), chats.settings.clone());
+                let result = chats.dispose(quiesced).await;
+                closed!("chats");
+                (result, Some(retained))
             }
+            None => (Ok(()), None),
+        };
+        close!(executor_sockets, |sockets| sockets.close());
+        let listener_result = match listener {
+            Some(listener) => {
+                listener.stop.cancel();
+                listener.task.await
+            }
+            None => Ok(()),
+        };
+        // Previously admitted HTTP handlers can still read bodies while the
+        // listener is live. Drain their admitted writes after it stops.
+        if let Some(scheduled) = self.scheduled.take() {
+            drain!("scheduled prompt drain", scheduled.drain());
+        }
+        close!(auth_routes, |auth| drain!("auth drain", auth.drain()));
+        if let Some(features) = &self.features {
             drain!("Telegram settings drain", features.drain_telegram_routes());
         }
-        if let Some(chats) = &self.chats {
-            drain!(
-                "chat settings drain",
-                chats.settings.drain_catalog_mutations()
-            );
+        if let Some((_, settings)) = &chat_resources {
+            drain!("chat settings drain", settings.drain_catalog_mutations());
             closed!("chat settings");
         }
         close!(providers, |providers| drain!(
@@ -152,18 +159,8 @@ impl ControllerResources {
             "catalog drain",
             catalogs.drain()
         ));
-        let (chats_result, boards) = match self.chats.take() {
-            Some(chats) => {
-                let boards = chats.boards.clone();
-                let result = chats.dispose(reserved).await;
-                closed!("chats");
-                (result, Some(boards))
-            }
-            None => (Ok(()), None),
-        };
         close!(features, |features| features.close());
-        close!(executor_sockets, |sockets| sockets.close());
-        if let Some(boards) = boards {
+        if let Some((boards, _)) = chat_resources {
             drain!("board drain", boards.drain());
             closed!("boards");
         }

@@ -13,9 +13,14 @@ use fake_antigravity_agent::{CancelReply, Deferred, permission_options};
 use garcon_agents_common::acp::runtime_types::{
     AcpProjectPathUpdateRequest, AcpSessionSettingsPatch,
 };
-use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
+use garcon_agents_common::execution::runtime_events::{
+    AgentRuntimeEvent, RuntimePermissionResponse,
+};
+use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_contract::chat_modes::PermissionMode;
+use garcon_interface::producer::{AgentProviderPermissionLifecycle, AgentRequestedPermission};
 use serde_json::json;
+use std::rc::Rc;
 
 fn end_prompt(fake: &fake_antigravity_agent::FakeAntigravityAgent, _: &str) {
     fake.end_prompt("end_turn", None);
@@ -1159,5 +1164,142 @@ async fn reports_one_error_row_when_the_prompt_fails_after_an_in_band_error() {
             json!({ "type": "error", "content": "Synthetic prompt failure" })
         );
     })
+    .await;
+}
+
+/// The pending permissions in event order: occurrence, requested command and answer.
+fn pending_permissions(
+    events: &Events,
+) -> Vec<(String, serde_json::Value, Rc<dyn RuntimePermissionResponse>)> {
+    events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            AgentRuntimeEvent::Permission {
+                lifecycle:
+                    AgentProviderPermissionLifecycle::Requested(AgentRequestedPermission::Requested {
+                        permission_occurrence_id,
+                        requested_tool,
+                        ..
+                    }),
+                decision: Some(decision),
+                ..
+            } => Some((
+                permission_occurrence_id.clone(),
+                serde_json::to_value(requested_tool).expect("a tool use is JSON")["command"]
+                    .clone(),
+                Rc::clone(decision),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `requestIds` and `toolCallIds` each name two permission requests, as a reused
+/// native id does. Both stay separately actionable occurrences.
+async fn keeps_reused_native_ids_on_two_actionable_occurrences(
+    request_ids: [&'static str; 2],
+    tool_call_ids: [&'static str; 2],
+) {
+    let h = Harness::default();
+    let tool_call = |id: &str, command: &str| {
+        json!({
+            "toolCallId": id, "name": "run_command", "kind": "execute", "status": "pending",
+            "rawInput": { "CommandLine": command },
+        })
+    };
+    h.agent.on_prompt(move |fake, session_id| {
+        fake.request_tool_permission(
+            session_id,
+            tool_call(tool_call_ids[0], "echo first"),
+            permission_options(),
+            request_ids[0],
+        );
+        fake.request_tool_permission(
+            session_id,
+            tool_call(tool_call_ids[1], "echo second"),
+            permission_options(),
+            request_ids[1],
+        );
+    });
+    h.runtime.start_session(h.start()).await.unwrap();
+    wait_for(|| count(&h.events, "permission") == 2).await;
+    let pending = pending_permissions(&h.events);
+    let commands: Vec<_> = pending
+        .iter()
+        .map(|(_, command, _)| command.clone())
+        .collect();
+    assert_eq!(commands, ["echo first", "echo second"]);
+    for (occurrence, _, _) in &pending {
+        assert_eq!(
+            uuid::Uuid::parse_str(occurrence).unwrap().get_version_num(),
+            4
+        );
+    }
+    assert_ne!(pending[0].0, pending[1].0);
+
+    // Each decision reaches agy as one callback addressed to its own request.
+    let callbacks = || {
+        h.agent
+            .received()
+            .into_iter()
+            .filter(|frame| {
+                frame.get("result").is_some()
+                    && request_ids.contains(&frame["id"].as_str().unwrap_or(""))
+            })
+            .map(|frame| frame["result"].clone())
+            .collect::<Vec<_>>()
+    };
+    let allow = || json!({ "outcome": { "outcome": "selected", "optionId": "allow" } });
+    let deny = || json!({ "outcome": { "outcome": "selected", "optionId": "deny" } });
+
+    // Both are actionable while both are open; the later one answers first.
+    respond(Rc::clone(&pending[1].2), true).await;
+    assert_eq!(callbacks(), [allow()]);
+    respond(Rc::clone(&pending[0].2), false).await;
+    assert_eq!(callbacks(), [allow(), deny()]);
+    for (_, _, decision) in &pending {
+        let stale = decision
+            .clone()
+            .respond(PermissionDecisionPayload {
+                allow: true,
+                always_allow: None,
+                response: None,
+            })
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(stale.contains("no longer pending"), "{stale}");
+    }
+    assert_eq!(callbacks(), [allow(), deny()]);
+    h.agent.end_prompt("end_turn", None);
+    wait_ended(&h.events, 1).await;
+    h.runtime.shutdown();
+}
+
+#[tokio::test]
+async fn keeps_one_reused_request_id_and_tool_call_id_on_two_actionable_permission_occurrences() {
+    support::bounded(keeps_reused_native_ids_on_two_actionable_occurrences(
+        ["reused-request"; 2],
+        ["reused-call"; 2],
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn keeps_one_reused_request_id_on_two_actionable_permission_occurrences() {
+    support::bounded(keeps_reused_native_ids_on_two_actionable_occurrences(
+        ["reused-request"; 2],
+        ["first-call", "second-call"],
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn keeps_one_reused_tool_call_id_on_two_actionable_permission_occurrences() {
+    support::bounded(keeps_reused_native_ids_on_two_actionable_occurrences(
+        ["first-request", "second-request"],
+        ["reused-call"; 2],
+    ))
     .await;
 }

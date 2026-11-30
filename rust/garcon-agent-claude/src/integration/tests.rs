@@ -392,3 +392,105 @@ printf ' synthetic answer \n'
         assert!(!fs::try_exists(directory).await.unwrap());
     }).await;
 }
+
+// Runs in a process of its own because it replaces the temporary directory.
+#[cfg(target_os = "linux")]
+#[test]
+fn cancelled_single_query_does_not_create_a_working_directory() {
+    use std::{
+        ffi::CString,
+        fs::{self, File},
+        io::{self, Read},
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::ffi::OsStrExt,
+        },
+        pin::pin,
+        process::Command,
+    };
+
+    use garcon_base::abort_signal::AbortSignal;
+    use garcon_contract::chat_modes::ThinkingMode;
+    use garcon_interface::services::AgentSingleQueryRequest;
+
+    const CHILD_ROOT: &str = "GARCON_TEST_CANCELLED_CLAUDE_QUERY_ROOT";
+    let Some(root) = std::env::var_os(CHILD_ROOT) else {
+        let root = tempfile::tempdir().unwrap();
+        let tmp = root.path().join("tmp");
+        fs::create_dir(&tmp).unwrap();
+        // module_path!() starts with the crate name, which test names omit.
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let test = format!("{module}::cancelled_single_query_does_not_create_a_working_directory");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test.as_str()])
+            .env(CHILD_ROOT, root.path())
+            .env("TMPDIR", tmp)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "child stdout: {}\nchild stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    };
+
+    // Observes creation even if the cancelled operation has already cleaned up.
+    let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    assert!(fd >= 0, "{}", io::Error::last_os_error());
+    let mut watch = unsafe { File::from_raw_fd(fd) };
+    let tmp = CString::new(std::env::temp_dir().as_os_str().as_bytes()).unwrap();
+    let id = unsafe { libc::inotify_add_watch(watch.as_raw_fd(), tmp.as_ptr(), libc::IN_CREATE) };
+    assert!(id >= 0, "{}", io::Error::last_os_error());
+
+    tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(LocalSet::new().run_until(async {
+            let root = Path::new(&root);
+            let environment = Rc::new(Environment {
+                values: IndexMap::from([(
+                    "CLAUDE_CONFIG_DIR".into(),
+                    root.to_string_lossy().into_owned(),
+                )]),
+                ..Default::default()
+            });
+            let integration = ClaudeAgentIntegration.create(host(root, environment));
+            let single_query = integration.single_query.as_ref().unwrap();
+            for pre_cancelled in [true, false] {
+                let token = CancellationToken::new();
+                let mut query = pin!(single_query.run(AgentSingleQueryRequest {
+                    prompt: "Synthetic prompt".to_owned(),
+                    model: "haiku".to_owned(),
+                    thinking_mode: ThinkingMode::None,
+                    timeout_ms: None,
+                    settings: integration.settings.defaults().unwrap(),
+                    endpoint: None,
+                    signal: AbortSignal::from_token(token.clone()),
+                }));
+                if !pre_cancelled {
+                    assert!(futures::poll!(query.as_mut()).is_pending());
+                }
+                token.cancel();
+                assert_eq!(
+                    query.await.unwrap_err().to_string(),
+                    "The operation was aborted."
+                );
+            }
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+        }));
+
+    let result = watch.read(&mut [0; 4096]);
+    assert!(
+        matches!(&result, Err(error) if error.kind() == io::ErrorKind::WouldBlock),
+        "a cancelled query must not create a working directory: {result:?}"
+    );
+}

@@ -240,8 +240,12 @@ impl LazyPiRuntime {
         let state = self.state.clone();
         let load = self.load_runtime.clone();
         shared_probe(&self.state.loading, RUNTIME, || {
+            let loading = load();
             async move {
-                let runtime = load().await?;
+                let loaded = loading.await;
+                // The original publishes the runtime in the loader's promise reaction.
+                microtask_hop().await;
+                let runtime = loaded?;
                 state.runtime.replace(Some(runtime.clone()));
                 if state.purge_requested.get() {
                     runtime.start_purge_timer();

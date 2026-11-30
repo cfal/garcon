@@ -7,6 +7,7 @@ use std::{
 };
 
 use futures::future::LocalBoxFuture;
+use garcon_base::event_loop::spawn_started;
 use garcon_contract::{
     chat_id::ChatId,
     chat_id_discovery::{
@@ -126,13 +127,15 @@ impl ChatIdDiscoveryController {
             }
         };
         let controller = self.clone();
+        // Starts delivery inline while keeping notice publication deferred.
+        let delivery = spawn_started(self.options.tasks.track_future(delivery));
         self.options.tasks.spawn_local(async move {
             match delivery.await {
-                Ok(()) => controller.record_success(&input, &attempt, &chat_id),
-                Err(error) if !attempt.cancellation.is_cancelled() => {
+                Ok(Ok(())) => controller.record_success(&input, &attempt, &chat_id),
+                Ok(Err(error)) if !attempt.cancellation.is_cancelled() => {
                     controller.delivery_failed(&input, &attempt, error.as_ref())
                 }
-                Err(_) => {}
+                _ => {}
             }
         });
     }

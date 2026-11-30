@@ -10,10 +10,29 @@ use tokio::{
     task::{JoinHandle, LocalSet},
 };
 
-use super::start_with_chats;
+use super::{add_chat, start_with_chats};
 use crate::server::{Controller, SHUTDOWN_TIMEOUT};
 
 const CHAT: &str = "1787000000000001";
+
+#[tokio::test]
+async fn quiesce_closes_metadata_before_a_held_repair_can_resume() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, _, mut controller) = start_with_chats(&[CHAT]).await;
+            let surface = controller.resources.chats.take().unwrap();
+            let metadata = surface.metadata_for_test();
+            let mut repair = std::pin::pin!(metadata.repair());
+            assert!(futures::poll!(&mut repair).is_pending());
+            let quiesced = surface.quiesce_execution();
+            let mut late_repair = std::pin::pin!(metadata.repair());
+            assert!(futures::poll!(&mut late_repair).is_ready());
+            repair.await;
+            surface.dispose(quiesced).await.unwrap();
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
 
 fn share_publication() -> SharePublication {
     SharePublication {
@@ -193,6 +212,52 @@ async fn shutdown_keeps_the_renderer_open_for_an_accepted_share() {
 }
 
 #[tokio::test]
+async fn revokes_a_deleted_chats_share_before_its_replacement_can_publish() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, _, controller) = start_with_chats(&[CHAT]).await;
+            let surface = controller.chats();
+            let registry = surface.registry();
+            let (shares, _) = surface.share_test_handles()();
+            let mut empty_revoke = std::pin::pin!(tokio::task::unconstrained(
+                shares.revoke_share_by_chat_id(CHAT),
+            ));
+            assert!(futures::poll!(&mut empty_revoke).is_pending());
+            assert!(!empty_revoke.await.unwrap());
+            let original = shares
+                .publish(CHAT, share_publication(), vec![], None)
+                .await
+                .unwrap();
+
+            assert!(
+                registry
+                    .remove_chat(CHAT, ChatRemovalReason::UserDeletion)
+                    .unwrap()
+            );
+            add_chat(&registry, CHAT);
+            let replacement = shares
+                .publish(CHAT, share_publication(), vec![], None)
+                .await
+                .unwrap();
+            assert_ne!(replacement.share_token, original.share_token);
+
+            controller.shutdown().await.unwrap();
+            assert_eq!(
+                shares.get_entry_by_chat_id(CHAT).unwrap(),
+                Some(replacement)
+            );
+            assert!(
+                shares
+                    .get_text_path(&original.share_token)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain() {
     const LATE_CHAT: &str = "1787000000000002";
 
@@ -219,8 +284,8 @@ async fn shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain() {
                 held.await.unwrap();
                 ownership.delete(CHAT).await.unwrap();
             });
-            let reserved = surface.quiesce_execution();
-            let mut dispose = Box::pin(surface.dispose(reserved));
+            let quiesced = surface.quiesce_execution();
+            let mut dispose = Box::pin(surface.dispose(quiesced));
             tokio::select! {
                 biased;
                 _ = &mut dispose => panic!("shutdown did not wait for the deletion"),

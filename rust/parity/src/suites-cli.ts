@@ -12,8 +12,8 @@ import { bunCheck, pinnedBunVersion } from './bun-version.js';
 import { prepareEvidenceAttempt, retainSuiteEvidence, writeSuiteReport } from './suite-evidence.js';
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { compareSuite, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
-import { compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, trackTraceRegressions } from './suite-trace-check.js';
-import { STARTUP_EXECUTOR_BULK_READY, readTraces, type ExcludedFrames } from './traces.js';
+import { compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, originalOnlyTraceStatus, trackTraceRegressions } from './suite-trace-check.js';
+import { STARTUP_EXECUTOR_BULK_READY, formatReceiveOrderObservation, readTraces, type ExcludedFrames } from './traces.js';
 import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS } from './trace-unstable.js';
 
 type Implementation = 'original' | 'rust';
@@ -136,7 +136,7 @@ export async function runSuite(
   return failed ? { ...result, stderr } : result;
 }
 
-async function originalOnlyByFile(repoRoot: string, files: readonly string[]) {
+export async function originalOnlyByFile(repoRoot: string, files: readonly string[]) {
   const entries: readonly OriginalOnlyTest[] = originalOnlyTests;
   const byFile = new Map<string, OriginalOnlyTest[]>();
   const keys = new Set<string>();
@@ -197,7 +197,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
       laneTraces.set(lane, traces);
     }
     const originalSide = left[0] === right[0] ? undefined : left[0] === 'original' ? 'left' : 'right';
-    const originalOnly = originalSide ? await originalOnlyByFile(repoRoot, files) : new Map<string, OriginalOnlyTest[]>();
+    const originalOnly = left[0] === 'rust' || right[0] === 'rust' ? await originalOnlyByFile(repoRoot, files) : new Map<string, OriginalOnlyTest[]>();
     const counterparts: Readonly<Record<string, string>> = nativeCounterparts;
     for (const file of files) {
       const path = counterparts[file];
@@ -231,6 +231,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           const xml = { left: join(suiteDirectory, 'left.xml'), right: join(suiteDirectory, 'right.xml') };
           const suite = `integration-tests/${file}`;
           const location = `${lane} ${suite}`;
+          const tests = originalOnly.get(file);
           let traceFailed = false;
           let traceRegression = false;
           const startupFrames = { left: 0, right: 0 };
@@ -247,7 +248,19 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             startupFrames[side] = excluded.startupSearchStatus;
             startupBulkFrames[side] = excluded.startupExecutorBulkReady ?? 0;
             restartRefreshFrames[side] = excluded.restartMetadataRefresh ?? 0;
-            const comparison = compareSuiteTrace(suite, traces, actual, stack[0]);
+            const comparison = compareSuiteTrace(suite, traces, actual, stack[0], tests);
+            for (const { test, nativeCounterpart } of comparison.notCompared) {
+              details.push(`TRACE NOT COMPARED ${location} :: ${test} (${side}): ${originalOnlyTraceStatus(nativeCounterpart)}`);
+            }
+            for (const observation of comparison.receiveOrder) {
+              details.push(`TRACE RECEIVE ORDER ${lane} ${observation.suite} :: ${observation.test} (${side}): ${formatReceiveOrderObservation(observation)}`);
+            }
+            for (const count of comparison.freeFrameCounts) {
+              details.push(`TRACE FREE FRAME COUNT ${lane} ${count.suite} :: ${count.test} (${side}): ${count.group} socket ${count.socket}, expected ${count.expected}, got ${count.actual}`);
+            }
+            for (const count of comparison.republications) {
+              details.push(`TRACE RE-PUBLICATION ${lane} ${count.suite} :: ${count.test} (${side}): ${count.path}, expected ${count.expected}, got ${count.actual}`);
+            }
             for (const entry of comparison.unstableOriginal) unstableOriginal.set(entry.test, entry.reason);
             const tracked = trackTraceRegressions(comparison, suite, traces, stack[0]);
             counters.traced += comparison.total;
@@ -290,7 +303,6 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           }
           counters.unstableOriginalTraces += unstableOriginal.size;
           for (const [test, reason] of unstableOriginal) details.push(`UNSTABLE ORIGINAL ${location} :: ${test}: ${reason}`);
-          const tests = originalOnly.get(file);
           const { exercised, required, paired, missing, coverage } = stackEvidence(before, after, left, right);
           const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined,
             coverage);

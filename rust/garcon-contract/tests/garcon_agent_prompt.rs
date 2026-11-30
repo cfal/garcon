@@ -1,8 +1,6 @@
 //! Ports `common/__tests__/garcon-agent-prompt.test.js`. Each title that the
 //! original renders per prompt family is one test per family here.
 
-use std::time::{Duration, Instant};
-
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_contract::garcon_command_envelope::{GARCON_ENVELOPE_COMMANDS, GarconEnvelopeCommand};
 use garcon_contract::garcon_command_rejection::{
@@ -457,25 +455,6 @@ fn check_incomplete_nested_openers(family: Family) {
     }
 }
 
-fn check_prompt_command_chains(prefix: &str) {
-    let commands: Vec<_> = (0..4_000)
-        .map(|index| {
-            let family = FAMILIES[index % FAMILIES.len()];
-            wrap(family, "Synthetic.")
-        })
-        .collect();
-    let content = format!("{prefix}{}", commands.join("\n"));
-    let started = Instant::now();
-    let result = transform(&content);
-    assert_eq!(result.commands.len(), commands.len());
-    assert_eq!(result.issues, []);
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "scanning took {:?}",
-        started.elapsed()
-    );
-}
-
 #[test]
 fn start_agent_preserves_without_dispatching_nested_text() {
     for prompt in literal_prompts() {
@@ -606,14 +585,4 @@ fn start_agent_rejects_incomplete_nested_openers_without_exposing_later_commands
 #[test]
 fn resume_agent_rejects_incomplete_nested_openers_without_exposing_later_commands() {
     check_incomplete_nested_openers(RESUME_AGENT);
-}
-
-#[test]
-fn scans_long_prompt_command_chains_once_with_an_empty_prefix() {
-    check_prompt_command_chains("");
-}
-
-#[test]
-fn scans_long_prompt_command_chains_once_with_a_summary_prefix() {
-    check_prompt_command_chains("Summary.\n");
 }

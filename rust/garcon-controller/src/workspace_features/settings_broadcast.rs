@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use garcon_base::{
+    event_loop::microtask_hop,
     log::{Logger, create_logger},
     subscription::Subscription,
     tracked_tasks::TrackedTasks,
@@ -77,6 +78,7 @@ impl SettingsBroadcast {
         self.callback.tasks.close();
     }
 
+    #[cfg(test)]
     pub(super) async fn drain(&self) {
         self.callback.tasks.wait().await;
     }
@@ -90,15 +92,17 @@ impl BroadcastCallback {
     fn publish(self: &Rc<Self>) {
         let current = Rc::downgrade(self);
         let source = self.source.clone();
-        self.tasks.spawn_local(async move {
-            let result = async {
-                let settings = source.remote_settings_snapshot().await?;
-                Ok::<_, Box<dyn std::error::Error>>(serde_json::to_vec(&SettingsChanged {
+        self.tasks.spawn_started(async move {
+            let snapshot = source.remote_settings_snapshot().await;
+            // Bun defers publication even when the snapshot is ready.
+            microtask_hop().await;
+            let result = snapshot.and_then(|settings| {
+                serde_json::to_vec(&SettingsChanged {
                     kind: SettingsChangedMessage::TYPE,
                     settings,
-                })?)
-            }
-            .await;
+                })
+                .map_err(Into::into)
+            });
             let Some(current) = current
                 .upgrade()
                 .filter(|current| !current.tasks.is_closed())

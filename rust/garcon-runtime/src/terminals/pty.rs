@@ -3,14 +3,16 @@
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use encoding_rs::{Decoder, UTF_8};
 use garcon_base::log::{Logger, create_logger};
 use garcon_interface::resources::ExecutorResult;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+#[cfg(all(test, unix))]
+use tokio::sync::Semaphore;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -28,15 +30,17 @@ pub(super) struct PtyCommand {
     pub rows: u16,
 }
 
+#[derive(Debug)]
 pub(super) enum PtyEvent {
     Output(String),
     Exited(u32),
 }
 
-#[async_trait(?Send)]
 pub(super) trait PtyControl {
-    async fn write(&self, data: String) -> ExecutorResult<()>;
-    async fn resize(&self, cols: u16, rows: u16) -> ExecutorResult<()>;
+    /// Hands the input to the PTY's writer thread and returns at once, as the original's
+    /// synchronous `pty.write` does.
+    fn write(&self, data: String) -> ExecutorResult<()>;
+    fn resize(&self, cols: u16, rows: u16) -> ExecutorResult<()>;
     fn kill(&self);
 }
 
@@ -59,17 +63,40 @@ type Writer = Box<dyn Write + Send>;
 
 struct Handles {
     master: Mutex<Option<Master>>,
+    // Dropping the master's writer sends a newline and EOF to the terminal, so it outlives the
+    // reader thread: the last holder of the handles releases it.
     writer: Mutex<Writer>,
     stopped: CancellationToken,
 }
 
+/// What the writer thread does next, in the order it was handed over.
+enum Instruction {
+    Write(Vec<u8>),
+    Resize { cols: u16, rows: u16 },
+}
+
 struct NativePty {
     handles: Arc<Handles>,
+    /// The writer thread's inbox; dropping it ends that thread.
+    instructions: Sender<Instruction>,
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("Terminal PTY is closed")]
+struct PtyClosed;
 
 impl Drop for NativePty {
     fn drop(&mut self) {
         self.handles.stopped.cancel();
+    }
+}
+
+impl NativePty {
+    fn send(&self, instruction: Instruction) -> ExecutorResult<()> {
+        if self.handles.stopped.is_cancelled() || self.instructions.send(instruction).is_err() {
+            return Err(Box::new(PtyClosed).into());
+        }
+        Ok(())
     }
 }
 
@@ -88,45 +115,67 @@ fn size(cols: u16, rows: u16) -> PtySize {
     }
 }
 
-#[async_trait(?Send)]
 impl PtyControl for NativePty {
-    async fn write(&self, data: String) -> ExecutorResult<()> {
-        let handles = self.handles.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut writer = lock(&handles.writer)?;
-            let mut remaining = data.as_bytes();
-            while !remaining.is_empty() && !handles.stopped.is_cancelled() {
-                match writer.write(remaining) {
-                    Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                    Ok(n) => remaining = &remaining[n..],
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(POLL_INTERVAL);
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-            Ok(())
-        })
-        .await??;
-        Ok(())
+    fn write(&self, data: String) -> ExecutorResult<()> {
+        self.send(Instruction::Write(data.into_bytes()))
     }
 
-    async fn resize(&self, cols: u16, rows: u16) -> ExecutorResult<()> {
-        let handles = self.handles.clone();
-        tokio::task::spawn_blocking(move || -> io::Result<()> {
-            if let Some(master) = lock(&handles.master)?.as_ref() {
-                master.resize(size(cols, rows)).map_err(io::Error::other)?;
-            }
-            Ok(())
-        })
-        .await??;
-        Ok(())
+    fn resize(&self, cols: u16, rows: u16) -> ExecutorResult<()> {
+        self.send(Instruction::Resize { cols, rows })
     }
 
     fn kill(&self) {
         self.handles.stopped.cancel();
     }
+}
+
+// The PTY's writer thread, as bun-pty has one: every write and resize is done here, in the
+// order handed over, so the caller's loop never waits on the terminal.
+fn write_loop(pending: Receiver<Instruction>, handles: Arc<Handles>) {
+    for instruction in pending {
+        // Input handed over just before a kill is dropped there, as bun-pty's write returns
+        // at once while its terminal is closing.
+        if handles.stopped.is_cancelled() {
+            continue;
+        }
+        let result = match instruction {
+            Instruction::Write(data) => lock(&handles.writer)
+                .and_then(|mut writer| write_all(&mut writer, &data, &handles.stopped)),
+            Instruction::Resize { cols, rows } => resize(&handles, cols, rows),
+        };
+        // bun-pty's writer thread drops the chunk that failed and goes on with the next.
+        if let Err(error) = result {
+            log_write_error(error);
+        }
+    }
+}
+
+fn write_all(writer: &mut Writer, data: &[u8], stopped: &CancellationToken) -> io::Result<()> {
+    let mut remaining = data;
+    while !remaining.is_empty() && !stopped.is_cancelled() {
+        match writer.write(remaining) {
+            // The terminal's input buffer is full, as it stays while the shell reads nothing.
+            Ok(0) => std::thread::sleep(POLL_INTERVAL),
+            Ok(n) => remaining = &remaining[n..],
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn resize(handles: &Handles, cols: u16, rows: u16) -> io::Result<()> {
+    if let Some(master) = lock(&handles.master)?.as_ref() {
+        master.resize(size(cols, rows)).map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
+fn log_write_error(error: io::Error) {
+    create_logger("terminals:manager").warn(&format!("terminal PTY write failed: {error}"));
 }
 
 // A failed thread start must still reap the process it was going to supervise.
@@ -175,7 +224,20 @@ fn launch(command: PtyCommand) -> io::Result<(NativePty, mpsc::Receiver<PtyEvent
     });
     let (sender, receiver) = mpsc::channel(OUTPUT_QUEUE);
     start_reader(reader, child, handles.clone(), sender)?;
-    Ok((NativePty { handles }, receiver))
+    let (instructions, pending) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("garcon-pty-send".into())
+        .spawn({
+            let handles = Arc::clone(&handles);
+            move || write_loop(pending, handles)
+        })?;
+    Ok((
+        NativePty {
+            handles,
+            instructions,
+        },
+        receiver,
+    ))
 }
 
 struct Output {
@@ -355,6 +417,11 @@ fn start_reader(
     Ok(())
 }
 
+/// Held by every test that opens a real PTY, so that tests counting PTY threads in this
+/// process see only their own.
+#[cfg(all(test, unix))]
+pub(super) static REAL_PTY: Semaphore = Semaphore::const_new(1);
+
 #[cfg(all(test, unix))]
 mod tests {
     use tokio::time::timeout;
@@ -395,6 +462,7 @@ mod tests {
 
     #[tokio::test]
     async fn native_shell_echoes_and_resizes_and_drains_utf8_before_exit() {
+        let _real = REAL_PTY.acquire().await.unwrap();
         let mut pty = spawn(shell(
             "/bin/sh",
             r#"
@@ -418,8 +486,8 @@ exit 7
             };
             text.push_str(&data);
         }
-        pty.control.resize(111, 37).await.unwrap();
-        pty.control.write("typed\n".into()).await.unwrap();
+        pty.control.resize(111, 37).unwrap();
+        pty.control.write("typed\n".into()).unwrap();
         loop {
             match event(&mut pty).await {
                 Some(PtyEvent::Output(data)) => text.push_str(&data),
@@ -439,6 +507,7 @@ exit 7
 
     #[tokio::test]
     async fn native_signal_exit_reports_one_and_explicit_kill_closes_delivery() {
+        let _real = REAL_PTY.acquire().await.unwrap();
         let mut signalled = spawn(shell("/bin/bash", "kill -TERM $$")).await.unwrap();
         assert!(matches!(
             event(&mut signalled).await,
@@ -448,6 +517,25 @@ exit 7
 
         let mut killed = spawn(shell("/bin/sh", "exec sleep 60")).await.unwrap();
         killed.control.kill();
-        assert!(event(&mut killed).await.is_none());
+        let event = event(&mut killed).await;
+        assert!(
+            event.is_none(),
+            "a killed terminal reports nothing: {event:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_closed_pty_refuses_a_write_at_once_while_a_failed_write_is_only_dropped() {
+        let _real = REAL_PTY.acquire().await.unwrap();
+        let mut pty = spawn(shell("/bin/sh", "exit 0")).await.unwrap();
+        assert!(matches!(event(&mut pty).await, Some(PtyEvent::Exited(0))));
+        // The shell is gone, so nothing can take its input: the hand-off still succeeds and
+        // the writer thread drops the chunks that fail.
+        pty.control.write("x".into()).unwrap();
+        pty.control.resize(80, 24).unwrap();
+        pty.control.kill();
+        let error = pty.control.write("late".into()).unwrap_err();
+        assert_eq!(error.to_string(), "Terminal PTY is closed");
+        assert!(pty.control.resize(80, 24).is_err());
     }
 }

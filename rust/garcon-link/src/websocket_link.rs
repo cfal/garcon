@@ -228,6 +228,8 @@ struct State {
     dial_timer: Option<JoinHandle<()>>,
     starting_listener: bool,
     listener: Option<Listener>,
+    #[cfg(any(test, feature = "test-support"))]
+    listener_stopped: Option<bool>,
     dialing: bool,
     redials: usize,
     failures: HashMap<(Option<RpcLane>, &'static str), LinkFailure>,
@@ -716,6 +718,13 @@ impl WebSocketLink {
         Ok(address.into())
     }
 
+    /// Test support: whether the accept task has stopped, so the listening socket is closed.
+    /// `None` until the link listened and was disposed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn listener_stopped(&self) -> Option<bool> {
+        self.state.borrow().listener_stopped
+    }
+
     pub async fn dispose(&self) {
         if !self.dispose_connections() {
             return;
@@ -724,11 +733,13 @@ impl WebSocketLink {
         if let Some(listener) = listener {
             listener.noise.close();
             listener.stop.cancel();
-            let _ = timeout(
-                Duration::from_millis(LISTENER_STOP_SETTLE_MS),
-                listener.task,
-            )
-            .await;
+            // The task is borrowed, not handed over, so its state can be reported afterwards.
+            let mut task = listener.task;
+            let _ = timeout(Duration::from_millis(LISTENER_STOP_SETTLE_MS), &mut task).await;
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                self.state.borrow_mut().listener_stopped = Some(task.is_finished());
+            }
         }
     }
 

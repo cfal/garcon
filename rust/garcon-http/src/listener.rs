@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::convert::Infallible;
 use std::error::Error;
 use std::future::{Future, poll_fn};
 use std::io;
@@ -45,9 +46,41 @@ enum RequestBodySource {
         exceeded: Rc<Cell<bool>>,
         idle: Arc<ConnectionIdle>,
     },
-    Buffered(Full<Bytes>),
+    Buffered(DeferredBody),
     #[cfg(test)]
     Failed(Option<Box<dyn Error + Send + Sync>>),
+}
+
+/// An available request body. A string-backed Bun Request resolves its text
+/// in a later microtask, so a handler still suspends at its first read.
+struct DeferredBody {
+    body: Full<Bytes>,
+    arrived: Cell<bool>,
+}
+
+impl Body for DeferredBody {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        let this = self.get_mut();
+        if !this.arrived.replace(true) {
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        Pin::new(&mut this.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.arrived.get() && self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
 }
 
 impl RequestBody {
@@ -61,9 +94,23 @@ impl RequestBody {
         Self::buffered(body, cancellation)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn buffered(body: Bytes, cancellation: CancellationToken) -> Self {
         Self {
-            source: RequestBodySource::Buffered(Full::new(body)),
+            source: RequestBodySource::Buffered(DeferredBody {
+                body: Full::new(body),
+                arrived: Cell::new(true),
+            }),
+            cancellation,
+        }
+    }
+
+    pub(crate) fn deferred(body: Bytes, cancellation: CancellationToken) -> Self {
+        Self {
+            source: RequestBodySource::Buffered(DeferredBody {
+                body: Full::new(body),
+                arrived: Cell::new(false),
+            }),
             cancellation,
         }
     }

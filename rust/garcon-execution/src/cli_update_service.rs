@@ -6,6 +6,7 @@ use futures::future::join_all;
 use garcon_base::{
     abortable_wait::wait_abortably_with_reason,
     domain_error::DomainError,
+    event_loop::spawn_started,
     log::{Logger, create_logger},
 };
 use garcon_contract::{
@@ -16,7 +17,6 @@ use garcon_contract::{
 };
 use garcon_interface::cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates};
 use indexmap::IndexMap;
-use tokio::task::spawn_local;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -78,7 +78,7 @@ impl AgentCliUpdateService {
                 refresh,
                 signal: Some(signal.token().clone()),
             };
-            let work = spawn_local(async move { updates.status(request).await });
+            let work = spawn_started(async move { updates.status(request).await });
             async move {
                 let result =
                     match wait_abortably_with_reason(work, signal.token(), || signal.abort_error())

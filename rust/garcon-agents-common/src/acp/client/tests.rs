@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -44,6 +44,33 @@ fn spec() -> AcpSpawnSpec {
         cwd: "/work".to_owned(),
         env: Default::default(),
     }
+}
+
+#[tokio::test]
+async fn attempts_the_spawn_inline_but_reports_a_spawn_refusal_after_awaiting() {
+    let attempted = Rc::new(Cell::new(false));
+    let transport = AcpTransport::new(AcpTransportOptions {
+        spawn: Some(Rc::new({
+            let attempted = attempted.clone();
+            move |_| {
+                attempted.set(true);
+                Err(plain_error("spawn refused"))
+            }
+        })),
+        ..Default::default()
+    });
+    let client = AcpClient::new(
+        transport,
+        AcpClientOptions {
+            initialize: garcon_initialize_params(None).unwrap(),
+            authenticate_method_id: None,
+        },
+    );
+    let spec = spec();
+    let mut connected = std::pin::pin!(client.connect(&spec));
+    assert!(futures::poll!(&mut connected).is_pending());
+    assert!(attempted.get());
+    assert_eq!(connected.await.unwrap_err().to_string(), "spawn refused");
 }
 
 async fn frame(received: &mut UnboundedReceiver<String>) -> Value {

@@ -30,7 +30,8 @@ use crate::{
         PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
     },
     command_support::{
-        accepted_record, assert_content, require_message_id, require_request_id, validation,
+        accepted_record, assert_content, include_raw_command_identity, require_message_id,
+        require_request_id, validation,
     },
     fork_chat::{
         ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkedChat,
@@ -173,7 +174,7 @@ impl ForkCommands {
             command_type: "fork-run".into(),
             chat_id: input.chat_id.to_string(),
             client_request_id: request.into(),
-            payload: fork_run_payload(&input, message)?,
+            payload: fork_run_payload(&input, message, raw_command.as_deref())?,
             turn_id: Some((session.new_id)()),
             entry_id: None,
         };
@@ -431,7 +432,8 @@ fn fork_chat_payload(input: &ForkChatCommandRequest) -> Opaque {
 fn fork_run_payload(
     input: &ForkRunCommandRequest,
     message: &str,
-) -> Result<Opaque, serde_json::Error> {
+    raw_command: Option<&str>,
+) -> ExecutionOperationResult<Opaque> {
     let mut payload = json!({
         "sourceChatId": input.source_chat_id, "chatId": input.chat_id, "clientMessageId": message,
         "command": input.command,
@@ -452,6 +454,7 @@ fn fork_run_payload(
             )
         }));
     }
+    include_raw_command_identity(&mut payload, raw_command)?;
     Ok(payload.into())
 }
 

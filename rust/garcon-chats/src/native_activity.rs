@@ -2,7 +2,10 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
-use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::{
+    event_loop::{microtask_hop, spawn_started},
+    log::{Logger, ScopedLogger, create_logger},
+};
 use garcon_contract::{
     executors::effective_executor_id,
     ws_events::{ChatOperationalNoticeDetail, ChatOperationalNoticeType},
@@ -140,7 +143,7 @@ impl NativeActivityCheck for NativeTranscriptActivity {
         let activity = self.0.clone();
         let chat_id = chat_id.to_owned();
         let deadline = Instant::now() + PROBE_TIMEOUT;
-        tokio::task::spawn_local(async move {
+        spawn_started(async move {
             let result = activity.run(&chat_id, &attempt, probe, deadline).await;
             if activity
                 .pending
@@ -206,6 +209,7 @@ impl Activity {
                 return Ok(());
             }
         };
+        microtask_hop().await;
         if cancel.is_cancelled() {
             return Ok(());
         }

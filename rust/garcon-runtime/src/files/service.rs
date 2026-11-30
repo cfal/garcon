@@ -7,6 +7,7 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::domain_error::DomainError;
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::path_boundary::{
@@ -151,6 +152,8 @@ impl FilesService {
 
     async fn target(&self, request: &ExecutionFileTarget) -> ExecutorResult<String> {
         validate_target(request)?;
+        // File content calls can be polled inline, unlike the realpath continuation in Bun.
+        microtask_hop().await;
         let root = self.root(&request.project_path).await?;
         Ok(resolve_real_within_base(&root, &to_native_path(&request.file_path, None)).await?)
     }
@@ -188,9 +191,11 @@ impl FilesService {
         let permit = ContentPermit::acquire()?;
         let operation = operation(self.clone());
         // A dropped reply cannot release admission or a save lock mid-operation.
-        tokio::task::spawn_local(async move {
+        spawn_started(async move {
             let _permit = permit;
-            operation.await.map_err(file_operation_error)
+            let result = operation.await;
+            microtask_hop().await;
+            result.map_err(file_operation_error)
         })
         .await?
     }
@@ -222,6 +227,7 @@ impl FilesService {
             if request.content.len() > MAX_FILE_SAVE_BYTES {
                 return Err(file_too_large(MAX_FILE_SAVE_BYTES).into());
             }
+            microtask_hop().await;
             let root = this.root(&request_target.project_path).await?;
             let input = to_native_path(&request_target.file_path, None);
             let target = this.resolve_save_target(&root, &input).await?;
@@ -482,5 +488,41 @@ impl ExecutionFilesService for FilesService {
             })
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn save_validation_enters_inline_but_retains_its_permit_through_the_await_boundary() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let service = FilesService::new(FilesServiceOptions::default());
+                let validated = Rc::new(Cell::new(false));
+                let mut saving = std::pin::pin!(service.save_with(
+                    ExecutionFileTarget {
+                        project_path: "project".into(),
+                        file_path: "file".into()
+                    },
+                    {
+                        let validated = validated.clone();
+                        move || {
+                            validated.set(true);
+                            None
+                        }
+                    },
+                    None,
+                ));
+
+                assert!(futures::poll!(saving.as_mut()).is_pending());
+                assert!(validated.get(), "validation belongs to the inline prefix");
+                assert_eq!(ACTIVE_CONTENT_OPERATIONS.with(Cell::get), 1);
+
+                assert!(saving.await.is_err());
+                assert_eq!(ACTIVE_CONTENT_OPERATIONS.with(Cell::get), 0);
+            })
+            .await;
     }
 }

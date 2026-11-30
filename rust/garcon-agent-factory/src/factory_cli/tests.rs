@@ -248,3 +248,42 @@ async fn bounds_native_path_discovery_and_aborts_the_recursive_lookup_on_timeout
     })
     .await;
 }
+
+#[test]
+fn submits_attachment_removal_before_turn_completion_returns() {
+    // One blocking thread runs the removal and the probe in submission order.
+    tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(LocalSet::new().run_until(async {
+            let fixture = Fixture::new(FactoryRuntimeOptions::default());
+            let runtime = &fixture.runtime;
+            let session = runtime.session(CHAT, ID);
+            let images = tempfile::tempdir_in(fixture.root.path()).unwrap();
+            std::fs::write(images.path().join("image.png"), "synthetic").unwrap();
+            let path = images.path().to_path_buf();
+            let turn = runtime.turn(
+                fixture.request("prior").execution.operation,
+                Some(images),
+                None,
+            );
+            session.active.replace(Some(turn.clone()));
+            runtime
+                .0
+                .sessions
+                .borrow_mut()
+                .insert(ID.into(), session.clone());
+
+            runtime.complete_turn(&session, &turn);
+
+            let exists = tokio::task::spawn_blocking(move || path.exists())
+                .await
+                .unwrap();
+            assert!(
+                !exists,
+                "the removal was submitted after completion returned"
+            );
+        }));
+}

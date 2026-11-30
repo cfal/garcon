@@ -74,7 +74,7 @@ async fn telegram_change_refreshes_the_token_and_broadcasts_public_settings() {
             let dir = tempfile::tempdir().unwrap();
             let (settings, telegram, notifier) = setup(dir.path()).await;
             let (tx, mut rx) = mpsc::unbounded_channel();
-            let _broadcast = SettingsBroadcast::attach(
+            let broadcast = SettingsBroadcast::attach(
                 &settings,
                 &telegram,
                 &notifier,
@@ -122,6 +122,11 @@ async fn telegram_change_refreshes_the_token_and_broadcasts_public_settings() {
                     .unwrap()
                     .contains("synthetic-token")
             );
+            broadcast.callback.publish();
+            assert!(matches!(
+                rx.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
         })
         .await;
 }
@@ -181,11 +186,61 @@ struct ParkedSnapshot {
 #[async_trait(?Send)]
 impl RemoteSettingsSource for ParkedSnapshot {
     async fn remote_settings_snapshot(&self) -> ExecutorResult<AppSettingsSnapshot> {
+        let snapshot = self.source.remote_settings_snapshot().await?;
         self.started.take().unwrap().send(()).unwrap();
         let release = self.release.take().unwrap();
         release.await?;
-        self.source.remote_settings_snapshot().await
+        Ok(snapshot)
     }
+}
+
+#[tokio::test]
+async fn publishes_held_startup_settings_before_the_reply_releases_the_turn() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (settings, telegram, notifier) = setup(dir.path()).await;
+            let (started, mut entered) = oneshot::channel();
+            let (release_snapshot, gate) = oneshot::channel();
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let _broadcast = SettingsBroadcast::attach(
+                &settings,
+                &telegram,
+                &notifier,
+                Rc::new(ParkedSnapshot {
+                    source: Source(telegram.clone()),
+                    started: RefCell::new(Some(started)),
+                    release: RefCell::new(Some(gate)),
+                }),
+                Rc::new(move |payload| tx.send(payload).unwrap()),
+            );
+            settings
+                .record_chat_startup(&json!({
+                    "agentId": "codex", "model": "fixture", "projectPath": "/fixture"
+                }))
+                .await;
+            assert_eq!(entered.try_recv(), Ok(()));
+            assert!(matches!(
+                rx.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
+            release_snapshot.send(()).unwrap();
+
+            let (release_turn, held_turn) = oneshot::channel();
+            let reply = tokio::task::spawn_local(async move {
+                microtask_hop().await;
+                let payload = rx
+                    .try_recv()
+                    .expect("settings published before the start reply");
+                let message: Value = garcon_js::json::from_slice(&payload).unwrap();
+                assert_eq!(message["type"], "settings-changed");
+                assert_eq!(message["settings"]["version"], 5);
+                release_turn.send(()).unwrap();
+            });
+            reply.await.unwrap();
+            held_turn.await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -194,7 +249,7 @@ async fn shutdown_drains_a_settings_snapshot_without_publishing_it() {
         .run_until(async {
             let dir = tempfile::tempdir().unwrap();
             let (settings, telegram, notifier) = setup(dir.path()).await;
-            let (started, entered) = oneshot::channel();
+            let (started, mut entered) = oneshot::channel();
             let (release, gate) = oneshot::channel();
             let published = Rc::new(Cell::new(false));
             let mut broadcast = SettingsBroadcast::attach(
@@ -212,10 +267,7 @@ async fn shutdown_drains_a_settings_snapshot_without_publishing_it() {
                 }),
             );
             broadcast.callback.publish();
-            tokio::time::timeout(Duration::from_secs(5), entered)
-                .await
-                .unwrap()
-                .unwrap();
+            assert_eq!(entered.try_recv(), Ok(()));
             broadcast.stop();
             assert!(
                 tokio::time::timeout(Duration::ZERO, broadcast.drain())

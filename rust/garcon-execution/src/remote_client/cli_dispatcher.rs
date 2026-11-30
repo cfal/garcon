@@ -9,6 +9,7 @@ use futures::stream::LocalBoxStream;
 use garcon_base::{
     bounded_text_stream::read_text_stream_with_limit,
     domain_error::{DomainError, as_domain_error},
+    event_loop::{microtask_hop, spawn_started},
     event_loop_stalls::ActivityTracker,
 };
 use garcon_contract::{error_codes::ErrorCode, server_runtime::CliContext};
@@ -267,7 +268,8 @@ impl ControllerCliDispatcher {
             .map(|ms| Instant::now() + Duration::from_millis(ms));
         let (reply, received) = oneshot::channel();
         // The work owns admission until settlement, even when the RPC waiter stops.
-        tokio::task::spawn_local(async move {
+        // The original invokes the route handler before returning from dispatch.
+        spawn_started(async move {
             let _lease = lease;
             let mut work = pin!(async move {
                 assert()?;
@@ -283,6 +285,8 @@ impl ControllerCliDispatcher {
                             true,
                         )
                     })?;
+                // The original awaits the handler before it reads the reply.
+                microtask_hop().await;
                 encode_response(response, policy, &*publication).await
             });
             let timer = async {
@@ -299,6 +303,8 @@ impl ControllerCliDispatcher {
                 () = timer => { signal.cancel(); let _ = reply.send(Err(interrupted(policy).into())); let _ = work.await; }
             }
         });
+        // The original awaits the handler race even when the handler has already settled.
+        microtask_hop().await;
         received.await.map_err(|_| interrupted(policy))?
     }
 }
@@ -310,13 +316,14 @@ async fn encode_response(
 ) -> Result<CliDispatchReply, BoxError> {
     assert_publication()?;
     let limit = cli_reply_bytes(policy.lane);
-    let text = match read_text_stream_with_limit(
-        response.body.as_mut(),
-        limit - CLI_ENVELOPE_BYTES,
-        || oversized(policy).into(),
-    )
-    .await
-    {
+    let read =
+        read_text_stream_with_limit(response.body.as_mut(), limit - CLI_ENVELOPE_BYTES, || {
+            oversized(policy).into()
+        })
+        .await;
+    // A string-backed reply body also resolves in a later microtask.
+    microtask_hop().await;
+    let text = match read {
         Ok(text) => text,
         Err(error)
             if as_domain_error(error.as_ref())
