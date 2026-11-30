@@ -508,6 +508,48 @@ async fn shutdown_aggregation_keeps_the_reverse_order_and_name_after_erasure() {
 }
 
 #[tokio::test]
+async fn enters_provider_hooks_before_the_registry_call_yields() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let observation = Rc::new(Observation::default());
+            let (release, startup) = oneshot::channel();
+            let alpha = FixtureClass {
+                startup: Some(startup).into(),
+                fail_stop: true,
+                ..FixtureClass::new("alpha", observation.clone())
+            };
+            let registry =
+                IntegrationRegistry::from_classes(&[&alpha], &factory(workspace.path())).unwrap();
+
+            let mut start = std::pin::pin!(registry.start());
+            assert!(futures::poll!(start.as_mut()).is_pending());
+            assert_eq!(
+                observation.calls.borrow().as_slice(),
+                [("alpha".to_owned(), "migrate")]
+            );
+            release.send(()).unwrap();
+            start.await.unwrap();
+
+            let mut stop = std::pin::pin!(registry.stop());
+            assert!(futures::poll!(stop.as_mut()).is_pending());
+            assert_eq!(
+                observation.calls.borrow().last().map(|(_, action)| *action),
+                Some("stop")
+            );
+            let (first, second) = tokio::join!(stop, registry.stop());
+            let first = first.unwrap_err();
+            let second = second.unwrap_err();
+            assert_eq!(first.to_string(), "Agent integration shutdown failed");
+            assert!(std::ptr::eq(
+                first.source().unwrap(),
+                second.source().unwrap()
+            ));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn concurrent_start_and_stop_share_the_process_owned_lifecycle() {
     tokio::task::LocalSet::new()
         .run_until(async {
