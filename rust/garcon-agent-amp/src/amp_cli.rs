@@ -1,5 +1,8 @@
 //! Ports `server-agents/amp/src/agents/amp/amp-cli.ts`.
 
+#[cfg(all(test, unix))]
+mod tests;
+
 use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
@@ -21,7 +24,7 @@ use garcon_agents_common::{
     lifecycle::{
         process_control::TerminationSignal,
         process_exit_fence::{ProcessExitFence, TerminatingProcess, TerminationTimings},
-        process_input_failure::exit_code_after_input_failure,
+        process_input_failure::{PromptInputExitFailure, exit_code_after_input_failure},
     },
     shared::{
         idle_session_purger::{
@@ -66,8 +69,8 @@ use crate::{
     amp_stream_input::build_amp_user_input,
     config::AmpConfig,
     runtime_types::{
-        AmpResumeRequest, AmpStartRequest, AmpStartedSession, assert_amp_execution_open,
-        mark_amp_execution_started,
+        AmpExecutionRequest, AmpResumeRequest, AmpStartRequest, AmpStartedSession,
+        assert_amp_execution_open, mark_amp_execution_started,
     },
 };
 
@@ -469,13 +472,7 @@ impl AmpCliRuntime {
         }
         self.0
             .exits
-            .wait(
-                id,
-                execution
-                    .admission
-                    .as_ref()
-                    .map(|admission| admission.signal()),
-            )
+            .wait(id, execution.admission.as_deref())
             .await?;
         assert_amp_execution_open(execution)?;
         self.0.exits.assert_clear(id)?;
@@ -520,9 +517,9 @@ impl AmpCliRuntime {
             .map(|admission| admission.signal());
         let launched = async {
             mark_amp_execution_started(execution).await?;
-            assert_turn_open(turn, signal)?;
+            assert_turn_open(turn, execution)?;
             self.spawn_amp(session, turn, request).await?;
-            assert_turn_open(turn, signal)
+            assert_turn_open(turn, execution)
         }
         .await;
         if let Err(error) = &launched {
@@ -605,7 +602,7 @@ impl AmpCliRuntime {
             .admission
             .as_ref()
             .map(|admission| admission.signal());
-        check_abort(signal)?;
+        assert_amp_execution_open(&request.execution)?;
         turn.pending_echoes.borrow_mut().push_back(PendingEcho {
             text: request.command.clone(),
             acknowledge: None,
@@ -637,15 +634,17 @@ impl AmpCliRuntime {
                     && !signal.is_some_and(CancellationToken::is_cancelled)
                     && let Some(code) = code
                 {
-                    return Err(format!(
-                        "Amp process exited while receiving its prompt (code {code})"
-                    )
+                    return Err(PromptInputExitFailure {
+                        provider: "Amp",
+                        code,
+                        cause: error,
+                    }
                     .into());
                 }
             }
             return Err(error);
         }
-        check_abort(signal)
+        assert_amp_execution_open(&request.execution)
     }
 
     async fn read_stdout(
@@ -1158,8 +1157,8 @@ impl AmpCliRuntime {
     }
 }
 
-fn assert_turn_open(turn: &Turn, signal: Option<&CancellationToken>) -> ExecutorResult<()> {
-    check_abort(signal)?;
+fn assert_turn_open(turn: &Turn, execution: &AmpExecutionRequest) -> ExecutorResult<()> {
+    assert_amp_execution_open(execution)?;
     if turn.aborted.get() {
         return Err("Amp session was retired before launch".into());
     }

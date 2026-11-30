@@ -26,8 +26,9 @@ tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net",
 async-trait.workspace = true
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures.workspace = true
+garcon-agent-opencode = { path = "../garcon-agent-opencode" }
 garcon-agents-common = { path = "../garcon-agents-common" }
-garcon-base.workspace = true
+garcon-base = { workspace = true, features = ["test-support"] }
 garcon-chats = { path = "../garcon-chats" }
 garcon-cli = { path = "../garcon-cli" }
 garcon-contract.workspace = true

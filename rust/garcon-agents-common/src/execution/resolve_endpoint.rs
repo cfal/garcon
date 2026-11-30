@@ -29,7 +29,8 @@ pub async fn resolve_agent_endpoint(
     .await
 }
 
-pub(crate) async fn resolve_agent_endpoint_with_admission(
+/// Preserves the owning turn's cancellation reason across the credential read.
+pub async fn resolve_agent_endpoint_with_admission(
     api_providers: &dyn AgentApiProviderReader,
     selection: Option<AgentEndpointSelection>,
     admission: &dyn AgentExecutionAdmission,

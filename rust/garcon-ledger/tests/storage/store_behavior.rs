@@ -2,13 +2,16 @@ use std::{path::Path, process::Command, rc::Rc, time::Instant};
 
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage, UserMessage},
+    cli_presentation::{CliBodyDisclosure, CliRowFormat},
     preambles::{PREAMBLE_COMBINED_MAX_LENGTH, PendingPreambleBoundary, Preamble},
 };
+use garcon_interface::producer::AgentRunFailureDetail;
 use garcon_js::json::from_slice;
 use garcon_ledger::{
     contracts::{
-        AppendInputRequest, LedgerNoticeDetail, LedgerRowData, LedgerRowDraft,
-        LedgerUserInputDetail, TranscriptView, transcript_view_id,
+        AppendChatRowRequest, AppendInputRequest, LedgerCliRowNoticeDetail, LedgerNoticeDetail,
+        LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, RunOrigin, RunOutcome,
+        TranscriptView, transcript_view_id,
     },
     errors::{LedgerError, safe_fence_diagnostic},
     input_submission::input_detail,
@@ -57,6 +60,21 @@ fn assistant(text: &str) -> LedgerRowDraft {
                 timestamp: AT.into(),
                 content: text.into(),
                 questions: None,
+            }),
+        },
+    }
+}
+
+fn run_ended(outcome: RunOutcome) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::RunEnded {
+            outcome,
+            origin: RunOrigin::Core,
+            error: (outcome == RunOutcome::Failed).then(|| AgentRunFailureDetail {
+                code: "SYNTHETIC_FAILURE".into(),
+                message: Some("Synthetic failed run".into()),
             }),
         },
     }
@@ -265,6 +283,289 @@ fn deduplicates_a_committed_submission_without_redispatching_it() {
         .unwrap();
     assert_eq!(second.input.ordinal, 2);
     assert_eq!(second.prompt, [first.input, second.input.clone()]);
+}
+
+#[test]
+fn qualifies_submission_retries_by_canonical_attachment_identity() {
+    let temp = tempfile::tempdir().unwrap();
+    let initial = store(temp.path());
+    let view = initialize(&initial, "ledger", &[]);
+    let mut detail = input("message-one", "same text");
+    detail.attachments = garcon_js::json::from_str(
+        r#"[{"kind":"image","data":"data:image/png;base64,YQ==","name":"diagram.png","mimeType":"image/png"}]"#,
+    )
+    .unwrap();
+    let committed = initial
+        .append_input_and_compose("ledger", request(&view, &detail))
+        .unwrap();
+    assert!(committed.inserted);
+    initial.close().unwrap();
+
+    let reopened = store(temp.path());
+    detail.attachments = garcon_js::json::from_str(
+        r#"[{"mimeType":"image/png","name":"diagram.png","data":"data:image/png;base64,YQ==","kind":"image"}]"#,
+    )
+    .unwrap();
+    let retry = reopened
+        .append_input_and_compose("ledger", request(&view, &detail))
+        .unwrap();
+    assert_eq!(retry.input, committed.input);
+    assert!(!retry.inserted);
+    assert!(retry.prompt.is_empty());
+    assert!(retry.committed_rows.is_empty());
+
+    detail.attachments[0].data = "data:image/png;base64,Yg==".into();
+    let rejected = reopened
+        .append_input_and_compose("ledger", request(&view, &detail))
+        .unwrap_err();
+    assert!(matches!(
+        rejected.downcast_ref::<LedgerError>(),
+        Some(LedgerError::SubmissionConflict { client_message_id }) if client_message_id == "message-one"
+    ));
+    let stored = reopened.page("ledger", &view.view_id, 10, None).unwrap();
+    assert_eq!(stored.rows, [committed.input]);
+}
+
+#[test]
+fn tlv5_chat_row_02_appends_and_deduplicates_chat_rows_without_fencing() {
+    let temp = tempfile::tempdir().unwrap();
+    let ledger = store(temp.path());
+    let view = initialize(&ledger, "ledger", &[]);
+    let original = LedgerCliRowNoticeDetail {
+        client_message_id: "chat-row-1".into(),
+        presentation: json!({"style": "notice"}).into(),
+        format: CliRowFormat::Plain,
+        disclosure: CliBodyDisclosure::Expanded,
+        title: Some("Deployment".into()),
+    };
+    let message = "  notice content\n";
+    let submit = |at: &str, message: &str, detail: &LedgerCliRowNoticeDetail| {
+        ledger.append_chat_row(
+            "ledger",
+            AppendChatRowRequest {
+                view_id: &view.view_id,
+                at,
+                message,
+                detail,
+            },
+        )
+    };
+    let first = submit(
+        AT,
+        message,
+        &LedgerCliRowNoticeDetail {
+            title: Some("  Deployment  ".into()),
+            ..original.clone()
+        },
+    )
+    .unwrap();
+    assert!(first.inserted);
+    assert_eq!((first.row.ordinal, first.row.at.as_str()), (1, AT));
+    assert!(matches!(&first.row.data, LedgerRowData::Notice {
+        message: stored, detail: LedgerNoticeDetail::CliRow(detail),
+    } if stored == message && detail == &original));
+    let retry = submit("2026-11-28T09:00:01.000Z", message, &original).unwrap();
+    assert!(!retry.inserted);
+    assert_eq!(retry.row, first.row);
+
+    let differences = [
+        LedgerCliRowNoticeDetail {
+            title: Some("Different title".into()),
+            ..original.clone()
+        },
+        LedgerCliRowNoticeDetail {
+            format: CliRowFormat::Markdown,
+            ..original.clone()
+        },
+        LedgerCliRowNoticeDetail {
+            disclosure: CliBodyDisclosure::Collapsed,
+            ..original.clone()
+        },
+        LedgerCliRowNoticeDetail {
+            presentation: json!({"style": "custom", "customStyle": {
+                "lightAccent": "#7c3aed", "darkAccent": "#c4b5fd",
+            }})
+            .into(),
+            ..original.clone()
+        },
+    ];
+    for error in differences
+        .iter()
+        .map(|detail| submit(AT, message, detail).unwrap_err())
+        .chain([
+            submit(AT, "changed", &original).unwrap_err(),
+            ledger
+                .append_input_and_compose(
+                    "ledger",
+                    request(&view, &input("chat-row-1", "user collision")),
+                )
+                .unwrap_err(),
+        ])
+    {
+        assert!(matches!(error.downcast_ref::<LedgerError>(), Some(
+            LedgerError::SubmissionConflict { client_message_id }
+        ) if client_message_id == "chat-row-1"));
+    }
+    let second = submit(
+        AT,
+        message,
+        &LedgerCliRowNoticeDetail {
+            client_message_id: "chat-row-2".into(),
+            presentation: json!({"style": "info"}).into(),
+            title: None,
+            ..original
+        },
+    )
+    .unwrap();
+    assert!(second.inserted);
+    assert_eq!(second.row.ordinal, 2);
+    ledger.close().unwrap();
+    assert_eq!(
+        store(temp.path()).current_rows("ledger").unwrap(),
+        [first.row, second.row]
+    );
+}
+
+#[test]
+fn rejects_a_chat_row_collision_with_an_existing_user_input_without_fencing() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let view = initialize(&store, "ledger", &[]);
+    let committed = store
+        .append_input_and_compose(
+            "ledger",
+            request(&view, &input("message-one", "user input")),
+        )
+        .unwrap();
+    let rejected = store
+        .append_chat_row(
+            "ledger",
+            AppendChatRowRequest {
+                view_id: &view.view_id,
+                at: AT,
+                message: "error content",
+                detail: &LedgerCliRowNoticeDetail {
+                    client_message_id: "message-one".into(),
+                    presentation: json!({"style": "error"}).into(),
+                    format: CliRowFormat::Plain,
+                    disclosure: CliBodyDisclosure::Expanded,
+                    title: None,
+                },
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(
+        rejected.downcast_ref::<LedgerError>(),
+        Some(LedgerError::SubmissionConflict { client_message_id }) if client_message_id == "message-one"
+    ));
+    let next = store
+        .append("ledger", &view.view_id, &[assistant("still healthy")])
+        .unwrap();
+    assert_eq!(next[0].ordinal, 2);
+    let stored = store.page("ledger", &view.view_id, 10, None).unwrap();
+    assert_eq!(stored.rows, [committed.input, next[0].clone()]);
+}
+
+#[test]
+fn composes_unanswered_inputs_through_interruptions_and_stops_at_provider_engagement() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let view = initialize(&store, "ledger", &[]);
+    let first = store
+        .append_input_and_compose("ledger", request(&view, &input("a", "A")))
+        .unwrap();
+    store
+        .append(
+            "ledger",
+            &view.view_id,
+            &[run_ended(RunOutcome::Interrupted)],
+        )
+        .unwrap();
+    let second = store
+        .append_input_and_compose("ledger", request(&view, &input("b", "B")))
+        .unwrap();
+    assert_eq!(second.prompt, [first.input, second.input.clone()]);
+
+    store
+        .append("ledger", &view.view_id, &[assistant("answer")])
+        .unwrap();
+    let third = store
+        .append_input_and_compose("ledger", request(&view, &input("c", "C")))
+        .unwrap();
+    assert_eq!(third.prompt, std::slice::from_ref(&third.input));
+
+    let mut steer = input("steer", "steer");
+    steer.steer = true;
+    let steered = store
+        .append_input_and_compose("ledger", request(&view, &steer))
+        .unwrap();
+    assert_eq!(steered.prompt, std::slice::from_ref(&steered.input));
+}
+
+fn assert_resend_stops_at(outcome: RunOutcome) {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let view = initialize(&store, "ledger", &[]);
+    let first = store
+        .append_input_and_compose("ledger", request(&view, &input("a", "A")))
+        .unwrap();
+    assert_eq!(store.resend_candidates("ledger").unwrap(), [first.input]);
+    store
+        .append("ledger", &view.view_id, &[run_ended(outcome)])
+        .unwrap();
+    assert!(store.resend_candidates("ledger").unwrap().is_empty());
+    let next = store
+        .append_input_and_compose("ledger", request(&view, &input("b", "B")))
+        .unwrap();
+    assert_eq!(next.prompt, std::slice::from_ref(&next.input));
+}
+
+#[test]
+fn stops_the_resend_scan_at_a_finished_run() {
+    assert_resend_stops_at(RunOutcome::Finished);
+}
+
+#[test]
+fn stops_the_resend_scan_at_a_failed_run() {
+    assert_resend_stops_at(RunOutcome::Failed);
+}
+
+#[test]
+fn collects_a_prior_steer_in_the_next_turn_after_sending_it_alone() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let view = initialize(&store, "ledger", &[assistant("earlier answer")]);
+    let mut detail = input("steer", "steer");
+    detail.steer = true;
+    let steer = store
+        .append_input_and_compose("ledger", request(&view, &detail))
+        .unwrap();
+    assert_eq!(steer.prompt, std::slice::from_ref(&steer.input));
+    let next = store
+        .append_input_and_compose("ledger", request(&view, &input("next", "next")))
+        .unwrap();
+    assert_eq!(next.prompt, [steer.input, next.input.clone()]);
+}
+
+#[test]
+fn in_flight_provider_output_after_a_steer_stops_the_next_resend_scan() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(temp.path());
+    let view = initialize(&store, "ledger", &[assistant("earlier answer")]);
+    let mut detail = input("steer", "steer");
+    detail.steer = true;
+    let steer = store
+        .append_input_and_compose("ledger", request(&view, &detail))
+        .unwrap();
+    assert_eq!(store.resend_candidates("ledger").unwrap(), [steer.input]);
+    store
+        .append("ledger", &view.view_id, &[assistant("in-flight output")])
+        .unwrap();
+    assert!(store.resend_candidates("ledger").unwrap().is_empty());
+    let next = store
+        .append_input_and_compose("ledger", request(&view, &input("next", "next")))
+        .unwrap();
+    assert_eq!(next.prompt, std::slice::from_ref(&next.input));
 }
 
 #[test]

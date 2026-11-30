@@ -1659,6 +1659,7 @@ dependencies = [
  "bytes",
  "flate2",
  "futures",
+ "garcon-agent-opencode",
  "garcon-agents-common",
  "garcon-base",
  "garcon-chats",

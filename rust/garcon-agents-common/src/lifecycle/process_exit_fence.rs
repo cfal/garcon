@@ -8,11 +8,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
 use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
 
-use crate::execution::admission::check_signal;
+use crate::execution::admission::assert_execution_open;
 
 use super::process_control::{TerminationSignal, terminate_gracefully};
 
@@ -149,8 +148,13 @@ impl ProcessExitFence {
         }
     }
 
-    pub async fn wait(&self, key: &str, signal: Option<&CancellationToken>) -> ExecutorResult<()> {
-        check_signal(signal)?;
+    pub async fn wait(
+        &self,
+        key: &str,
+        admission: Option<&dyn AgentExecutionAdmission>,
+    ) -> ExecutorResult<()> {
+        let assert_open = || admission.map_or(Ok(()), assert_execution_open);
+        assert_open()?;
         loop {
             let attempts: Vec<_> = {
                 let pending = self.pending.borrow();
@@ -175,20 +179,17 @@ impl ProcessExitFence {
                 }
                 outcomes
             };
-            let outcomes = match signal {
+            let outcomes = match admission {
                 None => settled.await,
-                Some(signal) => {
+                Some(admission) => {
                     tokio::select! {
                         biased;
-                        _ = signal.cancelled() => {
-                            // INFALLIBLE: the signal is cancelled here, so the check fails.
-                            return Err(check_signal(Some(signal)).unwrap_err());
-                        }
+                        _ = admission.signal().cancelled() => return assert_open(),
                         outcomes = settled => outcomes,
                     }
                 }
             };
-            check_signal(signal)?;
+            assert_open()?;
             if outcomes.into_iter().any(|outcome| outcome == Some(false)) {
                 return Err(PreviousProcessNotExited.into());
             }
@@ -217,6 +218,7 @@ mod tests {
     use tokio::io::AsyncReadExt;
     use tokio::process::{Child, Command};
     use tokio::task::LocalSet;
+    use tokio_util::sync::CancellationToken;
 
     use super::*;
 
@@ -225,6 +227,27 @@ mod tests {
         error
             .downcast_ref::<NamedError>()
             .is_some_and(|error| error.name == "AbortError")
+    }
+
+    #[derive(Default)]
+    struct Admission {
+        signal: CancellationToken,
+        reason: Option<&'static str>,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl AgentExecutionAdmission for Admission {
+        fn signal(&self) -> &CancellationToken {
+            &self.signal
+        }
+
+        fn abort_reason(&self) -> Option<String> {
+            self.reason.map(str::to_owned)
+        }
+
+        async fn mark_started(&self) -> ExecutorResult<()> {
+            Ok(())
+        }
     }
 
     /// A real child process, with one task observing its exit as the transports do.
@@ -478,25 +501,28 @@ mod tests {
                 let fence = ProcessExitFence::new(PATIENT);
                 let process = Scripted::new();
                 let _attempt = fence.terminate("session", process, || {});
-                let signal = CancellationToken::new();
-                let waiting = fence.wait("session", Some(&signal));
+                let admission = Admission {
+                    reason: Some("Cancelled while waiting for a previous process"),
+                    ..Default::default()
+                };
+                let waiting = fence.wait("session", Some(&admission));
                 tokio::pin!(waiting);
                 assert!(futures::poll!(waiting.as_mut()).is_pending());
 
-                signal.cancel();
+                admission.signal.cancel();
 
-                assert!(aborted(waiting.await.unwrap_err().as_ref()));
+                assert_eq!(
+                    waiting.await.unwrap_err().to_string(),
+                    "Cancelled while waiting for a previous process",
+                );
                 assert!(matches!(
                     fence.assert_clear("session"),
                     Err(PreviousProcessNotExited)
                 ));
 
-                let aborted_signal = CancellationToken::new();
-                aborted_signal.cancel();
-                let error = fence
-                    .wait("session", Some(&aborted_signal))
-                    .await
-                    .unwrap_err();
+                let anonymous = Admission::default();
+                anonymous.signal.cancel();
+                let error = fence.wait("session", Some(&anonymous)).await.unwrap_err();
                 assert!(aborted(error.as_ref()));
             })
             .await;

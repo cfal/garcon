@@ -38,6 +38,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+    execution::AgentExecutionAdmission,
     execution_v5::{AgentExecutionHandle, AgentResumeRequestV5},
     host::{AgentHost, AgentLogger},
     integration::{AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass},
@@ -50,7 +51,7 @@ use garcon_interface::{
         AgentGenerationModel, AgentLifecycle, AgentSingleQuery, AgentSingleQueryRequest,
         AgentSteerResult,
     },
-    transcript::{AgentNativeSessionRef, AgentTranscriptSourceLocation},
+    transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
 use garcon_js::{Number, SystemClock};
 use serde_json::json;
@@ -199,7 +200,11 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
     };
     let legacy_history_import = create_history_import({
         let native = native.clone();
-        async move |request| native.load_evidence(request, true).await
+        async move |request| {
+            native
+                .load_evidence(&request.chat, AbortSignal::from_token(request.signal), true)
+                .await
+        }
     });
     let native_history_import = create_native_history_import({
         let native = native.clone();
@@ -334,12 +339,22 @@ impl AgentCompaction for Compaction {
         request: AgentResumeRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
+        self.compact_with_admission(request, options, None).await
+    }
+
+    async fn compact_with_admission(
+        &self,
+        request: AgentResumeRequestV5,
+        options: Option<ExecutorCallOptions>,
+        admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
         let (handle, ()) = self
             .producer
-            .run_existing(
+            .run_existing_with_admission(
                 request,
                 |request, publish| self.execution.compact(request, publish),
                 options,
+                admission,
             )
             .await?;
         Ok(handle)
@@ -380,19 +395,19 @@ struct OpenCodeNativeEvidence {
 impl OpenCodeNativeEvidence {
     async fn load_evidence(
         &self,
-        request: AgentNativeEvidenceRequest,
+        chat: &AgentChatReference,
+        signal: AbortSignal,
         legacy: bool,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        let signal = AbortSignal::from_token(request.signal);
         signal.throw_if_aborted()?;
-        let id = resolve_session_id(&self.native_sessions, &request.chat)?;
+        let id = resolve_session_id(&self.native_sessions, chat)?;
         let load_signal = &signal;
         let result = self
             .runtime
             .with_client_lease(
                 |client| async move {
                     let options = HistoryLoadOptions {
-                        directory: Some(&request.chat.project_path),
+                        directory: Some(&chat.project_path),
                         signal: load_signal,
                         throw_on_error: true,
                         logger: self.logger.as_ref(),
@@ -437,7 +452,12 @@ impl AgentNativeEvidenceSource for OpenCodeNativeEvidence {
         &self,
         request: AgentNativeEvidenceRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        self.load_evidence(request, false).await
+        self.load_evidence(
+            &request.chat,
+            AbortSignal::from_token(request.signal),
+            false,
+        )
+        .await
     }
 }
 
@@ -475,14 +495,82 @@ impl AgentNativeSessionAccess for OpenCodeNativeEvidence {
 
 #[cfg(test)]
 mod tests {
+    mod coverage;
+
     use garcon_agents_common::direct::conformance_host::conformance_host;
     use garcon_interface::testing::{
         AgentIntegrationConformanceOptions, run_agent_integration_conformance,
     };
-    use garcon_interface::transcript::AgentChatReference;
+    use garcon_interface::{
+        execution_v5::AgentExecutionContextV5,
+        resources::{AgentProducerBindingKind, create_agent_resource_ref},
+    };
     use tokio::task::LocalSet;
 
     use super::*;
+
+    struct CancelledAdmission(CancellationToken);
+
+    #[async_trait(?Send)]
+    impl AgentExecutionAdmission for CancelledAdmission {
+        fn signal(&self) -> &CancellationToken {
+            &self.0
+        }
+
+        fn abort_reason(&self) -> Option<String> {
+            Some("Turn interrupted by the user".into())
+        }
+
+        async fn mark_started(&self) -> ExecutorResult<()> {
+            panic!("cancelled compaction must not start");
+        }
+    }
+
+    #[tokio::test]
+    async fn compaction_preserves_the_local_caller_reason_before_dispatch() {
+        let root = tempfile::tempdir().unwrap();
+        let class = OpenCodeAgentIntegration;
+        let integration =
+            class.create(conformance_host(class.integration_id(), root.path()).unwrap());
+        let signal = CancellationToken::new();
+        signal.cancel();
+        let error = integration
+            .compaction
+            .unwrap()
+            .compact_with_admission(
+                AgentResumeRequestV5 {
+                    context: AgentExecutionContextV5 {
+                        chat_id: "chat".into(),
+                        project_path: "/project".into(),
+                        model: "fixture".into(),
+                        permission_mode: PermissionMode::Default,
+                        thinking_mode: ThinkingMode::None,
+                        settings: integration.settings.defaults().unwrap(),
+                        endpoint: None,
+                        run_id: "run".into(),
+                        producer_binding: create_agent_resource_ref(
+                            integration.producers.scope().unwrap(),
+                            AgentProducerBindingKind::Producer,
+                            || "binding".into(),
+                        ),
+                        submission: None,
+                    },
+                    agent_session_id: "session".into(),
+                    native_session: None,
+                    prompt: "/compact".into(),
+                    prompt_had_unpaired_surrogate: false,
+                    attachments: Vec::new(),
+                },
+                Some(ExecutorCallOptions {
+                    signal: Some(signal.clone()),
+                    ..Default::default()
+                }),
+                Some(Rc::new(CancelledAdmission(signal))),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Turn interrupted by the user");
+    }
 
     #[tokio::test]
     async fn opencode_conforms_to_the_integration_contract() {

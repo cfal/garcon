@@ -1,0 +1,358 @@
+use super::*;
+
+const TARGET: &str = "1111111111111112";
+const ABSENT: &str = "1111111111111113";
+
+async fn with_source(check: impl AsyncFnOnce(&Fixture)) {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(false).await;
+            check(&f).await;
+            f.close().await;
+        })
+        .await;
+}
+
+fn assert_not_created(f: &Fixture) {
+    assert!(!f.controller.chats().registry().has_chat(TARGET));
+    assert!(f.store.existing_current_view(TARGET).unwrap().is_none());
+    assert_eq!(f.provider.start_count.get(), 0);
+}
+
+async fn validates(input: Value, expected: &str) {
+    with_source(async |f| {
+        let (status, _, body) = f.http("POST", "fork", input).await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["success"], false);
+        assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+        assert_eq!(body["error"], expected);
+        assert_not_created(f);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn returns_400_for_missing_source_chat_id() {
+    validates(json!({"chatId":TARGET}), "sourceChatId is required").await;
+}
+
+#[tokio::test]
+async fn returns_400_for_non_numeric_source_chat_id() {
+    validates(
+        json!({"sourceChatId":"abc","chatId":TARGET}),
+        "sourceChatId must be a valid 16-digit Unix-microsecond timestamp",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn returns_400_for_missing_chat_id() {
+    validates(json!({"sourceChatId":CHAT}), "chatId is required").await;
+}
+
+#[tokio::test]
+async fn returns_400_when_source_chat_id_equals_chat_id() {
+    validates(
+        json!({"sourceChatId":CHAT,"chatId":CHAT}),
+        "sourceChatId and chatId must differ",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn returns_400_for_malformed_json() {
+    with_source(async |f| {
+        let (status, _, body) = http_runs::request_raw(&f.controller, "POST", "fork", "{").await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["error"], "Malformed JSON");
+        assert_not_created(f);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn returns_404_when_source_chat_not_found() {
+    with_source(async |f| {
+        let (status, _, body) = f
+            .http(
+                "POST",
+                "fork",
+                json!({"sourceChatId":ABSENT,"chatId":TARGET}),
+            )
+            .await;
+        assert_eq!(status, 404, "{body}");
+        assert_eq!(body["success"], false);
+        assert_eq!(body["errorCode"], "SESSION_NOT_FOUND");
+        assert!(body["error"].as_str().unwrap().contains("not found"));
+        assert_not_created(f);
+    })
+    .await;
+}
+
+async fn add_chat(f: &Fixture, id: &str, agent: &str) {
+    let mut entry = NewChatRegistryEntry::new(
+        ChatId::parse_str(id).unwrap(),
+        agent.into(),
+        MODEL.into(),
+        f._root.path().to_str().unwrap().into(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    let mut envelope = settings();
+    envelope.owner_id = agent.into();
+    entry
+        .entry
+        .agent_settings_by_id
+        .insert(agent.into(), envelope);
+    let registry = f.controller.chats().registry();
+    assert!(registry.add_chat(entry).unwrap());
+    registry.flush().await.unwrap();
+}
+
+#[tokio::test]
+async fn returns_422_for_unsupported_agent() {
+    with_source(async |f| {
+        add_chat(f, ABSENT, "unsupported-agent").await;
+        let (status, _, body) = f
+            .http(
+                "POST",
+                "fork",
+                json!({"sourceChatId":ABSENT,"chatId":TARGET}),
+            )
+            .await;
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(body["success"], false);
+        assert_eq!(body["errorCode"], "UNSUPPORTED_AGENT");
+        assert_eq!(
+            body["error"],
+            "Fork unsupported for agent: unsupported-agent"
+        );
+        assert_not_created(f);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn returns_409_when_target_chat_already_exists() {
+    with_source(async |f| {
+        add_chat(f, TARGET, AGENT).await;
+        let (status, _, body) = f
+            .http("POST", "fork", json!({"sourceChatId":CHAT,"chatId":TARGET}))
+            .await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["success"], false);
+        assert_eq!(body["errorCode"], "CHAT_ID_COLLISION");
+        assert_eq!(body["error"], format!("Session already exists: {TARGET}"));
+        assert!(f.store.existing_current_view(TARGET).unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn returns_200_on_successful_fork() {
+    with_source(async |f| {
+        f.publish("Synthetic fork source row");
+        let source = f.store.high_watermark(CHAT).unwrap();
+        assert_eq!(source.ordinal, 1);
+        let (status, _, body) = f
+            .http("POST", "fork", json!({"sourceChatId":CHAT,"chatId":TARGET}))
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["success"], true);
+        assert_eq!(body["chat"]["id"], TARGET);
+        assert_eq!(body["chat"]["agentId"], AGENT);
+        assert_eq!(body["chat"]["projectPath"], json!(f._root.path()));
+        assert_eq!(body["chat"]["orderGroup"], "normal");
+        assert_eq!(
+            body["chat"]["lineage"],
+            json!({"kind":"fork","sourceChatId":CHAT,
+            "transcriptViewId":source.view_id,"ordinal":source.ordinal})
+        );
+        let target = f.store.existing_current_view(TARGET).unwrap().unwrap();
+        assert_eq!(target.content_start_ordinal, 2);
+        assert_eq!(f.store.high_watermark(TARGET).unwrap().ordinal, 1);
+        assert_eq!(f.provider.start_count.get(), 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn returns_a_structured_422_when_the_selected_transcript_is_unavailable() {
+    with_source(async |f| {
+        let (status, _, body) = f
+            .http(
+                "POST",
+                "fork",
+                json!({"sourceChatId":CHAT,"chatId":TARGET,
+                    "transcriptViewId":f.view.as_str(),"upToOrdinal":20,
+                }),
+            )
+            .await;
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(
+            body,
+            json!({"success":false,"errorCode":"TRANSCRIPT_UNAVAILABLE",
+            "error":"Fork message is outside the source transcript","retryable":false})
+        );
+        assert_not_created(f);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn returns_500_for_unexpected_errors() {
+    with_source(async |f| {
+        let blocked = f.db.parent().unwrap().parent().unwrap().join(TARGET);
+        std::fs::write(&blocked, "Synthetic path collision").unwrap();
+        let (status, _, body) = f
+            .http("POST", "fork", json!({"sourceChatId":CHAT,"chatId":TARGET}))
+            .await;
+        assert_eq!(status, 500, "{body}");
+        assert_eq!(body["success"], false);
+        assert_eq!(body["error"], "Internal server error");
+        assert!(blocked.is_file());
+        assert!(!f.controller.chats().registry().has_chat(TARGET));
+    })
+    .await;
+}
+
+async fn with_forking(delay: Duration, check: impl AsyncFnOnce(&Fixture)) {
+    LocalSet::new()
+        .run_until(async {
+            let provider = Rc::new(Provider::default());
+            provider.forking_enabled.set(true);
+            provider.fork_delay.set(delay);
+            let f = Fixture::open_using(true, provider).await;
+            check(&f).await;
+            f.close().await;
+        })
+        .await;
+}
+
+fn fork_body() -> Value {
+    json!({"sourceChatId":CHAT,"chatId":TARGET})
+}
+
+fn fork_run_body() -> Value {
+    json!({"sourceChatId":CHAT,"chatId":TARGET,"clientRequestId":"fork-run-request",
+        "clientMessageId":"fork-run-message","command":"Continue the synthetic fork",
+    })
+}
+
+async fn assert_malformed_consent(f: &Fixture, suffix: &str, mut input: Value) {
+    input["allowHandoffFork"] = json!("yes");
+    let (status, _, body) = f.http("POST", suffix, input).await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"], "allowHandoffFork must be a boolean");
+    assert!(f.provider.forks.borrow().is_empty());
+    assert_not_created(f);
+}
+
+#[tokio::test]
+async fn post_fork_carries_handoff_fork_consent_and_rejects_a_non_boolean() {
+    with_forking(Duration::ZERO, async |f| {
+        assert_malformed_consent(f, "fork", fork_body()).await;
+        let (status, _, body) = f.http("POST", "fork", fork_body()).await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["errorCode"], "TRANSCRIPT_NOT_YET_PERSISTED");
+        assert_not_created(f);
+        let mut consent = fork_body();
+        consent["allowHandoffFork"] = json!(true);
+        let (status, _, body) = f.http("POST", "fork", consent).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["chat"]["id"], TARGET);
+        assert_eq!(f.provider.forks.borrow().len(), 2);
+        assert!(f.controller.chats().registry().has_chat(TARGET));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn post_fork_run_carries_handoff_fork_consent_and_rejects_a_non_boolean() {
+    with_forking(Duration::ZERO, async |f| {
+        assert_malformed_consent(f, "fork-run", fork_run_body()).await;
+        let (status, _, body) = f.http("POST", "fork-run", fork_run_body()).await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["errorCode"], "TRANSCRIPT_NOT_YET_PERSISTED");
+        assert_not_created(f);
+        let mut consent = fork_run_body();
+        consent["clientRequestId"] = json!("fork-run-consent");
+        consent["allowHandoffFork"] = json!(true);
+        let (status, _, body) = f.http("POST", "fork-run", consent).await;
+        assert_eq!(status, 202, "{body}");
+        assert_eq!(body["chatId"], TARGET);
+        assert_eq!(f.provider.forks.borrow().len(), 2);
+        assert!(f.controller.chats().registry().has_chat(TARGET));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn post_fork_disables_the_bun_idle_timeout_and_preserves_retryable_refusals() {
+    with_forking(Duration::from_millis(4_500),async |f| {
+        let (status, _, body) = f.http("POST","fork",fork_body()).await;
+        assert_eq!(status,409,"{body}");
+        assert_eq!(body,json!({"success":false,"errorCode":"TRANSCRIPT_NOT_YET_PERSISTED",
+            "error":"The native fork is not materialized yet. Try again shortly or confirm a handoff fork.",
+            "retryable":true,
+        }));
+        assert_eq!(f.provider.forks.borrow().len(),1);
+        assert_not_created(f);
+    }).await;
+}
+
+#[tokio::test]
+async fn post_fork_run_disables_the_bun_idle_timeout_forks_once_and_schedules_the_target_turn() {
+    with_forking(Duration::from_millis(4_500), async |f| {
+        let (entered, wait) = oneshot::channel();
+        f.provider.start.set(Some(entered));
+        let mut input = fork_run_body();
+        input["allowHandoffFork"] = json!(true);
+        let (status, _, body) = f.http("POST", "fork-run", input.clone()).await;
+        assert_eq!(status, 202, "{body}");
+        assert_eq!(body["commandType"], "fork-run");
+        assert_eq!(body["chatId"], TARGET);
+        assert_eq!(body["chat"]["id"], TARGET);
+        assert_eq!(body["chat"]["orderGroup"], "normal");
+        let launch = timeout(WAIT, wait).await.unwrap().unwrap();
+        assert_eq!(launch.chat, TARGET);
+        assert_eq!(body["turnId"], launch.run.as_str());
+        let (status, _, duplicate) = f.http("POST", "fork-run", input).await;
+        assert_eq!(status, 202, "{duplicate}");
+        assert_eq!(duplicate["status"], "duplicate");
+        assert_eq!(duplicate["turnId"], launch.run.as_str());
+        assert_eq!(f.provider.forks.borrow().len(), 1);
+        assert_eq!(f.provider.start_count.get(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn post_fork_run_copies_committed_source_rows_while_the_source_is_running() {
+    with_forking(Duration::ZERO, async |f| {
+        f.publish("Synthetic committed source row");
+        let (_, release) = http_queue::start_held_run(f).await;
+        let mut input = fork_run_body();
+        input["allowHandoffFork"] = json!(true);
+        let (status, _, body) = f.http("POST", "fork-run", input).await;
+        assert_eq!(status, 202, "{body}");
+        assert_eq!(body["chatId"], TARGET);
+        assert!(f.execution().owns_execution(CHAT));
+        let view = f.store.existing_current_view(TARGET).unwrap().unwrap();
+        let rows = f.store.current_rows(TARGET).unwrap();
+        let frozen = rows
+            .into_iter()
+            .take_while(|row| row.ordinal < view.content_start_ordinal)
+            .collect::<Vec<_>>();
+        let messages = ledger_rows_to_transcript_messages(TARGET, &frozen);
+        assert!(messages.iter().any(
+            |message| matches!(&message.message,ChatMessage::Assistant(message)
+            if message.content == "Synthetic committed source row")
+        ));
+        assert_eq!(f.provider.forks.borrow().len(), 1);
+        release.send(()).unwrap();
+    })
+    .await;
+}

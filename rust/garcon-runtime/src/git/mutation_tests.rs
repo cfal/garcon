@@ -5,6 +5,7 @@ use garcon_contract::git::{
     CommitOptions, ConflictAcceptOptions, FileOptions, GitConflictSide, GitRefsOptions,
     GitStageMode, PushOptions, StagePathsOptions, StashRefOptions,
 };
+use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -22,6 +23,7 @@ use super::temporary_index::TemporaryGitIndexEnvironment;
 use super::working_tree_comparison::{UntrackedSummaryBudget, summarize_untracked_file};
 
 use super::git_fixture::GitFixture;
+use super::service_errors::git_service_error;
 
 fn serialized(value: impl Serialize) -> Value {
     garcon_js::json::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
@@ -581,6 +583,38 @@ async fn compares_a_push_to_a_real_bare_remote_after_checking_the_current_branch
                 original_remote.run(&["show-ref"]).await
             );
             assert_eq!(rust_remote.run(&["show", "main:a.txt"]).await, "one\n");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_paths_outside_the_project_root_as_invalid_input() {
+    LocalSet::new()
+        .run_until(async {
+            let repo = GitFixture::with_commit().await;
+            let request = CommitOptions {
+                project_path: repo.path().to_str().unwrap().into(),
+                message: "outside change".into(),
+                files: vec!["../outside.txt".into()],
+            };
+            let error = commit(&request, &TemporaryGitIndexEnvironment::default())
+                .await
+                .unwrap_err();
+            let refusal = error.downcast_ref::<GitDomainError>().unwrap();
+            assert_eq!(refusal.code, "INVALID_INPUT");
+            assert_eq!(
+                refusal.message,
+                "Pathspecs must resolve inside the project root."
+            );
+            let service = git_service_error(error)
+                .downcast::<GitServiceError>()
+                .unwrap();
+            assert_eq!(service.status, 400);
+            assert_eq!(service.code, GitServiceErrorCode::GIT_INVALID_INPUT);
+            assert_eq!(
+                service.message,
+                "Pathspecs must resolve inside the project root."
+            );
         })
         .await;
 }

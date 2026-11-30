@@ -25,6 +25,9 @@ use super::service::{ApiProviderService, PreparedDiscovery};
 use super::store::{ApiProviderStore, UpdateApiProviderInput};
 use super::{Result, SnapshotWriter, UncertainWrite};
 
+#[path = "tests/profile_store.rs"]
+mod profile_store;
+
 const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
 
 fn create_input() -> Value {

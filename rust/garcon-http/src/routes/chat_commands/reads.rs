@@ -244,6 +244,7 @@ fn lookup_error(status: f64, code: ErrorCode, message: &str) -> RouteResult {
 #[cfg(test)]
 mod tests {
     mod native_session_lookup;
+    mod validate_start;
     use super::*;
     use garcon_chats::store::ChatRemovalReason;
     use serde_json::{Value, json};

@@ -5,8 +5,10 @@ import type { EventStep } from './event-converter.ts';
 import { packLargeText } from './event-text-runs.ts';
 
 const destination = process.env.GARCON_AGY_EVENT_INPUTS;
+const groups = process.env.GARCON_AGY_EVENT_GROUPS;
 if (!destination) throw new Error('Set GARCON_AGY_EVENT_INPUTS to a scratch JSONL path.');
 writeFileSync(destination, readFileSync(new URL('../inputs/event-converter-traps.jsonl', import.meta.url)));
+if (groups) writeFileSync(groups, '');
 let sessions = new Map<AntigravityAcpEventConverter, EventStep[]>();
 const prototype = AntigravityAcpEventConverter.prototype;
 for (const method of [
@@ -25,6 +27,7 @@ for (const method of [
 }
 
 afterEach(() => {
+  if (groups) appendFileSync(groups, JSON.stringify([...sessions.values()]) + '\n');
   for (const steps of sessions.values()) {
     appendFileSync(destination, JSON.stringify({ fn: 'scriptedAntigravityEvents', args: [steps] }) + '\n');
   }

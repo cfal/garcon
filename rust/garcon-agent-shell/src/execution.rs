@@ -9,6 +9,7 @@ use std::{
 use async_trait::async_trait;
 use futures::{StreamExt, TryStreamExt, stream};
 use garcon_agents_common::execution::{
+    admission::assert_execution_open,
     producer_adapter::failure_detail,
     resource_table::{AgentResourceTable, DEFAULT_AGENT_RESOURCE_LIMIT},
 };
@@ -29,7 +30,7 @@ use garcon_interface::{
     errors::{
         AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
     },
-    execution::AgentRunningSession,
+    execution::{AgentExecutionAdmission, AgentRunningSession},
     execution_v5::{
         AgentExecutionContextV5, AgentExecutionHandle, AgentExecutionKind, AgentExecutionV5,
         AgentResumeRequestV5, AgentStartRequestV5,
@@ -147,9 +148,17 @@ impl ShellExecution {
         session: impl FnOnce() -> ExecutorResult<String>,
         has_extra_input: bool,
         options: Option<ExecutorCallOptions>,
+        admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<AgentExecutionHandle> {
-        let signal = options.and_then(|options| options.signal);
-        check_caller(signal.as_ref())?;
+        let signal = match &admission {
+            Some(admission) => Some(admission.signal().clone()),
+            None => options.and_then(|options| options.signal),
+        };
+        let assert_open = || match admission.as_deref() {
+            Some(admission) => assert_execution_open(admission),
+            None => signal.as_ref().map_or(Ok(()), check_signal),
+        };
+        assert_open()?;
         if has_extra_input || request.context.endpoint.is_some() {
             return Err(AgentIntegrationError::new(
                 AgentIntegrationErrorCode::INVALID_SETTINGS,
@@ -167,7 +176,7 @@ impl ShellExecution {
         {
             active.settled.cancelled().await;
         }
-        check_caller(signal.as_ref())?;
+        assert_open()?;
         let binding = self.0.bindings.get(&request.context.producer_binding)?;
         if binding.closed.get() || binding.detached.get() || binding.chat_id != *chat {
             return Err(stale("Producer binding is unavailable").into());
@@ -628,6 +637,15 @@ impl AgentExecutionV5 for ShellExecution {
         request: AgentStartRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
+        self.start_with_admission(request, options, None).await
+    }
+
+    async fn start_with_admission(
+        &self,
+        request: AgentStartRequestV5,
+        options: Option<ExecutorCallOptions>,
+        admission: Option<Rc<dyn AgentExecutionAdmission>>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
         let has_extra_input = !request.attachments.is_empty() || request.carried_context.is_some();
         self.launch(
             Request {
@@ -639,6 +657,7 @@ impl AgentExecutionV5 for ShellExecution {
             || Ok((self.0.new_id)()),
             has_extra_input,
             options,
+            admission,
         )
         .await
     }
@@ -647,6 +666,15 @@ impl AgentExecutionV5 for ShellExecution {
         &self,
         request: AgentResumeRequestV5,
         options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        self.resume_with_admission(request, options, None).await
+    }
+
+    async fn resume_with_admission(
+        &self,
+        request: AgentResumeRequestV5,
+        options: Option<ExecutorCallOptions>,
+        admission: Option<Rc<dyn AgentExecutionAdmission>>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let has_extra_input = !request.attachments.is_empty();
         self.launch(
@@ -668,6 +696,7 @@ impl AgentExecutionV5 for ShellExecution {
             },
             has_extra_input,
             options,
+            admission,
         )
         .await
     }
@@ -837,13 +866,6 @@ fn invocation_failure(
 
 fn reason(error: &dyn std::error::Error) -> IndexMap<String, garcon_js::json::Opaque> {
     IndexMap::from_iter([("reason".to_owned(), json!(error.to_string()).into())])
-}
-
-fn check_caller(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
-    match signal {
-        Some(signal) => check_signal(signal),
-        None => Ok(()),
-    }
 }
 
 fn busy() -> AgentIntegrationError {

@@ -458,3 +458,6 @@ fn unported_route_map() -> Result<RouteMap<Route>, RouteInventoryError> {
     }
     Ok(routes)
 }
+
+#[cfg(test)]
+mod wrapper_tests;

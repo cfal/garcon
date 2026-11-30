@@ -39,6 +39,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Install pinned scripted CLI fixtures
+        run: bun install --cwd integration-tests --frozen-lockfile
+
       - name: Check the lift difference inventory
         run: bun test --max-concurrency=1 rust/parity/src/__tests__/known-differences-inventory.test.ts
 

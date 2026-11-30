@@ -41,7 +41,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case 'authenticate': send(result(id, {})); break;
     case 'session/new': send(result(id, { sessionId, configOptions: configOptions() })); break;
-    case 'session/load': send(result(id, { configOptions: configOptions() })); break;
+    case 'session/load':
+      if (mode === 'hold-load') {
+        while (!existsSync(`${root}/release-load`)) await Bun.sleep(5);
+      }
+      send(result(id, { configOptions: configOptions() }));
+      break;
     case 'session/set_config_option':
       if (mode === 'hold-config') break;
       if (mode !== 'wrong-reasoning' || params.configId !== 'reasoning') current[params.configId] = params.value;
@@ -61,6 +66,17 @@ for await (const line of createInterface({ input: process.stdin })) {
       } else if (text === 'plan') {
         pending = id;
         send({ id: 'permission-1', method: 'cursor/create_plan', params: { sessionId, toolCallId: 'plan-1', plan: 'Synthetic plan.' } });
+      } else if (text === 'resume-permissions') {
+        pending = id;
+        const once = { optionId: 'once', kind: 'allow_once' };
+        const always = { optionId: 'always', kind: 'allow_always' };
+        const ask = (id: string, kind: string, options: typeof once[]) => ({
+          id, method: 'session/request_permission', params: {
+            sessionId, toolCall: { toolCallId: id, kind, toolName: kind === 'edit' ? 'Edit' : 'Bash' }, options,
+          },
+        });
+        send(ask('edit-once', 'edit', [always, once]), ask('command', 'execute', [once]),
+          ask('persistent-edit', 'edit', [always]), ask('persistent-command', 'execute', [always]));
       } else if (text === 'permission' || text === 'edit-permission') {
         pending = id;
         const toolCall = text === 'edit-permission'
@@ -77,6 +93,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     }
     default: {
+      if (pending !== undefined && id === 'command' && mode === 'hold-load') {
+        send(end(pending));
+        pending = undefined;
+        break;
+      }
       if (pending === undefined || id !== 'permission-1') break;
       const outcome = response.outcome?.optionId ?? response.outcome?.outcome;
       send(update('agent_message_chunk', { text: `Answered: ${outcome}` }), end(pending));

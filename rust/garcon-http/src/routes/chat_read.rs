@@ -94,3 +94,6 @@ fn mark_read(registry: &Rc<ChatRegistry>, clock: &dyn Clock, body: &Value) -> Ro
         },
     )?)
 }
+
+#[cfg(test)]
+mod tests;

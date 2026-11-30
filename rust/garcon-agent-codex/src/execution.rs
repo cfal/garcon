@@ -51,7 +51,7 @@ use crate::{
     config::CodexConfig,
     runtime_types::{
         CodexExecutionRequest, CodexProviderConfig, CodexResumeRequest, CodexStartRequest,
-        CodexStartedSession,
+        CodexStartedSession, restore_admission_abort,
     },
     service_tier::{CodexSpeed, codex_speed},
 };
@@ -198,16 +198,22 @@ impl CodexExecution {
         &self,
         context: &AgentRuntimeExecutionContext,
     ) -> ExecutorResult<CodexRuntimeConfiguration> {
-        let signal = context.admission.signal();
+        let admission = context.admission.as_ref();
+        let signal = admission.signal();
         let endpoint = self
             .endpoint_configuration(context.endpoint.as_ref(), signal)
-            .await?;
+            .await
+            .map_err(|error| restore_admission_abort(Some(admission), error))?;
         let env = build_codex_host_environment(&self.config)?;
         let codex_config = match endpoint {
             Some(config) => Some(config),
             None => {
-                self.host_provider_configuration(self.auth.current(signal).await?.kind.as_str())
-                    .await?
+                let auth = self
+                    .auth
+                    .current(signal)
+                    .await
+                    .map_err(|error| restore_admission_abort(Some(admission), error))?;
+                self.host_provider_configuration(auth.kind.as_str()).await?
             }
         };
         Ok(CodexRuntimeConfiguration { env, codex_config })

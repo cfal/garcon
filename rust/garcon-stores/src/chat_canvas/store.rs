@@ -77,6 +77,13 @@ impl CanvasStore {
     }
 
     pub async fn list(&self) -> Result<CanvasListResponse> {
+        self.list_with(async |path| fs::read(path).await).await
+    }
+
+    async fn list_with(
+        &self,
+        read: impl AsyncFn(String) -> std::io::Result<Vec<u8>>,
+    ) -> Result<CanvasListResponse> {
         let mut catalog = CanvasListResponse {
             canvases: Vec::new(),
             unavailable_ids: Vec::new(),
@@ -98,7 +105,7 @@ impl CanvasStore {
             }
         }
         for id in ids {
-            match self.get(&id).await {
+            match self.get_with(&id, &read).await {
                 Ok(canvas) => catalog.canvases.push(canvas_summary(&canvas)),
                 Err(error) if is_not_found(error.as_ref()) => continue,
                 Err(error)
@@ -123,8 +130,16 @@ impl CanvasStore {
     }
 
     pub async fn get(&self, id: &str) -> Result<ChatCanvas> {
+        self.get_with(id, &async |path| fs::read(path).await).await
+    }
+
+    async fn get_with(
+        &self,
+        id: &str,
+        read: &impl AsyncFn(String) -> std::io::Result<Vec<u8>>,
+    ) -> Result<ChatCanvas> {
         let path = self.path(id)?;
-        let raw = match fs::read(path).await {
+        let raw = match read(path).await {
             Ok(raw) => raw,
             Err(error) => {
                 let input = ErrorInput::Error(&error);

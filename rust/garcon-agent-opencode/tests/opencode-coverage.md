@@ -10,13 +10,19 @@ A title is **missing** when no Rust test, recording or suite covers it; a note
 then names the nearest partial evidence. A Rust test that carries a title under
 another name is named, and still needs the original's name.
 
+## opencode-supervisor.test.ts
+
+| Original title | Rust counterpart |
+| --- | --- |
+| stops the provider before shutdown diagnostics can block supervisor exit | `src/agents/opencode/server_instance.rs` `stops_the_provider_before_shutdown_diagnostics_can_block_supervisor_exit`: the Rust process observer stops the fixture's provider before escalating against its wrapper, whose diagnostic pipe cannot drain. The original suite still tests its own TypeScript fixture. |
+
 ## integration.test.js
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| composes the provider facets without reading environment during construction | Missing. `src/agents/opencode/integration.rs` `opencode_conforms_to_the_integration_contract` asserts the facets only; not the lazy environment read, the project path updates, `auth`, `commands`, or the absent transcript search. |
-| preserves version 1 settings and native-session envelopes | Missing. `src/agents/opencode/integration.rs` `resolves_a_path_only_legacy_session_without_starting_opencode` builds a version 1 envelope; `defaults()` and the `!opencode:` envelope are not asserted. |
-| cancels native-history lease acquisition without cancelling shared startup | Missing. `src/agents/opencode/endpoint_coordinator/tests.rs` `cancellation_while_a_client_is_being_acquired_does_not_leak_a_lease`; the startup signal staying open and the absent late reads are not. |
+| composes the provider facets without reading environment during construction | `src/integration/tests/coverage.rs`: `composes_the_provider_facets_without_reading_environment_during_construction`. |
+| preserves version 1 settings and native-session envelopes | `src/integration/tests/coverage.rs`: `preserves_version_1_settings_and_native_session_envelopes`. |
+| cancels native-history lease acquisition without cancelling shared startup | `src/integration/tests/coverage.rs`: `cancels_native_history_lease_acquisition_without_cancelling_shared_startup`. |
 ## abort.test.js
 
 | Original title | Rust counterpart or missing assertion |
@@ -139,7 +145,7 @@ another name is named, and still needs the original's name.
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| convert every stored message without holding the event loop for the whole session | Missing. |
+| convert every stored message without holding the event loop for the whole session | `src/agents/opencode/history_loader/tests/long.rs`: `convert_every_stored_message_without_holding_the_event_loop_for_the_whole_session`. |
 ## history-loader.test.js
 
 All counterparts are in `src/agents/opencode/history_loader/tests.rs`.
@@ -191,23 +197,23 @@ All counterparts are in `src/agents/opencode/history_loader/tests.rs`.
 | isolates the spawned server environment and disables provider-managed updates | recording `server-instance` (`buildOpenCodeServerEnv`). |
 | starts OpenCode and lists models from configured providers | `integration-tests/tests/server/opencode-scripted-model.test.ts` "lists only the fake model, rejects a non-catalog model, and keeps all provider paths inside the fixture". |
 | carries each model image capability from server capabilities with raw fallbacks | recording `model-catalog` (captured from this file). |
-| downgrades effort against a cold catalog by discovering once per turn | `src/agents/opencode/model_discovery/tests.rs` `discovers_the_declared_ceiling_once_and_does_not_refresh_a_fresh_missing_model` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-scripted-effort.test.ts` "steps an above-ceiling effort down to the highest declared variant". |
+| downgrades effort against a cold catalog by discovering once per turn | `src/agents/opencode/model_discovery/tests.rs`: `downgrades_effort_against_a_cold_catalog_by_discovering_once_per_turn`. |
 | carries declared thinking variants as ladder-ordered thinking modes | recording `model-catalog` (captured from this file). |
-| falls back to provider.list when the SDK has no config.providers method | `src/agents/opencode/model_discovery/tests.rs` `falls_back_to_connected_providers_only_without_the_config_endpoint` carries this title under another name; it still needs the original's name. |
+| falls back to provider.list when the SDK has no config.providers method | `src/agents/opencode/model_discovery/tests.rs`: `falls_back_to_provider_list_when_the_sdk_has_no_config_providers_method`. |
 | deduplicates hanging model discovery and suppresses retries during cooldown | `src/agents/opencode/model_discovery/tests.rs`: `deduplicates_hanging_model_discovery_and_suppresses_retries_during_cooldown`. |
-| retries model discovery after the cooldown expires | Missing. |
+| retries model discovery after the cooldown expires | `src/agents/opencode/opencode/tests/models.rs`: `retries_model_discovery_after_the_cooldown_expires`. |
 | returns cached models when a stale refresh times out | `src/agents/opencode/model_discovery/tests.rs`: `returns_cached_models_when_a_stale_refresh_times_out`. |
-| marks startup failures unavailable and skips immediate retries | Missing. `src/agents/opencode/opencode/tests.rs` `startup_closes_client_without_permission_reply` asserts the unavailable mark only. |
-| closes an instance that resolves after startup timed out | `src/agents/opencode/instance_lifecycle.rs` `closes_a_raw_factory_that_resolves_after_startup_was_aborted` carries this title under another name; it still needs the original's name. |
-| closes the SDK v2 server during shutdown | Missing. `src/agents/opencode/server_instance.rs` `lifecycle_stop_reaps_its_real_wrapper_and_child_before_the_worker_exits` covers the child process, not the SDK server. |
-| closes an incompatible SDK instance before rejecting startup | `src/agents/opencode/opencode/tests.rs` `startup_closes_client_without_permission_reply` carries this title under another name; it still needs the original's name. |
-| waits for and closes an instance that resolves during the shutdown grace window | `src/agents/opencode/instance_lifecycle.rs` `closes_a_factory_that_resolves_after_shutdown_even_if_its_signal_is_open` carries this title under another name; it still needs the original's name. |
-| bounds shutdown when an instance factory ignores abort indefinitely | Missing. |
+| marks startup failures unavailable and skips immediate retries | `src/agents/opencode/opencode/tests/models.rs`: `marks_startup_failures_unavailable_and_skips_immediate_retries`. |
+| closes an instance that resolves after startup timed out | `src/agents/opencode/opencode/tests/models.rs`: `closes_an_instance_that_resolves_after_startup_timed_out`. |
+| closes the SDK v2 server during shutdown | `src/agents/opencode/opencode/tests/models.rs`: `closes_the_sdk_v2_server_during_shutdown`. |
+| closes an incompatible SDK instance before rejecting startup | `src/agents/opencode/opencode/tests.rs`: `closes_an_incompatible_sdk_instance_before_rejecting_startup`. |
+| waits for and closes an instance that resolves during the shutdown grace window | `src/agents/opencode/opencode/tests/models.rs`: `waits_for_and_closes_an_instance_that_resolves_during_the_shutdown_grace_window`. |
+| bounds shutdown when an instance factory ignores abort indefinitely | `src/agents/opencode/opencode/tests/models.rs`: `bounds_shutdown_when_an_instance_factory_ignores_abort_indefinitely`. |
 ## native-activity.test.js
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| uses a bounded OpenCode message read and reports its newest visible creation time | Missing. |
+| uses a bounded OpenCode message read and reports its newest visible creation time | `src/agents/opencode/opencode/tests/native_activity.rs`: `uses_a_bounded_opencode_message_read_and_reports_its_newest_visible_creation_time`. |
 ## operation-routes.test.js
 
 | Original title | Rust counterpart or missing assertion |
@@ -293,10 +299,10 @@ All counterparts are in `src/agents/opencode/opencode/tests/operation_routing.rs
 | emits ask rules for default mode | `tests/pure/permissions.rs`: `emits_ask_rules_for_default_mode`. |
 | emits default ask rules for manual bypass mode | `tests/pure/permissions.rs`: `emits_default_ask_rules_for_manual_bypass_mode`. |
 | falls back to default mode for unknown mode | `tests/pure/permissions.rs`: `falls_back_to_default_mode_for_unknown_mode`. |
-| passes comprehensive bypass permission rules at session creation | `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "emits no permission request in bypassPermissions mode". |
-| auto-replies once for manual bypass permission events without emitting a permission row | `src/agents/opencode/permissions/tests.rs` `manual_bypass_answers_once_without_creating_a_pending_occurrence` carries this title under another name; it still needs the original's name. Suite `integration-tests/tests/server/opencode-scripted-permissions.test.ts` "auto-replies once in manualBypass without emitting a user permission row". |
-| drops and warns for a permission naming a message outside its turn | Missing. |
-| isolates a failed manual bypass reply without stalling the global event stream | Missing. |
+| passes comprehensive bypass permission rules at session creation | `src/agents/opencode/opencode/tests/operation_routing/permissions.rs`: `passes_comprehensive_bypass_permission_rules_at_session_creation`. |
+| auto-replies once for manual bypass permission events without emitting a permission row | `src/agents/opencode/opencode/tests/operation_routing/permissions.rs`: `auto_replies_once_for_manual_bypass_permission_events_without_emitting_a_permission_row`. |
+| drops and warns for a permission naming a message outside its turn | `src/agents/opencode/opencode/tests/operation_routing/permissions.rs`: `drops_and_warns_for_a_permission_naming_a_message_outside_its_turn`. |
+| isolates a failed manual bypass reply without stalling the global event stream | `src/agents/opencode/opencode/tests/operation_routing/permissions.rs`: `isolates_a_failed_manual_bypass_reply_without_stalling_the_global_event_stream`. |
 ## project-path.test.js
 
 | Original title | Rust counterpart or missing assertion |
@@ -373,13 +379,13 @@ All counterparts are in `src/agents/opencode/opencode/tests/operation_routing.rs
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
-| releases an %s session without stopping the shared server | Missing. |
-| keeps failed native cleanup retryable without restarting the shared server | Missing. |
-| publishes one titled retry notice per scheduled attempt | Missing. the notice builder is recorded in `sse-events` (`openCodeRetryNotice`); its publication per attempt is not. |
-| ignores busy and idle statuses, foreign sessions, and completed turns | recording `sse-events` (`openCodeSessionRetryStatus`). |
-| reads the typed retry arm and rejects everything else | recording `sse-events` (`openCodeSessionRetryStatus`). |
-| tolerates a missing attempt and an unusable next timestamp | recording `sse-events` (`openCodeRetryNoticeText`). |
-| composes attempt and next-attempt clauses without duplicated periods | recording `sse-events` (`openCodeRetryNoticeText`). |
+| releases an %s session without stopping the shared server | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `releases_an_idle_or_active_session_without_stopping_the_shared_server`. |
+| keeps failed native cleanup retryable without restarting the shared server | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `keeps_failed_native_cleanup_retryable_without_restarting_the_shared_server`. |
+| publishes one titled retry notice per scheduled attempt | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `publishes_one_titled_retry_notice_per_scheduled_attempt`. |
+| ignores busy and idle statuses, foreign sessions, and completed turns | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `ignores_busy_and_idle_statuses_foreign_sessions_and_completed_turns`. |
+| reads the typed retry arm and rejects everything else | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `reads_the_typed_retry_arm_and_rejects_everything_else`. |
+| tolerates a missing attempt and an unusable next timestamp | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `tolerates_a_missing_attempt_and_an_unusable_next_timestamp`. |
+| composes attempt and next-attempt clauses without duplicated periods | `src/agents/opencode/opencode/tests/operation_routing/session_status.rs`: `composes_attempt_and_next_attempt_clauses_without_duplicated_periods`. |
 ## single-query-effort.test.js
 
 | Original title | Rust counterpart or missing assertion |

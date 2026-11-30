@@ -755,30 +755,6 @@
             "type": "settings-changed"
           }
         ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          }
-        ]
       }
     }
   },
@@ -1461,30 +1437,6 @@
             "type": "settings-changed"
           }
         ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          }
-        ]
       }
     }
   },
@@ -2090,30 +2042,6 @@
             "type": "settings-changed"
           }
         ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          }
-        ]
       }
     }
   },
@@ -2543,30 +2471,6 @@
               "version": 2
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }
@@ -3573,30 +3477,6 @@
               "version": 2
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }
@@ -4672,30 +4552,6 @@
               "version": 2
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }
@@ -5896,30 +5752,6 @@
             "type": "settings-changed"
           }
         ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          }
-        ]
       }
     }
   },
@@ -6468,30 +6300,6 @@
               "version": 2
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }
@@ -7166,30 +6974,6 @@
               "version": 2
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }
@@ -8166,30 +7950,6 @@
             "type": "settings-changed"
           }
         ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          }
-        ]
       }
     }
   },
@@ -8673,30 +8433,6 @@
               "version": 2
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }
@@ -9184,30 +8920,6 @@
               "version": 2
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }
@@ -9898,30 +9610,6 @@
             "type": "settings-changed"
           }
         ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          }
-        ]
       }
     }
   },
@@ -10510,30 +10198,6 @@
               "version": 2
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }
@@ -11254,30 +10918,6 @@
             "type": "settings-changed"
           }
         ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          }
-        ]
       }
     }
   },
@@ -11689,30 +11329,6 @@
               "version": 2
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }

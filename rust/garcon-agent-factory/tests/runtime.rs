@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use async_trait::async_trait;
 use garcon_agent_factory::{
     config::create_factory_config,
     factory_cli::{FactoryCliRuntime, run_single_query},
@@ -20,11 +21,13 @@ use garcon_agents_common::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, runtime_event_type,
     },
 };
+use garcon_base::errors::{ErrorInput, error_metadata, has_node_error_code};
 use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::{ChatMessage, ToolUseChatMessage},
 };
 use garcon_interface::{
+    execution::AgentExecutionAdmission,
     host::{AgentEnvironmentReader, AgentLogger},
     producer::AgentFinalResponse,
     resources::ExecutorResult,
@@ -32,10 +35,14 @@ use garcon_interface::{
 use garcon_js::{Clock, ManualClock, json::Opaque};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
-use tokio::{process::Command, task::LocalSet, time::timeout};
+use tokio::{process::Command, sync::Notify, task::LocalSet, time::timeout};
+use tokio_util::sync::CancellationToken;
 
 const CUSTOM_MODEL: &str = "custom:Symbolic-0";
 const HOSTED_MODEL: &str = "claude-opus-4-6";
+
+#[path = "runtime/process_exit.rs"]
+mod process_exit;
 
 struct Environment {
     binary: String,
@@ -88,14 +95,18 @@ fn request(
 }
 
 fn setup(root: &Path) -> FactoryCliRuntime {
+    let host = conformance_host("factory", root).unwrap();
+    setup_with_logger(root, host.logger)
+}
+
+fn setup_with_logger(root: &Path, logger: Rc<dyn AgentLogger>) -> FactoryCliRuntime {
     let config = Rc::new(create_factory_config(Rc::new(install_fixture(root))));
     let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
     let models = Rc::new(FactoryModelCatalogService::new(
         config.clone(),
         clock.clone(),
     ));
-    let host = conformance_host("factory", root).unwrap();
-    FactoryCliRuntime::new(config, host.logger, models, clock, Default::default())
+    FactoryCliRuntime::new(config, logger, models, clock, Default::default())
 }
 
 #[tokio::test]
@@ -259,6 +270,137 @@ async fn rejects_startsession_when_factory_does_not_expose_a_real_jsonl_path() {
         .await;
 }
 
+struct EstablishedSource {
+    events: Rc<RefCell<Vec<AgentRuntimeEvent>>>,
+    published: Rc<Notify>,
+}
+
+impl EstablishedSource {
+    async fn start(runtime: &FactoryCliRuntime, root: &Path) -> Self {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let published = Rc::new(Notify::new());
+        let mut start = request(root, "collision-owner", "chat-a", events.clone());
+        let publish = start.execution.operation.publish.clone();
+        start.execution.operation.publish = Rc::new({
+            let published = published.clone();
+            move |event| {
+                publish(event);
+                published.notify_one();
+            }
+        });
+        assert_eq!(
+            runtime.start_session(start).await.unwrap().agent_session_id,
+            "synthetic"
+        );
+        published.notified().await;
+        assert_eq!(event_types(&events.borrow()), ["run-ended"]);
+        Self { events, published }
+    }
+
+    async fn assert_still_publishes(&self, root: &Path) {
+        tokio::fs::write(root.join("owner-output"), "")
+            .await
+            .unwrap();
+        self.published.notified().await;
+        assert_eq!(event_types(&self.events.borrow()), ["run-ended", "rows"]);
+        assert!(
+            matches!(&self.events.borrow()[1], AgentRuntimeEvent::Rows { rows }
+            if matches!(&rows[0].message, ChatMessage::Assistant(message)
+                if message.content == "still belongs to chat A"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn rejects_a_cross_chat_native_session_collision_without_rebinding_either_publisher() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let runtime = setup(root.path());
+                let owner = EstablishedSource::start(&runtime, root.path()).await;
+                let collision = Rc::new(RefCell::new(Vec::new()));
+                let error = runtime
+                    .start_session(request(
+                        root.path(),
+                        "collision-rejected",
+                        "chat-b",
+                        collision.clone(),
+                    ))
+                    .await
+                    .err()
+                    .expect("cross-chat binding must fail");
+                assert!(error.to_string().contains("already bound to another chat"));
+                wait_for_marker(root.path(), "unverified-child-terminated").await;
+                owner.assert_still_publishes(root.path()).await;
+                assert!(collision.borrow().is_empty());
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_l07_07_factory_unit_01_preserves_an_established_source_when_a_fresh_session_fails_to_spawn()
+ {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let runtime = setup(root.path());
+                let owner = EstablishedSource::start(&runtime, root.path()).await;
+                tokio::fs::remove_file(root.path().join("droid.ts"))
+                    .await
+                    .unwrap();
+                let error = runtime
+                    .start_session(request(root.path(), "replacement", "chat-a", Rc::default()))
+                    .await
+                    .err()
+                    .expect("replacement cannot spawn");
+                assert!(
+                    has_node_error_code(ErrorInput::Error(error.as_ref()), "ENOENT"),
+                    "{error}"
+                );
+                owner.assert_still_publishes(root.path()).await;
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rolls_back_a_synchronous_resume_spawn_failure_so_the_session_can_retry() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let runtime = setup(root.path());
+                let binary = root.path().join("droid.ts");
+                tokio::fs::remove_file(&binary).await.unwrap();
+                let resume = |command| FactoryResumeRequest {
+                    start: request(root.path(), command, "synthetic-chat", Rc::default()),
+                    agent_session_id: "synthetic".to_owned(),
+                };
+                let error = runtime.run_turn(resume("first")).await.unwrap_err();
+                assert!(
+                    has_node_error_code(ErrorInput::Error(error.as_ref()), "ENOENT"),
+                    "{error}"
+                );
+                assert!(runtime.running_sessions().is_empty());
+                install_fixture(root.path());
+                runtime.run_turn(resume("retry")).await.unwrap();
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn continues_an_existing_session_and_emits_assistant_messages() {
     LocalSet::new().run_until(async {
@@ -328,6 +470,75 @@ async fn invocation(root: &Path) -> Value {
         .await
         .unwrap();
     garcon_js::json::from_slice(&bytes).unwrap()
+}
+
+async fn wait_for_marker(root: &Path, name: &str) {
+    let path = root.join(name);
+    while !tokio::fs::try_exists(&path).await.unwrap() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn releases_session_sources_without_killing_a_sibling() {
+    LocalSet::new()
+        .run_until(async {
+            for idle in [false, true] {
+                timeout(Duration::from_secs(10), async {
+                    let root = tempfile::tempdir().unwrap();
+                    let runtime = setup(root.path());
+                    let launch = |id: &'static str, chat, prompt| {
+                        let start = request(root.path(), prompt, chat, Rc::default());
+                        let runtime = runtime.clone();
+                        tokio::task::spawn_local(async move {
+                            runtime
+                                .run_turn(FactoryResumeRequest {
+                                    start,
+                                    agent_session_id: id.into(),
+                                })
+                                .await
+                                .unwrap();
+                        })
+                    };
+                    let first = launch(
+                        "owner",
+                        "chat-a",
+                        if idle {
+                            "release-idle"
+                        } else {
+                            "release-active"
+                        },
+                    );
+                    wait_for_marker(root.path(), "ready-owner").await;
+                    let first = if idle {
+                        first.await.unwrap();
+                        None
+                    } else {
+                        Some(first)
+                    };
+                    let sibling = launch("sibling", "chat-b", "release-active");
+                    wait_for_marker(root.path(), "ready-sibling").await;
+
+                    runtime.release_session("wrong-chat", Some("owner"));
+                    runtime.release_session("chat-a", None);
+                    assert!(!root.path().join("retired-owner").exists());
+                    runtime.release_session("chat-a", Some("owner"));
+                    runtime.release_session("chat-a", Some("owner"));
+                    wait_for_marker(root.path(), "retired-owner").await;
+                    if let Some(first) = first {
+                        first.await.unwrap();
+                    }
+                    assert!(!root.path().join("retired-sibling").exists());
+                    assert!(!sibling.is_finished());
+                    assert_eq!(runtime.running_sessions()[0].agent_session_id, "sibling");
+                    runtime.shutdown();
+                    sibling.await.unwrap();
+                })
+                .await
+                .unwrap();
+            }
+        })
+        .await;
 }
 
 fn assert_auto_updates_disabled(invocation: &Value) {
@@ -496,17 +707,202 @@ async fn does_not_add_factory_unsafe_bypass_flags_for_manual_bypass() {
 }
 
 fn event_types(events: &[AgentRuntimeEvent]) -> Vec<&'static str> {
-    events
-        .iter()
-        .map(|event| match event {
-            AgentRuntimeEvent::Rows { .. } => "rows",
-            AgentRuntimeEvent::Session { .. } => "session",
-            AgentRuntimeEvent::Notice { .. } => "notice",
-            AgentRuntimeEvent::Permission { .. } => "permission",
-            AgentRuntimeEvent::RunEnded { .. } => "run-ended",
-            AgentRuntimeEvent::Steerable => "steerable",
+    events.iter().map(runtime_event_type).collect()
+}
+
+#[tokio::test]
+async fn a_real_child_exiting_before_reading_a_large_prompt_reports_its_exit_code() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            tokio::fs::write(root.path().join("exit-before-reading"), "")
+                .await
+                .unwrap();
+            let runtime = setup(root.path());
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let mut start = request(root.path(), "blocked", "synthetic-chat", events.clone());
+            start.command = "x".repeat(4 * 1024 * 1024);
+            let error = timeout(
+                Duration::from_secs(10),
+                runtime.run_turn(FactoryResumeRequest {
+                    start,
+                    agent_session_id: "synthetic".to_owned(),
+                }),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert!(error.to_string().contains("code 3"), "{error}");
+            assert!(events.borrow().iter().all(|event| match event {
+                AgentRuntimeEvent::RunEnded {
+                    outcome: ProviderRunOutcome::Failed { error: Some(error) },
+                    ..
+                } => {
+                    error
+                        .message
+                        .as_deref()
+                        .is_some_and(|message| message.contains("code 3"))
+                }
+                AgentRuntimeEvent::RunEnded { .. } => false,
+                _ => true,
+            }));
+            runtime.shutdown();
         })
-        .collect()
+        .await;
+}
+
+#[tokio::test]
+async fn kills_and_rolls_back_a_process_whose_prompt_write_fails_synchronously() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                tokio::fs::write(root.path().join("close-prompt-input"), "")
+                    .await
+                    .unwrap();
+                let runtime = setup(root.path());
+                let mut start = request(root.path(), "blocked", "synthetic-chat", Rc::default());
+                start.command = "x".repeat(4 * 1024 * 1024);
+                let error = runtime
+                    .run_turn(FactoryResumeRequest {
+                        start,
+                        agent_session_id: "synthetic".to_owned(),
+                    })
+                    .await
+                    .unwrap_err();
+                assert!(
+                    has_node_error_code(ErrorInput::Error(error.as_ref()), "EPIPE"),
+                    "{error}"
+                );
+                wait_for_marker(root.path(), "closed-prompt-terminated").await;
+                while !runtime.running_sessions().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[derive(Default)]
+struct Admission {
+    signal: CancellationToken,
+    marked: Cell<bool>,
+    hold: Option<(Notify, Notify)>,
+    reason: Option<&'static str>,
+}
+
+#[async_trait(?Send)]
+impl AgentExecutionAdmission for Admission {
+    fn signal(&self) -> &CancellationToken {
+        &self.signal
+    }
+
+    fn abort_reason(&self) -> Option<String> {
+        self.reason.map(str::to_owned)
+    }
+
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        self.marked.set(true);
+        if let Some((entered, release)) = &self.hold {
+            entered.notify_one();
+            release.notified().await;
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn release_during_admission_prevents_a_late_spawn() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let runtime = setup(root.path());
+                tokio::fs::remove_file(root.path().join("droid.ts"))
+                    .await
+                    .unwrap();
+                let mut start = request(root.path(), "hold", "synthetic-chat", Rc::default());
+                let admission = Rc::new(Admission {
+                    hold: Some(Default::default()),
+                    ..Default::default()
+                });
+                start.execution.execution_admission = Some(admission.clone());
+                let running = tokio::task::spawn_local({
+                    let runtime = runtime.clone();
+                    async move {
+                        runtime
+                            .run_turn(FactoryResumeRequest {
+                                start,
+                                agent_session_id: "synthetic".to_owned(),
+                            })
+                            .await
+                    }
+                });
+                let (entered, release) = admission.hold.as_ref().unwrap();
+                entered.notified().await;
+                runtime.release_session("synthetic-chat", Some("synthetic"));
+                release.notify_one();
+                let error = running.await.unwrap().unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "Factory session was retired before launch"
+                );
+                assert!(runtime.running_sessions().is_empty());
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_spawn_after_admission_closes_during_asynchronous_setup() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let runtime = setup(root.path());
+                tokio::fs::write(root.path().join("hold-catalog"), "")
+                    .await
+                    .unwrap();
+                let mut start = request(root.path(), "continue", "synthetic-chat", Rc::default());
+                start.execution.model = HOSTED_MODEL.to_owned();
+                let admission = Rc::new(Admission::default());
+                start.execution.execution_admission = Some(admission.clone());
+                let resume = tokio::task::spawn_local({
+                    let runtime = runtime.clone();
+                    async move {
+                        runtime
+                            .run_turn(FactoryResumeRequest {
+                                start,
+                                agent_session_id: "synthetic".to_owned(),
+                            })
+                            .await
+                    }
+                });
+                let entered = root.path().join("catalog-entered");
+                while !tokio::fs::try_exists(&entered).await.unwrap() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                admission.signal.cancel();
+                tokio::fs::write(root.path().join("catalog-release"), "")
+                    .await
+                    .unwrap();
+                let error = resume.await.unwrap().unwrap_err();
+                assert_eq!(error_metadata(error.as_ref()).name, "AbortError");
+                assert!(!admission.marked.get());
+                assert!(!root.path().join("droid-invocation.json").exists());
+                assert!(runtime.running_sessions().is_empty());
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -554,14 +950,13 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
 }
 
 #[derive(Default)]
-struct WarningLogger {
-    warnings: RefCell<Vec<(String, Value)>>,
+struct RecordingLogger {
+    entries: RefCell<Vec<(String, Value)>>,
+    recorded: Notify,
 }
 
-impl AgentLogger for WarningLogger {
-    fn debug(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn info(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+impl RecordingLogger {
+    fn record(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
         let fields = fields
             .map(|fields| {
                 Value::Object(
@@ -572,145 +967,173 @@ impl AgentLogger for WarningLogger {
                 )
             })
             .unwrap_or(Value::Null);
-        self.warnings
-            .borrow_mut()
-            .push((message.to_owned(), fields));
+        self.entries.borrow_mut().push((message.to_owned(), fields));
+        self.recorded.notify_one();
     }
-    fn error(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
+
+    async fn wait_for(&self, name: &str) {
+        while !self
+            .entries
+            .borrow()
+            .iter()
+            .any(|(message, _)| message == name)
+        {
+            self.recorded.notified().await;
+        }
+    }
+}
+
+impl AgentLogger for RecordingLogger {
+    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
+    }
+    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
+    }
+    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
+    }
+    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
+    }
+}
+
+#[tokio::test]
+async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let logger = Rc::new(RecordingLogger::default());
+                let runtime = setup_with_logger(root.path(), logger.clone());
+                runtime
+                    .run_turn(FactoryResumeRequest {
+                        start: request(root.path(), "diagnostics", "synthetic-chat", Rc::default()),
+                        agent_session_id: "synthetic".to_owned(),
+                    })
+                    .await
+                    .unwrap();
+                logger.wait_for("Factory emitted invalid JSON.").await;
+                logger.wait_for("Factory stderr output.").await;
+                assert!(
+                    !format!("{:?}", logger.entries.borrow())
+                        .contains("synthetic-private-transcript-content")
+                );
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
 async fn tlv5_l07_08_factory_unit_01_contains_a_closed_prior_publisher_without_disturbing_the_current_turn()
  {
-    // The prior publisher panics by design; keep its message out of the test output.
-    let previous_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let closed = LocalSet::new()
-        .run_until(async { tokio::task::spawn_local(closed_prior_publisher()).await })
-        .await;
-    std::panic::set_hook(previous_hook);
-    if let Err(error) = closed {
-        panic!("{error}");
-    }
+    LocalSet::new().run_until(overlapping_turns(true)).await;
 }
 
-async fn closed_prior_publisher() {
+#[tokio::test]
+async fn tlv5_l07_06_factory_unit_01_keeps_a_prior_process_bound_to_its_publisher_until_that_source_closes()
+ {
+    LocalSet::new().run_until(overlapping_turns(false)).await;
+}
+
+async fn overlapping_turns(close_publisher: bool) {
     timeout(Duration::from_secs(20), async {
         let root = tempfile::tempdir().unwrap();
-        let config = Rc::new(create_factory_config(Rc::new(install_fixture(root.path()))));
-        let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
-        let models = Rc::new(FactoryModelCatalogService::new(
-            config.clone(),
-            clock.clone(),
-        ));
-        let logger = Rc::new(WarningLogger::default());
-        let runtime =
-            FactoryCliRuntime::new(config, logger.clone(), models, clock, Default::default());
-        let id = "factory-session-closed-publisher";
-        let start = |command: &str, publish: Rc<dyn Fn(AgentRuntimeEvent)>| FactoryStartRequest {
-            execution: FactoryExecutionRequest {
-                chat_id: "chat-closed-publisher".to_owned(),
-                project_path: root.path().to_str().unwrap().to_owned(),
-                model: String::new(),
-                permission_mode: PermissionMode::Default,
-                thinking_mode: ThinkingMode::None,
-                operation: AgentRuntimeOperation {
-                    run_id: command.to_owned(),
-                    publish,
-                },
-                execution_admission: None,
-            },
-            command: command.to_owned(),
-            images: Vec::new(),
-            on_session_activated: None,
-        };
+        let logger = Rc::new(RecordingLogger::default());
+        let runtime = setup_with_logger(root.path(), logger.clone());
+
         let closed = Rc::new(Cell::new(false));
-        let first_types = Rc::new(RefCell::new(Vec::new()));
-        let first_turn = FactoryResumeRequest {
-            start: start(
-                "first",
-                Rc::new({
-                    let closed = Rc::clone(&closed);
-                    let first_types = Rc::clone(&first_types);
-                    move |event| {
-                        if closed.get() {
-                            panic!("Transcript producer sink is closed");
-                        }
-                        first_types
-                            .borrow_mut()
-                            .push(runtime_event_type(&event).to_owned());
-                    }
-                }),
-            ),
-            agent_session_id: id.to_owned(),
-        };
-        runtime.run_turn(first_turn).await.unwrap();
-        closed.set(true);
+        let first = Rc::new(RefCell::new(Vec::new()));
+        let first_row = Rc::new(Notify::new());
+        let mut start = request(root.path(), "first", "synthetic-chat", first.clone());
+        let publish = start.execution.operation.publish.clone();
+        start.execution.operation.run_id = "run-stale".to_owned();
+        start.execution.operation.publish = Rc::new({
+            let closed = closed.clone();
+            let first_row = first_row.clone();
+            move |event| {
+                assert!(!closed.get(), "Transcript producer sink is closed");
+                let is_row = matches!(event, AgentRuntimeEvent::Rows { .. });
+                publish(event);
+                if is_row {
+                    first_row.notify_one();
+                }
+            }
+        });
+        let id = "overlapping-session";
+        runtime
+            .run_turn(FactoryResumeRequest {
+                start,
+                agent_session_id: id.to_owned(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(event_types(&first.borrow()), ["run-ended"]);
+        closed.set(close_publisher);
 
         let second = Rc::new(RefCell::new(Vec::new()));
-        let resume = FactoryResumeRequest {
-            start: start(
-                "second",
-                Rc::new({
-                    let second = Rc::clone(&second);
-                    move |event| {
-                        if matches!(event, AgentRuntimeEvent::Steerable) {
-                            return;
-                        }
-                        second.borrow_mut().push(event);
-                    }
-                }),
-            ),
-            agent_session_id: id.to_owned(),
-        };
-        let second_turn = tokio::task::spawn_local({
+        let mut start = request(root.path(), "second", "synthetic-chat", second.clone());
+        start.execution.operation.run_id = "run-current".to_owned();
+        let resumed = tokio::task::spawn_local({
             let runtime = runtime.clone();
-            async move { runtime.run_turn(resume).await }
-        });
-        // The prior process trails its output once its turn has ended.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        loop {
-            if logger
-                .warnings
-                .borrow()
-                .iter()
-                .any(|(message, _)| message == "Factory publisher rejected an event.")
-            {
-                break;
+            async move {
+                runtime
+                    .run_turn(FactoryResumeRequest {
+                        start,
+                        agent_session_id: id.to_owned(),
+                    })
+                    .await
             }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the rejected trailing output was not reported"
-            );
+        });
+        let waiting = root.path().join("second-waiting");
+        while !tokio::fs::try_exists(&waiting).await.unwrap() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        timeout(Duration::from_secs(10), second_turn)
+        tokio::fs::write(root.path().join("first-output"), "")
             .await
-            .unwrap()
-            .unwrap()
             .unwrap();
-        runtime.shutdown();
+        if close_publisher {
+            logger
+                .wait_for("Factory publisher rejected an event.")
+                .await;
+        } else {
+            first_row.notified().await;
+        }
+        assert!(second.borrow().is_empty());
+        assert!(!resumed.is_finished());
 
-        assert_eq!(*first_types.borrow(), ["run-ended"]);
+        tokio::fs::write(root.path().join("second-output"), "")
+            .await
+            .unwrap();
+        resumed.await.unwrap().unwrap();
+        let first = first.borrow();
         let second = second.borrow();
-        let types = second.iter().map(runtime_event_type).collect::<Vec<_>>();
-        assert_eq!(types, ["rows", "run-ended"]);
-        let Some(AgentRuntimeEvent::Rows { rows }) = second.first() else {
-            panic!("the current turn published no rows");
-        };
-        assert_eq!(
-            serde_json::to_value(&rows[0].message).unwrap()["content"],
-            "accepted current output"
-        );
-        assert!(
-            logger.warnings.borrow().iter().any(|(message, details)| {
-                message == "Factory publisher rejected an event."
-                    && details["eventType"] == "rows"
-                    && details["error"] == "Transcript producer sink is closed"
-            }),
-            "{:?}",
-            logger.warnings
-        );
+        if close_publisher {
+            assert_eq!(event_types(&first), ["run-ended"]);
+            assert!(
+                logger.entries.borrow().iter().any(|(message, details)| {
+                    message == "Factory publisher rejected an event."
+                        && details["eventType"] == "rows"
+                        && details["error"] == "Transcript producer sink is closed"
+                        && details["sessionId"] == id
+                }),
+                "{:?}",
+                logger.entries
+            );
+        } else {
+            assert_eq!(event_types(&first), ["run-ended", "rows"]);
+            assert!(matches!(&first[1], AgentRuntimeEvent::Rows { rows }
+                if matches!(&rows[0].message, ChatMessage::Assistant(message)
+                    if message.content == "rejected stale output")));
+        }
+        assert_eq!(event_types(&second), ["rows", "run-ended"]);
+        assert!(matches!(&second[0], AgentRuntimeEvent::Rows { rows }
+            if matches!(&rows[0].message, ChatMessage::Assistant(message)
+                if message.content == "accepted current output")));
+        runtime.shutdown();
     })
     .await
     .unwrap();

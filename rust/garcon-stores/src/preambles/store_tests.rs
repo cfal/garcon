@@ -12,6 +12,11 @@ use tokio::{sync::Notify, task::LocalSet};
 use super::*;
 use crate::preambles::{bundled, setup::initialize_preamble_store};
 
+#[path = "store_tests/persistence.rs"]
+mod persistence;
+#[path = "store_tests/v2.rs"]
+mod v2;
+
 const EPOCH: &str = "2026-11-28T09:10:11.123Z";
 const LOCAL: &str = "d36d22a1-49e9-4de3-b7ab-80668e845559";
 const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
@@ -199,7 +204,7 @@ async fn rejects_invalid_disk_state_without_rewriting_it() {
 }
 
 #[tokio::test]
-async fn exhausted_active_capacity_defers_bundles_in_source_order() {
+async fn defers_bundled_entries_in_source_order_when_the_active_catalog_is_full() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -228,6 +233,10 @@ async fn exhausted_active_capacity_defers_bundles_in_source_order() {
             );
             assert_eq!(store.snapshot().revision, 10);
             assert_eq!(store.snapshot().preambles.last().unwrap().id, bundles[0].id);
+            assert_eq!(
+                &store.snapshot().preambles[..entries.len()],
+                entries.as_slice()
+            );
             let full = store.install_bundled(&bundles, now, None).await.unwrap();
             assert_eq!((full.installed, full.deferred), (0, bundles.len() - 1));
             assert_eq!(

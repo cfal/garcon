@@ -1,0 +1,346 @@
+use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
+use garcon_stores::settings::SettingsStore;
+
+use super::*;
+
+const CHILD: &str = "1111111111111112";
+const MISSING: &str = "1111111111111113";
+const OVERSIZED: &str = "178372590000007231252";
+
+impl Fixture {
+    fn start_input(&self) -> Value {
+        json!({"origin":"interactive","clientRequestId":"start-request","clientMessageId":"start-message",
+            "chatId":CHILD,"agentId":AGENT,"projectPath":self._root.path(),"model":MODEL,
+            "agentSettings":settings(),"title":"Synthetic child","command":"Initial prompt"})
+    }
+
+    fn startup_preferences(&self) -> Rc<SettingsStore> {
+        self.controller
+            .chats()
+            .execution
+            .start_commands
+            .settings
+            .clone()
+    }
+
+    fn assert_child_not_created(&self, chat: &str) {
+        assert!(!self.controller.chats().registry().has_chat(chat));
+        assert!(
+            self.startup_preferences()
+                .snapshot()
+                .recent_agent_settings
+                .is_empty()
+        );
+    }
+
+    async fn reject_start(
+        &self,
+        input: Value,
+        expected_status: u16,
+        code: &str,
+        message: Option<&str>,
+    ) {
+        let (status, _, body) = self.http("POST", "start", input).await;
+        assert_eq!(status, expected_status, "{body}");
+        assert_eq!(body["errorCode"], code);
+        if let Some(message) = message {
+            assert_eq!(body["error"], message);
+        }
+        self.assert_child_not_created(CHILD);
+        assert_eq!(self.provider.start_count.get(), 0);
+    }
+}
+
+async fn with_chat(check: impl AsyncFnOnce(&Fixture)) {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(false).await;
+            check(&f).await;
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_a_nonexistent_parent_before_creating_the_child() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["parentChatId"] = json!(MISSING);
+        input["origin"] = json!("cli");
+        f.reject_start(
+            input,
+            404,
+            "SESSION_NOT_FOUND",
+            Some(&format!("Parent chat not found: {MISSING}")),
+        )
+        .await;
+        assert!(f.store.existing_current_view(CHILD).unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_missing_agents_instead_of_defaulting_to_claude() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input.as_object_mut().unwrap().remove("agentId");
+        f.reject_start(input, 400, "VALIDATION_FAILED", Some("agentId is required"))
+            .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_unsupported_agents_instead_of_defaulting_to_claude() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["agentId"] = json!("unknown-provider");
+        input["agentSettings"]["ownerId"] = json!("unknown-provider");
+        f.reject_start(
+            input,
+            400,
+            "UNSUPPORTED_AGENT",
+            Some("Unsupported agent: unknown-provider"),
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_the_removed_options_bag_instead_of_silently_dropping_it() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["options"] = json!({"images":[]});
+        f.reject_start(
+            input,
+            400,
+            "VALIDATION_FAILED",
+            Some("options is not supported"),
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn requires_request_and_message_identity() {
+    with_chat(async |f| {
+        for field in ["clientRequestId", "clientMessageId"] {
+            let mut input = f.start_input();
+            input.as_object_mut().unwrap().remove(field);
+            f.reject_start(
+                input,
+                400,
+                "VALIDATION_FAILED",
+                Some(&format!("{field} is required")),
+            )
+            .await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_oversized_numeric_chat_ids_before_persistence() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["chatId"] = json!(OVERSIZED);
+        f.reject_start(input, 400, "VALIDATION_FAILED", None).await;
+        f.assert_child_not_created(OVERSIZED);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_image_attachments_when_the_selected_factory_model_does_not_support_images() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().to_str().unwrap().to_owned();
+        let mut config = config(root.path());
+        config.auth_disabled = true;
+        config.project_base_path.clone_from(&base);
+        let provider = Rc::new(Provider::default());
+        provider.catalog_model.set(Some(("glm-5", false)));
+        let controller = Controller::start(config, Rc::new(Local::for_agent(base, &provider, "factory")))
+            .await.unwrap();
+        let (status, _, body) = http_runs::request(&controller, "POST", "start", json!({
+            "origin":"interactive", "clientRequestId":"start-request", "clientMessageId":"start-message",
+            "chatId":CHILD, "agentId":"factory", "projectPath":root.path(), "model":"glm-5",
+            "agentSettings":{"ownerId":"factory","schemaVersion":1,"values":{}},
+            "command":"Review the synthetic diagram",
+            "images":[{"data":"data:image/png;base64,abc","name":"diagram.png"}],
+        })).await;
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(body["errorCode"], "UNSUPPORTED_AGENT");
+        assert_eq!(body["error"], "Attachments unsupported for agent: factory");
+        assert!(!controller.chats().registry().has_chat(CHILD));
+        assert_eq!(provider.start_count.get(), 0);
+        controller.shutdown().await.unwrap();
+    }).await;
+}
+
+#[tokio::test]
+async fn accepts_a_scalar_parent_id_and_records_server_authored_delegation_parentage() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["parentChatId"] = json!(CHAT);
+        input["origin"] = json!("cli");
+        let (status, _, body) = f.http("POST", "start", input).await;
+        assert_eq!(status, 202, "{body}");
+        assert_eq!(body["chat"]["id"], CHILD);
+        assert_eq!(body["chat"]["parentChatId"], CHAT);
+        assert_eq!(body["chat"]["lineage"], Value::Null);
+        let child = f.controller.chats().registry().get_chat(CHILD).unwrap();
+        assert_eq!(
+            child.parent_chat_id.as_ref().map(ChatId::as_str),
+            Some(CHAT)
+        );
+        assert!(child.lineage.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn records_startup_recents_after_the_agent_session_starts() {
+    with_chat(async |f| {
+        let preferences = f.startup_preferences();
+        let during_launch = preferences.clone();
+        let durable = f.store.clone();
+        let project = f._root.path().to_str().unwrap().to_owned();
+        f.provider.before_start.set(Some(Box::new(move |request| {
+            assert!(during_launch.snapshot().recent_agent_settings.is_empty());
+            assert_eq!(request.context.project_path, project);
+            assert_eq!(request.context.chat_id, CHILD);
+            assert_eq!(request.prompt, "Initial prompt");
+            let rows = durable.current_rows(CHILD).unwrap();
+            assert!(rows.iter().any(|row| matches!(&row.data,
+                LedgerRowData::UserInput { detail }
+                    if detail.client_message_id.as_deref() == Some("start-message")
+                        && detail.message.content == "Initial prompt"
+            )));
+            Ok(())
+        })));
+        let (status, _, body) = f.http("POST", "start", f.start_input()).await;
+        assert_eq!(status, 202, "{body}");
+        assert_eq!(body["commandType"], "chat-start");
+        assert_eq!(body["clientRequestId"], "start-request");
+        assert_eq!(f.provider.start_count.get(), 1);
+        let saved = preferences.snapshot();
+        let [recent] = saved.recent_agent_settings.as_slice() else {
+            panic!("expected one startup selection");
+        };
+        assert_eq!(recent.agent_id, AGENT);
+        assert_eq!(recent.model, MODEL);
+        assert!(recent.api_provider_id.is_none());
+        assert!(recent.model_endpoint_id.is_none());
+        assert!(recent.model_protocol.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn keeps_a_successfully_started_chat_when_startup_preference_recording_fails() {
+    with_chat(async |f| {
+        let destination = f._root.path().join("workspace/project-settings.json");
+        let backup = destination.with_extension("backup");
+        let file = destination.clone();
+        let saved = backup.clone();
+        f.provider.before_start.set(Some(Box::new(move |_| {
+            if file.is_file() {
+                std::fs::rename(&file, &saved).unwrap();
+            }
+            std::fs::create_dir(file).unwrap();
+            Ok(())
+        })));
+        let (status, _, body) = f.http("POST", "start", f.start_input()).await;
+        std::fs::remove_dir(&destination).unwrap();
+        if backup.is_file() {
+            std::fs::rename(backup, destination).unwrap();
+        }
+        assert_eq!(status, 202, "{body}");
+        assert_eq!(body["success"], true);
+        assert!(f.controller.chats().registry().has_chat(CHILD));
+        assert!(
+            f.startup_preferences()
+                .snapshot()
+                .recent_agent_settings
+                .is_empty()
+        );
+        assert_eq!(f.provider.start_count.get(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn discards_the_attempted_defaults_when_agent_startup_fails() {
+    with_chat(async |f| {
+        let preferences = f.startup_preferences();
+        let before = preferences.snapshot().execution_defaults.clone();
+        f.provider
+            .before_start
+            .set(Some(Box::new(|_| Err("synthetic launch failure".into()))));
+        let (status, _, body) = f.http("POST", "start", f.start_input()).await;
+        assert_eq!(status, 500, "{body}");
+        assert_eq!(body["error"], "Internal server error");
+        assert_eq!(f.provider.start_count.get(), 1);
+        f.assert_child_not_created(CHILD);
+        let saved = preferences.snapshot();
+        assert_eq!(saved.execution_defaults, before);
+        assert!(!saved.normal_chat_ids.iter().any(|chat| chat == CHILD));
+        let record = f
+            .controller
+            .chats()
+            .execution
+            .runtime
+            .command_ledger
+            .get_record(&format!("chat-start:{CHILD}:start-request"))
+            .await
+            .unwrap();
+        assert_eq!(record.status, CommandLedgerStatus::Failed);
+        assert!(
+            f.store
+                .current_rows(CHILD)
+                .unwrap()
+                .iter()
+                .all(|row| { !matches!(row.data, LedgerRowData::Session { .. }) })
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn normalizes_invalid_universal_modes_without_altering_integration_settings() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["permissionMode"] = json!("bogus");
+        input["thinkingMode"] = json!("very-hard");
+        input["agentSettings"]["values"]["vendorOption"] = json!("sometimes");
+        let expected = input["agentSettings"].clone();
+        f.provider.before_start.set(Some(Box::new(move |request| {
+            assert_eq!(request.context.permission_mode, PermissionMode::Default);
+            assert_eq!(request.context.thinking_mode, ThinkingMode::None);
+            assert_eq!(request.context.settings.values["vendorOption"], "sometimes");
+            Ok(())
+        })));
+        let (status, _, body) = f.http("POST", "start", input).await;
+        assert_eq!(status, 202, "{body}");
+        let chat = f.controller.chats().registry().get_chat(CHILD).unwrap();
+        assert_eq!(chat.permission_mode, PermissionMode::Default);
+        assert_eq!(chat.thinking_mode, ThinkingMode::None);
+        assert_eq!(
+            serde_json::to_value(&chat.agent_settings_by_id[AGENT]).unwrap(),
+            expected
+        );
+        let preferences = f.startup_preferences();
+        let snapshot = preferences.snapshot();
+        let defaults = &snapshot.execution_defaults.by_agent[AGENT];
+        assert_eq!(defaults.permission_mode, Some(PermissionMode::Default));
+        assert_eq!(defaults.thinking_mode, Some(ThinkingMode::None));
+        assert_eq!(
+            serde_json::to_value(&defaults.agent_settings_by_id.as_ref().unwrap()[AGENT]).unwrap(),
+            expected
+        );
+    })
+    .await;
+}

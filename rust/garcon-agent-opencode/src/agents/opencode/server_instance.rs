@@ -427,10 +427,9 @@ async fn observe_process<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
             code: exit.code(),
             signal: exit_signal_name(exit).map(str::to_owned),
         },
-        Err(failure) => OpenCodeServerTermination::Error(crate::js::SharedError::from(Box::new(
-            failure,
-        )
-            as Box<dyn Error>)),
+        Err(failure) => OpenCodeServerTermination::Error(garcon_base::errors::share_error(
+            Box::new(failure) as Box<dyn Error>,
+        )),
     }
 }
 
@@ -736,6 +735,76 @@ wait \"$child\"\n";
     #[tokio::test]
     async fn lifecycle_stop_joins_a_previously_retired_child() {
         stop_with_wrapper_and_child(StopPhase::Retired).await;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn stops_the_provider_before_shutdown_diagnostics_can_block_supervisor_exit() {
+        use std::task::Poll;
+        use tokio::io::{AsyncBufReadExt, BufReader};
+
+        let (_directory, path) = fake_cli(
+            r#"mkfifo "$0.diagnostics" || exit 78
+/bin/sleep 60 &
+child=$!
+trap 'kill -TERM "$child"; wait "$child" 2>/dev/null; : > "$0.held"; printf stopped > "$0.diagnostics"' TERM
+printf '%s\n' "$child"
+wait "$child"
+"#,
+        );
+        let mut wrapper = Command::new(&path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let wrapper_pid = i32::try_from(wrapper.id().unwrap()).unwrap();
+        let mut stdout = BufReader::new(wrapper.stdout.take().unwrap());
+        let stderr = wrapper.stderr.take().unwrap();
+        let mut ready = String::new();
+        timeout(Duration::from_secs(5), stdout.read_line(&mut ready))
+            .await
+            .unwrap()
+            .unwrap();
+        let provider_pid = ready.trim().parse().unwrap();
+        let provider_identity = live_identity(provider_pid).expect("provider alive at readiness");
+        let wrapper_identity = live_identity(wrapper_pid).expect("wrapper alive at readiness");
+
+        let (close, closing) = oneshot::channel();
+        let mut observed = std::pin::pin!(observe_process(
+            wrapper,
+            Some(stdout),
+            Some(stderr),
+            closing
+        ));
+        close.send(()).unwrap();
+        assert!(matches!(futures::poll!(observed.as_mut()), Poll::Pending));
+
+        // The diagnostic pipe has no reader, so the wrapper cannot exit normally.
+        let held = timeout(Duration::from_secs(5), async {
+            let marker = path.with_extension("held");
+            while !marker.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        let wrapper_waited = live_identity(wrapper_pid).as_deref() == Some(&wrapper_identity);
+        let provider_stopped = live_identity(provider_pid).as_deref() != Some(&provider_identity);
+        if !provider_stopped {
+            let _ = signal_process(provider_pid, TerminationSignal::Sigkill);
+        }
+        let outcome = timeout(Duration::from_secs(5), observed).await.unwrap();
+
+        held.expect("shutdown reached the blocked diagnostics write");
+        assert!(wrapper_waited, "wrapper exited before escalation");
+        assert!(provider_stopped, "provider outlived the diagnostic write");
+        assert!(matches!(outcome, OpenCodeServerTermination::Exit {
+            code: None, signal: Some(signal)
+        } if signal == "SIGKILL"));
+        assert_ne!(
+            live_identity(wrapper_pid).as_deref(),
+            Some(wrapper_identity.as_str())
+        );
     }
 
     #[tokio::test]

@@ -135,3 +135,6 @@ fn update_name(
         title: title.into(),
     }))
 }
+
+#[cfg(test)]
+mod tests;

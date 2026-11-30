@@ -143,3 +143,52 @@ fn unlaunchable_binary_detail(error: &io::Error) -> Option<&'static str> {
 fn unlaunchable_binary_detail(_: &io::Error) -> Option<&'static str> {
     None
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_a_permanent_executable_failure_for_each_platform_code() {
+        let permanent = [
+            (libc::EACCES, "EACCES: permission denied"),
+            (libc::ENOEXEC, "ENOEXEC: exec format error"),
+            #[cfg(target_os = "linux")]
+            (
+                libc::ELIBBAD,
+                "ELIBBAD: accessing a corrupted shared library",
+            ),
+            #[cfg(target_os = "macos")]
+            (libc::EBADARCH, "EBADARCH: bad CPU type in executable"),
+        ];
+        for (errno, detail) in permanent {
+            let error = classify_launch_error(
+                io::Error::from_raw_os_error(errno).into(),
+                Some("/work/agy"),
+            );
+            let error = error.downcast::<AgentIntegrationError>().unwrap();
+            assert_eq!(error.code, Code::BINARY_NOT_FOUND);
+            assert!(!error.retryable);
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "Cannot launch Antigravity CLI on this executor: {detail}, posix_spawn '/work/agy'"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_a_temporary_spawn_error_for_each_errno() {
+        for errno in [libc::EAGAIN, libc::EMFILE, libc::ENOMEM, libc::ETXTBSY] {
+            let error = classify_launch_error(
+                io::Error::from_raw_os_error(errno).into(),
+                Some("/work/agy"),
+            );
+            assert_eq!(
+                error.downcast::<io::Error>().unwrap().raw_os_error(),
+                Some(errno)
+            );
+        }
+    }
+}

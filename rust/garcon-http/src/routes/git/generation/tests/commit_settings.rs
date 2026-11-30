@@ -43,6 +43,8 @@ struct Execution {
     unavailable: bool,
     calls: RefCell<Vec<Call>>,
     endpoint_resolver: Option<ApiProviderEndpointResolver>,
+    diff: &'static str,
+    reply: RefCell<Option<ExecutionOperationResult<String>>>,
 }
 
 #[async_trait::async_trait(?Send)]
@@ -83,7 +85,7 @@ impl CommitGeneration for Execution {
             .push(Call::Git(executor.into(), request));
         Ok(ExecutionGitResult {
             result: GitCommitMessageContextResult {
-                diff: "+synthetic".into(),
+                diff: self.diff.into(),
             },
             scope: GitExecutorScope {
                 executor_id: executor.into(),
@@ -117,21 +119,37 @@ impl CommitGeneration for Execution {
             "agent": options.agent_id, "executor": options.executor_id, "model": options.model,
             "effort": options.thinking_mode, "prompt": prompt,
             "provider": options.api_provider_id, "endpoint": options.model_endpoint_id,
+            "timeoutMs": options.timeout_ms,
             "protocol": selected.and_then(|endpoint| endpoint.protocol),
         })));
-        Ok("feat: generated".into())
+        self.reply.borrow_mut().take().expect("one model query")
+    }
+}
+
+struct ModelReply {
+    diff: &'static str,
+    answer: ExecutionOperationResult<String>,
+}
+
+impl Default for ModelReply {
+    fn default() -> Self {
+        Self {
+            diff: "+synthetic",
+            answer: Ok("feat: generated".into()),
+        }
     }
 }
 
 async fn post(saved: Value, submitted: Value, unavailable: bool) -> (StatusCode, Value, Vec<Call>) {
-    post_with_provider(saved, submitted, unavailable, None).await
+    post_with_reply(saved, submitted, unavailable, None, ModelReply::default()).await
 }
 
-async fn post_with_provider(
+async fn post_with_reply(
     saved: Value,
     mut submitted: Value,
     unavailable: bool,
     protocol: Option<ApiProtocol>,
+    reply: ModelReply,
 ) -> (StatusCode, Value, Vec<Call>) {
     LocalSet::new()
         .run_until(async {
@@ -170,6 +188,8 @@ async fn post_with_provider(
                 unavailable,
                 calls: RefCell::default(),
                 endpoint_resolver,
+                diff: reply.diff,
+                reply: RefCell::new(Some(reply.answer)),
             });
             let route = commit_route(settings, Rc::new(AvailableModels), execution.clone());
             let mut input =
@@ -189,11 +209,12 @@ async fn post_with_provider(
 }
 
 async fn forwards_endpoint(agent: &str, protocol: ApiProtocol) {
-    let (status, body, calls) = post_with_provider(
+    let (status, body, calls) = post_with_reply(
         json!({}),
         json!({"agentId":agent,"model":"synthetic-model","customPrompt":""}),
         false,
         Some(protocol),
+        ModelReply::default(),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -245,6 +266,109 @@ async fn selects_repository_and_explicit_model_executors_independently() {
         query(&calls, REPO, GENERATOR, "codex")["model"],
         "synthetic"
     );
+}
+
+#[tokio::test]
+async fn passes_selected_diff_and_model_options_without_a_repository_path() {
+    let diff = "diff --git a/pkg/sample/a.ts b/pkg/sample/a.ts\n+alpha\n\
+                diff --git a/pkg/sample/b.ts b/pkg/sample/b.ts\n+beta";
+    let (status, body, calls) = post_with_reply(
+        json!({"agentId":"claude","model":"sonnet"}),
+        json!({"executorId": REPO, "thinkingMode":"max"}),
+        false,
+        None,
+        ModelReply {
+            diff,
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let options = query(&calls, REPO, "local", "claude");
+    assert!(options["prompt"].as_str().unwrap().contains(diff));
+    assert_eq!(options["effort"], "max");
+    assert_eq!(options["timeoutMs"].as_f64(), Some(110_000.0));
+}
+
+#[tokio::test]
+async fn preserves_commit_generation_status_and_public_codes_in_the_standard_envelope() {
+    use AgentIntegrationErrorCode as Code;
+
+    let mut refusals = vec![
+        (
+            400,
+            "commit_message_no_staged_files",
+            "No staged changes found for selected files.",
+            ModelReply {
+                diff: "",
+                ..Default::default()
+            },
+        ),
+        (
+            502,
+            "commit_message_empty_response",
+            "Provider returned an empty commit message response.",
+            ModelReply {
+                answer: Ok("  ".into()),
+                ..Default::default()
+            },
+        ),
+        (
+            502,
+            "commit_message_invalid_response",
+            "Provider returned an invalid commit message format.",
+            ModelReply {
+                answer: Ok("```".into()),
+                ..Default::default()
+            },
+        ),
+    ];
+    for (error, status, code) in [
+        (
+            Code::AUTH_REQUIRED,
+            401,
+            "commit_message_agent_auth_required",
+        ),
+        (Code::RATE_LIMITED, 429, "commit_message_rate_limited"),
+        (
+            Code::BINARY_NOT_FOUND,
+            503,
+            "commit_message_agent_unavailable",
+        ),
+        (Code::UNAVAILABLE, 503, "commit_message_agent_unavailable"),
+        (Code::EXECUTOR_BUSY, 503, "commit_message_agent_unavailable"),
+        (Code::TIMEOUT, 504, "commit_message_timeout"),
+        (
+            Code::INVALID_SETTINGS,
+            500,
+            "commit_message_generation_failed",
+        ),
+    ] {
+        refusals.push((
+            status,
+            code,
+            "Failed to generate commit message.",
+            ModelReply {
+                answer: Err(
+                    AgentIntegrationError::new(error, "Synthetic failure", false, None).into(),
+                ),
+                ..Default::default()
+            },
+        ));
+    }
+
+    for (expected, code, message, reply) in refusals {
+        let (status, body, calls) = post_with_reply(json!({}), json!({}), false, None, reply).await;
+        assert_eq!(status.as_u16(), expected, "{code}: {body}");
+        assert_eq!(
+            body,
+            json!({"success":false,"error":message,"errorCode":code,"retryable":expected >= 500})
+        );
+        assert_eq!(
+            matches!(calls.last(), Some(Call::Query(_))),
+            expected != 400
+        );
+    }
 }
 
 #[tokio::test]

@@ -2,12 +2,11 @@ use std::cell::RefCell;
 use std::ffi::OsString;
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use garcon_base::errors::{DiagnosticError, ErrorInput, diagnostic_error_code};
 use garcon_base::path_boundary::ProjectBoundaryError;
-use garcon_cases::{CaseError, replay, text};
+use garcon_cases::{CaseError, fixtures::write_executable, replay, text};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use serde_json::json;
@@ -34,8 +33,7 @@ impl FakeGit {
     fn new(script: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("git");
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&path, format!("#!/bin/sh\n{script}\n"), 0o755).unwrap();
         Self(dir)
     }
 

@@ -81,7 +81,9 @@ impl RegisteredTurnRunner {
             self.options.endpoints.resolve_endpoint_reference(&selection)?;
             state.invoked = true;
             self.options.registry.runtime_sessions().mark_launch_dispatched(chat, &run_id);
-            let outcome = compaction.compact(request, Some(call)).await;
+            let outcome = compaction.compact_with_admission(
+                request, Some(call), run_options.execution_admission.clone(),
+            ).await;
             self.launch_settled(chat, &entry.agent_id, &run_id, outcome)
         }.await;
         self.finish_dispatch(chat, state, result)

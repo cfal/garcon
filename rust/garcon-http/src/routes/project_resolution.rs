@@ -8,10 +8,10 @@ use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
     executors::effective_executor_id,
-    project_resolution::{ProjectResolutionResponse, ProjectTarget},
+    project_resolution::{ProjectResolution, ProjectResolutionResponse, ProjectTarget},
 };
 use garcon_execution::executor_manager::ExecutorManager;
-use garcon_interface::resources::ExecutorCallOptions;
+use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_js::{OptionalNullable, trim};
 use http::{HeaderValue, Method, Response, StatusCode, header::CACHE_CONTROL};
 use url::Url;
@@ -28,9 +28,30 @@ pub fn create_project_resolution_routes(
     registry: Rc<ChatRegistry>,
     executors: Rc<ExecutorManager>,
 ) -> RouteMap<Route> {
-    let route = Route::new(Default::default(), move |request, url, _| {
+    let route = project_resolution_route(registry, async move |path, executor, options| {
+        executors
+            .inspect_project(path, executor, Some(options))
+            .await
+    });
+    RouteMap::from([(
+        "/api/v1/projects/resolve".into(),
+        [(Method::GET, route)].into(),
+    )])
+}
+
+fn project_resolution_route(
+    registry: Rc<ChatRegistry>,
+    inspect: impl AsyncFn(
+        String,
+        Option<&str>,
+        ExecutorCallOptions,
+    ) -> ExecutorResult<ProjectResolution>
+    + 'static,
+) -> Route {
+    let inspect = Rc::new(inspect);
+    Route::new(Default::default(), move |request, url, _| {
         let registry = registry.clone();
-        let executors = executors.clone();
+        let inspect = inspect.clone();
         async move {
             let signal = request.body().cancellation();
             let result: RouteResult = async {
@@ -47,16 +68,15 @@ pub fn create_project_resolution_routes(
                         executor_id,
                     } => (project_path, executor_id),
                 };
-                let resolution = executors
-                    .inspect_project(
-                        path.clone(),
-                        executor.as_deref(),
-                        Some(ExecutorCallOptions {
-                            signal: Some(signal.clone()),
-                            ..Default::default()
-                        }),
-                    )
-                    .await?;
+                let resolution = inspect(
+                    path.clone(),
+                    executor.as_deref(),
+                    ExecutorCallOptions {
+                        signal: Some(signal.clone()),
+                        ..Default::default()
+                    },
+                )
+                .await?;
                 assert_current_binding(&registry, &target)?;
                 Ok(json_response(
                     StatusCode::OK,
@@ -74,11 +94,7 @@ pub fn create_project_resolution_routes(
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             Ok(response)
         }
-    });
-    RouteMap::from([(
-        "/api/v1/projects/resolve".into(),
-        [(Method::GET, route)].into(),
-    )])
+    })
 }
 
 fn parse_target(url: &Url) -> Result<ProjectTarget, DomainError> {
@@ -158,3 +174,6 @@ fn assert_current_binding(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

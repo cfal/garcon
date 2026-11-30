@@ -274,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_only_shell_inert_characters() {
+    fn keeps_only_shell_inert_characters_in() {
         for (name, expected) in [
             ("report$(touch PWNED).csv", "1-report_touch_PWNED_.csv"),
             ("a`id`b.csv", "1-a_id_b.csv"),
@@ -287,12 +287,18 @@ mod tests {
     }
 
     #[test]
-    fn bounds_long_stems_and_falls_back_to_the_attachment_name() {
+    fn bounds_very_long_stems_and_extensions() {
+        let started = std::time::Instant::now();
         let long = format!("{}.{}", "a".repeat(1_000_000), "b".repeat(1_000_000));
         assert_eq!(
             named(&long, "application/octet-stream"),
             format!("1-{}", "a".repeat(64))
         );
+        // The original's 200 ms describes an optimized build. An unoptimized one
+        // spends longer on the same linear passes, so its bound only has to
+        // fail a super-linear pass over the two megabytes.
+        let bound = if cfg!(debug_assertions) { 5_000 } else { 200 };
+        assert!(started.elapsed() < std::time::Duration::from_millis(bound));
         assert_eq!(
             named("表格.docx", "application/octet-stream"),
             "1-attachment.docx"
