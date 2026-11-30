@@ -795,5 +795,47 @@
     "test": "scripted Codex queue lifecycle > drains a queued turn after a running tool turn",
     "path": "$.broadcasts",
     "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,10) vs [7,10); 37/37 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,22) vs [7,22); 37/37 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "async questions continue immediately and accept correlated ordinary input during and after a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,19) vs [17,19); 29/29 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "steering an async answer does not resolve a simultaneous blocking question",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,19) vs [17,19); 34/34 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "async questions continue immediately and accept correlated ordinary input during and after a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 2 index 3: chat-messages for chat 1 (7,7) vs executors-changed (changed span [3,3) vs [3,4); 38/39 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "steering an async answer does not resolve a simultaneous blocking question",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,10) vs [7,10); 34/34 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "async questions continue immediately and accept correlated ordinary input during and after a turn",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,19) vs [17,19); 29/29 total); socket 2 index 3: executors-changed vs chat-messages for chat 1 (7,7) (changed span [3,4) vs [3,3); 39/38 total). Run 1 vs 3, socket 2 index 3: executors-changed vs chat-messages for chat 1 (7,7) (changed span [3,4) vs [3,3); 39/38 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "steering an async answer does not resolve a simultaneous blocking question",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,10) vs [7,10); 34/34 total)."
   }
 ]
