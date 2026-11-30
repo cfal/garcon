@@ -54,11 +54,17 @@ impl CarryOverCompaction for StalledReopen {
 }
 
 async fn pending_handoff(controller: &Controller) -> (Rc<AgentHandoffService>, Rc<StalledReopen>) {
+    seed_handoff(controller, "1795810498301000").await;
+    let runtime = Rc::new(StalledReopen(Notify::new()));
+    (handoff_service(controller, &runtime), runtime)
+}
+
+async fn seed_handoff(controller: &Controller, chat: &str) {
     let registry = controller.chats().registry();
     let execution = &controller.chats().execution;
     let store = execution.start_commands.transcript_store.clone();
     let ownership = controller.chats().ownership.clone();
-    let chat = parse_chat_id(&json!("1795810498301000")).unwrap();
+    let chat = parse_chat_id(&json!(chat)).unwrap();
     let mut entry = NewChatRegistryEntry::new(
         chat.clone(),
         "codex".into(),
@@ -85,7 +91,7 @@ async fn pending_handoff(controller: &Controller) -> (Rc<AgentHandoffService>, R
     let watermark = store.high_watermark(&chat).unwrap();
     ownership
         .decide_handoff(DecideHandoff {
-            operation_id: "fixture-handoff".into(),
+            operation_id: format!("fixture-handoff-{chat}"),
             client_request_id: "fixture".into(),
             submitted_target_hash: "a".repeat(64),
             chat_id: chat.to_string(),
@@ -118,24 +124,117 @@ async fn pending_handoff(controller: &Controller) -> (Rc<AgentHandoffService>, R
         })
         .await
         .unwrap();
-    let runtime = Rc::new(StalledReopen(Notify::new()));
-    let handoff = AgentHandoffService::new(AgentHandoffOptions {
-        registry,
+}
+
+fn handoff_service<T: CarryOverCompaction + HandoffRuntimePorts + 'static>(
+    controller: &Controller,
+    runtime: &Rc<T>,
+) -> Rc<AgentHandoffService> {
+    let surface = controller.chats();
+    let execution = &surface.execution;
+    AgentHandoffService::new(AgentHandoffOptions {
+        registry: surface.registry(),
         resolver: AgentHandoffTargetResolver::new(
             execution.runtime.directory.clone(),
             Rc::new(|_, _, _| unreachable!("Recovery does not resolve the destination")),
             execution.runtime.endpoints.clone(),
             execution.runtime.catalog.clone(),
         ),
-        ownership,
+        ownership: surface.ownership.clone(),
         ledger: execution.start_commands.transcript_service.clone(),
-        store,
+        store: execution.start_commands.transcript_store.clone(),
         carryover: runtime.clone(),
         prepared: Rc::default(),
         runtime: runtime.clone(),
         new_ownership_epoch: None,
-    });
-    (handoff, runtime)
+    })
+}
+
+const BLOCKED: &str = "1795810498301000";
+const HEALTHY: &str = "1795810498301001";
+
+struct OneBlockedProducer {
+    parked: Notify,
+    release: Notify,
+    completions: tokio::sync::mpsc::UnboundedSender<String>,
+}
+
+#[async_trait(?Send)]
+impl HandoffRuntimePorts for OneBlockedProducer {
+    async fn reopen_producer(&self, chat: &str) -> ExecutorResult<()> {
+        if chat == BLOCKED {
+            self.parked.notify_one();
+            self.release.notified().await;
+        } else {
+            assert_eq!(chat, HEALTHY);
+        }
+        Ok(())
+    }
+
+    async fn on_committed(&self, chat: &str) -> ExecutorResult<()> {
+        self.completions.send(chat.into())?;
+        Ok(())
+    }
+}
+
+#[async_trait(?Send)]
+impl CarryOverCompaction for OneBlockedProducer {
+    async fn plan_for(&self, _: CarryOverCompactionInput<'_>) -> ExecutorResult<CarryOverOutcome> {
+        unreachable!("Recovery only reopens the producer")
+    }
+}
+
+#[tokio::test]
+async fn tlv5_handoff_05_recovers_a_peer_while_the_first_chat_is_parked_reopening_its_producer() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let controller =
+                Controller::start(config(root.path()), Rc::new(DisposeProbe::default()))
+                    .await
+                    .unwrap();
+            let surface = controller.chats();
+            let startup = surface.startup_tasks();
+            startup.close();
+            startup.wait().await;
+            startup.reopen();
+            seed_handoff(&controller, BLOCKED).await;
+            seed_handoff(&controller, HEALTHY).await;
+            let ownership = &surface.ownership;
+            let pending = ownership.pending_handoffs();
+            assert_eq!(pending.len(), 2);
+            assert_eq!(pending[0].chat_id, BLOCKED);
+            let (completions, mut completed) = tokio::sync::mpsc::unbounded_channel();
+            let runtime = Rc::new(OneBlockedProducer {
+                parked: Notify::new(),
+                release: Notify::new(),
+                completions,
+            });
+            let service = handoff_service(&controller, &runtime);
+            let scan = startup.spawn_local({
+                let service = service.clone();
+                async move { service.recover_pending_handoffs().await }
+            });
+            tokio::time::timeout(Duration::from_secs(10), async {
+                runtime.parked.notified().await;
+                assert_eq!(completed.recv().await.as_deref(), Some(HEALTHY));
+                // Reopening publishes after the durable intents have been discharged.
+                assert!(ownership.pending_handoffs().is_empty());
+                assert!(!scan.is_finished());
+                let healthy = surface.registry().get_chat(HEALTHY).unwrap();
+                assert_eq!(healthy.agent_id, "claude");
+                assert_eq!(healthy.agent_ownership_epoch, "target-epoch");
+                runtime.release.notify_one();
+                assert_eq!(completed.recv().await.as_deref(), Some(BLOCKED));
+                scan.await.unwrap();
+                assert!(ownership.pending_handoffs().is_empty());
+            })
+            .await
+            .unwrap();
+            service.drain().await;
+            controller.shutdown().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
