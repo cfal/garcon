@@ -44,6 +44,10 @@ function nameOf(key: string): string {
   return classname ? `${classname} > ${name}` : name;
 }
 
+export function originalOnlyTitle(test: OriginalOnlyTest): string {
+  return nameOf(originalOnlyKey(test));
+}
+
 export function suiteFailures(run: SuiteRun, other: SuiteRun) {
   return (run.failures ?? []).map(({ key, index, text }) => ({
     test: occurrenceLabel(nameOf(key), index, Math.max(run.outcomes.get(key)?.length ?? 0, other.outcomes.get(key)?.length ?? 0)),

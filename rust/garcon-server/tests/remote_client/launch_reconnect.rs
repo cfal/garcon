@@ -5,13 +5,14 @@ use crate::{
     support::remote_faults::{self, turns},
 };
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, pin::Pin, rc::Rc, time::Duration};
 
 use futures::poll;
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, RuntimePermissionResponse,
 };
 use garcon_base::{
+    event_loop::microtask_hop,
     executor_disconnect::{EXECUTOR_DISCONNECTED_BEFORE_START, as_agent_call_error},
     subscription::Subscription,
 };
@@ -69,14 +70,22 @@ async fn hold_reconnect(fixture: &Fixture) -> (String, remote_faults::Frame) {
     (session.id.clone(), setup.recv().await.unwrap())
 }
 
+async fn assert_start_waits_for_reconnect(turns: &Turns, mut launch: Pin<&mut impl Future>) {
+    assert!(poll!(&mut launch).is_pending());
+    assert!(!turns.running());
+    // The original observes the running state after startSession awaits adoption.
+    microtask_hop().await;
+    assert!(poll!(&mut launch).is_pending());
+    assert!(turns.running());
+}
+
 remote_fault_test! {
 async fn a_turn_admitted_while_the_executor_reconnects_starts_once_it_is_ready() {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
         let (old, description) = hold_reconnect(fixture).await;
         let mut launch = Box::pin(turns.start(start_options()));
-        assert!(poll!(&mut launch).is_pending());
-        assert!(turns.running());
+        assert_start_waits_for_reconnect(&turns, launch.as_mut()).await;
         assert_eq!(fixture.provider.launches.get(), 0);
         description.release();
         launch.await.unwrap();
@@ -99,8 +108,7 @@ async fn stop_cancels_a_turn_held_for_a_reconnecting_executor_without_starting_i
             execution_admission: Some(admission.clone()),
             ..start_options()
         }));
-        assert!(poll!(&mut launch).is_pending());
-        assert!(turns.running());
+        assert_start_waits_for_reconnect(&turns, launch.as_mut()).await;
         admission.0.cancel();
         turns.stop();
         launch.await.unwrap_err();
@@ -126,8 +134,7 @@ async fn a_turn_held_past_the_reconnect_grace_fails_before_it_starts_not_with_an
             let turns = Turns::new(fixture).await;
             let (old, description) = hold_reconnect(fixture).await;
             let mut launch = Box::pin(turns.start(start_options()));
-            assert!(poll!(&mut launch).is_pending());
-            assert!(turns.running());
+            assert_start_waits_for_reconnect(&turns, launch.as_mut()).await;
             let error = launch.await.unwrap_err();
             assert_eq!(
                 as_agent_call_error(error.as_ref()).unwrap().outcome,
@@ -197,8 +204,7 @@ async fn a_start_whose_executor_reconnects_before_its_dispatch_deadline_runs_onc
             dispatch_deadline: Some(performance_now_ms() + 10_000.0),
             ..start_options()
         }));
-        assert!(poll!(&mut launch).is_pending());
-        assert!(turns.running());
+        assert_start_waits_for_reconnect(&turns, launch.as_mut()).await;
         description.release();
         launch.await.unwrap();
         assert_eq!(fixture.provider.launches.get(), 1);

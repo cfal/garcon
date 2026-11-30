@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { normalizeValue } from '../normalize.js';
+import { diskNormalizer, normalizeValue } from '../normalize.js';
 import { compareScenario } from '../report.js';
 import { DISK_SNAPSHOT, assertScenario } from '../scenario.js';
 import { diskSnapshot } from '../snapshot.js';
@@ -165,6 +165,63 @@ describe('diskSnapshot', () => {
 
     await rm(empty, { recursive: true });
     expect(await replay()).toMatchObject({ path: '$.directories["workspace/empty"]', kind: 'missing' });
+  });
+
+  test('rejects distinct filesystem entries mapped to the same snapshot path', async () => {
+    const dirs = await directories();
+    await write(join(dirs.workspaceDir, 'first'), 'first');
+    await write(join(dirs.workspaceDir, 'second'), 'second');
+    const normalize = (value: Json): Json => typeof value === 'string' && /^workspace\/(first|second)$/.test(value)
+      ? 'workspace/collision' : value;
+    await expect(diskSnapshot(dirs, normalize)).rejects.toThrow(
+      'Disk snapshot paths "workspace/first" and "workspace/second" normalize to "workspace/collision"',
+    );
+  });
+
+  test.each([true, false])('keeps both UUID-named databases independently comparable (bound=%s)', async (bound) => {
+    const leftId = '00000000-0000-4000-8000-000000000001';
+    const rightId = '00000000-0000-4000-8000-000000000002';
+    const unrelatedId = '00000000-0000-4000-8000-000000000003';
+    const make = async (first: string, second: string, includeFirst = true) => {
+      const dirs = await directories();
+      const normalize = diskNormalizer({
+        dirs: { ...dirs, projectDir: join(dirs.root, 'project'), homeDir: join(dirs.root, 'home') },
+        origin: 'http://127.0.0.1:1', port: '1', token: '', credentials: { username: 'parity', password: '' }, fixture: [],
+      });
+      const sessions = join(dirs.workspaceDir, 'sessions');
+      await mkdir(sessions);
+      const registry = join(dirs.workspaceDir, 'chats.json');
+      if (bound) await write(registry, JSON.stringify({
+        sessions: { second: { agentSessionId: second }, first: { agentSessionId: first } },
+      }));
+      else await symlink('..', registry);
+      for (const [id, value] of [[first, 'one'], [second, 'two']]) {
+        if (!includeFirst && id === first) continue;
+        const db = new Database(join(sessions, `${id}.sqlite`));
+        db.exec('CREATE TABLE example (value TEXT)');
+        db.query('INSERT INTO example VALUES (?)').run(value);
+        db.close();
+      }
+      await write(join(dirs.workspaceDir, `unrelated-${unrelatedId}.txt`), 'untouched');
+      return diskSnapshot(dirs, normalize);
+    };
+    const first = await make(leftId, rightId);
+    const second = await make(rightId, leftId);
+    expect(second).toEqual(first);
+    const { files } = first as { files: Record<string, { tables?: { example: Json[] } }> };
+    const one = 'workspace/sessions/{{uuid1}}.sqlite';
+    const two = 'workspace/sessions/{{uuid2}}.sqlite';
+    expect([files[one]?.tables?.example[0], files[two]?.tables?.example[0]])
+      .toEqual(bound ? [['one'], ['two']] : expect.arrayContaining([['one'], ['two']]));
+    expect(files['workspace/unrelated-{{uuid}}.txt']).toBeDefined();
+    if (bound) expect(files['workspace/chats.json']).toMatchObject({
+      value: { sessions: { first: { agentSessionId: '{{uuid1}}' }, second: { agentSessionId: '{{uuid2}}' } } },
+    });
+    const golden = { scenario: 'uuid-files', cases: [{ name: DISK_SNAPSHOT, expected: first, noise: [] }] };
+    const replay = compareScenario(golden, [{
+      name: DISK_SNAPSHOT, capture: await make(leftId, rightId, false), fallbacks: [],
+    }], golden.scenario);
+    expect(replay.cases[0]?.difference).not.toBeNull();
   });
 });
 

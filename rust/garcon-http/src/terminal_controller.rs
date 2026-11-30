@@ -5,7 +5,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_base::{event_loop::microtask_hop, executor_disconnect::as_agent_call_error};
 use garcon_contract::{
     executors::effective_executor_id,
     terminal::{
@@ -145,7 +145,9 @@ impl TerminalController {
             entries.insert(request.terminal_id.clone(), attachment.clone());
         }
         let result = async {
-            let service = self.service(&executor_id).await?;
+            let service = self.service(&executor_id).await;
+            microtask_hop().await;
+            let service = service?;
             if attachment.retired.get() {
                 return Ok(());
             }
@@ -181,10 +183,11 @@ impl TerminalController {
     ) -> Result<(), TerminalError> {
         let (attachment, service) =
             self.require_attachment(&authority, browser, &terminal_id, id)?;
-        service
+        let result = service
             .input(authority, attachment, terminal_id, data)
-            .await
-            .map_err(operation_error)
+            .await;
+        microtask_hop().await;
+        result.map_err(operation_error)
     }
 
     pub(crate) async fn resize(
@@ -198,10 +201,11 @@ impl TerminalController {
     ) -> Result<(), TerminalError> {
         let (attachment, service) =
             self.require_attachment(&authority, browser, &terminal_id, id)?;
-        service
+        let result = service
             .resize(authority, attachment, terminal_id, cols, rows)
-            .await
-            .map_err(operation_error)
+            .await;
+        microtask_hop().await;
+        result.map_err(operation_error)
     }
 
     pub(crate) fn detach(

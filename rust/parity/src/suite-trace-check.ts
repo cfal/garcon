@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readKnownDifferences, type KnownDifference } from './known-differences.js';
 import type { Lane } from './suite-lanes.js';
-import { broadcastExclusions, isUnstableOriginal, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
+import { originalOnlyTitle, type OriginalOnlyTest } from './suite-outcomes.js';
+import { broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
 import { assertNoUnstableOriginalGoldens, compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
 import { isObject, parseJsonPath, type Json } from './wildcard.js';
 
@@ -35,7 +36,7 @@ export async function loadSuiteTraces(repoRoot: string, lane: Lane): Promise<Sui
   assertNoUnstableOriginalGoldens(goldens, exclusions);
   if (!goldens.size && !exclusions.some(isUnstableOriginal)) return;
   const known = await readKnownDifferences(repoRoot);
-  return { goldens, known: known.filter(entry => entry.path.startsWith('$.broadcast')), exclusions,
+  return { goldens, known: known.filter(entry => isSuiteTracePath(entry.path)), exclusions,
     regressions: entries };
 }
 
@@ -44,13 +45,54 @@ export function hasSuiteTrace(fixtures: SuiteTraces | undefined, suite: string):
     || fixtures.exclusions.some(entry => entry.suite === suite && isUnstableOriginal(entry)));
 }
 
+export function originalOnlyTraceTitles(titles: Iterable<string>, declarations: readonly OriginalOnlyTest[]): Map<string, string> {
+  const available = new Set(titles);
+  const skipped = new Map<string, string>();
+  for (const entry of declarations) {
+    const title = originalOnlyTitle(entry);
+    const count = entry.occurrences ?? 1;
+    let matches = available.has(title) ? [title] : [];
+    // JUnit keeps the format of repeated titles; trace keys hold the expanded names.
+    if (count > 1 && /%[sidfjop#]/.test(title)) {
+      const parts = title.split(/(%[sidfjop#%])/).map((text, index) =>
+        index % 2 === 0 ? text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : text === '%%' ? '%' : '.*');
+      const pattern = new RegExp(`^${parts.join('')}$`);
+      matches = [...available].filter(name => pattern.test(name));
+    }
+    if (matches.length > count) throw new Error(`Ambiguous original-only trace titles for ${entry.file}: ${title}`);
+    for (const name of matches) {
+      if (skipped.has(name)) throw new Error(`Duplicate original-only trace title for ${entry.file}: ${name}`);
+      skipped.set(name, entry.nativeCounterpart);
+    }
+  }
+  return skipped;
+}
+
+export function originalOnlyTraceStatus(counterpart: string): string {
+  return `not compared (original-only, counterpart: ${counterpart})`;
+}
+
 export function compareSuiteTrace(
   suite: string, goldens: SuiteTraces, actual: Traces, controller: 'original' | 'rust',
+  originalOnly: readonly OriginalOnlyTest[] = [],
 ) {
   if (!hasSuiteTrace(goldens, suite)) throw new Error(`No golden trace for ${suite}.`);
   const expected = goldens.goldens.get(suite) ?? {};
-  return compareTraces(new Map([[suite, expected]]), actual,
-    controller === 'rust' ? goldens.known : [], goldens.exclusions);
+  const known = controller === 'rust' ? goldens.known : [];
+  const received = actual.get(suite) ?? {};
+  const skipped = controller === 'rust' && originalOnly.length ? originalOnlyTraceTitles([
+    ...Object.keys(expected), ...Object.keys(received),
+    ...known.flatMap(entry => entry.scope === 'suite' && entry.name === suite ? [entry.case] : []),
+    ...(goldens.regressions ?? []).flatMap(entry => entry.suite === suite ? [entry.test] : []),
+  ], originalOnly) : new Map<string, string>();
+  const retain = (titles: Record<string, Json>) => skipped.size
+    ? Object.fromEntries(Object.entries(titles).filter(([test]) => !skipped.has(test))) : titles;
+  const compared = skipped.size && actual.has(suite) ? new Map(actual).set(suite, retain(received)) : actual;
+  return {
+    ...compareTraces(new Map([[suite, retain(expected)]]), compared,
+      known.filter(entry => entry.name !== suite || !skipped.has(entry.case)), goldens.exclusions),
+    notCompared: [...skipped].map(([test, nativeCounterpart]) => ({ test, nativeCounterpart })),
+  };
 }
 
 // A named replay compares its one test as the suite run would, so the same known differences
@@ -67,8 +109,9 @@ export function compareNamedTrace(
 
 export function trackTraceRegressions(comparison: ReturnType<typeof compareSuiteTrace>, suite: string,
   fixtures: SuiteTraces, controller: 'original' | 'rust') {
+  const skipped = new Set(comparison.notCompared.map(entry => entry.test));
   const listed = new Map((controller === 'rust' ? fixtures.regressions ?? [] : [])
-    .filter(entry => entry.suite === suite).map(entry => [entry.test, entry]));
+    .filter(entry => entry.suite === suite && !skipped.has(entry.test)).map(entry => [entry.test, entry]));
   const open: TraceDifference[] = [];
   const moved: TraceDifference[] = [];
   const unexpected: TraceDifference[] = [];
