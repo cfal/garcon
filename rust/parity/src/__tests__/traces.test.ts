@@ -441,7 +441,7 @@ test('the opt-in client writes one named trace with HTTP, replies and attributed
   try {
     const run = Bun.spawn([process.execPath, 'test', `./${suite}`], {
       cwd: repoRoot,
-      env: { ...process.env, GARCON_TEST_TRACE_DIR: directory },
+      env: { ...process.env, TZ: 'UTC', GARCON_TEST_TRACE_DIR: directory },
       stdout: 'inherit',
       stderr: 'inherit',
     });
@@ -477,6 +477,11 @@ test('the opt-in client writes one named trace with HTTP, replies and attributed
           `SCRIPTED_OPENCODE_COMPACTION_PROMPT_${'d'.repeat(31)}`,
         ],
       }] },
+    });
+    const dates = { utc: '{{today}}', fixtureLocal: '{{today}}', other: '2026-12-02' };
+    expect(traces.get(suite)?.['normalizes dates in the fixture server zone']).toMatchObject({
+      http: [{ body: { value: dates } }],
+      broadcasts: { '[null,"fixture-dates"]': [{ type: 'fixture-dates', ...dates }] },
     });
   } finally {
     await rm(directory, { recursive: true, force: true });
