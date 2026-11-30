@@ -217,6 +217,10 @@ does not depend on the machine. The placeholders above apply, and on disk:
 - An identifier a response made (a UUID or a chat ID) is shown under that
   response's placeholder wherever the server stores it, whether or not a later
   request named it. A row must then keep the identifier its reply gave.
+- Anonymous UUIDs that would collapse distinct paths get numbered aliases
+  throughout the snapshot. Bound sessions get aliases in chat identity order;
+  unbound paths use their normalized contents. Any remaining duplicate path
+  fails the snapshot in both recording and replay.
 - A value the scenario fixed itself, such as a request's `requestId` or a
   seed's timestamp, compares as written.
 - A number that holds a day in epoch milliseconds shows that day's
