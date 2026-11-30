@@ -669,5 +669,12 @@
     "test": "literal schedules preserve selection across edits and restart (remote-executor-dials)",
     "path": "$.broadcasts",
     "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 2 index 24: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [24,58) vs [24,58); 71/71 total). Run 1 vs 3, socket 2 index 24: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [24,63) vs [24,63); 71/71 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/executor-terminals.test.ts",
+    "test": "real PTYs preserve identity and jobs through browser/controller replacement (in-process)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 11: terminal-output ({{terminalId1}},3) vs terminal-attached ({{terminalId1}},running,attached) (changed span [11,14) vs [11,13); 16/15 total)."
   }
 ]
