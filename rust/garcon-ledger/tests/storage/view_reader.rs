@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     error::Error,
     future::{pending, ready},
     path::Path,
@@ -439,6 +440,30 @@ async fn rejects_excess_captures_before_adoption_and_releases_admission_when_a_c
         .await
         .unwrap();
     assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn a_warm_snapshot_reserves_its_slot_before_capture_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    initialize(&store, CHAT_ID, VIEW, &[notice("synthetic")]);
+    let reader = reader(&store);
+    let consumed = Cell::new(false);
+    let mut capture = std::pin::pin!(reader.with_stored_snapshot(
+        CHAT_ID,
+        |snapshot| {
+            consumed.set(true);
+            ready(Ok(snapshot.rows.len()))
+        },
+        None,
+    ));
+    assert!(poll!(capture.as_mut()).is_pending());
+    assert!(
+        !consumed.get(),
+        "ready adoption must not capture rows inline"
+    );
+    assert_eq!(capture.await.unwrap(), 1);
+    assert!(consumed.get());
 }
 
 #[tokio::test]

@@ -2,7 +2,7 @@ use std::{cell::Cell, error::Error, future::Future, rc::Rc};
 
 use futures::future::LocalBoxFuture;
 pub use garcon_base::domain_error::TranscriptHistoryUnavailableError;
-use garcon_base::{domain_error::DomainError, errors::NamedError};
+use garcon_base::{domain_error::DomainError, errors::NamedError, event_loop::microtask_hop};
 use garcon_contract::{
     chat_view::{
         CHAT_MESSAGES_MAX_LIMIT, TranscriptAppend, TranscriptMessage, TranscriptPage,
@@ -301,7 +301,10 @@ impl TranscriptViewReader {
         self.stored_snapshots.set(count + 1);
         let _slot = SnapshotSlot(&self.stored_snapshots);
         let result = async {
-            let view = self.adoption.ensure(chat_id, Some(signal)).await?;
+            let view = self.adoption.ensure(chat_id, Some(signal)).await;
+            // An existing view is ready in Rust; Bun still awaits it before capturing rows.
+            microtask_hop().await;
+            let view = view?;
             signal.check()?;
             let head = self.store.high_watermark(chat_id)?;
             let current = self.store.existing_current_view(chat_id)?;
