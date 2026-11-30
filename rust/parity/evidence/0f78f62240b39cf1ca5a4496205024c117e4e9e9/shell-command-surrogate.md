@@ -1,11 +1,11 @@
 # Shell command surrogate receive order
 
-Original: Bun 1.4.3, three serial runs per lane. Native: optimized controller and worker built from `0f78f6224`, one serial run per lane. Each run passed the mounted test, including the failure receipts and the check that no malformed command ran. All three original samples per lane agreed on receive order, gated tracks, and payloads.
+On `0f78f6224`, the initial unheld captures ended at 43 frames for Bun 1.4.3 and 45 for release native on both remote lanes. Both passed the rejection and no-side-effect assertions. The count difference was a capture-window artifact: the fixture closed as soon as it observed `agent-run-failed`, before the last publications reached its socket.
 
-| Lane | Original | Release native | Observed difference |
-|---|---|---|---|
-| Local | 3/3, one order | 1/1 | Same 43-frame order and tracks. Two refused-input audit rows contain U+FFFD instead of the lone surrogate. |
-| Controller dials | 3/3, one order | 1/1 | Same audit-text substitutions. Native sends two additional frames on socket 1 after the failed resume: processing `null`, then activity `error`. |
-| Worker dials | 3/3, one order | 1/1 | Same audit-text substitutions and additional frames as controller dials. |
+The diagnostic held the socket open for 500 ms after the terminal receipt, then pinged it. On each remote lane all three original samples and the one release-native sample had the same 47 frames before the final pong. On both stacks, frames 44 through 47 are two `chat-processing-updated(null)` / `chat-activity-updated(error)` pairs. The corrected trace fixture waits for those final activity publications and the pong, without a delay or a production change.
 
-The initial chat's row 1 and the resumed chat's row 6 are the only differing text payloads. The additional remote frames duplicate the settled state but are absent from all three original captures (43 original frames versus 45 native). These are payload and frame-inventory differences, not accepted interleaving. Section 6's exception for literal failures allows a pre-retire failure before processing settles; it does not account for the additional frames. The original goldens are unchanged by this classification.
+Instrumentation attributed the late pairs to `finish_direct` (`chat_execution_coordinator.rs:1262`, published by `lifecycle.rs:466`) and `release_ownership` (`lifecycle.rs:758`) in Rust, and `handleQueueFailure` (`server-event-wiring.ts:391`) and `#finishDirect` (`chat-execution-coordinator.ts:889`, published by `server-event-wiring.ts:508`) in Bun. Native `queue_failure` and Bun `releaseTerminalOwnership` supply the identical pair before the failure receipt. The internal sources differ, but the frames do not.
+
+The initial chat's row 1 and the resumed chat's row 6 are the only differing text payloads. The exact U+FFFD substitutions are recorded under the standing Unicode approval; the literal input is rejected and never executed on either stack.
+
+With the fixture barrier, original order was stable in three of three repeats per lane (Local, controller dials, worker dials). Release native passed the test and the trace contract on all three lanes, capturing 47 frames plus the final pong on each. On worker dials only, `settings-changed` moved from before chat 2's row 2 and `chat-session-created` to after them. The frame, payload, and within-chat tracks all matched, so this is accepted interleaving under Section 3.1, not a trace regression.

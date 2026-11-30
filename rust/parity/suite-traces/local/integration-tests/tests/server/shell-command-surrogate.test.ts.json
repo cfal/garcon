@@ -163,6 +163,16 @@
             "activityStatus": "error",
             "chatId": "{{chatId2}}",
             "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "error",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "error",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
           }
         ]
       },
@@ -329,6 +339,16 @@
           {
             "chatId": "{{chatId2}}",
             "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
             "type": "chat-processing-updated"
           },
           {
@@ -642,6 +662,16 @@
               "type": "agent-run-failed",
               "chat": "{{chatId2}}",
               "detail": "{{turn2}}"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": null
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": null
             }
           ]
         }
@@ -695,6 +725,16 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
               "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "error"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "error"
             },
             {
               "type": "chat-activity-updated",
@@ -1024,6 +1064,17 @@
             "serverInstanceId": "{{uuid}}",
             "type": "ws-pong"
           }
+        ],
+        "{{requestOnSocket1-2}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
         ]
       }
     },
@@ -1239,6 +1290,30 @@
         [
           "{{chatId2}}",
           "agent-run-failed"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "error"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "error"
+        ],
+        [
+          null,
+          "ws-pong"
         ]
       ]
     }
