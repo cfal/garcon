@@ -819,8 +819,13 @@ bun rust/parity/cli.ts suites --lanes controller-dials,worker-dials --require-tr
 `--require-traces` checks every selected lane and file for a golden or a
 whole-test unstable-original declaration before starting tests. The projection
 retains each socket's broadcast payloads and its per-chat order of row,
-processing, and terminal events, without HTTP bodies or direct replies.
-Frames arriving on different sockets may interleave freely.
+processing, and terminal events, without HTTP bodies or direct reply payloads.
+A golden with `receiveOrder` also checks the complete sequence of broadcast
+and correlated reply types on each socket, with chat identity and selected
+protocol fields such as processing phase. This sequence includes raw terminal
+frame boundaries but respects the startup omissions below. Frames arriving
+on different sockets may interleave freely. The normal record command does
+not opt titles into `receiveOrder`.
 
 The projection leaves out the startup search status frame: the first
 `transcript-search-status` a socket receives, when it carries the empty v1

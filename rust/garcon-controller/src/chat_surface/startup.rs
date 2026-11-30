@@ -485,6 +485,10 @@ pub(crate) async fn start_chat_surface(
                 move |chat| wiring.capture_commit_fanout(chat)
             }),
         }),
+        remove_failed_start: Rc::new({
+            let wiring = wiring.clone();
+            move |chat| wiring.remove_failed_start(chat)
+        }),
         preambles,
         boards: boards.clone(),
         handoffs: HandoffSurface {

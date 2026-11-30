@@ -1,19 +1,28 @@
-use std::{cell::RefCell, collections::HashMap, error::Error, future::Future, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    error::Error,
+    future::{Future, ready},
+    rc::Rc,
+};
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared, join_all};
 use garcon_base::{
     event_loop_stalls::ActivityTracker,
     log::{Logger, ScopedLogger, create_logger},
 };
+use garcon_interface::resources::ExecutorResult;
 use tokio::sync::oneshot;
 
 pub(super) type Completion = Shared<LocalBoxFuture<'static, ()>>;
+type FanoutContinuation = Box<dyn FnOnce()>;
 
 #[derive(Default)]
 struct Pending {
     next_id: u64,
     chat_tails: HashMap<String, u64>,
     fanout_tails: HashMap<String, u64>,
+    after_fanout: HashMap<u64, Vec<FanoutContinuation>>,
     active: HashMap<u64, Completion>,
     first_error: Option<Box<dyn Error>>,
 }
@@ -64,6 +73,27 @@ impl ChatTaskQueue {
             .get(chat_id)
             .and_then(|id| pending.active.get(id))
             .cloned()
+    }
+
+    pub(super) fn after_fanout(
+        &self,
+        chat_id: &str,
+        work: impl FnOnce() -> ExecutorResult<()> + 'static,
+    ) -> LocalBoxFuture<'static, ExecutorResult<()>> {
+        let mut pending = self.pending.borrow_mut();
+        let Some(id) = pending.fanout_tails.get(chat_id).copied() else {
+            drop(pending);
+            return ready(work()).boxed_local();
+        };
+        let (send, receive) = oneshot::channel();
+        pending
+            .after_fanout
+            .entry(id)
+            .or_default()
+            .push(Box::new(move || {
+                let _ = send.send(work());
+            }));
+        async move { receive.await? }.boxed_local()
     }
 
     pub(super) fn track(
@@ -129,7 +159,13 @@ impl ChatTaskQueue {
                     pending.fanout_tails.remove(&chat_id);
                 }
             }
+            let after_fanout = pending.after_fanout.remove(&id);
             drop(pending);
+            if let Some(work) = after_fanout {
+                for run in work {
+                    run();
+                }
+            }
             let _ = send.send(());
         });
         completion

@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use garcon_base::{
     domain_error::DomainError,
+    event_loop::{microtask_hop, spawn_started},
     json_file_store::{JsonFileStore, sync_directory},
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
@@ -305,40 +306,41 @@ impl ApiProviderAssignmentStore {
         mutate: impl FnOnce(&mut ApiProviderAssignments) + 'static,
     ) -> Result<()> {
         let store = self.clone();
-        self.tasks
-            .spawn_local(async move {
-                store
-                    .lock
-                    .run_exclusive(
-                        WRITE_LOCK,
-                        || async {
-                            let _retained = if let Some(Publication {
-                                assert_current,
-                                executors,
-                            }) = publication
-                            {
-                                if let Some(assert_current) = assert_current {
-                                    assert_current()?;
-                                }
-                                let retain = store.retain.get().ok_or_else(storage_unavailable)?;
-                                Some(retain(&executors, &[])?)
-                            } else {
-                                None
-                            };
-                            let before = store.snapshot()?;
-                            let mut state = before.clone();
-                            mutate(&mut state);
-                            if state == before {
-                                return Ok(());
+        spawn_started(self.tasks.track_future(async move {
+            store
+                .lock
+                .run_exclusive(
+                    WRITE_LOCK,
+                    || async {
+                        let _retained = if let Some(Publication {
+                            assert_current,
+                            executors,
+                        }) = publication
+                        {
+                            if let Some(assert_current) = assert_current {
+                                assert_current()?;
                             }
-                            state.revision += 1;
-                            store.save(AssignmentFile { version: 1, state }).await
-                        },
-                        None,
-                    )
-                    .await?
-            })
-            .await?
+                            let retain = store.retain.get().ok_or_else(storage_unavailable)?;
+                            Some(retain(&executors, &[])?)
+                        } else {
+                            None
+                        };
+                        let before = store.snapshot()?;
+                        let mut state = before.clone();
+                        mutate(&mut state);
+                        if state == before {
+                            // The original awaits a no-op save while still holding the lease.
+                            microtask_hop().await;
+                            return Ok(());
+                        }
+                        state.revision += 1;
+                        store.save(AssignmentFile { version: 1, state }).await
+                    },
+                    None,
+                )
+                .await?
+        }))
+        .await?
     }
 
     async fn save(&self, candidate: AssignmentFile) -> Result<()> {

@@ -8,6 +8,7 @@ pub use delegated::DelegatedStartCommands;
 use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
+use futures::future::LocalBoxFuture;
 use garcon_base::{
     domain_error::DomainError, event_loop::spawn_started, interactive_deadline::read_before,
     log::Logger,
@@ -16,7 +17,7 @@ use garcon_chats::{
     chat_list_projector::ProjectedChatListEntry,
     metadata_store::MetadataIndex,
     preambles::boundary::{LifecyclePreambleBoundaryKind, create_preamble_boundary_binding},
-    store::{ChatRegistry, ChatRemovalReason, NewChatRegistryEntry},
+    store::{ChatRegistry, NewChatRegistryEntry},
 };
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -48,7 +49,7 @@ use crate::{
     },
     catalog_service::AgentCatalogService,
     chat_command_settlement::ChatCommandSettlement,
-    command_chat_projection::{CaptureCommitFanout, CommandChatProjection},
+    command_chat_projection::CommandChatProjection,
     command_ledger::{
         CommandLedger, CommandLedgerChange, CommandLedgerRecord, CommandLedgerStatus,
         LedgerAcceptInput, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
@@ -141,6 +142,9 @@ pub struct StartChatResponse {
     pub chat: Option<ProjectedChatListEntry>,
 }
 
+pub type RemoveFailedStart =
+    dyn Fn(ChatId) -> LocalBoxFuture<'static, ExecutionOperationResult<()>>;
+
 pub struct StartCommands {
     pub support: CommandSupport,
     pub queue: Rc<dyn ChatExecutionCommands>,
@@ -150,6 +154,7 @@ pub struct StartCommands {
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub projector: Rc<CommandChatProjection>,
+    pub remove_failed_start: Rc<RemoveFailedStart>,
     pub manager: Rc<ExecutorManager>,
     pub directory: Rc<AgentDirectory>,
     pub catalog: Rc<AgentCatalogService>,
@@ -490,7 +495,7 @@ impl StartCommands {
         let signal = delegated.as_ref().map(|launch| launch.signal.clone());
         let preparation = Rc::new(StartPreparation {
             chats: self.support.chats.clone(),
-            capture_fanout: self.projector.capture_fanout.clone(),
+            remove_failed_start: self.remove_failed_start.clone(),
             settings: self.settings.clone(),
             metadata: self.metadata.clone(),
             transcript_store: self.transcript_store.clone(),
@@ -646,7 +651,7 @@ impl StartCommands {
 
 struct StartPreparation {
     chats: Rc<ChatRegistry>,
-    capture_fanout: Rc<CaptureCommitFanout>,
+    remove_failed_start: Rc<RemoveFailedStart>,
     settings: Rc<SettingsStore>,
     metadata: Rc<MetadataIndex>,
     transcript_store: Rc<TranscriptLedgerStore>,
@@ -740,11 +745,7 @@ impl DirectInputPreparation for StartPreparation {
     async fn compensate(&self) -> ExecutionOperationResult<()> {
         let id = &self.entry.id;
         if self.registered.get() {
-            // The original delivers a refused launch's committed rows while
-            // the chat is still present. Don't wait for the lifecycle task.
-            (self.capture_fanout)(id).await;
-            self.chats
-                .remove_chat(id, ChatRemovalReason::StartCompensation)?;
+            (self.remove_failed_start)(id.clone()).await?;
             self.chats.flush().await?;
         }
         if self.seed_owned.get() {

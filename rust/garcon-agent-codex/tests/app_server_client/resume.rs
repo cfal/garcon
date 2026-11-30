@@ -491,6 +491,124 @@ async fn resume_reconciles_a_missing_path_and_reuses_the_writer_for_compaction()
 }
 
 #[tokio::test]
+async fn retained_resume_reserves_the_writer_before_yielding() {
+    assert_retained_operation_reserves_the_writer("resume", false).await;
+}
+
+#[tokio::test]
+async fn retained_compaction_reserves_the_writer_before_yielding() {
+    assert_retained_operation_reserves_the_writer("compaction", true).await;
+}
+
+async fn assert_retained_operation_reserves_the_writer(run_id: &str, compact: bool) {
+    #[derive(Default)]
+    struct StartObserver {
+        started: Cell<bool>,
+        signal: tokio_util::sync::CancellationToken,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl garcon_interface::execution::AgentExecutionAdmission for StartObserver {
+        fn signal(&self) -> &tokio_util::sync::CancellationToken {
+            &self.signal
+        }
+
+        async fn mark_started(&self) -> garcon_interface::resources::ExecutorResult<()> {
+            assert!(!self.started.replace(true));
+            Ok(())
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let root = fixture._directory.path();
+            let path = root.join("rollout.jsonl");
+            tokio::fs::write(&path, "{}\n").await.unwrap();
+            let factory = {
+                let fixture = fixture.clone();
+                Rc::new(move |_, _: Option<&CodexProviderConfig>| {
+                    let mut options = fixture.options("managed-resume");
+                    options.env.insert(
+                        "SYNTHETIC_CODEX_NATIVE_PATH".into(),
+                        path.to_str().unwrap().to_owned(),
+                    );
+                    Ok(CodexAppServerClient::new(options))
+                })
+            };
+            let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                factory,
+                Rc::new(|| "synthetic-occurrence".into()),
+            ));
+            let (execution, mut events) = request(root, "initial");
+            runtime
+                .start_session(CodexStartRequest {
+                    execution,
+                    on_session_activated: None,
+                })
+                .await
+                .unwrap();
+            completed(&mut events, "initial").await;
+
+            let resume = |execution| CodexResumeRequest {
+                execution,
+                agent_session_id: "thread".into(),
+                native_path: None,
+            };
+            assert!(!runtime.is_running("thread"));
+            let (mut execution, mut events) = request(root, run_id);
+            let observer = Rc::new(StartObserver::default());
+            execution.admission = Some(observer.clone());
+            let operation = resume(execution);
+            let mut admitted = std::pin::pin!(async {
+                if compact {
+                    runtime.compact(operation).await
+                } else {
+                    runtime.run_turn(operation).await
+                }
+            });
+            assert!(futures::poll!(&mut admitted).is_pending());
+            // Do not let the LocalSet poll a spawned task before the competing admission.
+            assert!(
+                runtime.is_running("thread"),
+                "{run_id} must claim the writer inline"
+            );
+            if compact {
+                assert!(
+                    !observer.started.get(),
+                    "compaction delivery must follow the resume await"
+                );
+            }
+            let mut competing = std::pin::pin!(runtime.compact(resume(request(root, "other").0)));
+            let std::task::Poll::Ready(Err(error)) = futures::poll!(&mut competing) else {
+                panic!("competing compaction must be refused inline");
+            };
+            assert_eq!(
+                error.to_string(),
+                "Cannot compact while a Codex turn is active"
+            );
+            admitted.await.unwrap();
+            assert!(observer.started.get());
+            completed(&mut events, run_id).await;
+            runtime.shutdown().await;
+            let frames = fixture.frames();
+            assert!(
+                !frames
+                    .iter()
+                    .any(|frame| frame["method"] == "thread/resume")
+            );
+            assert_eq!(
+                frames
+                    .iter()
+                    .filter(|frame| frame["method"] == "thread/compact/start")
+                    .count(),
+                usize::from(compact)
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn concurrent_resume_and_compaction_do_not_replace_an_active_writer() {
     LocalSet::new()
         .run_until(async {
