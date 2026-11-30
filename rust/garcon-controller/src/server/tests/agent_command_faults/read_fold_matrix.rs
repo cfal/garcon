@@ -236,7 +236,7 @@ async fn assert_http_permission_matrix(f: &Fixture) {
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    let body: Value = serde_json::from_str(&body).unwrap();
+    let body: Value = garcon_js::json::from_str(&body).unwrap();
     assert_eq!(body["transcriptViewId"], f.view.as_str());
     let permissions = body["messages"]
         .as_array()
