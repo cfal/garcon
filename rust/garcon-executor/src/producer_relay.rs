@@ -7,6 +7,7 @@ use std::future::Future;
 use std::rc::Rc;
 use std::time::Duration;
 
+use garcon_base::event_loop::spawn_started;
 use garcon_base::executor_disconnect::{
     EXECUTOR_DISCONNECTED_BEFORE_START, ExecutorSessionLostError,
 };
@@ -423,7 +424,9 @@ impl ProducerRelay {
         let outcome = match run_launch(run(launch.signal.clone())).await {
             Ok(handle) if launch.cancelled.get() => {
                 let execution = integration.execution.clone();
-                spawn_local(async move {
+                // The original calls abort without awaiting it, so its first step runs before
+                // the rejection below reaches the relay's own settlement.
+                spawn_started(async move {
                     let _ = execution.abort(handle, None).await;
                 });
                 Err(AgentCallError::new(

@@ -156,3 +156,19 @@ test('a named replay accepts the suite known differences and reports stale ones'
   expect(compareNamedTrace(fixtures, suite, testName, original, candidate, 'original')?.difference.path).toBe(path);
   expect(compareNamedTrace(fixtures, suite, testName, original, original)?.difference.actual).toBe('matches the original recording');
 });
+
+test('a named replay does not require unselected known cases in the same suite', () => {
+  const suite = 'integration-tests/tests/server/scenario.test.ts';
+  const selected = 'selected lifecycle';
+  const unselected = 'another lifecycle';
+  const original = { broadcasts: { phase: 'running' } };
+  const known = parseKnownDifferences([{
+    suite, case: unselected, path: '$.broadcasts.phase', result: 'idle', reason: 'Synthetic known difference.',
+  }]);
+  const fixtures = { goldens: new Map([[suite, { [selected]: original, [unselected]: original }]]), known, exclusions: [] };
+  expect(compareNamedTrace(fixtures, suite, selected, original, original)).toBeUndefined();
+
+  const onlySelected = new Map([[suite, { [selected]: original }]]);
+  const full = compareSuiteTrace(suite, { ...fixtures, goldens: onlySelected }, onlySelected, 'rust');
+  expect(full.problems.map(({ test, difference }) => [test, difference.actual])).toEqual([[unselected, '(case no longer recorded)']]);
+});

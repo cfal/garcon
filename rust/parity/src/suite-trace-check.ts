@@ -54,11 +54,14 @@ export function compareSuiteTrace(
 }
 
 // A named replay compares its one test as the suite run would, so the same known differences
-// and exclusions apply to it.
+// and exclusions apply to it. Known differences of the suite's other titles are left out: a
+// comparison reports each known difference without a recorded case, and a named replay records
+// only its own title.
 export function compareNamedTrace(
   fixtures: SuiteTraces, suite: string, name: string, expected: Json, actual: Json, controller: 'original' | 'rust' = 'rust',
 ): TraceDifference | undefined {
-  return compareSuiteTrace(suite, { ...fixtures, goldens: new Map([[suite, { [name]: expected }]]) },
+  const known = fixtures.known.filter(entry => entry.case === name);
+  return compareSuiteTrace(suite, { ...fixtures, known, goldens: new Map([[suite, { [name]: expected }]]) },
     new Map([[suite, { [name]: actual }]]), controller).problems[0];
 }
 

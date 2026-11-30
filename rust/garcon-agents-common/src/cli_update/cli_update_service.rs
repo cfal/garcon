@@ -13,6 +13,7 @@ use futures::{
 };
 use garcon_base::{
     errors::{ErrorMetadata, SharedDiagnosticError, error_metadata},
+    event_loop::{microtask_hop, spawn_started},
     keyed_lock::LockAborted,
 };
 use garcon_contract::agent_cli_update::{
@@ -183,8 +184,9 @@ impl CliUpdateService {
         let (sender, pending) = pending_result();
         self.0.state.borrow_mut().inspection = Some((identity.clone(), pending.clone()));
         let service = self.clone();
-        tokio::task::spawn_local(async move {
+        spawn_started(async move {
             let result = service.inspect(refresh).await.map_err(Rc::from);
+            microtask_hop().await;
             let mut state = service.0.state.borrow_mut();
             if state
                 .inspection
@@ -216,7 +218,9 @@ impl CliUpdateService {
             .expect("update installation paths");
         let snapshot = self
             .inspect_installation(&installation, paths, &env, true)
-            .await?;
+            .await;
+        microtask_hop().await;
+        let snapshot = snapshot?;
         {
             let mut state = self.0.state.borrow_mut();
             state.run_snapshot = Some(snapshot.clone());
@@ -248,8 +252,9 @@ impl CliUpdateService {
         }
         let service = self.clone();
         let resolved = paths.resolved.clone();
-        tokio::task::spawn_local(async move {
+        spawn_started(async move {
             if let Err(error) = service.execute(&resolved, action, env, snapshot).await {
+                microtask_hop().await;
                 let _ = service.finish(State::Failed, &error.to_string(), None);
             }
         });
@@ -269,7 +274,9 @@ impl CliUpdateService {
                 Ok(guard) => guard,
                 Err(_) => {
                     self.progress("Waiting for another update to finish");
-                    lock.mutex.lock().await
+                    let guard = lock.mutex.lock().await;
+                    microtask_hop().await;
+                    guard
                 }
             };
             self.progress(&format!("Running {}", action.command));
@@ -286,7 +293,7 @@ impl CliUpdateService {
                     self.progress(line);
                 }
             };
-            run_bounded_command(
+            let work = run_bounded_command(
                 &action.executable,
                 &action.args,
                 BoundedCommandOptions {
@@ -296,8 +303,12 @@ impl CliUpdateService {
                     on_line: Some(&publish),
                 },
             )
-            .await?
+            .await;
+            microtask_hop().await;
+            work
         };
+        microtask_hop().await;
+        let result = result?;
         self.0.latest_versions.clear();
         if let Some(on_updated) = &self.0.options.on_updated {
             on_updated();
@@ -430,7 +441,9 @@ impl CliUpdateService {
         &self,
         env: &Environment,
     ) -> ExecutorResult<(CliUpdateTarget, CliInstallation)> {
-        let target = (self.0.options.target)().await?;
+        let target = (self.0.options.target)().await;
+        microtask_hop().await;
+        let target = target?;
         let installation = if target.bundled {
             let real = tokio::fs::canonicalize(&target.command)
                 .await
@@ -611,8 +624,9 @@ impl AgentCliUpdates for CliUpdateService {
                 let (sender, pending) = pending_result();
                 self.0.state.borrow_mut().starting = Some(pending.clone());
                 let service = self.clone();
-                tokio::task::spawn_local(async move {
+                spawn_started(async move {
                     let result = service.begin().await.map_err(Rc::from);
+                    microtask_hop().await;
                     service.0.state.borrow_mut().starting = None;
                     let _ = sender.send(result);
                 });

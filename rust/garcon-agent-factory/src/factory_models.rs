@@ -9,6 +9,7 @@ use std::{
 
 use futures::FutureExt;
 use garcon_agents_common::shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe};
+use garcon_base::event_loop::microtask_hop;
 use garcon_contract::{agents::AgentModelOption, models::FACTORY_MODELS};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, trim};
@@ -322,6 +323,8 @@ impl FactoryModelCatalogService {
         let running = shared_probe(&self.0.probes, &id.to_string(), || {
             async move {
                 let catalog = load_factory_model_catalog(&state.config).await;
+                // Even an immediate spawn refusal publishes after the caller installs its probe.
+                microtask_hop().await;
                 state
                     .cached
                     .replace(Some((catalog.clone(), state.clock.now_ms())));
