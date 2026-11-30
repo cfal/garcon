@@ -19,7 +19,7 @@ use garcon_interface::{
     producer::AgentEstablishedSession,
     resources::{AgentInstanceCallOptions, AgentResourceScope, ExecutorResult},
 };
-use remote_faults::{Fixture, assert_unknown, chat, in_both_directions_with_provider, session};
+use remote_faults::{Fixture, assert_unknown, chat, in_both_directions_with_restarts, session};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -108,7 +108,7 @@ async fn disconnect_without_redial(fixture: &Fixture) {
                 send.send(state).unwrap();
             })),
     );
-    fixture.worker_link.dispose().await;
+    fixture.stop_worker_for_restart().await;
     assert_eq!(
         acquire.recv().await.unwrap(),
         ExecutorAvailability::Reconnecting
@@ -124,7 +124,7 @@ fn stale(error: &(dyn std::error::Error + 'static)) {
 remote_fault_test! {
 async fn fork_cleanup_after_a_lost_seed_import_stays_on_the_original_instance() {
     for restart in [false, true] {
-        in_both_directions_with_provider(ForkWorker::install, async |fixture, native| {
+        in_both_directions_with_restarts(ForkWorker::install, async |fixture, native| {
             let integration = fixture.integration().await;
             let forking = integration.forking.as_ref().unwrap();
             let history = integration.native_history_import.as_ref().unwrap();
@@ -203,7 +203,7 @@ async fn fork_cleanup_after_a_lost_seed_import_stays_on_the_original_instance() 
 
 remote_fault_test! {
 async fn fork_admission_rejects_foreign_executor_integration_or_instance() {
-    in_both_directions_with_provider(ForkWorker::install, async |fixture, native| {
+    in_both_directions_with_restarts(ForkWorker::install, async |fixture, native| {
         let integration = fixture.integration().await;
         let forking = integration.forking.as_ref().unwrap();
         let scope = integration.producers.scope().unwrap();

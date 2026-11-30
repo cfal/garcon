@@ -201,6 +201,11 @@ fn name_route(
     })
 }
 
+#[cfg(test)]
+pub(super) async fn failed_body_read_for_test() -> Box<dyn Error> {
+    tests::failed_body_read_for_test().await
+}
+
 fn commit_route(
     settings: Rc<SettingsStore>,
     discovery: Rc<dyn GenerationDiscoveryAgents>,
@@ -225,7 +230,7 @@ fn commit_route(
 async fn body(request: HttpRequest, url: &Url) -> Result<Value, GitInputError> {
     let body = read_json_body(request)
         .await
-        .map_err(GitInputError::Failure)?;
+        .map_err(GitInputError::BodyRead)?;
     if url.query().is_some_and(|query| !query.is_empty()) {
         return Err(GitServiceError::new(
             GitServiceErrorCode::GIT_INVALID_INPUT,

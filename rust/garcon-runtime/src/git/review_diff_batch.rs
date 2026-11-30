@@ -263,6 +263,8 @@ async fn validate_untracked_file(
         check_cancelled(signal)?;
         let file_path = resolve_path_within_project(&document.repo_root, &file.path)?;
         assert_git_working_path(&native::dirname(&file_path)).await?;
+        #[cfg(all(test, unix))]
+        super::tests::record_metadata_entry(&file_path);
         let stats = fs::symlink_metadata(&file_path).await.map_err(|error| {
             let code = diagnostic_error_code(ErrorInput::Error(&error));
             let message = error.to_string();

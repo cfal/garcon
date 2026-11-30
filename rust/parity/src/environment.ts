@@ -219,6 +219,8 @@ async function seedRemoteFixture({ root, projectDir: project }: ParityDirectorie
   await mkdir(remote);
   await runFixtureGit(remote, 'init', '--bare', '-b', 'main', '--template=', '--object-format=sha1');
   await runFixtureGit(project, 'remote', 'add', 'origin', remote);
+  // Otherwise Git 2.48+ can add an origin/HEAD decoration on fetch.
+  await runFixtureGit(project, 'config', 'remote.origin.followRemoteHEAD', 'never');
   await runFixtureGit(project, 'config', 'pull.rebase', 'false');
   await runFixtureGit(project, 'push', '--set-upstream', 'origin', 'main');
   await runFixtureGit(root, 'clone', '--no-hardlinks', remote, clone);

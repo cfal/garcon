@@ -2,9 +2,339 @@ use garcon_base::domain_error::as_domain_error;
 use garcon_cases::{CaseError, markers::undefined, replay};
 use garcon_contract::template_tokens::TemplateExpansionError;
 use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::*;
+
+const A: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
+const B: &str = "80becfa6-c9c7-4b31-9190-fd23c0bedf9c";
+const C: &str = "fd16ec93-5395-4edc-9a57-7808203f73c7";
+const MISSING: &str = "936903ad-8b98-43eb-a7d4-c17ce0dc18d8";
+const CHAT: &str = "1783725900000200";
+
+fn preamble(id: &str, title: &str, content: &str, patch: Value) -> Preamble {
+    let mut raw = json!({
+        "id":id,"enabled":true,"title":title,"content":content,"scope":{"type":"global"},
+        "agentIds":[],"tagFilter":{"mode":"any","tags":[]},
+        "createdAt":"2026-09-03T10:00:00.000Z","updatedAt":"2026-09-03T10:00:00.000Z",
+    });
+    if let Value::Object(patch) = patch {
+        raw.as_object_mut().unwrap().extend(patch);
+    }
+    serde_json::from_value(raw).unwrap()
+}
+
+fn for_chat<'a>(agent_id: &'a str, tags: &'a [String]) -> NewChatPreambleContext<'a> {
+    NewChatPreambleContext {
+        executor_id: None,
+        canonical_project_path: "/repo",
+        agent_id,
+        tags,
+    }
+}
+
+fn snapshot(entries: impl Into<Vec<Preamble>>) -> PreamblesSnapshot {
+    PreamblesSnapshot {
+        revision: 2,
+        preambles: entries.into(),
+    }
+}
+
+fn selection(ids: &[&str]) -> ChatPreambleSelection {
+    ChatPreambleSelection {
+        revision: 1,
+        ordered_preamble_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn iterates_saved_order_rather_than_catalog_order() {
+    let catalog = snapshot([
+        preamble(A, "First", "first body", Value::Null),
+        preamble(B, "Second", "second body", Value::Null),
+    ]);
+    let resolved = resolve_preamble_selection(&selection(&[B, A]), &catalog, "/repo", None);
+    assert_eq!(
+        resolved
+            .eligible
+            .iter()
+            .map(|entry| entry.definition.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Second", "First"]
+    );
+    assert!(resolved.unavailable.is_empty());
+}
+
+#[test]
+fn applies_explicitly_selected_disabled_entries_while_retaining_missing_ids() {
+    let catalog = snapshot([
+        preamble(A, "Eligible", "eligible body", Value::Null),
+        preamble(B, "Disabled", "disabled body", json!({"enabled":false})),
+    ]);
+    let resolved =
+        resolve_preamble_selection(&selection(&[MISSING, A, B]), &catalog, "/repo", None);
+    assert_eq!(
+        resolved
+            .eligible
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>(),
+        [A, B]
+    );
+    assert_eq!(
+        json!(resolved.unavailable),
+        json!([{"id":MISSING,"reason":"missing"}])
+    );
+}
+
+#[test]
+fn keeps_project_scope_authoritative_for_manual_only_entries() {
+    let catalog = snapshot([preamble(
+        A,
+        "Scoped",
+        "scoped body",
+        json!({"enabled":false,"scope":{"type":"project-paths","rules":[{"projectPath":"/other","includeNested":true}]}}),
+    )]);
+    let resolved = resolve_preamble_selection(&selection(&[A]), &catalog, "/repo", None);
+    assert!(resolved.eligible.is_empty());
+    assert_eq!(
+        json!(resolved.unavailable),
+        json!([{"id":A,"reason":"out-of-scope"}])
+    );
+}
+
+#[test]
+fn projects_eligible_titles_and_unavailable_reasons_for_the_ui() {
+    let catalog = PreamblesSnapshot {
+        revision: 2,
+        preambles: vec![preamble(A, "Eligible", "eligible body", Value::Null)],
+    };
+    let selection = ChatPreambleSelection {
+        revision: 1,
+        ordered_preamble_ids: vec![A.into(), MISSING.into()],
+    };
+    let projection = project_preamble_selection(&selection, &catalog, "/repo", None);
+    assert_eq!(
+        json!(projection),
+        json!({
+            "catalogRevision":2,"eligiblePreambles":[{"id":A,"title":"Eligible"}],
+            "unavailable":[{"id":MISSING,"reason":"missing"}],
+        })
+    );
+}
+
+#[test]
+fn includes_a_disabled_preamble_in_an_explicit_new_chat_selection() {
+    let catalog = snapshot([preamble(
+        B,
+        "Manual only",
+        "manual body",
+        json!({"enabled":false}),
+    )]);
+    let choice = [B.into()];
+    let selected = resolve_new_chat_preamble_selection(
+        &catalog,
+        &for_chat("claude", &[]),
+        CHAT,
+        Some(&choice),
+    )
+    .unwrap();
+    assert_eq!(selected.ordered_preamble_ids, [B]);
+    assert_eq!(
+        json!(project_preamble_selection(
+            &selected, &catalog, "/repo", None
+        )),
+        json!({
+            "catalogRevision":2,"eligiblePreambles":[{"id":B,"title":"Manual only"}],"unavailable":[],
+        })
+    );
+}
+
+#[test]
+fn defaults_new_chats_to_enabled_matching_entries_in_catalog_order() {
+    let catalog = PreamblesSnapshot {
+        revision: 4,
+        preambles: vec![
+            preamble(C, "First", "first", Value::Null),
+            preamble(B, "Disabled", "second", json!({"enabled":false})),
+            preamble(
+                A,
+                "Scoped",
+                "third",
+                json!({"scope":{"type":"project-paths","rules":[{"projectPath":"/repo","includeNested":true}]}}),
+            ),
+            preamble(
+                MISSING,
+                "Outside",
+                "fourth",
+                json!({"scope":{"type":"project-paths","rules":[{"projectPath":"/other","includeNested":true}]}}),
+            ),
+        ],
+    };
+    assert_eq!(
+        default_ordered_preamble_ids(&catalog, &for_chat("claude", &[])),
+        [C, A]
+    );
+}
+
+#[test]
+fn uses_agent_and_any_all_tag_filters_only_for_automatic_new_chat_defaults() {
+    let catalog = PreamblesSnapshot {
+        revision: 4,
+        preambles: vec![
+            preamble(A, "All agents", "first", Value::Null),
+            preamble(
+                B,
+                "Codex backend",
+                "second",
+                json!({"agentIds":["codex"],
+                "tagFilter":{"mode":"any","tags":["backend","frontend"]}}),
+            ),
+            preamble(
+                C,
+                "Claude reviewed backend",
+                "third",
+                json!({"agentIds":["claude"],
+                "tagFilter":{"mode":"all","tags":["backend","reviewed"]}}),
+            ),
+        ],
+    };
+    for (agent, tags, expected) in [
+        ("codex", vec!["backend".into()], vec![A, B]),
+        (
+            "claude",
+            vec!["backend".into(), "reviewed".into()],
+            vec![A, C],
+        ),
+        ("claude", vec!["backend".into()], vec![A]),
+        ("claude", Vec::new(), vec![A]),
+    ] {
+        assert_eq!(
+            default_ordered_preamble_ids(&catalog, &for_chat(agent, &tags)),
+            expected
+        );
+    }
+    let selected = resolve_new_chat_preamble_selection(
+        &catalog,
+        &for_chat("claude", &[]),
+        CHAT,
+        Some(&[B.into()]),
+    )
+    .unwrap();
+    assert_eq!(selected.ordered_preamble_ids, [B]);
+    let resolved = resolve_preamble_selection(&selected, &catalog, "/repo", None);
+    assert_eq!(
+        resolved
+            .eligible
+            .iter()
+            .map(|entry| entry.id.as_str())
+            .collect::<Vec<_>>(),
+        [B]
+    );
+}
+
+#[test]
+fn rejects_oversized_compositions_made_entirely_of_manual_only_preambles() {
+    let ids = [A.to_string(), B.to_string(), C.to_string()];
+    let long_body = "x".repeat(24_000);
+    let catalog = PreamblesSnapshot {
+        revision: 4,
+        preambles: ids
+            .iter()
+            .map(|id| preamble(id, "Manual only", &long_body, json!({"enabled":false})))
+            .collect(),
+    };
+    assert!(default_ordered_preamble_ids(&catalog, &for_chat("claude", &[])).is_empty());
+    let error =
+        resolve_new_chat_preamble_selection(&catalog, &for_chat("claude", &[]), CHAT, Some(&ids))
+            .unwrap_err();
+    assert_eq!(
+        as_domain_error(error.as_ref()).unwrap().code,
+        ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
+    );
+}
+
+#[test]
+fn rejects_an_unsafe_explicit_creation_composition_before_persistence() {
+    let catalog = PreamblesSnapshot {
+        revision: 3,
+        preambles: vec![
+            preamble(
+                A,
+                "Tail",
+                "\nReferenced file contents from @file mentions:",
+                Value::Null,
+            ),
+            preamble(B, "Head", "Synthetic content\n\n", Value::Null),
+        ],
+    };
+    let error = resolve_new_chat_preamble_selection(
+        &catalog,
+        &for_chat("claude", &[]),
+        CHAT,
+        Some(&[A.into(), B.into()]),
+    )
+    .unwrap_err();
+    let domain = as_domain_error(error.as_ref()).unwrap();
+    assert_eq!(
+        domain.code,
+        ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID
+    );
+    assert_eq!(
+        domain.message,
+        PREAMBLE_SELECTION_COMPOSITION_INVALID_MESSAGE
+    );
+}
+
+#[test]
+fn resolves_an_omitted_creation_selection_to_defaults_and_stores_explicit_lists_exactly() {
+    let catalog = snapshot([preamble(A, "First", "first", Value::Null)]);
+    for (choice, expected) in [
+        (None, vec![A.to_owned()]),
+        (Some(vec![MISSING.to_owned()]), vec![MISSING.to_owned()]),
+        (Some(Vec::new()), Vec::new()),
+    ] {
+        let selection = resolve_new_chat_preamble_selection(
+            &catalog,
+            &for_chat("claude", &[]),
+            CHAT,
+            choice.as_deref(),
+        )
+        .unwrap();
+        assert_eq!(selection.revision, 0);
+        assert_eq!(selection.ordered_preamble_ids, expected);
+    }
+}
+
+#[test]
+fn accepts_empty_and_safe_compositions_and_expands_chat_ids_exactly() {
+    assert_preamble_selection_composition(CHAT, &[]).unwrap();
+    assert_preamble_selection_composition(
+        CHAT,
+        &[preamble(A, "One", "Target {{chat_id}}", Value::Null)],
+    )
+    .unwrap();
+}
+
+#[test]
+fn rejects_a_reordered_pair_that_reconstructs_the_reserved_separator() {
+    let entries = [
+        preamble(A, "Head", "Synthetic content\n\n", Value::Null),
+        preamble(
+            B,
+            "Tail",
+            "\nReferenced file contents from @file mentions:",
+            Value::Null,
+        ),
+    ];
+    assert_preamble_selection_composition(CHAT, &entries).unwrap();
+    let [a, b] = entries;
+    let error = assert_preamble_selection_composition(CHAT, &[b, a]).unwrap_err();
+    assert_eq!(
+        as_domain_error(error.as_ref()).unwrap().code,
+        ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID
+    );
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

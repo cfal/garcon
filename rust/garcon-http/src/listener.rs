@@ -46,6 +46,8 @@ enum RequestBodySource {
         idle: Arc<ConnectionIdle>,
     },
     Buffered(Full<Bytes>),
+    #[cfg(test)]
+    Failed(Option<Box<dyn Error + Send + Sync>>),
 }
 
 impl RequestBody {
@@ -61,6 +63,14 @@ impl RequestBody {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn failed(error: impl Error + Send + Sync + 'static) -> Self {
+        Self {
+            source: RequestBodySource::Failed(Some(Box::new(error))),
+            cancellation: CancellationToken::new(),
+        }
+    }
+
     /// Disables the idle timeout until this request's handler returns.
     pub fn disable_idle_timeout(&self) {
         if let RequestBodySource::Incoming { idle, .. } = &self.source {
@@ -71,7 +81,7 @@ impl RequestBody {
     pub(crate) fn idle_timeout_disabler(&self) -> impl FnOnce() + use<> {
         let idle = match &self.source {
             RequestBodySource::Incoming { idle, .. } => Some(idle.clone()),
-            RequestBodySource::Buffered(_) => None,
+            _ => None,
         };
         move || {
             if let Some(idle) = idle {
@@ -105,6 +115,8 @@ impl Body for RequestBody {
             RequestBodySource::Buffered(body) => Pin::new(body)
                 .poll_frame(cx)
                 .map(|frame| frame.map(|frame| frame.map_err(|never| match never {}))),
+            #[cfg(test)]
+            RequestBodySource::Failed(error) => Poll::Ready(error.take().map(Err)),
         }
     }
 
@@ -112,6 +124,8 @@ impl Body for RequestBody {
         match &self.source {
             RequestBodySource::Incoming { body, .. } => body.borrow().is_end_stream(),
             RequestBodySource::Buffered(body) => body.is_end_stream(),
+            #[cfg(test)]
+            RequestBodySource::Failed(error) => error.is_none(),
         }
     }
 
@@ -119,6 +133,8 @@ impl Body for RequestBody {
         match &self.source {
             RequestBodySource::Incoming { body, .. } => body.borrow().size_hint(),
             RequestBodySource::Buffered(body) => body.size_hint(),
+            #[cfg(test)]
+            RequestBodySource::Failed(_) => SizeHint::default(),
         }
     }
 }

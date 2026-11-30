@@ -13,7 +13,13 @@ use tokio::{
 
 use super::*;
 
+#[path = "file_route_titles.rs"]
+mod file_route_titles;
+#[path = "file_service_titles.rs"]
+mod file_service_titles;
+
 const CHAT: &str = "1000000000000001";
+const OUTSIDE_CHAT: &str = "1000000000000002";
 
 struct Fixture {
     base: std::path::PathBuf,
@@ -42,18 +48,20 @@ async fn with_files(check: impl AsyncFnOnce(Fixture)) {
             fs::create_dir_all(workspace).await.unwrap();
             open_workspace(workspace).await.unwrap();
             let chats = ChatRegistry::open(workspace).await.unwrap();
-            chats
-                .add_chat(NewChatRegistryEntry::new(
-                    parse_chat_id(&json!(CHAT)).unwrap(),
-                    "direct-openai-compatible".into(),
-                    "synthetic-model".into(),
-                    project.to_str().unwrap().into(),
-                    ChatPreambleSelection {
-                        revision: 0,
-                        ordered_preamble_ids: Vec::new(),
-                    },
-                ))
-                .unwrap();
+            for (id, path) in [(CHAT, &project), (OUTSIDE_CHAT, &outside)] {
+                chats
+                    .add_chat(NewChatRegistryEntry::new(
+                        parse_chat_id(&json!(id)).unwrap(),
+                        "direct-openai-compatible".into(),
+                        "synthetic-model".into(),
+                        path.to_str().unwrap().into(),
+                        ChatPreambleSelection {
+                            revision: 0,
+                            ordered_preamble_ids: Vec::new(),
+                        },
+                    ))
+                    .unwrap();
+            }
             chats.flush().await.unwrap();
             let local = Executor::start(ExecutorOptions {
                 executor_id: LOCAL_EXECUTOR_ID.into(),
@@ -88,23 +96,70 @@ impl Fixture {
             query.append_pair("chatId", chat);
         }
         let query = query.finish();
+        let reply = self.request("identity", "GET", &query, None).await;
+        (reply.status, reply.json())
+    }
+
+    async fn request(
+        &self,
+        endpoint: &str,
+        method: &str,
+        query: &str,
+        input: Option<Value>,
+    ) -> Reply {
+        let payload = input.map(|value| value.to_string());
         let wire = timeout(Duration::from_secs(5), async {
             let mut socket = TcpStream::connect(self.address).await.unwrap();
-            socket.write_all(format!(
-                "GET /api/v1/files/identity?{query} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-            ).as_bytes()).await.unwrap();
-            let mut wire = String::new();
-            socket.read_to_string(&mut wire).await.unwrap();
+            let mut headers = format!(
+                "{method} /api/v1/files/{endpoint}?{query} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
+            );
+            if let Some(payload) = &payload {
+                headers.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", payload.len()));
+            }
+            headers.push_str("\r\n");
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            if let Some(payload) = &payload {
+                socket.write_all(payload.as_bytes()).await.unwrap();
+            }
+            let mut wire = Vec::new();
+            socket.read_to_end(&mut wire).await.unwrap();
             wire
         }).await.unwrap();
-        let (headers, body) = wire.split_once("\r\n\r\n").unwrap();
+        let separator = wire
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .unwrap();
+        let headers = std::str::from_utf8(&wire[..separator]).unwrap().to_owned();
         let status = headers
             .split_ascii_whitespace()
             .nth(1)
             .unwrap()
             .parse()
             .unwrap();
-        (status, garcon_js::json::from_str(body).unwrap())
+        Reply {
+            status,
+            headers,
+            body: wire[separator + 4..].to_vec(),
+        }
+    }
+}
+
+struct Reply {
+    status: u16,
+    headers: String,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        garcon_js::json::from_slice(&self.body).unwrap()
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then(|| value.trim()))
     }
 }
 

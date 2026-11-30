@@ -91,8 +91,9 @@ export function compareSuite(
   const status = errors.length || compared.differences.length ? 'differing' as const
     : compared.failedBoth.length ? 'failed-in-both' as const
     : inProcess ? 'in-process' as const
+    : coverage === 'partial' && compared.passedBoth > 0 ? 'partial-stack' as const
     : compared.skippedBoth.length ? 'skipped-in-both' as const
-    : compared.passedBoth > 0 ? (coverage === 'partial' ? 'partial-stack' as const : 'equal' as const)
+    : compared.passedBoth > 0 ? 'equal' as const
     : 'original-only' as const;
   return { status, errors, originalOnly, inProcess, ...compared };
 }
