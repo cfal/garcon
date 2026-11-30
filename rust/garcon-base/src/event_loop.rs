@@ -45,6 +45,9 @@ pub async fn microtask_hop() {
 }
 
 /// Runs a JavaScript async call's synchronous prefix inline, then spawns on the current LocalSet.
+/// Its one inline poll spends none of the caller's cooperative budget. A `yield_now` in the prefix
+/// degrades to a local hop without polling the I/O driver, and a panic in the prefix unwinds into
+/// the caller instead of resolving the handle to an error.
 /// The prefix runs inside the caller's borrow scope; do not hold a RefCell borrow across this call.
 pub fn spawn_started<F>(future: F) -> JoinHandle<F::Output>
 where
@@ -52,10 +55,12 @@ where
     F::Output: 'static,
 {
     let mut future = Box::pin(future);
-    match future
-        .as_mut()
-        .poll(&mut Context::from_waker(Waker::noop()))
-    {
+    // An exhausted caller budget would stop the prefix at its first coop-aware resource.
+    let poll = {
+        let mut start = tokio::task::unconstrained(future.as_mut());
+        Pin::new(&mut start).poll(&mut Context::from_waker(Waker::noop()))
+    };
+    match poll {
         Poll::Ready(value) => spawn_local(async move { value }),
         // The spawned task is always polled once, even if the inline poll already woke it.
         Poll::Pending => spawn_local(future),
@@ -325,6 +330,39 @@ mod tests {
                         .unwrap(),
                     42
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn spawn_started_finishes_the_prefix_after_the_caller_spends_its_cooperative_budget() {
+        LocalSet::new()
+            .run_until(async {
+                tokio::task::spawn_local(async {
+                    let lock = tokio::sync::Mutex::new(());
+                    let locked = Rc::new(Cell::new(false));
+                    // Each uncontended lock costs one unit of the polling task's budget.
+                    for _ in 0..128 {
+                        let mut guard = pin!(lock.lock());
+                        assert!(futures::poll!(&mut guard).is_ready());
+                    }
+                    assert!(!tokio::task::coop::has_budget_remaining());
+                    let task = spawn_started({
+                        let locked = locked.clone();
+                        async move {
+                            let _guard = lock.lock().await;
+                            locked.set(true);
+                            std::future::pending::<()>().await;
+                        }
+                    });
+                    assert!(
+                        locked.get(),
+                        "the prefix must pass the uncontended lock without budget"
+                    );
+                    task.abort();
+                })
+                .await
+                .unwrap();
             })
             .await;
     }
