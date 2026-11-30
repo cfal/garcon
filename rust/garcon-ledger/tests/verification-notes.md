@@ -37,6 +37,35 @@ The [core static guard](../../../scripts/__tests__/integration-assertions.test.j
 rejects the equal-page helper in the named ledger release suites, including
 an aliased import. It does not certify arbitrary custom wait implementations.
 
+## Provider stream applicability (TLV5-L07.04)
+
+Interface audited the 12 providers in both the
+[Bun roster](../../../server/runtime/agents/default-agent-integrations.ts)
+and [Rust roster](../../garcon-executor/src/default_agent_integrations.rs).
+Only OpenCode exposes one provider stream for multiple managed chats. Its
+[original](../../../server-agents/opencode/src/agents/opencode/global-event-listener.ts)
+and [native](../../garcon-agent-opencode/src/agents/opencode/sdk_client.rs)
+consumers read `/global/event` from the active OpenCode instance.
+
+| Other provider sources | Why they are outside the shared-stream clause |
+| --- | --- |
+| Claude, Codex, Pi | Each managed session has its own CLI, app-server client, or RPC subprocess. Concurrent sessions in one runtime do not share that provider stream. |
+| Antigravity, Cursor | The [ACP runtime](../../garcon-agents-common/src/acp/agent_runtime.rs#L608) creates a transport per managed session. |
+| Amp, Factory | Output belongs to the invoking child, not a shared runtime feed. |
+| Direct Chat Completions, Responses, Anthropic | Each response body belongs to its own HTTP request even when the client reuses a TCP connection. |
+| Shell | Output belongs to one execution invocation. |
+
+The pinned OpenCode 1.19.6 case (`50dad86b74d`, dial fix `73f37511e`)
+passed 4/4 on original and native debug, both dial directions: two live
+sessions in the same directory share one stream, complete in reverse order,
+and produce equal replies at separate live and durable addresses. Pinned
+OpenCode [allocates assistant IDs](https://github.com/anomalyco/opencode/blob/f4e363c8295fa90a03dddc451882fffe8fbce357/packages/opencode/src/session/prompt.ts#L1186)
+and uses [instance-wide primary keys](https://github.com/anomalyco/opencode/blob/f4e363c8295fa90a03dddc451882fffe8fbce357/packages/core/src/session/sql.ts#L68).
+Two live sessions cannot store independent messages under the same ID.
+Both stacks' collision units inject equal IDs and fail when routing uses
+only provider IDs, then pass after byte-identical restoration. That is
+unit-tier collision evidence, not a claim about authentic duplicate IDs.
+
 ## Ledger test quality
 
 - Held reads use the [actual entry into the anchor batch](../src/store/anchors/tests.rs#L103).

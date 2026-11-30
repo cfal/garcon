@@ -18,6 +18,10 @@ then `DECISIONS.md`, `RULES.md`, and `GLOSSARY.md`.
 | static-assets | done | ADR-004, ADR-005, ADR-011. 120 cases native; 683/683 pass. Kill switch `GARCON_RS_UNIT_STATIC_ASSETS`. |
 | native controller | routes complete | ADR-012. Every route answers natively; native replay 12,774/12,774 with no fallback (`rust/parity/replay-report-native.md`). The lift waits for the suites under the Rust controller and the user's review of the known differences. |
 
+The [Transcript Ledger V5 conformance map](garcon-ledger/tests/cts-coverage.md)
+has 165 covered, 32 partial, and 0 missing requirements (197 total).
+This is clause-level evidence, not a release suite outcome.
+
 ## Strategy
 
 Route-by-route migration behind the proxy stops at ADR-003: every remaining
@@ -352,9 +356,9 @@ Restart/crash pilot at `9390533ae`: 14 of 17 file/lane comparisons had
 matching test outcomes (not a claim of per-role coverage). The only
 divergence was the same test in all three lanes: the original recovers a
 valid transcript with 1,100 levels of JSON nesting; Rust reports degraded
-history. No shared failures or incomplete runs. Three Bun-preload-only cases
-per lane were reported separately with their Rust counterparts. The full
-evidence run is pending.
+history. The nesting regression was fixed in `3086610d8`. No shared failures
+or incomplete runs; three Bun-preload-only cases per lane were listed with
+their native counterparts. The [lift gate](#lift-gate) tracks the current run.
 
 ## Decision index
 
@@ -404,11 +408,11 @@ lift waits for all of the following, with artifacts committed under
 
 | Check | Owner | State |
 | --- | --- | --- |
-| Native replay of every recorded case without `--allow-unported`, as a required CI job with the report diffed; the Rust-worker interop test and one parallel `cargo test` in CI | link | the jobs exist (`rust-parity.yml`, `rust-windows.yml`) and are red: Rust Parity has failed at the unit-test step on every run through f13685b2a (a recorded CLI case holding the build machine's home directory, a timing test in process control, a Pi fixture race), so the strict replay step has not yet executed in CI; Windows smoke fails reading case manifests. Fixes are assigned (scenarios, agent-claude, link); the manager's gate runs all three checks on the build machine |
-| Suite runner counts failed-in-both, skipped-in-both and in-process (TypeScript-only) files separately, never as equal; outcome reports committed | harness | done in the runner (`rust/parity/src/suite-outcomes.ts`: differing, failed-in-both, in-process, skipped-in-both, equal, original-only; commit-keyed output under `rust/parity/evidence/<sha>/`). Open: launch evidence is accepted from any one changed role and must be per role (harness); no outcome report is committed yet |
-| All server suite files on three lanes for the Rust controller with the original worker and for the all-Rust stack, plus e2e and Chromium on Local: zero differing; every in-process file has a reviewed Rust counterpart covering each titled scenario | harness, every owner | not run; no evidence directory exists. A restart and crash pilot runs first, the full run follows the next push. Eleven in-process suite files (about 38 titles) have no named Rust counterpart yet; each is assigned to its owner |
+| Native replay of every recorded case without `--allow-unported`, as a required CI job with the report diffed; the Rust-worker interop test and one parallel `cargo test` in CI | link | [Linux parity](../.github/workflows/rust-parity.yml) and [Windows smoke](../.github/workflows/rust-windows.yml) green at [`4a0b2a849`](https://github.com/cfal/garcon/commit/4a0b2a849be57eb3652076137fee45498f456bd3); Windows green again at [`28fddbd60`](https://github.com/cfal/garcon/commit/28fddbd60ec3a59038260648905fef6450caa525). |
+| Suite runner counts failed-in-both, skipped-in-both and in-process (TypeScript-only) files separately, never as equal; outcome reports committed | harness | The [runner](README.md#harness-modes) records paired launches for each required role and keeps noncomparable outcomes separate. The [discovery baseline](parity/evidence/fc6f03f4a5d8b3b433fb47be9dae07a6b2ddac40/README.md) is committed, not a lift result. |
+| All server suite files on three lanes for the Rust controller with the original worker and for the all-Rust stack, plus e2e and Chromium on Local: zero differing; every in-process file has a reviewed Rust counterpart covering each titled scenario | harness, every owner | Evidence run in progress at [`4a0b2a849`](https://github.com/cfal/garcon/commit/4a0b2a849be57eb3652076137fee45498f456bd3); follow-ups planned at [`13d12abb8`](https://github.com/cfal/garcon/commit/13d12abb8ee1b719c928730bcd1a062e6bbad9fd). |
 | Replay compares a workspace and SQLite snapshot after each scenario and supports a restart step; recorded cases for the Git mutation routes and more for the chat execution routes | scenarios | disk snapshots match in all 107 scenarios and 19 scenarios restart on the same directories and read back (native report at f13685b2a); every `/api/v1` route has recorded cases. Limits: snapshots follow a graceful stop, and directory modes and empty directories are not recorded yet (scenarios) |
-| Broadcast traces recorded from the original and compared with the Rust controller on the core suites, goldens committed | harness, foundation, research, agent-acp, agent-pi | all 48 traces (96 captures on both stacks) match the original and the list of open differences is empty from foundation a9a3159f9 on (merged as 677daa5bb, per-socket goldens); at ed2c7afb3 the list still held 27 entries. Coverage is 8 suites on the Local lane; no remote-lane traces exist and no run is committed as evidence yet. The first run had shown 46 of 48 differing; the causes were a processing phase published ahead of the session row, Stop and terminal ordering, missing resend candidates, a suppressed first search status, Reload reply order and a duplicated discovery phase, all fixed in the port. The startup search-status frame is excluded on both sides because its delivery depends on when the test socket attaches |
+| Broadcast traces recorded from the original and compared with the Rust controller on the core suites, goldens committed | harness, foundation, research, agent-acp, agent-pi | The initial 48 Local traces matched. Remote coverage expanded by 14 more suites in both dial directions, with 34 stable goldens per direction ([controller dials](parity/suite-traces/controller-dials), [worker dials](parity/suite-traces/worker-dials)). [Known trace regressions](parity/suite-trace-regressions.json) remain separate. |
 | A disposition table per domain mapping every original unit-test file to its Rust tests, recording, suite, or a reason, with a checker that fails on a missing row; missing reconnect, event-wiring and ledger conformance tests written | agent-codex (checker), every owner | tables cover all 801 original files (7,720 tests) and the checker fails on a missing or duplicated row. The statuses overstate: 304 covered rows admit a gap in their own text and 69 rows are unreviewed (46 in execution). In progress: a `partial` status enforced by the checker, cited tests and suites resolved by the checker (agent-codex), and the missing titles ported by every owner |
 | Mutation sample on ledger, execution, link and stores with every survivor killed or justified | test-warden, owners | first sample at 90669c3ff: viable mutants surviving their own crate's tests: ledger 36 of 165, execution 29 of 127 (coordinator 21 of 43), link 35 of 123, stores 44 of 141. Since then killed by named tests: link 35 of 35, ledger 33 planted variants with one documented as equivalent, stores 18 plus 23 ticket mutations, execution 8 with 21 rows remaining. A rerun of the sample at the current state by the warden is pending |
 | Protocol review gate covers the Rust wire sources; protocol revision equality test; Rust counterpart of the CLI allowlist accounting test | link, interface | done: `scripts/protocol-review-gate.ts` lists the Rust wire sources, `garcon-link/tests/protocol_revision.rs` asserts revision equality, and the garcon-server remote client suite enumerates every `GarconClient` method against `CLI_OPERATIONS`. Residual: the wire source list is fixed, so a new wire module must be added to it |
@@ -475,51 +479,24 @@ A structure review at ed2c7afb3 (303,000 production lines, 193,000 test lines,
 - At the lift, with the front door: the unported-route scaffolding in `garcon-http`, the front-door replay report, and the benchmark's front-door mode.
 - After the lift: about 264 `tests/*.rs` binaries consolidated to at most two per crate; one shared Bun oracle helper in `garcon-cases` in place of 165 copies of the spawn; the four thread-local test hooks replaced by constructor hooks; `garcon-agent-opencode`'s nested `src/agents/opencode` flattened; 57 `mod.rs` files converted; the crates grouped into role directories that match the structure test; the seven sidecar coverage inventories retired in favour of the tables.
 
-## Open questions
+<a id="open-questions"></a>
 
-The six questions of 2026-11-28 are decided in ADR-029, ADR-030, and
-ADR-031. One is open:
+## Decisions waiting on the user
 
-1. Provider output that the shared parser changes or rejects at its first
-   read. The original hands some provider values on unchecked, and its own
-   shared parser trims or refuses them at the first read; the port's typed
-   messages can only hold the checked form, so it applies the check at the
-   provider. Two cases so far. The Claude converter passes the model's
-   `changes` and `allowedPrompts` arrays through unchanged, and the parser
-   drops members other than the declared strings (2 of 141 recorded converter
-   cases). The Codex usage report can carry a token total beyond the safe
-   integer range, which `parseAgentUsageReport` rejects; the port fails the
-   usage read at the provider. An ACP peer that answers `session/new`
-   without a string `sessionId` is refused before the session is registered,
-   where the original carries the non-string value on. The difference shows only for input no real
-   model or account produces, and only in the bytes of the link message, the
-   stored row, and the live frame of a Local turn; every reader, the browser
-   included, sees the same result. Proceeding as accepted (RULES.md, JSON);
-   refusing it means message and report types that carry unchecked values.
-2. A defect of the original the port does not copy. When a fork's target
-   file already exists, the original's writer
-   (`server-agents/common/src/forking/fork-jsonl.ts`, `TargetWriter`) fails
-   to create it and then deletes the existing file in its cleanup. No test
-   covers the path, and the target name is new for every fork, so it should
-   not occur. The port fails the same way and leaves the existing file.
-   Proceeding with that; say if the original should be corrected as well or
-   if the port should delete the file as the original does.
-
-3. Startup migrations of older workspace formats. `server/controller/migrations/`
-   (about 3,300 lines: chat ID migration, the chat relationships split, core
-   record migration, fork ordinals, carryover) upgrade workspaces written by
-   older releases. They are not in any unit. Recommendation: do not port
-   them; the Rust server opens a workspace in the current format and refuses
-   an older one with a clear message naming the last TypeScript release to
-   open it with once. The ledger's legacy history import is current
-   behavior and is ported. Say if the migrations should be ported instead.
-
-4. The CLI and a configured proxy. The original CLI (Bun 1.4.3 `fetch`) sends
-   its requests to the local controller or gateway through `HTTP_PROXY` when
-   `NO_PROXY` does not exclude loopback, bearer included. The port mirrors
-   that. Recommendation from the session porting the CLI: never proxy the
-   CLI's loopback requests. Say if the port should deviate; the original
-   would keep its behavior unless changed too.
+1. **Provider output:** Keep [early typed validation](parity/known-differences.md#open-questions-from-map) of malformed Claude arrays, Codex usage totals and ACP session IDs, or carry unchecked values to the shared parser? The recommendation is to keep typed validation.
+2. **Existing fork target:** [Bun deletes an existing target after exclusive creation fails](../server-agents/common/src/forking/fork-jsonl.ts#L479); [Rust takes ownership only after creation succeeds](garcon-agents-common/src/forking/fork_jsonl.rs#L628). Keep the native behavior and decide whether to correct Bun too.
+3. **Older workspaces (ADR-014, ADOPT.09):** Confirm [refusal with a one-time upgrade through Garcon 0.4.2](DECISIONS.md#adr-014-only-current-version-workspaces) instead of porting old migrations. The [current-format adoption evidence](garcon-ledger/tests/cts-coverage.md#L394) is in place; this closes ADOPT.09.
+4. **CLI loopback proxy:** Both stacks currently honor `HTTP_PROXY` unless `NO_PROXY` excludes loopback, bearer included ([HTTP policy oracle](garcon-cli/tests/oracles/http-policy.ts#L1659)). Recommend bypassing proxies for controller and gateway loopback requests.
+5. **Allocator:** No server-level stall was observed. Keep the allocator and run the [fork timing test](garcon-agent-claude/src/fork_transcript/tests/long.rs#L126) in its own process; the [mounted long-chat check](../integration-tests/tests/server/long-chat-responsiveness.test.ts#L23) covers server responsiveness.
+6. **View rotation (L02.05):** Amend the [catalog](../docs/transcript-ledger-v5-cts.md#L317) to name manual native Reload and explicit Clear as the only rotation paths. [Both rotate; in-place handoff does not](garcon-ledger/tests/cts-coverage.md#L284).
+7. **Same-view restart (A07):** Approve resetting the shared SPA's resend opt-out after a confirmed restart even when the view ID is unchanged. The [server test](../integration-tests/tests/server/persistence-lifecycle.test.ts#L325) shows both controllers already recompute the candidates.
+8. **Redaction on both stacks (OBS.01, TEST.09):** [Handoff compaction](garcon-ledger/tests/cts-coverage.md#L546) echoes prompt text in warnings and the 502; the [generic history-read log](garcon-ledger/tests/verification-notes.md#permanent-warnings-tlv5-obs01) echoes its cause. The audit found raw error text at 50 of 119 warning paths on at least one stack; both rows stay partial pending the redaction decision.
+9. **Unowned Codex completions (L07.05):** Both stacks [drop raw unowned completions silently](garcon-ledger/tests/cts-coverage.md#L311). Decide whether to add a pinned, content-free warning to both.
+10. **Known differences:** Review [JSON depth, 3,072 versus 40,000](parity/known-differences.md#L50), the [audit-row lone surrogate](parity/known-differences.md#L89), and the [two rejected-upload 413 behaviors, ACP exit drain, and ledger staging/deletion log detail](parity/known-differences.md#release-and-transport-behavior).
+    Rust allows ACP up to 100 ms to drain where Bun never waits; an exact Unix drain is possible, but Windows would need a separate mechanism.
+11. **Microtask ordering:** Continuations now run inline where possible. Required [hops](garcon-base/src/event_loop.rs#L26) are not atomic against queued I/O under backlog; decide whether an exact owner-thread microtask queue justifies dispatch fencing.
+12. **Test rigor (OBS.04, TEST.01-05, TEST.08):** Non-blocking for the port unless an audit exposes a native difference. [TEST.03](garcon-ledger/tests/cts-coverage.md#L540) still has 27 browser-suite content-identity assertions to convert.
+13. **Process:** Allow a scratch branch for [Windows CI](../.github/workflows/rust-windows.yml) iteration under the [worktree policy](DECISIONS.md#adr-025-each-session-works-in-its-own-worktree)? Rename ["planted bug"](RULES.md#tests) to "mutation check"?
 
 ## Out of scope
 

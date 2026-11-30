@@ -3,10 +3,10 @@
 use std::{
     cell::RefCell,
     convert::Infallible,
-    future::Future,
+    future::{Future, poll_fn},
     pin::Pin,
     rc::Rc,
-    task::{Context, Waker},
+    task::{Context, Poll, Waker},
     time::Duration,
 };
 
@@ -21,6 +21,24 @@ pub type SlowStepReporter = dyn Fn(&str, f64);
 
 thread_local! {
     static SLOW_STEP_REPORTER: RefCell<Option<Rc<SlowStepReporter>>> = const { RefCell::new(None) };
+}
+
+/// Models one JavaScript microtask hop, such as awaiting a settled promise.
+/// Self-waking queues the continuation on the current LocalSet instead of
+/// deferring it behind a driver poll as `tokio::task::yield_now` does.
+/// A chain of hops is not atomic under backlog.
+/// Wakes from other threads and runtime-owned timers can also overtake a hop.
+pub async fn microtask_hop() {
+    let mut hopped = false;
+    poll_fn(|cx| {
+        if hopped {
+            return Poll::Ready(());
+        }
+        hopped = true;
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
 }
 
 /// Gives the current-thread runtime's timer and I/O driver a turn.
@@ -143,8 +161,74 @@ fn holding_probe() -> Pin<Box<Sleep>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
-    use tokio::task::LocalSet;
+    use std::{cell::Cell, io::Write, pin::pin};
+    use tokio::{io::AsyncReadExt, net::TcpListener, sync::oneshot, task::LocalSet};
+
+    async fn hop_order(hop: impl Future<Output = ()> + 'static) -> Vec<&'static str> {
+        LocalSet::new()
+            .run_until(async {
+                let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                let mut peer =
+                    std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let order = Rc::new(RefCell::new(Vec::new()));
+                let (armed, waiting) = oneshot::channel();
+                let reader = tokio::task::spawn_local({
+                    let order = order.clone();
+                    async move {
+                        let mut byte = [0];
+                        let mut read = pin!(socket.read_exact(&mut byte));
+                        assert!(futures::poll!(&mut read).is_pending());
+                        armed.send(()).unwrap();
+                        read.await.unwrap();
+                        order.borrow_mut().push("I/O");
+                    }
+                });
+                waiting.await.unwrap();
+
+                let task = tokio::task::spawn_local({
+                    let order = order.clone();
+                    async move {
+                        order.borrow_mut().push("before hop");
+                        peer.write_all(b"x").unwrap();
+                        hop.await;
+                        order.borrow_mut().push("after hop");
+                    }
+                });
+                for name in ["first queued", "second queued"] {
+                    let order = order.clone();
+                    tokio::task::spawn_local(async move { order.borrow_mut().push(name) });
+                }
+                task.await.unwrap();
+                reader.await.unwrap();
+                order.take()
+            })
+            .await
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn microtask_hop_resumes_after_queued_local_work_but_before_later_socket_io() {
+        assert_eq!(
+            hop_order(microtask_hop()).await,
+            [
+                "before hop",
+                "first queued",
+                "second queued",
+                "after hop",
+                "I/O"
+            ],
+        );
+        assert_eq!(
+            hop_order(tokio::task::yield_now()).await,
+            [
+                "before hop",
+                "first queued",
+                "second queued",
+                "I/O",
+                "after hop"
+            ],
+        );
+    }
 
     #[tokio::test(start_paused = true)]
     async fn yielding_does_not_wait_for_a_timer_deadline() {
