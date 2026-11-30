@@ -5,7 +5,7 @@ use garcon_execution::{
     executor_manager_ports::{CreateRemoteExecutor, RemoteExecutorFactory},
     remote_client::RemoteExecutorClientFactory,
 };
-use garcon_js::{ManualClock, json};
+use garcon_js::{ManualClock, Number, json};
 use garcon_link::{
     link_handshake::LinkRole,
     websocket_link::{WebSocketLink, WebSocketLinkOptions},
@@ -18,7 +18,12 @@ use tokio::task::LocalSet;
 
 use crate::{
     websocket_capacity::WebSocketAdmissionController,
-    ws::{primary_delivery::PrimarySocketDelivery, transport::PrimaryTransport},
+    ws::{
+        primary::PrimaryHandler,
+        primary_delivery::PrimarySocketDelivery,
+        server_sockets::{BrowserCloseDiagnostic, PrimaryRequests},
+        transport::PrimaryTransport,
+    },
 };
 
 use super::*;
@@ -183,6 +188,186 @@ async fn expiry_attempts_delivery_without_waiting_for_drain() {
             f.wire.blocked.set(false);
             peer.drain(&f.socket);
             assert_eq!(f.wire.writes.borrow().len(), 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn closes_terminal_before_chat_and_logs_the_close_diagnostic() {
+    use garcon_base::log::{LogMethod, Sink};
+
+    struct CleanupLog {
+        peer: Rc<StreamPeer>,
+        written: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Sink for CleanupLog {
+        fn write(&self, method: LogMethod, line: &str) {
+            assert_eq!(method, LogMethod::Info);
+            assert!(self.peer.retired.get());
+            assert!(self.peer.closed.is_cancelled());
+            self.written.borrow_mut().push(line.into());
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let untracked = Fixture::new().await;
+            let written = Rc::new(RefCell::new(Vec::new()));
+            let peer = fixture.streams.peer(&fixture.socket);
+            let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone(), None)
+                .with_terminal_streams(fixture.streams)
+                .with_chat_log_sink(CleanupLog {
+                    peer,
+                    written: written.clone(),
+                });
+            handler.closed(
+                &fixture.socket,
+                BrowserCloseDiagnostic {
+                    code: 1013,
+                    reason: "capacity".into(),
+                },
+            );
+            handler.closed(
+                &untracked.socket,
+                BrowserCloseDiagnostic {
+                    code: 1006,
+                    reason: String::new(),
+                },
+            );
+            assert_eq!(
+                *written.borrow(),
+                [
+                    "[ws:chat] ws: chat client disconnected 1013 (capacity)",
+                    "[ws:chat] ws: chat client disconnected 1006 ",
+                ],
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn routes_known_chat_and_terminal_types_to_only_their_handler() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone(), None)
+                .with_terminal_streams(fixture.streams);
+            for ty in [
+                "terminal-attach",
+                "terminal-input",
+                "terminal-resize",
+                "terminal-detach",
+            ] {
+                handler
+                    .message(&fixture.socket, format!(r#"{{"type":"{ty}"}}"#).into())
+                    .await;
+                assert_eq!(
+                    std::mem::take(&mut *fixture.wire.writes.borrow_mut()),
+                    [json!({
+                        "type":"terminal-error",
+                        "code":"terminal-validation",
+                        "message":"Invalid terminal stream message.",
+                    })],
+                    "{ty}",
+                );
+            }
+            for (request, response_type) in [
+                (r#"{"type":"chat-subscribe"}"#, "ws-fault"),
+                (
+                    r#"{"type":"chat-reload","clientRequestId":"reload"}"#,
+                    "client-request-error",
+                ),
+                (
+                    r#"{"type":"chat-reload-cancel","reloadRequestId":"cancel"}"#,
+                    "ws-fault",
+                ),
+                (r#"{"type":"reconnect-state-query"}"#, "reconnect-state"),
+                (
+                    r#"{"type":"ws-ping","clientRequestId":"ping","sentAt":42}"#,
+                    "ws-pong",
+                ),
+            ] {
+                handler
+                    .message(&fixture.socket, Bytes::from_static(request.as_bytes()))
+                    .await;
+                let writes = std::mem::take(&mut *fixture.wire.writes.borrow_mut());
+                assert_eq!(writes.len(), 1, "{request}: {writes:?}");
+                assert_eq!(writes[0]["type"], response_type, "{request}: {writes:?}");
+            }
+        })
+        .await;
+}
+
+const PING: &[u8] = br#"{"type":"ws-ping","clientRequestId":"ping","sentAt":42}"#;
+
+#[tokio::test]
+async fn keeps_chat_responsive_after_terminal_authorization_expires() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            fixture.clock.set(2_001);
+            let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone(), None)
+                .with_terminal_streams(fixture.streams);
+            handler
+                .message(
+                    &fixture.socket,
+                    Bytes::from_static(
+                        br#"{"type":"terminal-input","terminalId":"shell","data":"ignored"}"#,
+                    ),
+                )
+                .await;
+            handler
+                .message(&fixture.socket, Bytes::from_static(PING))
+                .await;
+            let writes = fixture.wire.writes.borrow();
+            assert_eq!(writes.len(), 2);
+            assert_eq!(writes[0]["type"], "terminal-error");
+            assert_eq!(writes[0]["code"], "terminal-auth-expired");
+            assert_eq!(writes[1]["type"], "ws-pong");
+            assert_eq!(writes[1]["clientRequestId"], "ping");
+            assert_eq!(writes[1]["sentAt"], 42);
+            assert_eq!(writes[1]["serverInstanceId"], "fixture");
+            assert!(fixture.socket.is_open());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn keeps_chat_responsive_while_terminal_output_waits_for_drain() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let terminal = fixture.streams.peer(&fixture.socket);
+            let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone(), None)
+                .with_terminal_streams(fixture.streams);
+            fixture.wire.blocked.set(true);
+            for (sequence, data) in [(1.0, "blocked"), (2.0, "queued")] {
+                terminal.send_terminal_message(TerminalStreamServerMessage {
+                    payload: TerminalStreamServerPayload::TerminalOutput {
+                        terminal_id: "shell".into(),
+                        sequence: Number(sequence),
+                        data: data.into(),
+                    },
+                    attachment_id: None,
+                });
+            }
+            handler
+                .message(&fixture.socket, Bytes::from_static(PING))
+                .await;
+            assert_eq!(fixture.wire.writes.borrow().len(), 2);
+            fixture.wire.blocked.set(false);
+            handler.drained(&fixture.socket);
+            let writes = fixture.wire.writes.borrow();
+            assert_eq!(writes.len(), 3);
+            assert_eq!(writes[0]["type"], "terminal-output");
+            assert_eq!(writes[0]["data"], "blocked");
+            assert_eq!(writes[1]["type"], "ws-pong");
+            assert_eq!(writes[1]["clientRequestId"], "ping");
+            assert_eq!(writes[2]["type"], "terminal-output");
+            assert_eq!(writes[2]["data"], "queued");
+            assert!(fixture.socket.is_open());
         })
         .await;
 }

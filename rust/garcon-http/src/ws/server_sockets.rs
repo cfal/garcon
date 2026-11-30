@@ -96,8 +96,39 @@ impl BrowserSocketLimits {
 #[async_trait::async_trait(?Send)]
 pub(crate) trait PrimaryRequests {
     async fn message(&self, peer: &Rc<PrimaryPeer>, bytes: Bytes);
-    fn closed(&self, _peer: &Rc<PrimaryPeer>) {}
+    fn closed(&self, _peer: &Rc<PrimaryPeer>, _close: BrowserCloseDiagnostic) {}
     fn drained(&self, _peer: &Rc<PrimaryPeer>) {}
+}
+
+pub(crate) struct BrowserCloseDiagnostic {
+    pub(super) code: u16,
+    pub(super) reason: String,
+}
+
+impl BrowserCloseDiagnostic {
+    fn received(payload: &[u8]) -> Self {
+        if let Some((code, reason)) = payload.split_first_chunk::<2>() {
+            Self {
+                code: u16::from_be_bytes(*code),
+                reason: String::from_utf8_lossy(reason).into_owned(),
+            }
+        } else {
+            Self::ended(None, if payload.is_empty() { 1005 } else { 1006 })
+        }
+    }
+
+    fn ended(local_close: Option<BrowserClose>, fallback: u16) -> Self {
+        match local_close {
+            Some(close) => Self {
+                code: close.code,
+                reason: close.reason.into(),
+            },
+            None => Self {
+                code: fallback,
+                reason: String::new(),
+            },
+        }
+    }
 }
 
 pub struct BrowserSockets {
@@ -251,16 +282,22 @@ impl BrowserSockets {
         }
         let id = reservation.id();
         let peer = self.delivery.add(reservation, principal, transport.clone());
-        if peer.is_open() {
+        let close = if peer.is_open() {
             peer.subscribe(CHAT_TOPIC);
-            self.drive(&peer, &transport).await;
-        }
+            self.drive(&peer, &transport).await
+        } else {
+            BrowserCloseDiagnostic::ended(transport.local_close(), 1006)
+        };
         self.delivery.remove(id);
-        self.primary.closed(&peer);
+        self.primary.closed(&peer, close);
         transport.finish().await;
     }
 
-    async fn drive<S>(&self, peer: &Rc<PrimaryPeer>, transport: &BrowserTransport<S>)
+    async fn drive<S>(
+        &self,
+        peer: &Rc<PrimaryPeer>,
+        transport: &BrowserTransport<S>,
+    ) -> BrowserCloseDiagnostic
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
@@ -293,7 +330,7 @@ impl BrowserSockets {
                 break;
             };
             match frame.opcode() {
-                OpCode::Close => break,
+                OpCode::Close => return BrowserCloseDiagnostic::received(frame.payload()),
                 OpCode::Text | OpCode::Binary => {
                     if let Some(rejection) = self.auth.rejection(&peer.principal) {
                         peer.close(rejection);
@@ -309,6 +346,7 @@ impl BrowserSockets {
             }
             tokio::task::yield_now().await;
         }
+        BrowserCloseDiagnostic::ended(transport.local_close(), 1006)
     }
 
     async fn dispatch_message(&self, peer: &Rc<PrimaryPeer>, payload: Bytes) {
@@ -768,6 +806,91 @@ mod tests {
         let mut payload = vec![0; usize::from(size)];
         stream.read_exact(&mut payload).await.unwrap();
         (opcode, payload)
+    }
+
+    #[tokio::test]
+    async fn logs_received_and_abnormal_browser_close_diagnostics() {
+        use garcon_base::log::{LogMethod, Sink};
+        use tokio::{io::AsyncWriteExt, process::Command, sync::mpsc};
+
+        struct RecordedLog(mpsc::UnboundedSender<(LogMethod, String)>);
+
+        impl Sink for RecordedLog {
+            fn write(&self, method: LogMethod, line: &str) {
+                self.0.send((method, line.into())).unwrap();
+            }
+        }
+
+        let mut oracle = Command::new("bun");
+        oracle
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/oracles/browser-close.ts"
+            ))
+            .kill_on_drop(true);
+        let bun = tokio::time::timeout(Duration::from_secs(3), oracle.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            bun.status.success(),
+            "{}",
+            String::from_utf8_lossy(&bun.stderr)
+        );
+        let original: Value = garcon_js::json::from_slice(&bun.stdout).unwrap();
+        assert_eq!(
+            original,
+            serde_json::json!({
+                "named": [4002, "switching views"],
+                "empty": [1005, ""],
+                "abnormal": [1006, ""],
+            }),
+        );
+
+        LocalSet::new()
+            .run_until(async {
+                let (write, mut records) = mpsc::unbounded_channel();
+                let handler = PrimaryHandler::new("fixture".into(), Rc::new(SystemClock), None)
+                    .with_chat_log_sink(RecordedLog(write));
+                let fixture = Fixture::with_primary(
+                    true,
+                    "",
+                    1,
+                    Rc::new(JsonFileStore::default()),
+                    Rc::new(handler),
+                )
+                .await;
+                for (payload, event) in [
+                    (
+                        Some(&b"\x0f\xa2switching views"[..]),
+                        "4002 (switching views)",
+                    ),
+                    (Some(&b""[..]), "1005 "),
+                    (None, "1006 "),
+                ] {
+                    let (mut browser, head) = upgrade_wire(fixture.address, "/ws", HANDSHAKE).await;
+                    assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+                    if let Some(payload) = payload {
+                        browser.write_all(&client_frame(8, payload)).await.unwrap();
+                    } else {
+                        drop(browser);
+                    }
+                    let logged = tokio::time::timeout(Duration::from_secs(3), records.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(
+                        logged,
+                        (
+                            LogMethod::Info,
+                            format!("[ws:chat] ws: chat client disconnected {event}")
+                        ),
+                    );
+                }
+                assert!(records.try_recv().is_err());
+                fixture.stop().await;
+            })
+            .await;
     }
 
     struct CompressionProbe;

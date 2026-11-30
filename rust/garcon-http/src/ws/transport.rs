@@ -43,6 +43,7 @@ pub(crate) struct BrowserTransport<S> {
     socket: Rc<RefCell<ClientWrites<S>>>,
     task: RefCell<Option<Waker>>,
     state: Cell<SocketState>,
+    local_close: Cell<Option<BrowserClose>>,
 }
 
 struct ClientWrites<S> {
@@ -155,6 +156,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             socket,
             task: RefCell::new(None),
             state: Cell::new(SocketState::Open),
+            local_close: Cell::new(None),
         }))
     }
 
@@ -194,6 +196,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
 
     pub(crate) fn last_input(&self) -> Instant {
         self.socket.borrow().last_input
+    }
+
+    pub(crate) fn local_close(&self) -> Option<BrowserClose> {
+        self.local_close.get()
     }
 
     pub(crate) async fn finish(&self) {
@@ -271,6 +277,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PrimaryTransport for BrowserTransport<S>
             self.terminate();
             return;
         }
+        self.local_close.set(Some(close));
         self.state.set(SocketState::Closing);
         self.wake();
     }
