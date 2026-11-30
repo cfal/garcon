@@ -648,5 +648,12 @@
     "test": "a queue resumed while its executor reconnects holds its turn until the executor is ready (remote-executor-dials)",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 37: chat-processing-updated for chat 1 (running) vs executors-changed (changed span [37,40) vs [37,40); 46/46 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/combined-anchor-paging.test.ts",
+    "test": "combined HTTP history partitions both directions, preserves raw reads, and fixes W under live append",
+    "path": "$.broadcasts",
+    "reason": "Across six passing original samples after the fixture barriers, five receive chat-transcript-replaced before the correlated chat-reloaded reply at socket 2 indices 17-18 and one receives the reply first. Both frames arrive every time."
   }
 ]
