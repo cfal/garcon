@@ -594,6 +594,7 @@ describe('Chromium reconnect transcript replay', () => {
         },
       });
       await waitForHeldContinuation(fixture.page, connectionCount);
+      const beforeLive = await fixture.integration.client.getMessages(chatId, { limit: 1 });
 
       const liveContent = 'reconnect-live-during-replay';
       markPhase('publishing live rows while the continuation is held');
@@ -602,48 +603,51 @@ describe('Chromium reconnect transcript replay', () => {
         content: liveContent,
         agent: fixture.integration.directAgents.openAi,
       });
-      await waitForLiveEvent(fixture.page, liveContent);
+      await fixture.page.waitForFunction(({ chatId, viewId, watermark }) =>
+        ((globalThis as ReplayGateScope).__garconReplayGate?.events ?? []).some((value) => {
+          if (!value || typeof value !== 'object') return false;
+          const event = value as Record<string, unknown>;
+          return event.type === 'chat-messages' && event.chatId === chatId
+            && event.transcriptViewId === viewId && typeof event.firstOrdinal === 'number'
+            && event.firstOrdinal > watermark;
+        }),
+      { chatId, viewId: beforeLive.transcriptViewId, watermark: beforeLive.lastOrdinal });
       await releaseHeldContinuation(fixture.page);
       await fixture.integration.client.waitForTurnTerminal(chatId, live.turnId);
 
       markPhase('verifying the reconstructed live edge');
       const expectedText = [replayMarker, liveContent, `echo:${liveContent}`];
+      const canonical = await fixture.integration.client.getMessages(chatId, { limit: 100 });
+      expect(canonical.transcriptViewId).toBe(beforeLive.transcriptViewId);
+      const tail = canonical.messages.filter((entry) => entry.ordinal >= beforeLive.lastOrdinal);
+      expect(tail.map((entry) => 'content' in entry.message ? entry.message.content : null))
+        .toEqual(expectedText);
+      expect(tail[0]?.ordinal).toBe(beforeLive.lastOrdinal);
+      expect(tail[0]!.ordinal).toBeLessThan(tail[1]!.ordinal);
+      expect(tail[1]!.ordinal).toBeLessThan(tail[2]!.ordinal);
+      const expectedIds = tail.map((entry) => `${canonical.transcriptViewId}:${entry.ordinal}`);
       await fixture.page.waitForFunction(
-        ({ selector, values }) => {
-          const text = [...document.querySelectorAll<HTMLElement>(selector)]
-            .map((element) => (element.textContent ?? '').trim());
-          return values.every((value) => text.filter((entry) => entry === value).length === 1);
+        ({ selector, ids }) => {
+          const rendered = [...document.querySelectorAll<HTMLElement>(selector)]
+            .map((element) => element.dataset.chatRowId);
+          return ids.every((id) => rendered.filter((entry) => entry === id).length === 1);
         },
-        { selector: MESSAGE_SELECTOR, values: expectedText },
+        { selector: MESSAGE_SELECTOR, ids: expectedIds },
       );
       const mounted = await fixture.page.evaluate(
-        ({ selector, values }) => [...document.querySelectorAll<HTMLElement>(selector)]
+        ({ selector, ids }) => [...document.querySelectorAll<HTMLElement>(selector)]
+          .filter((element) => ids.includes(element.dataset.chatRowId ?? ''))
           .map((element) => ({
+            id: element.dataset.chatRowId,
             top: element.getBoundingClientRect().top,
             text: (element.textContent ?? '').trim(),
           }))
-          .filter((entry) => values.includes(entry.text))
           .sort((left, right) => left.top - right.top)
-          .map((entry) => entry.text),
-        { selector: MESSAGE_SELECTOR, values: expectedText },
+          .map(({ id, text }) => ({ id, text })),
+        { selector: MESSAGE_SELECTOR, ids: expectedIds },
       );
-      expect(mounted).toEqual(expectedText);
+      expect(mounted).toEqual(expectedIds.map((id, index) => ({ id, text: expectedText[index] })));
       expect(transcriptReads).toEqual([]);
-
-      const canonical = await fixture.integration.client.getMessages(chatId, { limit: 100 });
-      const tail = canonical.messages.filter((entry) => (
-        'content' in entry.message && expectedText.includes(String(entry.message.content))
-      ));
-      expect(tail.map((entry) => ({
-        ordinal: entry.ordinal,
-        text: 'content' in entry.message ? String(entry.message.content) : '',
-      }))).toEqual([
-        { ordinal: expect.any(Number), text: replayMarker },
-        { ordinal: expect.any(Number), text: liveContent },
-        { ordinal: expect.any(Number), text: `echo:${liveContent}` },
-      ]);
-      expect(tail[0]!.ordinal).toBeLessThan(tail[1]!.ordinal);
-      expect(tail[1]!.ordinal).toBeLessThan(tail[2]!.ordinal);
       assertNoUnexpectedReconnectBrowserErrors(fixture.browserErrors);
     });
   }, 180_000);
