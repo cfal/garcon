@@ -1,4 +1,12 @@
 use garcon_base::executor_connection_url::{create_executor_secret, parse_connection_url};
+use garcon_contract::cli_presentation::{CliBodyDisclosure, CliRowFormat};
+use garcon_ledger::{
+    contracts::{
+        LedgerCliRowNoticeDetail, LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, RunOrigin,
+        RunOutcome,
+    },
+    store::InitializeViewInput,
+};
 use tokio::process::ChildStdout;
 use url::Url;
 
@@ -55,10 +63,14 @@ impl Worker {
         }
     }
 
-    async fn listen(workspace: &Workspace) -> (Self, String, String) {
+    fn start_listener(workspace: &Workspace, port: u16) -> Self {
         let mut command = Self::command(workspace);
-        command.args(["--listen", "0", "--bind-address", "0.0.0.0"]);
-        let mut worker = Self::spawn(command);
+        command.args(["--listen", &port.to_string(), "--bind-address", "0.0.0.0"]);
+        Self::spawn(command)
+    }
+
+    async fn listen(workspace: &Workspace) -> (Self, Url, String) {
+        let mut worker = Self::start_listener(workspace, 0);
         let frame = worker.frame("executor-listening").await;
         let mut address = Url::parse(frame["url"].as_str().unwrap()).unwrap();
         address.set_host(Some("127.0.0.1")).unwrap();
@@ -83,7 +95,11 @@ impl Worker {
         );
         let connection =
             parse_connection_url(std::str::from_utf8(&reveal.stdout).unwrap().trim()).unwrap();
-        (worker, connection.socket_url, connection.secret)
+        (
+            worker,
+            Url::parse(&connection.socket_url).unwrap(),
+            connection.secret,
+        )
     }
 
     fn dial(workspace: &Workspace, port: u16, secret: &str) -> Self {
@@ -105,6 +121,64 @@ impl Worker {
         assert!(status.success());
         assert!(self.child.wait().await.unwrap().success());
     }
+
+    async fn kill(&mut self) {
+        self.child.start_kill().unwrap();
+        assert_eq!(
+            self.child.wait().await.unwrap().signal(),
+            Some(libc::SIGKILL)
+        );
+    }
+}
+
+enum WorkerRestart {
+    Listen(u16),
+    Dial(String),
+}
+
+impl WorkerRestart {
+    fn spawn(&self, workspace: &Workspace, controller: &Controller) -> Worker {
+        match self {
+            Self::Listen(port) => Worker::start_listener(workspace, *port),
+            Self::Dial(secret) => Worker::dial(workspace, controller.port, secret),
+        }
+    }
+}
+
+async fn start_remote(
+    workspace: &Workspace,
+    controller_dials: bool,
+) -> (Controller, Worker, WorkerRestart) {
+    let (worker, connection, secret, restart) = if controller_dials {
+        let (worker, target, secret) = Worker::listen(workspace).await;
+        let port = target.port().unwrap();
+        (
+            Some(worker),
+            json!({"kind":"controller-connects", "targetUrl":target.as_str()}),
+            secret,
+            WorkerRestart::Listen(port),
+        )
+    } else {
+        let secret = create_executor_secret().unwrap();
+        (
+            None,
+            json!({"kind":"executor-connects", "advertisedUrl":null}),
+            secret.clone(),
+            WorkerRestart::Dial(secret),
+        )
+    };
+    workspace
+        .seed(
+            "workspace/executors.json",
+            json!({"version":1,"executors":[{
+                "id":REMOTE, "label":"Crash fixture", "enabled":true, "noTls":true,
+                "secret":secret, "connection":connection,
+            }]}),
+        )
+        .await;
+    let controller = workspace.start(None).await;
+    let worker = worker.unwrap_or_else(|| restart.spawn(workspace, &controller));
+    (controller, worker, restart)
 }
 
 async fn await_remote_ready(controller: &Controller) {
@@ -117,6 +191,20 @@ async fn await_remote_ready(controller: &Controller) {
             .any(|entry| entry["id"] == REMOTE && entry["availability"] == "ready")
         {
             return;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+async fn settled_receipt(controller: &Controller, accepted: &Value) -> Value {
+    let path = format!(
+        "/api/v1/chats/turn-receipt?chatId={CHAT}&turnId={}",
+        accepted["turnId"].as_str().unwrap(),
+    );
+    loop {
+        let outcome = controller.get(&path).await;
+        if outcome["state"] != "pending" {
+            return outcome;
         }
         tokio::task::yield_now().await;
     }
@@ -154,6 +242,185 @@ fn assert_same_earlier_page(expected: &Value, actual: &Value) {
     }
 }
 
+fn seed_replay_prefix(workspace: &Workspace) {
+    let store = workspace.ledger_store();
+    let rows: Vec<_> = (1..=205)
+        .map(|ordinal| LedgerRowDraft {
+            at: "2026-01-01T00:00:00.000Z".into(),
+            provider_meta: None,
+            data: LedgerRowData::Notice {
+                message: format!("Synthetic replay row {ordinal}"),
+                detail: LedgerNoticeDetail::CliRow(LedgerCliRowNoticeDetail {
+                    client_message_id: format!("seed-{ordinal}"),
+                    presentation: json!({"style":"info"}).into(),
+                    format: CliRowFormat::Plain,
+                    disclosure: CliBodyDisclosure::Expanded,
+                    title: None,
+                }),
+            },
+        })
+        .collect();
+    store
+        .initialize_current_view(
+            CHAT,
+            InitializeViewInput {
+                view_id: None,
+                content_start_ordinal: 1,
+                rows: &rows,
+            },
+        )
+        .unwrap();
+}
+
+// Extends the worker-crash case from executor-restart.test.ts with a live replay continuation.
+#[tokio::test]
+async fn tlv5_replay_02_continues_the_captured_view_across_a_release_worker_restart() {
+    for controller_dials in [true, false] {
+        timeout(LIMIT, async {
+            let workspace = Workspace::new().await;
+            let mut model = model::Model::start().await;
+            model.configure(&workspace, CHAT, REMOTE).await;
+            seed_replay_prefix(&workspace);
+            let (mut controller, mut worker, restart) =
+                start_remote(&workspace, controller_dials).await;
+            let original_worker = worker.frame("executor-connected").await;
+            await_remote_ready(&controller).await;
+            let view =
+                controller.get(&format!("{ROWS}?chatId={CHAT}")).await["transcriptViewId"].clone();
+            let (accepted, held) = tokio::join!(
+                controller.response(
+                    202,
+                    "POST",
+                    RUN,
+                    Some(run_input(
+                        &view,
+                        "old-worker",
+                        "Synthetic old worker prompt"
+                    ))
+                ),
+                model.next()
+            );
+            assert!(
+                held.request
+                    .to_string()
+                    .contains("Synthetic old worker prompt")
+            );
+
+            let path = format!("/api/v1/chats/messages?chatId={CHAT}");
+            let page = controller.get(&format!("{path}&limit=200")).await;
+            let before = page["nextBeforeOrdinal"].as_u64().unwrap();
+            let cursor = format!(
+                "{path}&limit=1&transcriptViewId={}&beforeOrdinal={before}",
+                view.as_str().unwrap()
+            );
+            let older_page = controller.get(&cursor).await;
+            assert_eq!(older_page["messages"].as_array().unwrap().len(), 1);
+
+            let mut browser = browser::Browser::connect(&controller).await;
+            let first = browser
+                .replay("first", view.as_str().unwrap(), 0, None)
+                .await;
+            let through = first["throughOrdinal"].as_u64().unwrap();
+            let after = first["nextAfterOrdinal"].as_u64().unwrap();
+            assert_eq!(first["hasMore"], true);
+            assert_eq!(through, page["lastOrdinal"].as_u64().unwrap());
+            assert_eq!(after, garcon_contract::chat_view::CHAT_MESSAGES_MAX_LIMIT);
+            let tail: Vec<_> = page["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["ordinal"].as_u64().unwrap() > after)
+                .cloned()
+                .collect();
+            assert!(!tail.is_empty());
+
+            worker.kill().await;
+            drop(held);
+            workspace.age_lease("worker-config/executor");
+            let mut replacement = restart.spawn(&workspace, &controller);
+            let new_worker = replacement.frame("executor-connected").await;
+            assert_eq!(new_worker["executorId"], original_worker["executorId"]);
+            assert_ne!(new_worker["runtimeId"], original_worker["runtimeId"]);
+            await_remote_ready(&controller).await;
+            let failed = settled_receipt(&controller, &accepted).await;
+            assert_eq!(failed["state"], "failed", "{failed}");
+            assert_eq!(failed["errorCode"], "INTERNAL_ERROR", "{failed}");
+            assert_eq!(
+                failed["error"],
+                garcon_base::executor_disconnect::EXECUTOR_DISCONNECTED_MID_TURN
+            );
+            let rows = workspace.ledger_store().current_rows(CHAT).unwrap();
+            let terminals: Vec<_> = rows
+                .iter()
+                .filter_map(|row| match &row.data {
+                    LedgerRowData::RunEnded {
+                        outcome,
+                        origin,
+                        error,
+                    } => Some((*outcome, *origin, error.as_ref())),
+                    _ => None,
+                })
+                .collect();
+            let [(RunOutcome::Failed, RunOrigin::Core, Some(error))] = terminals.as_slice() else {
+                panic!("expected one durable worker-loss terminal: {terminals:?}");
+            };
+            assert_eq!(error.code, "OUTCOME_UNKNOWN");
+            let without_reply = controller.get(&path).await;
+            assert!(
+                !without_reply["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| { row["message"]["type"] == "assistant-message" })
+            );
+            model.assert_idle();
+
+            let (accepted, held) = tokio::join!(
+                controller.response(
+                    202,
+                    "POST",
+                    RUN,
+                    Some(run_input(
+                        &view,
+                        "new-worker",
+                        "Synthetic replacement worker prompt"
+                    ))
+                ),
+                model.next()
+            );
+            assert!(
+                held.request
+                    .to_string()
+                    .contains("Synthetic replacement worker prompt")
+            );
+            held.finish("Synthetic replacement worker result");
+            let completed = settled_receipt(&controller, &accepted).await;
+            assert_eq!(completed["state"], "completed", "{completed}");
+            let newest = controller.get(&path).await;
+            assert!(newest["lastOrdinal"].as_u64().unwrap() > through);
+            assert!(newest["messages"].as_array().unwrap().iter().any(|row| {
+                row["message"]["content"] == "Synthetic replacement worker result"
+                    && row["ordinal"].as_u64().unwrap() > through
+            }));
+            assert_same_earlier_page(&older_page, &controller.get(&cursor).await);
+            let continued = browser
+                .replay("continued", view.as_str().unwrap(), after, Some(through))
+                .await;
+            assert_eq!(continued["throughOrdinal"], through);
+            assert_eq!(continued["nextAfterOrdinal"], through);
+            assert_eq!(continued["hasMore"], false);
+            assert_eq!(continued["messages"].as_array().unwrap(), &tail);
+            model.assert_idle();
+            controller.kill().await;
+            replacement.stop().await;
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!("replaying across worker SIGKILL (controller dials: {controller_dials})")
+        });
+    }
+}
+
 // Original: executor-restart.test.ts, controller restart keeps native work alive ... (both dial directions).
 #[tokio::test]
 async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller_in_both_directions()
@@ -163,32 +430,7 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
             let workspace = Workspace::new().await;
             let mut model = model::Model::start().await;
             model.configure(&workspace, CHAT, REMOTE).await;
-            let (worker, connection, secret) = if controller_dials {
-                let (worker, target, secret) = Worker::listen(&workspace).await;
-                (
-                    Some(worker),
-                    json!({"kind":"controller-connects", "targetUrl":target}),
-                    secret,
-                )
-            } else {
-                (
-                    None,
-                    json!({"kind":"executor-connects", "advertisedUrl":null}),
-                    create_executor_secret().unwrap(),
-                )
-            };
-            workspace
-                .seed(
-                    "workspace/executors.json",
-                    json!({"version":1,"executors":[{
-                        "id":REMOTE, "label":"Crash fixture", "enabled":true, "noTls":true,
-                        "secret":secret, "connection":connection,
-                    }]}),
-                )
-                .await;
-            let mut original = workspace.start(None).await;
-            let mut worker =
-                worker.unwrap_or_else(|| Worker::dial(&workspace, original.port, &secret));
+            let (mut original, mut worker, _) = start_remote(&workspace, controller_dials).await;
             let first = worker.frame("executor-connected").await;
             assert_eq!(first["executorId"], REMOTE);
             await_remote_ready(&original).await;
@@ -271,17 +513,7 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
                     Some(run_input(view, "overlap", "Synthetic overlapping input")),
                 )
                 .await;
-            let receipt = format!(
-                "/api/v1/chats/turn-receipt?chatId={CHAT}&turnId={}",
-                blocked["turnId"].as_str().unwrap()
-            );
-            let failed = loop {
-                let outcome = restarted.get(&receipt).await;
-                if outcome["state"] != "pending" {
-                    break outcome;
-                }
-                tokio::task::yield_now().await;
-            };
+            let failed = settled_receipt(&restarted, &blocked).await;
             assert_eq!(failed["state"], "failed", "{failed}");
             assert!(
                 failed["error"]

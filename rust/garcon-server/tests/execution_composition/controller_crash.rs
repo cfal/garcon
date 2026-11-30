@@ -19,6 +19,8 @@ use tokio::{
     time::timeout,
 };
 
+#[path = "controller_crash/browser.rs"]
+mod browser;
 #[path = "controller_crash/model.rs"]
 mod model;
 #[path = "controller_crash/remote.rs"]
@@ -84,6 +86,14 @@ impl Workspace {
         self.root.join(relative)
     }
 
+    fn ledger_store(&self) -> garcon_ledger::store::TranscriptLedgerStore {
+        garcon_ledger::store::TranscriptLedgerStore::new(
+            self.path("workspace/transcript-ledgers").to_str().unwrap(),
+            Default::default(),
+        )
+        .unwrap()
+    }
+
     async fn seed(&self, relative: &str, value: Value) {
         let mut file = fs::OpenOptions::new()
             .write(true)
@@ -104,19 +114,21 @@ impl Workspace {
     }
 
     async fn restart(&self, port: u16) -> Controller {
-        // Match integration-fixture.ts: age the dead controller's lease without
-        // removing it, so restart still exercises the stale-lock recovery.
-        let expired = SystemTime::now() - Duration::from_secs(60);
         for directory in ["config", "workspace"] {
-            let lock = self
-                .path(directory)
-                .join(garcon_base::workspace_lease::WORKSPACE_LOCK_NAME);
-            std::fs::File::open(lock)
-                .unwrap()
-                .set_modified(expired)
-                .unwrap();
+            self.age_lease(directory);
         }
         self.start_on(port, None).await
+    }
+
+    fn age_lease(&self, directory: &str) {
+        // Match the original fixture: restart exercises normal stale-lock recovery.
+        let lock = self
+            .path(directory)
+            .join(garcon_base::workspace_lease::WORKSPACE_LOCK_NAME);
+        std::fs::File::open(lock)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
     }
 
     async fn start_on(&self, port: u16, gate: Option<&CrashGate>) -> Controller {
