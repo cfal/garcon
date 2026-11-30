@@ -634,9 +634,15 @@ directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
 build-machine mirror has no `.git`. Pull the evidence directory back through
 the wrapper and commit only the generated Markdown outcome reports (`*.md`).
 For a failing or differing suite, the report shows the first lines of each
-failure and points to `raw/<report>/<lane>/<suite>/`. That ignored directory
+failure and points to `raw/<report>/<attempt>/<lane>/<suite>/`. That ignored directory
 keeps each stack's JUnit XML and the Bun stderr log of any failed or incomplete
 run.
+
+The first evidence report and its raw diagnostics are not overwritten. To
+investigate a flake, reuse its `--evidence` SHA and `--report` name with
+`--rerun-test <test name>` and `--rerun-cause <cause>`. The attempt writes a
+separate report and both stacks' JUnit, even if it passes, and adds the test,
+SHA, cause, and report links to `flakes.md`.
 
 Each file runs in a separate Bun process on each stack with concurrency one.
 Server files use the same lane setup as the regular integration runner.
