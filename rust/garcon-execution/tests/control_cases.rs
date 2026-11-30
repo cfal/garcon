@@ -80,6 +80,7 @@ fn submission(value: &Value) -> Result<StoredQueueSubmissionIdentity, CaseError>
 
 fn stored_entry(entry: &Value) -> Result<StoredQueueEntry, CaseError> {
     Ok(StoredQueueEntry {
+        raw_content: None,
         id: typed(&entry["id"])?,
         content: typed(&entry["content"])?,
         kind: match entry["kind"].as_str() {
@@ -248,6 +249,7 @@ fn transition_recordings() {
             "createQueueEntry" => serialized(create_queue_entry(
                 &state,
                 &QueueEntryInput {
+                    raw_content: None,
                     content: typed(&input["content"])?,
                     images: images(&input["images"])?,
                     command: typed(&input["command"])?,
@@ -272,6 +274,7 @@ fn transition_recordings() {
             "replaceQueueEntry" => serialized(replace_queue_entry(
                 &state,
                 &ReplaceQueueEntryInput {
+                    raw_content: None,
                     entry_id: typed(&input["entryId"])?,
                     content: typed(&input["content"])?,
                     expected_revision: typed(&input["expectedRevision"])?,

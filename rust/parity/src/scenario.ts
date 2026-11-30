@@ -21,6 +21,7 @@ export interface HttpStep {
   auth?: RequestAuth;
   waitForModelRequest?: true;
   waitForTurnReceipt?: true;
+  waitForQueueFailure?: string;
   waitForChatMetadata?: true;
 }
 
@@ -60,9 +61,10 @@ export interface Scenario {
     basePath?: string;
     files?: Record<string, string>;
     transcriptViews?: Record<string, string>;
-    transcriptFixture?: 'claude-drift';
+    transcriptFixture?: 'claude-drift' | 'replay-pages';
     projectFixture?: ProjectFixture;
     terminalFixture?: 'quiet-shell';
+    agentCliFixture?: 'fail-start';
     modelFixture?: ModelFixture;
     // `none` starts the server without a provisioned account.
     account?: 'provisioned' | 'none';
@@ -92,8 +94,9 @@ export function assertScenario(value: unknown, file: string): asserts value is S
     || Object.values(views).some((view) => typeof view !== 'string' || view.length === 0))) {
     throw new Error(`${file}: server.transcriptViews must map chat IDs to non-empty view IDs`);
   }
-  if (scenario.server?.transcriptFixture !== undefined && scenario.server.transcriptFixture !== 'claude-drift') {
-    throw new Error(`${file}: server.transcriptFixture is "claude-drift"`);
+  const transcriptFixture = scenario.server?.transcriptFixture;
+  if (transcriptFixture !== undefined && transcriptFixture !== 'claude-drift' && transcriptFixture !== 'replay-pages') {
+    throw new Error(`${file}: server.transcriptFixture is "claude-drift" or "replay-pages"`);
   }
   const fixture = scenario.server?.projectFixture;
   if (fixture !== undefined && !PROJECT_FIXTURES.includes(fixture)) {
@@ -101,6 +104,9 @@ export function assertScenario(value: unknown, file: string): asserts value is S
   }
   if (scenario.server?.terminalFixture !== undefined && scenario.server.terminalFixture !== 'quiet-shell') {
     throw new Error(`${file}: server.terminalFixture is "quiet-shell"`);
+  }
+  if (scenario.server?.agentCliFixture !== undefined && scenario.server.agentCliFixture !== 'fail-start') {
+    throw new Error(`${file}: server.agentCliFixture is "fail-start"`);
   }
   const modelFixture = scenario.server?.modelFixture;
   if (modelFixture !== undefined && !MODEL_FIXTURES.includes(modelFixture)) {
@@ -127,13 +133,18 @@ export function assertScenario(value: unknown, file: string): asserts value is S
       || step.http.method !== 'GET' || step.http.path?.split('?')[0] !== '/api/v1/chats/turn-receipt')) {
       throw new Error(`${file}: ${step.name}: waitForTurnReceipt applies only to GET /api/v1/chats/turn-receipt`);
     }
+    if (step.http?.waitForQueueFailure !== undefined && (typeof step.http.waitForQueueFailure !== 'string'
+      || !step.http.waitForQueueFailure || step.http.method !== 'GET'
+      || step.http.path?.split('?')[0] !== '/api/v1/chats/queue')) {
+      throw new Error(`${file}: ${step.name}: waitForQueueFailure needs an entry ID on GET /api/v1/chats/queue`);
+    }
     if (step.http?.waitForChatMetadata !== undefined && (step.http.waitForChatMetadata !== true
       || step.http.method !== 'GET' || step.http.path?.split('?')[0] !== '/api/v1/chats/details')) {
       throw new Error(`${file}: ${step.name}: waitForChatMetadata applies only to GET /api/v1/chats/details`);
     }
-    if (step.http?.waitForModelRequest !== undefined
-      && (step.http.waitForModelRequest !== true || modelFixture !== 'openai-sse')) {
-      throw new Error(`${file}: ${step.name}: waitForModelRequest requires the openai-sse fixture`);
+    if (step.http?.waitForModelRequest !== undefined && (step.http.waitForModelRequest !== true
+      || (modelFixture !== 'openai-sse' && modelFixture !== 'openai-sse-terminal-order'))) {
+      throw new Error(`${file}: ${step.name}: waitForModelRequest requires a supported held model fixture`);
     }
     if (step.name === DISK_SNAPSHOT) throw new Error(`${file}: ${step.name} is reserved for the disk snapshot case`);
     if (names.has(step.name)) throw new Error(`${file}: duplicate step ${step.name}`);

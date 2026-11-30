@@ -24,6 +24,7 @@ use std::borrow::Cow;
 use std::io::{self, Write};
 use std::ops::Deref;
 
+use memchr::{memchr, memchr2, memmem};
 use serde::de::DeserializeOwned;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Serialize, Serializer};
@@ -134,22 +135,34 @@ pub fn check_depth(bytes: &[u8]) -> Result<(), serde_json::Error> {
 fn nesting_depth(bytes: &[u8], limit: usize) -> Result<usize, serde_json::Error> {
     let mut depth = 0_usize;
     let mut max_depth = 0;
-    let mut in_string = false;
-    let mut bytes = bytes.iter().copied();
-    while let Some(byte) = bytes.next() {
+    let mut index = 0;
+    'document: while let Some(&byte) = bytes.get(index) {
+        index += 1;
         match byte {
-            b'"' => in_string = !in_string,
-            b'\\' if in_string => {
-                bytes.next();
+            b'"' => {
+                loop {
+                    let Some(offset) = bytes
+                        .get(index..)
+                        .and_then(|tail| memchr2(b'"', b'\\', tail))
+                    else {
+                        // Unterminated strings are left for serde to report.
+                        break 'document;
+                    };
+                    index += offset + 1;
+                    if bytes[index - 1] == b'"' {
+                        break;
+                    }
+                    index += 1;
+                }
             }
-            b'[' | b'{' if !in_string => {
+            b'[' | b'{' => {
                 depth += 1;
                 if depth > limit {
                     return Err(serde::de::Error::custom("recursion limit exceeded"));
                 }
                 max_depth = max_depth.max(depth);
             }
-            b']' | b'}' if !in_string => depth = depth.saturating_sub(1),
+            b']' | b'}' => depth = depth.saturating_sub(1),
             _ => {}
         }
     }
@@ -275,6 +288,7 @@ fn replace_lone_surrogates(input: &[u8], replacement: SurrogateReplacement) -> C
                 if let Some((quote, start)) = opening_quote.take()
                     && valid
                     && !is_object_key(&input[end..])
+                    && input[start + 1..end - 1].iter().all(|&byte| byte >= 0x20)
                 {
                     output.truncate(quote);
                     match replacement {
@@ -304,13 +318,43 @@ pub fn contains_unpaired_surrogate_escape(raw: &[u8]) -> bool {
     unpaired_surrogate_events(raw).next().is_some()
 }
 
+/// Transforms the well-formed chunks of a validated JSON string token,
+/// retaining each lone UTF-16 code unit at the join.
+pub fn map_json_string_chunks(
+    token: &str,
+    mut map: impl FnMut(&str, std::ops::Range<usize>) -> Result<String, Box<dyn std::error::Error>>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    if !token.starts_with('"') || !token.ends_with('"') || token.len() < 2 {
+        return Err("Expected a JSON string token".into());
+    }
+    let end = token.len() - 1;
+    let mut output = String::from("\"");
+    let mut copied = 1;
+    let escapes = unpaired_surrogate_events(token.as_bytes()).filter_map(|event| match event {
+        SurrogateEvent::Escape { start, .. } => Some(start),
+        SurrogateEvent::StringEnd { .. } => None,
+    });
+    for at in escapes.chain(std::iter::once(end)) {
+        let range = copied..at;
+        let chunk: String = from_str(&format!("\"{}\"", &token[range.clone()]))?;
+        let rendered = serde_json::to_string(&map(&chunk, range)?)?;
+        output.push_str(&rendered[1..rendered.len() - 1]);
+        if at != end {
+            output.push_str(&token[at..at + 6].to_ascii_lowercase());
+            copied = at + 6;
+        }
+    }
+    output.push('"');
+    Ok(output)
+}
+
 enum SurrogateEvent {
     Escape { start: usize, string_start: usize },
     StringEnd { end: usize, valid: bool },
 }
 
 fn unpaired_surrogate_events(input: &[u8]) -> impl Iterator<Item = SurrogateEvent> + '_ {
-    let mut index = if input.windows(2).any(|window| window == b"\\u") {
+    let mut index = if memmem::find(input, b"\\u").is_some() {
         0
     } else {
         input.len()
@@ -319,26 +363,21 @@ fn unpaired_surrogate_events(input: &[u8]) -> impl Iterator<Item = SurrogateEven
     let mut has_unpaired = false;
     let mut valid = true;
     std::iter::from_fn(move || {
-        while let Some(&byte) = input.get(index) {
+        while let Some(tail) = input.get(index..) {
             let Some(opening) = string_start else {
-                if byte == b'"' {
-                    string_start = Some(index);
-                    valid = true;
-                }
+                index += memchr(b'"', tail)?;
+                string_start = Some(index);
+                valid = true;
                 index += 1;
                 continue;
             };
-            if byte == b'"' {
+            index += memchr2(b'"', b'\\', tail)?;
+            if input[index] == b'"' {
                 string_start = None;
                 index += 1;
                 if std::mem::take(&mut has_unpaired) {
                     return Some(SurrogateEvent::StringEnd { end: index, valid });
                 }
-                continue;
-            }
-            if byte != b'\\' {
-                valid &= byte >= 0x20;
-                index += 1;
                 continue;
             }
             let start = index;
@@ -613,6 +652,39 @@ pub fn parse_with_unpaired_surrogate_fields<const N: usize>(
     Ok((value, unpaired))
 }
 
+/// Looks up ill-formed string tokens in already parsed JSON by selecting the
+/// same value in the normalized and source-marked trees.
+pub struct UnpairedSurrogateSources<'a> {
+    text: &'a str,
+    marked: Option<Value>,
+}
+
+impl<'a> UnpairedSurrogateSources<'a> {
+    pub fn new(text: &'a str) -> Result<Self, serde_json::Error> {
+        let marked =
+            match replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::StringRange) {
+                Cow::Borrowed(_) => None,
+                Cow::Owned(marked) => Some(from_slice(&marked)?),
+            };
+        Ok(Self { text, marked })
+    }
+
+    pub fn get(
+        &self,
+        normalized: &Value,
+        select: impl Fn(&Value) -> Option<&Value>,
+    ) -> Option<&'a str> {
+        let candidate = select(normalized)?.as_str()?;
+        if !candidate.contains('\u{fffd}') {
+            return None;
+        }
+        // Only a source-range marker is numeric when the corresponding normal string has U+FFFD.
+        let (start, end) = select(self.marked.as_ref()?)?.as_str()?.split_once(':')?;
+        self.text
+            .get(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)
+    }
+}
+
 /// Parses JSON and retains the source token of any selected ill-formed string.
 /// The paths name object properties without U+FFFD. As in JSON.parse, the last
 /// occurrence of a duplicate property wins.
@@ -633,20 +705,8 @@ pub fn parse_with_unpaired_surrogate_sources<'a, const N: usize>(
     if candidates.iter().all(|candidate| !candidate) {
         return Ok((value, [None; N]));
     }
-    let Cow::Owned(marked) =
-        replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::StringRange)
-    else {
-        return Ok((value, [None; N]));
-    };
-    let marked: Value = from_slice(&marked)?;
-    let sources = std::array::from_fn(|index| {
-        if !candidates[index] {
-            return None;
-        }
-        // Candidates contain U+FFFD; only a source-range marker is numeric.
-        let (start, end) = field(&marked, paths[index])?.as_str()?.split_once(':')?;
-        text.get(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)
-    });
+    let tokens = UnpairedSurrogateSources::new(text)?;
+    let sources = paths.map(|path| tokens.get(&value, |tree| field(tree, path)));
     Ok((value, sources))
 }
 
@@ -929,6 +989,27 @@ mod tests {
         let leaf = r#""escaped\"[{\\"#.to_owned() + &"[".repeat(MAX_JSON_DEPTH) + "\"";
         let input = "[".repeat(MAX_JSON_DEPTH) + &leaf + &"]".repeat(MAX_JSON_DEPTH);
         assert_eq!(stringify(&parse(&input).unwrap()), input);
+    }
+
+    #[test]
+    fn scans_past_large_string_spans_without_losing_escape_parity() {
+        let span = "A".repeat(4 * 1024 * 1024);
+        let input = format!(
+            r#"{{"image":"{span}","escaped":"\\ud800\"[","paired":"\ud83d\ude80","bad":"\ud800"}}"#
+        );
+        let (value, flags) =
+            parse_with_unpaired_surrogate_fields(&input, ["escaped", "paired", "bad"]).unwrap();
+        assert_eq!(value["image"], span);
+        assert_eq!(value["escaped"], "\\ud800\"[");
+        assert_eq!(value["paired"], "\u{1f680}");
+        assert_eq!(value["bad"], "\u{fffd}");
+        assert_eq!(flags, [false, false, true]);
+
+        let malformed = format!("{{\"bad\":\"{span}\n\\ud800\"}}");
+        let normal_error = parse(&malformed).unwrap_err();
+        let marker_error =
+            parse_replacing_unpaired_surrogate_values(&malformed, false).unwrap_err();
+        assert_eq!(normal_error.to_string(), marker_error.to_string());
     }
 
     #[test]

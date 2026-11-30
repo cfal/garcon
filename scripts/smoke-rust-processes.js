@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { BoundedLog } from '../integration-tests/support/bounded-log.js';
 import { pumpLines } from '../integration-tests/support/garcon-process.js';
 
 const [directory] = Bun.argv.slice(2);
@@ -19,24 +20,25 @@ const processes = [];
 
 async function start(executable, args, readiness) {
   const child = Bun.spawn([executable, ...args], { stdout: 'pipe', stderr: 'pipe' });
-  processes.push(child);
   const ready = Promise.withResolvers();
-  let log = '';
-  function line(value) {
-    log += `${value}\n`;
-    const url = readiness(value);
-    if (url) ready.resolve(url);
-  }
-  for (const [name, stream] of [['stdout', child.stdout], ['stderr', child.stderr]]) {
-    void pumpLines(stream, name, () => {}, value => line(value.slice(name.length + 3)));
-  }
+  const log = new BoundedLog(100);
+  const output = [['stdout', child.stdout], ['stderr', child.stderr]].map(([name, stream]) =>
+    pumpLines(stream, name, () => {}, value => {
+      log.push(value);
+      const url = readiness(value.slice(name.length + 3));
+      if (url) ready.resolve(url);
+    }).catch(error => {
+      log.push(`[${name}] ${error}`);
+      ready.reject(error);
+    }));
+  processes.push({ child, executable, log, output });
   const exited = child.exited.then(code => {
-    throw new Error(`${executable} exited (${code}) before it was ready:\n${log}`);
+    throw new Error(`${executable} exited (${code}) before it was ready`);
   });
   let timer;
   try {
     const deadline = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${executable} did not start:\n${log}`)), 30_000);
+      timer = setTimeout(() => reject(new Error(`${executable} did not start`)), 30_000);
     });
     const address = new URL(await Promise.race([ready.promise, exited, deadline]));
     address.hostname = '127.0.0.1';
@@ -46,6 +48,7 @@ async function start(executable, args, readiness) {
   }
 }
 
+let failed = false;
 try {
   const workerConfig = join(root, 'worker');
   const workerUrl = await start(executor, [
@@ -95,10 +98,17 @@ try {
   assert.ok(terminal.terminalId);
   await api('terminals', 'DELETE', { terminalId: terminal.terminalId, requestId: 'smoke-close' });
   console.log('Controller and executor started, connected, and created and closed an executor PTY.');
+} catch (error) {
+  failed = true;
+  throw error;
 } finally {
-  for (const child of processes.reverse()) {
+  for (const { child, executable, log, output } of processes.reverse()) {
     if (child.exitCode === null) child.kill();
     await child.exited;
+    if (failed) {
+      await Promise.all(output);
+      console.error(`${executable}:\n${log.values().join('\n')}`);
+    }
   }
   await rm(root, { recursive: true, force: true });
 }

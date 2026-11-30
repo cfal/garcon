@@ -618,6 +618,44 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
 }
 
 #[test]
+fn tlv5_l09_03_native_activity_can_only_be_scheduled_by_history_activation() {
+    let root = workspace_root();
+    for (needle, expected) in [
+        (
+            "request_activation_check(",
+            "garcon-chats/src/native_activity_page_reader.rs",
+        ),
+        ("last_activity(", "garcon-chats/src/native_activity.rs"),
+    ] {
+        let method = format!(".{needle}");
+        let qualified = format!("::{needle}");
+        let mut call_sites = Vec::new();
+        for owner in [
+            "garcon-chats",
+            "garcon-controller",
+            "garcon-execution",
+            "garcon-http",
+        ] {
+            for path in rust_sources(&root.join(owner).join("src")) {
+                let source = std::fs::read_to_string(&path).unwrap();
+                let production = source.split("\n#[cfg(test)]\nmod tests").next().unwrap();
+                for _ in production
+                    .matches(&method)
+                    .chain(production.matches(&qualified))
+                {
+                    call_sites.push(path.strip_prefix(root).unwrap().to_owned());
+                }
+            }
+        }
+        assert_eq!(call_sites, [PathBuf::from(expected)], "{needle}");
+    }
+
+    let surface = source_at("garcon-controller/src/chat_surface.rs");
+    assert_eq!(surface.matches("NativeTranscriptActivity::new(").count(), 1);
+    assert!(surface.contains("native_activity: Rc::new(NativeTranscriptActivity::new("));
+}
+
+#[test]
 fn fences_agent_actions_synchronously_and_stops_handoff_recovery_before_shutdown_drains_dependencies()
  {
     let server = source_at("garcon-controller/src/server.rs");

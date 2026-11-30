@@ -1,6 +1,6 @@
 import { expect, setSystemTime, test } from 'bun:test';
 import { GarconTestClient } from '../../../../../integration-tests/support/garcon-client.js';
-import { ClientTrace } from '../../trace-sink.js';
+import { aliasTraceFixture, ClientTrace } from '../../trace-sink.js';
 
 test('names a top-level test and captures both client transports', async () => {
   const server = Bun.serve({
@@ -67,6 +67,12 @@ test('normalizes only the random suffix of scripted model markers', () => {
       `SCRIPTED_OPENCODE_COMPACTION_SUMMARY_${'b'.repeat(32)}`,
       `SCRIPTED_CLAUDE_ANSWER_${'c'.repeat(32)}`,
       `SCRIPTED_OPENCODE_COMPACTION_PROMPT_${'d'.repeat(31)}`,
+      `SCRIPTED_CODEX_ESCALATE_FIRST_${'e'.repeat(32)}`,
+      `SCRIPTED_OPENCODE_PERMISSION_QUESTION_${'f'.repeat(32)}`,
+      `SCRIPTED_PI_INTERRUPT_PROMPT_${'a'.repeat(32)}`,
+      `SCRIPTED_PI_STEER_STOP_INPUT_${'b'.repeat(32)}`,
+      `SCRIPTED_PI_INTERRUPT_PROMPT_${'c'.repeat(32)}`,
+      `SCRIPTED_PI_INTERRUPT_PROMPT_${'a'.repeat(32)}`,
     ],
   });
 });
@@ -82,4 +88,17 @@ test('normalizes dates in the fixture server zone', async () => {
   } finally {
     setSystemTime();
   }
+});
+
+test('aliases only the fixture literals registered for this trace', () => {
+  const trace = new ClientTrace(process.env.GARCON_TEST_TRACE_DIR!, 'http://127.0.0.1:4099', null, (value) => value);
+  aliasTraceFixture('fixtureRoot', '/test/fixture-root');
+  aliasTraceFixture('terminalFence', 'synthetic-fence');
+  aliasTraceFixture('cliExecutable', "'/test/node' '/project/cli.ts'", '/test/node /project/cli.ts', '/project/cli.ts');
+  trace.receive({
+    type: 'fixture-literals',
+    tool: { command: "'/test/node' '/project/cli.ts' --config /test/fixture-root/config --watch synthetic-fence" },
+    forms: ["'/test/node' '/project/cli.ts'", '/test/node /project/cli.ts', '/project/cli.ts', "'/project/cli.ts'"],
+    nearMisses: ['/test/fixture-root-other/config', 'synthetic-fence-other', "'/project/cli.ts-helper' list"],
+  });
 });

@@ -5,7 +5,7 @@ use garcon_contract::{
         PreambleSelectionCommittedState, PreambleSelectionPartialErrorBody,
         PreambleSelectionPartialErrorCode,
     },
-    ws_events::{ServerWsMessage, parse_server_ws_message},
+    ws_events::{EventKey, ServerWsMessage, SessionWsMessage, parse_server_ws_message},
 };
 use garcon_controller::{
     config::{ConfigEnvironment, ServerConfig, parse_server_config},
@@ -37,6 +37,10 @@ mod workspace;
 
 const CHAT: &str = "1000000000000001";
 const PREAMBLE: &str = "11111111-1111-4111-8111-111111111111";
+const CATALOG_INVALIDATIONS: &[EventKey] = &[
+    EventKey::SnippetsInvalidated,
+    EventKey::PreamblesInvalidated,
+];
 
 async fn controller(root: &Path) -> Controller {
     start_controller(root, Rc::new(UnavailableLocalExecutor)).await
@@ -183,6 +187,25 @@ async fn subscription(address: SocketAddr) -> TcpStream {
         head.push(stream.read_u8().await.unwrap());
     }
     assert!(head.starts_with(b"HTTP/1.1 101 "));
+
+    // Hyper sends 101 before the socket task registers the peer for broadcasts.
+    let payload = br#"{"type":"ws-ping","clientRequestId":"catalog-ready"}"#;
+    let mask = [1, 2, 3, 4];
+    let mut ping = vec![0x81, 0x80 | u8::try_from(payload.len()).unwrap()];
+    ping.extend(mask);
+    ping.extend(
+        payload
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| byte ^ mask[index % 4]),
+    );
+    stream.write_all(&ping).await.unwrap();
+    let ServerWsMessage::Session(SessionWsMessage::WsPong(pong)) =
+        next_event(&mut stream, &[EventKey::WsPong]).await
+    else {
+        panic!("expected catalog subscription readiness pong");
+    };
+    assert_eq!(pong.client_request_id, "catalog-ready");
     stream
 }
 
@@ -197,6 +220,15 @@ async fn event(socket: &mut TcpStream) -> ServerWsMessage {
     socket.read_exact(&mut frame).await.unwrap();
     let value = garcon_js::json::parse(std::str::from_utf8(&frame).unwrap()).unwrap();
     parse_server_ws_message(&value).unwrap().unwrap()
+}
+
+async fn next_event(socket: &mut TcpStream, keys: &[EventKey]) -> ServerWsMessage {
+    loop {
+        let received = event(socket).await;
+        if keys.contains(&received.event_key()) {
+            return received;
+        }
+    }
 }
 
 async fn read_json(path: &Path) -> Value {
@@ -229,7 +261,7 @@ async fn broadcasts_each_snippet_and_preamble_catalog_mutation() {
                     snippet_id = reply["snapshot"]["snippets"][0]["id"].clone();
                     assert!(snippet_id.is_string());
                 }
-                let ServerWsMessage::SnippetsInvalidated(notice) = event(&mut socket).await else {
+                let ServerWsMessage::SnippetsInvalidated(notice) = next_event(&mut socket, CATALOG_INVALIDATIONS).await else {
                     panic!("expected snippet invalidation after {method}");
                 };
                 assert_eq!(serde_json::to_value(notice.reason).unwrap(), expected_reason);
@@ -269,7 +301,7 @@ async fn broadcasts_each_snippet_and_preamble_catalog_mutation() {
                         .find(|entry| entry["title"] == "Catalog test").unwrap()["id"].clone();
                     assert!(id.is_string());
                 }
-                let ServerWsMessage::PreamblesInvalidated(notice) = event(&mut socket).await else {
+                let ServerWsMessage::PreamblesInvalidated(notice) = next_event(&mut socket, CATALOG_INVALIDATIONS).await else {
                     panic!("expected preamble invalidation after {method} {path}");
                 };
                 assert_eq!(serde_json::to_value(notice.reason).unwrap(), expected_reason);

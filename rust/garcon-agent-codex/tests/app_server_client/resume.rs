@@ -1,8 +1,12 @@
 use super::*;
 
-use garcon_agent_codex::runtime_types::CodexResumeRequest;
+use garcon_agent_codex::runtime_types::{CodexProviderConfig, CodexResumeRequest};
 use garcon_contract::chat_types::CompactionTrigger;
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::Command,
+    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+};
 
 #[path = "../support/admission.rs"]
 mod admission;
@@ -147,6 +151,113 @@ async fn tlv5_l07_07_a_refused_same_chat_start_preserves_the_established_codex_w
             assert!(matches!(rows.as_slice(), [ChatMessage::Assistant(message)] if message.content == "Final answer."));
             assert_eq!(fixture.frames().iter().filter(|frame| frame["method"] == "turn/start").count(), 1);
             runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_l07_07_a_pinned_same_chat_start_refusal_keeps_the_held_codex_turn_live() {
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(30), async {
+                let home = tempdir().unwrap();
+                let root = home.path().canonicalize().unwrap();
+                let mut model = Command::new("bun")
+                    .arg(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/tests/oracles/pinned-held-model.ts"
+                    ))
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .kill_on_drop(true)
+                    .spawn()
+                    .unwrap();
+                let mut control = model.stdin.take().unwrap();
+                let mut barrier = BufReader::new(model.stdout.take().unwrap()).lines();
+                let base_url = barrier
+                    .next_line()
+                    .await
+                    .unwrap()
+                    .expect("scripted model URL");
+                assert!(base_url.starts_with("http://127.0.0.1:"));
+                tokio::fs::write(
+                    root.join("config.toml"),
+                    format!(
+                        r#"model_provider = "scripted"
+[model_providers.scripted]
+name = "scripted"
+base_url = "{base_url}"
+wire_api = "responses"
+[features]
+plugins = false
+"#,
+                    ),
+                )
+                .await
+                .unwrap();
+                let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                    Rc::new({
+                        let home = root.to_str().unwrap().to_owned();
+                        move |_, _| {
+                            Ok(CodexAppServerClient::new(super::pinned::pinned_options(
+                                &home,
+                            )))
+                        }
+                    }),
+                    Rc::new(|| "synthetic-occurrence".into()),
+                ));
+
+                let (execution, mut original_events) = request(&root, "original");
+                let started = runtime
+                    .start_session(CodexStartRequest {
+                        execution,
+                        on_session_activated: None,
+                    })
+                    .await
+                    .unwrap();
+                assert_eq!(barrier.next_line().await.unwrap().as_deref(), Some("held"));
+
+                let (mut execution, mut attempted_events) = request(&root, "refused");
+                execution.activation.codex_config = Some(CodexProviderConfig {
+                    config: serde_json::Map::from_iter([(
+                        "model_provider".into(),
+                        json!("unknown-synthetic-provider"),
+                    )]),
+                    ..Default::default()
+                });
+                let error = runtime
+                    .start_session(CodexStartRequest {
+                        execution,
+                        on_session_activated: None,
+                    })
+                    .await
+                    .expect_err("the pinned app-server must refuse thread/start");
+                let rpc = error
+                    .downcast_ref::<CodexAppServerRpcError>()
+                    .expect("native RPC refusal");
+                assert!(
+                    rpc.message.contains("unknown-synthetic-provider"),
+                    "{rpc:?}"
+                );
+                assert!(
+                    matches!(attempted_events.try_recv().unwrap(), AgentRuntimeEvent::RunEnded {
+                    ref run_id, outcome: ProviderRunOutcome::Failed { .. }, ..
+                } if run_id == "refused")
+                );
+                assert!(attempted_events.try_recv().is_err());
+                assert!(runtime.is_running(&started.agent_session_id));
+
+                control.write_all(b"release\n").await.unwrap();
+                let rows = completed(&mut original_events, "original").await;
+                assert!(matches!(rows.as_slice(), [ChatMessage::Assistant(message)]
+                    if message.content == "Synthetic retained Codex reply"));
+                control.write_all(b"settled\n").await.unwrap();
+                drop(control);
+                assert!(model.wait().await.unwrap().success());
+                runtime.shutdown().await;
+            })
+            .await
+            .expect("pinned same-chat refusal deadline");
         })
         .await;
 }

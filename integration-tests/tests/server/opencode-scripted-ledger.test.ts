@@ -4,11 +4,15 @@ import type { ChatMessagesMessage, ChatOperationalNoticeMessage } from '../../..
 import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../server/controller/ledger/native-activity.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
+import { withTimeout } from '../../support/deferred.js';
+import { remoteLaneBackends, type ExecutionBackend } from '../../support/execution-backend.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
+import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS, reloadFromNativeHistory, waitForVisibleResponse } from '../../support/live-agent.js';
 import type { OpenCodeRequestObservation } from '../../support/opencode-process-supervisor.js';
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   openCodeNativeSession,
   readExecutionSupervisorStates,
@@ -46,17 +50,28 @@ function assertCommittedInput(
 async function withLedgerFixture(
   name: string,
   run: (fixture: IntegrationFixture, environment: ScriptedOpenCodeTestEnvironment) => Promise<void>,
+  executionBackend?: ExecutionBackend,
 ): Promise<void> {
   const environment = startScriptedOpenCodeTestEnvironment({ proxy: true });
+  let scenarioFailed = false;
   try {
     await withIntegrationFixture(name, (fixture) => run(fixture, environment), {
+      executionBackend,
       resolveServerEnvironment: environment.resolveServerEnvironment,
       prepareWorkspace: environment.prepareWorkspace,
       afterGarconStop: environment.afterGarconStop,
       extraDiagnostics: environment.extraDiagnostics,
     });
+  } catch (error) {
+    scenarioFailed = true;
+    throw error;
   } finally {
-    environment.dispose();
+    try {
+      environment.dispose();
+    } catch (disposeError) {
+      if (!scenarioFailed) throw disposeError;
+      console.error(disposeError);
+    }
   }
 }
 
@@ -75,6 +90,129 @@ function replaceNativeOpenCodeReply(native: OpenCodeNativeSession, before: strin
 }
 
 describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => {
+  for (const backend of remoteLaneBackends()) {
+    test(`[TLV5-L07.04-OPENCODE-SCRIPTED-01] routes equal replies on one worker stream by native session (${backend})`, async () => {
+      await withLedgerFixture(`opencode-shared-stream-${backend}`, async (fixture, { model }) => {
+        const { client } = fixture;
+        const transport = OpenCodeTransportController.forFixture(fixture);
+        const eventCursor = client.markEvents();
+        const chatA = fixture.newChatId();
+        const chatB = fixture.newChatId();
+        const promptA = 'Synthetic first prompt on the shared stream';
+        const promptB = 'Synthetic second prompt on the shared stream';
+        const reply = 'Synthetic identical reply';
+        const heldA = model.scriptHeldTurn([chatCompletionsText(reply)]);
+        const heldB = model.scriptHeldTurn([chatCompletionsText(reply)]);
+        const start = (chatId: string, command: string) => client.startChat(scriptedOpenCodeStartRequest({
+          chatId, projectPath: fixture.executionDirs.project, command,
+        }));
+        const assistantFanout = () => client.eventsSince(eventCursor).flatMap(event => event.type === 'chat-messages'
+          ? event.messages.filter(row => row.message.type === 'assistant-message').map(row => ({
+              chatId: event.chatId, transcriptViewId: event.transcriptViewId, ordinal: row.ordinal, message: row.message,
+            }))
+          : []);
+        const readReply = async (chatId: string) => {
+          const page = await client.getMessages(chatId);
+          const replies = page.messages.filter(row => row.message.type === 'assistant-message');
+          expect(replies).toHaveLength(1);
+          const row = replies[0]!;
+          expect(row.message).toMatchObject({ content: reply });
+          const durable = probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, chatId))
+            .filter(entry => entry.kind === 'provider-row' && entry.value.type === 'assistant-message');
+          expect(durable.map(entry => entry.ordinal)).toEqual([row.ordinal]);
+          return { chatId, transcriptViewId: page.transcriptViewId, ordinal: row.ordinal, message: row.message };
+        };
+        try {
+          const turnA = await start(chatA, promptA);
+          expect((await heldA.requested).lastUserText).toBe(promptA);
+          const sharedStream = await transport.activeGlobalConnectionId();
+          const turnB = await start(chatB, promptB);
+          expect((await heldB.requested).lastUserText).toBe(promptB);
+          const nativeA = await openCodeNativeSession(fixture, chatA);
+          const nativeB = await openCodeNativeSession(fixture, chatB);
+          expect(nativeA.agentSessionId).not.toBe(nativeB.agentSessionId);
+          expect((await transport.connections()).filter(c => !c.closed).map(c => c.id)).toEqual([sharedStream]);
+          const beforeA = await client.getMessages(chatA);
+
+          heldB.release();
+          expect((await client.waitForTurnTerminal(chatB, turnB.turnId, { afterIndex: eventCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
+            .toBe('agent-run-finished');
+          const second = await readReply(chatB);
+          expect(assistantFanout()).toEqual([second]);
+          expect(await client.getMessages(chatA)).toEqual(beforeA);
+
+          heldA.release();
+          expect((await client.waitForTurnTerminal(chatA, turnA.turnId, { afterIndex: eventCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
+            .toBe('agent-run-finished');
+          const first = await readReply(chatA);
+          expect(first.ordinal).toBe(second.ordinal);
+          expect(first.transcriptViewId).not.toBe(second.transcriptViewId);
+          expect(assistantFanout()).toEqual([second, first]);
+          expect((await transport.connections()).filter(c => !c.closed).map(c => c.id)).toEqual([sharedStream]);
+          model.assertSettled();
+        } finally {
+          heldA.release();
+          heldB.release();
+        }
+      }, backend);
+    }, 120_000);
+
+    test(`[TLV5-L07.07-OPENCODE-SCRIPTED-01] preserves an established worker source after a second create is refused (${backend})`, async () => {
+      await withLedgerFixture(`opencode-refused-create-${backend}`, async (fixture, { model }) => {
+        const { client } = fixture;
+        const transport = OpenCodeTransportController.forFixture(fixture);
+        const chatId = fixture.newChatId();
+        const refusedChat = fixture.newChatId();
+        const request = (id: string, command: string) => scriptedOpenCodeStartRequest({
+          chatId: id, projectPath: fixture.executionDirs.project, command,
+        });
+        const prompt = 'Synthetic established input';
+        const reply = 'Synthetic established reply';
+        const followup = 'Synthetic resumed reply';
+        const refusal = 'Synthetic OpenCode session creation refusal';
+        const held = model.scriptHeldTurn([chatCompletionsText(reply)]);
+        try {
+          const eventCursor = client.markEvents();
+          const established = await client.startChat(request(chatId, prompt));
+          expect((await held.requested).lastUserText).toBe(prompt);
+          const native = await openCodeNativeSession(fixture, chatId);
+          const stream = await transport.activeGlobalConnectionId();
+          const running = async () => (await readExecutionSupervisorStates(fixture)).filter(state => state.status === 'running');
+          const processes = await running();
+          expect(processes).toHaveLength(1);
+          const processGeneration = processes[0]!.generationId;
+          const before = await client.getMessages(chatId);
+
+          await transport.refuseNextSessionCreation(refusal);
+          const failed = await rejectionOf(client.startChat(request(refusedChat, 'Synthetic refused input')));
+          expect(failed).toBeInstanceOf(GarconApiError);
+          expect(failed).toMatchObject({ status: 500, body: { errorCode: 'INTERNAL_ERROR' } });
+          expect(await transport.waitForRefusedSessionCreation()).toMatchObject({ method: 'POST', path: '/session' });
+          expect((await client.reconnectState([])).processing).toEqual({ outcome: 'snapshot', chats: [{ chatId, phase: 'running' }] });
+          expect(await client.getMessages(chatId)).toEqual(before);
+          expect(model.requests()).toHaveLength(1);
+
+          held.release();
+          await waitForVisibleResponse({ fixture, chatId, turnId: established.turnId, marker: reply, afterIndex: eventCursor });
+          model.scriptTurn([chatCompletionsText(followup)]);
+          const resumeCursor = client.markEvents();
+          const resumed = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: 'Synthetic resumed input' }));
+          await waitForVisibleResponse({ fixture, chatId, turnId: resumed.turnId, marker: followup, afterIndex: resumeCursor });
+
+          expect((await running()).map(state => state.generationId)).toEqual([processGeneration]);
+          expect(await transport.activeGlobalConnectionId()).toBe(stream);
+          expect((await openCodeNativeSession(fixture, chatId)).agentSessionId).toBe(native.agentSessionId);
+          expect((await transport.requests()).filter(r => r.method === 'POST' && r.path === '/session').map(r => r.refused ?? false))
+            .toEqual([false, true]);
+          expect(assistantContents((await client.getMessages(chatId)).messages)).toEqual([reply, followup]);
+          model.assertSettled();
+        } finally {
+          held.release();
+        }
+      }, backend);
+    }, 120_000);
+  }
+
   test('[TLV5-L04.01-OPENCODE-SCRIPTED-01] commits exact input before OpenCode start and resume dispatch', async () => {
     await withLedgerFixture('opencode-ledger-start', async (fixture, { model }) => {
       const chatId = fixture.newChatId();
@@ -441,6 +579,222 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       expect(client.eventsSince(firstCheck).filter((event) =>
         event.type === 'chat-operational-notice' && event.chatId === chatId)).toHaveLength(2);
       expect(model.requests()).toHaveLength(2);
+    });
+  }, 120_000);
+
+  test('[TLV5-L11.03-OPENCODE-SCRIPTED-01] settles a peer OpenCode turn while a separate handoff compaction is held and fails', async () => {
+    await withLedgerFixture('opencode-peer-during-failed-handoff', async (fixture, { model }) => {
+      const { client } = fixture;
+      const source = fixture.directAgents.openAi;
+      const target = fixture.directAgents.anthropic;
+      const sourceId = fixture.newChatId();
+      const payload = '\u754c'.repeat(8_000);
+      for (let index = 0; index < 8; index += 1) {
+        const input = { chatId: sourceId, agent: source, content: `Synthetic handoff input ${index}: ${payload}` };
+        const turn = index === 0
+          ? await client.startDirectChat({ ...input, projectPath: fixture.executionDirs.project })
+          : await client.runDirectChat(input);
+        expect((await client.waitForTurnTerminal(sourceId, turn.turnId)).type).toBe('agent-run-finished');
+      }
+      const { chat: sourceChat } = await client.getChatSnapshot(sourceId, 0);
+      const sourceLedger = transcriptLedgerPath(fixture.dirs.workspace, sourceId);
+      const sourceRows = probeTranscriptLedger(sourceLedger);
+      await client.updateSettings({ ui: { agentSwitchCompaction: {
+        executorId: client.executorId, enabled: true, contextWindowTokens: 200_000,
+        agentId: source.agentId, model: source.provider.model, apiProviderId: source.provider.providerId,
+        modelEndpointId: source.provider.endpointId, modelProtocol: source.provider.protocol, thinkingMode: 'none',
+      } } });
+
+      const peerId = fixture.newChatId();
+      const baseline = 'Synthetic OpenCode peer baseline reply';
+      model.scriptTurn([chatCompletionsText(baseline)]);
+      const peerStartCursor = client.markEvents();
+      const peerStart = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId: peerId, projectPath: fixture.executionDirs.project, command: 'Synthetic OpenCode peer baseline input',
+      }));
+      await waitForVisibleResponse({ fixture, chatId: peerId, turnId: peerStart.turnId, marker: baseline, afterIndex: peerStartCursor });
+      const native = await openCodeNativeSession(fixture, peerId);
+      const peerBefore = await client.getMessages(peerId);
+      const peerLedger = transcriptLedgerPath(fixture.dirs.workspace, peerId);
+      const peerPrefix = probeTranscriptLedger(peerLedger);
+      const direct = fixture.fakeProviders.openAi;
+      const directCount = direct.requests().length;
+      const targetCount = fixture.fakeProviders.anthropic.requests().length;
+      const held = direct.holdNext({ model: source.provider.model });
+      direct.failNextHttp({ model: source.provider.model }, 503, 'Synthetic second handoff compaction failure');
+      const handoffInput = 'Synthetic handoff input that must not enter either ledger';
+      const handoff = client.handoffDirectChat({
+        chatId: sourceId, content: handoffInput, agent: target, expectedAgentOwnershipEpoch: sourceChat.agentOwnershipEpoch,
+      }).then(() => null, (error: unknown) => error);
+
+      let committedPeer;
+      try {
+        expect((await held.received).lastUserText).toContain(handoffInput);
+        const reply = 'Synthetic OpenCode peer reply while handoff is held';
+        model.scriptTurn([chatCompletionsText(reply)]);
+        const cursor = client.markEvents();
+        const peerRun = scriptedOpenCodeRunRequest({ chatId: peerId, command: 'Synthetic OpenCode peer work during handoff' });
+        const peer = await withTimeout(client.runChat(peerRun), 10_000, () => 'Peer admission waited behind the held handoff');
+        await waitForVisibleResponse({ fixture, chatId: peerId, turnId: peer.turnId, marker: reply, afterIndex: cursor });
+        committedPeer = probeTranscriptLedger(peerLedger);
+        expect(committedPeer.slice(0, peerPrefix.length)).toEqual(peerPrefix);
+        expect(committedPeer.slice(peerPrefix.length)).toMatchObject([
+          { kind: 'user-input', clientMessageId: peerRun.clientMessageId },
+          { kind: 'provider-row', value: { type: 'assistant-message', content: reply } },
+          { kind: 'run-ended', value: { outcome: 'finished' } },
+        ]);
+        expect(probeTranscriptLedger(sourceLedger)).toEqual(sourceRows);
+        expect(direct.requests()).toHaveLength(directCount + 1);
+      } finally {
+        expect(held.releaseStreamError('Synthetic first handoff compaction failure')).toBe(true);
+      }
+
+      expect(await handoff).toMatchObject({ status: 502, body: { errorCode: 'CARRYOVER_COMPACTION_FAILED' } });
+      expect(direct.requests()).toHaveLength(directCount + 2);
+      expect(fixture.fakeProviders.anthropic.requests()).toHaveLength(targetCount);
+      const { chat: restored } = await client.getChatSnapshot(sourceId, 0);
+      expect(restored).toMatchObject({ agentId: source.agentId, agentOwnershipEpoch: sourceChat.agentOwnershipEpoch });
+      expect(probeTranscriptLedger(sourceLedger)).toEqual(sourceRows);
+      expect(probeTranscriptLedger(peerLedger)).toEqual(committedPeer);
+      expect((await client.getMessages(peerId)).transcriptViewId).toBe(peerBefore.transcriptViewId);
+      expect(model.requests().map(({ sessionIdHeader }) => sessionIdHeader)).toEqual([native.agentSessionId, native.agentSessionId]);
+      model.assertSettled();
+    });
+  }, 120_000);
+
+  test('[TLV5-L07.10-OPENCODE-SCRIPTED-01] [TLV5-TEST.07-OPENCODE-SCRIPTED-01] retires repeated OpenCode bindings without replacing the held peer source', async () => {
+    let supervised: Awaited<ReturnType<typeof readExecutionSupervisorStates>> = [];
+    await withLedgerFixture('opencode-retired-bindings', async (fixture, { model }) => {
+      const { client } = fixture;
+      const peerId = fixture.newChatId();
+      const peerInput = 'Synthetic held peer input during binding retirement';
+      const peerReply = 'Synthetic held peer reply after binding retirement';
+      const heldPeer = model.scriptHeldTurn([chatCompletionsText(peerReply)]);
+      try {
+        const cursor = client.markEvents();
+        const peer = await client.startChat(scriptedOpenCodeStartRequest({
+          chatId: peerId, projectPath: fixture.executionDirs.project, command: peerInput,
+        }));
+        const entered = await heldPeer.requested;
+        const peerNative = await openCodeNativeSession(fixture, peerId);
+        expect(entered).toMatchObject({ sessionIdHeader: peerNative.agentSessionId, lastUserText: peerInput });
+        const ledger = transcriptLedgerPath(fixture.dirs.workspace, peerId);
+        const pending = probeTranscriptLedger(ledger);
+        expect(pending.some(({ kind }) => kind === 'run-ended')).toBe(false);
+        const pendingPage = await client.getMessages(peerId);
+        const transport = OpenCodeTransportController.forFixture(fixture);
+        const connection = await transport.activeGlobalConnectionId();
+        const identities = async () => (await readExecutionSupervisorStates(fixture))
+          .map(({ generationId, providerPid, providerStartTimeTicks, status }) =>
+            ({ generationId, providerPid, providerStartTimeTicks, status }));
+        const baseline = await identities();
+        expect(baseline).toEqual([expect.objectContaining({ status: 'running' })]);
+        const assertSameSource = async () => {
+          expect(await identities()).toEqual(baseline);
+          expect(await transport.connections()).toEqual([
+            expect.objectContaining({ id: connection, reset: false, closed: false }),
+          ]);
+        };
+        const sessions = [peerNative.agentSessionId];
+
+        for (let cycle = 0; cycle < 4; cycle += 1) {
+          const chatId = fixture.newChatId();
+          const command = `Synthetic retiring input ${cycle}`;
+          const reply = `Synthetic retiring reply ${cycle}`;
+          const childCursor = client.markEvents();
+          model.scriptTurn([chatCompletionsText(reply)]);
+          const child = await client.startChat(scriptedOpenCodeStartRequest({
+            chatId, projectPath: fixture.executionDirs.project, command,
+          }));
+          await waitForVisibleResponse({ fixture, chatId, turnId: child.turnId, marker: reply, afterIndex: childCursor });
+          const native = await openCodeNativeSession(fixture, chatId);
+          expect(sessions).not.toContain(native.agentSessionId);
+          sessions.push(native.agentSessionId);
+          expect(model.requests().at(-1)).toMatchObject({ sessionIdHeader: native.agentSessionId, lastUserText: command });
+          expect(await client.deleteChat(chatId)).toMatchObject({ success: true });
+          expect((await client.listChats()).sessions.map(({ id }) => id)).toEqual([peerId]);
+          expect(await Bun.file(transcriptLedgerPath(fixture.dirs.workspace, chatId)).exists()).toBe(false);
+          await assertSameSource();
+          expect(probeTranscriptLedger(ledger)).toEqual(pending);
+        }
+
+        heldPeer.release();
+        await waitForVisibleResponse({ fixture, chatId: peerId, turnId: peer.turnId, marker: peerReply, afterIndex: cursor });
+        const settled = probeTranscriptLedger(ledger);
+        expect(settled.slice(0, pending.length)).toEqual(pending);
+        expect(settled.slice(pending.length)).toMatchObject([
+          { kind: 'provider-row', value: { type: 'assistant-message', content: peerReply } },
+          { kind: 'run-ended', value: { outcome: 'finished' } },
+        ]);
+        const recoveryReply = 'Synthetic peer resume reply after retirement';
+        model.scriptTurn([chatCompletionsText(recoveryReply)]);
+        const resumedCursor = client.markEvents();
+        const resumed = await client.runChat(scriptedOpenCodeRunRequest({
+          chatId: peerId, command: 'Synthetic peer resume input after retirement',
+        }));
+        await waitForVisibleResponse({ fixture, chatId: peerId, turnId: resumed.turnId, marker: recoveryReply, afterIndex: resumedCursor });
+        expect((await client.getMessages(peerId)).transcriptViewId).toBe(pendingPage.transcriptViewId);
+        expect(model.requests().map(({ sessionIdHeader }) => sessionIdHeader)).toEqual([...sessions, peerNative.agentSessionId]);
+        await assertSameSource();
+        supervised = await readExecutionSupervisorStates(fixture);
+        model.assertSettled();
+      } finally {
+        heldPeer.release();
+      }
+    });
+    await waitForSupervisorExit(supervised);
+  }, 120_000);
+
+  test('[TLV5-L07.07-OPENCODE-SCRIPTED-02] [TLV5-TEST.02-OPENCODE-SCRIPTED-01] rejects mounted duplicate Start before a second native call', async () => {
+    await withLedgerFixture('opencode-duplicate-start', async (fixture, { model }) => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const request = (command: string) => scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command,
+      });
+      const command = 'Synthetic first Start held by the OpenCode model';
+      const reply = 'Synthetic original reply after duplicate Start refusal';
+      const hold = model.scriptHeldTurn([chatCompletionsText(reply)]);
+      try {
+        const cursor = client.markEvents();
+        const original = await client.startChat(request(command));
+        const observed = await hold.requested;
+        const native = await openCodeNativeSession(fixture, chatId);
+        expect(observed).toMatchObject({ sessionIdHeader: native.agentSessionId, lastUserText: command });
+        const transport = OpenCodeTransportController.forFixture(fixture);
+        const connection = await transport.activeGlobalConnectionId();
+        const nativeLaunches = async () => (await transport.requests())
+          .filter(({ method, path }) => method === 'POST'
+            && (path === '/session' || /\/session\/[^/]+\/(message|prompt_async)$/.test(path)));
+        const calls = await nativeLaunches();
+        expect(calls.map(({ path }) => path)).toEqual(['/session', `/session/${native.agentSessionId}/message`]);
+        const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+        const pending = probeTranscriptLedger(ledger);
+        expect(pending.some(({ kind }) => kind === 'run-ended')).toBe(false);
+        const page = await client.getMessages(chatId);
+
+        expect(await rejectionOf(client.startChat(request('Synthetic refused duplicate native launch'))))
+          .toMatchObject({ status: 409, body: { errorCode: 'CHAT_ID_COLLISION', retryable: false } });
+        expect(await nativeLaunches()).toEqual(calls);
+        expect(model.requests()).toHaveLength(1);
+        expect(probeTranscriptLedger(ledger)).toEqual(pending);
+        expect(await client.getMessages(chatId)).toEqual(page);
+        expect(await transport.activeGlobalConnectionId()).toBe(connection);
+
+        hold.release();
+        await waitForVisibleResponse({ fixture, chatId, turnId: original.turnId, marker: reply, afterIndex: cursor });
+        const settled = probeTranscriptLedger(ledger);
+        expect(settled.slice(0, pending.length)).toEqual(pending);
+        expect(settled.slice(pending.length)).toMatchObject([
+          { kind: 'provider-row', value: { type: 'assistant-message', content: reply } },
+          { kind: 'run-ended', value: { outcome: 'finished' } },
+        ]);
+        expect(await nativeLaunches()).toEqual(calls);
+        expect(await openCodeNativeSession(fixture, chatId)).toEqual(native);
+        model.assertSettled();
+      } finally {
+        hold.release();
+      }
     });
   }, 120_000);
 });

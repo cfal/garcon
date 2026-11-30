@@ -63,13 +63,30 @@ pub use start::create_chat_start_routes;
 pub use steer::create_chat_steer_routes;
 
 fn parse_launch_body(text: &str) -> Result<(Value, Option<String>), MalformedJsonError> {
+    parse_command_source(text, "command")
+}
+
+fn parse_command_source(
+    text: &str,
+    field: &str,
+) -> Result<(Value, Option<String>), MalformedJsonError> {
     if text.is_empty() {
         return Ok((Value::Object(Default::default()), None));
     }
     let (body, [command]) =
-        garcon_js::json::parse_with_unpaired_surrogate_sources(text, [&["command"]])
+        garcon_js::json::parse_with_unpaired_surrogate_sources(text, [&[field]])
             .map_err(|_| MalformedJsonError)?;
-    Ok((body, command.map(str::to_owned)))
+    let command = if field == "content" {
+        command
+            .map(|token| {
+                garcon_js::json::map_json_string_chunks(token, |chunk, _| Ok(chunk.into()))
+            })
+            .transpose()
+            .map_err(|_| MalformedJsonError)?
+    } else {
+        command.map(str::to_owned)
+    };
+    Ok((body, command))
 }
 
 #[cfg(test)]
@@ -97,6 +114,24 @@ fn preserves_only_the_effective_ill_formed_launch_command_token() {
     assert!(parse_launch_body(r#"{"command":"\ud800",}"#).is_err());
 }
 
+#[cfg(test)]
+#[test]
+fn queue_surrogate_source_keeps_code_units_and_normalizes_equivalent_escapes() {
+    let (body, raw) = parse_command_source(
+        r#"{"content":"first","co\u006etent":"\u0061 \uD800 \ufffd"}"#,
+        "content",
+    )
+    .unwrap();
+    assert_eq!(body["content"], "a \u{fffd} \u{fffd}");
+    assert_eq!(raw, Some(format!(r#""a \ud800 {}""#, '\u{fffd}')));
+    assert!(
+        parse_command_source(r#"{"content":"\ufffd","ignored":"\ud800"}"#, "content")
+            .unwrap()
+            .1
+            .is_none()
+    );
+}
+
 pub fn create_chat_queue_routes(
     registry: Rc<ChatRegistry>,
     queries: Rc<dyn ChatExecutionQueries>,
@@ -109,11 +144,15 @@ pub fn create_chat_queue_routes(
     });
     let write = |command| {
         let commands = commands.clone();
-        queue_write_route(async move |body| write_queue(&commands, command, body).await)
+        queue_write_route(async move |body, raw_content| {
+            write_queue(&commands, command, body, raw_content).await
+        })
     };
     let create = {
         let commands = commands.clone();
-        queue_entry_create_route(async move |input| commands.create(input).await)
+        queue_entry_create_route(async move |input, raw_content| {
+            commands.create(input, raw_content).await
+        })
     };
     RouteMap::from([
         ("/api/v1/chats/queue".into(), [(Method::GET, read)].into()),
@@ -145,16 +184,19 @@ pub fn create_chat_queue_routes(
     ])
 }
 
-fn queue_write_route(write: impl AsyncFn(&Value) -> RouteResult + 'static) -> Route {
+fn queue_write_route(
+    write: impl AsyncFn(&Value, Option<String>) -> RouteResult + 'static,
+) -> Route {
     let write = Rc::new(write);
     Route::new(Default::default(), move |request, _, context| {
         let write = write.clone();
         async move {
-            let body = read_json_body(request).await?;
+            let (body, raw_content) =
+                read_json_body_with(request, |text| parse_command_source(text, "content")).await?;
             if let Err(error) = context.assert_current() {
                 return command_error(&error);
             }
-            write(&body)
+            write(&body, raw_content)
                 .await
                 .or_else(|error| queue_error(error.as_ref()))
         }
@@ -162,13 +204,19 @@ fn queue_write_route(write: impl AsyncFn(&Value) -> RouteResult + 'static) -> Ro
 }
 
 fn queue_entry_create_route(
-    create: impl AsyncFn(QueueEntryCreateCommandRequest) -> ExecutionOperationResult<QueueEntryResponse>
+    create: impl AsyncFn(
+        QueueEntryCreateCommandRequest,
+        Option<String>,
+    ) -> ExecutionOperationResult<QueueEntryResponse>
     + 'static,
 ) -> Route {
-    queue_write_route(async move |body| {
+    queue_write_route(async move |body, raw_content| {
         let mut input = parse_queue_entry_create_command_request(body).map_err(validation)?;
         validate_attachments(&mut input.images)?;
-        Ok(json_response(StatusCode::ACCEPTED, &create(input).await?)?)
+        Ok(json_response(
+            StatusCode::ACCEPTED,
+            &create(input, raw_content).await?,
+        )?)
     })
 }
 
@@ -233,6 +281,7 @@ async fn write_queue(
     commands: &Rc<QueueCommands>,
     command: QueueCommand,
     body: &Value,
+    raw_content: Option<String>,
 ) -> RouteResult {
     use QueueCommand::*;
     match command {
@@ -240,7 +289,7 @@ async fn write_queue(
             let input = parse_queue_entry_replace_command_request(body).map_err(validation)?;
             Ok(json_response(
                 StatusCode::OK,
-                &commands.replace(input).await?,
+                &commands.replace(input, raw_content).await?,
             )?)
         }
         Delete => {

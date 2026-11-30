@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { assistantContents, countUserContent } from '../../support/chat-assertions.js';
 import { GarconWsRequestError } from '../../support/garcon-client.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 
-for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
   test(`worker loss settles other chats after one terminal write fails (${backend})`, async () => {
     await withIntegrationFixture(`worker-loss-ledger-fence-${backend}`, async (fixture) => {
       const failedChat = fixture.newChatId();
@@ -147,6 +148,6 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       expect(countUserContent(settled.messages, followup)).toBe(1);
       expect(settled.messages.find(({ ordinal }) => ordinal === before.messages[0]?.ordinal)).toEqual(before.messages[0]);
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(2);
-    }, { executionBackend: backend });
+    }, { executionBackend: backend, executorReadiness: 'primary-and-bulk' });
   }, 30_000);
 }

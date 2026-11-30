@@ -18,6 +18,7 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, json, path::native, to_iso_string};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::ValueRef};
+use serde::Serialize;
 use serde_json::{Value, json as object};
 use tokio::{fs, sync::OnceCell};
 use tokio_util::sync::CancellationToken;
@@ -305,6 +306,56 @@ impl NativeLog {
     ) -> ExecutorResult<()> {
         let message = serde_json::to_string(message)?;
         let execution = execution.map(json::stringify);
+        self.insert_record(command_id, &message, execution)
+    }
+
+    pub fn append_process_result(&self, message: &CommandResultMessage) -> ExecutorResult<()> {
+        // The Shell execution outcome literal stores cwd before capture. Recovery
+        // and the normalized chat message retain their own field order.
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ProcessOutcome<'a> {
+            outcome: CommandOutcomeKind,
+            exit_code: Option<u64>,
+            signal: Option<&'a str>,
+            cwd: &'a CommandWorkingDirectory,
+            capture: CommandCapture,
+        }
+
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ProcessResult<'a> {
+            timestamp: &'a str,
+            command_id: &'a str,
+            result: ProcessOutcome<'a>,
+            #[serde(rename = "type")]
+            kind: &'static str,
+            content: &'a str,
+        }
+
+        let result = &message.result;
+        let stored = serde_json::to_string(&ProcessResult {
+            timestamp: &message.timestamp,
+            command_id: &message.command_id,
+            result: ProcessOutcome {
+                outcome: result.outcome,
+                exit_code: result.exit_code,
+                signal: result.signal.as_deref(),
+                cwd: &result.cwd,
+                capture: result.capture,
+            },
+            kind: CommandResultMessage::TYPE,
+            content: &message.content,
+        })?;
+        self.insert_record(&message.command_id, &stored, None)
+    }
+
+    fn insert_record(
+        &self,
+        command_id: &str,
+        message: &str,
+        execution: Option<String>,
+    ) -> ExecutorResult<()> {
         self.db.execute(
             "INSERT INTO records (command_id, message, execution) VALUES (?, ?, ?)",
             params![command_id, message, execution],

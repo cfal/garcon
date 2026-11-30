@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { ExecutorProcess, reusableListenPort } from '../../support/execution-backend.js';
+import { ExecutorProcess, remoteLaneBackends, reusableListenPort } from '../../support/execution-backend.js';
 import { GarconProcess } from '../../support/garcon-process.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
@@ -95,4 +95,11 @@ describe('execution backend fixture', () => {
       controllerStarts.mockRestore();
     }
   }, 120_000);
+});
+
+test('worker-only tests run once on their own remote lane and never on the in-process lane', () => {
+  expect(remoteLaneBackends({})).toEqual([]);
+  expect(remoteLaneBackends({ GARCON_TEST_EXECUTION_BACKEND: 'in-process' })).toEqual([]);
+  expect(remoteLaneBackends({ GARCON_TEST_EXECUTION_BACKEND: 'remote-controller-dials' })).toEqual(['remote-controller-dials']);
+  expect(remoteLaneBackends({ GARCON_TEST_EXECUTION_BACKEND: 'remote-executor-dials' })).toEqual(['remote-executor-dials']);
 });

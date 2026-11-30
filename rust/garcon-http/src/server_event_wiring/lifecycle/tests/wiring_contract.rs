@@ -1,5 +1,8 @@
-use garcon_contract::chat_activity::{ChatActivityStatus, ChatRunOutcome};
 use garcon_contract::chat_view::ResendCandidate;
+use garcon_contract::{
+    chat_activity::{ChatActivityStatus, ChatRunOutcome},
+    chat_types::ChatProcessingPhase,
+};
 use garcon_execution::types::ChatExecutionCommands;
 use garcon_interface::{execution::AgentExecutionAdmission, producer::AgentRunFailureDetail};
 use tokio::{task::LocalSet, time::timeout};
@@ -226,6 +229,264 @@ async fn suppresses_resend_candidates_in_commit_broadcasts_while_processing() {
                 ServerWsMessage::ChatMessages(idle),
             ] if active.resend_candidates.is_empty() && matches!(idle.resend_candidates.as_slice(),
                 [candidate] if candidate.content == "Synthetic unsent prompt")));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn direct_input_fanout_keeps_its_processing_gate_after_pre_run_failure() {
+    use garcon_ledger::{contracts::LedgerUserInputDetail, service::AppendInput};
+
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::build(
+                workspace.path(),
+                |_, _| FixturePorts {
+                    resend_candidates: Some(Rc::new(|_| {
+                        Ok(vec![ResendCandidate {
+                            ordinal: Number(1.0),
+                            content: "Synthetic blocked resume".into(),
+                            attachment_names: vec![],
+                        }])
+                    })),
+                    ..Default::default()
+                },
+                |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
+            )
+            .await;
+            let view = fixture.initialize_empty_view();
+            let chat = chat_id(CHAT).unwrap();
+            let turn = TurnIdentity {
+                turn_id: Some(TURN.into()),
+                client_request_id: Some("blocked-resume".into()),
+            };
+            let reservation = fixture
+                .coordinator
+                .reserve_direct_turn(CHAT, &turn)
+                .unwrap();
+            let (release, held) = oneshot::channel::<()>();
+            drop(
+                fixture
+                    .wiring
+                    .queue
+                    .schedule(CHAT, "hold direct input fanout", async {
+                        held.await?;
+                        Ok(())
+                    }),
+            );
+            fixture
+                .ledger
+                .append_input_and_compose(
+                    CHAT,
+                    AppendInput {
+                        view_id: &view,
+                        detail: &LedgerUserInputDetail {
+                            client_message_id: Some("direct-input".into()),
+                            message: UserMessage {
+                                timestamp: "2026-08-12T00:00:00.000Z".into(),
+                                content: "Synthetic blocked resume".into(),
+                                images: None,
+                                metadata: None,
+                                presentation: None,
+                            },
+                            attachments: vec![],
+                            steer: false,
+                            preamble_boundary: None,
+                            preamble_prefix_receipt: None,
+                        },
+                        excluded_ordinals: None,
+                        preamble_boundary: None,
+                        preambles: &[],
+                    },
+                )
+                .unwrap();
+            timeout(
+                WAIT,
+                fixture.ledger.capture_after_commit_dispatch(CHAT, || ()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                fixture.wiring.deps.processing.phase(CHAT),
+                Some(ChatProcessingPhase::Running)
+            );
+            assert!(
+                !fixture
+                    .events
+                    .borrow()
+                    .iter()
+                    .any(|event| matches!(event, ServerWsMessage::ChatMessages(_)))
+            );
+
+            fixture.wiring.queue_failure(
+                chat,
+                "Synthetic provider unavailable".into(),
+                TurnEventMetadata {
+                    turn_id: turn.turn_id,
+                    client_request_id: turn.client_request_id,
+                    ..Default::default()
+                },
+                fixture.clock.clone(),
+            );
+            fixture
+                .coordinator
+                .fail_direct_turn(&reservation)
+                .await
+                .unwrap();
+            assert_eq!(fixture.wiring.deps.processing.phase(CHAT), None);
+            assert_eq!(fixture.store.resend_candidates(CHAT).unwrap()[0].ordinal, 1);
+            release.send(()).unwrap();
+            idle(&fixture).await;
+            let events = fixture.events.borrow();
+            let messages = events
+                .iter()
+                .find_map(|event| match event {
+                    ServerWsMessage::ChatMessages(messages) => Some(messages),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(
+                messages.resend_candidates.is_empty(),
+                "{:?}",
+                messages.resend_candidates
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn committed_launch_rejection_projects_error_after_direct_reservation_releases() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::build(
+                workspace.path(),
+                |_, _| FixturePorts {
+                    reject_launch: Some(Rc::new(Notify::new())),
+                    ..Default::default()
+                },
+                |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
+            )
+            .await;
+            let view = fixture.initialize_empty_view();
+            let lease = fixture.ledger.open_producer(CHAT, "shell").unwrap();
+            let _terminal = fixture
+                .coordinator
+                .subscribe_run_ended_committed(fixture.ledger.as_ref());
+            let reservation = fixture
+                .coordinator
+                .reserve_direct_turn(
+                    CHAT,
+                    &TurnIdentity {
+                        turn_id: Some(TURN.into()),
+                        client_request_id: Some(REQUEST.into()),
+                    },
+                )
+                .unwrap();
+            idle(&fixture).await;
+            assert_eq!(
+                fixture.wiring.deps.processing.phase(CHAT),
+                Some(ChatProcessingPhase::Running)
+            );
+            fixture.events.borrow_mut().clear();
+            let (release, held) = oneshot::channel::<()>();
+            drop(
+                fixture
+                    .wiring
+                    .queue
+                    .schedule(CHAT, "hold accepted input fanout", async {
+                        held.await?;
+                        Ok(())
+                    }),
+            );
+            let content = "Synthetic rejected input";
+            assert!(
+                timeout(
+                    WAIT,
+                    fixture.coordinator.admit_user_input(
+                        CHAT,
+                        content,
+                        &UserInputAdmissionOptions {
+                            turn_id: Some(TURN.into()),
+                            client_request_id: Some(REQUEST.into()),
+                            client_message_id: Some("rejected-input".into()),
+                            transcript_view_id: Some(view.to_string()),
+                            ..Default::default()
+                        },
+                    )
+                )
+                .await
+                .unwrap()
+                .unwrap()
+            );
+
+            let failure = timeout(WAIT, async {
+                let mut dispatch = std::pin::pin!(fixture.coordinator.run_reserved_turn(
+                    reservation,
+                    content.into(),
+                    RunAgentTurnOptions {
+                        turn_id: Some(TURN.into()),
+                        client_request_id: Some(REQUEST.into()),
+                        ..Default::default()
+                    },
+                ));
+                let outcome = futures::poll!(&mut dispatch);
+                // The dispatch already committed its terminal, but neither
+                // the held input nor that terminal has reached the socket.
+                assert!(fixture.events.borrow().is_empty());
+                release.send(()).unwrap();
+                match outcome {
+                    std::task::Poll::Ready(result) => result,
+                    std::task::Poll::Pending => dispatch.await,
+                }
+            })
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(
+                failure.to_string(),
+                "Synthetic detached run is still active"
+            );
+            timeout(WAIT, fixture.ledger.drain_commit_notifications())
+                .await
+                .unwrap();
+            idle(&fixture).await;
+            let events = fixture.events.borrow();
+            let input = events
+                .iter()
+                .position(|event| {
+                    matches!(event,
+                        ServerWsMessage::ChatMessages(messages) if messages.first_ordinal == 1
+                    )
+                })
+                .expect("accepted input fanout");
+            let terminal = events
+                .iter()
+                .position(|event| {
+                    matches!(event, ServerWsMessage::ChatMessages(messages)
+                    if messages.turn_id.as_deref() == Some(TURN))
+                })
+                .expect("committed terminal fanout");
+            assert_eq!(
+                events[input + 1..terminal]
+                    .iter()
+                    .find_map(|event| match event {
+                        ServerWsMessage::ChatActivityUpdated(message) =>
+                            Some(message.activity_status),
+                        _ => None,
+                    }),
+                Some(Some(ChatActivityStatus::Working))
+            );
+            let activity = events[terminal + 1..]
+                .iter()
+                .find_map(|event| match event {
+                    ServerWsMessage::ChatActivityUpdated(message) => Some(message.activity_status),
+                    _ => None,
+                })
+                .expect("committed terminal activity");
+            assert_eq!(activity, Some(ChatActivityStatus::Error));
+            lease.close().unwrap();
         })
         .await;
 }

@@ -12,9 +12,8 @@
 //!   with `Executable not found in $PATH: "name"`, whatever also stopped the
 //!   launch: the name is missing, a candidate is not an executable file, or
 //!   no process can enter the working directory.
-//! - A name with a separator is not searched, and the working directory is
-//!   entered first. A missing path is `ENOENT` with
-//!   `ENOENT: no such file or directory, posix_spawn 'path'`.
+//! - A name with a separator is not searched. Missing and non-executable paths
+//!   report `ENOENT` and `EACCES` respectively, with the failing `posix_spawn`.
 //! - Any other launch failure keeps the operating system's text.
 
 use std::{ffi::OsStr, io};
@@ -23,14 +22,14 @@ use crate::which::which_in;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
-struct MissingExecutable {
+struct LaunchDiagnostic {
     message: String,
     #[source]
     error: io::Error,
 }
 
 /// The failure to report for a process that could not be started with
-/// `binary`: the one Bun reports for an executable it cannot find, or
+/// `binary`: the one Bun reports for an executable it cannot find or run, or
 /// `error` unchanged. A translated error keeps the original OS error as its source.
 pub fn spawn_failure(binary: impl AsRef<OsStr>, error: io::Error) -> io::Error {
     let path = std::env::var_os("PATH");
@@ -47,24 +46,30 @@ pub fn spawn_failure_in(
     let name = binary.to_string_lossy();
     let explicit = binary.as_encoded_bytes().contains(&b'/')
         || cfg!(windows) && binary.as_encoded_bytes().contains(&b'\\');
-    let missing = if explicit {
-        error.kind() == io::ErrorKind::NotFound
+    let (kind, message) = if explicit {
+        let code_and_description = match error.kind() {
+            io::ErrorKind::NotFound => "ENOENT: no such file or directory",
+            #[cfg(unix)]
+            io::ErrorKind::PermissionDenied if error.raw_os_error() == Some(libc::EACCES) => {
+                "EACCES: permission denied"
+            }
+            _ => return error,
+        };
+        (
+            error.kind(),
+            format!("{code_and_description}, posix_spawn '{name}'"),
+        )
     } else {
         let cwd = std::env::current_dir().unwrap_or_default();
-        which_in(binary, path, &cwd).is_none()
+        if which_in(binary, path, &cwd).is_some() {
+            return error;
+        }
+        (
+            io::ErrorKind::NotFound,
+            format!("Executable not found in $PATH: \"{name}\""),
+        )
     };
-    if !missing {
-        return error;
-    }
-    let message = if explicit {
-        format!("ENOENT: no such file or directory, posix_spawn '{name}'")
-    } else {
-        format!("Executable not found in $PATH: \"{name}\"")
-    };
-    io::Error::new(
-        io::ErrorKind::NotFound,
-        MissingExecutable { message, error },
-    )
+    io::Error::new(kind, LaunchDiagnostic { message, error })
 }
 
 #[cfg(test)]

@@ -28,7 +28,7 @@ import {
   type DirectTestAgents,
 } from './garcon-client.js';
 import { GarconProcess } from './garcon-process.js';
-import { ExecutionBackendFixture, executionBackend, type ExecutionBackend } from './execution-backend.js';
+import { ExecutionBackendFixture, executionBackend, type ExecutionBackend, type ExecutorReadiness } from './execution-backend.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ARTIFACT_ROOT = join(REPO_ROOT, 'integration-tests', 'artifacts', 'server');
@@ -55,6 +55,7 @@ export interface IntegrationDirectories {
 
 export interface IntegrationFixtureOptions {
   executionBackend?: ExecutionBackend;
+  executorReadiness?: ExecutorReadiness;
   interceptExecutorConnection?: (url: URL) => Promise<string>;
   projectRoots?: 'shared' | 'separate';
   sharedConfigRoot?: boolean;
@@ -197,6 +198,7 @@ export class IntegrationFixture {
   readonly dirs: IntegrationDirectories;
   readonly executionDirs: IntegrationDirectories;
   readonly #backend: ExecutionBackendFixture;
+  readonly #executorReadiness?: ExecutorReadiness;
   readonly fakeProviders: {
     openAi: FakeOpenAiServer;
     openAiResponses: FakeOpenAiResponsesServer;
@@ -219,6 +221,7 @@ export class IntegrationFixture {
     dirs: IntegrationDirectories;
     executionDirs: IntegrationDirectories;
     backend: ExecutionBackendFixture;
+    executorReadiness?: ExecutorReadiness;
     fakeProviders: IntegrationFixture['fakeProviders'];
     garcon: GarconProcess;
     client: GarconTestClient;
@@ -233,6 +236,7 @@ export class IntegrationFixture {
     this.dirs = input.dirs;
     this.executionDirs = input.executionDirs;
     this.#backend = input.backend;
+    this.#executorReadiness = input.executorReadiness;
     this.fakeProviders = input.fakeProviders;
     this.garcon = input.garcon;
     this.client = input.client;
@@ -301,7 +305,7 @@ export class IntegrationFixture {
         homeDir: dirs.home,
         environment: controllerEnvironment,
         redactEnvironmentValues: options.redactSensitiveDiagnostics,
-      });
+      }, options.executorReadiness);
       client = await GarconTestClient.connect(garcon.baseUrl, {
         authToken: garcon.authToken,
         executorId: backend.executorId,
@@ -348,6 +352,7 @@ export class IntegrationFixture {
         dirs,
         executionDirs,
         backend,
+        executorReadiness: options.executorReadiness,
         fakeProviders,
         garcon,
         client,
@@ -618,7 +623,7 @@ export class IntegrationFixture {
       environment: this.#serverEnvironment,
       redactEnvironmentValues: this.#redactSensitiveDiagnostics,
       port,
-    });
+    }, this.#executorReadiness);
     this.client = await GarconTestClient.connect(this.garcon.baseUrl, {
       authToken: this.garcon.authToken,
       executorId: this.#backend.executorId,

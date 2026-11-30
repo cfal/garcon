@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
+use std::io::ErrorKind;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -343,7 +344,12 @@ async fn write_lines(
         }
         .await;
         if let Err(error) = written {
-            state.fail(&line.id, error.to_string());
+            let message = if error.kind() == ErrorKind::BrokenPipe {
+                "EPIPE: broken pipe, write".to_owned()
+            } else {
+                error.to_string()
+            };
+            state.fail(&line.id, message);
             continue;
         }
         let Some(timeout_ms) = line.timeout_ms else {

@@ -1,0 +1,29 @@
+{
+  "name": "chat-ledger-reload-frozen-prefix",
+  "description": "Explicit Reload after switching away from Direct and back imports only the current native binding, preserves the frozen transcript once, and survives restart under a new view.",
+  "server": {
+    "modelFixture": "openai-sse-ledger",
+    "transcriptViews": { "1000000000000001": "55555555-5555-4555-8555-555555555555" },
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    { "name": "original-view", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "predecessor-run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{original-view.body.transcriptViewId}}", "clientRequestId": "predecessor-run", "clientMessageId": "predecessor-input", "command": "Synthetic predecessor input." } } },
+    { "name": "predecessor-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{predecessor-run.body.turnId}}", "waitForTurnReceipt": true } },
+    { "name": "predecessor-binding", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000001" } },
+    { "name": "switch-away", "http": { "method": "POST", "path": "/api/v1/chats/agent-handoff", "json": { "chatId": "1000000000000001", "clientRequestId": "switch-to-claude", "handoff": { "expectedAgentOwnershipEpoch": "fixture-epoch", "target": { "agentId": "claude", "model": "sonnet" } } } } },
+    { "name": "switch-back", "http": { "method": "POST", "path": "/api/v1/chats/agent-handoff", "json": { "chatId": "1000000000000001", "clientRequestId": "switch-to-direct", "handoff": { "expectedAgentOwnershipEpoch": "{{switch-away.body.chat.agentOwnershipEpoch}}", "target": { "agentId": "direct-openai-compatible", "model": "synthetic", "apiProviderId": "parity_openai", "modelEndpointId": "parity_openai_endpoint", "modelProtocol": "openai-compatible" } } } } },
+    { "name": "current-run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{original-view.body.transcriptViewId}}", "clientRequestId": "current-run", "clientMessageId": "current-input", "command": "Synthetic current input." } } },
+    { "name": "current-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{current-run.body.turnId}}", "waitForTurnReceipt": true } },
+    { "name": "current-binding", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000001" } },
+    { "name": "old-view-page", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{original-view.body.transcriptViewId}}&limit=2" } },
+    { "name": "reload-current-binding", "ws": { "path": "/ws", "send": [{ "type": "chat-reload", "clientRequestId": "reload", "chatId": "1000000000000001" }], "frames": 4 } },
+    { "name": "old-cursor-refused", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{original-view.body.transcriptViewId}}&beforeOrdinal={{old-view-page.body.nextBeforeOrdinal}}" } },
+    { "name": "reloaded-view", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001" } },
+    { "name": "restart-after-reload", "restart": true },
+    { "name": "reloaded-view-after-restart", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{reloaded-view.body.transcriptViewId}}" } }
+  ]
+}

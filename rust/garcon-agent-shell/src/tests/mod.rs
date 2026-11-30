@@ -1,5 +1,7 @@
 //! Ports `server-agents/shell/src/__tests__/integration.test.ts`.
 
+#[cfg(unix)]
+mod store_parity;
 pub(crate) mod support;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};

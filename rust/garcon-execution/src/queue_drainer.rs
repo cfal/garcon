@@ -148,7 +148,11 @@ pub trait QueueDispatchCallbacks {
         chat_id: &str,
         error: &DomainError,
     ) -> ExecutionOperationResult<()>;
-    async fn publish_turn_failed(
+    async fn wait_for_transcript_commit_dispatch(
+        &self,
+        chat_id: &str,
+    ) -> ExecutionOperationResult<()>;
+    fn publish_turn_failed(
         &self,
         chat_id: &str,
         message: &str,
@@ -305,8 +309,9 @@ impl QueueDrainer {
                             )
                             .await?;
                         callbacks
-                            .publish_turn_failed(chat_id, &message, options)
+                            .wait_for_transcript_commit_dispatch(chat_id)
                             .await?;
+                        callbacks.publish_turn_failed(chat_id, &message, options)?;
                         return Ok(());
                     }
                     if admission.input_inserted {
@@ -337,8 +342,9 @@ impl QueueDrainer {
                     entry_id(&result.input)
                 ));
                 callbacks
-                    .publish_turn_failed(chat_id, &failure.to_string(), &options)
+                    .wait_for_transcript_commit_dispatch(chat_id)
                     .await?;
+                callbacks.publish_turn_failed(chat_id, &failure.to_string(), &options)?;
                 continue;
             }
             if !result.inserted {
@@ -483,6 +489,18 @@ impl QueueDrainer {
             "queue: queued turn failed: {chat_id}/{}: {message}",
             entry_id(input)
         ));
+        // Fence the Rust-only commit wait before the original User pause so
+        // its established pause-to-publication behavior does not change.
+        let callbacks = &self.deps.callbacks;
+        callbacks
+            .wait_for_transcript_commit_dispatch(chat_id)
+            .await?;
+        if attempt.is_settled() {
+            return Ok(true);
+        }
+        if attempt.has_terminal_commit() {
+            return Ok(false);
+        }
         if let DequeuedTurnInput::User { entry } = input {
             self.deps
                 .controls
@@ -494,13 +512,10 @@ impl QueueDrainer {
                 )
                 .await?;
         }
-        self.deps
-            .callbacks
-            .publish_turn_failed(chat_id, &message, &options)
-            .await?;
+        callbacks.publish_turn_failed(chat_id, &message, &options)?;
         // Original QueueDrainer retirement rule; the execution API contract keeps it private.
         if !attempt.is_settled() && !self.deps.turn_runner.is_chat_running(chat_id) {
-            self.deps.callbacks.retire_attempt(chat_id, attempt)?;
+            callbacks.retire_attempt(chat_id, attempt)?;
         }
         Ok(matches!(input, DequeuedTurnInput::Control { .. }))
     }
@@ -555,6 +570,7 @@ fn options_for_turn(
             options.created_at = Some(entry.input.created_at.clone());
         }
         DequeuedTurnInput::User { entry } => {
+            options.raw_command.clone_from(&entry.raw_content);
             if let Some(submission) = submission {
                 options.transcript_view_id = Some(submission.transcript_view_id.clone());
                 if let Some(ordinals) = submission
@@ -586,4 +602,29 @@ fn content(input: &DequeuedTurnInput) -> &str {
         DequeuedTurnInput::User { entry } => &entry.content,
         DequeuedTurnInput::Control { entry } => &entry.input.content,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dequeued_surrogate_source_is_carried_to_the_turn_options() {
+    use crate::control_state::StoredQueueEntry;
+    use garcon_contract::queue_state::QueueEntryKind;
+
+    let raw = r#""Shell input \ud801""#;
+    let input = DequeuedTurnInput::User {
+        entry: StoredQueueEntry {
+            id: "entry".into(),
+            content: "Shell input \u{fffd}".into(),
+            raw_content: Some(raw.into()),
+            images: Vec::new(),
+            kind: QueueEntryKind::Turn,
+            revision: 2,
+            status: StoredQueueEntryStatus::Queued,
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+            updated_at: "2026-01-01T00:00:00.000Z".into(),
+            submission: None,
+        },
+    };
+    let options = options_for_turn(RunAgentTurnOptions::default(), &input, &|| "id".into());
+    assert_eq!(options.raw_command.as_deref(), Some(raw));
 }

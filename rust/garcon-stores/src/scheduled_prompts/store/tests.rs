@@ -206,6 +206,43 @@ fn scheduled_prompt(id: &str, schedule: Value) -> ScheduledPrompt {
 }
 
 #[tokio::test]
+async fn scheduled_surrogate_token_survives_store_write_reload_and_claim() {
+    let workspace = tempfile::tempdir().unwrap();
+    let writer = store(&workspace);
+    writer.init().await.unwrap();
+    let mut entry = prompt("surrogate", FIRST);
+    entry.prompt = "Shell source \u{fffd}".into();
+    entry.raw_prompt = Some(r#""Shell source \ud800""#.into());
+    writer.create(entry, 0).await.unwrap();
+    let file = fs::read_to_string(&writer.file_path).await.unwrap();
+    assert!(
+        file.contains(r#""prompt": "Shell source \ud800""#),
+        "{file}"
+    );
+    fs::write(
+        &writer.file_path,
+        file.replacen('{', r#"{"ignored\udc01":true,"#, 1),
+    )
+    .await
+    .unwrap();
+
+    let reopened = store(&workspace);
+    reopened.init().await.unwrap();
+    let saved = reopened.get("surrogate").unwrap();
+    assert_eq!(saved.prompt, "Shell source \u{fffd}");
+    assert_eq!(
+        saved.raw_prompt.as_deref(),
+        Some(r#""Shell source \ud800""#)
+    );
+    let claim = reopened
+        .claim_occurrence("surrogate", FIRST)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.scheduled_prompt.raw_prompt, saved.raw_prompt);
+}
+
+#[tokio::test]
 async fn warns_once_for_ignored_prompt_records_and_reports_the_backup() {
     const WORKSPACE: &str = "GARCON_SCHEDULED_PROMPT_WARNING_TEST_WORKSPACE";
     const KEPT: &str = "synthetic-kept";

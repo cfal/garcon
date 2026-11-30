@@ -13,6 +13,17 @@ pub(super) struct RestartListener {
     task: JoinHandle<()>,
 }
 
+struct HeldTarget<'a> {
+    target: &'a Cell<Option<SocketAddr>>,
+    original: SocketAddr,
+}
+
+impl Drop for HeldTarget<'_> {
+    fn drop(&mut self) {
+        self.target.set(Some(self.original));
+    }
+}
+
 impl RestartListener {
     pub(super) async fn start(address: &str) -> (String, Self) {
         let listener = TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
@@ -49,6 +60,13 @@ impl RestartListener {
 
     pub(super) fn pause(&self) {
         self.target.set(None);
+    }
+
+    pub(super) fn hold(&self) -> impl Drop + '_ {
+        HeldTarget {
+            target: &self.target,
+            original: self.target.take().expect("a live relay target to hold"),
+        }
     }
 
     pub(super) fn point_at(&self, address: &str) {
