@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use garcon_base::{
+    abort_signal::AbortSignal,
     errors::abort_error,
     ticket_error::{TicketDomainError, validate_ticket_input},
 };
@@ -172,8 +173,9 @@ impl TicketCommandController {
     ) -> LedgerResult<String> {
         let value = json!(directory);
         validate_ticket_input(|| ticket_string(&value, "directory"))?;
+        let signal = AbortSignal::from_token(signal.clone());
         Ok(
-            resolve_ticket_project(&self.executors, executor, directory, signal)
+            resolve_ticket_project(&self.executors, executor, directory, &signal)
                 .await?
                 .project,
         )

@@ -44,6 +44,28 @@ const AT: &str = "2026-11-28T09:00:00.000Z";
 const VIEW: &str = "handoff-view";
 const EXECUTOR: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
 
+#[test]
+fn handoff_target_hash_input_retains_lexical_keys_at_the_depth_limit_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let depth = garcon_js::json::MAX_JSON_DEPTH - 2;
+            let open = r#"{"nested":"#.repeat(depth);
+            let close = "}".repeat(depth);
+            let input = format!(r#"{{"2":2,"10":1,"deep":{open}["synthetic",null]{close}}}"#);
+            let value = garcon_js::json::parse(&input).unwrap();
+            let mut stable = String::new();
+            stable_json(&value, &mut stable);
+            assert_eq!(
+                stable,
+                format!(r#"{{"10":1,"2":2,"deep":{open}["synthetic",null]{close}}}"#)
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 struct Offline;
 impl OwnershipAgentDirectory for Offline {
     fn get(&self, _: &str, _: Option<&str>) -> Option<OwnershipAgent> {

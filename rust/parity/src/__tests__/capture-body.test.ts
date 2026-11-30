@@ -92,6 +92,40 @@ test('rejects a line break in a raw header value before sending the request', as
   await expect(captureStep(server, step, placeholders)).rejects.toThrow('Invalid character');
 });
 
+test('captures details once the selected chat has repaired metadata in the public list', async () => {
+  const requests: string[] = [];
+  const chatId = '1000000000000001';
+  const timestamp = '2026-01-03T12:00:00.000Z';
+  const probe = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      requests.push(path);
+      if (path === '/api/v1/chats') {
+        return Response.json({ sessions: [
+          { id: chatId, activity: { lastActivityAt: requests.length === 1 ? null : timestamp } },
+          { id: '1000000000000002', activity: { lastActivityAt: timestamp } },
+        ] });
+      }
+      return Response.json({ chatId, createdAt: timestamp, agentSessionId: 'unexpected-session' });
+    },
+  });
+  try {
+    const origin = `http://127.0.0.1:${probe.port}`;
+    const target = { ...server, port: String(probe.port), origin, baseUrl: origin };
+    const step: ScenarioStep = { name: 'chat-details', http: {
+      method: 'GET', path: `/api/v1/chats/details?chatId=${chatId}`, waitForChatMetadata: true,
+    } };
+    const result = await captureStep(target, step, resolvePlaceholders(target, step, new Map(), new Date()));
+    expect(requests).toEqual(['/api/v1/chats', '/api/v1/chats', '/api/v1/chats/details']);
+    expect(result).toMatchObject({ status: 200, body: { kind: 'json', value: {
+      chatId, createdAt: timestamp, agentSessionId: 'unexpected-session',
+    } } });
+  } finally {
+    probe.stop(true);
+  }
+});
+
 test('malformed JSON traps keep the configured raw content-type fields without adding another', () => {
   const rawHeaders: [string, string][] = [['Content-Type', 'application/json'], ['content-type', 'text/plain']];
   const steps = expandTraps({

@@ -38,7 +38,7 @@ garcon-executor = { workspace = true, features = ["test-support"] }
 garcon-http = { workspace = true, features = ["test-support"] }
 garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-js.workspace = true
-garcon-ledger.workspace = true
+garcon-ledger = { workspace = true, features = ["test-support"] }
 garcon-link = { workspace = true, features = ["test-support"] }
 garcon-runtime = { path = "../garcon-runtime", features = ["test-support"] }
 garcon-stores.workspace = true
@@ -49,5 +49,6 @@ ruzstd = "0.8"
 serde_json.workspace = true
 syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
 tokio-util.workspace = true
 tower-service = "0.3"

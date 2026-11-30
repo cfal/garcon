@@ -200,6 +200,71 @@ fn does_not_index_preamble_application_notices_or_their_titles() {
     assert_eq!(rows[0].row.body, "Synthetic visible answer");
 }
 
+#[tokio::test]
+async fn tlv5_adopt_05_preserves_quarantine_in_frozen_history_but_not_context_search_or_preview() {
+    use garcon_ledger::projection::{frozen_conversation_drafts, preview_messages};
+
+    let fixture = Fixture::new(&["first"]);
+    let quarantine = LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: "Some earlier chat history could not be migrated.".into(),
+            detail: LedgerNoticeDetail::Other(
+                json!({
+                    "type": "carryover-migration-quarantine",
+                    "artifactId": "synthetic-artifact",
+                    "errorCode": "CARRYOVER_PARSE_FAILED",
+                })
+                .into(),
+            ),
+        },
+    };
+    let view = seed(
+        &fixture.store,
+        "first",
+        &[
+            message("Synthetic visible answer"),
+            LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::Notice {
+                    message: "Ordinary durable notice".into(),
+                    detail: LedgerNoticeDetail::Other(json!({"type": "ordinary-notice"}).into()),
+                },
+            },
+            quarantine.clone(),
+        ],
+    );
+    let rows = fixture.store.current_rows("first").unwrap();
+    let frozen = frozen_conversation_drafts(&rows);
+    assert_eq!(frozen.len(), 2);
+    assert_eq!(frozen[0].data, rows[0].data);
+    assert_eq!(frozen[1].data, quarantine.data);
+
+    let context = fixture
+        .controller
+        .deps
+        .ledger
+        .carryover_messages("first", &Default::default(), None)
+        .await
+        .unwrap();
+    let LedgerRowData::ProviderRow { message: answer } = &rows[0].data else {
+        panic!("Expected a provider answer");
+    };
+    assert_eq!(context.as_slice(), std::slice::from_ref(answer));
+
+    let edges = fixture.store.preview_edges("first", &view.view_id).unwrap();
+    let preview = preview_messages(&edges).unwrap();
+    assert_eq!(&preview.first, answer);
+    assert_eq!(&preview.last, answer);
+
+    let search = searchable_rows(rows);
+    assert_eq!(search.len(), 1);
+    assert_eq!(search[0].ordinal, 1);
+    assert_eq!(search[0].row.body, "Synthetic visible answer");
+}
+
 #[test]
 fn keeps_discovery_inter_agent_and_cli_audit_rows_out_of_search() {
     let f = Fixture::new(&["first"]);

@@ -57,3 +57,16 @@ test('assigns placeholders in exchange order rather than callback order', async 
   first.resolve(Response.json({ chatId: firstChat, url: 'http://localhost:4141' }));
   await slow;
 });
+
+test('normalizes only the random suffix of scripted model markers', () => {
+  const trace = new ClientTrace(process.env.GARCON_TEST_TRACE_DIR!, 'http://127.0.0.1:4099', null, (value) => value);
+  trace.receive({
+    type: 'scripted-markers',
+    markers: [
+      `SCRIPTED_OPENCODE_COMPACTION_PROMPT_${'a'.repeat(32)}`,
+      `SCRIPTED_OPENCODE_COMPACTION_SUMMARY_${'b'.repeat(32)}`,
+      `SCRIPTED_CLAUDE_ANSWER_${'c'.repeat(32)}`,
+      `SCRIPTED_OPENCODE_COMPACTION_PROMPT_${'d'.repeat(31)}`,
+    ],
+  });
+});

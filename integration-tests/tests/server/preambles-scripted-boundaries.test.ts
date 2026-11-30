@@ -1,10 +1,19 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type {
+  ChatPreambleSelectionTargetResponse,
+  UpdateChatPreambleSelectionResponse,
+} from '../../../common/chat-preamble-selection-contracts.js';
+import type { AgentHandoffCommandRequest } from '../../../common/chat-command-contracts.js';
+import { renderPreamblePrefix } from '../../../common/preamble-prefix.js';
+import type {
   PreambleDefinitionInput,
   PreamblesMutationResponse,
   PreamblesSnapshot,
 } from '../../../common/preambles.js';
+import { userContents } from '../../support/chat-assertions.js';
+import { expectedCarriedInput } from '../../support/carried-context.js';
 import { claudeText } from '../../support/fake-claude-model.js';
+import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { forkAfterSourceSettles } from '../../support/fork-test-support.js';
 import type { ChatMessagesPage } from '../../support/garcon-client.js';
@@ -28,6 +37,15 @@ import {
   startScriptedCodexTestEnvironment,
   type ScriptedCodexTestEnvironment,
 } from '../../support/scripted-codex.js';
+import {
+  openCodeNativeSession,
+  readOpenCodeSessionRows,
+  scriptedOpenCodeRunRequest,
+  scriptedOpenCodeStartRequest,
+  startScriptedOpenCodeTestEnvironment,
+  type ScriptedOpenCodeTestEnvironment,
+} from '../../support/scripted-opencode.js';
+import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
 const PREAMBLE_BODY = 'SYNTHETIC_SCRIPTED_PROVIDER_PREAMBLE_BODY';
 const PREAMBLE_BODY_TEMPLATE = `${PREAMBLE_BODY} for {{chat_id}}; literal \\{{chat_id}}`;
@@ -257,18 +275,282 @@ describe('scripted provider preamble boundaries', () => {
   }, 180_000);
 });
 
-async function createGlobalPreamble(fixture: IntegrationFixture): Promise<void> {
-  const preamble: PreambleDefinitionInput = {
+describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamble boundaries', () => {
+  test('[TLV5-PREAMBLE.03-OPENCODE-SCRIPTED-01] applies ordered OpenCode preambles once after a blocked boundary input', async () => {
+    await withOpenCodePreambleFixture(async (fixture, { model }) => {
+      const defaultId = await createGlobalPreamble(fixture);
+      const manualTitle = 'Manual OpenCode instructions';
+      const manualBody = 'SYNTHETIC_MANUAL_OPENCODE_BODY';
+      const manualId = await createGlobalPreamble(fixture, {
+        enabled: false,
+        title: manualTitle,
+        content: `${manualBody} for {{chat_id}}`,
+        scope: { type: 'global' },
+      });
+      const chatId = fixture.newChatId();
+      const slash = '/help';
+      const start = scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: slash,
+      });
+      const blocked = { status: 422, body: { errorCode: 'PREAMBLE_SLASH_COMMAND_BLOCKED' } };
+      await expect(fixture.client.startChat(start)).rejects.toMatchObject(blocked);
+      const empty = await fixture.client.getMessages(chatId);
+      expect(userContents(empty.messages)).toEqual([]);
+      expect(applicationTitles(empty)).toEqual([]);
+      expect(model.requests()).toHaveLength(0);
+
+      const run = async (command: string, reply: string) => {
+        const index = model.requests().length;
+        model.scriptTurn([chatCompletionsText(reply)]);
+        const cursor = fixture.client.markEvents();
+        const turn = await fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId, command }));
+        await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+        const request = model.requests()[index];
+        if (!request) throw new Error(`No OpenCode model request for ${command}.`);
+        return request.lastUserText;
+      };
+      const first = 'OpenCode initial preamble input';
+      const firstText = await run(first, 'OpenCode initial preamble reply');
+      expectPrefixedPrompt(firstText, first, chatId);
+      expect(firstText).not.toContain(manualBody);
+
+      const target = await fixture.client.get<ChatPreambleSelectionTargetResponse>(
+        `/api/v1/chats/preambles?chatId=${chatId}`,
+      );
+      expect(target.selection.orderedPreambleIds).toEqual([defaultId]);
+      const saved = await fixture.client.put<UpdateChatPreambleSelectionResponse>('/api/v1/chats/preambles', {
+        chatId,
+        transcriptViewId: target.transcriptViewId,
+        clientRequestId: crypto.randomUUID(),
+        clientMessageId: crypto.randomUUID(),
+        expectedRevision: target.selection.revision,
+        orderedPreambleIds: [manualId, defaultId],
+      });
+      expect(saved.projection.eligiblePreambles).toEqual([
+        { id: manualId, title: manualTitle }, { id: defaultId, title: PREAMBLE_TITLE },
+      ]);
+      const beforeBlocked = await fixture.client.getMessages(chatId);
+      await expect(fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId, command: slash })))
+        .rejects.toMatchObject(blocked);
+      expect((await fixture.client.getMessages(chatId)).messages).toEqual(beforeBlocked.messages);
+      expect(model.requests()).toHaveLength(1);
+
+      const currentTitle = 'Updated manual OpenCode instructions';
+      const currentBody = 'SYNTHETIC_UPDATED_OPENCODE_BODY';
+      const catalog = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
+      await fixture.client.put<PreamblesMutationResponse>('/api/v1/preambles', {
+        expectedRevision: catalog.revision,
+        id: manualId,
+        preamble: {
+          enabled: false,
+          title: currentTitle,
+          content: `${currentBody} for {{chat_id}}`,
+          scope: { type: 'global' },
+        },
+      });
+      const selected = 'OpenCode selection boundary input';
+      const selectedText = await run(selected, 'OpenCode selection boundary reply');
+      expectPrefixedPrompt(selectedText, selected, chatId);
+      expect(selectedText).not.toContain(manualBody);
+      expect(selectedText).toContain(`${currentBody} for ${chatId}`);
+      expect(selectedText.indexOf(currentBody)).toBeLessThan(selectedText.indexOf(PREAMBLE_BODY));
+      const ordinary = 'OpenCode ordinary input after selection';
+      expect(await run(ordinary, 'OpenCode ordinary reply')).toBe(ordinary);
+      const history = await fixture.client.getMessages(chatId);
+      expect(userContents(history.messages)).toEqual([first, selected, ordinary]);
+      expect(applicationTitles(history)).toEqual([[PREAMBLE_TITLE], [currentTitle, PREAMBLE_TITLE]]);
+      expectApplicationImmediatelyBefore(history, first);
+      expectApplicationImmediatelyBefore(history, selected, [currentTitle, PREAMBLE_TITLE]);
+      expect(JSON.stringify(history)).not.toContain(PREAMBLE_BODY);
+      expect(JSON.stringify(history)).not.toContain(manualBody);
+      expect(JSON.stringify(history)).not.toContain(currentBody);
+    });
+  }, 120_000);
+
+  test('[TLV5-PREAMBLE.04-OPENCODE-SCRIPTED-01] reconstructs preamble receipts from real OpenCode history on reload and fork', async () => {
+    await withOpenCodePreambleFixture(async (fixture, { model }) => {
+      await createGlobalPreamble(fixture);
+      const chatId = fixture.newChatId();
+      const first = 'OpenCode visible source input';
+      const reply = 'OpenCode visible source reply';
+      model.scriptTurn([chatCompletionsText(reply)]);
+      const cursor = fixture.client.markEvents();
+      const start = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: first,
+      }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: start.turnId, marker: reply, afterIndex: cursor });
+      const source = await openCodeNativeSession(fixture, chatId);
+      const sourcePrompt = model.requests()[0]?.lastUserText;
+      expectPrefixedPrompt(sourcePrompt, first, chatId);
+      expect(readOpenCodeSessionRows(source).parts.map(({ data }) => data.text)).toContain(sourcePrompt);
+
+      const receipts = (target: string) => probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, target))
+        .filter(({ kind }) => kind === 'user-input')
+        .map(({ value }) => ({ boundary: value.preambleBoundary, receipt: value.preamblePrefixReceipt }));
+      const initialReceipts = receipts(chatId);
+      expect(initialReceipts).toEqual([{
+        boundary: expect.any(Object),
+        receipt: expect.objectContaining({ format: 'preamble-v1', sha256: expect.stringMatching(/^[0-9a-f]{64}$/) }),
+      }]);
+
+      const assertHistory = async (target: string, prompts: string[]) => {
+        const history = await fixture.client.getMessages(target);
+        expect(userContents(history.messages)).toEqual(prompts);
+        expect(applicationTitles(history)).toEqual(prompts.map(() => [PREAMBLE_TITLE]));
+        for (const prompt of prompts) expectApplicationImmediatelyBefore(history, prompt);
+        expect(JSON.stringify(history)).not.toContain(PREAMBLE_BODY);
+        return history.transcriptViewId;
+      };
+      const sourceView = await assertHistory(chatId, [first]);
+      await reloadUntilNativeContains(fixture, chatId, reply);
+      expect(await assertHistory(chatId, [first])).not.toBe(sourceView);
+      expect(receipts(chatId)).toEqual(initialReceipts);
+
+      const forkId = fixture.newChatId();
+      await forkAfterSourceSettles(fixture, chatId, forkId);
+      const fork = await openCodeNativeSession(fixture, forkId);
+      expect(fork.agentSessionId).not.toBe(source.agentSessionId);
+      expect(readOpenCodeSessionRows(fork).parts.map(({ data }) => data.text)).toContain(sourcePrompt);
+      await assertHistory(forkId, [first]);
+      expect(receipts(forkId)).toEqual(initialReceipts);
+
+      const second = 'OpenCode visible fork input';
+      const forkReply = 'OpenCode visible fork reply';
+      model.scriptTurn([chatCompletionsText(forkReply)]);
+      const forkCursor = fixture.client.markEvents();
+      const resumed = await fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId: forkId, command: second }));
+      await waitForVisibleResponse({ fixture, chatId: forkId, turnId: resumed.turnId, marker: forkReply, afterIndex: forkCursor });
+      expectPrefixedPrompt(model.requests()[1]?.lastUserText, second, forkId);
+      const forkView = await assertHistory(forkId, [first, second]);
+      const forkReceipts = receipts(forkId);
+      expect(forkReceipts).toHaveLength(2);
+      expect(forkReceipts[1]?.receipt).not.toEqual(initialReceipts[0]?.receipt);
+      await reloadUntilNativeContains(fixture, forkId, forkReply);
+      expect(await assertHistory(forkId, [first, second])).not.toBe(forkView);
+      expect(receipts(forkId)).toEqual(forkReceipts);
+      await assertHistory(chatId, [first]);
+    });
+  }, 120_000);
+
+  test('[TLV5-PREAMBLE.09-OPENCODE-SCRIPTED-01] [TLV5-FORK.04-OPENCODE-SCRIPTED-01] delivers inherited preambles and only the selected frozen history to OpenCode', async () => {
+    await withOpenCodePreambleFixture(async (fixture, { model, agentModel }) => {
+      const bodyA = 'SYNTHETIC_INHERITED_PREAMBLE_A';
+      const bodyB = 'SYNTHETIC_INHERITED_PREAMBLE_B';
+      const firstId = await createGlobalPreamble(fixture, {
+        enabled: true, title: 'First inherited instruction', content: `${bodyA} for {{chat_id}}`, scope: { type: 'global' },
+      });
+      const secondId = await createGlobalPreamble(fixture, {
+        enabled: true, title: 'Second inherited instruction', content: `${bodyB} for {{chat_id}}`, scope: { type: 'global' },
+      });
+      const prefix = (chatId: string) => renderPreamblePrefix([`${bodyB} for ${chatId}`, `${bodyA} for ${chatId}`]);
+      const sourceChatId = fixture.newChatId();
+      const direct = fixture.directAgents.openAi;
+      const early = 'Synthetic source input included in the fork';
+      const late = 'Synthetic source input excluded by the fork cursor';
+      const initialCursor = fixture.client.markEvents();
+      const initial = await fixture.client.startDirectChat({
+        chatId: sourceChatId, content: early, projectPath: fixture.dirs.project, agent: direct, orderedPreambleIds: [],
+      });
+      await waitForVisibleResponse({ fixture, chatId: sourceChatId, turnId: initial.turnId, marker: `echo:${early}`, afterIndex: initialCursor });
+      const sourcePage = await fixture.client.getMessages(sourceChatId);
+      const cutoff = sourcePage.messages.find(({ message }) => message.type === 'assistant-message')?.ordinal;
+      if (cutoff === undefined) throw new Error('Expected a fork cursor at the first source reply.');
+      const lateCursor = fixture.client.markEvents();
+      const extra = await fixture.client.runDirectChat({ chatId: sourceChatId, content: late, agent: direct });
+      await waitForVisibleResponse({ fixture, chatId: sourceChatId, turnId: extra.turnId, marker: `echo:${late}`, afterIndex: lateCursor });
+
+      const selection = await fixture.client.get<ChatPreambleSelectionTargetResponse>(`/api/v1/chats/preambles?chatId=${sourceChatId}`);
+      await fixture.client.put<UpdateChatPreambleSelectionResponse>('/api/v1/chats/preambles', {
+        chatId: sourceChatId,
+        transcriptViewId: sourcePage.transcriptViewId,
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        expectedRevision: selection.selection.revision, orderedPreambleIds: [secondId, firstId],
+      });
+      const source = (await fixture.client.listChats()).sessions.find(({ id }) => id === sourceChatId);
+      if (!source) throw new Error('Source chat was not registered.');
+      await fixture.client.post('/api/v1/chats/agent-handoff', {
+        chatId: sourceChatId,
+        clientRequestId: crypto.randomUUID(),
+        handoff: {
+          expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
+          target: { agentId: 'opencode', model: agentModel, permissionMode: 'bypassPermissions', thinkingMode: 'none' },
+        },
+      } satisfies AgentHandoffCommandRequest);
+
+      const forkId = fixture.newChatId();
+      await fixture.client.forkChat({
+        sourceChatId, chatId: forkId, transcriptViewId: sourcePage.transcriptViewId,
+        upToOrdinal: cutoff, allowHandoffFork: true,
+      });
+      const fullSource = [early, `echo:${early}`, late, `echo:${late}`];
+      const proveFirstPrompt = async (
+        chatId: string,
+        command: string,
+        history: readonly string[],
+        start: () => Promise<{ turnId?: string }>,
+      ) => {
+        const index = model.markRequests();
+        const cursor = fixture.client.markEvents();
+        const reply = `Synthetic OpenCode reply for ${command}`;
+        model.scriptTurn([chatCompletionsText(reply)]);
+        const turn = await start();
+        await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+        const requests = model.requestsSince(index);
+        expect(requests).toHaveLength(1);
+        expect(requests[0]?.lastUserText).toBe(expectedCarriedInput(history, `${prefix(chatId)}${command}`));
+      };
+      const forkPrompt = 'Synthetic first input to the frozen fork';
+      await proveFirstPrompt(forkId, forkPrompt, fullSource.slice(0, 2), () =>
+        fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId: forkId, command: forkPrompt })));
+
+      const continuationId = fixture.newChatId();
+      const continuationPrompt = 'Synthetic first input to the continuation';
+      await proveFirstPrompt(continuationId, continuationPrompt, fullSource, () =>
+        fixture.client.post<{ turnId?: string }>('/api/v1/chats/handoff-run', {
+          sourceChatId, chatId: continuationId, command: continuationPrompt,
+          clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        }));
+
+      const sourcePrompt = 'Synthetic first input to the switched owner';
+      await proveFirstPrompt(sourceChatId, sourcePrompt, fullSource, () =>
+        fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId: sourceChatId, command: sourcePrompt })));
+    });
+  }, 120_000);
+});
+
+async function withOpenCodePreambleFixture(
+  run: (fixture: IntegrationFixture, environment: ScriptedOpenCodeTestEnvironment) => Promise<void>,
+): Promise<void> {
+  const environment = startScriptedOpenCodeTestEnvironment();
+  try {
+    await withIntegrationFixture('preambles-scripted-opencode', (fixture) => run(fixture, environment), {
+      resolveServerEnvironment: environment.resolveServerEnvironment,
+      prepareWorkspace: environment.prepareWorkspace,
+      afterGarconStop: environment.afterGarconStop,
+      extraDiagnostics: environment.extraDiagnostics,
+    });
+  } finally {
+    environment.dispose();
+  }
+}
+
+async function createGlobalPreamble(
+  fixture: IntegrationFixture,
+  preamble: PreambleDefinitionInput = {
     enabled: true,
     title: PREAMBLE_TITLE,
     content: PREAMBLE_BODY_TEMPLATE,
     scope: { type: 'global' },
-  };
+  },
+): Promise<string> {
   const catalog = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
-  await fixture.client.post<PreamblesMutationResponse>('/api/v1/preambles', {
+  const { snapshot } = await fixture.client.post<PreamblesMutationResponse>('/api/v1/preambles', {
     expectedRevision: catalog.revision,
     preamble,
   });
+  const added = snapshot.preambles.find(({ title }) => title === preamble.title);
+  if (!added) throw new Error(`Preamble was not created: ${preamble.title}`);
+  return added.id;
 }
 
 function applicationTitles(snapshot: ChatMessagesPage): string[][] {
@@ -282,6 +564,7 @@ function applicationTitles(snapshot: ChatMessagesPage): string[][] {
 function expectApplicationImmediatelyBefore(
   snapshot: ChatMessagesPage,
   userContent: string,
+  titles: string[] = [PREAMBLE_TITLE],
 ): void {
   const userIndex = snapshot.messages.findIndex(({ message }) => (
     message.type === 'user-message' && message.content === userContent
@@ -291,7 +574,7 @@ function expectApplicationImmediatelyBefore(
     type: 'transcript-notice',
     detail: {
       type: 'preamble-application',
-      preambles: [{ title: PREAMBLE_TITLE }],
+      preambles: titles.map((title) => ({ title })),
     },
   });
 }

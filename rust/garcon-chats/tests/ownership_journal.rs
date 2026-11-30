@@ -21,7 +21,11 @@ use garcon_chats::{
         AgentOwnershipJournalFileV5, HandoffPhase, HandoffSource, ResolvedAgentHandoffTarget,
         TranscriptWatermark,
     },
-    store::{ChatRegistry, ChatRegistryPatch, NewChatRegistryEntry, RegistryWriteFailure},
+    registry_contracts::ChatRegistrySnapshot,
+    store::{
+        ChatRegistry, ChatRegistryOptions, ChatRegistryPatch, NewChatRegistryEntry,
+        RegistryWriteFailure, RegistryWriter,
+    },
 };
 use garcon_contract::{
     agent_integration::{AgentSettingDescriptor, AgentSettingsEnvelope},
@@ -313,7 +317,7 @@ async fn handoff_decisions_use_the_real_writers_in_both_directions() {
         add(&registry_native, A, None, "source-epoch");
         registry_native.flush().await.unwrap();
         let clock = ManualClock::new(date_parse(original["intent"]["createdAt"].as_str().unwrap()).unwrap());
-        let native = AgentOwnershipJournal::open(rust_dir.path(), registry_native, directory, ledger.clone(), Rc::new(|_| true), OwnershipJournalOptions { clock: Rc::new(clock), ..Default::default() }).await.unwrap();
+        let native = AgentOwnershipJournal::open(rust_dir.path(), registry_native, directory.clone(), ledger.clone(), Rc::new(|_| true), OwnershipJournalOptions { clock: Rc::new(clock), ..Default::default() }).await.unwrap();
         let first = native.decide_handoff(decision(A)).await.unwrap();
         assert_eq!(native.decide_handoff(decision(A)).await.unwrap(), first);
         assert_eq!(read(rust_dir.path()).await, original["decided"].as_str().unwrap());
@@ -322,15 +326,23 @@ async fn handoff_decisions_use_the_real_writers_in_both_directions() {
 
         let applied = read_bun.apply_handoff_decision(HANDOFF).await.unwrap();
         assert!(matches_handoff_target(Some(&applied.entry), &first));
+        assert_eq!(applied.entry.executor_id.as_deref(), Some(EXECUTOR));
+        assert_eq!(applied.entry.project_path, "/worker/project");
         assert!(applied.entry.agent_session_id.is_none());
+        assert!(applied.entry.native_session.is_none());
+        assert!(applied.entry.native_seed_receipt.is_none());
+        assert!(applied.entry.carry_over_segments.is_empty());
         assert!(matches!(applied.entry.pending_preamble_boundary, Some(PendingPreambleBoundary::AgentSwitch { ownership_epoch }) if ownership_epoch == "target-epoch"));
         assert_eq!(applied.entry.preamble_selection.revision, 3);
         assert_eq!(read(bun_dir.path()).await, from_rust["applied"].as_str().unwrap());
         assert_eq!(tokio::fs::read_to_string(registry_read.path()).await.unwrap(), from_rust["registryBytes"].as_str().unwrap());
+        directory.online.borrow_mut().insert("local".into());
         read_bun.complete_handoff(HANDOFF).await.unwrap();
         assert_eq!(read(bun_dir.path()).await, from_rust["completed"].as_str().unwrap());
         assert_eq!(read(bun_dir.path()).await, EMPTY);
         assert!(!read_bun.references_executor(EXECUTOR));
+        assert!(!read_bun.blocks_executor_removal(EXECUTOR));
+        assert!(directory.native.releases.borrow().is_empty());
         assert!(ledger.calls.borrow().is_empty());
     }).await;
 }
@@ -524,6 +536,27 @@ async fn offline_delete_journals_round_trip_both_writers_and_retire_without_reta
             assert_eq!(read(bun_dir.path()).await, bytes);
             assert!(read_bun.references_executor(EXECUTOR));
             assert!(!read_bun.blocks_executor_removal(EXECUTOR));
+            let restarted = workspace();
+            tokio::fs::copy(bun_dir.path().join(FILE), restarted.path().join(FILE))
+                .await
+                .unwrap();
+            let restart_registry = ChatRegistry::open(restarted.path()).await.unwrap();
+            agents.online.borrow_mut().insert("local".into());
+            let forgotten = AgentOwnershipJournal::open(
+                restarted.path(),
+                restart_registry,
+                agents.clone(),
+                ledger.clone(),
+                Rc::new(|id| id == "local"),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            forgotten.wait_for_provider_cleanup().await;
+            assert_eq!(read(restarted.path()).await, EMPTY);
+            assert!(!forgotten.references_executor(EXECUTOR));
+            assert!(agents.native.releases.borrow().is_empty());
+
             read_bun.retire_removed_executor(EXECUTOR).await.unwrap();
             assert!(read_bun.has_pending(A));
             configured.set(false);
@@ -532,7 +565,80 @@ async fn offline_delete_journals_round_trip_both_writers_and_retire_without_reta
             assert_eq!(read(bun_dir.path()).await, EMPTY);
             assert!(!read_bun.has_pending(A));
             assert!(agents.native.releases.borrow().is_empty());
-            assert_eq!(*ledger.calls.borrow(), [A, A]);
+            assert_eq!(*ledger.calls.borrow(), [A, A, A]);
+        })
+        .await;
+}
+
+#[derive(Default)]
+struct GatedRegistryWriter(RefCell<Option<DeleteGate>>);
+
+#[async_trait(?Send)]
+impl RegistryWriter for GatedRegistryWriter {
+    async fn write(
+        &self,
+        path: &Path,
+        snapshot: &ChatRegistrySnapshot,
+    ) -> Result<(), RegistryWriteFailure> {
+        let gate = self.0.borrow_mut().take();
+        if let Some((entered, proceed)) = gate {
+            entered.send(()).unwrap();
+            proceed.await.unwrap();
+        }
+        RegistryWriter::write(&JsonFileStore::default(), path, snapshot).await
+    }
+}
+
+#[tokio::test]
+async fn retains_offline_cleanup_without_blocking_executor_removal_after_registry_flush() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let writer = Rc::new(GatedRegistryWriter::default());
+            let registry = ChatRegistry::open_with_options(
+                directory.path(),
+                ChatRegistryOptions {
+                    writer: writer.clone(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            add(&registry, A, Some(EXECUTOR), "source-epoch");
+            registry.flush().await.unwrap();
+            let configured = Rc::new(Cell::new(true));
+            let journal = AgentOwnershipJournal::open(
+                directory.path(),
+                registry,
+                Rc::new(Directory::default()),
+                Rc::new(Ledger::default()),
+                {
+                    let configured = configured.clone();
+                    Rc::new(move |_| configured.get())
+                },
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            let (entered, wait) = oneshot::channel();
+            let (release, proceed) = oneshot::channel();
+            writer.0.replace(Some((entered, proceed)));
+            let owner = journal.clone();
+            let deleting = tokio::task::spawn_local(async move { owner.delete(A).await });
+            wait.await.unwrap();
+            assert!(journal.blocks_executor_removal(EXECUTOR));
+            let prepared: Opaque = from_str(&read(directory.path()).await).unwrap();
+            assert_eq!(prepared["ownershipIntents"][0]["phase"], "prepared");
+            release.send(()).unwrap();
+            deleting.await.unwrap().unwrap();
+            journal.wait_for_provider_cleanup().await;
+            assert!(journal.references_executor(EXECUTOR));
+            assert!(!journal.blocks_executor_removal(EXECUTOR));
+            journal.retire_removed_executor(EXECUTOR).await.unwrap();
+            assert!(journal.has_pending(A));
+            configured.set(false);
+            journal.retire_removed_executor(EXECUTOR).await.unwrap();
+            assert_eq!(read(directory.path()).await, EMPTY);
         })
         .await;
 }
@@ -565,7 +671,7 @@ impl OwnershipJournalWriter for FaultWriter {
             proceed.await.unwrap();
         }
         if fault != Some(false) {
-            JsonFileStore::default().write(path, journal).await?;
+            OwnershipJournalWriter::write(&JsonFileStore::default(), path, journal).await?;
         }
         match fault {
             Some(renamed) => Err(RegistryWriteFailure {
@@ -630,6 +736,7 @@ async fn an_ambiguous_intent_holds_references_and_retries_the_identical_candidat
                 !journal.has_pending(A),
                 "unconfirmed candidate was published"
             );
+            assert!(journal.find_handoff(A, "fixture").is_none());
             assert!(journal.blocks_executor_removal(EXECUTOR));
             assert_eq!(references.get(), 1);
             assert_eq!(registry.get_chat(A).unwrap().agent_id, "codex");
@@ -682,6 +789,13 @@ async fn provider_release_does_not_delay_other_controller_deletes_or_touch_recre
             .unwrap();
             journal.delete(A).await.unwrap();
             started.await.unwrap();
+            assert!(!registry.has_chat(A));
+            assert_eq!(*ledger.calls.borrow(), [A]);
+            let persisted: Opaque = from_str(&read(directory.path()).await).unwrap();
+            assert_eq!(
+                persisted["ownershipIntents"][0]["phase"],
+                "registry-removed"
+            );
             add(&registry, A, Some(EXECUTOR), "replacement");
             journal.delete(B).await.unwrap();
             assert_eq!(*ledger.calls.borrow(), [A, B]);
@@ -750,6 +864,120 @@ async fn failed_ledger_retirement_blocks_executor_removal_until_startup_recovers
             assert_eq!(read(directory.path()).await, EMPTY);
             assert_eq!(*ledger.calls.borrow(), [A, A]);
             assert!(agents.native.releases.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retains_failed_ledger_cleanup_from_each_recovered_delete_phase() {
+    LocalSet::new()
+        .run_until(async {
+            for phase in ["prepared", "registry-removed"] {
+                let directory = workspace();
+                let original = bun(directory.path(), "write-delete");
+                let mut durable: serde_json::Value =
+                    from_str(original["file"].as_str().unwrap()).unwrap();
+                durable["ownershipIntents"][0]["phase"] = json!(phase);
+                let file = directory.path().join(FILE);
+                let bytes = garcon_js::json::to_vec(&durable).unwrap();
+                tokio::fs::write(&file, &bytes).await.unwrap();
+
+                let agents = Rc::new(Directory::default());
+                agents.online.borrow_mut().insert("local".into());
+                let ledger = Rc::new(Ledger::default());
+                ledger.fail.set(true);
+                let configured = Rc::new(Cell::new(true));
+                let executor_configured: Rc<dyn Fn(&str) -> bool> = {
+                    let configured = configured.clone();
+                    Rc::new(move |id| id == "local" || configured.get())
+                };
+                let open = async || {
+                    AgentOwnershipJournal::open(
+                        directory.path(),
+                        ChatRegistry::open(directory.path()).await.unwrap(),
+                        agents.clone(),
+                        ledger.clone(),
+                        executor_configured.clone(),
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap()
+                };
+                let journal = open().await;
+                assert!(journal.blocks_executor_removal(EXECUTOR), "{phase}");
+                configured.set(false);
+                journal.retire_removed_executor(EXECUTOR).await.unwrap();
+                assert_eq!(tokio::fs::read(&file).await.unwrap(), bytes, "{phase}");
+                assert_eq!(*ledger.calls.borrow(), [A]);
+                assert!(agents.native.releases.borrow().is_empty());
+                journal.drain().await;
+
+                ledger.fail.set(false);
+                let restarted = open().await;
+                restarted.wait_for_provider_cleanup().await;
+                assert_eq!(*ledger.calls.borrow(), [A, A]);
+                assert_eq!(read(directory.path()).await, EMPTY);
+                assert!(agents.native.releases.borrow().is_empty());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retries_only_the_ready_executor_native_cleanup_with_or_without_restart() {
+    LocalSet::new()
+        .run_until(async {
+            for restart in [false, true] {
+                let directory = workspace();
+                let registry = ChatRegistry::open(directory.path()).await.unwrap();
+                add(&registry, A, Some(EXECUTOR), "source-epoch");
+                add(&registry, B, Some(OTHER_EXECUTOR), "source-epoch");
+                registry.flush().await.unwrap();
+                let agents = Rc::new(Directory::default());
+                let ledger = Rc::new(Ledger::default());
+                let open = async |registry| {
+                    AgentOwnershipJournal::open(
+                        directory.path(),
+                        registry,
+                        agents.clone(),
+                        ledger.clone(),
+                        Rc::new(|_| true),
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap()
+                };
+                let mut journal = open(registry).await;
+                journal.delete(A).await.unwrap();
+                journal.delete(B).await.unwrap();
+                journal.wait_for_provider_cleanup().await;
+                if restart {
+                    journal.drain().await;
+                    journal = open(ChatRegistry::open(directory.path()).await.unwrap()).await;
+                    journal.wait_for_provider_cleanup().await;
+                }
+                assert!(agents.native.releases.borrow().is_empty());
+                assert!(journal.has_pending(A));
+                assert!(journal.has_pending(B));
+                let ledger_deletes = ledger.calls.borrow().clone();
+                agents.online.borrow_mut().insert(EXECUTOR.into());
+                let (left, right) = tokio::join!(
+                    journal.retry_provider_cleanup(EXECUTOR),
+                    journal.retry_provider_cleanup(EXECUTOR),
+                );
+                left.unwrap();
+                right.unwrap();
+                {
+                    let releases = agents.native.releases.borrow();
+                    assert_eq!(releases.len(), 1, "restart={restart}");
+                    assert_eq!(releases[0].request.chat.chat_id, A);
+                }
+                assert!(!journal.has_pending(A));
+                assert!(journal.has_pending(B));
+                assert!(!journal.references_executor(EXECUTOR));
+                assert!(journal.references_executor(OTHER_EXECUTOR));
+                assert_eq!(*ledger.calls.borrow(), ledger_deletes);
+            }
         })
         .await;
 }
@@ -979,13 +1207,15 @@ async fn only_empty_earlier_journals_are_adopted_and_corrupt_files_are_kept() {
             .await
             .unwrap();
             assert!(journal.pending_handoffs().is_empty());
+            assert!(!journal.has_pending(A));
             assert_eq!(read(directory.path()).await, earlier);
+            let original = workspace();
+            let persisted = bun(original.path(), "write-handoff");
+            let old_decision = json!({"version":3,"ownershipIntents":[persisted["intent"]]});
+            let old_decision = garcon_js::json::to_string(&old_decision).unwrap();
             for (raw, expected) in [
                 ("{broken", "agent-ownership-journal.json is not valid JSON"),
-                (
-                    r#"{"version":3,"ownershipIntents":[{}]}"#,
-                    "Invalid agent ownership journal",
-                ),
+                (old_decision.as_str(), "Invalid agent ownership journal"),
             ] {
                 tokio::fs::write(&file, raw).await.unwrap();
                 let Err(error) = AgentOwnershipJournal::open(

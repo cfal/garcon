@@ -145,7 +145,7 @@ where control dispatch or queue ownership is tested at its own boundary.
 | drops stale-view controls before receipt admission (${receipt === null ? 'null' : 'received'} receipt) | `coordinatorTrace#10` (`stale`) and `drops_a_stale_view_control_without_a_receipt_before_dispatch`. |
 | preserves a control entry when view validation fails with a storage error | `tests/support/coordinator_control_queue.rs::preserves_a_control_entry_when_view_validation_fails_with_a_storage_error`. |
 | continues the control lane after dispatch failure without pausing the user queue | `tests/support/coordinator_control_queue.rs::continues_the_control_lane_after_dispatch_failure_without_pausing_the_user_queue`. |
-| [TLV5-CHAT-ID-DISCOVERY.04-CORE-HIDDEN-RUN-UNIT-01] schedules a control turn without admitting user input | `coordinatorTrace#5` (`hidden`); `hidden_control_run_uses_a_client_message_identity_without_admitting_user_input` also pins transcript identity. |
+| [TLV5-CHAT-ID-DISCOVERY.04-CORE-HIDDEN-RUN-UNIT-01] schedules a control turn without admitting user input | `coordinatorTrace#5` (`hidden`); `hidden_control_run_uses_command_and_submission_identity_without_admitting_user_input` also pins launch identity. |
 | rejects a hidden control run when the project is unavailable and releases ownership | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, project case. |
 | releases hidden control ownership when run options cannot be resolved | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, run options case. |
 | blocks hidden control delivery when pause state exists without entries | `coordinatorTrace#6` (`hidden-paused`). |

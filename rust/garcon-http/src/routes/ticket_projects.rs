@@ -9,11 +9,10 @@ use garcon_contract::{
     ticket_validation::{ticket_record, ticket_string},
 };
 use garcon_execution::{executor_manager::ExecutorManager, ticket_project::resolve_ticket_project};
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_stores::tickets::errors::ticket_error;
 use http::{Method, StatusCode};
 use serde_json::Value;
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
@@ -32,8 +31,8 @@ pub fn create_ticket_project_routes(executors: Rc<ExecutorManager>) -> RouteMap<
             async move {
                 let result: RouteResult = async {
                     require_ticket_principal(&context)?;
-                    let signal = request.body().cancellation().clone();
-                    check_cancellation(&signal)?;
+                    let signal = AbortSignal::from_token(request.body().cancellation().clone());
+                    signal.throw_if_aborted()?;
                     let raw = read_ticket_body(&mut request).await?;
                     let directory = validate_ticket_input(|| {
                         let input = ticket_record(&raw, &["directory", "executorId"])?;
@@ -58,11 +57,4 @@ pub fn create_ticket_project_routes(executors: Rc<ExecutorManager>) -> RouteMap<
         "/api/v1/tickets/project-default".into(),
         [(Method::POST, post)].into(),
     )])
-}
-
-fn check_cancellation(signal: &CancellationToken) -> ExecutorResult<()> {
-    if signal.is_cancelled() {
-        return Err("The operation was aborted.".into());
-    }
-    Ok(())
 }
