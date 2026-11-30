@@ -1,10 +1,13 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
+import type { ChatSnapshotResponse } from '../../../common/chat-snapshot.js';
 import { ToolResultMessage } from '../../../common/chat-types.js';
 import type { TranscriptMessage } from '../../../common/chat-view.js';
 import type { JsonValue } from '../../../common/json.js';
+import { isCompleteTranscriptAnchorResponse, parseTranscriptAnchorResponse } from '../../../common/transcript-anchor-page.js';
 import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
-import { runCli, withCliFixture } from '../../support/cli-fixture.js';
+import { runCli, withCliFixture, type IntegrationFixture } from '../../support/cli-fixture.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 
 const LEAF = 'synthetic depth limit leaf';
 const DEPTH = 3_072;
@@ -20,9 +23,11 @@ function expectDepthLimitResult(message: { type?: string; content?: unknown } | 
   expect(node).toBe(LEAF);
 }
 
-test('a row at the stored depth limit reaches page, socket, CLI, share and export readers', async () => {
-  await withCliFixture('transcript-depth-boundary', async fixture => {
+async function seedDepthLimitChats(fixture: IntegrationFixture, count: number): Promise<string[]> {
+  const chatIds: string[] = [];
+  for (let i = 0; i < count; i += 1) {
     const chatId = fixture.newChatId();
+    chatIds.push(chatId);
     const turn = await fixture.client.startDirectChat({
       chatId,
       content: 'Synthetic depth boundary prompt',
@@ -30,9 +35,11 @@ test('a row at the stored depth limit reaches page, socket, CLI, share and expor
       agent: fixture.directAgents.openAi,
     });
     await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
-    await fixture.restartGarcon({ beforeStart: async () => {
-      const store = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
-      try {
+  }
+  await fixture.restartGarcon({ beforeStart: async () => {
+    const store = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
+    try {
+      for (const chatId of chatIds) {
         const view = store.currentView(chatId);
         if (!view) throw new Error('Missing synthetic transcript');
         let nested: JsonValue = LEAF;
@@ -43,13 +50,27 @@ test('a row at the stored depth limit reaches page, socket, CLI, share and expor
           at: AT,
           message: new ToolResultMessage(AT, 'synthetic-tool', { nested }, false),
         }]);
-      } finally {
-        store.close();
       }
-    } });
+    } finally {
+      store.close();
+    }
+  } });
+  return chatIds;
+}
+
+test('a row at the stored depth limit reaches page, socket, CLI, share and export readers', async () => {
+  await withCliFixture('transcript-depth-boundary', async fixture => {
+    const [chatId] = await seedDepthLimitChats(fixture, 1);
+    if (!chatId) throw new Error('Missing depth-limit chat');
 
     const page = await fixture.client.getMessages(chatId, { limit: 1 });
     expectDepthLimitResult(page.messages[0]?.message);
+    const request = { chatId, direction: 'backward', anchorsRemaining: 1 } as const;
+    const combined = parseTranscriptAnchorResponse(
+      request, await fixture.client.post<unknown>('/api/v1/chats/combined-messages', request),
+    );
+    if (!isCompleteTranscriptAnchorResponse(combined)) throw new Error('Synthetic history is unavailable');
+    expectDepthLimitResult(combined.messages.find(entry => entry.ordinal === page.lastOrdinal)?.message);
     const replay = await fixture.client.subscribe(chatId, page.transcriptViewId, page.lastOrdinal - 1);
     expectDepthLimitResult(replay.messages[0]?.message);
 
@@ -72,3 +93,33 @@ test('a row at the stored depth limit reaches page, socket, CLI, share and expor
     expect(exported.stdout).toContain(LEAF);
   });
 }, 60_000);
+
+for (const executionBackend of remoteBackendsForTrace()) {
+  test(`a depth-limit snapshot reaches status and both resume paths through the executor CLI (${executionBackend})`, async () => {
+    await withCliFixture(`transcript-depth-gateway-${executionBackend}`, async fixture => {
+      // Each submission must read the limit row before it can append any new rows.
+      const [synchronousChat, asynchronousChat] = await seedDepthLimitChats(fixture, 2);
+      if (!synchronousChat || !asynchronousChat) throw new Error('Missing depth-limit chats');
+      const status = await runCli(fixture, ['status', synchronousChat, '--messages', '1', '--json'], 'executor');
+      expect(status.stderr).toBe('');
+      expect(status.exitCode).toBe(0);
+      const { chat, transcript } = JSON.parse(status.stdout) as ChatSnapshotResponse;
+      expect(chat.executorId).toBe(fixture.client.executorId);
+      if (transcript.availability !== 'available') throw new Error('Synthetic history is unavailable');
+      expectDepthLimitResult(transcript.messages[0]?.message);
+
+      const resumed = await runCli(fixture, ['resume', synchronousChat, 'Synthetic synchronous resume'], 'executor');
+      expect(resumed.exitCode, resumed.stderr).toBe(0);
+      expect(resumed.stdout).toContain('echo:Synthetic synchronous resume');
+
+      const asyncCursor = fixture.client.markEvents();
+      const run = await runCli(fixture, ['resume-async', asynchronousChat, '--json', 'Synthetic asynchronous run'], 'executor');
+      expect(run.stderr).toBe('');
+      expect(run.exitCode).toBe(0);
+      const { receipt } = JSON.parse(run.stdout) as { receipt: { chatId: string; turnId: string } };
+      expect(receipt.chatId).toBe(asynchronousChat);
+      const terminal = await fixture.client.waitForTurnTerminal(asynchronousChat, receipt.turnId, { afterIndex: asyncCursor });
+      expect(terminal.type).toBe('agent-run-finished');
+    }, { executionBackend });
+  }, 60_000);
+}

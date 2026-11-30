@@ -96,6 +96,76 @@ async fn tlv5_l09_04_a10_only_newer_valid_native_activity_publishes_an_operation
 }
 
 #[tokio::test]
+async fn tlv5_obs_01_test_09_native_activity_logs_context_but_never_probe_contents() {
+    const CAPTURE: &str = "GARCON_TEST_CAPTURE_NATIVE_ACTIVITY_DIAGNOSTICS";
+    const PRIVATE: [&str; 5] = [
+        "SYNTHETIC_PRIVATE_PROMPT",
+        "SYNTHETIC_PRIVATE_ASSISTANT_TEXT",
+        "SYNTHETIC_PRIVATE_TOOL_RESULT",
+        "SYNTHETIC_PRIVATE_PERMISSION_ARGUMENT",
+        "SYNTHETIC_PRIVATE_NATIVE_ENTRY",
+    ];
+    if std::env::var_os(CAPTURE).is_some() {
+        LocalSet::new()
+            .run_until(async {
+                let f = Fixture::open(true).await;
+                for result in [
+                    Ok(AgentNativeActivityResult::Ready {
+                        value: AgentNativeActivity {
+                            last_entry_at: Some(PRIVATE.join(" ")),
+                        },
+                    }),
+                    Err(PRIVATE.join(" ").into()),
+                ] {
+                    f.provider.native_probe_result.set(Some(result));
+                    let (status, body) = read_history(&f, CHAT, true).await;
+                    assert_eq!(status, 200, "{body}");
+                    timeout(WAIT, f.provider.probed.notified()).await.unwrap();
+                }
+                f.close().await;
+            })
+            .await;
+        return;
+    }
+
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let output = timeout(WAIT, tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("{module}::tlv5_obs_01_test_09_native_activity_logs_context_but_never_probe_contents"), "--nocapture"])
+        .env(CAPTURE, "1")
+        .env("GARCON_LOG_LEVEL", "warn")
+        .kill_on_drop(true)
+        .output()).await.unwrap().unwrap();
+    let logs = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{logs}");
+    for secret in PRIVATE {
+        assert!(
+            !logs.contains(secret),
+            "a provider sentinel was included in the process output"
+        );
+    }
+    let warnings = logs
+        .lines()
+        .filter(|line| line.contains("[ledger:native-activity]"))
+        .collect::<Vec<_>>();
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    for (line, code) in warnings.into_iter().zip([
+        "NATIVE_ACTIVITY_INVALID_TIMESTAMP",
+        "NATIVE_ACTIVITY_PROBE_FAILED",
+    ]) {
+        assert!(
+            line.contains(&format!(
+                "chatId: {CHAT}, reason: activation, code: {code}, agentId: {AGENT}"
+            )),
+            "{line}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn tlv5_adopt_02_failed_prefix_and_legacy_reads_create_no_view_and_retry_in_place() {
     const PEER: &str = "2222222222222222";
     const RESTORED: &str = "Synthetic restored legacy answer";

@@ -2,20 +2,32 @@
 
 use std::rc::Rc;
 
-use garcon_base::{abort_signal::AbortSignal, http_error::json_error};
+use garcon_base::{
+    abort_signal::AbortSignal, http_body::MalformedJsonError, http_error::json_error,
+};
 use garcon_execution::{
     generation_services::GenerationServices,
     refine_prompt::{PromptRefinementError, refine_prompt},
 };
-use garcon_js::Clock;
+use garcon_js::{Clock, json::parse_with_unpaired_surrogate_fields};
 use http::{Method, StatusCode};
+use serde_json::Value;
 
 use crate::{
     compose_routes::RouteMap,
     http_route_types::Route,
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body_with, unknown_error_response},
     rate_limit::{InvalidRateLimits, RateLimiter, RateLimits},
 };
+
+fn parse_refinement_body(text: &str) -> Result<(Value, bool), MalformedJsonError> {
+    if text.is_empty() {
+        return Ok((Value::Object(Default::default()), false));
+    }
+    let (body, [draft_had_unpaired_surrogate]) =
+        parse_with_unpaired_surrogate_fields(text, ["draft"]).map_err(|_| MalformedJsonError)?;
+    Ok((body, draft_had_unpaired_surrogate))
+}
 
 pub fn create_prompt_refinement_routes<C: Clock + 'static>(
     services: Rc<GenerationServices>,
@@ -42,8 +54,16 @@ pub fn create_prompt_refinement_routes<C: Clock + 'static>(
                 .map(Some));
             }
             let signal = AbortSignal::from_token(request.body().cancellation().clone());
-            let body = read_json_body(request).await?;
-            match refine_prompt(&body, &services, Some(&signal)).await {
+            let (body, draft_had_unpaired_surrogate) =
+                read_json_body_with(request, parse_refinement_body).await?;
+            match refine_prompt(
+                &body,
+                draft_had_unpaired_surrogate,
+                &services,
+                Some(&signal),
+            )
+            .await
+            {
                 Ok(value) => Ok(json_response(StatusCode::OK, &value)?),
                 Err(error) => {
                     let error: &dyn std::error::Error =

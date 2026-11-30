@@ -484,6 +484,140 @@ fn routes_transcript_events_through_concrete_operation_publishers() {
 }
 
 #[test]
+fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
+    let adapter = source_at("garcon-agents-common/src/execution/producer_adapter.rs");
+    assert!(adapter.contains("owner.publish(&operation, event)"));
+    assert!(adapter.contains("let binding = &operation.binding;"));
+    assert!(adapter.contains("self.emit(binding, provider(event))"));
+    let publish = adapter
+        .split_once("fn publish_event(")
+        .unwrap()
+        .1
+        .split_once("self.emit(binding, provider(event))")
+        .unwrap()
+        .0;
+    for mutable_lookup in [
+        "self.bindings.get(",
+        "self.active.get(",
+        "get_chat(",
+        "latest_for_chat(",
+    ] {
+        assert!(
+            !publish.contains(mutable_lookup),
+            "the adapter retargets a captured operation through {mutable_lookup}"
+        );
+    }
+
+    for (path, capture) in [
+        (
+            "garcon-agent-amp/src/execution.rs",
+            "runtime_operation(context.run_id, publish)",
+        ),
+        (
+            "garcon-agent-claude/src/execution.rs",
+            "runtime_operation(context.run_id, publish)",
+        ),
+        (
+            "garcon-agent-codex/src/execution.rs",
+            "codex_operation(&context.chat_id, &context.run_id, publish)",
+        ),
+        (
+            "garcon-agent-factory/src/execution.rs",
+            "runtime_operation(context.run_id, publish)",
+        ),
+        (
+            "garcon-agent-opencode/src/agents/opencode/execution.rs",
+            "runtime_operation(request.run_id, publish)",
+        ),
+        (
+            "garcon-agent-pi/src/execution.rs",
+            "runtime_operation(context.run_id, publish)",
+        ),
+        (
+            "garcon-agents-common/src/acp/execution.rs",
+            "runtime_operation(context.run_id, publish)",
+        ),
+        (
+            "garcon-agents-common/src/direct/execution.rs",
+            "runtime_operation(context.run_id, publish)",
+        ),
+        (
+            "garcon-agent-antigravity/src/lib.rs",
+            "Rc::new(AcpExecution",
+        ),
+        (
+            "garcon-agent-cursor/src/integration.rs",
+            "Rc::new(AcpExecution",
+        ),
+        (
+            "garcon-agent-direct-anthropic-compatible/src/lib.rs",
+            "create_direct_integration(",
+        ),
+        (
+            "garcon-agent-direct-openai-compatible/src/lib.rs",
+            "create_direct_integration(",
+        ),
+        (
+            "garcon-agent-direct-openai-responses-compatible/src/lib.rs",
+            "create_direct_integration(",
+        ),
+    ] {
+        assert!(
+            source_at(path).contains(capture),
+            "{path} does not capture the admitted publisher"
+        );
+    }
+
+    for (path, emit) in [
+        (
+            "garcon-agent-amp/src/amp_cli.rs",
+            "publish_contained(&turn.operation.publish, event)",
+        ),
+        (
+            "garcon-agent-claude/src/turn_publisher.rs",
+            "(turn.operation.publish)(event)",
+        ),
+        (
+            "garcon-agent-codex/src/app_server/runtime/turn_events.rs",
+            "source_for_client_turn(client, thread_id, turn_id)",
+        ),
+        (
+            "garcon-agent-codex/src/app_server/operation_routes.rs",
+            "(owned.publish)(build(&owned.run_id))",
+        ),
+        (
+            "garcon-agent-factory/src/factory_cli.rs",
+            "publish_contained(&turn.operation.publish, event)",
+        ),
+        (
+            "garcon-agent-opencode/src/agents/opencode/opencode.rs",
+            "(operation.publish)(event)",
+        ),
+        (
+            "garcon-agent-pi/src/pi_rpc_runtime.rs",
+            "turn.borrow().operation.publish.clone()",
+        ),
+        (
+            "garcon-agents-common/src/acp/agent_runtime/turn.rs",
+            "Rc::clone(&turn.operation.publish)",
+        ),
+        (
+            "garcon-agents-common/src/direct/direct_chat_runtime_base.rs",
+            "(operation.publish)(AgentRuntimeEvent::Rows",
+        ),
+        (
+            "garcon-agent-shell/src/execution.rs",
+            "state.emit(&invocation.binding, provider(terminal))",
+        ),
+    ] {
+        assert!(
+            source_at(path).contains(emit),
+            "{path} no longer publishes through an operation"
+        );
+    }
+}
+
+#[test]
 fn fences_agent_actions_synchronously_and_stops_handoff_recovery_before_shutdown_drains_dependencies()
  {
     let server = source_at("garcon-controller/src/server.rs");

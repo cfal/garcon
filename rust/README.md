@@ -830,11 +830,22 @@ records the reason and the tests that pin the publication itself. Every later
 search status frame stays compared in order. Recording, `traces compare` and
 the suite report count the frames left out on each side.
 
+On remote lanes the first observed `executors-changed` in a test may be left
+out if it is the initial worker bulk-ready snapshot and the observing socket
+has not seen chat traffic or an executor mutation. Any executor state broadcast
+closes this window for the whole test, including sockets opened after a flap.
+
 On sockets opened by the fixture after a controller restart, the projection
 also leaves out the first list refresh if it is the workspace-wide
 `chat-list-refresh-requested` with reason `metadata-repaired`. A socket that
 attaches after repair has no stale list to refresh. Other list refreshes
 stay compared. Reports count the omissions and cite the publication tests.
+
+For terminal attachments, the broadcast projection joins ordinary replay and
+live output into a byte stream per socket, terminal and attachment. Sequence
+breaks stay visible; status watermarks reference byte offsets instead of
+chunk counts. Other terminal status fields and fragmented delivery stay
+compared frame by frame.
 
 A missing trace or different broadcast fails the suite comparison, except for
 traces in [the open trace regression list](parity/suite-trace-regressions.json).

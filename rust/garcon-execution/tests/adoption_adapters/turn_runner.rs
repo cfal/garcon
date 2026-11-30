@@ -205,6 +205,13 @@ impl AgentExecutionV5 for Peer {
         let binding = request.context.producer_binding.clone();
         let first_literal =
             self.scenario == "seed-literal-direct" && request.context.run_id == "synthetic-turn";
+        if self.scenario == "seed-literal-direct" {
+            self.effects.borrow_mut().push(json!([
+                "literal-source",
+                request.prompt_had_unpaired_surrogate,
+                request.raw_prompt,
+            ]));
+        }
         let result = self.launch("start", request.context, &request.prompt, None, options);
         if self.scenario == "seed-notice-retry"
             && self
@@ -1230,10 +1237,16 @@ async fn trace(scenario: &str) -> Value {
             "seed-progress" | "seed-stop-during-adoption" | "seed-stopped-before-adoption"
         )
     {
+        let literal_surrogate = scenario == "seed-literal-direct";
         let starting = runner.start_session(
             CHAT,
-            "synthetic prompt",
+            if literal_surrogate {
+                "synthetic prompt \u{fffd}"
+            } else {
+                "synthetic prompt"
+            },
             StartSessionOptions {
+                raw_command: literal_surrogate.then(|| r#""synthetic prompt \ud800""#.into()),
                 on_context_preparation: Some(Rc::new({
                     let effects = effects.clone();
                     move |phase| {
@@ -2002,6 +2015,20 @@ async fn keeps_a_lazy_literal_startup_override_turn_local_while_later_input_uses
         .map(|row| row[2].as_str().unwrap())
         .collect::<Vec<_>>();
     assert_eq!(modes, ["shell-mode", "saved"]);
+    let literal_sources = result["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row[0] == "literal-source")
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        literal_sources,
+        [
+            json!(["literal-source", true, r#""synthetic prompt \ud800""#]),
+            json!(["literal-source", false, null]),
+        ]
+    );
     assert!(
         !operations(&result)
             .iter()

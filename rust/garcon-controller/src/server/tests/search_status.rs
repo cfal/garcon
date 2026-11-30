@@ -184,7 +184,8 @@ async fn sends_the_startup_status_only_to_sockets_attached_before_its_publicatio
             let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
                 .await
                 .unwrap();
-            let address = controller.address;
+            // The listener binds the wildcard address, which Windows cannot dial.
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             let mut before = attach(address).await;
             tokio::time::advance(Duration::from_millis(300)).await;
             let status = within_paused_time(read_search_status(&mut before))

@@ -88,6 +88,7 @@ pub struct ChatStartInput {
     pub thinking_mode: ThinkingMode,
     pub agent_settings: Option<AgentSettingsEnvelope>,
     pub command: String,
+    pub raw_command: Option<String>,
     pub images: Option<Vec<AgentCommandImage>>,
     pub tags: Vec<String>,
     pub user_message_presentation: Option<UserMessagePresentation>,
@@ -115,6 +116,7 @@ impl From<StartChatCommandRequest> for ChatStartInput {
             thinking_mode: request.thinking_mode,
             agent_settings: Some(request.agent_settings),
             command: request.command,
+            raw_command: None,
             images: request.images,
             tags: request.tags,
             user_message_presentation: request.user_message_presentation,
@@ -466,6 +468,7 @@ impl StartCommands {
         let delegated_start = delegated.is_some();
         let mut start_options = StartSessionOptions {
             on_context_preparation: None,
+            raw_command: input.raw_command.clone(),
             images: images.clone(),
             model: None,
             permission_mode: None,

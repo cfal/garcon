@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { backendsForTrace, remoteBackendsForTrace } from '../../../../integration-tests/support/execution-backend.js';
 import { junitTestIdentity, parseJunit } from '../../compare-junit.js';
 import { PIN } from '../bun-version.js';
-import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, type ExcludedFrames, type Traces } from '../traces.js';
+import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from '../traces.js';
 import { contractHeaders } from '../capture.js';
 import { runSuite, suitesCli } from '../suites-cli.js';
 import type { TraceRecord } from '../trace-sink.js';
@@ -129,6 +129,8 @@ test(${JSON.stringify(name)}, async () => {
     await writeFile(extra, '');
     expect(await suitesCli(strict, root)).toBe(1);
     expect(await readFile(report, 'utf8')).toContain(`TRACE DIFFERS local ${suite} :: undeclared trace`);
+    await writeTraces(out, new Map([[suite, { [name]: { broadcasts: {}, broadcastOrder: {} } }]]));
+    expect(await tracesCli(['compare', out, join(root, 'raw'), '--broadcasts-only'], root)).toBe(2);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -207,13 +209,26 @@ test('does not omit an executor frame when no such frame arrived', () => {
   expect(excluded.startupExecutorBulkReady).toBe(0);
 });
 
-test('omits at most one bulk-ready executor frame per socket', () => {
+test('omits at most one bulk-ready executor frame across sockets', () => {
   const frame = executorChange(0);
   const excluded: ExcludedFrames = { startupSearchStatus: 0 };
   expect(groupTrace([frame, executorChange(1), executorChange(2, 2)], true, excluded, 'controller-dials')).toEqual({
-    startup: { broadcasts: { [bulkReady]: { 1: [frame.value] } }, broadcastOrder: {} },
+    startup: { broadcasts: { [bulkReady]: { 1: [frame.value], 2: [frame.value] } }, broadcastOrder: {} },
   });
-  expect(excluded.startupExecutorBulkReady).toBe(2);
+  expect(excluded.startupExecutorBulkReady).toBe(1);
+});
+
+test('keeps bulk recovery on a new socket after another socket observed a flap', () => {
+  const flap: TraceRecord = {
+    test: 'startup', order: 0, socket: 1, stream: 'broadcasts', group: bulkReady,
+    value: { type: 'executors-changed', executors: [{ id: '{{uuid}}', bulk: { availability: 'offline' } }] },
+  };
+  const recovered = executorChange(1, 2);
+  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
+  expect(groupTrace([flap, recovered], true, excluded, 'controller-dials')).toEqual({
+    startup: { broadcasts: { [bulkReady]: { 1: [flap.value], 2: [recovered.value] } }, broadcastOrder: {} },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(0);
 });
 
 test('keeps different executor payloads and later executor frames', () => {
@@ -232,7 +247,7 @@ test('keeps different executor payloads and later executor frames', () => {
   expect(excluded.startupExecutorBulkReady).toBe(0);
 });
 
-test('keeps the CLI grant mutation but omits one bulk-ready snapshot with that grant on reattach', () => {
+test('keeps the CLI grant mutation and subsequent bulk-ready snapshots on reattach', () => {
   const mutation: TraceRecord = {
     test: 'startup', order: 0, socket: 1, stream: 'http', value: {
       request: { method: 'PATCH', path: '/api/v1/executors/{{uuid}}' }, status: 200,
@@ -241,11 +256,11 @@ test('keeps the CLI grant mutation but omits one bulk-ready snapshot with that g
   };
   const changed = executorChange(1, 1, 'executor-connects', 'Integration worker', true);
   const restarted = executorChange(2, 2, 'executor-connects', 'Integration worker', true);
-  const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
   expect(groupTrace([mutation, changed, restarted, { ...restarted, order: 3 }], true, excluded, 'worker-dials')).toEqual({
-    startup: { broadcasts: { [bulkReady]: { 1: [changed.value], 2: [restarted.value] } }, broadcastOrder: {} },
+    startup: { broadcasts: { [bulkReady]: { 1: [changed.value], 2: [restarted.value, restarted.value] } }, broadcastOrder: {} },
   });
-  expect(excluded.startupExecutorBulkReady).toBe(1);
+  expect(excluded.startupExecutorBulkReady).toBe(0);
 });
 
 test('an executor mutation without a socket does not close the first socket startup window', () => {

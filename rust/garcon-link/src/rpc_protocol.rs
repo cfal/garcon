@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::git_protocol::is_git_rpc_method;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 72;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 73;
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",

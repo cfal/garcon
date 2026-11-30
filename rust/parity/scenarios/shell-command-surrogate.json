@@ -1,0 +1,23 @@
+{
+  "name": "shell-command-surrogate",
+  "description": "A lone surrogate in Shell source fails start admission without creating a chat or running the command.",
+  "steps": [
+    {
+      "name": "refuse-start",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/start",
+        "headers": { "Content-Type": "application/json" },
+        "body": "{\"origin\":\"interactive\",\"chatId\":\"1000000000000001\",\"clientRequestId\":\"shell-refusal\",\"clientMessageId\":\"shell-input\",\"agentId\":\"shell\",\"executorId\":\"local\",\"projectPath\":\"{{projectDir}}\",\"model\":\"sh\",\"permissionMode\":\"default\",\"thinkingMode\":\"none\",\"agentSettings\":{\"ownerId\":\"shell\",\"schemaVersion\":1,\"values\":{}},\"command\":\": > must-not-execute; # \\ud800\"}"
+      }
+    },
+    {
+      "name": "no-chat-row",
+      "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000001" }
+    },
+    {
+      "name": "no-command-effect",
+      "http": { "method": "GET", "path": "/api/v1/files/revision?projectPath={{projectDir}}&path=must-not-execute" }
+    }
+  ]
+}
