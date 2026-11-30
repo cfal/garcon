@@ -10,8 +10,8 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError, interactive_deadline::read_before, keyed_lock::LockAborted,
-    log::Logger,
+    domain_error::DomainError, event_loop::microtask_hop, interactive_deadline::read_before,
+    keyed_lock::LockAborted, log::Logger,
 };
 use garcon_chats::{
     carryover::{
@@ -527,6 +527,10 @@ impl AgentTurnRunnerPort for RegisteredTurnRunner {
         let prepare = async {
             Self::assert_admission(&options)?;
             self.ensure_adopted(chat, &options).await?;
+            if options.command_type == Some(TurnCommandType::ForkRun) {
+                // A settled adoption still defers dispatch past the fork acknowledgement in Bun.
+                microtask_hop().await;
+            }
             require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())
         };
         let entry = prepare.await.map_err(execution_setup_failure)?;
