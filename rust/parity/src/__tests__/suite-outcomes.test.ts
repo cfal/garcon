@@ -71,6 +71,14 @@ test('does not credit a worker-only quadrant for starting a controller', () => {
   expect(stackEvidence(originalBoth, originalBoth, original, worker).coverage).toBe('none');
 });
 
+test('does not let a shared skip hide passing tests with partial stack coverage', () => {
+  const outcomes = run(caseXml('passes'), caseXml('platform only', '<skipped/>'));
+  const partial = compareSuite(outcomes, outcomes, undefined, 'partial');
+  expect(partial.status).toBe('partial-stack');
+  expect(partial.skippedBoth).toEqual(['platform only']);
+  expect(compareSuite(outcomes, outcomes, undefined, 'complete').status).toBe('skipped-in-both');
+});
+
 test('requires a paired launch of the expected implementation for every changed role', () => {
   const original = parseStack('original,original,original');
   const rust = parseStack('rust,rust,rust');
@@ -180,6 +188,28 @@ test('applies the lane and stack independently of inherited fixture selectors', 
   expect(combined.GARCON_TEST_RUST_COMBINED_BINARY).toBe(join(process.cwd(), 'custom/combined'));
   expect(combined.GARCON_TEST_RUST_EXECUTOR_BINARY).toBeUndefined();
   expect(() => parseStack('rust,original,original,extra')).toThrow('Invalid stack');
+});
+
+test('launches suites with pinned workspace binaries ahead of the inherited PATH', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'garcon-suite-path-'));
+  const file = 'tests/e2e/path.test.ts';
+  const inherited = join(cwd, 'inherited-bin');
+  try {
+    await mkdir(join(cwd, 'tests/e2e'), { recursive: true });
+    await writeFile(join(cwd, file), `
+import { expect, test } from 'bun:test';
+import { delimiter, join } from 'node:path';
+test('receives the same PATH as a Bun package script', () => {
+  expect(process.env.PATH?.split(delimiter)).toEqual([
+    join(process.cwd(), 'node_modules', '.bin'), ${JSON.stringify(inherited)},
+  ]);
+});`);
+    const run = await runSuite(cwd, file, join(cwd, 'suite.xml'), { PATH: inherited });
+    expect(run.error).toBeUndefined();
+    expect([...run.outcomes.values()]).toEqual([['pass']]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
 });
 
 test('spawns a server suite on both stacks with the prepared lane environment', async () => {
