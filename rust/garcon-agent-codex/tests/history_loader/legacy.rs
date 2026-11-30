@@ -1,6 +1,7 @@
 use garcon_agent_codex::{
     app_server::runtime_support::NoopLogger, history_loader::load_codex_chat_messages,
 };
+use garcon_agents_common::test_support::{TimerGapControl, assert_timer_gap};
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::native_message_source::get_native_message_revision_source;
 use serde_json::{Value, json};
@@ -11,6 +12,7 @@ async fn long_legacy_rollout_yields_while_preserving_every_row() {
     use tokio::time::{Instant, sleep};
 
     const TURNS: usize = 60_000;
+    const SAMPLE: Duration = Duration::from_millis(1);
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("rollout.jsonl");
     let rollout = tokio::task::spawn_blocking(|| {
@@ -29,6 +31,7 @@ async fn long_legacy_rollout_yields_while_preserving_every_row() {
         rollout
     }).await.unwrap();
     tokio::fs::write(&path, rollout).await.unwrap();
+    let control = TimerGapControl::start(SAMPLE).await;
     let done = Cell::new(false);
     let loaded = async {
         let result = load_codex_chat_messages(path.to_str(), &NoopLogger, true, None).await;
@@ -40,7 +43,7 @@ async fn long_legacy_rollout_yields_while_preserving_every_row() {
         let mut last = Instant::now();
         let mut longest = Duration::ZERO;
         while !done.get() {
-            sleep(Duration::from_millis(1)).await;
+            sleep(SAMPLE).await;
             let now = Instant::now();
             longest = longest.max(now - last);
             last = now;
@@ -48,6 +51,7 @@ async fn long_legacy_rollout_yields_while_preserving_every_row() {
         longest
     };
     let (rows, longest) = tokio::join!(loaded, probe);
+    let machine_lateness = control.stop();
     assert_eq!(rows.len(), TURNS * 2);
     for (index, turn) in rows.as_chunks::<2>().0.iter().enumerate() {
         assert!(
@@ -57,9 +61,11 @@ async fn long_legacy_rollout_yields_while_preserving_every_row() {
             matches!(&turn[1].value, ChatMessage::Assistant(message) if message.content == format!("Synthetic answer {index}"))
         );
     }
-    assert!(
-        longest < Duration::from_millis(50),
-        "longest timer gap {longest:?}"
+    assert_timer_gap(
+        "codex-legacy-rollout",
+        longest,
+        machine_lateness,
+        Duration::from_millis(50),
     );
 }
 

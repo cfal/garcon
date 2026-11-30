@@ -520,6 +520,36 @@ async fn acquires_the_chat_mutation_lock_before_the_selection_admission_lock() {
 }
 
 #[tokio::test]
+async fn selection_save_claims_the_chat_before_a_later_mutation() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new(false).await;
+            let (release, admission) = hold(f.service.deps.selection_admission_lock.clone()).await;
+            let mut save = std::pin::pin!(f.update(1, 0, &[A, B]));
+            assert!(futures::poll!(save.as_mut()).is_pending());
+
+            let key = format!("chat:{CHAT}");
+            let mut later = std::pin::pin!(f.service.deps.chat_mutation_lock.run_exclusive(
+                &key,
+                || async { f.rows().len() },
+                None,
+            ));
+            assert!(
+                futures::poll!(later.as_mut()).is_pending(),
+                "later chat mutation overtook the selection save"
+            );
+            release.send(()).unwrap();
+            admission.await.unwrap();
+            assert_eq!(
+                save.await.unwrap().status,
+                PreambleSelectionUpdateStatus::Updated
+            );
+            assert_eq!(later.await.unwrap(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn treats_an_unchanged_save_as_a_no_op_before_validation() {
     LocalSet::new()
         .run_until(async {

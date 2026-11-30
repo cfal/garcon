@@ -682,6 +682,41 @@ async fn prompt_response_publishes_rows_before_its_terminal_and_retires_its_rout
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_refused_immediate_deletion_is_retained_after_the_cleanup_yields() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            instance.client.answer(
+                OpenCodeRequest::SessionDelete,
+                Answer::Reject("delete refused".to_owned()),
+            );
+            let runtime = runtime(&[&instance]);
+            runtime.get_client().await.unwrap();
+            let mut deletion = Box::pin(runtime.discard_session("gone", None));
+
+            assert!(futures::poll!(&mut deletion).is_pending());
+            assert_eq!(
+                abort::called(&[&instance.client], OpenCodeRequest::SessionDelete),
+                1
+            );
+            assert!(
+                runtime.pending_session_deletions.borrow().is_empty(),
+                "retention follows the request await"
+            );
+
+            deletion.await;
+            assert!(
+                runtime
+                    .pending_session_deletions
+                    .borrow()
+                    .contains_key("gone")
+            );
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn fences_a_one_shot_query_whose_session_creation_crosses_the_death() {
     LocalSet::new()
         .run_until(async {

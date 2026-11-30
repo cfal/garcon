@@ -46,7 +46,9 @@ test('compares the same terminal bytes across replay and live output chunkings',
   const original = trace(attached([]), output(1, '$ '), output(2, 'job \u2603\r\n'), status(2));
   const rust = trace(attached([{ sequence: 1, data: '$ ' }]), output(2, 'job '), output(3, '\u2603\r\n'), status(3));
   expect(compareTraces(legacy(original), rust).problems).toEqual([]);
-  expect(compareTraces(original, rust).problems[0]?.difference.path).toContain('receiveOrder');
+  const comparison = compareTraces(original, rust);
+  expect(comparison.problems[0]?.difference.path).toStartWith('$.chatOrder.terminal');
+  expect(comparison.receiveOrder).toMatchObject([{ kind: 'contract also differs' }]);
   expect(original.get(suite)?.terminal).toMatchObject({ receiveOrder: { 1: [
     [null, 'terminal-attached', 'term1', 'running', 'attached'],
     [null, 'terminal-output', 'term1', 1],
@@ -97,13 +99,16 @@ test('rejects missing, duplicated, and reordered terminal byte ranges', () => {
 test('does not hide a discontinuous terminal sequence even when the bytes match', () => {
   const original = trace(attached([]), output(1, 'a'), output(2, 'bc'));
   const rust = trace(attached([]), output(1, 'a'), output(3, 'bc'));
-  expect(compareTraces(original, rust).problems[0]?.difference.path).toContain('sequenceBreaks');
+  expect(compareTraces(legacy(original), rust).problems[0]?.difference.path).toContain('sequenceBreaks');
+  expect(compareTraces(original, rust).problems[0]?.difference.path).toStartWith('$.chatOrder.terminal');
 });
 
 test('keeps terminal status payload differences after normalizing the output watermark', () => {
   const original = trace(attached([]), output(1, 'ab'), status(1));
   const rust = trace(attached([]), output(1, 'a'), output(2, 'b'), status(2, 'exited'));
-  expect(compareTraces(original, rust).problems[0]?.difference.path).toContain('processStatus');
+  expect(compareTraces(legacy(original), rust).problems[0]?.difference.path).toContain('processStatus');
+  const changedStatus = trace(attached([]), output(1, 'ab'), status(1, 'exited'));
+  expect(compareTraces(original, changedStatus).problems[0]?.difference.path).toStartWith('$.chatOrder.terminalStatus');
 });
 
 test('does not merge output from different terminal ids or attachment episodes', () => {

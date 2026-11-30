@@ -9,7 +9,8 @@
     }
   },
   "steps": [
-    {"name":"seed-source","http":{"method":"POST","path":"/api/v1/chats/start","json":{"origin":"interactive","chatId":"1000000000000001","clientRequestId":"shell-source","clientMessageId":"shell-source-input","agentId":"shell","executorId":"local","projectPath":"{{projectDir}}","model":"sh","permissionMode":"default","thinkingMode":"none","agentSettings":{"ownerId":"shell","schemaVersion":1,"values":{}},"command":":"}}},
+    {"name":"seed-source","http":{"method":"POST","path":"/api/v1/chats/start","json":{"origin":"interactive","chatId":"1000000000000001","clientRequestId":"shell-source","clientMessageId":"shell-source-input","agentId":"shell","executorId":"local","projectPath":"{{projectDir}}","model":"sh","permissionMode":"default","thinkingMode":"none","agentSettings":{"ownerId":"shell","schemaVersion":1,"values":{}},"command":"while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done"}}},
+    {"name":"release-source","http":{"method":"POST","path":"/api/v1/files/directories?path={{projectDir}}","json":{"name":"release-shell-seed"}}},
     {"name":"source-settled","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{seed-source.body.turnId}}","waitForTurnReceipt":true}},
     {"name":"refuse-fork","http":{"method":"POST","path":"/api/v1/chats/fork-run","headers":{"Content-Type":"application/json"},"body":"{\"sourceChatId\":\"1000000000000001\",\"chatId\":\"1000000000000002\",\"clientRequestId\":\"shell-refuse-fork\",\"clientMessageId\":\"shell-refuse-input\",\"allowHandoffFork\":true,\"command\":\": > fork-must-not-run; # \\ud800\"}"}},
     {"name":"refused-settled","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000002&turnId={{refuse-fork.body.turnId}}","waitForTurnReceipt":true}},

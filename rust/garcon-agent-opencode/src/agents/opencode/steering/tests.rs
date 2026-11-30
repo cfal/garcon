@@ -7,7 +7,10 @@ use futures::FutureExt;
 use garcon_agents_common::execution::runtime_events::runtime_operation;
 use garcon_contract::chat_modes::PermissionMode;
 use serde_json::json;
-use tokio::{sync::mpsc, task::LocalSet};
+use tokio::{
+    sync::mpsc,
+    task::{LocalSet, spawn_local},
+};
 
 use super::*;
 use crate::agents::opencode::{
@@ -144,6 +147,77 @@ async fn re_arms_quiescence_when_a_late_steering_acknowledgement_remains_unconsu
                 .collect();
             assert_eq!(pending, ["user-steer"]);
             assert!(data.provider_work_requires_quiescence);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn steering_enters_held_preparation_before_yielding() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                controller,
+                session,
+                request: mut outgoing,
+            } = fixture(false);
+            let (entered, mut entering) = oneshot::channel();
+            let (release, released) = oneshot::channel();
+            let preparation = RefCell::new(Some((entered, released)));
+            let request = request(
+                &controller,
+                Rc::new(move || {
+                    let (entered, released) = preparation.take().unwrap();
+                    async move {
+                        entered.send(()).unwrap();
+                        released.await?;
+                        Ok(())
+                    }
+                    .boxed_local()
+                }),
+            );
+            let mut steering = std::pin::pin!(controller.steer(request));
+            assert!(futures::poll!(&mut steering).is_pending());
+            assert_eq!(entering.try_recv(), Ok(()), "preparation must enter inline");
+            assert_eq!(session.borrow().active_steering_deliveries, 1);
+            assert!(outgoing.try_recv().is_err());
+
+            release.send(()).unwrap();
+            let (result, ()) = futures::join!(steering, async {
+                let submitted = outgoing.recv().await.unwrap();
+                assert_eq!(submitted.operation, OpenCodeRequest::SessionPromptAsync);
+                controller.observe_acknowledgement(&session, &acknowledgement("prt_steerid"));
+            });
+            assert_eq!(result.unwrap(), AgentSteerResult::Accepted);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_preparation_that_settles_at_once_submits_after_the_caller_yields() {
+    LocalSet::new()
+        .run_until(async {
+            let Fixture {
+                controller,
+                session,
+                request: mut outgoing,
+            } = fixture(false);
+            let mut steering = std::pin::pin!(controller.steer(request(
+                &controller,
+                Rc::new(|| async { Ok(()) }.boxed_local()),
+            )));
+
+            assert!(futures::poll!(&mut steering).is_pending());
+            assert!(
+                outgoing.try_recv().is_err(),
+                "the submission follows the preparation await"
+            );
+
+            let (result, ()) = futures::join!(steering, async {
+                let submitted = outgoing.recv().await.unwrap();
+                assert_eq!(submitted.operation, OpenCodeRequest::SessionPromptAsync);
+                controller.observe_acknowledgement(&session, &acknowledgement("prt_steerid"));
+            });
+            assert_eq!(result.unwrap(), AgentSteerResult::Accepted);
         })
         .await;
 }

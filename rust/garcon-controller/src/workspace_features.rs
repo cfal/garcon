@@ -294,20 +294,6 @@ impl WorkspaceFeatures {
         self.reviews.stop();
     }
 
-    pub async fn drain(&self) {
-        tokio::join!(
-            self.reviews.drain(),
-            self.observers.tracker.drain(),
-            self.observers.settings_broadcast.drain(),
-        );
-    }
-
-    pub(crate) fn cancel_pending(&self) {
-        self.reviews.cancel_pending();
-        self.observers.tracker.cancel_pending();
-        self.observers.settings_broadcast.cancel_pending();
-    }
-
     // Ends the requests still reading Telegram, then drains the writes they
     // admitted. A cancelled request is never polled again, so it admits none.
     pub(crate) async fn drain_telegram_routes(&self) {
@@ -319,6 +305,11 @@ impl WorkspaceFeatures {
     }
 
     pub fn close(&self) {
+        // Bun stops the review producers but does not join reviews, attention
+        // deliveries, or settings broadcasts before exiting.
+        self.reviews.cancel_pending();
+        self.observers.tracker.cancel_pending();
+        self.observers.settings_broadcast.cancel_pending();
         self.reviews.close();
     }
 

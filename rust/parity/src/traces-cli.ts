@@ -5,10 +5,10 @@ import { parseArgs } from 'node:util';
 import { pinnedBunVersion } from './bun-version.js';
 import { readKnownDifferences } from './known-differences.js';
 import { parseLane, type Lane } from './suite-lanes.js';
-import { compareNamedTrace, loadSuiteTraces, traceContext } from './suite-trace-check.js';
-import { parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
-import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, broadcastExclusions, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
-import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatTraceDifferences, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
+import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOnlyTraceTitles, traceContext } from './suite-trace-check.js';
+import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
+import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
+import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only] [--lane <lane>]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
@@ -168,6 +168,14 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
   }
   const expected = fixtures?.goldens.get(suite)?.[name];
   if (!fixtures || !expected) throw new Error(`No golden trace in ${lane} for ${suite} > ${name}.`);
+  if (stack[0] === 'rust') {
+    const declarations = (await originalOnlyByFile(repoRoot, [file])).get(file) ?? [];
+    const counterpart = originalOnlyTraceTitles(Object.keys(fixtures.goldens.get(suite)!), declarations).get(name);
+    if (counterpart !== undefined) {
+      console.log(`${suite} > ${name}: ${originalOnlyTraceStatus(counterpart)}`);
+      return 2;
+    }
+  }
   const directory = await mkdtemp(join(tmpdir(), 'garcon-replay-trace-'));
   try {
     const env = { ...suiteEnvironment(repoRoot, lane, stack), GARCON_TEST_TRACE_DIR: directory };
@@ -177,7 +185,10 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
     const actual = (await readTraces(directory, 'jsonl', true, excluded, lane)).get(suite)?.[name];
     if (!actual) throw new Error(`No trace recorded for ${name}.`);
     reportStartupFrames(excluded);
-    const problem = compareNamedTrace(fixtures, suite, name, expected, actual, stack[0]);
+    const comparison = compareNamedTrace(fixtures, suite, name, expected, actual, stack[0]);
+    for (const observation of comparison.receiveOrder) console.log(formatReceiveOrderObservation(observation));
+    for (const count of comparison.freeFrameCounts) console.log(`${count.group} on socket ${count.socket}: expected ${count.expected} frames, got ${count.actual}`);
+    const problem = comparison.problems[0];
     if (!problem) { console.log(`Matched ${suite} > ${name}.`); return 0; }
     console.log(formatTraceDifferences([problem]));
     console.log(`Original:\n${traceContext(expected, problem.difference.path)}\nCandidate:\n${traceContext(actual, problem.difference.path)}`);
@@ -208,14 +219,20 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       if (expected.size === 0 && !exclusions.some(entry => isUnstableOriginal(entry) && actual.has(entry.suite))) {
         throw new Error('No golden traces found');
       }
-      const { total, problems, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal } = compareTraces(expected, actual,
-        broadcastsOnly ? known.filter(entry => entry.path.startsWith('$.broadcast')) : known,
+      const { total, problems, receiveOrder, freeFrameCounts, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal } = compareTraces(expected, actual,
+        broadcastsOnly ? known.filter(entry => isSuiteTracePath(entry.path)) : known,
         exclusions);
       console.log(`Matched ${total - problems.length}/${total} traced tests`);
       for (const entry of unstableOriginal) console.log(`UNSTABLE ORIGINAL ${lane} ${entry.suite} > ${entry.test}: ${entry.reason}`);
       reportStartupFrames(excluded);
       if (excludedBroadcasts || excludedTests || excludedPaths) {
         console.log(`Excluded as unstable: ${excludedTests} tests, ${excludedPaths} paths, ${excludedBroadcasts} broadcast groups`);
+      }
+      for (const observation of receiveOrder) {
+        console.log(`${observation.suite} > ${observation.test}: ${formatReceiveOrderObservation(observation)}`);
+      }
+      for (const count of freeFrameCounts) {
+        console.log(`${count.suite} > ${count.test}: ${count.group} on socket ${count.socket}, expected ${count.expected} frames, got ${count.actual}`);
       }
       if (problems.length) console.log(formatTraceDifferences(problems));
       return problems.length ? 1 : 0;

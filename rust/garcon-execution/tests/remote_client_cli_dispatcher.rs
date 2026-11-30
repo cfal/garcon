@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{StreamExt, stream};
 use garcon_base::{
+    KeyedLock,
     domain_error::{DomainError, as_domain_error},
     event_loop_stalls::ActivityTracker,
 };
@@ -737,6 +738,64 @@ async fn cancelled_cli_waiters_do_not_release_unsettled_work_across_replacement(
             );
             release.notify_waiters();
             drop(admitted);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn delegated_route_starts_before_a_later_controller_request() {
+    LocalSet::new()
+        .run_until(async {
+            let lock = Rc::new(KeyedLock::new());
+            let release = Rc::new(Notify::new());
+            let service = dispatcher(Fixture({
+                let lock = lock.clone();
+                let release = release.clone();
+                move |_: CliHttpRequest, _: DelegatedCliContext| {
+                    let lock = lock.clone();
+                    let release = release.clone();
+                    async move {
+                        lock.run_exclusive("fixture-chat", || release.notified(), None)
+                            .await
+                            .unwrap();
+                        Some(response(200, "[]", None))
+                    }
+                }
+            }));
+            let executor = endpoint(RpcLane::Bulk, "fixture");
+            let access = access(&executor);
+            let input = request("POST /api/v1/chats/fork", json!({}));
+            let guard = discard_guard();
+            let mut delegated = std::pin::pin!(service.request(&input, &access, &guard));
+            assert!(futures::poll!(delegated.as_mut()).is_pending());
+
+            let mut later = std::pin::pin!(lock.run_exclusive("fixture-chat", || async {}, None));
+            assert!(
+                futures::poll!(later.as_mut()).is_pending(),
+                "later controller request overtook the delegated route"
+            );
+            release.notify_one();
+            assert_eq!(delegated.await.unwrap().status, 200);
+            later.await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn settled_delegated_route_replies_from_a_continuation() {
+    LocalSet::new()
+        .run_until(async {
+            let service = dispatcher(Fixture(|_, _| async { Some(response(200, "[]", None)) }));
+            let executor = endpoint(RpcLane::Bulk, "fixture");
+            let access = access(&executor);
+            let input = request("GET /api/v1/chats", Value::Null);
+            let guard = discard_guard();
+            let mut delegated = std::pin::pin!(service.request(&input, &access, &guard));
+            assert!(
+                futures::poll!(delegated.as_mut()).is_pending(),
+                "a settled handler replied inside the dispatching poll"
+            );
+            assert_eq!(delegated.await.unwrap().status, 200);
         })
         .await;
 }

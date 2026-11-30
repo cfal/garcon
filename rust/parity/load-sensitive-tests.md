@@ -20,6 +20,17 @@ needs a second rerun stops the push.
   gate. No flips in 20 loaded runs each with the hop, the old yield, and the
   original. Raw and projected samples: `~/tmp/agent-pi/pi-microtask-load`.
   A recurrence goes to research as a wiring-order defect.
+- 2026-11-30: `transcript-search-v9-availability.test.ts`,
+  "[TLV5-SEARCH.05-SERVER-01] a current view with no searchable rows is pending,
+  failed, and indexed only at its own acknowledgement", all-Rust controller-dials.
+  Socket 1 received running `chat-processing-updated` (#14),
+  `chat-messages` at ordinal 1 (#17), empty `chat-messages` at ordinal 2 (#19),
+  then the second running `chat-processing-updated` (#20). The golden puts
+  the second running update before ordinal 2. Observed in 2/12 full-file runs
+  on `153d3f91b` plus the ordering audit; 0/60 swaps on `04c921e55`
+  (30 without the audit and 30 with it). No audit site was identified.
+  Raw sample on the build machine:
+  `/home/build/tmp/garcon-interface-v9-probe.E8VZtg/runs/controller-dials-rust-rust-rust-aOiZyh/trace-5/`.
 
 - 2026-11-30: `pi-long-history.test.ts`, "reloads a long Pi active path and
   retains compaction edits while serving other requests", timed out waiting for
@@ -28,7 +39,6 @@ needs a second rerun stops the push.
   per lane on each of `04c921e55`, that head plus only `f081f951f`, and the
   exact eager-probe combination `9e8e7fbfc1129`. The focused runs did not
   attribute the broad-gate failure to the Pi hops or the eager probe.
-
 - 2026-11-30 follow-up: unchanged `2e12c8c69` exceeded the 10 s reload deadline
   staging 30,002 rows in all three debug runs on controller-dials. Release
   passed all three ordinary-load runs (1.405 to 1.458 s) and all three runs

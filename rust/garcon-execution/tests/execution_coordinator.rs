@@ -1638,6 +1638,42 @@ async fn stop_suppression_keeps_a_pending_request_from_starting_a_drain() {
 }
 
 #[tokio::test]
+async fn shutdown_waits_after_a_ready_abort_before_retiring_the_attempt() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("interrupt-successor");
+            let reservation = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            let turn = tokio::task::spawn_local({
+                let execution = execution.clone();
+                async move { run(&execution, reservation).await }
+            });
+            tokio::time::timeout(Duration::from_secs(3), ports.launched.notified())
+                .await
+                .unwrap();
+            let settled = Rc::new(Cell::new(false));
+            let _settled = execution.on_turn_settled({
+                let settled = settled.clone();
+                move |_, _| {
+                    settled.set(true);
+                    Ok(())
+                }
+            });
+            assert_eq!(execution.begin_shutdown(), [CHAT]);
+            let mut abort = std::pin::pin!(execution.abort_for_shutdown(CHAT));
+            assert!(futures::poll!(&mut abort).is_pending());
+            assert!(ports.effects.borrow().contains(&json!(["abort"])));
+            assert!(!settled.get());
+            assert!(abort.await.unwrap());
+            assert!(settled.get());
+            ports.released.notify_one();
+            turn.await.unwrap().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn stops_reserved_and_dequeued_turns_before_the_provider_run_starts() {
     LocalSet::new()
         .run_until(async {

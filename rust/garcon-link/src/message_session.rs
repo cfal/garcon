@@ -711,21 +711,71 @@ mod tests {
             .await;
     }
 
+    /// Writable from its third capacity check on, as a socket that was blocked comes back.
+    #[derive(Default)]
+    struct ReturningSocket {
+        checks: Cell<usize>,
+        sent: RefCell<Vec<(String, Instant)>>,
+    }
+
+    impl SessionSocket for ReturningSocket {
+        fn send(&self, body: String) -> Result<(), SessionError> {
+            self.sent.borrow_mut().push((body, Instant::now()));
+            Ok(())
+        }
+
+        fn close(&self) {}
+
+        fn can_send(&self, _bytes: usize) -> bool {
+            let checks = self.checks.get() + 1;
+            self.checks.set(checks);
+            checks >= 3
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn defers_backpressured_frames_then_flushes_once_in_socket_order() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let budget = Rc::new(MessageQueueBudget::default());
-                let (session, socket) = session(&budget, RpcLane::Primary, false);
+                let session = MessageSession::new(MessageSessionOptions {
+                    deliver: Rc::new(|_| Ok(())),
+                    failed: Rc::new(|_| {}),
+                    availability_changed: None,
+                    max_queued_bytes: None,
+                    max_queued_frames: None,
+                    max_frame_bytes: None,
+                    budget: Some(Rc::clone(&budget)),
+                    lane: RpcLane::Primary,
+                })
+                .unwrap();
+                let socket = Rc::new(ReturningSocket::default());
+                assert!(session.attach(socket.clone()).is_ok());
+                let started = Instant::now();
                 session.send("first".to_owned()).unwrap();
                 session.send("second".to_owned()).unwrap();
                 assert_eq!(session.queued_frames(), 2);
                 assert_eq!(session.queued_bytes(), 11);
                 assert!(socket.sent.borrow().is_empty());
-                socket.writable.set(true);
-                tokio::time::advance(Duration::from_millis(11)).await;
+                // Only the retry makes the third check, and it comes after its delay.
+                tokio::time::advance(Duration::from_millis(9)).await;
                 tokio::task::yield_now().await;
-                assert_eq!(*socket.sent.borrow(), ["first", "second"]);
+                assert!(
+                    socket.sent.borrow().is_empty(),
+                    "the retry waits for its delay"
+                );
+                tokio::time::advance(Duration::from_millis(2)).await;
+                tokio::task::yield_now().await;
+                {
+                    let sent = socket.sent.borrow();
+                    assert_eq!(
+                        sent.iter()
+                            .map(|(body, _)| body.as_str())
+                            .collect::<Vec<_>>(),
+                        ["first", "second"]
+                    );
+                    assert!(sent[0].1 >= started + Duration::from_millis(10));
+                }
                 assert_eq!(session.queued_frames(), 0);
                 assert_eq!(session.queued_bytes(), 0);
                 assert_eq!(budget.queued_bytes(), 0);
@@ -817,6 +867,38 @@ mod tests {
                 assert!(observed.failed.borrow().is_empty());
                 peer.close(None);
                 assert!(!peer.offer("late".into()));
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn large_queues_keep_their_capped_share_for_small_offers_and_sends() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                // Queue limit and a backlog under the uncapped share. An offer gets a quarter of
+                // the queue up to 4 MiB; a terminal send gets half up to 2 MiB.
+                for (limit, backlog, terminal) in [
+                    (64 * 1024, 9_000, false),
+                    (8 * 1024 * 1024, 1_200_000, false),
+                    (16 * 1024, 5_000, true),
+                    (4 * 1024 * 1024, 1_500_000, true),
+                ] {
+                    let observed = Rc::new(Observations::default());
+                    let peer = observed.session((None, Some(limit), Some(limit)));
+                    let socket = Rc::new(TestSocket::default());
+                    let _connection = peer.attach(socket.clone()).unwrap();
+                    peer.send("x".repeat(backlog)).unwrap();
+                    assert_eq!(peer.queued_frames(), 1);
+                    // The backlog is still queued when the socket turns writable, before the retry.
+                    socket.writable.set(true);
+                    if terminal {
+                        assert!(peer.try_send("t".into()), "{limit}");
+                    } else {
+                        assert!(peer.offer("t".into()), "{limit}");
+                    }
+                    assert!(observed.failed.borrow().is_empty());
+                    peer.close(None);
+                }
             })
             .await;
     }

@@ -28,7 +28,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
     'executor-reference-deletion', 'executor-resource-retention', 'executor-restart', 'executor-rpc-continuity',
     'executor-retained-configuration', 'executor-scheduler-isolation',
     'executor-scripted-permission-reconnect', 'executor-scripted-steer-reconnect',
-    'executor-session-setup', 'executor-shutdown',
+    'executor-session-setup', 'executor-shutdown', 'executor-shutdown-features',
     'executor-terminal-pressure', 'executor-terminals', 'executor-ticket-defaults',
     'executor-unknown-agent', 'git-input-boundaries', 'lazy-native-compaction',
     'lazy-native-sessions', 'pull-request-reviews', 'shell-notes', 'shell-offline-fork', 'shell-schedules',

@@ -1,20 +1,22 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::error::Error;
-use std::future::Future;
 use std::rc::Rc;
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared, join_all};
 use garcon_base::errors::{DiagnosticError, ErrorMetadata, SharedDiagnosticError, error_metadata};
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_interface::integration::{
     AGENT_INTEGRATION_API_VERSION, AgentIntegration, AgentIntegrationClass,
 };
 use garcon_interface::resources::ExecutorResult;
 use indexmap::IndexMap;
+use tokio::{sync::oneshot, task::JoinHandle};
 
 use super::integration_host::{IntegrationHostFactory, valid_agent_id};
 
 type LifecycleTask = Shared<LocalBoxFuture<'static, Result<(), Rc<dyn Error>>>>;
+type LifecycleStart = oneshot::Sender<JoinHandle<ExecutorResult<()>>>;
 
 #[derive(Default)]
 struct Lifecycle {
@@ -119,62 +121,72 @@ impl IntegrationRegistry {
     }
 
     pub async fn start(&self) -> ExecutorResult<()> {
-        let task = {
+        let (task, launch) = {
             let mut state = self.lifecycle.borrow_mut();
             if state.started {
                 return Ok(());
             }
             if let Some(start) = &state.start {
-                start.clone()
+                (start.clone(), None)
             } else {
                 if state.stop.is_some() {
                     return Err("Agent integrations are stopping".into());
                 }
-                let lifecycle = self.lifecycle.clone();
-                let integrations = self.list();
-                let start = spawn_lifecycle(async move {
-                    let result = start_all(integrations).await;
-                    let mut state = lifecycle.borrow_mut();
-                    state.started = result.is_ok();
-                    state.start = None;
-                    result
-                });
-                state.start = Some(start.clone());
-                start
+                let (task, launch) = reserve_lifecycle(&mut state.start);
+                (task, Some(launch))
             }
         };
+        if let Some(launch) = launch {
+            let lifecycle = self.lifecycle.clone();
+            let integrations = self.list();
+            let handle = spawn_started(async move {
+                let result = start_all(integrations).await;
+                // The original clears its shared promise in a finally continuation.
+                microtask_hop().await;
+                let mut state = lifecycle.borrow_mut();
+                state.started = result.is_ok();
+                state.start = None;
+                result
+            });
+            let _ = launch.send(handle);
+        }
         task.await.map_err(share_lifecycle_error)
     }
 
     pub async fn stop(&self) -> ExecutorResult<()> {
-        let task = {
+        let (task, launch) = {
             let mut state = self.lifecycle.borrow_mut();
             if let Some(stop) = &state.stop {
-                stop.clone()
+                (stop.clone(), None)
             } else {
                 let start = state.start.clone();
                 let started = start.is_none() && std::mem::take(&mut state.started);
-                let lifecycle = self.lifecycle.clone();
-                let integrations = self.list();
-                let stop = spawn_lifecycle(async move {
-                    let started = if let Some(start) = start {
-                        let _ = start.await;
-                        std::mem::take(&mut lifecycle.borrow_mut().started)
-                    } else {
-                        started
-                    };
-                    let result = if started {
-                        stop_all(integrations).await
-                    } else {
-                        Ok(())
-                    };
-                    lifecycle.borrow_mut().stop = None;
-                    result
-                });
-                state.stop = Some(stop.clone());
-                stop
+                let (task, launch) = reserve_lifecycle(&mut state.stop);
+                (task, Some((launch, start, started)))
             }
         };
+        if let Some((launch, start, started)) = launch {
+            let lifecycle = self.lifecycle.clone();
+            let integrations = self.list();
+            let handle = spawn_started(async move {
+                let started = if let Some(start) = start {
+                    let _ = start.await;
+                    microtask_hop().await;
+                    std::mem::take(&mut lifecycle.borrow_mut().started)
+                } else {
+                    started
+                };
+                let result = if started {
+                    stop_all(integrations).await
+                } else {
+                    Ok(())
+                };
+                microtask_hop().await;
+                lifecycle.borrow_mut().stop = None;
+                result
+            });
+            let _ = launch.send(handle);
+        }
         task.await.map_err(share_lifecycle_error)
     }
 }
@@ -189,24 +201,33 @@ fn share_lifecycle_error(error: Rc<dyn Error>) -> Box<dyn Error> {
     SharedDiagnosticError::new(error.clone(), metadata).into()
 }
 
-fn spawn_lifecycle(work: impl Future<Output = ExecutorResult<()>> + 'static) -> LifecycleTask {
-    // Lifecycle work belongs to the registry, not the first waiting caller.
-    let task = tokio::task::spawn_local(work);
-    async move {
-        task.await
+fn reserve_lifecycle(slot: &mut Option<LifecycleTask>) -> (LifecycleTask, LifecycleStart) {
+    // Publish ownership before polling provider code outside the registry borrow.
+    let (launch, handle) = oneshot::channel::<JoinHandle<ExecutorResult<()>>>();
+    let task = async move {
+        handle
+            .await
+            .map_err(|error| Rc::new(error) as Rc<dyn Error>)?
+            .await
             .map_err(|error| Rc::new(error) as Rc<dyn Error>)?
             .map_err(Rc::from)
     }
     .boxed_local()
-    .shared()
+    .shared();
+    *slot = Some(task.clone());
+    (task, launch)
 }
 
 async fn start_all(integrations: Vec<Rc<AgentIntegration>>) -> ExecutorResult<()> {
     let mut started = Vec::new();
     for integration in integrations {
         let result = async {
-            integration.lifecycle.migrate_owned_storage().await?;
-            integration.lifecycle.start().await
+            let migration = integration.lifecycle.migrate_owned_storage().await;
+            microtask_hop().await;
+            migration?;
+            let start = integration.lifecycle.start().await;
+            microtask_hop().await;
+            start
         }
         .await;
         if let Err(cause) = result {
@@ -227,16 +248,15 @@ async fn start_all(integrations: Vec<Rc<AgentIntegration>>) -> ExecutorResult<()
 }
 
 async fn stop_in_reverse(integrations: &[Rc<AgentIntegration>]) -> Vec<Box<dyn Error>> {
-    join_all(
+    let stopped = join_all(
         integrations
             .iter()
             .rev()
             .map(|integration| integration.lifecycle.stop()),
     )
-    .await
-    .into_iter()
-    .filter_map(Result::err)
-    .collect()
+    .await;
+    microtask_hop().await;
+    stopped.into_iter().filter_map(Result::err).collect()
 }
 
 async fn stop_all(integrations: Vec<Rc<AgentIntegration>>) -> ExecutorResult<()> {

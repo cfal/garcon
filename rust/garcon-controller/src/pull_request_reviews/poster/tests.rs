@@ -265,6 +265,50 @@ async fn entered<T>(pending: &Deferred<T>) {
 }
 
 #[tokio::test]
+async fn enters_executor_lookup_before_posting_yields() {
+    struct HeldExecutor {
+        gate: Rc<Gate>,
+        service: Rc<Gh>,
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl super::GhServiceSource for HeldExecutor {
+        async fn gh(
+            &self,
+            _: &str,
+        ) -> ExecutorResult<Rc<dyn garcon_interface::git::ExecutionGhService>> {
+            self.gate.enter().await;
+            Ok(self.service.clone())
+        }
+    }
+
+    on_local_set(async {
+        let fixture = Fixture::new();
+        let gate = Gate::new();
+        let poster = Rc::new(PullRequestReviewPoster::new(
+            fixture.store.clone(),
+            Rc::new(HeldExecutor {
+                gate: gate.clone(),
+                service: fixture.gh.clone(),
+            }),
+            Rc::new(|| {}),
+            Rc::new(ManualClock::new(MARCH)),
+            TrackedTasks::default(),
+        ));
+        let mut post = std::pin::pin!(poster.post(RUN));
+        assert!(futures::poll!(&mut post).is_pending());
+        let mut entered = std::pin::pin!(gate.started());
+        assert!(futures::poll!(&mut entered).is_ready());
+        assert!(poster.is_posting_repository(REPOSITORY));
+        assert_eq!(fixture.gh.target.calls.get(), 0);
+        gate.release();
+        post.await.unwrap();
+        assert_eq!(fixture.post().status, Post::Posted);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn does_not_post_head_a_when_head_b_is_scanned_during_the_executor_actor_preflight() {
     on_local_set(async {
         let fixture = Fixture::new();

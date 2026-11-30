@@ -48,6 +48,7 @@ url.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+garcon-link = { workspace = true, features = ["test-support"] }
 garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
 tempfile.workspace = true

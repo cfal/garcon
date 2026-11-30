@@ -738,6 +738,52 @@ setInterval(() => {}, 10000);
         assert!(control.kills().is_empty());
     }
 
+    /// Closing the transport while a descendant still holds the exited child's
+    /// stdout ends the drain at once. Nothing written after that is consumed.
+    pub(super) async fn ends_the_exit_drain_as_soon_as_the_transport_closes() {
+        let (process, control) = FakeAcpProcess::create();
+        let transport = transport_for(process, 1000.0);
+        transport
+            .connect(&spec("agent", &[], BTreeMap::new()))
+            .unwrap();
+        let exit = Rc::new(Deferred::new());
+        let _exit = transport.on_exit({
+            let exit = Rc::clone(&exit);
+            move |code| exit.resolve(code)
+        });
+        let diagnostics = Rc::new(RefCell::new(Vec::new()));
+        let _stderr = transport.on_stderr({
+            let diagnostics = Rc::clone(&diagnostics);
+            move |line| diagnostics.borrow_mut().push(line.to_owned())
+        });
+        let reader_dropped = control.when_stdout_reader_drops();
+        let pending = transport.request("slow", None, AcpRequestOptions::default());
+        let before_exit = tokio::time::Instant::now();
+        control.exit(7);
+        // A descendant still owns stdout and writes nothing, so the exit watcher
+        // is draining a pipe that stays open.
+        sleep(STDOUT_EXIT_DRAIN_LIMIT / 2).await;
+        assert!(transport.is_connected());
+        transport.close();
+
+        let (reply, code, dropped) = tokio::join!(
+            within(pending),
+            within(exit.shared()),
+            timeout(LIMIT, reader_dropped),
+        );
+        assert_eq!(reply.unwrap_err().to_string(), "ACP transport closed");
+        assert_eq!(code.unwrap(), 7);
+        dropped
+            .expect("stdout reader was not cancelled at the close")
+            .unwrap();
+        assert_eq!(before_exit.elapsed(), STDOUT_EXIT_DRAIN_LIMIT / 2);
+        control.write_stdout(b"not a protocol line\n");
+        settle().await;
+        assert!(diagnostics.borrow().is_empty());
+        assert_eq!(control.kills(), [AcpSignal::Sigterm]);
+        assert!(!transport.is_connected());
+    }
+
     pub(super) async fn reconnect_discards_the_previous_processs_partial_line() {
         let (first, previous) = FakeAcpProcess::create();
         let (second, current) = FakeAcpProcess::create();
@@ -792,7 +838,16 @@ setInterval(() => {}, 10000);
             let exit = Rc::clone(&exit);
             move |code| exit.resolve(code)
         });
-        assert_eq!(within(exit.shared()).await.unwrap(), 9);
+        let mut received = exit.shared();
+        assert!(futures::poll!(&mut received).is_pending());
+        within(spawn_local(async move {
+            assert!(
+                matches!(futures::poll!(&mut received), Poll::Ready(Ok(9))),
+                "an exit listener must run before later queued work",
+            );
+        }))
+        .await
+        .unwrap();
         assert!(!detached.get(), "dropped exit listener fired");
         assert!(!late.get(), "dropped late exit listener fired");
     }
@@ -879,6 +934,26 @@ setInterval(() => {}, 10000);
     /// A `sh` that closes its stdin, says so on stderr, and stays alive.
     const CLOSED_INPUT_CHILD: &str = "exec 0<&-; printf 'closed\\n' >&2; exec sleep 30";
 
+    async fn wait_for_closed_input(transport: &AcpTransport, lines: &RefCell<Vec<String>>) {
+        wait_for(|| lines.borrow().last().map(String::as_str) == Some("closed")).await;
+        let stdin = transport
+            .0
+            .state
+            .borrow()
+            .process
+            .as_ref()
+            .and_then(|process| process.stdin())
+            .unwrap();
+        // An inherited read descriptor can outlive the child's marker. Confirms closure at the writer.
+        wait_for(|| {
+            matches!(
+                write_frame(&stdin, b"\n", true),
+                Err(error) if has_node_error_code(ErrorInput::Error(error.as_ref()), "EPIPE")
+            )
+        })
+        .await;
+    }
+
     pub(super) async fn replaces_the_childs_environment_and_leaves_out_an_undefined_value() {
         // The child answers with the three variables it was given and with
         // `PATH`, which it was not; `b` is `set` only where `B` exists.
@@ -962,7 +1037,7 @@ setInterval(() => {}, 10000);
             move |code| exit.resolve(code)
         });
         transport.connect(&spec).unwrap();
-        wait_for(|| lines.borrow().last().map(String::as_str) == Some("closed")).await;
+        wait_for_closed_input(&transport, &lines).await;
         let (sent, callback) = counter();
         let request = transport.request(
             "ping",
@@ -1035,7 +1110,7 @@ setInterval(() => {}, 10000);
             move |_| exited.set(true)
         });
         transport.connect(&spec).unwrap();
-        wait_for(|| lines.borrow().last().map(String::as_str) == Some("closed")).await;
+        wait_for_closed_input(&transport, &lines).await;
         transport.notify("session/cancel", None).unwrap();
         sleep(Duration::from_millis(50)).await;
         assert!(transport.is_connected());
@@ -1224,6 +1299,7 @@ local_tests! {
         lets_a_request_opt_out_of_the_transport_timeout,
         rejects_pending_requests_when_closed,
         rejects_pending_requests_when_the_process_exits,
+        ends_the_exit_drain_as_soon_as_the_transport_closes,
         reconnect_discards_the_previous_processs_partial_line,
         tells_a_listener_attached_after_the_process_exited_about_the_exit,
         writes_notifications_without_an_id,

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
+    event_loop::microtask_hop,
     log::{Logger, create_logger},
 };
 use garcon_contract::error_codes::ErrorCode;
@@ -181,10 +182,12 @@ impl TitleGenerator {
         }
         let outcome: ExecutionOperationResult<_> = async {
             let ui = self.settings.ui_settings();
+            microtask_hop().await;
             let query =
                 resolve_title_model_query(self.discovery.clone(), &ui["chatTitle"], usage, signal)
-                    .await?;
-            let Some(query) = query else {
+                    .await;
+            microtask_hop().await;
+            let Some(query) = query? else {
                 return if usage == TitleModelUse::Automatic {
                     Ok(None)
                 } else {
@@ -209,7 +212,9 @@ impl TitleGenerator {
             let title = self
                 .query
                 .run(&prompt, &query_options(&query.selection, &query.signal))
-                .await?;
+                .await;
+            microtask_hop().await;
+            let title = title?;
             let title = normalize_title(&title);
             if title.is_empty() {
                 return if usage == TitleModelUse::Automatic {

@@ -9,6 +9,7 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared, join_all},
 };
+use garcon_base::event_loop::spawn_started;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     host::AgentLogger,
@@ -25,6 +26,7 @@ use tokio::{
 
 use super::{
     instance_lifecycle::OpenCodeInstance,
+    request_control::await_promise,
     sdk_client::{OpenCodeClient, OpenCodeRequest},
     sdk_result::{
         OpenCodeRequestScope, OpenCodeSdkResult, create_open_code_request_scope,
@@ -241,8 +243,8 @@ impl OpenCodeEndpointCoordinator {
             id
         };
         let work = self.protected_native_work.clone();
-        spawn_local(async move {
-            let result = operation.await;
+        spawn_started(async move {
+            let result = await_promise(operation).await;
             let _ = answer.send(result);
             work.borrow_mut().pending.shift_remove(&id);
             let _ = settled.send(());
