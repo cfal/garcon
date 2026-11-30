@@ -9,6 +9,7 @@ use garcon_ledger::{
 };
 use serde::Deserialize;
 use std::path::Path;
+use std::process::Command;
 use tokio::{sync::Notify, task::LocalSet};
 
 use super::*;
@@ -385,6 +386,151 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                 resync.wait().await;
                 assert_eq!(reopened.deps.service.chat_states().await.unwrap(), indexed);
                 reopened.close(CLOSE_TIMEOUT).await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+// What one append costs through the real workers: the ledger rows the controller
+// replays and the rows the derived index gains.
+#[derive(Debug, PartialEq, Eq)]
+struct AppendWork {
+    rows_read: u64,
+    chunks: i64,
+    fts: i64,
+    indexed_through: u64,
+}
+
+// The original's counters for the same prefixes and appends, from its real
+// controller, service and workers.
+fn original_append_work(prefixes: [u64; 2], appended: usize, rounds: usize) -> Value {
+    let output = Command::new("bun")
+        .arg("rust/garcon-controller/tests/oracles/search-append-work.ts")
+        .args(prefixes.map(|rows| rows.to_string()))
+        .args([appended.to_string(), rounds.to_string()])
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    garcon_js::json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn sequential_appends_remain_linear_in_appended_rows() {
+    const PREFIXES: [u64; 2] = [64, 8192];
+    const APPENDED: u64 = 200;
+    const ROUNDS: u64 = 12;
+
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(120), async {
+                let original = original_append_work(PREFIXES, APPENDED as usize, ROUNDS as usize);
+                for (prefix_rows, run) in PREFIXES
+                    .into_iter()
+                    .zip(original["runs"].as_array().unwrap())
+                {
+                    let f = Fixture::new(&["linear"]);
+                    let view = seed(
+                        &f.store,
+                        "linear",
+                        &(1..=prefix_rows)
+                            .map(|ordinal| message(&format!("Synthetic prefix {ordinal}")))
+                            .collect::<Vec<_>>(),
+                    );
+                    f.controller.start().await.unwrap();
+                    let index = rusqlite::Connection::open_with_flags(
+                        f._workspace
+                            .path()
+                            .join("transcript-search")
+                            .join("index.sqlite"),
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                    )
+                    .unwrap();
+                    let count = |table: &str| {
+                        index
+                            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                                row.get::<_, i64>(0)
+                            })
+                            .unwrap()
+                    };
+                    let resync = f.controller.resync_tail.borrow().clone().unwrap();
+                    resync.wait().await;
+                    assert_eq!(f.store.replayed_rows(), prefix_rows, "prefix {prefix_rows}");
+                    assert_eq!(
+                        count("search_chunks"),
+                        prefix_rows as i64,
+                        "prefix {prefix_rows}"
+                    );
+                    assert_eq!(
+                        count("search_chunks_fts"),
+                        prefix_rows as i64,
+                        "prefix {prefix_rows}"
+                    );
+
+                    let mut series = Vec::new();
+                    for round in 0..ROUNDS {
+                        let (read, chunks, fts) = (
+                            f.store.replayed_rows(),
+                            count("search_chunks"),
+                            count("search_chunks_fts"),
+                        );
+                        let rows = (0..APPENDED)
+                            .map(|index| message(&format!("Synthetic suffix {round} {index}")))
+                            .collect::<Vec<_>>();
+                        let rows = f.store.append("linear", &view.view_id, &rows).unwrap();
+                        f.controller.on_commit(&TranscriptCommitEvent::Rows {
+                            chat_id: "linear".into(),
+                            view_id: view.view_id.clone(),
+                            rows,
+                            queued_input: false,
+                        });
+                        let append = f.controller.chat_tails.borrow()["linear"].clone();
+                        append.wait().await;
+                        series.push(AppendWork {
+                            rows_read: f.store.replayed_rows() - read,
+                            chunks: count("search_chunks") - chunks,
+                            fts: count("search_chunks_fts") - fts,
+                            indexed_through: f.controller.admissions.borrow().indexed["linear"]
+                                .ordinal,
+                        });
+                    }
+                    f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+
+                    for (round, work) in series.iter().enumerate() {
+                        assert_eq!(
+                            work,
+                            &AppendWork {
+                                rows_read: APPENDED,
+                                chunks: APPENDED as i64,
+                                fts: APPENDED as i64,
+                                indexed_through: prefix_rows + (round as u64 + 1) * APPENDED,
+                            },
+                            "prefix {prefix_rows}, append {round}"
+                        );
+                        let expected = &run["series"][round];
+                        assert_eq!(
+                            json!({
+                                "rowsRead": work.rows_read,
+                                "chunks": work.chunks,
+                                "fts": work.fts,
+                                "indexedThrough": work.indexed_through,
+                            }),
+                            json!({
+                                "rowsRead": expected["rowsRead"],
+                                "chunks": expected["chunks"],
+                                "fts": expected["fts"],
+                                "indexedThrough": expected["indexedThrough"],
+                            }),
+                            "prefix {prefix_rows}, append {round}"
+                        );
+                    }
+                }
             })
             .await
             .unwrap();
