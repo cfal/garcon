@@ -3,10 +3,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseKnownDifferences } from '../known-differences.js';
-import { compareNamedTrace, compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, traceContext, trackTraceRegressions } from '../suite-trace-check.js';
+import { compareNamedTrace, compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, originalOnlyTraceTitles, traceContext, trackTraceRegressions } from '../suite-trace-check.js';
 import type { TraceRecord } from '../trace-sink.js';
-import { broadcastExclusions, readTraceExclusions } from '../trace-unstable.js';
-import { groupTrace, mergeTraces, writeTraces } from '../traces.js';
+import { broadcastExclusions, readTraceExclusions, traceGroup } from '../trace-unstable.js';
+import { groupTrace, mergeTraces, writeTraces, type Traces } from '../traces.js';
+import { isObject } from '../wildcard.js';
 
 test('loads lane goldens and detects omitted or reordered browser broadcasts', async () => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-suite-trace-check-'));
@@ -76,7 +77,7 @@ test.each(['local', 'controller-dials'] as const)('classifies whole original tra
       const result = compareSuiteTrace(suite, fixtures!, after, role);
       expect(result).toEqual({
         total: 1, problems: [], excludedBroadcasts: 0, excludedTests: 0, excludedPaths: 1,
-        unstableOriginal: [excluded],
+        unstableOriginal: [excluded], notCompared: [],
       });
       expect(trackTraceRegressions(result, suite, fixtures!, role).open).toEqual([]);
     }
@@ -87,6 +88,47 @@ test.each(['local', 'controller-dials'] as const)('classifies whole original tra
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('checks original-only goldens on the original without counting a native match or regression', () => {
+  const file = 'tests/server/scenario.test.ts';
+  const suite = `integration-tests/${file}`;
+  const title = 'faults > holds recovery';
+  const counterpart = 'rust/native-faults.rs';
+  const declarations = [{ file, classname: 'faults', name: 'holds recovery', reason: 'Bun preload', nativeCounterpart: counterpart }];
+  const full = { broadcasts: { group: [{ complete: true }] } };
+  const truncated = { broadcasts: {} };
+  const trace = (value?: typeof full | typeof truncated): Traces => new Map([[suite, {
+    ...(value ? { [title]: value } : {}), shared: full,
+  }]]);
+  const fixtures = {
+    goldens: trace(full),
+    exclusions: [],
+    known: parseKnownDifferences([{ suite, case: title, path: '$.broadcasts.group', result: [], reason: 'Former native difference.' }]),
+    regressions: [{ suite, test: title, path: '$.broadcasts.group', expected: 'before', actual: 'after' }],
+  };
+  expect(compareSuiteTrace(suite, fixtures, trace(full), 'original', declarations))
+    .toMatchObject({ total: 2, notCompared: [], problems: [] });
+  for (const actual of [trace(), trace(truncated)]) {
+    expect(compareSuiteTrace(suite, fixtures, actual, 'original', declarations).problems.map(problem => problem.test))
+      .toEqual([title]);
+  }
+  for (const actual of [trace(), trace(truncated), trace(full)]) {
+    const compared = compareSuiteTrace(suite, fixtures, actual, 'rust', declarations);
+    expect(compared).toMatchObject({ total: 1, notCompared: [{ test: title, nativeCounterpart: counterpart }], problems: [] });
+    expect(trackTraceRegressions(compared, suite, fixtures, 'rust'))
+      .toMatchObject({ stale: [], open: [], unexpected: [] });
+  }
+  expect(compareSuiteTrace(suite, fixtures, new Map(), 'rust', declarations).problems.map(problem => problem.test))
+    .toEqual(['shared']);
+});
+
+test('requires original-only parameterized trace names to fit the declared occurrence count', () => {
+  const declarations = [{ file: 'tests/server/scenario.test.ts', classname: 'faults', name: 'holds %s checkpoint',
+    occurrences: 2, reason: 'Bun preload', nativeCounterpart: 'rust/native-faults.rs' }];
+  const titles = ['faults > holds 4 checkpoint', 'faults > holds 5 checkpoint', 'unrelated > holds 5 checkpoint'];
+  expect([...originalOnlyTraceTitles(titles, declarations).keys()]).toEqual(titles.slice(0, 2));
+  expect(() => originalOnlyTraceTitles([...titles, 'faults > holds 6 checkpoint'], declarations)).toThrow('Ambiguous original-only');
 });
 
 test('broadcast-only traces check cross-type lifecycle order without retaining HTTP bodies', () => {
@@ -121,6 +163,66 @@ test('broadcast-only traces check cross-type lifecycle order without retaining H
   const intermittent = { ...fixtures, regressions: tracked.regressions.map(entry => ({ ...entry, intermittent: true })) };
   expect(trackTraceRegressions(fixed, suite, intermittent, 'rust').stale).toEqual([]);
   expect(trackTraceRegressions(fixed, suite, intermittent, 'rust').intermittentMatches).toHaveLength(1);
+});
+
+test('strict receive order shares group exclusions with both broadcast streams', () => {
+  const suite = 'integration-tests/tests/server/synthetic.test.ts';
+  const testName = 'receives broadcasts';
+  const record = (chat: string | null, type: string, socket = 1): Omit<TraceRecord, 'test' | 'order'> => ({
+    stream: 'broadcasts', group: traceGroup(chat, type), socket, value: { type, chatId: chat },
+  });
+  const payload = record('chat', 'chat-messages');
+  const settings = record(null, 'settings-changed');
+  const refresh = record(null, 'chat-list-refresh-requested');
+  const processing = record('chat', 'chat-processing-updated');
+  const trace = (...records: Omit<TraceRecord, 'test' | 'order'>[]) => groupTrace(
+    records.map((entry, order) => ({ ...entry, order, test: testName })), true,
+  );
+  const original = trace(payload, refresh, processing, settings, { ...refresh, socket: 2 })[testName];
+  if (!isObject(original)) throw new Error('No projected trace');
+  const fixtures = {
+    goldens: new Map([[suite, { [testName]: {
+      ...original, unstableBroadcasts: [{ group: processing.group! }],
+    } }]]),
+    known: [],
+    exclusions: [{ suite, chat: null, type: 'chat-list-refresh-requested', reason: 'Timer versus attach.' }],
+  };
+  const candidate = new Map([[suite, trace(payload, settings)]]);
+  expect(compareSuiteTrace(suite, fixtures, candidate, 'original'))
+    .toMatchObject({ total: 1, excludedBroadcasts: 2, problems: [] });
+  const reordered = new Map([[suite, trace(settings, payload)]]);
+  expect(compareSuiteTrace(suite, fixtures, reordered, 'original').problems[0]?.difference.path).toContain('$.receiveOrder');
+});
+
+test('loads exclusions and exact known differences for receive-order paths', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-receive-order-exclusions-'));
+  const suite = 'integration-tests/tests/server/synthetic.test.ts';
+  const testName = 'compares socket order';
+  const omitted = '$.receiveOrder["1"][0][2]';
+  const approved = '$.receiveOrder["1"][1][2]';
+  const sample = (first: string, second: string): Traces => new Map([[suite, { [testName]: {
+    broadcasts: {},
+    receiveOrder: { 1: [['chat', 'chat-processing-updated', first], ['chat', 'chat-activity-updated', second]] },
+  } }]]);
+  try {
+    await writeTraces(join(root, 'rust/parity/suite-traces/local'), sample('running', 'complete'));
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), JSON.stringify([
+      { suite, test: testName, path: omitted, reason: 'The first phase varies on the original.' },
+    ]));
+    await writeFile(join(root, 'rust/parity/known-differences.json'), JSON.stringify([
+      { suite, case: testName, path: approved, result: 'working', reason: 'Exact known native status.' },
+    ]));
+    await writeFile(join(root, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
+    const fixtures = await loadSuiteTraces(root, 'local');
+    expect(fixtures?.exclusions.map(entry => 'path' in entry && entry.path)).toEqual([omitted]);
+    expect(fixtures?.known.map(entry => entry.path)).toEqual([approved]);
+    expect(compareSuiteTrace(suite, fixtures!, sample('different', 'complete'), 'original').problems).toEqual([]);
+    const changed = sample('different', 'working');
+    expect(compareSuiteTrace(suite, fixtures!, changed, 'original').problems[0]?.difference.path).toBe(approved);
+    expect(compareSuiteTrace(suite, fixtures!, changed, 'rust').problems).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('keeps each socket order while ignoring their relative arrival order', () => {
