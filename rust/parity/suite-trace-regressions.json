@@ -52,6 +52,13 @@
         "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
         "expected": "18 items",
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update..."
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-persistence.test.ts",
+        "test": "scripted Codex persistence > restores a tool turn from native history after restart",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
+        "expected": "9 items",
+        "actual": "8 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type..."
       }
     ],
     "controller-dials": [
