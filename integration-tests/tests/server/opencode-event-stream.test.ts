@@ -19,8 +19,11 @@ import {
 } from '../../support/live-agent.js';
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import {
+  OPENCODE_TEST_MODEL_ID,
+  OPENCODE_TEST_PROVIDER,
   openCodeNativeSession,
   openCodePaths,
+  readExecutionSupervisorStates,
   readOpenCodeSessionCount,
   readOpenCodeSessionRows,
   scriptedOpenCodeRunRequest,
@@ -465,7 +468,118 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
       expect(await fixture.client.getMessages(chatId)).toEqual(before);
     }, withScriptedOpenCode());
   }, 120_000);
+
+  test('[TLV5-L07.05-OPENCODE-SCRIPTED-01] [TLV5-TEST.09-OPENCODE-SCRIPTED-01] drops real native content with no Garcon operation identity', async () => {
+    const { model } = requireEnvironment();
+    const ownedReply = marker('UNOWNED_BASE_REPLY');
+    const outsideInput = marker('UNOWNED_NATIVE_INPUT');
+    const outsideReply = marker('UNOWNED_NATIVE_REPLY');
+    const recoveryInput = marker('UNOWNED_RECOVERY_INPUT');
+    const recoveryReply = marker('UNOWNED_RECOVERY_REPLY');
+    model.scriptTurn([chatCompletionsText(ownedReply)]);
+
+    await withIntegrationFixture('opencode-unowned-native-part', async (fixture) => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const firstCursor = client.markEvents();
+      const first = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: marker('UNOWNED_BASE_INPUT'),
+      }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: ownedReply, afterIndex: firstCursor });
+      const native = await openCodeNativeSession(fixture, chatId);
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      const before = probeTranscriptLedger(ledger);
+      const page = await client.getMessages(chatId);
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      const connection = await transport.activeGlobalConnectionId();
+      const supervisors = (await readExecutionSupervisorStates(fixture)).filter(({ status }) => status === 'running');
+      if (supervisors.length !== 1 || !supervisors[0]?.backendUrl) {
+        throw new Error('Expected one proxied, fixture-owned OpenCode backend.');
+      }
+
+      const logCursor = fixture.executionLogs.length;
+      const outsideCursor = client.markEvents();
+      const endpoint = new URL(`/session/${encodeURIComponent(native.agentSessionId)}/message`, supervisors[0].backendUrl);
+      endpoint.searchParams.set('directory', fixture.executionDirs.project);
+      model.scriptTurn([chatCompletionsText(outsideReply)]);
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: { providerID: OPENCODE_TEST_PROVIDER, modelID: OPENCODE_TEST_MODEL_ID },
+          parts: [{ type: 'text', text: outsideInput }],
+        }),
+        signal: AbortSignal.timeout(LIVE_TURN_TIMEOUT_MS),
+      });
+      await response.arrayBuffer();
+      expect(response.status).toBe(200);
+      const { parts } = readOpenCodeSessionRows(native);
+      for (const content of [outsideInput, outsideReply]) {
+        const part = parts.find(({ data }) => data.type === 'text' && data.text === content);
+        if (!part) throw new Error('The native prompt did not persist both text parts.');
+        const warning = await waitForUnownedPartWarning(fixture, logCursor, {
+          eventType: 'message.part.updated',
+          sessionId: native.agentSessionId,
+          messageId: part.message_id,
+          partId: part.id,
+        });
+        expect(warning).not.toContain(outsideInput);
+        expect(warning).not.toContain(outsideReply);
+      }
+      expect(probeTranscriptLedger(ledger)).toEqual(before);
+      expect(await client.getMessages(chatId)).toEqual(page);
+      expect(client.eventsSince(outsideCursor).filter(event =>
+        event.type === 'chat-messages' && event.chatId === chatId)).toEqual([]);
+
+      model.scriptTurn([chatCompletionsText(recoveryReply)]);
+      const recoveryCursor = client.markEvents();
+      const recovered = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: recoveryInput }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: recovered.turnId, marker: recoveryReply, afterIndex: recoveryCursor });
+      const final = probeTranscriptLedger(ledger);
+      expect(final.slice(0, before.length)).toEqual(before);
+      expect(final.slice(before.length)).toEqual([
+        expect.objectContaining({
+          kind: 'user-input',
+          value: expect.objectContaining({ message: expect.objectContaining({ type: 'user-message', content: recoveryInput }) }),
+        }),
+        expect.objectContaining({ kind: 'provider-row', value: expect.objectContaining({ content: recoveryReply }) }),
+        expect.objectContaining({ kind: 'run-ended', value: expect.objectContaining({ outcome: 'finished' }) }),
+      ]);
+      expect(model.requests().slice(1).map(({ sessionIdHeader, lastUserText }) => ({ sessionIdHeader, lastUserText }))).toEqual([
+        { sessionIdHeader: native.agentSessionId, lastUserText: outsideInput },
+        { sessionIdHeader: native.agentSessionId, lastUserText: recoveryInput },
+      ]);
+      expect(await transport.activeGlobalConnectionId()).toBe(connection);
+      model.assertSettled();
+    }, withScriptedOpenCode());
+  }, 120_000);
 });
+
+async function waitForUnownedPartWarning(
+  fixture: IntegrationFixture,
+  cursor: number,
+  fields: Readonly<Record<string, string>>,
+): Promise<string> {
+  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
+  do {
+    const lines = fixture.executionLogs.slice(cursor);
+    for (const [index, line] of lines.entries()) {
+      if (!line.includes('Ignoring an OpenCode event without an operation identity')) continue;
+      let record = line;
+      if (line.trimEnd().endsWith('{')) {
+        const end = lines.findIndex((entry, offset) => offset > index && entry.trimEnd().endsWith('}'));
+        if (end === -1) continue;
+        record = lines.slice(index, end + 1).join('\n');
+      }
+      if (Object.entries(fields).every(([name, value]) => {
+        const quoted = JSON.stringify(value);
+        return record.includes(`"${name}":${quoted}`) || record.includes(`${name}: ${quoted}`);
+      })) return record;
+    }
+    await Bun.sleep(15);
+  } while (Date.now() < deadline);
+  throw new Error(`OpenCode did not warn about the unowned provider part: ${JSON.stringify(fields)}`);
+}
 
 function assertSingleLiveAssistant(
   fixture: IntegrationFixture,
