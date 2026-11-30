@@ -10,23 +10,7 @@
         "actual": "[{\"status\":{\"version\":1,\"phase\":\"ready\",\"chats\":{\"total\":2,\"indexed\":2,\"pending\":0,\"failed\":0,\"unindexed\":0},\"queuedJ..."
       }
     ],
-    "controller-dials": [
-      {
-        "suite": "integration-tests/tests/server/executor-restart.test.ts",
-        "test": "controller restart keeps native work alive without replay or overlapping turns (remote-controller-dials)",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-activity-updated\\\"]\"][\"2\"][2].activityStatus",
-        "expected": "\"error\"",
-        "actual": "\"working\""
-      }
-    ],
-    "worker-dials": [
-      {
-        "suite": "integration-tests/tests/server/executor-restart.test.ts",
-        "test": "controller restart keeps native work alive without replay or overlapping turns (remote-executor-dials)",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-activity-updated\\\"]\"][\"2\"][2].activityStatus",
-        "expected": "\"error\"",
-        "actual": "\"working\""
-      }
-    ]
+    "controller-dials": [],
+    "worker-dials": []
   }
 }
