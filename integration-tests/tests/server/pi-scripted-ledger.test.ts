@@ -1,7 +1,8 @@
 import { Database } from 'bun:sqlite';
 import { expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { assistantContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { expectFinished, LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
@@ -26,6 +27,7 @@ interface StoredRow {
 interface Observation {
   event: 'session_start' | 'input';
   input: string | null;
+  pid: number;
   rows: StoredRow[];
 }
 
@@ -72,10 +74,11 @@ export default function (pi) {
     const database = new DatabaseSync(readFileSync(address, 'utf8'), { readOnly: true });
     try {
       const rows = database.prepare(${JSON.stringify(SQL)}).all();
-      appendFileSync(join(cwd, 'pi-ledger-observations.jsonl'), JSON.stringify({ event, input, rows }) + '\\n');
+      appendFileSync(join(cwd, 'pi-ledger-observations.jsonl'), JSON.stringify({ event, input, rows, pid: process.pid }) + '\\n');
     } finally { database.close(); }
   }
   pi.on('session_start', (_event, ctx) => {
+    if (existsSync(join(ctx.cwd, 'pi-reject-start'))) process.exit(42);
     observe('session_start', null, ctx.cwd);
   });
   pi.on('input', (event, ctx) => {
@@ -186,6 +189,55 @@ test('records one core interruption before a held Pi turn can finish', async () 
         expect(idleStop.outcome).toBe('already-idle');
         expect(readRows(fixture, chatId)).toEqual(rows);
       } finally { held.release(); }
+    }, { serverEnvironment: environment.serverEnvironment, prepareWorkspace: environment.prepareWorkspace });
+  } finally { environment.dispose(); }
+}, 120_000);
+
+test('keeps an established Pi source after a fresh start fails', async () => {
+  const environment = startLedgerProbe();
+  const held = environment.model.scriptHeldTurn([chatCompletionsText('Synthetic surviving reply')]);
+  try {
+    environment.model.scriptTurn([chatCompletionsText('Synthetic reply on the reused source')]);
+    await withIntegrationFixture('pi-ledger-failed-start', async (fixture) => {
+      const established = fixture.newChatId();
+      const rejected = fixture.newChatId();
+      const rejectedProject = join(fixture.dirs.project, 'new-source');
+      await mkdir(rejectedProject);
+      await writeFile(join(rejectedProject, 'pi-reject-start'), 'reject startup');
+      await writeFile(join(fixture.dirs.project, 'pi-ledger-address'), ledgerPath(fixture, established));
+      const cursor = fixture.client.markEvents();
+      const initial = await fixture.client.startChat(scriptedPiStartRequest({
+        chatId: established, projectPath: fixture.dirs.project, command: FIRST_INPUT,
+      }));
+      await held.requested;
+      const before = readRows(fixture, established);
+      const firstInput = (await observations(fixture)).find(({ input }) => input === FIRST_INPUT);
+      expect(firstInput).toBeDefined();
+      try {
+        const start = scriptedPiStartRequest({
+          chatId: rejected, projectPath: rejectedProject, command: 'Synthetic input to the rejected source',
+        });
+        await expect(fixture.client.startChat(start)).rejects.toMatchObject({ status: 500 });
+        const failure = await fixture.client.waitForTurnTerminal(rejected, undefined, {
+          afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        });
+        expect(failure).toMatchObject({
+          type: 'agent-run-failed', clientRequestId: start.clientRequestId, error: 'Pi process exited with code 42',
+        });
+        expect(readRows(fixture, established)).toEqual(before);
+      } finally { held.release(); }
+      expectFinished((await fixture.client.waitForTurnTerminal(established, initial.turnId!, {
+        afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+      })).type);
+      const resume = await fixture.client.runChat(scriptedPiRunRequest({ chatId: established, command: RESUME_INPUT }));
+      expectFinished((await fixture.client.waitForTurnTerminal(established, resume.turnId!, {
+        afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+      })).type);
+      const resumedInput = (await observations(fixture)).find(({ input }) => input === RESUME_INPUT);
+      expect(resumedInput?.pid).toBe(firstInput!.pid);
+      expect(assistantContents((await fixture.client.getMessages(established)).messages))
+        .toEqual(['Synthetic surviving reply', 'Synthetic reply on the reused source']);
+      environment.model.assertSettled();
     }, { serverEnvironment: environment.serverEnvironment, prepareWorkspace: environment.prepareWorkspace });
   } finally { environment.dispose(); }
 }, 120_000);
