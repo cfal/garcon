@@ -6,6 +6,8 @@ mod executor_path_safety;
 mod literal_selections;
 #[cfg(unix)]
 mod network_options;
+#[cfg(unix)]
+mod push;
 mod refs;
 #[cfg(unix)]
 pub(super) mod repository_lock_probe;
