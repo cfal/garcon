@@ -648,6 +648,78 @@ describe('Chromium reconnect transcript replay', () => {
     });
   }, 180_000);
 
+  test('[TLV5-REPLAY.07-CHROMIUM-01] refuses a held reconnect continuation from the view replaced by Reload', async () => {
+    await withChromiumFixture('reconnect-retired-view', async (fixture, markPhase) => {
+      const { page, integration } = fixture;
+      await installReplayGate(fixture.context);
+      const chatId = integration.newChatId();
+      const input = 'reconnect-retired-view-original';
+      const initialTurn = await integration.client.startDirectChat({
+        chatId,
+        content: input,
+        projectPath: integration.dirs.project,
+        agent: integration.directAgents.openAi,
+      });
+      await integration.client.waitForTurnTerminal(chatId, initialTurn.turnId);
+      const initial = await integration.client.getMessages(chatId, { limit: 20 });
+      await page.goto(`${integration.garcon.baseUrl}/chat/${encodeURIComponent(chatId)}`);
+      await page.locator(FEED_SELECTOR).getByText(`echo:${input}`, { exact: true }).waitFor();
+      await page.waitForFunction(
+        () => ((globalThis as ReplayGateScope).__garconReplayGate?.openCount ?? 0) > 0,
+      );
+
+      markPhase('holding the old-view replay continuation');
+      const connections = await replayGateOpenCount(page);
+      await armReplayGate(page, { chatId, mode: 'hold-continuation' });
+      await integration.crashAndRestartGarcon({
+        reusePort: true,
+        beforeStart: async () => {
+          appendLedgerRows(integration.dirs.workspace, chatId, replayRows(450, 'old-view-only'));
+        },
+      });
+      await waitForHeldContinuation(page, connections);
+      const held = await page.evaluate(
+        () => (globalThis as ReplayGateScope).__garconReplayGate?.matchingRequests[1],
+      );
+      expect(held).toMatchObject({
+        chatId,
+        transcriptViewId: initial.transcriptViewId,
+        throughOrdinal: expect.any(Number),
+      });
+      const heldRequestId = held?.clientRequestId;
+      if (typeof heldRequestId !== 'string') throw new Error('Missing held continuation request ID');
+
+      markPhase('rotating the view before releasing the obsolete cursor');
+      const replacement = await integration.client.reloadChat(chatId);
+      expect(replacement.transcriptViewId).not.toBe(initial.transcriptViewId);
+      const storePage = await integration.client.getMessages(chatId, { limit: 100 });
+      expect(storePage.transcriptViewId).toBe(replacement.transcriptViewId);
+      expect(storePage.hasMore).toBe(false);
+      const replacementIds = storePage.messages.map(
+        (entry) => `${replacement.transcriptViewId}:${entry.ordinal}`,
+      );
+      expect(replacementIds.length).toBeGreaterThan(0);
+      await releaseHeldContinuation(page);
+      await page.waitForFunction(({ id, chat }) =>
+        ((globalThis as ReplayGateScope).__garconReplayGate?.events ?? []).some((value) => {
+          if (!value || typeof value !== 'object') return false;
+          const event = value as Record<string, unknown>;
+          return event.type === 'client-request-error' && event.clientRequestId === id
+            && event.chatId === chat && event.code === 'STALE_TRANSCRIPT_VIEW';
+        }),
+      { id: heldRequestId, chat: chatId });
+
+      markPhase('waiting for the replacement view without any retired addresses');
+      await page.waitForFunction(({ selector, ids }) => {
+        const feed = document.querySelector(selector);
+        const rendered = [...(feed?.querySelectorAll<HTMLElement>('[data-chat-row-id]') ?? [])]
+          .map((node) => node.dataset.chatRowId);
+        return rendered.length === ids.length && rendered.every((id, index) => id === ids[index]);
+      }, { selector: FEED_SELECTOR, ids: replacementIds });
+      assertNoUnexpectedReconnectBrowserErrors(fixture.browserErrors);
+    });
+  }, 120_000);
+
   test('[TLV5-UX.11-CHROMIUM-REPLAY-01][TLV5-REPLAY.06-COMPACT-CHROMIUM-01] keeps an expanded detached reading interval through bounded reconnect replay', async () => {
     await withChromiumFixture('reconnect-detached-expanded-history', async (fixture, markPhase) => {
       await installReplayGate(fixture.context);
