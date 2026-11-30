@@ -8,7 +8,10 @@ use garcon_base::{
     log::create_logger, unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_cases::{CaseError, replay, text};
-use garcon_contract::executors::AgentExecutionTarget;
+use garcon_contract::{
+    chat_types::{AssistantMessage, ChatMessage},
+    executors::AgentExecutionTarget,
+};
 use garcon_execution::{
     agent_registry::{AgentRegistry, AgentRegistryOptions},
     directory::{AgentDirectory, ExecutionIntegrationDirectory},
@@ -26,12 +29,12 @@ use garcon_execution::{
 use garcon_interface::{
     execution_v5::{AgentExecutionHandle, AgentExecutionKind},
     integration::AgentIntegration,
-    producer::AgentRunFailureDetail,
+    producer::{AgentProducedRow, AgentProducerEvent, AgentRunFailureDetail},
     resources::{AgentResourceRef, AgentResourceScope},
 };
 use garcon_js::OptionalNullable;
 use garcon_ledger::{
-    contracts::{LedgerRowData, transcript_view_id},
+    contracts::{LedgerRowData, RunOrigin, RunOutcome, transcript_view_id},
     service::TranscriptLedgerService,
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
@@ -42,13 +45,14 @@ const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
 const OTHER: &str = "22222222-2222-4222-8222-222222222222";
 const TARGET: &str = "1767225600000000";
 const SAFE: &str = "1767225600000001";
+const FAILED: &str = "1767225600000002";
 
 struct Fixture;
 
 impl RuntimeRouterChats for Fixture {
     fn get_chat(&self, id: &str) -> Option<RoutingChat> {
         let executor = match id {
-            TARGET => REMOTE,
+            TARGET | FAILED => REMOTE,
             SAFE => OTHER,
             _ => return None,
         };
@@ -226,6 +230,91 @@ fn executor_session_loss_matches_bun() {
             }))
         },
     );
+}
+
+#[tokio::test]
+async fn executor_loss_closes_every_producer_even_when_one_chat_cannot_commit_its_terminal() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = Rc::new(
+                TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default())
+                    .unwrap(),
+            );
+            let ledger = Rc::new(TranscriptLedgerService::new(
+                store.clone(),
+                Default::default(),
+            ));
+            let port = Rc::new(CapturedAborts::default());
+            let sessions = RuntimeSessions::new(
+                Rc::new(Fixture),
+                Rc::new(RuntimeTranscriptLedger(ledger.clone())),
+                Rc::new(ExecutionAborts::new(port.clone())),
+                Rc::new(|_| false),
+                Rc::new(create_logger("test")),
+            );
+            let mut leases = Vec::new();
+            for chat in [FAILED, TARGET, SAFE] {
+                store
+                    .initialize_current_view(
+                        chat,
+                        InitializeViewInput {
+                            view_id: Some(transcript_view_id(chat).unwrap()),
+                            content_start_ordinal: 1,
+                            rows: &[],
+                        },
+                    )
+                    .unwrap();
+                leases.push(sessions.producer(chat).unwrap());
+                let bindings =
+                    Rc::new(ProducerBindings::new(Rc::new(Fixture), || "binding".into()));
+                let run = sessions
+                    .begin_run(chat, "synthetic-run", bindings, || None)
+                    .unwrap();
+                sessions.mark_launch_dispatched(chat, &run);
+            }
+            let db =
+                rusqlite::Connection::open(root.path().join(FAILED).join("ledger.sqlite")).unwrap();
+            db.execute_batch(
+                "CREATE TRIGGER fail_terminal BEFORE INSERT ON transcript_rows
+            WHEN NEW.kind = 'run-ended' BEGIN SELECT RAISE(FAIL, 'synthetic failure'); END",
+            )
+            .unwrap();
+            drop(db);
+
+            sessions.execution_session_lost(REMOTE);
+            assert!(ledger.active_run_id(FAILED).is_none());
+            assert!(ledger.active_run_id(TARGET).is_none());
+            assert_eq!(ledger.active_run_id(SAFE).as_deref(), Some("synthetic-run"));
+            assert!(!leases[2].closed());
+            for lease in &leases[..2] {
+                assert!(lease.closed());
+                let error = lease
+                    .sink()
+                    .publish(AgentProducerEvent::Rows {
+                        rows: vec![AgentProducedRow {
+                            message: ChatMessage::Assistant(AssistantMessage {
+                                timestamp: "2026-01-01T00:00:00.000Z".into(),
+                                content: "Late output".into(),
+                                questions: None,
+                            }),
+                            provider_meta: None,
+                        }],
+                    })
+                    .unwrap_err();
+                assert!(error.to_string().contains("closed"));
+            }
+            assert!(store.current_rows(FAILED).unwrap().is_empty());
+            assert!(
+                matches!(&store.current_rows(TARGET).unwrap()[..], [row] if matches!(
+                    &row.data, LedgerRowData::RunEnded {
+                        origin: RunOrigin::Core, outcome: RunOutcome::Failed, error: Some(error),
+                    } if error.code == "OUTCOME_UNKNOWN"
+                ))
+            );
+            ledger.close().unwrap();
+        })
+        .await;
 }
 
 #[derive(Default)]

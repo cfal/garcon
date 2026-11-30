@@ -251,6 +251,13 @@ impl Turns {
             .collect()
     }
 
+    pub fn reopen_producer(&self) {
+        self.registry
+            .runtime_sessions()
+            .reopen_producer(CHAT)
+            .unwrap();
+    }
+
     pub fn ends(&self) -> Vec<(RunOutcome, RunOrigin, Option<AgentRunFailureDetail>)> {
         self.rows()
             .into_iter()

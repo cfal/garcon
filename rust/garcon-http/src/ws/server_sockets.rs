@@ -466,6 +466,8 @@ mod tests {
     use garcon_stores::auth::token::{AuthTokens, VerifiedAuthClaims};
     use serde_json::Value;
     use std::net::SocketAddr;
+    use std::pin::Pin;
+    use std::task::{Context, Waker};
     use tokio::task::{JoinHandle, LocalSet};
     use uuid::Uuid;
 
@@ -1259,6 +1261,196 @@ mod tests {
                 .await
                 .expect("terminal delivery did not resume after drain");
                 drop(client);
+                driver.await.unwrap();
+                fixture.stop().await;
+            })
+            .await;
+    }
+
+    /// A socket whose writes wait until the test opens them.
+    struct GatedSocket {
+        socket: tokio::io::DuplexStream,
+        open: Rc<Cell<bool>>,
+        waiting: Rc<RefCell<Option<Waker>>>,
+    }
+
+    impl tokio::io::AsyncRead for GatedSocket {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.socket).poll_read(cx, buf)
+        }
+    }
+
+    impl tokio::io::AsyncWrite for GatedSocket {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            if !self.open.get() {
+                *self.waiting.borrow_mut() = Some(cx.waker().clone());
+                return Poll::Pending;
+            }
+            Pin::new(&mut self.socket).poll_write(cx, bytes)
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.socket).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.socket).poll_shutdown(cx)
+        }
+    }
+
+    #[tokio::test]
+    async fn opens_chat_before_terminal_and_drains_terminal_output() {
+        use crate::terminal_controller::{terminal_authority, tests::stream_fixture};
+        use crate::ws::terminal_stream::TerminalStreams;
+        use garcon_contract::executors::LOCAL_EXECUTOR_ID;
+        use garcon_contract::terminal::TerminalCreateRequest;
+        use tokio::io::AsyncWriteExt;
+
+        LocalSet::new()
+            .run_until(async {
+                let (_root, controller, service) = stream_fixture().await;
+                let clock: Rc<dyn Clock> = Rc::new(SystemClock);
+                let primary = PrimaryHandler::new("fixture".into(), clock.clone(), None)
+                    .with_terminal_streams(TerminalStreams::new(controller.clone(), clock));
+                let fixture = Fixture::with_primary(
+                    true,
+                    "",
+                    1,
+                    Rc::new(JsonFileStore::default()),
+                    Rc::new(primary),
+                )
+                .await;
+                let local = terminal_authority("local", "local", None);
+                let runtime_id = controller
+                    .list(local.clone(), LOCAL_EXECUTOR_ID)
+                    .await
+                    .unwrap()
+                    .terminal_runtime_id;
+                let terminal = controller
+                    .create(
+                        local,
+                        TerminalCreateRequest {
+                            request_id: Uuid::new_v4().to_string(),
+                            executor_id: None,
+                            expected_terminal_runtime_id: runtime_id,
+                            requested_initial_working_directory: None,
+                        },
+                    )
+                    .await
+                    .unwrap()
+                    .terminal
+                    .terminal_id;
+                let reservation = fixture
+                    .sockets
+                    .admission
+                    .try_reserve(Uuid::new_v4())
+                    .unwrap();
+                let (socket, client) = tokio::io::duplex(64 * 1024);
+                let open = Rc::new(Cell::new(true));
+                let waiting = Rc::new(RefCell::new(None));
+                let transport = BrowserTransport::new(
+                    GatedSocket {
+                        socket,
+                        open: open.clone(),
+                        waiting: waiting.clone(),
+                    },
+                    None,
+                    1024,
+                    1024,
+                )
+                .unwrap();
+                let sockets = fixture.sockets.clone();
+                let driver = tokio::task::spawn_local(async move {
+                    sockets
+                        .open_transport(transport, reservation, BrowserPrincipal::Local)
+                        .await;
+                });
+                let (mut reader, mut writer) = tokio::io::split(client);
+
+                // Chat is open before the socket loop can dispatch a message.
+                let broadcast = Bytes::from_static(br#"{"type":"broadcast"}"#);
+                let subscribed = tokio::time::timeout(Duration::from_secs(3), async {
+                    while fixture.sockets.publish(CHAT_TOPIC, &broadcast) == 0 {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await;
+                assert!(
+                    subscribed.is_ok(),
+                    "chat was not opened before the socket's first message"
+                );
+                assert_eq!(
+                    server_frame(&mut reader).await,
+                    (0x81, broadcast.to_vec())
+                );
+
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    // The socket's first message opens a terminal.
+                    let attach = format!(
+                        r#"{{"type":"terminal-attach","terminalId":"{terminal}","attachmentId":"browser","attachmentEpoch":"epoch","clientId":"browser","afterSequence":0,"intent":"restore"}}"#
+                    );
+                    writer
+                        .write_all(&client_frame(1, attach.as_bytes()))
+                        .await
+                        .unwrap();
+                    let (opcode, attached) = server_frame(&mut reader).await;
+                    assert_eq!(opcode, 0x81);
+                    let attached: Value =
+                        garcon_js::json::parse(&String::from_utf8(attached).unwrap()).unwrap();
+                    assert_eq!(attached["type"], "terminal-attached");
+
+                    // Output the socket cannot take yet waits for its drain.
+                    open.set(false);
+                    for data in ["blocked", "queued"] {
+                        let input = format!(
+                            r#"{{"type":"terminal-input","terminalId":"{terminal}","attachmentId":"browser","data":"{data}"}}"#
+                        );
+                        writer
+                            .write_all(&client_frame(1, input.as_bytes()))
+                            .await
+                            .unwrap();
+                    }
+                    let inputs = || {
+                        service
+                            .control_calls
+                            .borrow()
+                            .iter()
+                            .filter(|call| call[0] == "input")
+                            .count()
+                    };
+                    while inputs() < 2 {
+                        tokio::task::yield_now().await;
+                    }
+                    open.set(true);
+                    if let Some(waiting) = waiting.borrow_mut().take() {
+                        waiting.wake();
+                    }
+                    for data in ["blocked", "queued"] {
+                        let (opcode, payload) = server_frame(&mut reader).await;
+                        assert_eq!(opcode, 0x81);
+                        let payload: Value = garcon_js::json::parse(&String::from_utf8(payload)
+                            .unwrap())
+                            .unwrap();
+                        assert_eq!(
+                            (payload["type"].as_str(), payload["data"].as_str()),
+                            (Some("terminal-output"), Some(data))
+                        );
+                    }
+                })
+                .await
+                .expect("terminal output did not follow the socket drain");
+                drop((reader, writer));
                 driver.await.unwrap();
                 fixture.stop().await;
             })

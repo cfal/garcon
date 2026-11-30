@@ -185,6 +185,15 @@ pub(super) fn check_git_cancelled(signal: &CancellationToken) -> ExecutorResult<
     check_cancelled(Some(signal))
 }
 
+pub(super) fn check_git_operation_cancelled(
+    fallback: Option<&CancellationToken>,
+) -> ExecutorResult<()> {
+    if let Some(scope) = current() {
+        return scope.check_cancelled();
+    }
+    check_cancelled(fallback)
+}
+
 pub fn is_git_cancellation(error: &(dyn std::error::Error + 'static)) -> bool {
     matches!(error_metadata(error).name, "AbortError" | "TimeoutError")
         || error.is::<LockAborted>()

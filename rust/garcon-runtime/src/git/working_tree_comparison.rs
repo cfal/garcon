@@ -71,6 +71,8 @@ async fn inspect_untracked_file(
     }
     let resolved = resolve_path_within_project(project_path, file_path)?;
     assert_git_working_path(&native::dirname(&resolved)).await?;
+    #[cfg(all(test, unix))]
+    super::tests::record_metadata_entry(&resolved);
     let path_stats = fs::symlink_metadata(&resolved).await?;
     if let Some(signal) = signal {
         check_git_cancelled(signal)?;
@@ -81,6 +83,8 @@ async fn inspect_untracked_file(
 
     assert_git_working_path(&resolved).await?;
     let mut handle = File::open(resolved).await?;
+    #[cfg(test)]
+    super::comparison_tests::observe_untracked_stat(file_path).await;
     let result = read_file_summary(&mut handle, budget, signal).await;
     close_file(handle).await?;
     result

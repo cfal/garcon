@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { SERVER_SUITE_TIMEOUT_MS, withServerSuiteLane } from '../../../integration-tests/support/server-suite-lane.js';
 import { SUITE_LAUNCH_LOG } from '../../../integration-tests/support/suite-launch-evidence.js';
@@ -110,9 +110,11 @@ export async function runSuite(
   const isServer = file.startsWith('tests/server/');
   const timeout = isServer ? SERVER_SUITE_TIMEOUT_MS : file.startsWith('tests/e2e/') ? 60_000 : 120_000;
   const run = async (prepared: NodeJS.ProcessEnv) => {
+    // Bun package scripts in CI put workspace executables ahead of the inherited PATH.
+    const path = [join(cwd, 'node_modules', '.bin'), prepared.PATH].filter(Boolean).join(delimiter);
     const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', `--timeout=${timeout}`,
       '--reporter=junit', `--reporter-outfile=${xml}`, ...(testNamePattern ? ['--test-name-pattern', testNamePattern] : []), resolve(cwd, file)],
-    { cwd, env: { ...prepared, [SUITE_LAUNCH_LOG]: launchLog }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
+    { cwd, env: { ...prepared, PATH: path, [SUITE_LAUNCH_LOG]: launchLog }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
     return Promise.all([child.exited, new Response(child.stderr).text()]);
   };
   const [exit, stderr] = isServer ? await withLane([file], env, run) : await run(env);

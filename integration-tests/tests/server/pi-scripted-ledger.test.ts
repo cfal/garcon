@@ -6,6 +6,7 @@ import { assistantContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { expectFinished, LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import { scriptedPiRunRequest, scriptedPiStartRequest, startScriptedPiTestEnvironment } from '../../support/scripted-pi.js';
 
 const FIRST_INPUT = 'Synthetic initial Pi ledger input';
@@ -217,7 +218,7 @@ test('keeps an established Pi source after a fresh start fails', async () => {
         const start = scriptedPiStartRequest({
           chatId: rejected, projectPath: rejectedProject, command: 'Synthetic input to the rejected source',
         });
-        await expect(fixture.client.startChat(start)).rejects.toMatchObject({ status: 500 });
+        expect(await rejectionOf(fixture.client.startChat(start))).toMatchObject({ status: 500 });
         const failure = await fixture.client.waitForTurnTerminal(rejected, undefined, {
           afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         });
