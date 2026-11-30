@@ -68,6 +68,7 @@ struct IdleExecution {
     abort_commits_terminal: Option<(Rc<AgentRegistry>, Rc<TranscriptLedgerService>)>,
     abort_return: RefCell<Option<oneshot::Receiver<()>>>,
     rejected_launch: Option<(Rc<TranscriptLedgerService>, Rc<Notify>)>,
+    rejected_queue_launch: Option<(Rc<AgentRegistry>, Rc<TranscriptLedgerService>)>,
     launch_rejected: Cell<bool>,
 }
 
@@ -121,6 +122,28 @@ impl AgentTurnRunnerPort for IdleExecution {
         _: &str,
         options: RunAgentTurnOptions,
     ) -> ExecutorResult<()> {
+        if let Some((agents, ledger)) = &self.rejected_queue_launch {
+            agents.events().track_turn(
+                chat,
+                &TurnEventMetadata {
+                    turn_id: options.turn_id.clone(),
+                    client_request_id: options.client_request_id.clone(),
+                    command_type: options.command_type,
+                    ..Default::default()
+                },
+            )?;
+            let run = ledger.begin_run(chat, options.turn_id.as_deref())?;
+            let message = "Synthetic queued launch refusal";
+            ledger.fail_run(
+                chat,
+                &run,
+                Some(AgentRunFailureDetail {
+                    code: "INTERNAL_ERROR".into(),
+                    message: Some(message.into()),
+                }),
+            )?;
+            return Err(message.into());
+        }
         if let Some((ledger, _)) = &self.rejected_launch {
             let run = ledger.begin_run(chat, options.turn_id.as_deref())?;
             let detail = AgentRunFailureDetail {
@@ -183,11 +206,13 @@ impl ChatExecutionCoordinatorHost for IdleExecution {
         }
     }
 
-    async fn wait_for_interrupted_terminal_enqueue(&self, chat: &str, run: &str) {
-        if let Some((agents, ledger)) = &self.abort_commits_terminal {
-            agents
-                .wait_for_interrupted_terminal_enqueue(ledger, chat, run)
-                .await;
+    async fn wait_for_terminal_enqueue(&self, chat: &str, run: &str) {
+        if let Some((agents, ledger)) = self
+            .abort_commits_terminal
+            .as_ref()
+            .or(self.rejected_queue_launch.as_ref())
+        {
+            agents.wait_for_terminal_enqueue(ledger, chat, run).await;
         }
     }
 
@@ -195,7 +220,7 @@ impl ChatExecutionCoordinatorHost for IdleExecution {
         chat == CHAT
     }
     fn can_dispatch(&self, _: &str) -> bool {
-        false
+        self.rejected_queue_launch.is_some()
     }
     fn is_control_input_view_current(&self, _: &str, _: &str) -> ExecutorResult<bool> {
         Ok(true)
@@ -260,10 +285,33 @@ impl AcceptedInputTranscriptPort for IdleExecution {
     }
     fn admit_queued_input(
         &self,
-        _: &str,
-        _: UserMessage,
-        _: IdentifiedUserInput<'_>,
+        chat: &str,
+        message: UserMessage,
+        input: IdentifiedUserInput<'_>,
     ) -> ExecutorResult<AcceptedInputTranscriptResult> {
+        if let Some((_, ledger)) = &self.rejected_queue_launch {
+            let view = ledger.native_activity_state(chat)?.view_id;
+            let composition = ledger.append_queued_input_and_compose(
+                chat,
+                garcon_ledger::service::AppendInput {
+                    view_id: &view,
+                    detail: &garcon_ledger::contracts::LedgerUserInputDetail {
+                        client_message_id: input.options.client_message_id.clone(),
+                        message,
+                        attachments: vec![],
+                        steer: false,
+                        preamble_boundary: None,
+                        preamble_prefix_receipt: None,
+                    },
+                    excluded_ordinals: None,
+                    preamble_boundary: None,
+                    preambles: &[],
+                },
+            )?;
+            return Ok(AcceptedInputTranscriptResult {
+                inserted: composition.inserted,
+            });
+        }
         panic!("terminal fanout does not admit queued input");
     }
     fn discard_prepared_input(&self, _: &str, _: Option<&str>) -> ExecutorResult<()> {
@@ -285,6 +333,9 @@ fn coordinator(
         rejected_launch: ports
             .reject_launch
             .map(|activity| (ledger.clone(), activity)),
+        rejected_queue_launch: ports
+            .reject_queue_launch
+            .then(|| (agents.clone(), ledger.clone())),
         launch_rejected: Cell::new(false),
     });
     let next_id = Cell::new(0);
@@ -409,6 +460,7 @@ struct FixturePorts {
     abort_commits_terminal: bool,
     abort_return: Option<oneshot::Receiver<()>>,
     reject_launch: Option<Rc<Notify>>,
+    reject_queue_launch: bool,
     working_directory_settlement:
         Option<Rc<dyn garcon_execution::turn_terminal_settlement::WorkingDirectorySettlementPort>>,
     input_transcript: Option<Rc<dyn AcceptedInputTranscriptPort>>,

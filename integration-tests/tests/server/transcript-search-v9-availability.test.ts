@@ -225,19 +225,24 @@ describe('transcript search v9 availability', () => {
       expect(indexed.states.map(({ chat_id }) => chat_id)).toEqual([...corpus.denseChatIds].sort());
       expect(indexed.chunks.some(({ chat_id }) => chat_id === absent)).toBe(true);
 
-      await fixture.restartGarcon({ beforeStart: async () => {
-        const path = join(fixture.dirs.workspace, 'chats.json');
-        const registry: unknown = JSON.parse(await readFile(path, 'utf8'));
-        if (!isRecord(registry) || !isRecord(registry.sessions) || !Object.hasOwn(registry.sessions, absent)) {
-          throw new Error('The fixture registry does not contain the chat to remove.');
-        }
-        delete registry.sessions[absent];
-        // Leaves a genuinely indexed orphan without using the live delete notification.
-        await writeFile(path, `${JSON.stringify(registry)}\n`);
-        expect(readIndexedState(derivedPath)).toEqual(indexed);
-      } });
-
-      await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: 10_000 });
+      await fixture.restartGarcon({
+        beforeStart: async () => {
+          const path = join(fixture.dirs.workspace, 'chats.json');
+          const registry: unknown = JSON.parse(await readFile(path, 'utf8'));
+          if (!isRecord(registry) || !isRecord(registry.sessions) || !Object.hasOwn(registry.sessions, absent)) {
+            throw new Error('The fixture registry does not contain the chat to remove.');
+          }
+          delete registry.sessions[absent];
+          // Leaves a genuinely indexed orphan without using the live delete notification.
+          await writeFile(path, `${JSON.stringify(registry)}\n`);
+          expect(readIndexedState(derivedPath)).toEqual(indexed);
+        },
+        // The startup prune runs in the background. Attach the browser after
+        // it finishes so the trace starts at the same search state on both stacks.
+        beforeConnect: async (replacement) => {
+          await replacement.waitForSearchPhase(['ready'], { timeoutMs: 10_000 });
+        },
+      });
       expect((await fixture.client.listChats()).sessions.map(({ id }) => id).sort()).toEqual(survivors);
       expect(readIndexedState(derivedPath)).toEqual({
         states: indexed.states.filter(({ chat_id }) => chat_id !== absent),
@@ -245,7 +250,7 @@ describe('transcript search v9 availability', () => {
       });
       const found = await fixture.client.searchChats(query);
       expect(found.results.map(({ chatId }) => chatId).sort()).toEqual(survivors);
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   }, 60_000);
 
   test('[TLV5-SEARCH.03-SERVER-01] builds, searches, restarts idempotently, and prunes', async () => {
