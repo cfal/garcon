@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::rc::Rc;
 use std::time::Duration;
 
+use garcon_base::event_loop::spawn_started;
 use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
@@ -314,8 +315,9 @@ impl TerminalManager {
         request: TerminalCreateRequest,
     ) -> ExecutorResult<TerminalCreateResponse> {
         let manager = self.clone();
-        // The accepted create belongs to the manager even when its reply is lost.
-        tokio::task::spawn_local(async move {
+        // The accepted create belongs to the manager even when its reply is lost. Its first
+        // step runs inline: the original's uncontended lock claims its place before returning.
+        spawn_started(async move {
             manager
                 .0
                 .create_lock
@@ -515,7 +517,8 @@ impl TerminalManager {
         request_id: String,
     ) -> ExecutorResult<TerminalTerminateResponse> {
         let manager = self.clone();
-        tokio::task::spawn_local(async move {
+        // The original's uncontended lock terminates inline, before the caller continues.
+        spawn_started(async move {
             manager
                 .0
                 .create_lock

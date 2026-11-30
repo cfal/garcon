@@ -852,6 +852,54 @@ async fn a_newer_launch_aborts_the_late_handle_of_abandoned_admission() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_abandoned_admission_is_aborted_before_its_launch_reports_the_rejection() {
+    LocalSet::new()
+        .run_until(async {
+            let relay = ProducerRelay::new(Default::default());
+            let owner = Owner::new(&relay);
+            let live = Session::unlimited();
+            let reference = owner.bind(&relay, &live);
+            let control = LaunchControl::default();
+            let late = owner.handle();
+            let newest = owner.handle();
+            let (release, gate) = oneshot::channel();
+            let mut old =
+                pin!(
+                    owner.launch(&relay, &live, &reference, "old", &control, |_| async {
+                        gate.await.unwrap();
+                        Ok(late.clone())
+                    })
+                );
+            assert!(futures::poll!(&mut old).is_pending());
+            owner
+                .launch(&relay, &live, &reference, "new", &control, |_| async {
+                    Ok(newest.clone())
+                })
+                .await
+                .unwrap();
+            release.send(()).unwrap();
+            // The original calls the orphan's abort without awaiting it, so the abort is
+            // entered as soon as the abandoned admission returns its handle.
+            let settled = futures::poll!(&mut old);
+            assert_eq!(
+                &*owner.execution.aborted.borrow(),
+                std::slice::from_ref(&late),
+                "the abort is entered before the launch can settle its rejection"
+            );
+            let error = match settled {
+                std::task::Poll::Ready(result) => result,
+                std::task::Poll::Pending => old.await,
+            }
+            .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "The launch was cancelled before it started."
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn live_launches_use_their_replies_unless_the_session_cannot_take_them() {
     LocalSet::new()
         .run_until(async {
