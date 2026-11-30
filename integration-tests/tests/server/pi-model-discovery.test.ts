@@ -36,6 +36,14 @@ it('discovers configured legacy, native, and virtual extension models through th
   expect(models).toContainEqual({ value: 'garcon-router/auto', label: 'garcon-router: auto', supportsImages: true });
 }, 30_000);
 
+it('keeps configured extension models discoverable when startup diagnoses an invalid models.json', async () => {
+  await using home = await createPiHome();
+  const agentDir = await preparePiModelDiscoveryFixture(home.path);
+  await writeFile(join(agentDir, 'models.json'), '{invalid');
+  const models = await discover(home.path);
+  expect(models.map(model => model.value).sort()).toEqual(PI_DISCOVERY_MODELS);
+}, 30_000);
+
 it('discovers the renamed Azure provider without duplicating classifier variants through the CLI', async () => {
   await using home = await createPiHome();
   const models = await discover(home.path, {

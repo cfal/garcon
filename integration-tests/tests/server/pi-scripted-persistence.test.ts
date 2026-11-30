@@ -26,6 +26,7 @@ import {
 
 let environment: ScriptedPiTestEnvironment | undefined;
 const LEGACY_ASSISTANT_ID = 'legacy-assistant';
+const SESSION_DIR_NAME = '--agent-dir';
 
 describe('scripted Pi persistence', () => {
   beforeEach(() => {
@@ -62,6 +63,7 @@ describe('scripted Pi persistence', () => {
         afterIndex: firstCursor,
       });
       const nativeBefore = await piNativeSession(fixture, chatId);
+      expect(dirname(nativeBefore.path)).toBe(join(fixture.executionDirs.project, SESSION_DIR_NAME));
       const transcriptBefore = await fixture.client.getMessages(chatId);
 
       await fixture.restartGarcon();
@@ -95,7 +97,10 @@ describe('scripted Pi persistence', () => {
       const transcript = await fixture.client.getMessages(chatId);
       expect(userContents(transcript.messages)).toEqual([firstPrompt, secondPrompt]);
       testEnvironment.model.assertSettled();
-    }, withScriptedPi());
+    }, {
+      ...withScriptedPi(),
+      resolveServerEnvironment: () => ({ PI_CODING_AGENT_SESSION_DIR: SESSION_DIR_NAME }),
+    });
   }, 120_000);
 
   test('imports and reloads a Pi 0.80.10 session without the CLI, then resumes it after installation', async () => {

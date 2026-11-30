@@ -25,8 +25,8 @@ export class PiModelDiscoveryUnavailableError extends Error {
   }
 }
 
-// The metadata command works before a model is selected and reports config errors even on exit 0.
-// https://github.com/earendil-works/pi/blob/b4afdddf44e059c67ccf5097e5317d913521b470/packages/coding-agent/src/cli/list-models.ts#L29-L115
+// Pi's startup diagnostics can report models.json errors even with a usable catalog and exit 0.
+// https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/agent-session-services.ts#L193-L201
 export function parsePiModelListing(stdout: string, stderr: string): SharedModelOption[] {
   const lines = stdout.trimEnd().split(/\r?\n/);
   // Extensions and migrations can write startup notices before the listing.

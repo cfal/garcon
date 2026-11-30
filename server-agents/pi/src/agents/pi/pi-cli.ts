@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { normalizeThinkingMode, type PermissionMode, type ThinkingMode } from '@garcon/common/chat-modes';
 import { withSingleQueryControl } from '@garcon/server-agent-common/shared/single-query-control';
 import { captureSingleQueryInputFailure } from '@garcon/server-agent-common/shared/single-query-input';
@@ -8,6 +9,9 @@ import type { PiConfig } from '../../config.js';
 const PI_OFFLINE_ENV = 'PI_OFFLINE';
 const PI_SKIP_VERSION_CHECK_ENV = 'PI_SKIP_VERSION_CHECK';
 const PI_TELEMETRY_ENV = 'PI_TELEMETRY';
+// Pi extracts this option before parsing other options and their values.
+// https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/cli/agent-dir-arg.ts#L27-L44
+const PI_AGENT_DIR_FLAG = '--agent-dir';
 export const PI_READ_ONLY_TOOLS = ['read', 'grep', 'find', 'ls'] as const;
 
 export const PI_PLAN_PREFIX = [
@@ -53,6 +57,9 @@ export function requireExplicitPiModel(model: unknown): string {
   if (!normalized || normalized === 'default') {
     throw new Error('Pi requires an explicit model selection.');
   }
+  if (normalized === PI_AGENT_DIR_FLAG) {
+    throw new Error('Pi model selection cannot be a CLI option.');
+  }
   return normalized;
 }
 
@@ -77,6 +84,7 @@ export function buildPiCliEnv(
   // Disables Pi startup network operations, including package update work.
   env[PI_OFFLINE_ENV] = '1';
   env[PI_SKIP_VERSION_CHECK_ENV] = '1';
+  // Older externally installed CLIs still honor this; Pi 1.7 removed install telemetry.
   env[PI_TELEMETRY_ENV] = '0';
   return env;
 }
@@ -84,6 +92,7 @@ export function buildPiCliEnv(
 // Builds the argv for one interactive RPC session process.
 export function buildPiRpcSpawnCommand(options: {
   readonly config: PiConfig;
+  readonly projectPath: string;
   readonly model: string;
   readonly thinking: PiThinkingLevel | undefined;
   readonly permissionMode: PermissionMode;
@@ -95,7 +104,12 @@ export function buildPiRpcSpawnCommand(options: {
     args.push('--tools', PI_READ_ONLY_TOOLS.join(','));
   }
   const configuredSessionDir = options.config.sessionDirectoryOverride();
-  if (configuredSessionDir) args.push('--session-dir', configuredSessionDir);
+  if (configuredSessionDir) {
+    const sessionDir = configuredSessionDir === PI_AGENT_DIR_FLAG
+      ? resolve(options.projectPath, configuredSessionDir)
+      : configuredSessionDir;
+    args.push('--session-dir', sessionDir);
+  }
   if (options.resumePath) args.push('--session', options.resumePath);
   return [options.config.binary(), ...args];
 }

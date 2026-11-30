@@ -54,7 +54,6 @@ function isolatedServerEnvironment(piAgentDir) {
   }
   environment.PI_CODING_AGENT_DIR = piAgentDir;
   environment.PI_OFFLINE = '1';
-  environment.PI_TELEMETRY = '0';
   environment.GARCON_PI_BINARY = PI_BINARY;
   return environment;
 }
