@@ -23,7 +23,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/agents/__tests__/runtime-router-ownership-fence.test.js | 13 | unreviewed |  |
 | server/controller/agents/__tests__/runtime-router-permission-activity.test.ts | 5 | unreviewed |  |
 | server/controller/agents/__tests__/runtime-router-permission-retry.test.js | 2 | unreviewed |  |
-| server/controller/agents/__tests__/runtime-router-permissions.test.js | 6 | unreviewed |  |
+| server/controller/agents/__tests__/runtime-router-permissions.test.js | 6 | tests | `tests/runtime_router_control/permissions.rs` pins both scoped capabilities and decisions, rejects a nonlive occurrence before dispatch, preserves the live occurrence after a delayed terminal and fences completion after Stop. `tests/cases/runtime-router-control` pins the original claim disposition on non-dispatch, rejection and unknown delivery. |
 | server/controller/agents/__tests__/runtime-router-project-path.test.js | 2 | tests | `tests/adoption_adapters/project_path.rs` pins both titles at the registry boundary: pass the resolved native reference and exact scoped preparation to commit/rollback without mutating storage; reject a stale path before provider dispatch. |
 | server/controller/agents/__tests__/runtime-router-running-sessions.test.js | 3 | tests | `tests/adoption_adapters/turn_runner.rs`: real-ledger running snapshot and terminal clearance, Stop before the captured handle returns, and typed concurrent session cap without a second provider request. |
 | server/controller/agents/__tests__/runtime-router-seed.test.js | 30 | unreviewed |  |
