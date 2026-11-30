@@ -52,6 +52,13 @@
         "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
         "expected": "18 items",
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update..."
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+        "test": "preserves terminal model_not_found failures through native pagination and restart",
+        "path": "$.receiveOrder[\"1\"][7]",
+        "expected": "2 items",
+        "actual": "3 items: [\"{{chatId1}}\",\"chat-processing-updated\",\"running\"]"
       }
     ],
     "controller-dials": [
@@ -112,6 +119,13 @@
         "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][3].type",
         "expected": "\"chat-processing-updated\"",
         "actual": "\"chat-messages\""
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+        "test": "preserves terminal model_not_found failures through native pagination and restart",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
+        "expected": "22 items",
+        "actual": "21 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type..."
       }
     ],
     "worker-dials": [
