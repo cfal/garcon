@@ -3,15 +3,6 @@
   "lanes": {
     "local": [
       {
-        "suite": "integration-tests/tests/server/pi-long-history.test.ts",
-        "test": "reloads a long Pi active path and retains compaction edits while serving other requests",
-        "path": "$.chatOrder.reload[\"1\"][\"{{requestOnSocket1-4}}\"]",
-        "expected": "4 items",
-        "actual": "5 items: [{\"type\":\"chat-reload-progress\",\"chat\":\"{{chatId1}}\",\"detail\":[\"preparing\",0]},{\"type\":\"chat-reload-progress\",\"chat\":...",
-        "classification": "re-publication of an unchanged value",
-        "intermittent": true
-      },
-      {
         "suite": "integration-tests/tests/server/queue-lifecycle.test.ts",
         "test": "queue lifecycle > interrupts and sends without assigning a false failure to the successor",
         "path": "$.receiveOrder[\"1\"][25][1]",
@@ -72,15 +63,6 @@
     ],
     "controller-dials": [
       {
-        "suite": "integration-tests/tests/server/pi-long-history.test.ts",
-        "test": "reloads a long Pi active path and retains compaction edits while serving other requests",
-        "path": "$.chatOrder.reload[\"1\"][\"{{requestOnSocket1-4}}\"]",
-        "expected": "4 items",
-        "actual": "5 items: [{\"type\":\"chat-reload-progress\",\"chat\":\"{{chatId1}}\",\"detail\":[\"preparing\",0]},{\"type\":\"chat-reload-progress\",\"chat\":...",
-        "classification": "re-publication of an unchanged value",
-        "intermittent": true
-      },
-      {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
         "test": "inter-agent messaging > broadcasts the triggering assistant row before the immediate self-send outcome",
         "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages",
@@ -133,15 +115,6 @@
       }
     ],
     "worker-dials": [
-      {
-        "suite": "integration-tests/tests/server/pi-long-history.test.ts",
-        "test": "reloads a long Pi active path and retains compaction edits while serving other requests",
-        "path": "$.chatOrder.reload[\"1\"][\"{{requestOnSocket1-4}}\"]",
-        "expected": "4 items",
-        "actual": "5 items: [{\"type\":\"chat-reload-progress\",\"chat\":\"{{chatId1}}\",\"detail\":[\"preparing\",0]},{\"type\":\"chat-reload-progress\",\"chat\":...",
-        "classification": "re-publication of an unchanged value",
-        "intermittent": true
-      },
       {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
         "test": "inter-agent messaging > broadcasts the triggering assistant row before the immediate self-send outcome",
