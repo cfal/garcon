@@ -456,3 +456,146 @@ async fn tlv5_l11_03_a_corrupt_replay_does_not_block_a_peer_provider_or_its_sock
         })
         .await;
 }
+
+struct TranscriptModel {
+    chat: &'static str,
+    view: TranscriptViewId,
+    rows: Vec<Option<&'static str>>,
+}
+
+impl TranscriptModel {
+    fn assert_messages(&self, observed: &Value, start: usize, end: usize, case: &str) {
+        let expected = (start..end)
+            .filter_map(|index| self.rows[index].map(|content| (index + 1, content)))
+            .collect::<Vec<_>>();
+        let actual = observed
+            .as_array()
+            .unwrap_or_else(|| panic!("{case}: expected addressed messages, got {observed}"))
+            .iter()
+            .map(|row| {
+                assert_eq!(row["message"]["type"], "assistant-message", "{case}");
+                (
+                    row["ordinal"].as_u64().unwrap() as usize,
+                    row["message"]["content"].as_str().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "{case}: {} {}", self.chat, self.view);
+    }
+}
+
+#[tokio::test]
+async fn tlv5_test_06_seeded_mounted_transcripts_match_after_native_import_and_chat_switches() {
+    const PEER: &str = "2222222222222222";
+    const TEXT: [&str; 3] = [
+        "Synthetic repeat",
+        "Synthetic alternate",
+        "Synthetic repeat",
+    ];
+
+    LocalSet::new()
+        .run_until(async {
+            for seed in [0xc7c7_u64, 0x8a82] {
+                let f = Fixture::open(true).await;
+                timeout(WAIT, async {
+                    let registry = f.controller.chats().registry();
+                    let source = registry.get_chat(CHAT).unwrap();
+                    assert!(registry.add_chat(NewChatRegistryEntry::new(
+                        ChatId::parse_str(PEER).unwrap(), AGENT.into(), MODEL.into(),
+                        source.project_path, source.preamble_selection,
+                    )).unwrap());
+                    let peer_view = f.store.initialize_current_view(PEER, InitializeViewInput {
+                        view_id: None, rows: &[], content_start_ordinal: 1,
+                    }).unwrap().view_id;
+                    let mut models = [
+                        TranscriptModel { chat: CHAT, view: f.view.clone(), rows: vec![None] },
+                        TranscriptModel { chat: PEER, view: peer_view, rows: vec![] },
+                    ];
+                    let mut browser = Browser::connect(&f.controller).await;
+                    let mut random = seed;
+                    let mut sample = || {
+                        random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+                        (random >> 32) as usize
+                    };
+                    for step in 0..12 {
+                        let case = format!("seed={seed:#x} step={step}");
+                        let selected = step % 2;
+                        let model = &mut models[selected];
+                        let count = 3 + sample() % 5;
+                        let texts = (0..count).map(|_| TEXT[sample() % TEXT.len()]).collect::<Vec<_>>();
+                        if step % 4 == 2 {
+                            *f.provider.history.borrow_mut() = texts.iter()
+                                .map(|content| imported("assistant-message", AT, content)).collect();
+                            browser.send(json!({
+                                "type":"chat-reload", "chatId":model.chat, "clientRequestId":format!("reload-{step}"),
+                            })).await;
+                            let reply = browser.next_matching(&["chat-reloaded", "client-request-error"]).await;
+                            assert_eq!(reply["type"], "chat-reloaded", "{case}: {reply}");
+                            assert_eq!(reply["clientRequestId"], format!("reload-{step}"), "{case}");
+                            assert_eq!(reply["chatId"], model.chat, "{case}");
+                            let replacement = garcon_ledger::contracts::transcript_view_id(reply["transcriptViewId"].as_str().unwrap()).unwrap();
+                            let previous = std::mem::replace(&mut model.view, replacement);
+                            assert_ne!(model.view, previous, "{case}");
+                            model.rows = std::iter::once(None).chain(texts.into_iter().map(Some)).collect();
+                            assert_eq!(reply["lastOrdinal"], model.rows.len(), "{case}");
+                            model.assert_messages(&reply["messages"], 0, model.rows.len(), &case);
+
+                            let (status, _, stale) = f.http("GET", &format!(
+                                "messages?chatId={}&transcriptViewId={previous}&beforeOrdinal=3", model.chat,
+                            ), Value::Null).await;
+                            assert_eq!(status, 409, "{case}: {stale}");
+                            assert_eq!(stale["errorCode"], "STALE_TRANSCRIPT_VIEW", "{case}: {stale}");
+                        } else {
+                            let drafts = texts.iter().map(|content| LedgerRowDraft {
+                                at: AT.into(),
+                                data: LedgerRowData::ProviderRow {
+                                    message: message("assistant-message", AT, content),
+                                },
+                                provider_meta: None,
+                            }).collect::<Vec<_>>();
+                            f.store.append(model.chat, &model.view, &drafts).unwrap();
+                            model.rows.extend(texts.into_iter().map(Some));
+                        }
+
+                        let high = model.rows.len();
+                        let limit = 1 + sample() % 3;
+                        let (status, _, snapshot) = f.http("GET", &format!(
+                            "snapshot?chatId={}&limit={limit}", model.chat,
+                        ), Value::Null).await;
+                        assert_eq!(status, 200, "{case}: {snapshot}");
+                        let transcript = &snapshot["transcript"];
+                        assert_eq!(transcript["transcriptViewId"], model.view.as_str(), "{case}: {snapshot}");
+                        assert_eq!(transcript["lastOrdinal"], high, "{case}: {snapshot}");
+                        model.assert_messages(&transcript["messages"], high.saturating_sub(limit), high, &case);
+
+                        let older_end = 1 + sample() % (high - 1);
+                        let (status, _, page) = f.http("GET", &format!(
+                            "messages?chatId={}&transcriptViewId={}&beforeOrdinal={}&limit={limit}",
+                            model.chat, model.view, older_end + 1,
+                        ), Value::Null).await;
+                        assert_eq!(status, 200, "{case}: {page}");
+                        assert_eq!(page["transcriptViewId"], model.view.as_str(), "{case}: {page}");
+                        assert_eq!(page["pageNewestOrdinal"], older_end, "{case}: {page}");
+                        model.assert_messages(&page["messages"], older_end.saturating_sub(limit), older_end, &case);
+
+                        let replay_id = format!("replay-{step}");
+                        browser.send(json!({
+                            "type":"chat-subscribe", "chatId":model.chat, "clientRequestId":replay_id,
+                            "transcriptViewId":model.view, "afterOrdinal":older_end,
+                        })).await;
+                        let replay = browser.next_matching(&["chat-subscribed", "client-request-error"]).await;
+                        assert_eq!(replay["type"], "chat-subscribed", "{case}: {replay}");
+                        assert_eq!(replay["clientRequestId"], replay_id, "{case}");
+                        assert_eq!(replay["chatId"], model.chat, "{case}");
+                        assert_eq!(replay["transcriptViewId"], model.view.as_str(), "{case}");
+                        assert_eq!(replay["throughOrdinal"], high, "{case}");
+                        assert_eq!(replay["nextAfterOrdinal"], high, "{case}");
+                        assert_eq!(replay["hasMore"], false, "{case}");
+                        model.assert_messages(&replay["messages"], older_end, high, &case);
+                    }
+                }).await.unwrap();
+                f.close().await;
+            }
+        })
+        .await;
+}
