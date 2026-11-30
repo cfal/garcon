@@ -19,6 +19,7 @@ use garcon_contract::{
     tickets::TicketProjectDefault,
 };
 use garcon_interface::{
+    abort_signal::AbortSignal,
     execution::{
         AgentConfigurationValidation, AgentPrepareProjectPathUpdateRequest,
         AgentPreparedProjectPathUpdate, AgentProjectPathUpdates, AgentRunningSession,
@@ -286,7 +287,7 @@ impl ExecutionRuntimeApi for Local {
 type TicketDefault =
     dyn Fn(
         TicketProjectDefaultRequest,
-        Option<ExecutorCallOptions>,
+        Option<ExecutorCallOptions<AbortSignal>>,
     ) -> futures::future::LocalBoxFuture<'static, ExecutorResult<TicketProjectDefault>>;
 
 struct Project {
@@ -299,7 +300,7 @@ impl ExecutionProjectService for Project {
     async fn ticket_project_default(
         &self,
         request: TicketProjectDefaultRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<ExecutorCallOptions<AbortSignal>>,
     ) -> ExecutorResult<TicketProjectDefault> {
         match &self.ticket_default {
             Some(resolve) => resolve(request, options).await,

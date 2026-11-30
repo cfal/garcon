@@ -17,6 +17,7 @@ use garcon_execution::{
     remote_client::RemoteExecutorClientFactory,
 };
 use garcon_interface::{
+    abort_signal::AbortSignal,
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectInspectRequest,
         ExecutionProjectInspectResponse, ExecutionProjectService, ExecutionRuntimeApi,
@@ -51,9 +52,9 @@ impl ExecutionProjectService for ProjectProbe {
     async fn ticket_project_default(
         &self,
         request: TicketProjectDefaultRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<ExecutorCallOptions<AbortSignal>>,
     ) -> ExecutorResult<TicketProjectDefault> {
-        assert!(!options.unwrap().signal.unwrap().is_cancelled());
+        assert!(!options.unwrap().signal.unwrap().aborted());
         self.directories.borrow_mut().push(request.project_path);
         Ok(TicketProjectDefault {
             project: "/synthetic/shared".into(),
