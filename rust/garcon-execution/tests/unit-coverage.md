@@ -24,7 +24,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/agents/__tests__/runtime-router-permission-activity.test.ts | 5 | unreviewed |  |
 | server/controller/agents/__tests__/runtime-router-permission-retry.test.js | 2 | unreviewed |  |
 | server/controller/agents/__tests__/runtime-router-permissions.test.js | 6 | unreviewed |  |
-| server/controller/agents/__tests__/runtime-router-project-path.test.js | 2 | unreviewed |  |
+| server/controller/agents/__tests__/runtime-router-project-path.test.js | 2 | tests | `tests/adoption_adapters/project_path.rs` pins both titles at the registry boundary: pass the resolved native reference and exact scoped preparation to commit/rollback without mutating storage; reject a stale path before provider dispatch. |
 | server/controller/agents/__tests__/runtime-router-running-sessions.test.js | 3 | unreviewed |  |
 | server/controller/agents/__tests__/runtime-router-seed.test.js | 30 | unreviewed |  |
 | server/controller/agents/__tests__/session-loss-retry.test.ts | 2 | tests | `src/session_loss_retry.rs::repeats_a_step_only_after_its_executor_session_was_lost_at_most_three_times` and `src/session_loss_retry.rs::does_not_repeat_other_failures_or_a_cancelled_step`. |
