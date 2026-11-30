@@ -58,11 +58,17 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "execution_composition/claude_admission.rs"]
 mod claude_admission;
+#[cfg(unix)]
+#[path = "execution_composition/controller_crash.rs"]
+mod controller_crash;
 #[path = "execution_composition/opencode_admission.rs"]
 mod opencode_admission;
 #[cfg(unix)]
 #[path = "support/provider_admission_receipts.rs"]
 mod provider_admission_receipts;
+#[cfg(unix)]
+#[path = "execution_composition/snippet_path_boundary.rs"]
+mod snippet_path_boundary;
 
 fn unexpected<T>() -> ExecutionOperationResult<T> {
     Err("unexpected fixture operation".into())

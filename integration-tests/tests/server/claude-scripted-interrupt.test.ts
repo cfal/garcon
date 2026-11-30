@@ -1,11 +1,14 @@
-import type { ServerWsMessage } from '../../../common/ws-events.js';
-import { access } from 'node:fs/promises';
+import { Database } from 'bun:sqlite';
+import { isRecord } from '../../../common/json.js';
+import type { ChatMessagesMessage, ChatOperationalNoticeMessage, ServerWsMessage } from '../../../common/ws-events.js';
+import { access, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
   assistantContents,
   countUserContent,
   messagesOfType,
+  userContents,
 } from '../../support/chat-assertions.js';
 import {
   claudeText,
@@ -22,6 +25,7 @@ import {
   liveClaudeStartRequest,
 } from '../../support/live-claude.js';
 import { createLiveClaudeProtocolProbe } from '../../support/live-claude-protocol-probe.js';
+import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import {
   startScriptedClaudeTestEnvironment,
   type ScriptedClaudeTestEnvironment,
@@ -134,6 +138,168 @@ describe('scripted Claude interrupt lifecycle', () => {
     });
   });
 
+  test('[TLV5-L05.03-CLAUDE-SCRIPTED-01] [TLV5-L07.06-CLAUDE-SCRIPTED-01] commits held Claude output after the core interruption', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model } = environment;
+    const lateReply = 'CLAUDE_OUTPUT_HELD_AT_PROVIDER_BOUNDARY';
+    const successorReply = 'CLAUDE_OUTPUT_FROM_SUCCESSOR';
+    const serverEnvironment = { ...environment.serverEnvironment };
+    const protocolProbe = createLiveClaudeProtocolProbe(serverEnvironment, { holdAssistantContent: lateReply });
+    model.scriptTurn([claudeText(lateReply)]);
+
+    await withIntegrationFixture('claude-scripted-output-after-interruption', async (fixture) => {
+      const { client, dirs, executionDirs } = fixture;
+      const chatId = fixture.newChatId();
+      const cursor = client.markEvents();
+      const rows = () => {
+        const database = new Database(join(dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite'), { readonly: true });
+        try {
+          return database.query<{ ordinal: number; kind: string; payload: string }, []>(`
+            SELECT r.ordinal, r.kind, r.payload_json AS payload
+            FROM transcript_rows r JOIN transcript_views v ON v.view_id = r.view_id
+            WHERE v.status = 'current'
+            ORDER BY r.ordinal
+          `).all();
+        } finally {
+          database.close();
+        }
+      };
+      await client.startChat(liveClaudeStartRequest({
+        chatId, command: 'Hold the first scripted output.', projectPath: executionDirs.project,
+        permissionMode: 'bypassPermissions',
+      }));
+      let terminalOrdinal: number;
+      try {
+        await protocolProbe.waitForAssistantHeld();
+        await protocolProbe.waitForInputStarted();
+        const stopped = await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
+        expect(stopped.outcome).toBe('interrupt-requested');
+        const committed = rows();
+        const terminal = committed.at(-1);
+        if (!terminal || terminal.kind !== 'run-ended') throw new Error('Stop did not commit a terminal row.');
+        expect(JSON.parse(terminal.payload)).toMatchObject({ value: { outcome: 'interrupted', origin: 'core' } });
+        expect(committed.filter(({ kind }) => kind === 'run-ended')).toHaveLength(1);
+        expect(committed.every(({ kind }) => kind !== 'provider-row')).toBe(true);
+        terminalOrdinal = terminal.ordinal;
+      } finally {
+        await protocolProbe.releaseHeldAssistant();
+      }
+
+      const delivered = await client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages'
+          && event.chatId === chatId
+          && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === lateReply),
+        'held Claude output on its original view',
+        { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+      );
+      const lateRow = delivered.messages.find(({ message }) => message.type === 'assistant-message'
+        && message.content === lateReply);
+      if (!lateRow) throw new Error('The held Claude output was missing from its broadcast.');
+      expect(lateRow.ordinal).toBeGreaterThan(terminalOrdinal);
+      const settled = await client.getMessages(chatId);
+      expect(delivered.transcriptViewId).toBe(settled.transcriptViewId);
+      expect(settled.messages.filter(({ ordinal }) => ordinal === lateRow.ordinal)).toEqual([lateRow]);
+
+      model.scriptTurn([claudeText(successorReply)]);
+      const afterIndex = client.markEvents();
+      const successor = await client.runChat(liveClaudeRunRequest({
+        chatId, command: 'Start a distinct successor.', permissionMode: 'bypassPermissions',
+      }));
+      expect((await client.waitForTurnTerminal(chatId, successor.turnId, { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
+        .toBe('agent-run-finished');
+      expect(rows().filter(({ kind }) => kind === 'run-ended').map(({ payload }) => JSON.parse(payload).value))
+        .toEqual([
+          expect.objectContaining({ outcome: 'interrupted', origin: 'core' }),
+          expect.objectContaining({ outcome: 'finished', origin: 'provider' }),
+        ]);
+      expect(assistantContents((await client.getMessages(chatId)).messages)).toEqual([lateReply, successorReply]);
+      model.assertSettled();
+    }, { serverEnvironment, prepareWorkspace: protocolProbe.prepareWorkspace });
+  }, 120_000);
+
+  test('[TLV5-A01-CLAUDE-SCRIPTED-01] reconciles persisted Claude output withheld at a controller crash only on Reload', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model } = environment;
+    const basePrompt = 'Synthetic Claude crash baseline';
+    const baseReply = 'SCRIPTED_CLAUDE_CRASH_BASELINE';
+    const lostPrompt = 'Synthetic Claude prompt before the controller crash';
+    const lostReply = 'SCRIPTED_CLAUDE_CRASH_NATIVE_ONLY';
+    const serverEnvironment = { ...environment.serverEnvironment };
+    const protocol = createLiveClaudeProtocolProbe(serverEnvironment, { holdAssistantContent: lostReply });
+    const modelCursor = model.markRequests();
+    model.scriptTurn([claudeText(baseReply)]);
+    const held = model.scriptHeldTurn([claudeText(lostReply)]);
+
+    await withIntegrationFixture('claude-scripted-crash-native-output', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const cursor = fixture.client.markEvents();
+      const baseline = await fixture.client.startChat(liveClaudeStartRequest({
+        chatId, command: basePrompt, projectPath: fixture.executionDirs.project,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: baseline.turnId, afterIndex: cursor, marker: baseReply });
+      const binding = await waitForPersistedNativeSession({ directories: fixture.dirs, chatId, agentId: 'claude' });
+      const path = binding.nativeSession?.value.path;
+      if (typeof path !== 'string') throw new Error('Claude did not record its native transcript path.');
+
+      try {
+        await fixture.client.runChat(liveClaudeRunRequest({ chatId, command: lostPrompt, permissionMode: 'bypassPermissions' }));
+        await held.requested;
+        held.release();
+        await protocol.waitForAssistantHeld();
+        await waitForNativeReply(path, lostReply);
+
+        const committed = await fixture.client.getMessages(chatId);
+        expect(userContents(committed.messages)).toEqual([basePrompt, lostPrompt]);
+        expect(assistantContents(committed.messages)).toEqual([baseReply]);
+        await fixture.crashAndRestartGarcon({ beforeStart: protocol.releaseHeldAssistant });
+
+        const restored = await fixture.client.getMessages(chatId);
+        expect(restored.transcriptViewId).toBe(committed.transcriptViewId);
+        expect(restored.lastOrdinal).toBe(committed.lastOrdinal);
+        expect(restored.messages).toEqual(committed.messages);
+        for (const activationNumber of [1, 2]) {
+          const afterIndex = fixture.client.markEvents();
+          const rawStart = fixture.client.rawEvents().length;
+          const activation = await fixture.client.getMessages(chatId, { purpose: 'activation' });
+          expect(activation.transcriptViewId).toBe(committed.transcriptViewId);
+          expect(activation.lastOrdinal).toBe(committed.lastOrdinal);
+          expect(activation.messages).toEqual(committed.messages);
+          await fixture.client.waitForEvent(
+            (event): event is ChatOperationalNoticeMessage => event.type === 'chat-operational-notice' && event.chatId === chatId
+              && event.noticeType === 'warning' && event.detail?.type === 'native-transcript-drift',
+            `native drift warning after activation ${activationNumber}`,
+            { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+          );
+          expect(fixture.client.rawEvents().slice(rawStart).filter((raw) =>
+            isRecord(raw) && raw.type === 'chat-operational-notice' && raw.chatId === chatId,
+          )).toEqual([{
+            type: 'chat-operational-notice',
+            chatId,
+            noticeType: 'warning',
+            content: 'The transcript may have changed outside Garcon. Consider reloading from native history.',
+            timestamp: expect.any(String),
+            detail: { type: 'native-transcript-drift' },
+          }]);
+        }
+        const notReconciled = await fixture.client.getMessages(chatId);
+        expect(notReconciled.lastOrdinal).toBe(committed.lastOrdinal);
+        expect(notReconciled.messages).toEqual(committed.messages);
+
+        await fixture.client.reloadChat(chatId);
+        const reloaded = await fixture.client.getMessages(chatId);
+        expect(reloaded.transcriptViewId).not.toBe(committed.transcriptViewId);
+        expect(userContents(reloaded.messages)).toEqual([basePrompt, lostPrompt]);
+        expect(assistantContents(reloaded.messages)).toEqual([baseReply, lostReply]);
+        expect(model.requestsSince(modelCursor)).toHaveLength(2);
+        model.assertSettled();
+      } finally {
+        held.release();
+        await protocol.releaseHeldAssistant();
+      }
+    }, { serverEnvironment, prepareWorkspace: protocol.prepareWorkspace });
+  }, 120_000);
+
   test('interrupts an active command and sends its queued successor exactly once', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
     const testEnvironment = environment;
@@ -226,4 +392,13 @@ async function waitForFile(path: string): Promise<void> {
     }
   }
   throw new Error(`Claude never created ${path}.`);
+}
+
+async function waitForNativeReply(path: string, reply: string): Promise<void> {
+  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if ((await readFile(path, 'utf8')).includes(reply)) return;
+    await Bun.sleep(25);
+  }
+  throw new Error('Claude never persisted its held reply to native history.');
 }

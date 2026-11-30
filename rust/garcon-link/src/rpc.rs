@@ -27,8 +27,8 @@ use garcon_interface::errors::{
 use garcon_js::{
     is_safe_integer,
     json::{
-        Opaque, as_number, contains_unpaired_surrogate_escape, parse,
-        parse_replacing_unpaired_surrogate_values,
+        Opaque, as_number, contains_unpaired_surrogate_escape,
+        parse_transcript_envelope_replacing_unpaired_surrogate_values,
     },
 };
 use indexmap::IndexMap;
@@ -867,9 +867,40 @@ impl ExecutorRpc {
         await_reply(self.start_call(integration_id, method, request, None, options))
     }
 
+    /// Sends a launch without normalizing escapes in its prompt.
+    pub fn call_launch(
+        self: &Rc<Self>,
+        integration_id: &str,
+        method: &str,
+        request: Opaque,
+        raw: Option<Box<RawValue>>,
+        options: RpcCallOptions,
+    ) -> impl Future<Output = RpcResult> + use<> {
+        let started = if raw.is_some() && !matches!(method, "execution.start" | "execution.resume")
+        {
+            Err(protocol_error(
+                "Only execution start and resume preserve raw prompts",
+            ))
+        } else {
+            self.start_call(integration_id, method, request, raw, options)
+        };
+        await_reply(started)
+    }
+
     #[cfg(feature = "test-support")]
     pub fn set_test_before_call(&self, hook: TestBeforeCall) {
         self.test_before_call.replace(Some(hook));
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn wrap_test_handler(&self, wrap: impl FnOnce(RpcHandler) -> RpcHandler) {
+        let handler = self
+            .state
+            .borrow_mut()
+            .handler
+            .take()
+            .expect("installed RPC handler");
+        self.handle(wrap(handler));
     }
 
     /// Sends a reverse CLI request without normalizing away its body escapes.
@@ -878,7 +909,7 @@ impl ExecutorRpc {
         raw_request: Box<RawValue>,
         options: RpcCallOptions,
     ) -> impl Future<Output = RpcResult> + use<> {
-        let request = garcon_js::json::from_str(raw_request.get())
+        let request = garcon_js::json::from_str_in_transcript_envelope(raw_request.get())
             .map_err(|_| Rc::new(crate::cli_protocol::invalid()) as SessionError);
         await_reply(request.and_then(|request| {
             self.start_call(
@@ -1144,7 +1175,8 @@ impl ExecutorRpc {
         if self.retired() {
             return Ok(());
         }
-        let frame = parse(payload).map_err(|_| protocol_error("Malformed executor RPC frame"))?;
+        let frame: Opaque = garcon_js::json::from_str_in_transcript_envelope(payload)
+            .map_err(|_| protocol_error("Malformed executor RPC frame"))?;
         let kind = frame
             .get("type")
             .and_then(Value::as_str)
@@ -1757,7 +1789,8 @@ fn frame_reply(id: &str, result: RpcResult) -> ReplyFrame<'_> {
 
 fn controller_cli_body_token(mut raw: &str) -> Option<&str> {
     for key in ["request", "http", "body"] {
-        let fields: HashMap<String, &RawValue> = garcon_js::json::from_raw_str(raw).ok()?;
+        let fields: HashMap<String, &RawValue> =
+            garcon_js::json::from_raw_str_in_transcript_envelope(raw).ok()?;
         raw = fields.get(key)?.get();
     }
     Some(raw)
@@ -1769,7 +1802,7 @@ fn prompt_had_unpaired_surrogate(method: &str, raw: &str, frame: &Value) -> bool
             .as_str()
             .is_some_and(|prompt| prompt.contains('\u{fffd}'))
         && contains_unpaired_surrogate_escape(raw.as_bytes())
-        && parse_replacing_unpaired_surrogate_values(raw, false)
+        && parse_transcript_envelope_replacing_unpaired_surrogate_values(raw, false)
             .is_ok_and(|marked| marked["request"]["prompt"] == Value::Bool(false))
 }
 
@@ -1852,6 +1885,8 @@ fn reconciled_states(
 
 #[cfg(test)]
 mod tests {
+    use garcon_js::json::parse;
+
     use std::cell::RefCell;
 
     use crate::message_session::{MessageSessionAttachment, SessionSocket};

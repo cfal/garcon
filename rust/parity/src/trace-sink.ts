@@ -1,10 +1,11 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { parseTerminalStreamServerMessage, terminalIdForMessage } from '../../../common/terminal.js';
 import { contractHeaders, decodeBody, textOrBytes, type CapturedBody } from './capture.js';
 import { normalizeBody, normalizeValue, type Normalization } from './normalize.js';
 import { currentTraceTest, type TraceTest } from './trace-context.js';
 import { traceGroup } from './trace-unstable.js';
-import type { Json } from './wildcard.js';
+import { isObject, type Json } from './wildcard.js';
 
 export { installTraceTestContext } from './trace-context.js';
 
@@ -14,6 +15,7 @@ export interface TraceRecord {
   stream: 'http' | 'replies' | 'broadcasts';
   group?: string;
   socket?: number;
+  afterControllerRestart?: true;
   value: Json;
 }
 
@@ -27,7 +29,7 @@ const FIXTURE_PATH = /(?:\/[^/\s"'\\?&=#]+)*\/garcon-[\w-]+-[a-zA-Z0-9]{6}\b/g;
 const LOOPBACK = /\b(https?|wss?):\/\/(?:127\.0\.0\.1|localhost):(\d+)\b/g;
 const CHAT_ID = /\b\d{16}\b/g;
 const FIXTURE_PROVIDER = /\bintegration_fake_[a-z0-9_]+_[0-9a-f]{6}\b/g;
-const CLAUDE_MARKER = /(SCRIPTED_CLAUDE_[A-Z_]+)_[0-9a-f]{32}\b/g;
+const SCRIPTED_MARKER = /(SCRIPTED_(?:CLAUDE|OPENCODE_COMPACTION)_[A-Z_]+)_[0-9a-f]{32}\b/g;
 const REPLY_TYPES = new Set([
   'chat-subscribed', 'chat-reload-progress', 'chat-reloaded', 'client-request-error', 'reconnect-state', 'ws-pong',
 ]);
@@ -57,7 +59,7 @@ function traceNormalization(test: TraceTest, value: Json, origin: string, token:
     if (Math.abs(Number(id) / 1000 - now.getTime()) < 3_600_000) carried.set(id, dynamicValue(test, 'chatId', id));
   }
   for (const [id] of text.matchAll(FIXTURE_PROVIDER)) carried.set(id, dynamicValue(test, 'providerId', id));
-  for (const [marker, label] of text.matchAll(CLAUDE_MARKER)) carried.set(marker, `${label}_{{marker}}`);
+  for (const [marker, label] of text.matchAll(SCRIPTED_MARKER)) carried.set(marker, `${label}_{{marker}}`);
   const localDay = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
   const days = [...new Set([now.toISOString().slice(0, 10), localDay])].map((day) => [day, '{{today}}'] as const);
   return { carried: [...carried].sort(([left], [right]) => right.length - left.length), days };
@@ -67,10 +69,28 @@ function sanitize(body: CapturedBody, redact: (value: Json) => Json): CapturedBo
   return body.kind === 'json' ? { ...body, value: redact(body.value) } : body;
 }
 
+function normalizeTerminalBroadcast(test: TraceTest, raw: Json, normalized: Json): void {
+  const frame = parseTerminalStreamServerMessage(raw);
+  if (!frame || !isObject(normalized)) return;
+  const terminalId = terminalIdForMessage(frame);
+  if (terminalId) {
+    const owner = isObject(normalized.terminal) ? normalized.terminal : normalized;
+    owner.terminalId = dynamicValue(test, 'terminalId', terminalId);
+  }
+  if (frame.attachmentId) normalized.attachmentId = dynamicValue(test, 'attachmentId', frame.attachmentId);
+  if (frame.type === 'terminal-output') normalized.data = frame.data;
+  if (frame.type === 'terminal-attached' && Array.isArray(normalized.replay)) {
+    for (const [index, chunk] of normalized.replay.entries()) {
+      if (isObject(chunk)) chunk.data = frame.replay[index]!.data;
+    }
+  }
+}
+
 export class ClientTrace {
   readonly #requestTests = new Map<string, TraceTest>();
   #socketTest: TraceTest | undefined;
   #socket = Symbol();
+  #afterControllerRestart = false;
 
   constructor(
     private readonly directory: string,
@@ -120,9 +140,10 @@ export class ClientTrace {
     return response;
   }
 
-  reconnect(): void {
+  reconnect(afterControllerRestart = false): void {
     this.#requestTests.clear();
     this.#socket = Symbol();
+    this.#afterControllerRestart = afterControllerRestart;
     this.#socketTest = currentTraceTest();
     if (this.#socketTest) this.#socketId(this.#socketTest);
   }
@@ -151,13 +172,16 @@ export class ClientTrace {
     const chatId = typeof message.chatId === 'string' ? message.chatId : null;
     const type = String(message.type);
     const socket = this.#socketId(test);
+    const afterControllerRestart = this.#afterControllerRestart;
     test.writes[order] = () => {
       const extra = traceNormalization(test, raw, this.origin, this.token, now);
       const value = normalizeValue(raw, extra);
+      if (!replyTest && type.startsWith('terminal-')) normalizeTerminalBroadcast(test, raw, value);
       const normalizedChat = chatId === null ? null : normalizeValue(chatId, extra) as string;
       write(this.directory, test, replyTest
         ? { order, stream: 'replies', value }
-        : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), socket, value });
+        : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), socket, value,
+            ...(afterControllerRestart ? { afterControllerRestart: true } : {}) });
     };
   }
 }

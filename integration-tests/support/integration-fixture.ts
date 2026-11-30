@@ -406,6 +406,7 @@ export class IntegrationFixture {
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
       requestTimeoutMs: options.requestTimeoutMs,
+      traceAfterControllerRestart: this.#completedRuns.length > 0,
     });
     try {
       await observer.ping();
@@ -417,10 +418,13 @@ export class IntegrationFixture {
     }
   }
 
-  async restartGarcon(options: { beforeStart?: () => Promise<void> } = {}): Promise<void> {
+  async restartGarcon(options: {
+    beforeStart?: () => Promise<void>;
+    preserveExecutorWorker?: boolean;
+  } = {}): Promise<void> {
     await this.#closeClients();
     await this.garcon.stop();
-    await this.#backend.stop();
+    if (!options.preserveExecutorWorker) await this.#backend.stop();
     this.#archiveCurrentRun();
     this.#clients.clear();
     await options.beforeStart?.();
@@ -617,6 +621,7 @@ export class IntegrationFixture {
       authToken: this.garcon.authToken,
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
+      traceAfterControllerRestart: true,
     });
     this.#clients.set('primary', this.client);
     try {

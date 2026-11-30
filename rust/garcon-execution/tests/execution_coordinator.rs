@@ -14,6 +14,8 @@ use garcon_base::{
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
     agents::AgentExecutionPolicy,
+    chat_command_contracts::SteerDeliveryOutcome,
+    chat_modes::PermissionMode,
     chat_stop::ChatStopOutcome,
     chat_types::UserMessage,
     error_codes::ErrorCode,
@@ -37,7 +39,8 @@ use garcon_execution::{
     },
     command_ledger::{CommandLedger, LedgerAcceptInput, LedgerAcceptResult},
     control_input_delivery::ControlInputSignal,
-    control_state::{StoredControlInputEntry, StoredControlReceipt},
+    control_state::{StoredControlInputEntry, StoredControlReceipt, StoredQueueEntryStatus},
+    queue_steer_error::QueueEntrySteerError,
     session_types::{AgentSteerOptions, RunAgentTurnOptions},
     transcript_mutation::TranscriptMutationCoordinator,
     turn_identity::TurnIdentity,
@@ -46,17 +49,19 @@ use garcon_execution::{
         WorkingDirectorySettlementPort,
     },
     types::{
-        AcceptedExecutionCommand, AcceptedQueueSteerCreate, AgentTurnRunnerPort,
-        ChatExecutionCommands, ChatExecutionQueries, DirectTurnReservation,
-        ExecutionOperationResult, PrepareSteerDelivery, ProjectAdmissionPort,
-        QueuedAttachmentAdmissionPort, ServerControlInput, ServerControlOffer,
-        UserInputAdmissionOptions, execution_error_input,
+        AcceptedExecutionCommand, AcceptedQueueEntrySteer, AcceptedQueueSteerCreate,
+        AcceptedSteerInput, AgentTurnRunnerPort, ChatExecutionCommands, ChatExecutionQueries,
+        DirectTurnReservation, ExecutionOperationResult, PrepareSteerDelivery,
+        ProjectAdmissionPort, QueuedAttachmentAdmissionPort, ServerControlInput,
+        ServerControlOffer, UserInputAdmissionOptions, execution_error_input,
     },
 };
 use garcon_interface::{
     execution::AgentExecutionAdmission,
     resources::{AgentResourceRef, AgentResourceScope},
-    services::{AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind},
+    services::{
+        AgentSteerRejectionReason, AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind,
+    },
 };
 use garcon_js::clock::ManualClock;
 use garcon_ledger::{clear::TranscriptClearExecution, view_mutation::TranscriptMutationExecution};
@@ -66,6 +71,14 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "support/admission_abort.rs"]
 mod admission_abort;
+#[path = "support/chat_id_discovery.rs"]
+mod chat_id_discovery;
+#[path = "support/coordinator_control_delivery.rs"]
+mod coordinator_control_delivery;
+#[path = "support/coordinator_control_queue.rs"]
+mod coordinator_control_queue;
+#[path = "support/coordinator_control_terminal.rs"]
+mod coordinator_control_terminal;
 #[path = "support/cwd_write_failure.rs"]
 mod cwd_write_failure;
 #[path = "support/delete_command.rs"]
@@ -85,20 +98,33 @@ const TIME: &str = "1970-01-01T00:01:00.123Z";
 
 struct Ports {
     stopped: RefCell<Option<Subscription>>,
+    control_repository: Rc<InMemoryChatExecutionControlRepository>,
     scenario: String,
     exists: Cell<bool>,
     ready: Cell<bool>,
     running: Cell<bool>,
     steerable: Cell<bool>,
     target_captures: Cell<usize>,
+    capture_entered: Notify,
+    capture_released: Notify,
+    capture_deadlines: RefCell<Vec<Option<f64>>>,
+    steer_entered: Notify,
+    steer_deadlines: RefCell<Vec<Option<f64>>>,
+    discarded_inputs: Cell<usize>,
+    policy_override: Cell<Option<AgentExecutionPolicy>>,
     project_checks: Cell<usize>,
     hold_project_check: Cell<bool>,
     checking_project: Notify,
     project_checked: Notify,
+    selection_lock: Rc<KeyedLock>,
+    saved_permission_mode: Cell<Option<PermissionMode>>,
+    dispatched_permission_mode: Cell<Option<PermissionMode>>,
     effects: RefCell<Vec<Value>>,
     launched: Notify,
     last_turn: RefCell<Option<String>>,
+    last_client_request: RefCell<Option<String>>,
     last_client_message: RefCell<Option<String>>,
+    last_command_type: Cell<Option<garcon_execution::turn_identity::TurnCommandType>>,
     released: Notify,
     successor_released: Notify,
     aborting: Notify,
@@ -121,6 +147,7 @@ impl AgentTurnRunnerPort for Ports {
         content: &str,
         options: RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
+        self.dispatched_permission_mode.set(options.permission_mode);
         self.effect(json!([
             "run",
             content,
@@ -128,12 +155,17 @@ impl AgentTurnRunnerPort for Ports {
             options.transcript_view_id
         ]));
         *self.last_turn.borrow_mut() = options.turn_id;
+        *self.last_client_request.borrow_mut() = options.client_request_id;
         *self.last_client_message.borrow_mut() = options.client_message_id;
+        self.last_command_type.set(options.command_type);
         self.launched.notify_one();
         if self.scenario == "cancel-before-provider-run" {
             let admission = options.execution_admission.expect("launch admission");
             admission.signal().cancelled().await;
             return Err("Turn interrupted by the user".into());
+        }
+        if self.scenario == "control-launch-failure" && content == "first control" {
+            return Err("control launch failed".into());
         }
         if matches!(content, "queued while stopping" | "queued successor") {
             self.successor_released.notified().await;
@@ -159,10 +191,22 @@ impl AgentTurnRunnerPort for Ports {
     async fn capture_steer_target(
         &self,
         _: &str,
-        _: Option<f64>,
+        deadline: Option<f64>,
     ) -> ExecutionOperationResult<Option<AgentSteerTarget>> {
         self.target_captures.set(self.target_captures.get() + 1);
-        if self.scenario == "queued-steer-ready" && !self.steerable.get() {
+        self.capture_deadlines.borrow_mut().push(deadline);
+        self.capture_entered.notify_one();
+        match self.scenario.as_str() {
+            "held-control-capture" => self.capture_released.notified().await,
+            "capture-failure" => return Err("Synthetic capture failure".into()),
+            "capture-unavailable" => return Err(node_reconnecting().into()),
+            _ => {}
+        }
+        if matches!(
+            self.scenario.as_str(),
+            "queued-steer-ready" | "manual-steer-refused"
+        ) && !self.steerable.get()
+        {
             return Ok(None);
         }
         Ok(Some(AgentResourceRef {
@@ -183,11 +227,34 @@ impl AgentTurnRunnerPort for Ports {
         _: &AgentSteerOptions,
         _: Option<&AgentSteerTarget>,
         prepare: PrepareSteerDelivery<'_>,
-        _: Option<f64>,
+        deadline: Option<f64>,
     ) -> ExecutionOperationResult<AgentSteerResult> {
         self.effect(json!(["steer"]));
-        if self.scenario == "queued-steer-ready" {
+        self.steer_entered.notify_one();
+        self.steer_deadlines.borrow_mut().push(deadline);
+        if self.scenario == "dispatch-unavailable" {
+            return Err(node_reconnecting().into());
+        }
+        if self.scenario == "control-unsupported" {
+            return Err(DomainError::new(
+                ErrorCode::OPERATION_UNSUPPORTED,
+                "This turn cannot be steered",
+                422,
+                false,
+            )
+            .into());
+        }
+        if matches!(
+            self.scenario.as_str(),
+            "queued-steer-ready" | "manual-steer-refused" | "prepared-control-steer"
+        ) {
             prepare().await?;
+        }
+        if self.scenario == "manual-steer-refused" {
+            return Ok(AgentSteerResult::Rejected {
+                reason: AgentSteerRejectionReason::TurnNotSteerable,
+                message: "Synthetic refusal".into(),
+            });
         }
         if self.scenario == "fallback" {
             Err(Box::new(DomainError::new(
@@ -235,9 +302,15 @@ impl ChatExecutionCoordinatorHost for Ports {
         self.ready.get()
     }
     fn is_control_input_view_current(&self, _: &str, _: &str) -> ExecutionOperationResult<bool> {
+        if self.scenario == "view-storage-error" {
+            return Err(std::io::Error::other("storage unavailable").into());
+        }
         Ok(self.scenario != "stale")
     }
     fn execution_policy(&self, _: &str) -> ExecutionOperationResult<AgentExecutionPolicy> {
+        if let Some(policy) = self.policy_override.get() {
+            return Ok(policy);
+        }
         if self.scenario == "policy-failure" {
             return Err("executor disappeared during policy lookup".into());
         }
@@ -322,10 +395,14 @@ impl AcceptedInputTranscriptPort for Ports {
     async fn admit_input(
         &self,
         _: &str,
-        _: UserMessage,
+        message: UserMessage,
         _: IdentifiedUserInput<'_>,
     ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
-        self.effect(json!(["direct-admission"]));
+        if self.scenario == "manual-steer-refused" {
+            self.effect(json!(["direct-admission", message.content]));
+        } else {
+            self.effect(json!(["direct-admission"]));
+        }
         Ok(AcceptedInputTranscriptResult { inserted: true })
     }
     fn admit_queued_input(
@@ -341,6 +418,7 @@ impl AcceptedInputTranscriptPort for Ports {
         Ok(AcceptedInputTranscriptResult { inserted: true })
     }
     fn discard_prepared_input(&self, _: &str, _: Option<&str>) -> ExecutionOperationResult<()> {
+        self.discarded_inputs.set(self.discarded_inputs.get() + 1);
         Ok(())
     }
 }
@@ -366,6 +444,15 @@ fn fixture(scenario: &str) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
     })
 }
 
+fn node_reconnecting() -> DomainError {
+    DomainError::new(
+        ErrorCode::EXECUTOR_UNAVAILABLE,
+        "Node reconnecting",
+        503,
+        false,
+    )
+}
+
 fn fixture_with_ids(
     scenario: &str,
     new_id: impl Fn() -> String + 'static,
@@ -378,22 +465,36 @@ fn fixture_with_settlement(
     new_id: impl Fn() -> String + 'static,
     settlement: Option<Rc<dyn WorkingDirectorySettlementPort>>,
 ) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
+    let repository = Rc::new(InMemoryChatExecutionControlRepository::new("server".into()));
     let ports = Rc::new(Ports {
         stopped: RefCell::default(),
+        control_repository: repository.clone(),
         scenario: scenario.into(),
         exists: Cell::new(scenario != "hidden-missing"),
         ready: Cell::new(!matches!(scenario, "receipt" | "receipt-failure" | "stale")),
         running: Cell::new(scenario == "provider"),
         steerable: Cell::new(false),
         target_captures: Cell::new(0),
+        capture_entered: Notify::new(),
+        capture_released: Notify::new(),
+        capture_deadlines: RefCell::default(),
+        steer_entered: Notify::new(),
+        steer_deadlines: RefCell::default(),
+        discarded_inputs: Cell::new(0),
+        policy_override: Cell::new(None),
         project_checks: Cell::new(0),
         hold_project_check: Cell::new(false),
         checking_project: Notify::new(),
         project_checked: Notify::new(),
+        selection_lock: Rc::new(KeyedLock::new()),
+        saved_permission_mode: Cell::new(None),
+        dispatched_permission_mode: Cell::new(None),
         effects: RefCell::default(),
         launched: Notify::new(),
         last_turn: RefCell::default(),
+        last_client_request: RefCell::default(),
         last_client_message: RefCell::default(),
+        last_command_type: Cell::new(None),
         released: Notify::new(),
         successor_released: Notify::new(),
         aborting: Notify::new(),
@@ -401,7 +502,6 @@ fn fixture_with_settlement(
         settling: Notify::new(),
         settlement: Notify::new(),
     });
-    let repository = Rc::new(InMemoryChatExecutionControlRepository::new("server".into()));
     if scenario == "hidden-paused" {
         let mut control = repository.load(CHAT);
         control.pause = Some(QueuePause {
@@ -417,11 +517,17 @@ fn fixture_with_settlement(
         ChatExecutionCoordinatorDeps {
             turn_runner: ports.clone(),
             input_transcript: ports.clone(),
-            get_drain_options: Rc::new(move |_| {
-                if no_options {
-                    return Err("session disappeared".into());
+            get_drain_options: Rc::new({
+                let ports = ports.clone();
+                move |_| {
+                    if no_options {
+                        return Err("session disappeared".into());
+                    }
+                    Ok(RunAgentTurnOptions {
+                        permission_mode: ports.saved_permission_mode.get(),
+                        ..RunAgentTurnOptions::default()
+                    })
                 }
-                Ok(RunAgentTurnOptions::default())
             }),
             controls: repository,
             options: ChatExecutionCoordinatorOptions {
@@ -429,7 +535,7 @@ fn fixture_with_settlement(
                 working_directory_settlement: settlement.or_else(|| Some(ports.clone())),
                 project_admission: ports.clone(),
                 attachment_admission: ports.clone(),
-                selection_admission_lock: Rc::new(KeyedLock::new()),
+                selection_admission_lock: ports.selection_lock.clone(),
                 unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
                     create_logger("test"),
                 ))),
@@ -1066,6 +1172,58 @@ async fn leaves_a_resumed_queue_unowned_and_untouched_until_its_executor_is_read
 }
 
 #[tokio::test]
+async fn an_active_drain_cannot_publish_idle_when_its_provider_waiter_is_held() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("held-drain");
+            execution
+                .create_chat_queue_entry(CHAT, "draining".into(), None)
+                .await
+                .unwrap();
+            let idles = Rc::new(Cell::new(0));
+            let _idle = execution.on_chat_idle({
+                let idles = idles.clone();
+                move |_| {
+                    idles.set(idles.get() + 1);
+                    Ok(())
+                }
+            });
+            let while_draining = async {
+                ports.launched.notified().await;
+                assert!(execution.owns_execution(CHAT));
+                assert!(
+                    execution
+                        .read_chat_execution_control(CHAT)
+                        .await
+                        .unwrap()
+                        .entries
+                        .is_empty()
+                );
+                execution.check_chat_idle(CHAT).await.unwrap();
+                assert_eq!(idles.get(), 0);
+                let run = ports.last_turn.borrow().clone().unwrap();
+                execution
+                    .on_agent_turn_terminal(
+                        CHAT,
+                        Some(&turn(&run)),
+                        AgentTurnSettlementOutcome::Finished,
+                    )
+                    .await
+                    .unwrap();
+                ports.released.notify_one();
+            };
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::join!(execution.trigger_drain(CHAT), while_draining)
+            })
+            .await
+            .unwrap();
+            result.unwrap();
+            assert_eq!(idles.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn publishes_idle_for_an_empty_unpaused_queue_on_a_ready_executor() {
     LocalSet::new()
         .run_until(async {
@@ -1234,6 +1392,69 @@ async fn queue_drain_cannot_take_a_direct_reservation_snapshot_or_settling_attem
                 }
                 execution.wait_for_execution_owners().await;
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_server_control_turn_reads_the_permission_mode_after_an_in_flight_settings_save_commits()
+{
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("control-settings");
+            ports
+                .saved_permission_mode
+                .set(Some(PermissionMode::BypassPermissions));
+            let (commit, committed) = tokio::sync::oneshot::channel();
+            let lock_key = format!("chat:{CHAT}");
+            let mut save = std::pin::pin!(ports.selection_lock.run_exclusive(
+                &lock_key,
+                || async {
+                    committed.await.unwrap();
+                    ports
+                        .saved_permission_mode
+                        .set(Some(PermissionMode::Default));
+                },
+                None,
+            ));
+            assert!(futures::poll!(&mut save).is_pending());
+
+            ports.hold_project_check.set(true);
+            let token = CancellationToken::new();
+            let mut run = std::pin::pin!(execution.deliver_control_input(
+                CHAT,
+                "synthetic control",
+                VIEW,
+                None,
+                ControlInputSignal {
+                    token: &token,
+                    reason: &|| "cancelled".into(),
+                },
+                Box::new(|_| Ok(())),
+            ));
+            tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::select! {
+                    early = &mut run => panic!("control finished before project admission: {early:?}"),
+                    () = ports.checking_project.notified() => {}
+                }
+            })
+            .await
+            .expect("control reaches project admission");
+            assert_eq!(ports.project_checks.get(), 1);
+            ports.project_checked.notify_one();
+            assert!(futures::poll!(&mut run).is_pending());
+            assert!(ports.last_turn.borrow().is_none());
+
+            commit.send(()).unwrap();
+            save.await.unwrap();
+            run.await.unwrap();
+            ports.released.notify_one();
+            execution.wait_for_dispatches().await.unwrap();
+            assert!(ports.last_turn.borrow().is_some());
+            assert_eq!(
+                ports.dispatched_permission_mode.get(),
+                Some(PermissionMode::Default)
+            );
         })
         .await;
 }
@@ -1453,6 +1674,99 @@ async fn queue_fixture_steer(execution: &ChatExecutionCoordinator) {
         .await
         .unwrap();
     execution.wait_for_dispatches().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_manually_steered_input_can_commit_before_rejection_and_later_leave_the_queue_without_a_receipt()
+ {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("manual-steer-refused");
+            let reservation = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            queue_fixture_steer(&execution).await;
+            assert!(
+                execution
+                    .pause_chat_queue(CHAT)
+                    .await
+                    .unwrap()
+                    .pause
+                    .is_some()
+            );
+            ports.steerable.set(true);
+            let target = execution
+                .capture_steer_target(CHAT, 1_000.0)
+                .await
+                .unwrap()
+                .unwrap();
+            let ledger = Rc::new(
+                CommandLedger::new(Default::default(), Rc::new(ManualClock::new(60_123))).unwrap(),
+            );
+            let LedgerAcceptResult::Accepted { record } = ledger
+                .accept(&LedgerAcceptInput {
+                    command_type: "agent-steer".into(),
+                    chat_id: CHAT.into(),
+                    client_request_id: "manual-request".into(),
+                    payload: json!({}).into(),
+                    turn_id: None,
+                    entry_id: Some("steer-1".into()),
+                })
+                .await
+                .unwrap()
+            else {
+                panic!("expected a fresh manual steer command");
+            };
+            let rejected = execution
+                .deliver_accepted_queue_entry_steer(AcceptedQueueEntrySteer {
+                    steer: AcceptedSteerInput {
+                        command: AcceptedExecutionCommand {
+                            key: record.key,
+                            chat_id: CHAT.into(),
+                            client_request_id: "manual-request".into(),
+                            turn_id: None,
+                            entry_id: "steer-1".into(),
+                        },
+                        content: "early guidance".into(),
+                        provider_content: "early guidance".into(),
+                        client_message_id: "message-steer".into(),
+                        transcript_view_id: VIEW.into(),
+                        target,
+                        settlement: Rc::new(ChatCommandSettlement::new(ledger)),
+                        question_reply: None,
+                        user_message_presentation: None,
+                    },
+                    expected_revision: 1,
+                    expected_reorder_revision: 0,
+                })
+                .await
+                .expect_err("provider refused the admitted steer");
+            assert_eq!(
+                rejected
+                    .downcast_ref::<QueueEntrySteerError>()
+                    .unwrap()
+                    .delivery_outcome,
+                SteerDeliveryOutcome::NotSent
+            );
+            let admitted: Vec<_> = ports
+                .effects
+                .borrow()
+                .iter()
+                .filter(|event| event[0] == "direct-admission")
+                .cloned()
+                .collect();
+            assert_eq!(admitted, [json!(["direct-admission", "early guidance"])]);
+            let control = execution.read_chat_execution_control(CHAT).await.unwrap();
+            assert!(matches!(&control.entries[..], [entry] if
+                entry.id == "steer-1" && entry.status == StoredQueueEntryStatus::Queued));
+            assert!(control.recently_dispatched.is_empty());
+            let cleared = execution.clear_chat_queue(CHAT).await.unwrap();
+            assert!(cleared.entries.is_empty());
+            assert!(cleared.recently_dispatched.is_empty());
+            execution.complete_direct_turn(&reservation).await.unwrap();
+            execution.wait_for_dispatches().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -1757,7 +2071,7 @@ async fn admits_server_control_input_on_literal_targets() {
 }
 
 #[tokio::test]
-async fn hidden_control_run_uses_a_client_message_identity_without_admitting_user_input() {
+async fn hidden_control_run_uses_command_and_submission_identity_without_admitting_user_input() {
     LocalSet::new()
         .run_until(async {
             let (execution, ports) = fixture("hidden");
@@ -1786,6 +2100,17 @@ async fn hidden_control_run_uses_a_client_message_identity_without_admitting_use
                 .unwrap();
             execution.wait_for_dispatches().await.unwrap();
             assert_eq!(*ports.last_turn.borrow(), reserved.into_inner());
+            assert!(
+                ports
+                    .last_client_request
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|id| !id.is_empty())
+            );
+            assert_eq!(
+                ports.last_command_type.get(),
+                Some(garcon_execution::turn_identity::TurnCommandType::AgentRun)
+            );
             assert!(
                 ports
                     .last_client_message

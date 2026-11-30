@@ -201,6 +201,7 @@ fn selected(options: &RunAgentTurnOptions) -> Value {
     ])
 }
 
+#[async_trait(?Send)]
 impl QueueDispatchCallbacks for Fake {
     fn can_dispatch(&self, _: &str) -> bool {
         self.available.get()
@@ -277,7 +278,7 @@ impl QueueDispatchCallbacks for Fake {
         Ok(())
     }
 
-    fn publish_turn_failed(
+    async fn publish_turn_failed(
         &self,
         _: &str,
         message: &str,
@@ -364,6 +365,13 @@ impl AgentTurnRunnerPort for Fake {
 }
 
 pub async fn trace(spec: &Value) -> Value {
+    trace_observed(spec, |_, _| {}).await
+}
+
+async fn trace_observed(
+    spec: &Value,
+    observe: impl FnOnce(&StoredChatExecutionControlState, &[String]),
+) -> Value {
     let ids: Rc<dyn Fn() -> String> = Rc::new(new_ids());
     let owner = Rc::new(ExecutionOwnership::new({
         let ids = ids.clone();
@@ -423,8 +431,9 @@ pub async fn trace(spec: &Value) -> Value {
             .await
             .unwrap();
     }
+    let mut queued_ids = Vec::new();
     if spec["empty"] != true && spec["controlOnly"] != true {
-        controls
+        let first = controls
             .create(
                 CHAT,
                 &QueueEntryInput {
@@ -446,8 +455,9 @@ pub async fn trace(spec: &Value) -> Value {
             )
             .await
             .unwrap();
+        queued_ids.push(first.value.entry_id);
         if spec["second"] == true {
-            controls
+            let second = controls
                 .create(
                     CHAT,
                     &QueueEntryInput {
@@ -460,6 +470,7 @@ pub async fn trace(spec: &Value) -> Value {
                 )
                 .await
                 .unwrap();
+            queued_ids.push(second.value.entry_id);
         }
     }
     if spec["paused"] == true {
@@ -516,6 +527,7 @@ pub async fn trace(spec: &Value) -> Value {
             .unwrap();
     }
     let control = repository.load(CHAT);
+    observe(&control, &queued_ids);
     let started = fake.started.take();
     let finalization = if let Some(finalization) = owner.finalization(CHAT, started.as_deref()) {
         serialized(
@@ -571,6 +583,38 @@ async fn removes_a_blocked_preamble_slash_command_and_drains_the_next_queued_tur
         .unwrap();
     assert!(failed < provider);
     assert_eq!(effects[provider][2], "later");
+}
+
+#[tokio::test]
+async fn draining_rejects_a_preamble_input_without_a_receipt_but_preserves_an_already_committed_receipt()
+ {
+    let result = trace_observed(
+        &json!({"slash":true,"second":true,"duplicate":true}),
+        |control, queued_ids| {
+            let [_, committed] = queued_ids else {
+                panic!("expected a blocked input and an already committed input");
+            };
+            assert!(control.entries.is_empty());
+            let [receipt] = control.recently_dispatched.as_slice() else {
+                panic!("expected only the receipt for the already committed input");
+            };
+            assert_eq!(&receipt.entry_id, committed);
+        },
+    )
+    .await;
+    let events = result["effects"].as_array().unwrap();
+    let registered: Vec<_> = events
+        .iter()
+        .filter(|event| event[0] == "registered")
+        .map(|event| event[2].as_str().unwrap())
+        .collect();
+    assert_eq!(registered, ["/blocked", "later"]);
+    let effects = effect_names(&result);
+    assert_eq!(
+        effects.iter().filter(|effect| **effect == "failed").count(),
+        1
+    );
+    assert!(!effects.contains(&"provider"));
 }
 
 #[tokio::test]

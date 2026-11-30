@@ -1,5 +1,7 @@
 use super::*;
 
+use std::path::Path;
+
 use garcon_agent_codex::{history_source::CodexHistoryService, transcript::CodexNativeEvidence};
 use garcon_agents_common::native_session::{
     evidence_source::AgentNativeEvidenceSource,
@@ -11,6 +13,122 @@ use garcon_interface::{
     transcript::AgentChatReference,
 };
 use tokio_util::sync::CancellationToken;
+
+async fn write_legacy_rollout(path: &Path, thread: &str, content: &str) {
+    const AT: &str = "2026-07-24T00:00:00.000Z";
+    let meta = json!({"type":"session_meta","timestamp":AT,"payload":{"id":thread}});
+    let row = json!({"type":"response_item","timestamp":AT,"payload":{
+        "type":"message","role":"assistant","content":[{"type":"output_text","text":content}]
+    }});
+    tokio::fs::write(path, format!("{meta}\n{row}\n"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn tlv5_adopt_11_codex_distinguishes_absent_invalid_and_mismatched_rollouts_before_retry() {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in ["absent", "fallback", "not-directory", "invalid-metadata", "thread-mismatch"] {
+                let fixture = Rc::new(Fixture::new(FIXTURE));
+                let root = fixture._directory.path();
+                let preferred = root.join("preferred");
+                let stored = preferred.join("stored.jsonl");
+                let discovered = root.join("discovered.jsonl");
+                if scenario != "absent" {
+                    write_legacy_rollout(
+                        &discovered,
+                        if scenario == "thread-mismatch" { "different-thread" } else { "thread" },
+                        "Synthetic discovery content",
+                    ).await;
+                }
+                match scenario {
+                    "not-directory" => tokio::fs::write(&preferred, "not a directory").await.unwrap(),
+                    "invalid-metadata" => {
+                        tokio::fs::create_dir(&preferred).await.unwrap();
+                        tokio::fs::write(&stored, br#"{"type":"session_meta","payload":{}}"#).await.unwrap();
+                    }
+                    _ => {}
+                }
+                let make_client = Rc::new({
+                    let fixture = fixture.clone();
+                    let discovered = discovered.clone();
+                    move || {
+                        let mut options = fixture.options("legacy-discovery");
+                        options.env.insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), discovered.to_str().unwrap().into());
+                        Ok(CodexAppServerClient::new(options))
+                    }
+                });
+                let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                    Rc::new({
+                        let make_client = make_client.clone();
+                        move |_, _| make_client()
+                    }),
+                    Rc::new(|| "synthetic-occurrence".into()),
+                ));
+                let codec = Rc::new(PathNativeSessionCodec::new("codex"));
+                let native_session = codec.encode(PathNativeSessionValue {
+                    path: (scenario != "thread-mismatch").then(|| stored.to_str().unwrap().to_owned()),
+                    agent_session_id: Some("thread".into()),
+                    model_endpoint_id: None,
+                });
+                let evidence = CodexNativeEvidence {
+                    runtime,
+                    history: Rc::new(CodexHistoryService { create_client: make_client, logger: Rc::new(NoopLogger) }),
+                    native_sessions: codec,
+                    logger: Rc::new(NoopLogger),
+                };
+                let request = AgentHistoryImportRequest {
+                    chat: AgentChatReference {
+                        chat_id: "chat".into(), agent_id: "codex".into(), agent_session_id: Some("thread".into()),
+                        project_path: root.to_str().unwrap().into(), model: "synthetic-model".into(), native_session,
+                        carry_over_revision: "synthetic".into(), native_seed_receipt: None,
+                        settings: AgentSettingsEnvelope { owner_id: "codex".into(), schema_version: 1, values: json!({}).into() },
+                    },
+                    signal: CancellationToken::new(),
+                };
+                let discovery_calls = || {
+                    if !fixture.trace.exists() { return 0 }
+                    fixture.frames().iter().filter(|frame| frame["method"] == "thread/list").count()
+                };
+                let result = evidence.load_legacy(request.clone()).await;
+                match scenario {
+                    "absent" => assert!(result.unwrap().messages.is_empty()),
+                    "fallback" => assert!(matches!(result.unwrap().messages.as_slice(), [row]
+                        if matches!(&row.value, ChatMessage::Assistant(message) if message.content == "Synthetic discovery content"))),
+                    _ => {
+                        let error = result.unwrap_err();
+                        let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
+                        let detail = error.details.as_ref().unwrap();
+                        if scenario == "not-directory" {
+                            assert_eq!(error.code, AgentIntegrationErrorCode::UNAVAILABLE);
+                            assert_eq!(detail["reason"], "path-read-error");
+                            assert_eq!(detail["causeCode"], "ENOTDIR");
+                            tokio::fs::remove_file(&preferred).await.unwrap();
+                        } else {
+                            assert_eq!(error.code, AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE);
+                            assert_eq!(detail["reason"], scenario);
+                        }
+                    }
+                }
+                let should_discover = !matches!(scenario, "not-directory" | "invalid-metadata");
+                assert_eq!(discovery_calls(), usize::from(should_discover), "{scenario}");
+
+                if scenario == "thread-mismatch" {
+                    write_legacy_rollout(&discovered, "thread", "Synthetic repaired source").await;
+                } else {
+                    tokio::fs::create_dir_all(&preferred).await.unwrap();
+                    write_legacy_rollout(&stored, "thread", "Synthetic repaired source").await;
+                }
+                let repaired = evidence.load_legacy(request).await.unwrap();
+                assert!(matches!(repaired.messages.as_slice(), [row]
+                    if matches!(&row.value, ChatMessage::Assistant(message) if message.content == "Synthetic repaired source")), "{scenario}");
+                assert_eq!(discovery_calls(), usize::from(should_discover), "{scenario}");
+                evidence.runtime.shutdown().await;
+            }
+        })
+        .await;
+}
 
 #[tokio::test]
 async fn native_evidence_keeps_pathless_identity_but_fails_closed_for_explicit_load() {

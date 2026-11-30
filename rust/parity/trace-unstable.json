@@ -1,27 +1,66 @@
 [
   {
-    "suite": "integration-tests/tests/server/fork-run.test.ts",
-    "test": "fork-run lifecycle > atomically forks provider context, runs once, and survives restart",
-    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
-    "reason": "Across three Bun 1.4.3 per-socket recordings on 90669c3ff, the replacement socket received one metadata-repaired refresh in one sample and no refresh in another. Startup repair races socket attachment."
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-scripted-steer-reconnect.test.ts",
+    "test": "a steer queued before the turn can take it reaches that turn across a link outage (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Two original Bun 1.4.3 recordings observed six versus seven executors-changed frames on socket 1 after projecting attach-time frames. The live outage and recovery sequence is not reproducible; the test has no golden for this lane."
   },
   {
-    "suite": "integration-tests/tests/server/claude-scripted-permissions.test.ts",
-    "test": "scripted Claude permissions > [TLV5-PERM.07-CLAUDE-SCRIPTED-01] keeps permission history inert after a server restart",
-    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
-    "reason": "Original recordings before holding the search timer showed the metadata-repaired refresh racing replacement socket attachment."
+    "lane": "local",
+    "suite": "integration-tests/tests/server/repeated-agent-handoff.test.ts",
+    "test": "repeated agent handoff lifecycle > [TLV5-HANDOFF.05-SERVER-01] recovers one pending handoff while another chat remains fenced",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 14 versus 17 transcript-search-status broadcasts on socket 1 after startup projection, during the pending-handoff recovery."
   },
   {
-    "suite": "integration-tests/tests/server/claude-scripted-permissions.test.ts",
-    "test": "scripted Claude permissions > keeps bypass after a restart and explains the removal check Claude Code still raises",
-    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
-    "reason": "Original recordings before holding the search timer showed the metadata-repaired refresh racing replacement socket attachment."
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/repeated-agent-handoff.test.ts",
+    "test": "repeated agent handoff lifecycle > [TLV5-HANDOFF.05-SERVER-01] recovers one pending handoff while another chat remains fenced",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 14 versus 16 transcript-search-status broadcasts on socket 1 during the pending-handoff recovery."
   },
   {
-    "suite": "integration-tests/tests/server/reconnect-transcript.test.ts",
-    "test": "reconnect and transcript stability > [TLV5-REPLAY.03-SERVER-01] replays fifty thousand mixed rows in bounded fixed-watermark pages",
-    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
-    "reason": "In original runs, startup metadata repair raced browser attachment. The only observed frame was the metadata-repaired list refresh; chat-scoped row and lifecycle order is still compared."
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/repeated-agent-handoff.test.ts",
+    "test": "repeated agent handoff lifecycle > [TLV5-HANDOFF.05-SERVER-01] recovers one pending handoff while another chat remains fenced",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 16 versus 14 transcript-search-status broadcasts on socket 1 during the pending-handoff recovery."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/native-transcript-reload.test.ts",
+    "test": "native transcript reload > [TLV5-L08.04-SERVER-01] [TLV5-L09.05-SERVER-01] keeps drift transient until explicit native Reload",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 28 versus 31 transcript-search-status broadcasts on socket 1 during search indexing and reload."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-04] interruption during summary and continuation leaves the next turn clean",
+    "path": "$.broadcasts",
+    "reason": "Original runs produced 14 versus 15 chat-activity-updated broadcasts on socket 2 for the interrupted continuation."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > a transient summary fault is retried by the provider loop and still publishes one boundary",
+    "path": "$.broadcasts",
+    "reason": "Original runs produced nine versus ten chat-activity-updated broadcasts on socket 1 during the retried compaction."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > manual compaction runs as its own turn with a boundary row and hidden internals",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 15 versus 14 chat-activity-updated broadcasts on socket 1."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > repeated manual compactions each publish one boundary row",
+    "path": "$.broadcasts",
+    "reason": "After normalizing only the scripted-model markers, two original recordings produced 12 versus 13 chat-activity-updated broadcasts on socket 1."
   },
   {
     "suite": "integration-tests/tests/server/chat-boards.test.ts",

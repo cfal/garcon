@@ -39,10 +39,15 @@ impl Browser {
 
     pub(super) async fn send(&mut self, value: Value) {
         let payload = serde_json::to_vec(&value).unwrap();
-        let len = u8::try_from(payload.len()).unwrap();
-        assert!(len < 126);
+        let len = u16::try_from(payload.len()).unwrap();
         let mask = [1, 2, 3, 4];
-        let mut frame = vec![0x81, 0x80 | len];
+        let mut frame = if len < 126 {
+            vec![0x81, 0x80 | len as u8]
+        } else {
+            let mut header = vec![0x81, 0x80 | 126];
+            header.extend(len.to_be_bytes());
+            header
+        };
         frame.extend(mask);
         frame.extend(
             payload
@@ -62,7 +67,7 @@ impl Browser {
         };
         let mut payload = vec![0; length];
         self.0.read_exact(&mut payload).await.unwrap();
-        garcon_js::json::from_slice(&payload).unwrap()
+        garcon_js::json::from_slice_in_transcript_envelope(&payload).unwrap()
     }
 
     pub(super) async fn next_matching(&mut self, types: &[&str]) -> Value {
@@ -83,6 +88,143 @@ impl Browser {
         assert_eq!(pong["type"], "ws-pong", "{pong}");
         assert_eq!(pong["clientRequestId"], request_id);
     }
+}
+
+#[tokio::test]
+async fn mounted_replay_reports_a_missing_page_instead_of_subscribing_without_progress() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(false).await;
+            f.publish("Synthetic first row");
+            f.publish("Synthetic second row");
+            timeout(WAIT, async {
+                let mut browser = Browser::connect(&f.controller).await;
+                let request = |id: &str| json!({
+                    "type": "chat-subscribe", "clientRequestId": id,
+                    "chatId": CHAT, "transcriptViewId": f.view.as_str(), "afterOrdinal": 1,
+                });
+                let replies = ["chat-subscribed", "client-request-error"];
+                browser.send(request("complete")).await;
+                let page = browser.next_matching(&replies).await;
+                assert_eq!(page["type"], "chat-subscribed", "{page}");
+                assert_eq!(page["nextAfterOrdinal"], 2);
+
+                let db = rusqlite::Connection::open(&f.db).unwrap();
+                assert_eq!(db.execute(
+                    "DELETE FROM transcript_rows WHERE view_id = ? AND ordinal = 2",
+                    [f.view.as_str()],
+                ).unwrap(), 1);
+                drop(db);
+                assert_eq!(f.store.high_watermark(CHAT).unwrap().ordinal, 2);
+
+                browser.send(request("missing")).await;
+                assert_eq!(browser.next_matching(&replies).await, json!({
+                    "type": "client-request-error", "clientRequestId": "missing",
+                    "requestType": "chat-subscribe", "chatId": CHAT, "code": "HISTORY_LOAD_FAILED",
+                    "message": "Transcript replay page did not advance its cursor", "retryable": true,
+                }));
+            })
+            .await
+            .unwrap();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() {
+    use garcon_contract::cli_presentation::{
+        CliBodyDisclosure, CliCustomStyle, CliPresentation, CliRowFormat,
+    };
+    use garcon_ledger::service::AppendChatRowInput;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(false).await;
+            timeout(WAIT, async {
+                let mut browser = Browser::connect(&f.controller).await;
+                browser
+                    .send(json!({"type":"ws-ping","clientRequestId":"attach","sentAt":0}))
+                    .await;
+                assert_eq!(
+                    browser.next_matching(&["ws-pong"]).await["clientRequestId"],
+                    "attach"
+                );
+                f.publish("Synthetic preview answer");
+                let first = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(
+                    first["messages"][0]["message"]["content"],
+                    "Synthetic preview answer"
+                );
+                let chat = ChatId::parse_str(CHAT).unwrap();
+                let metadata = &f.controller.chats().execution.start_commands.metadata;
+                let baseline = metadata.get_chat_metadata(&chat).unwrap();
+                assert_eq!(baseline.last_message, "Synthetic preview answer");
+
+                for (index, (style, presentation)) in [
+                    ("info", CliPresentation::Info),
+                    ("notice", CliPresentation::Notice),
+                    ("error", CliPresentation::Error),
+                    (
+                        "custom",
+                        CliPresentation::Custom {
+                            custom_style: CliCustomStyle {
+                                light_accent: "#123456".into(),
+                                dark_accent: "#abcdef".into(),
+                            },
+                        },
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    f.ledger
+                        .append_chat_row(
+                            CHAT,
+                            AppendChatRowInput {
+                                view_id: &f.view,
+                                client_message_id: style,
+                                presentation: &presentation,
+                                format: CliRowFormat::Plain,
+                                disclosure: CliBodyDisclosure::Expanded,
+                                title: Some("Synthetic CLI heading"),
+                                content: "Synthetic CLI body",
+                            },
+                        )
+                        .unwrap();
+                    let frame = browser.next_matching(&["chat-messages"]).await;
+                    assert_eq!(frame["transcriptViewId"], f.view.as_str());
+                    assert_eq!(frame["messages"].as_array().unwrap().len(), 1);
+                    assert_eq!(frame["messages"][0]["ordinal"], index + 2);
+                    assert_eq!(frame["messages"][0]["message"]["type"], "cli-row");
+                    assert_eq!(
+                        frame["messages"][0]["message"]["presentation"],
+                        serde_json::to_value(&presentation).unwrap()
+                    );
+                    assert_eq!(metadata.get_chat_metadata(&chat), Some(baseline.clone()));
+                }
+
+                let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+                producer
+                    .sink()
+                    .publish(AgentProducerEvent::Rows {
+                        rows: vec![AgentProducedRow {
+                            message: message("error", RESULT_AT, "Synthetic provider error"),
+                            provider_meta: None,
+                        }],
+                    })
+                    .unwrap();
+                producer.close().unwrap();
+                let frame = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(frame["messages"][0]["ordinal"], 6);
+                assert_eq!(frame["messages"][0]["message"]["type"], "error");
+                assert_eq!(metadata.get_chat_metadata(&chat), Some(baseline));
+            })
+            .await
+            .unwrap();
+            f.close().await;
+        })
+        .await;
 }
 
 #[tokio::test]

@@ -355,7 +355,10 @@ async fn refuses_a_typescript_peer_with_a_different_release_or_protocol_revision
                         .starts_with("Executor version mismatch: local "),
                     "{failure:?}"
                 );
-                assert!(failure.message.contains("+protocol.71"));
+                assert!(failure.message.contains(&format!(
+                    "+protocol.{}",
+                    garcon_link::rpc_protocol::EXECUTOR_PROTOCOL_REVISION
+                )));
                 assert!(failure.message.ends_with("Use matching builds."));
                 assert!(rust.current().is_none());
                 rust.dispose().await;

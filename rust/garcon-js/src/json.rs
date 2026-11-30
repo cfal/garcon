@@ -11,7 +11,8 @@
 //!
 //! - A number beyond the `f64` range. `[1e400]`: the original reads an infinity
 //!   and prints `[null]`; here it is a parse error.
-//! - Container nesting beyond [`MAX_JSON_DEPTH`] is a parse error.
+//! - Nesting beyond [`MAX_JSON_DEPTH`] is a parse error, with a bounded allowance
+//!   for transcript transport envelopes.
 //! - A lone surrogate escape. `{"a":"\\ud800"}`: the original prints
 //!   `{"a":"\\ud800"}`; here the string holds U+FFFD instead.
 //!
@@ -35,6 +36,13 @@ use crate::js::{Number as JsNumber, array_index, sort_object_keys};
 /// recursive `Value` destruction on the smallest production thread stacks.
 pub const MAX_JSON_DEPTH: usize = 3_072;
 
+/// The deepest envelope is a reverse-CLI snapshot result: frame, dispatch
+/// reply, snapshot, transcript page, messages, and entry. The row already
+/// counts its own payload object.
+const REVERSE_CLI_SNAPSHOT_OUTER_CONTAINERS: usize = 6;
+pub const TRANSCRIPT_ENVELOPE_DEPTH_MARGIN: usize = REVERSE_CLI_SNAPSHOT_OUTER_CONTAINERS - 1;
+pub const MAX_TRANSCRIPT_ENVELOPE_DEPTH: usize = MAX_JSON_DEPTH + TRANSCRIPT_ENVELOPE_DEPTH_MARGIN;
+
 const SERDE_DEFAULT_DEPTH: usize = 128;
 const DEEP_JSON_STACK_BYTES: usize = 16 * 1024 * 1024;
 const JSON_STACK_RED_ZONE_BYTES: usize = 64 * 1024;
@@ -42,31 +50,65 @@ const JSON_STACK_SEGMENT_BYTES: usize = 2 * 1024 * 1024;
 
 /// Reads JSON text that came from outside into `T`.
 pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
-    from_str_with_surrogate_replacement(text, SurrogateReplacement::Escape(b"\\uFFFD"))
+    from_slice(text.as_bytes())
 }
 
 fn from_str_with_surrogate_replacement<T: DeserializeOwned>(
     text: &str,
     replacement: SurrogateReplacement,
 ) -> Result<T, serde_json::Error> {
-    deserialize(&replace_lone_surrogates(text.as_bytes(), replacement))
+    deserialize(
+        &replace_lone_surrogates(text.as_bytes(), replacement),
+        MAX_JSON_DEPTH,
+    )
 }
 
 /// Reads JSON bytes that came from outside into `T`.
 pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
-    deserialize(&replace_lone_surrogates(
-        bytes,
-        SurrogateReplacement::Escape(b"\\uFFFD"),
-    ))
+    deserialize_replacing_lone_surrogates(bytes, MAX_JSON_DEPTH)
+}
+
+/// Reads a transport or archive envelope containing a transcript row.
+pub fn from_str_in_transcript_envelope<T: DeserializeOwned>(
+    text: &str,
+) -> Result<T, serde_json::Error> {
+    from_slice_in_transcript_envelope(text.as_bytes())
+}
+
+/// Reads a transport or archive envelope containing a transcript row.
+pub fn from_slice_in_transcript_envelope<T: DeserializeOwned>(
+    bytes: &[u8],
+) -> Result<T, serde_json::Error> {
+    deserialize_replacing_lone_surrogates(bytes, MAX_TRANSCRIPT_ENVELOPE_DEPTH)
+}
+
+fn deserialize_replacing_lone_surrogates<T: DeserializeOwned>(
+    bytes: &[u8],
+    limit: usize,
+) -> Result<T, serde_json::Error> {
+    deserialize(
+        &replace_lone_surrogates(bytes, SurrogateReplacement::Escape(b"\\uFFFD")),
+        limit,
+    )
 }
 
 /// Reads borrowed raw tokens without replacing escapes in their source text.
 pub fn from_raw_str<'de, T: Deserialize<'de>>(text: &'de str) -> Result<T, serde_json::Error> {
-    deserialize(text.as_bytes())
+    deserialize(text.as_bytes(), MAX_JSON_DEPTH)
 }
 
-fn deserialize<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, serde_json::Error> {
-    let depth = nesting_depth(bytes)?;
+/// Reads borrowed raw tokens from a transport envelope without replacing escapes.
+pub fn from_raw_str_in_transcript_envelope<'de, T: Deserialize<'de>>(
+    text: &'de str,
+) -> Result<T, serde_json::Error> {
+    deserialize(text.as_bytes(), MAX_TRANSCRIPT_ENVELOPE_DEPTH)
+}
+
+fn deserialize<'de, T: Deserialize<'de>>(
+    bytes: &'de [u8],
+    limit: usize,
+) -> Result<T, serde_json::Error> {
+    let depth = nesting_depth(bytes, limit)?;
     let read = || {
         let mut decoder = serde_json::Deserializer::from_slice(bytes);
         if depth >= SERDE_DEFAULT_DEPTH {
@@ -84,7 +126,12 @@ fn deserialize<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, serde_js
     }
 }
 
-fn nesting_depth(bytes: &[u8]) -> Result<usize, serde_json::Error> {
+/// Checks the stored row depth of an already serialized JSON value.
+pub fn check_depth(bytes: &[u8]) -> Result<(), serde_json::Error> {
+    nesting_depth(bytes, MAX_JSON_DEPTH).map(|_| ())
+}
+
+fn nesting_depth(bytes: &[u8], limit: usize) -> Result<usize, serde_json::Error> {
     let mut depth = 0_usize;
     let mut max_depth = 0;
     let mut in_string = false;
@@ -97,7 +144,7 @@ fn nesting_depth(bytes: &[u8]) -> Result<usize, serde_json::Error> {
             }
             b'[' | b'{' if !in_string => {
                 depth += 1;
-                if depth > MAX_JSON_DEPTH {
+                if depth > limit {
                     return Err(serde::de::Error::custom("recursion limit exceeded"));
                 }
                 max_depth = max_depth.max(depth);
@@ -191,6 +238,7 @@ pub fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, serde_json::E
 enum SurrogateReplacement {
     Escape(&'static [u8; 6]),
     StringValue(bool),
+    StringRange,
 }
 
 fn replace_lone_surrogates(input: &[u8], replacement: SurrogateReplacement) -> Cow<'_, [u8]> {
@@ -207,28 +255,41 @@ fn replace_lone_surrogates(input: &[u8], replacement: SurrogateReplacement) -> C
                 start,
                 string_start,
             } => {
-                if matches!(replacement, SurrogateReplacement::StringValue(_))
+                if !matches!(replacement, SurrogateReplacement::Escape(_))
                     && opening_quote.is_none()
                 {
-                    opening_quote = Some(output.len() + (string_start - copied));
+                    opening_quote = Some((output.len() + (string_start - copied), string_start));
                 }
                 output.extend_from_slice(&input[copied..start]);
                 let escaped = match replacement {
                     SurrogateReplacement::Escape(bytes) => bytes,
-                    SurrogateReplacement::StringValue(_) => b"\\uFFFD",
+                    SurrogateReplacement::StringValue(_) | SurrogateReplacement::StringRange => {
+                        b"\\uFFFD"
+                    }
                 };
                 output.extend_from_slice(escaped);
                 copied = start + 6;
             }
             SurrogateEvent::StringEnd { end, valid } => {
                 // Do not hide malformed string syntax from serde.
-                if let (Some(quote), SurrogateReplacement::StringValue(marker)) =
-                    (opening_quote.take(), replacement)
+                if let Some((quote, start)) = opening_quote.take()
                     && valid
                     && !is_object_key(&input[end..])
                 {
                     output.truncate(quote);
-                    output.extend_from_slice(if marker { b"true" } else { b"false" });
+                    match replacement {
+                        SurrogateReplacement::StringValue(marker) => {
+                            output.extend_from_slice(if marker { b"true" } else { b"false" });
+                        }
+                        SurrogateReplacement::StringRange => {
+                            // INFALLIBLE: writing a range to a Vec cannot fail.
+                            write!(output, "\"{start}:{end}\"").expect("writing into memory");
+                        }
+                        SurrogateReplacement::Escape(_) => {
+                            // INFALLIBLE: escape replacement never records an opening quote.
+                            unreachable!()
+                        }
+                    }
                     copied = end;
                 }
             }
@@ -378,8 +439,8 @@ impl Opaque {
     }
 
     /// The value tree.
-    pub fn into_value(self) -> Value {
-        self.0
+    pub fn into_value(mut self) -> Value {
+        std::mem::take(&mut self.0)
     }
 }
 
@@ -391,7 +452,13 @@ impl From<Value> for Opaque {
 
 impl From<Opaque> for Value {
     fn from(opaque: Opaque) -> Value {
-        opaque.0
+        opaque.into_value()
+    }
+}
+
+impl Drop for Opaque {
+    fn drop(&mut self) {
+        drop_value(std::mem::take(&mut self.0));
     }
 }
 
@@ -481,6 +548,11 @@ pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
     from_str::<Opaque>(text).map(Opaque::into_value)
 }
 
+/// Parses a transcript transport envelope for inspection.
+pub fn parse_transcript_envelope(text: &str) -> Result<Value, serde_json::Error> {
+    from_str_in_transcript_envelope::<Opaque>(text).map(Opaque::into_value)
+}
+
 /// Like [`parse`], but replaces each string value containing an unpaired
 /// surrogate escape with a boolean so a string validator rejects it. Object
 /// keys keep the usual U+FFFD normalization. Duplicate keys keep their last
@@ -494,6 +566,20 @@ pub fn parse_replacing_unpaired_surrogate_values(
         SurrogateReplacement::StringValue(replacement),
     )
     .map(Opaque::into_value)
+}
+
+/// Keeps the envelope allowance while checking string positions in a transport frame.
+pub fn parse_transcript_envelope_replacing_unpaired_surrogate_values(
+    text: &str,
+    replacement: bool,
+) -> Result<Opaque, serde_json::Error> {
+    deserialize::<Opaque>(
+        &replace_lone_surrogates(
+            text.as_bytes(),
+            SurrogateReplacement::StringValue(replacement),
+        ),
+        MAX_TRANSCRIPT_ENVELOPE_DEPTH,
+    )
 }
 
 /// Parses JSON and reports which named top-level string fields held an
@@ -527,10 +613,54 @@ pub fn parse_with_unpaired_surrogate_fields<const N: usize>(
     Ok((value, unpaired))
 }
 
+/// Parses JSON and retains the source token of any selected ill-formed string.
+/// The paths name object properties without U+FFFD. As in JSON.parse, the last
+/// occurrence of a duplicate property wins.
+pub fn parse_with_unpaired_surrogate_sources<'a, const N: usize>(
+    text: &'a str,
+    paths: [&[&str]; N],
+) -> Result<(Value, [Option<&'a str>; N]), serde_json::Error> {
+    fn field<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
+        path.iter().try_fold(value, |value, &name| value.get(name))
+    }
+
+    let value = parse(text)?;
+    let candidates = paths.map(|path| {
+        field(&value, path)
+            .and_then(Value::as_str)
+            .is_some_and(|value| value.contains('\u{fffd}'))
+    });
+    if candidates.iter().all(|candidate| !candidate) {
+        return Ok((value, [None; N]));
+    }
+    let Cow::Owned(marked) =
+        replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::StringRange)
+    else {
+        return Ok((value, [None; N]));
+    };
+    let marked: Value = from_slice(&marked)?;
+    let sources = std::array::from_fn(|index| {
+        if !candidates[index] {
+            return None;
+        }
+        // Candidates contain U+FFFD; only a source-range marker is numeric.
+        let (start, end) = field(&marked, paths[index])?.as_str()?.split_once(':')?;
+        text.get(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)
+    });
+    Ok((value, sources))
+}
+
 /// `JSON.stringify(value)`.
 pub fn stringify(value: &Value) -> String {
     // INFALLIBLE: writing to a `Vec` cannot fail.
     to_string(&AsJavaScript(value, false)).expect("serializing JSON into memory cannot fail")
+}
+
+/// `JSON.stringify(value, null, 2)`.
+pub fn stringify_pretty(value: &Value) -> String {
+    // INFALLIBLE: writing a value tree to memory cannot fail.
+    serde_json::to_string_pretty(&AsJavaScript(value, false))
+        .expect("serializing JSON into memory cannot fail")
 }
 
 /// Writes JSON with object keys sorted in UTF-16 order, after the numeric indexes.
@@ -557,6 +687,31 @@ pub fn clone_value(value: &Value) -> Value {
             })
         }
         leaf => leaf.clone(),
+    }
+}
+
+/// Releases a raw value without recursively dropping its children on the caller's stack.
+pub fn drop_value(mut value: Value) {
+    let mut pending = Vec::new();
+    loop {
+        let next = match value {
+            Value::Array(mut items) => {
+                let first = items.pop();
+                pending.append(&mut items);
+                first
+            }
+            Value::Object(map) => {
+                let mut entries = map.into_iter();
+                let first = entries.next().map(|(_, item)| item);
+                pending.extend(entries.map(|(_, item)| item));
+                first
+            }
+            _ => None,
+        };
+        let Some(next) = next.or_else(|| pending.pop()) else {
+            return;
+        };
+        value = next;
     }
 }
 
@@ -673,6 +828,96 @@ mod tests {
                     assert!(error.to_string().contains("recursion limit exceeded"));
                     assert!(from_raw_str::<&serde_json::value::RawValue>(&outside).is_err());
                 }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn transcript_envelope_round_trips_at_the_depth_limit_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                for (open, close) in [("[", "]"), (r#"{"nested":"#, "}")] {
+                    let input = deep_document(MAX_TRANSCRIPT_ENVELOPE_DEPTH, open, close);
+                    assert!(check_depth(input.as_bytes()).is_err());
+                    let value = parse_transcript_envelope(&input).unwrap();
+                    assert_eq!(stringify(&clone_value(&value)), input);
+                    assert_eq!(to_string(&value).unwrap(), input);
+                    let opaque: Opaque =
+                        from_slice_in_transcript_envelope(input.as_bytes()).unwrap();
+                    assert_eq!(stable_stringify(&opaque), input);
+                    assert_eq!(
+                        from_raw_str_in_transcript_envelope::<&serde_json::value::RawValue>(&input)
+                            .unwrap()
+                            .get(),
+                        input
+                    );
+                    drop((value, opaque));
+                    let outside = deep_document(MAX_TRANSCRIPT_ENVELOPE_DEPTH + 1, open, close);
+                    assert!(parse_transcript_envelope(&outside).is_err());
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn transcript_row_envelope_inventory_fits_the_budget_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let content = deep_document(MAX_JSON_DEPTH - 2, "[", "]");
+                let message = format!(
+                    r#"{{"type":"tool-result","timestamp":"2026-01-01T00:00:00.000Z","toolId":"synthetic-tool","content":{content},"isError":false}}"#
+                );
+                let stored = format!(r#"{{"providerMeta":null,"value":{message}}}"#);
+                assert_eq!(nesting_depth(stored.as_bytes(), MAX_JSON_DEPTH).unwrap(), MAX_JSON_DEPTH);
+                drop(from_str::<Opaque>(&stored).unwrap());
+
+                // Only fields on the row's ancestry affect the depth. Export,
+                // handoff artifacts and search return text projections, not rows.
+                let entry = format!(r#"{{"ordinal":1,"message":{message}}}"#);
+                let page = format!(r#"{{"messages":[{entry}]}}"#);
+                let snapshot = format!(r#"{{"transcript":{page}}}"#);
+                let cli_result = |body: &str| {
+                    format!(r#"{{"type":"result","id":"synthetic","value":{{"status":200,"body":{body}}}}}"#)
+                };
+                let document = r#"{"document":"synthetic render of the stored row"}"#;
+                let search = r#"{"results":[{"snippets":[{"ordinal":1,"text":"synthetic indexed match"}]}]}"#;
+                let envelopes = [
+                    ("HTTP messages", page.clone()),
+                    ("HTTP combined messages", page.clone()),
+                    ("HTTP snapshot", snapshot.clone()),
+                    ("WebSocket live batch", format!(r#"{{"type":"chat-messages","messages":[{entry}]}}"#)),
+                    ("WebSocket replay batch", format!(r#"{{"type":"chat-subscribed","messages":[{entry}]}}"#)),
+                    ("WebSocket reload reply", format!(r#"{{"type":"chat-reloaded","messages":[{entry}]}}"#)),
+                    ("producer notification", format!(r#"{{"type":"producer","notification":{{"event":{{"type":"rows","rows":[{{"message":{message}}}]}}}}}}"#)),
+                    ("history.next result", format!(r#"{{"type":"result","value":{{"done":false,"rows":[{{"message":{message}}}]}}}}"#)),
+                    ("reverse CLI messages result", cli_result(&page)),
+                    ("reverse CLI snapshot result", cli_result(&snapshot)),
+                    ("HTTP search", search.to_owned()),
+                    ("reverse CLI search result", cli_result(search)),
+                    ("share message line", message.clone()),
+                    ("legacy share document", format!(r#"{{"messages":[{message}]}}"#)),
+                    ("HTTP public share page", format!(r#"{{"snapshot":{{"messages":[{message}]}}}}"#)),
+                    ("HTTP export", document.to_owned()),
+                    ("reverse CLI export result", cli_result(document)),
+                    ("reverse CLI handoff artifact result", cli_result(document)),
+                ];
+                let mut deepest = ("stored row", MAX_JSON_DEPTH);
+                for (name, wire) in envelopes {
+                    let depth = nesting_depth(wire.as_bytes(), usize::MAX).unwrap();
+                    if depth > deepest.1 {
+                        deepest = (name, depth);
+                    }
+                    let decoded: Opaque = from_str_in_transcript_envelope(&wire)
+                        .unwrap_or_else(|error| panic!("{name}: depth {depth}: {error}"));
+                    assert_eq!(to_string(&decoded).unwrap(), wire, "{name}");
+                }
+                assert_eq!(deepest, ("reverse CLI snapshot result", MAX_TRANSCRIPT_ENVELOPE_DEPTH));
             })
             .unwrap()
             .join()

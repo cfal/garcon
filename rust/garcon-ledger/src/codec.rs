@@ -77,10 +77,12 @@ pub fn encode_ledger_draft(draft: &LedgerRowDraft) -> Result<EncodedLedgerDraft,
     let value = match &draft.data {
         UserInput { detail } => serialized_value(detail),
         ProviderRow { message } => serialized_value(message),
-        Notice { message, detail } => Ok(serde_json::json!({
-            "message": message,
-            "detail": serialized_value(detail)?,
-        })),
+        Notice { message, detail } => {
+            let mut value = Map::new();
+            value.insert("message".into(), Value::String(message.clone()));
+            value.insert("detail".into(), serialized_value(detail)?);
+            Ok(Value::Object(value))
+        }
         AgentSwitch { detail } => serialized_value(detail),
         Session { detail } => serialized_value(detail),
         RunEnded {
@@ -101,10 +103,17 @@ pub fn encode_ledger_draft(draft: &LedgerRowDraft) -> Result<EncodedLedgerDraft,
         | PermissionCancelled { lifecycle }
         | PermissionExpired { lifecycle } => encode_permission_lifecycle(lifecycle),
     }?;
-    let payload_json = stable_json_stringify(&serde_json::json!({
-        "providerMeta": draft.provider_meta.as_ref().map(Opaque::as_value),
-        "value": value,
-    }));
+    let mut payload = Map::new();
+    let provider_meta = draft
+        .provider_meta
+        .as_ref()
+        .map_or(Value::Null, |meta| json::clone_value(meta.as_value()));
+    payload.insert("providerMeta".into(), provider_meta);
+    payload.insert("value".into(), value);
+    let payload = Value::Object(payload);
+    let payload_json = stable_json_stringify(&payload);
+    json::drop_value(payload);
+    json::check_depth(payload_json.as_bytes())?;
     Ok(EncodedLedgerDraft {
         client_message_id,
         payload_json,
@@ -409,20 +418,26 @@ pub fn parse_ledger_preamble_selection_changed_notice_detail(
     }))
 }
 
-fn parse_payload(text: &str) -> Result<(Option<Opaque>, Value), LedgerCodecError> {
+fn parse_payload(text: &str) -> Result<(Option<Opaque>, Opaque), LedgerCodecError> {
     let parsed = parse_stored_json(text, "Ledger payload")?.into_value();
-    let Value::Object(mut parsed) = parsed else {
-        return Err(type_error("ledger payload must be an object"));
+    let mut parsed = match parsed {
+        Value::Object(parsed) => parsed,
+        other => {
+            json::drop_value(other);
+            return Err(type_error("ledger payload must be an object"));
+        }
     };
-    let provider_meta = match parsed.shift_remove("providerMeta") {
-        Some(Value::Null) => None,
-        Some(value @ Value::Object(_)) => Some(value.into()),
+    let provider_meta = parsed.shift_remove("providerMeta").map(Opaque::from_value);
+    let value = parsed
+        .shift_remove("value")
+        .map_or_else(Opaque::default, Opaque::from_value);
+    json::drop_value(Value::Object(parsed));
+    let provider_meta = match provider_meta {
+        Some(value) if value.is_null() => None,
+        Some(value) if value.is_object() => Some(value),
         _ => return Err(type_error("provider metadata must be an object")),
     };
-    Ok((
-        provider_meta,
-        parsed.shift_remove("value").unwrap_or(Value::Null),
-    ))
+    Ok((provider_meta, value))
 }
 
 fn parse_user_input(value: &Value) -> Result<LedgerUserInputDetail, LedgerCodecError> {

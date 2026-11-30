@@ -1,7 +1,17 @@
-use std::{cell::Cell, collections::BTreeSet, future::poll_fn, task::Poll};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    future::poll_fn,
+    path::Path,
+    task::Poll,
+};
 
 use garcon_ledger::sqlite_operations::run_transaction;
 use rusqlite::Connection;
+
+#[path = "architecture/provider_tiers.rs"]
+mod provider_tiers;
 
 #[test]
 fn cts_coverage_lists_every_requirement_exactly_once() {
@@ -22,7 +32,9 @@ fn cts_coverage_lists_every_requirement_exactly_once() {
             assert!(requirements.insert(id), "duplicate catalog ID TLV5-{id}");
         }
     }
-    for line in include_str!("cts-coverage.md").lines() {
+    let map = include_str!("cts-coverage.md");
+    let mut mapped = BTreeMap::new();
+    for line in map.lines() {
         let Some(row) = line.strip_prefix("| [`TLV5-") else {
             continue;
         };
@@ -38,16 +50,151 @@ fn cts_coverage_lists_every_requirement_exactly_once() {
             matches!(state, "covered" | "partial" | "missing"),
             "invalid state for TLV5-{id}"
         );
-        assert_eq!(
-            state == "missing",
-            evidence == "-",
-            "invalid evidence state for TLV5-{id}"
-        );
+        mapped.insert(id, (state, evidence != "-"));
     }
     assert!(
         requirements.is_empty(),
         "unmapped CTS requirements: {requirements:?}"
     );
+
+    let provider_evidence = cts_provider_evidence(map, &mapped);
+    for (id, (state, core_evidence)) in &mapped {
+        assert_eq!(
+            *state == "missing",
+            !core_evidence && !provider_evidence.contains(id),
+            "invalid combined evidence state for TLV5-{id}"
+        );
+    }
+
+    let count = |state| mapped.values().filter(|(value, _)| *value == state).count();
+    assert!(
+        map.contains(&format!(
+            "The current map has {} covered, {} partial, and {} missing.",
+            count("covered"),
+            count("partial"),
+            count("missing")
+        )),
+        "stale CTS tally"
+    );
+}
+
+fn provider_evidence_rows(map: &str) -> impl Iterator<Item = [&str; 5]> {
+    let (_, table) = map
+        .split_once("\n## Provider evidence\n")
+        .expect("provider table");
+    let (_, table) = table
+        .split_once("| --- | --- | --- | --- | --- |\n")
+        .expect("provider table header");
+    table
+        .lines()
+        .take_while(|line| line.starts_with('|'))
+        .map(|line| {
+            let row = line
+                .strip_prefix("| `TLV5-")
+                .unwrap_or_else(|| panic!("invalid provider row: {line}"));
+            let [id, provider, tier, evidence, limits] = row
+                .strip_suffix(" |")
+                .unwrap()
+                .split(" | ")
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap_or_else(|_| panic!("invalid provider row: {line}"));
+            [
+                id.strip_suffix('`').unwrap(),
+                provider,
+                tier,
+                evidence,
+                limits,
+            ]
+        })
+}
+
+fn provider_evidence_links(evidence: &str) -> impl Iterator<Item = (&str, &str)> {
+    evidence.split("; ").map(|link| {
+        let (name, target) = link
+            .strip_prefix('[')
+            .and_then(|link| link.strip_suffix(')')?.split_once("]("))
+            .unwrap_or_else(|| panic!("expected a named test link: {link}"));
+        (name, target.split('#').next().unwrap())
+    })
+}
+
+fn cts_provider_evidence<'a>(
+    map: &'a str,
+    mapped: &BTreeMap<&str, (&str, bool)>,
+) -> BTreeSet<&'a str> {
+    let mut previous = None;
+    let mut rows = BTreeSet::new();
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    for [id, provider, tier, evidence, limits] in provider_evidence_rows(map) {
+        assert!(
+            mapped.contains_key(id),
+            "unknown provider CTS row: TLV5-{id}"
+        );
+        assert!(
+            !provider.is_empty()
+                && provider
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
+            "invalid provider id: {provider}"
+        );
+        assert!(
+            previous.is_none_or(|key| key < (id, provider)),
+            "provider rows out of order or duplicated: TLV5-{id}/{provider}"
+        );
+        previous = Some((id, provider));
+        assert!(
+            matches!(tier, "scripted" | "protocol fake" | "unit" | "conformance"),
+            "invalid provider tier: {tier}"
+        );
+        assert!(
+            !limits.is_empty(),
+            "missing provider scope: TLV5-{id}/{provider}"
+        );
+        for (name, path) in provider_evidence_links(evidence) {
+            let source = fs::read_to_string(directory.join(path))
+                .unwrap_or_else(|error| panic!("missing provider test file {path}: {error}"));
+            let exists = if path.ends_with(".rs") {
+                source
+                    .match_indices(&format!("fn {name}"))
+                    .any(|(at, declaration)| {
+                        source[at + declaration.len()..]
+                            .trim_start()
+                            .starts_with('(')
+                            && source[..at]
+                                .rsplit_once('\n')
+                                .is_some_and(|(before, prefix)| {
+                                    matches!(prefix.trim(), "" | "async" | "pub" | "pub async")
+                                        && before
+                                            .lines()
+                                            .rev()
+                                            .map(str::trim)
+                                            .take_while(|line| {
+                                                line.starts_with("#[") || line.is_empty()
+                                            })
+                                            .any(|line| {
+                                                line == "#[test]"
+                                                    || line.starts_with("#[tokio::test")
+                                            })
+                                })
+                    })
+            } else {
+                source.lines().any(|line| {
+                    let line = line.trim_start();
+                    ["test(", "it(", "test.each(", "it.each("]
+                        .iter()
+                        .any(|start| line.starts_with(start))
+                        && ['\'', '"', '`']
+                            .iter()
+                            .any(|quote| line.contains(&format!("{quote}{name}{quote}")))
+                })
+            };
+            assert!(exists, "missing provider test {name} in {path}");
+        }
+        rows.insert(id);
+    }
+    assert!(!rows.is_empty(), "provider evidence table is empty");
+    rows
 }
 
 #[test]
@@ -98,6 +245,131 @@ fn tlv5_l11_02_only_an_absent_view_can_enter_genesis_import() {
             !reader.contains(fallback),
             "reader acquired a reconstruction path: {fallback}"
         );
+    }
+}
+
+#[test]
+fn tlv5_l01_04_ordinary_readers_do_not_reach_native_or_private_history() {
+    let reader = include_str!("../src/view_reader.rs");
+    for (surface, source, read) in [
+        (
+            "page",
+            include_str!("../../garcon-http/src/routes/chat_messages.rs"),
+            ".page(",
+        ),
+        (
+            "combined",
+            include_str!("../../garcon-http/src/routes/combined_messages.rs"),
+            ".anchor_page(",
+        ),
+        (
+            "replay",
+            include_str!("../../garcon-http/src/ws/chat_subscribe.rs"),
+            ".replay(",
+        ),
+        (
+            "share",
+            include_str!("../../garcon-http/src/routes/shares.rs"),
+            ".with_stored_snapshot(",
+        ),
+        (
+            "export",
+            include_str!("../../garcon-chats/src/transcript_export/mod.rs"),
+            ".with_stored_snapshot(",
+        ),
+    ] {
+        assert!(
+            source.contains(read),
+            "{surface} no longer uses the ledger read boundary"
+        );
+        for forbidden in [
+            "AgentHistoryImport",
+            "AgentNativeSessionAccess",
+            "legacy_history_import",
+            "native_history_import",
+            "import_native_history_drafts",
+            "load_legacy(",
+            "read_forked_native_history",
+            "garcon_agent_",
+            "garcon_agents_common",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "{surface} can access {forbidden}"
+            );
+            assert!(
+                !reader.contains(forbidden),
+                "view reader can access {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tlv5_l12_02_explicit_transcript_operations_dispatch_through_provider_facets() {
+    for (source, required, forbidden) in [
+        (
+            include_str!("../src/service/producer.rs"),
+            &["event: AgentProducerEvent", "AgentProducerEvent::Rows"][..],
+            &[
+                ".legacy_history_import",
+                ".native_history_import",
+                ".forking",
+            ][..],
+        ),
+        (
+            include_str!("../../garcon-execution/src/agent_registry/adoption.rs"),
+            &["integration.legacy_history_import.clone()"][..],
+            &[".native_history_import", ".forking", ".native_sessions"][..],
+        ),
+        (
+            include_str!("../src/adoption.rs"),
+            &["integration.importer", "importer.load("][..],
+            &[".native_history_import", ".forking", ".native_sessions"][..],
+        ),
+        (
+            include_str!("../../garcon-execution/src/transcript_mutation.rs"),
+            &["integration.native_history_import.clone()"][..],
+            &[".legacy_history_import", ".forking", ".native_sessions"][..],
+        ),
+        (
+            include_str!("../src/native_history_seed.rs"),
+            &["dyn AgentHistoryImport", "input.importer.load("][..],
+            &[".legacy_history_import", ".forking", ".native_sessions"][..],
+        ),
+        (
+            include_str!("../../garcon-chats/src/native_activity.rs"),
+            &["dyn AgentNativeActivityProbe", "probe.last_activity("][..],
+            &[
+                ".legacy_history_import",
+                ".native_history_import",
+                ".forking",
+            ][..],
+        ),
+        (
+            include_str!("../../garcon-execution/src/runtime_router/fork.rs"),
+            &["&integration.forking", "let outcome = forking", ".fork("][..],
+            &[
+                ".legacy_history_import",
+                ".native_history_import",
+                ".native_sessions",
+            ][..],
+        ),
+        (
+            include_str!("../../garcon-execution/src/fork_native_history_reader.rs"),
+            &["&integration.native_history_import", "self.history.load("][..],
+            &[".legacy_history_import", ".forking", ".native_sessions"][..],
+        ),
+    ] {
+        for marker in required {
+            assert!(source.contains(marker), "Missing typed dispatch {marker}");
+        }
+        for marker in forbidden {
+            assert!(
+                !source.contains(marker),
+                "Transcript operation crossed facet {marker}"
+            );
+        }
     }
 }
 

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { protocolReviewProblem, protocolRevision, requiresProtocolReview, reviewedAfterPublication, rustWireFiles, sharedWireFiles } from '../protocol-review-gate.ts';
+import { protocolReviewProblem, protocolRevision, recordedDeclaration, requiresProtocolReview, reviewedAfterPublication, rustWireFiles, sharedWireFiles } from '../protocol-review-gate.ts';
 
 const originalProtocol = 'server/remote/transport/rpc-protocol.ts';
 const rustProtocol = 'rust/garcon-link/src/rpc_protocol.rs';
@@ -123,4 +123,14 @@ test('a declaration recorded after publication names one full commit and gives a
     expect(commit).toMatch(/^[0-9a-f]{40}$/);
     expect(reason.length).toBeGreaterThanOrEqual(40);
   }
+});
+
+test('a recorded declaration replaces only the missing trailer', () => {
+  const [commit] = Object.keys(reviewedAfterPublication);
+  const files = ['rust/garcon-contract/src/git.rs'];
+  const message = ['Add a test', recordedDeclaration(commit)].join('\n');
+  expect(protocolReviewProblem({ files, before: 44, after: 44, message: 'Add a test' })).toContain('Wire-defining files changed');
+  expect(protocolReviewProblem({ files, before: 44, after: 44, message })).toBeNull();
+  expect(protocolReviewProblem({ files, before: 44, after: 43, message })).toBe('Executor protocol revision must not decrease');
+  expect(recordedDeclaration('0'.repeat(40))).toBe('');
 });

@@ -34,6 +34,9 @@ use tokio_util::sync::CancellationToken;
 const ORIGIN: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const TARGET: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
+#[path = "remote_client_cli_dispatcher/paired_rpc.rs"]
+mod paired_rpc;
+
 struct Fixture<F>(F);
 
 #[async_trait(?Send)]

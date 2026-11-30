@@ -1,11 +1,15 @@
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_contract::chat_types::AssistantMessage;
+use garcon_contract::{
+    chat_types::{AssistantMessage, parse_chat_message},
+    cli_presentation::{CliBodyDisclosure, CliRowFormat},
+};
 use garcon_ledger::{
-    contracts::{LedgerRowDraft, transcript_view_id},
+    contracts::{LedgerCliRowNoticeDetail, LedgerNoticeDetail, LedgerRowDraft, transcript_view_id},
     store::InitializeViewInput,
 };
 use serde::Deserialize;
 use std::path::Path;
+use std::process::Command;
 use tokio::{sync::Notify, task::LocalSet};
 
 use super::*;
@@ -168,6 +172,159 @@ fn seed(store: &TranscriptLedgerStore, chat_id: &str, rows: &[LedgerRowDraft]) -
         .unwrap()
 }
 
+#[test]
+fn does_not_index_preamble_application_notices_or_their_titles() {
+    let fixture = Fixture::new(&["first"]);
+    seed(
+        &fixture.store,
+        "first",
+        &[
+            LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::Notice {
+                    message: "Preambles applied".into(),
+                    detail: LedgerNoticeDetail::Other(json!({
+                        "type":"preamble-application", "preambles":[{
+                            "id":"3502b645-222b-49d2-ac39-1c91f9fb1174", "title":"Synthetic conventions"
+                        }],
+                    }).into()),
+                },
+            },
+            message("Synthetic visible answer"),
+        ],
+    );
+    let rows = searchable_rows(fixture.store.current_rows("first").unwrap());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].ordinal, 2);
+    assert_eq!(rows[0].row.body, "Synthetic visible answer");
+}
+
+#[tokio::test]
+async fn tlv5_adopt_05_preserves_quarantine_in_frozen_history_but_not_context_search_or_preview() {
+    use garcon_ledger::projection::{frozen_conversation_drafts, preview_messages};
+
+    let fixture = Fixture::new(&["first"]);
+    let quarantine = LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: "Some earlier chat history could not be migrated.".into(),
+            detail: LedgerNoticeDetail::Other(
+                json!({
+                    "type": "carryover-migration-quarantine",
+                    "artifactId": "synthetic-artifact",
+                    "errorCode": "CARRYOVER_PARSE_FAILED",
+                })
+                .into(),
+            ),
+        },
+    };
+    let view = seed(
+        &fixture.store,
+        "first",
+        &[
+            message("Synthetic visible answer"),
+            LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::Notice {
+                    message: "Ordinary durable notice".into(),
+                    detail: LedgerNoticeDetail::Other(json!({"type": "ordinary-notice"}).into()),
+                },
+            },
+            quarantine.clone(),
+        ],
+    );
+    let rows = fixture.store.current_rows("first").unwrap();
+    let frozen = frozen_conversation_drafts(&rows);
+    assert_eq!(frozen.len(), 2);
+    assert_eq!(frozen[0].data, rows[0].data);
+    assert_eq!(frozen[1].data, quarantine.data);
+
+    let context = fixture
+        .controller
+        .deps
+        .ledger
+        .carryover_messages("first", &Default::default(), None)
+        .await
+        .unwrap();
+    let LedgerRowData::ProviderRow { message: answer } = &rows[0].data else {
+        panic!("Expected a provider answer");
+    };
+    assert_eq!(context.as_slice(), std::slice::from_ref(answer));
+
+    let edges = fixture.store.preview_edges("first", &view.view_id).unwrap();
+    let preview = preview_messages(&edges).unwrap();
+    assert_eq!(&preview.first, answer);
+    assert_eq!(&preview.last, answer);
+
+    let search = searchable_rows(rows);
+    assert_eq!(search.len(), 1);
+    assert_eq!(search[0].ordinal, 1);
+    assert_eq!(search[0].row.body, "Synthetic visible answer");
+}
+
+#[test]
+fn keeps_discovery_inter_agent_and_cli_audit_rows_out_of_search() {
+    let f = Fixture::new(&["first"]);
+    let mut drafts = vec![message("Synthetic repeated answer")];
+    drafts.extend([
+        json!({"type":"chat-id-request"}),
+        json!({"type":"chat-id-disclosure"}),
+        json!({"type":"chat-id-discovery-failure", "reason":"delivery-failed"}),
+        json!({"type":"inter-agent-send-request", "recipients":["1111111111111112"], "hideSender":false, "body":"private"}),
+        json!({"type":"inter-agent-message-outcome", "results":[{"chatId":"1111111111111112", "status":"delivered"}]}),
+        json!({"type":"inter-agent-message-received", "fromChatId":"1111111111111112"}),
+    ].map(|detail| LedgerRowDraft {
+        at: AT.into(), provider_meta: None,
+        data: LedgerRowData::Notice { message: "Synthetic audit row".into(), detail: LedgerNoticeDetail::Other(detail.into()) },
+    }));
+    drafts.extend([
+        ("info", json!({"style":"info"})),
+        ("notice", json!({"style":"notice"})),
+        ("error", json!({"style":"error"})),
+        ("custom", json!({"style":"custom", "customStyle":{"lightAccent":"#123456", "darkAccent":"#abcdef"}})),
+    ].map(|(style, presentation)| LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: "Synthetic CLI row".into(),
+            detail: LedgerNoticeDetail::CliRow(LedgerCliRowNoticeDetail {
+                client_message_id: format!("synthetic-{style}"),
+                presentation: presentation.into(),
+                format: CliRowFormat::Plain,
+                disclosure: CliBodyDisclosure::Expanded,
+                title: Some("Synthetic CLI title".into()),
+            }),
+        },
+    }));
+    drafts.push(LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::ProviderRow {
+            message: parse_chat_message(
+                &json!({"type":"error", "timestamp":AT, "content":"Synthetic provider failure"}),
+            )
+            .unwrap()
+            .unwrap(),
+        },
+    });
+    drafts.push(message("Synthetic repeated answer"));
+    seed(&f.store, "first", &drafts);
+    let searchable = searchable_rows(f.store.current_rows("first").unwrap());
+    assert_eq!(
+        searchable
+            .iter()
+            .map(|entry| (entry.ordinal, entry.row.body.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (1, "Synthetic repeated answer"),
+            (13, "Synthetic repeated answer")
+        ]
+    );
+}
+
 #[tokio::test]
 async fn startup_backfills_sequentially_without_query_side_adoption_and_only_indexes_current_views()
 {
@@ -294,6 +451,151 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                 resync.wait().await;
                 assert_eq!(reopened.deps.service.chat_states().await.unwrap(), indexed);
                 reopened.close(CLOSE_TIMEOUT).await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+// What one append costs through the real workers: the ledger rows the controller
+// replays and the rows the derived index gains.
+#[derive(Debug, PartialEq, Eq)]
+struct AppendWork {
+    rows_read: u64,
+    chunks: i64,
+    fts: i64,
+    indexed_through: u64,
+}
+
+// The original's counters for the same prefixes and appends, from its real
+// controller, service and workers.
+fn original_append_work(prefixes: [u64; 2], appended: usize, rounds: usize) -> Value {
+    let output = Command::new("bun")
+        .arg("rust/garcon-controller/tests/oracles/search-append-work.ts")
+        .args(prefixes.map(|rows| rows.to_string()))
+        .args([appended.to_string(), rounds.to_string()])
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    garcon_js::json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn sequential_appends_remain_linear_in_appended_rows() {
+    const PREFIXES: [u64; 2] = [64, 8192];
+    const APPENDED: u64 = 200;
+    const ROUNDS: u64 = 12;
+
+    LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(Duration::from_secs(120), async {
+                let original = original_append_work(PREFIXES, APPENDED as usize, ROUNDS as usize);
+                for (prefix_rows, run) in PREFIXES
+                    .into_iter()
+                    .zip(original["runs"].as_array().unwrap())
+                {
+                    let f = Fixture::new(&["linear"]);
+                    let view = seed(
+                        &f.store,
+                        "linear",
+                        &(1..=prefix_rows)
+                            .map(|ordinal| message(&format!("Synthetic prefix {ordinal}")))
+                            .collect::<Vec<_>>(),
+                    );
+                    f.controller.start().await.unwrap();
+                    let index = rusqlite::Connection::open_with_flags(
+                        f._workspace
+                            .path()
+                            .join("transcript-search")
+                            .join("index.sqlite"),
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                    )
+                    .unwrap();
+                    let count = |table: &str| {
+                        index
+                            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                                row.get::<_, i64>(0)
+                            })
+                            .unwrap()
+                    };
+                    let resync = f.controller.resync_tail.borrow().clone().unwrap();
+                    resync.wait().await;
+                    assert_eq!(f.store.replayed_rows(), prefix_rows, "prefix {prefix_rows}");
+                    assert_eq!(
+                        count("search_chunks"),
+                        prefix_rows as i64,
+                        "prefix {prefix_rows}"
+                    );
+                    assert_eq!(
+                        count("search_chunks_fts"),
+                        prefix_rows as i64,
+                        "prefix {prefix_rows}"
+                    );
+
+                    let mut series = Vec::new();
+                    for round in 0..ROUNDS {
+                        let (read, chunks, fts) = (
+                            f.store.replayed_rows(),
+                            count("search_chunks"),
+                            count("search_chunks_fts"),
+                        );
+                        let rows = (0..APPENDED)
+                            .map(|index| message(&format!("Synthetic suffix {round} {index}")))
+                            .collect::<Vec<_>>();
+                        let rows = f.store.append("linear", &view.view_id, &rows).unwrap();
+                        f.controller.on_commit(&TranscriptCommitEvent::Rows {
+                            chat_id: "linear".into(),
+                            view_id: view.view_id.clone(),
+                            rows,
+                            queued_input: false,
+                        });
+                        let append = f.controller.chat_tails.borrow()["linear"].clone();
+                        append.wait().await;
+                        series.push(AppendWork {
+                            rows_read: f.store.replayed_rows() - read,
+                            chunks: count("search_chunks") - chunks,
+                            fts: count("search_chunks_fts") - fts,
+                            indexed_through: f.controller.admissions.borrow().indexed["linear"]
+                                .ordinal,
+                        });
+                    }
+                    f.controller.close(CLOSE_TIMEOUT).await.unwrap();
+
+                    for (round, work) in series.iter().enumerate() {
+                        assert_eq!(
+                            work,
+                            &AppendWork {
+                                rows_read: APPENDED,
+                                chunks: APPENDED as i64,
+                                fts: APPENDED as i64,
+                                indexed_through: prefix_rows + (round as u64 + 1) * APPENDED,
+                            },
+                            "prefix {prefix_rows}, append {round}"
+                        );
+                        let expected = &run["series"][round];
+                        assert_eq!(
+                            json!({
+                                "rowsRead": work.rows_read,
+                                "chunks": work.chunks,
+                                "fts": work.fts,
+                                "indexedThrough": work.indexed_through,
+                            }),
+                            json!({
+                                "rowsRead": expected["rowsRead"],
+                                "chunks": expected["chunks"],
+                                "fts": expected["fts"],
+                                "indexedThrough": expected["indexedThrough"],
+                            }),
+                            "prefix {prefix_rows}, append {round}"
+                        );
+                    }
+                }
             })
             .await
             .unwrap();

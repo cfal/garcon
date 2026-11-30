@@ -449,17 +449,33 @@ fn drops_an_unqualified_provider_continuation_even_when_one_session_route_exists
         &prompt_event(&operation.turn, "user-a", "event-a"),
     );
 
-    let unqualified = part_event(
-        "event-unqualified-compaction",
-        json!({
-            "id": "part-unqualified-compaction",
-            "messageID": "user-unqualified-compaction",
-            "type": "compaction",
-            "auto": true,
-        }),
-        &[],
-    );
-    assert!(routes.resolve("session-1", &unqualified).is_none());
+    for (event_id, part) in [
+        (
+            "event-unqualified-compaction",
+            json!({
+                "id": "part-unqualified-compaction",
+                "messageID": "user-unqualified-compaction",
+                "type": "compaction",
+                "auto": true,
+            }),
+        ),
+        (
+            "event-unqualified-continuation",
+            json!({
+                "id": "part-unqualified-continuation",
+                "messageID": "user-unqualified-continuation",
+                "type": "text",
+                "synthetic": true,
+                "metadata": { "compaction_continue": true },
+            }),
+        ),
+    ] {
+        assert!(
+            routes
+                .resolve("session-1", &part_event(event_id, part, &[]))
+                .is_none()
+        );
+    }
 }
 
 #[test]

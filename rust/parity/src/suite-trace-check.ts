@@ -2,8 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readKnownDifferences, type KnownDifference } from './known-differences.js';
 import type { Lane } from './suite-lanes.js';
-import { broadcastExclusions, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
-import { compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
+import { broadcastExclusions, isUnstableOriginal, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
+import { assertNoUnstableOriginalGoldens, compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
 import { isObject, parseJsonPath, type Json } from './wildcard.js';
 
 type TraceRegression = Pick<TraceDifference, 'suite' | 'test'> & Pick<TraceDifference['difference'], 'path' | 'expected' | 'actual'> & {
@@ -31,17 +31,24 @@ export async function loadSuiteTraces(repoRoot: string, lane: Lane): Promise<Sui
     }
     keys.add(key);
   }
-  if (!goldens.size) return;
-  const [known, exclusions] = await Promise.all([readKnownDifferences(repoRoot), readTraceExclusions(repoRoot, lane)]);
-  return { goldens, known: known.filter(entry => entry.path.startsWith('$.broadcast')), exclusions: broadcastExclusions(exclusions),
+  const exclusions = broadcastExclusions(await readTraceExclusions(repoRoot, lane));
+  assertNoUnstableOriginalGoldens(goldens, exclusions);
+  if (!goldens.size && !exclusions.some(isUnstableOriginal)) return;
+  const known = await readKnownDifferences(repoRoot);
+  return { goldens, known: known.filter(entry => entry.path.startsWith('$.broadcast')), exclusions,
     regressions: entries };
+}
+
+export function hasSuiteTrace(fixtures: SuiteTraces | undefined, suite: string): fixtures is SuiteTraces {
+  return fixtures !== undefined && (fixtures.goldens.has(suite)
+    || fixtures.exclusions.some(entry => entry.suite === suite && isUnstableOriginal(entry)));
 }
 
 export function compareSuiteTrace(
   suite: string, goldens: SuiteTraces, actual: Traces, controller: 'original' | 'rust',
 ) {
-  const expected = goldens.goldens.get(suite);
-  if (!expected) throw new Error(`No golden trace for ${suite}.`);
+  if (!hasSuiteTrace(goldens, suite)) throw new Error(`No golden trace for ${suite}.`);
+  const expected = goldens.goldens.get(suite) ?? {};
   return compareTraces(new Map([[suite, expected]]), actual,
     controller === 'rust' ? goldens.known : [], goldens.exclusions);
 }

@@ -49,10 +49,13 @@ async fn start_local(
 
 #[cfg(test)]
 mod tests {
+    mod api_provider_service;
     #[cfg(unix)]
     mod files_identity;
     #[cfg(unix)]
     mod git_routing;
+    mod git_workbench;
+    mod public_shares;
     mod validate_start;
 
     use std::{collections::BTreeMap, net::SocketAddr, path::Path, time::Duration};

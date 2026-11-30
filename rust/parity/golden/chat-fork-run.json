@@ -356,7 +356,7 @@
                 "values": {}
               },
               "apiProviderId": "parity_openai",
-              "canReloadFromNativeHistory": false,
+              "canReloadFromNativeHistory": true,
               "id": "1000000000000003",
               "isActive": true,
               "isArchived": false,

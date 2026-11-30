@@ -7,6 +7,7 @@ import { FakeChatCompletionsModel, chatCompletionsText, type HeldChatCompletions
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../integration-tests/support/fixture-auth.js';
 import { frontDoorEnvironment, isolatedEnvironment, pumpLines } from '../../../integration-tests/support/garcon-process.js';
 import { runFixtureGit, runFixtureGitAt } from '../../../integration-tests/support/git-fixture.js';
+import { seedClaudeDrift } from './ledger-fixture.js';
 
 const READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
 const STARTUP_TIMEOUT_MS = 60_000;
@@ -19,7 +20,8 @@ const SYSTEM_PATH = '/usr/bin:/bin';
 const FIXTURE_COMMIT_DATE = '2026-01-03T12:00:00Z';
 export const PROJECT_FIXTURES = ['git', 'gh', 'git-empty', 'git-remote'] as const;
 export type ProjectFixture = typeof PROJECT_FIXTURES[number];
-export type ModelFixture = 'openai-sse' | 'openai-sse-git';
+export const MODEL_FIXTURES = ['openai-sse', 'openai-sse-git', 'openai-sse-ledger'] as const;
+export type ModelFixture = typeof MODEL_FIXTURES[number];
 
 export interface ParityDirectories {
   root: string;
@@ -80,6 +82,7 @@ export interface ServerOptions {
   basePath?: string;
   files?: Record<string, string>;
   transcriptViews?: Record<string, string>;
+  transcriptFixture?: 'claude-drift';
   projectFixture?: ProjectFixture;
   terminalFixture?: 'quiet-shell';
   modelFixture?: ModelFixture;
@@ -243,14 +246,19 @@ async function seedRemoteFixture({ root, projectDir: project }: ParityDirectorie
 }
 
 async function seedModelFixture(dirs: ParityDirectories, model: FakeChatCompletionsModel,
-  fixture: ModelFixture): Promise<HeldChatCompletionsTurn | undefined> {
+  fixture: ModelFixture): Promise<HeldChatCompletionsTurn[]> {
   const git = fixture === 'openai-sse-git';
-  const turn = git ? undefined : model.scriptHeldTurn([chatCompletionsText('Synthetic assistant reply', {
+  const turns = git ? [] : [model.scriptHeldTurn([chatCompletionsText('Synthetic assistant reply', {
     usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
-  })]);
+  })])];
   if (git) {
     model.scriptTurn([chatCompletionsText('Proposed message:\n```\n# fix(repo): record the staged change\n\nSynthetic detail.\n```')]);
     model.scriptTurn([chatCompletionsText('"Fixture-Branch".')]);
+  }
+  if (fixture === 'openai-sse-ledger') {
+    for (const reply of ['Successor reply', 'Default selection reply', 'Empty selection reply', 'Continuation reply']) {
+      turns.push(model.scriptHeldTurn([chatCompletionsText(reply)]));
+    }
   }
   const provider = 'parity_openai';
   const endpoint = 'parity_openai_endpoint';
@@ -295,7 +303,7 @@ async function seedModelFixture(dirs: ParityDirectories, model: FakeChatCompleti
       },
     }) }),
   });
-  return turn;
+  return turns;
 }
 
 // The secrets the fixture account was written with. The server signs its
@@ -312,7 +320,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
   const dirs = await createDirectories();
   const unprovisioned = options.account === 'none';
   let model: FakeChatCompletionsModel | undefined;
-  let heldTurn: HeldChatCompletionsTurn | undefined;
+  let heldTurns: HeldChatCompletionsTurn[] = [];
   const { path, credentials, fallbackLogPath, fixture } = await (async () => {
     const path = await createToolPath(dirs.root);
     // A fixed username keeps recorded responses that echo it comparable.
@@ -327,9 +335,10 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     }
     await seedFiles(dirs, options.files ?? {});
     if (options.transcriptViews) await seedTranscriptViews(dirs, options.transcriptViews);
+    if (options.transcriptFixture === 'claude-drift') await seedClaudeDrift(dirs);
     if (options.modelFixture) {
       model = FakeChatCompletionsModel.start();
-      heldTurn = await seedModelFixture(dirs, model, options.modelFixture);
+      heldTurns = await seedModelFixture(dirs, model, options.modelFixture);
     }
     const fallbackLogPath = join(dirs.root, 'fallback.log');
     await writeFile(fallbackLogPath, '');
@@ -360,8 +369,6 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
   // Starts a process and waits for its URL. The first start takes a session
   // token; a restart keeps the one it took, which must outlive the process.
   const launch = async (session: string | null): Promise<StartedServer> => {
-    // The held model turn answers once, so only the first start waits for it.
-    const turn = session === null ? heldTurn : undefined;
     const spawnedAt = performance.now();
     // A fixed umask keeps the mode of a file the server writes with default
     // permissions the same on every machine.
@@ -439,11 +446,13 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
           await shutdown();
           return launch(started.token);
         },
-        ...(turn ? {
+        ...(heldTurns.length > 0 ? {
           waitForModelRequest: async () => {
+            const turn = heldTurns[0];
+            if (!turn) throw new Error('No held model turn remains');
             await withTimeout(turn.requested, 10_000, () => 'The held model turn did not receive a request');
           },
-          releaseModelResponse: turn.release,
+          releaseModelResponse: () => heldTurns.shift()?.release(),
         } : {}),
       };
       return started;

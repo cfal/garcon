@@ -618,6 +618,7 @@ impl ExecutionOwnership {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::turn_finalization_tracker::QueuedTurnFinalizationOutcome;
 
     #[test]
     fn discards_idle_state_after_the_last_reservation_or_suppression_ends() {
@@ -635,5 +636,54 @@ mod tests {
         assert!(ownership.chats.borrow().contains_key(chat));
         ownership.clear_deletion_suppression(chat);
         assert!(!ownership.chats.borrow().contains_key(chat));
+    }
+
+    #[tokio::test]
+    async fn tlv5_test_07_repeated_chat_retirement_releases_attempts_and_pending_finalizations() {
+        let ownership = ExecutionOwnership::new(|| "reservation".into());
+        let reason: AdmissionAbortReason = Rc::new("Synthetic chat deletion".into());
+        let peer = ownership.reserve_transcript_snapshot("peer").unwrap();
+
+        for cycle in 0..32 {
+            let chat = format!("retired-{cycle}");
+            let run = format!("run-{cycle}");
+            ownership.begin_drain(&chat).unwrap();
+            ownership.set_active_drain_entry(&chat, "entry").unwrap();
+            let attempt = Rc::new(QueueExecutionAttempt::new(
+                TurnIdentity {
+                    turn_id: Some(run.clone()),
+                    client_request_id: None,
+                },
+                Some("entry".into()),
+            ));
+            let weak_attempt = Rc::downgrade(&attempt);
+            let admission = ownership.install_attempt(&chat, attempt.clone()).unwrap();
+            let _finalization = ownership.begin_finalization(&chat, &run).unwrap();
+            let finalization = ownership.finalization(&chat, Some(&run)).unwrap();
+            let mut terminal = std::pin::pin!(attempt.wait_until_settled());
+            let mut finalized = std::pin::pin!(finalization.wait());
+            assert!(futures::poll!(&mut terminal).is_pending());
+            assert!(futures::poll!(&mut finalized).is_pending());
+            ownership.request_drain(&chat);
+            ownership.enter_deletion_suppression(&chat);
+            ownership.clear_chat(&chat, &reason);
+
+            assert!(admission.signal().is_cancelled());
+            assert_eq!(futures::poll!(&mut terminal), std::task::Poll::Ready(()));
+            assert_eq!(
+                futures::poll!(&mut finalized),
+                std::task::Poll::Ready(QueuedTurnFinalizationOutcome::NotCommitted)
+            );
+            assert!(ownership.finalization(&chat, Some(&run)).is_none());
+            assert!(ownership.has_owner(&chat));
+            assert!(!ownership.is_turn_reserved(&chat));
+            ownership.end_drain(&chat);
+            assert_eq!(ownership.chats.borrow().len(), 1);
+            assert!(ownership.has_transcript_snapshot("peer"));
+            assert_eq!(weak_attempt.strong_count(), 1);
+        }
+
+        ownership.release_transcript_snapshot(&peer).unwrap();
+        assert!(ownership.chats.borrow().is_empty());
     }
 }

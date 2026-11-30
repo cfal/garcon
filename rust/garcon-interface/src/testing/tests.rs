@@ -65,6 +65,36 @@ impl TestAgent {
 }
 
 #[async_trait(?Send)]
+impl AgentCompaction for TestAgent {
+    async fn compact(
+        &self,
+        _request: AgentResumeRequestV5,
+        _options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        Ok(self.handle())
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentSteering for TestAgent {
+    async fn capture_target(
+        &self,
+        _request: AgentSteerTargetRequest,
+        _options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Option<AgentSteerTarget>> {
+        Ok(None)
+    }
+
+    async fn steer(
+        &self,
+        _request: AgentSteerRequest,
+        _options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentSteerResult> {
+        Ok(AgentSteerResult::Accepted)
+    }
+}
+
+#[async_trait(?Send)]
 impl AgentExecutionV5 for TestAgent {
     async fn start(
         &self,
@@ -362,16 +392,37 @@ fn rejects_incompatible_literal_execution_capabilities() {
         input_format_by_model: Opaque::parse(r#"{"fixture-model":"plain"}"#).unwrap(),
     });
     validate_agent_integration(options(&integration)).unwrap();
-    integration.single_query = Some(agent);
-    let error = validate_agent_integration(options(&integration)).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Agent integration other has an invalid literal execution contract"
-    );
+    let rejects = |integration: &AgentIntegration| {
+        let error = validate_agent_integration(options(integration)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Agent integration other has an invalid literal execution contract"
+        );
+    };
+    integration
+        .literal_execution
+        .as_mut()
+        .unwrap()
+        .selection_label
+        .clear();
+    rejects(&integration);
+    integration
+        .literal_execution
+        .as_mut()
+        .unwrap()
+        .selection_label = "Fixture format".into();
+    integration.single_query = Some(agent.clone());
+    rejects(&integration);
+    integration.single_query = None;
+    integration.compaction = Some(agent.clone());
+    rejects(&integration);
+    integration.compaction = None;
+    integration.steering = Some(agent);
+    rejects(&integration);
 }
 
 #[test]
-fn rejects_malformed_attachment_limits() {
+fn rejects_malformed_required_and_advertised_facet_shapes() {
     let (mut integration, _) = fixture(Snapshot::Ready(Vec::new()), |_| {});
     for value in [-1.0, 0.5, 9_007_199_254_740_992.0, f64::INFINITY] {
         integration.attachments = Some(AgentAttachments {
@@ -439,6 +490,12 @@ fn rejects_malformed_or_duplicate_running_session_snapshots() {
 }
 
 #[test]
+fn accepts_an_empty_settings_patch_and_a_well_formed_running_session_snapshot() {
+    let (integration, _) = fixture(Snapshot::Ready(vec![running("session-1")]), |_| {});
+    block_on(run_agent_integration_conformance(options(&integration))).unwrap();
+}
+
+#[test]
 fn rejects_an_empty_settings_patch_that_changes_the_envelope() {
     let (integration, _) = fixture(Snapshot::Ready(Vec::new()), |agent| {
         agent.patch_values = Some(Opaque::parse(r#"{"changed":true}"#).unwrap());
@@ -451,7 +508,7 @@ fn rejects_an_empty_settings_patch_that_changes_the_envelope() {
 }
 
 #[test]
-fn rejects_a_second_migration_that_changes_its_input() {
+fn rejects_a_second_migration_that_mutates_its_input() {
     let (integration, _) = fixture(Snapshot::Ready(Vec::new()), |agent| {
         agent.second_migration_values = Some(Opaque::parse(r#"{"changed":true}"#).unwrap());
     });

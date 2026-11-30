@@ -15,19 +15,65 @@ use garcon_interface::{
     native_history::AgentImportedTranscriptRow,
     resources::ExecutorResult,
 };
-use garcon_js::json::{Opaque, from_slice};
+use garcon_js::json::{Opaque, from_slice_in_transcript_envelope, to_vec};
 use garcon_link::message_session::SessionError;
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 
 pub(crate) fn encode(value: impl Serialize) -> ExecutorResult<Opaque> {
-    Ok(from_slice(&garcon_js::json::to_vec(&value)?)?)
+    Ok(from_slice_in_transcript_envelope(&to_vec(&value)?)?)
+}
+
+pub(crate) fn raw_launch_request(
+    request: &Opaque,
+    raw_prompt: Option<&str>,
+) -> ExecutorResult<Option<Box<RawValue>>> {
+    let Some(raw_prompt) = raw_prompt else {
+        return Ok(None);
+    };
+    let prompt = RawValue::from_string(raw_prompt.to_owned())?;
+    let fields = request
+        .as_object()
+        .ok_or("Expected a structured launch request")?;
+    let mut fields: indexmap::IndexMap<_, _> = fields
+        .iter()
+        .map(|(name, value)| (name.as_str(), LaunchField::Parsed(Opaque::from_ref(value))))
+        .collect();
+    fields.insert("prompt", LaunchField::Raw(&prompt));
+    Ok(Some(RawValue::from_string(garcon_js::json::to_string(
+        &fields,
+    )?)?))
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum LaunchField<'a> {
+    Parsed(Opaque),
+    Raw(&'a RawValue),
+}
+
+#[cfg(test)]
+#[test]
+fn writes_the_original_prompt_token_without_changing_other_launch_fields() {
+    use garcon_js::json::{from_raw_str, parse};
+
+    let normalized = Opaque::from_value(
+        parse(r#"{"prompt":"prefix \ufffd \ufffd","model":"\ufffd","attachments":[]}"#).unwrap(),
+    );
+    let raw_prompt = r#""prefix \uD801 \ufffd""#;
+    let wire = raw_launch_request(&normalized, Some(raw_prompt))
+        .unwrap()
+        .unwrap();
+    let fields: indexmap::IndexMap<String, &RawValue> = from_raw_str(wire.get()).unwrap();
+    assert_eq!(fields["prompt"].get(), raw_prompt);
+    assert_eq!(parse(wire.get()).unwrap(), *normalized);
+    assert!(raw_launch_request(&normalized, None).unwrap().is_none());
 }
 
 pub(crate) fn decode<T: DeserializeOwned>(value: Option<&Opaque>) -> ExecutorResult<T> {
     match value {
         // Integral JavaScript numbers in Opaque serialize without a decimal point.
-        Some(value) => Ok(from_slice(&garcon_js::json::to_vec(value)?)?),
+        Some(value) => Ok(from_slice_in_transcript_envelope(&to_vec(value)?)?),
         None => Ok(T::deserialize(Value::Null)?),
     }
 }

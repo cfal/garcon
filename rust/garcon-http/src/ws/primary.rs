@@ -442,6 +442,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn stall_labels_only_include_protocol_shaped_message_types() {
+        assert_eq!(
+            activity_message_type(&json!({"type": "ws-ping"})),
+            "ws-ping"
+        );
+        for name in ["", "secret/path", "  path", "UPPERCASE", &"a".repeat(65)] {
+            assert_eq!(activity_message_type(&json!({"type": name})), "unknown");
+        }
+        assert_eq!(activity_message_type(&json!([])), "unknown");
+    }
+
+    #[test]
     fn uses_bounded_replay_pages_without_the_temporary_slow_replay_watchdog() {
         for source in [
             include_str!("chat_subscribe.rs"),
@@ -452,18 +464,6 @@ mod tests {
             assert!(!production.contains("watch_slow_replay"));
             assert!(!production.contains("chat-subscribe replay is still pending"));
         }
-    }
-
-    #[test]
-    fn stall_labels_only_include_protocol_shaped_message_types() {
-        assert_eq!(
-            activity_message_type(&json!({"type": "ws-ping"})),
-            "ws-ping"
-        );
-        for name in ["", "secret/path", "  path", "UPPERCASE", &"a".repeat(65)] {
-            assert_eq!(activity_message_type(&json!({"type": name})), "unknown");
-        }
-        assert_eq!(activity_message_type(&json!([])), "unknown");
     }
 
     async fn reply(request: &str) -> Option<Value> {

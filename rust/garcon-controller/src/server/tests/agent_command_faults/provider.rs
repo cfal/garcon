@@ -19,6 +19,7 @@ use garcon_contract::{
     tickets::TicketProjectDefault,
 };
 use garcon_interface::{
+    abort_signal::AbortSignal,
     execution::{
         AgentConfigurationValidation, AgentPrepareProjectPathUpdateRequest,
         AgentPreparedProjectPathUpdate, AgentProjectPathUpdates, AgentRunningSession,
@@ -70,6 +71,8 @@ use serde_json::json;
 use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 
+mod original_event_wiring;
+
 pub(super) const AGENT: &str = "test";
 pub(super) const MODEL: &str = "synthetic-model";
 const INSTANCE: &str = "command-fixture";
@@ -78,9 +81,10 @@ pub(in crate::server::tests) struct Local {
     integrations: Vec<Rc<AgentIntegration>>,
     base: String,
     project_delay: Rc<Cell<std::time::Duration>>,
+    file_mention_failure: Rc<Cell<Option<&'static str>>>,
+    project_inspect: Option<Rc<dyn Fn()>>,
     files: Option<Rc<dyn ExecutionFilesService>>,
     ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
-    project_inspect: Option<Rc<dyn Fn()>>,
 }
 
 impl Local {
@@ -93,9 +97,10 @@ impl Local {
             integrations: vec![Self::integration_for(provider, agent)],
             base,
             project_delay: provider.project_delay.clone(),
+            file_mention_failure: provider.file_mention_failure.clone(),
+            project_inspect: None,
             files: None,
             ticket_default: provider.ticket_default.clone(),
-            project_inspect: None,
         }
     }
 
@@ -174,7 +179,8 @@ impl Local {
                 .then(|| provider.clone() as Rc<dyn AgentEndpoints>),
             single_query: None,
             legacy_history_import: Some(provider.clone()),
-            native_history_import: Some(provider.clone()),
+            native_history_import: (!provider.native_history_disabled.get())
+                .then(|| provider.clone() as Rc<dyn AgentHistoryImport>),
             native_activity: Some(provider.clone()),
             native_sessions: None,
             configuration_validation: Some(provider.clone()),
@@ -244,8 +250,9 @@ impl ExecutionRuntimeApi for Local {
     ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
         Ok(Rc::new(Project {
             delay: self.project_delay.take(),
-            ticket_default: self.ticket_default.borrow().clone(),
+            file_mention_failure: self.file_mention_failure.clone(),
             before_inspect: self.project_inspect.clone(),
+            ticket_default: self.ticket_default.borrow().clone(),
         }))
     }
 
@@ -294,13 +301,14 @@ impl ExecutionRuntimeApi for Local {
 type TicketDefault =
     dyn Fn(
         TicketProjectDefaultRequest,
-        Option<ExecutorCallOptions>,
+        Option<ExecutorCallOptions<AbortSignal>>,
     ) -> futures::future::LocalBoxFuture<'static, ExecutorResult<TicketProjectDefault>>;
 
 struct Project {
     delay: std::time::Duration,
-    ticket_default: Option<Rc<TicketDefault>>,
+    file_mention_failure: Rc<Cell<Option<&'static str>>>,
     before_inspect: Option<Rc<dyn Fn()>>,
+    ticket_default: Option<Rc<TicketDefault>>,
 }
 
 #[async_trait(?Send)]
@@ -308,7 +316,7 @@ impl ExecutionProjectService for Project {
     async fn ticket_project_default(
         &self,
         request: TicketProjectDefaultRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<ExecutorCallOptions<AbortSignal>>,
     ) -> ExecutorResult<TicketProjectDefault> {
         match &self.ticket_default {
             Some(resolve) => resolve(request, options).await,
@@ -340,6 +348,9 @@ impl ExecutionProjectService for Project {
         request: ResolveFileMentionsRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<String> {
+        if let Some(message) = self.file_mention_failure.take() {
+            return Err(message.into());
+        }
         Ok(request.command)
     }
 }
@@ -351,6 +362,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
     agent_id: OnceCell<String>,
     pub(super) project_delay: Rc<Cell<std::time::Duration>>,
+    pub(super) file_mention_failure: Rc<Cell<Option<&'static str>>>,
     pub(super) ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
     pub(super) request_permission: Cell<bool>,
     pub(super) decisions: RefCell<Vec<AgentPermissionRespondRequest>>,
@@ -372,14 +384,18 @@ pub(in crate::server::tests) struct Provider {
     pub(super) start_count: Cell<usize>,
     pub(super) resumed: RefCell<Vec<String>>,
     pub(super) history: RefCell<Vec<AgentImportedTranscriptRow>>,
+    pub(super) native_history_disabled: Cell<bool>,
     pub(super) import_failure: Cell<Option<&'static str>>,
+    pub(super) import_trailing_failure: Cell<Option<&'static str>>,
     pub(super) import_barrier: Cell<Option<Barrier>>,
     pub(super) before_resume: Cell<Option<ResumeObserver>>,
     pub(super) before_configuration: Cell<Option<ConfigurationObserver>>,
     pub(super) configuration_applies: RefCell<Vec<AgentSessionConfigurationUpdate>>,
     pub(super) before_start: Cell<Option<StartObserver>>,
     pub(super) resume_barrier: Cell<Option<Barrier>>,
+    pub(super) resume_admission_barrier: Cell<Option<Barrier>>,
     pub(super) native_at: Cell<Option<&'static str>>,
+    pub(super) native_probe_result: Cell<Option<ExecutorResult<AgentNativeActivityResult>>>,
     pub(super) probed: Notify,
 }
 
@@ -517,6 +533,10 @@ impl AgentExecutionV5 for Provider {
         }
         self.resumed.borrow_mut().push(request.prompt);
         let context = request.context;
+        if let Some((entered, release)) = self.resume_admission_barrier.take() {
+            entered.send(()).unwrap();
+            release.await?;
+        }
         self.started(&context)?;
         if self.request_permission.replace(false) {
             let occurrence = "synthetic-permission";
@@ -722,6 +742,7 @@ impl AgentHistoryImport for Provider {
     ) -> AgentHistoryStream<'_> {
         let barrier = self.import_barrier.take();
         let failure = self.import_failure.take();
+        let trailing_failure = self.import_trailing_failure.take();
         let rows = self.history.borrow().clone();
         stream::once(async move {
             if let Some((entered, release)) = barrier {
@@ -733,6 +754,9 @@ impl AgentHistoryImport for Provider {
             }
             Ok(rows)
         })
+        .chain(stream::iter(
+            trailing_failure.map(|error| Err(error.into())),
+        ))
         .boxed_local()
     }
 }
@@ -872,6 +896,9 @@ impl AgentNativeActivityProbe for Provider {
         _: CancellationToken,
     ) -> ExecutorResult<AgentNativeActivityResult> {
         self.probed.notify_one();
+        if let Some(result) = self.native_probe_result.take() {
+            return result;
+        }
         Ok(AgentNativeActivityResult::Ready {
             value: AgentNativeActivity {
                 last_entry_at: self.native_at.get().map(str::to_owned),

@@ -6,12 +6,17 @@ use garcon_contract::chat_execution_control::{
     ChatExecutionControlState, parse_chat_execution_control_state,
 };
 use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::queue_state::{
+    MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES, QueuePause, QueuePauseKind, RecentlyDispatchedQueueEntry,
+};
+use garcon_contract::transcript_notice_details::TranscriptNoticeDetail;
 use garcon_contract::ws_requests::AgentCommandImage;
 use garcon_execution::chat_execution_control_repository::{
     ChatExecutionControlRepository, InMemoryChatExecutionControlRepository,
 };
 use garcon_execution::chat_execution_control_transitions::*;
 use garcon_execution::control_state::*;
+use serde_json::{Value, json};
 
 const NOW: &str = "2026-08-12T00:00:00.000Z";
 
@@ -93,6 +98,161 @@ fn controller_projection_and_shared_parser_keep_distinct_bun_key_order() {
     let parser_wire = serde_json::to_string(&parsed).unwrap();
     assert_ne!(projected_wire, parser_wire);
     assert_eq!(format!("{projected_wire}\n{parser_wire}\n"), original);
+}
+
+fn public_snapshot(control: &StoredChatExecutionControlState) -> Value {
+    serde_json::to_value(to_client_chat_execution_control_state(control)).unwrap()
+}
+
+#[test]
+fn projects_editable_entries_in_one_versioned_snapshot() {
+    let mut state = add(
+        &empty_stored_chat_execution_control("instance"),
+        "queued",
+        vec![],
+        "q1",
+    )
+    .next;
+    state.version = 4;
+    state.reorder_revision = 2;
+    state.entries[0].revision = 3;
+    let public = public_snapshot(&state);
+    assert_eq!(public["serverInstanceId"], "instance");
+    assert_eq!(public["version"], 4);
+    assert_eq!(public["queue"]["reorderRevision"], 2);
+    let [entry] = public["queue"]["entries"].as_array().unwrap().as_slice() else {
+        panic!("expected a single editable entry");
+    };
+    assert_eq!(entry["id"], "q1");
+    assert_eq!(entry["revision"], 3);
+    assert!(entry.get("status").is_none());
+}
+
+#[test]
+fn projects_a_steering_row_separately_from_queued_turns() {
+    let state = add(
+        &empty_stored_chat_execution_control("s"),
+        "guidance",
+        vec![],
+        "steering",
+    )
+    .next;
+    let mut state = add(&state, "follow-up", vec![], "queued").next;
+    state.entries[0].status = StoredQueueEntryStatus::Steering;
+    let public = public_snapshot(&state);
+    let [steering, queued] = public["queue"]["entries"].as_array().unwrap().as_slice() else {
+        panic!("expected both entries to remain visible");
+    };
+    assert_eq!(steering["id"], "steering");
+    assert_eq!(queued["id"], "queued");
+    assert_eq!(public["queue"]["steeringEntryId"], "steering");
+    assert!(steering.get("status").is_none());
+}
+
+#[test]
+fn projects_attachment_metadata_without_attachment_payloads() {
+    let images = vec![
+        AgentCommandImage {
+            data: "data:image/png;base64,AAAA".into(),
+            name: Some("screen.png".into()),
+            mime_type: Some("image/png".into()),
+        },
+        AgentCommandImage {
+            data: "data:application/pdf;base64,AAAA".into(),
+            name: None,
+            mime_type: None,
+        },
+    ];
+    let state = add(&empty_stored_chat_execution_control("s"), "", images, "q1").next;
+    let public = public_snapshot(&state);
+    let entry = &public["queue"]["entries"][0];
+    assert_eq!(
+        entry["attachments"],
+        json!([
+            {"name": "screen.png", "mimeType": "image/png"},
+            {"name": "image-2", "mimeType": "application/octet-stream"}
+        ])
+    );
+    assert!(entry.get("images").is_none());
+    assert!(!public.to_string().contains("base64"));
+}
+
+#[test]
+fn retains_bounded_recently_dispatched_markers_after_dequeue() {
+    let mut state = empty_stored_chat_execution_control("s");
+    state.recently_dispatched = (0..MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES + 3)
+        .map(|index| RecentlyDispatchedQueueEntry {
+            entry_id: format!("q{index}"),
+            revision: (index + 1) as u64,
+            dispatched_at: format!("2026-02-27T00:00:{index:02}.000Z"),
+        })
+        .collect();
+    let public = public_snapshot(&state);
+    let markers = public["queue"]["recentlyDispatched"].as_array().unwrap();
+    assert_eq!(markers.len(), MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES);
+    assert_eq!(markers[0]["entryId"], "q3");
+}
+
+#[test]
+fn keeps_command_receipts_and_pause_history_server_only() {
+    let mut state = add(
+        &empty_stored_chat_execution_control("s"),
+        "queued",
+        vec![],
+        "q1",
+    )
+    .next;
+    state.pause = Some(QueuePause {
+        id: "automatic-pause".into(),
+        kind: QueuePauseKind::QueuedTurnFailed {
+            entry_id: "q1".into(),
+            paused_at: NOW.into(),
+        },
+    });
+    state.resume_pauses = Some(vec![QueuePause {
+        id: "manual-pause".into(),
+        kind: QueuePauseKind::Manual {
+            paused_at: NOW.into(),
+        },
+    }]);
+    state.applied_commands.push(StoredAppliedQueueCommand {
+        key: "queue-entry-create:chat:req".into(),
+        operation: StoredQueueCommandOperation::Create,
+        entry_id: "q1".into(),
+        applied_at: NOW.into(),
+    });
+    let public = public_snapshot(&state);
+    assert_eq!(public["queue"]["pause"]["id"], "automatic-pause");
+    assert!(public.get("appliedCommands").is_none());
+    assert!(public.get("resumePauses").is_none());
+}
+
+#[test]
+fn does_not_project_private_control_input_or_change_the_public_snapshot() {
+    let mut state = add(
+        &empty_stored_chat_execution_control("s"),
+        "queued",
+        vec![],
+        "q1",
+    )
+    .next;
+    let baseline = public_snapshot(&state);
+    state.control_entries.push(StoredControlInputEntry {
+        id: "control-1".into(),
+        input: StoredControlInput {
+            content: "<garcon-message>message</garcon-message>".into(),
+            transcript_view_id: "view-1".into(),
+            created_at: NOW.into(),
+            receipt: Some(StoredControlReceipt {
+                title: "Inter-agent message".into(),
+                content: "message".into(),
+                detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
+                    from_chat_id: None,
+                }),
+            }),
+        },
+    });
+    assert_eq!(public_snapshot(&state), baseline);
 }
 
 #[test]

@@ -90,6 +90,12 @@ the user corrects how a port behaves, the correction is added under
   and a genuine U+FFFD still passes. A boundary replacement must never turn
   an input the original refuses into a stored file. A new route of this kind
   goes to the manager first.
+  Shell has the same exception before execution. The controller retains a
+  lone escape in the literal command's JSON token and sends it in the existing
+  launch prompt field; Local and workers reject it at Shell admission. Do not
+  send a separate surrogate flag on the executor link.
+  Keep the original refusal for scheduled-prompt names and title templates,
+  ticket refinement drafts, and validated text in embedded command JSON.
 - Prototype lookups (standing decision, 2026-11-28, ADR-028). Where the
   original indexes a plain object with an untrusted key and so returns an
   inherited member (`table["__proto__"]`, `"constructor"`, `"toString"`),
@@ -139,8 +145,14 @@ the user corrects how a port behaves, the correction is added under
 - The parser bounds container depth before allocating a recursive value.
   `garcon_js::json::MAX_JSON_DEPTH` is below Bun 1.4.3's measured
   40,000-container round-trip limit so Rust worker stacks can drop parsed
-  values safely. Use the shared JSON writers and `Opaque::from_ref` on
-  arbitrary nested transcript, history, and wire payloads.
+  values safely. The stored ledger row counts toward that limit; validate it
+  before append. Decoders for transcript transport or archive envelopes use
+  the named `TRANSCRIPT_ENVELOPE_DEPTH_MARGIN` for their outer containers,
+  not to admit deeper stored rows. Use the shared JSON writers and
+  `Opaque::from_ref` on arbitrary nested transcript, history, and wire
+  payloads. Keep deep values in `Opaque` or release raw trees through
+  `garcon_js::json::drop_value` so an async caller's stack need not hold
+  recursive destruction.
 - Opaque JSON, a value that came from outside and is written out again (tool
   input, provider payloads, stored rows), is a `garcon_js::json::Opaque`, not
   a bare `serde_json::Value`. `Opaque` reads numbers as JavaScript doubles and

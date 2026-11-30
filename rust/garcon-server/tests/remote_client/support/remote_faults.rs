@@ -29,7 +29,7 @@ use garcon_interface::{
     execution_runtime::ExecutorAvailability, integration::AgentIntegration,
     resources::AgentResourceScope,
 };
-use garcon_js::json::parse;
+use garcon_js::json::parse_transcript_envelope as parse;
 use garcon_link::{
     link_handshake::LinkRole,
     rpc_lane::RpcLane,
@@ -38,7 +38,7 @@ use garcon_link::{
 };
 use serde_json::Value;
 use tokio::{
-    sync::{Notify, mpsc},
+    sync::{Notify, mpsc, oneshot},
     task::LocalSet,
 };
 
@@ -56,6 +56,31 @@ pub use watchdog::{mark, run_guarded};
 const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 // This bounds one dial direction (setup, body, and disposal), not a product deadline.
 pub const LIMIT: Duration = Duration::from_secs(120);
+
+pub struct FrozenTime {
+    _until_drop: oneshot::Sender<()>,
+}
+
+impl FrozenTime {
+    pub fn new() -> Self {
+        tokio::time::pause();
+        let (until_drop, dropped) = oneshot::channel();
+        // Tokio inhibits auto-advance during blocking work, so real I/O can
+        // reach a barrier without spending any of the request's budget.
+        tokio::task::spawn_blocking(move || {
+            let _ = dropped.blocking_recv();
+        });
+        Self {
+            _until_drop: until_drop,
+        }
+    }
+}
+
+impl Drop for FrozenTime {
+    fn drop(&mut self) {
+        tokio::time::resume();
+    }
+}
 
 type ConfigureChildEnvironment = fn(&str, &mut Vec<(OsString, OsString)>);
 
@@ -268,6 +293,19 @@ impl Fixture {
             .get_agent_integration(AGENT, None)
             .await
             .unwrap()
+    }
+
+    pub async fn hold_primary_replacement(&self) -> (String, Frame) {
+        let old = self.controller.current().unwrap();
+        let mut holding = self.from_worker.hold("result", "executor.describe");
+        old.close(None);
+        let replacement = holding.recv().await.unwrap();
+        assert_ne!(old.id, replacement.session.id);
+        assert_eq!(
+            self.client.availability(),
+            ExecutorAvailability::Reconnecting
+        );
+        (old.id.clone(), replacement)
     }
 
     pub async fn round_trip(&self) {
@@ -643,7 +681,7 @@ pub struct Wire {
 }
 
 impl Wire {
-    fn new(link: &WebSocketLink) -> Self {
+    pub fn new(link: &WebSocketLink) -> Self {
         let rules = Rc::new(RefCell::new(Vec::<Rule>::new()));
         let sessions = Rc::new(RefCell::new(Vec::new()));
         let setup = Rc::new({

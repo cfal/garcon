@@ -61,6 +61,7 @@ pub const CHAT: &str = "1783725900000000";
 pub fn start_options() -> StartSessionOptions {
     StartSessionOptions {
         on_context_preparation: None,
+        raw_command: None,
         images: None,
         model: None,
         permission_mode: None,
@@ -249,6 +250,13 @@ impl Turns {
             .into_iter()
             .map(|row| row.data)
             .collect()
+    }
+
+    pub fn reopen_producer(&self) {
+        self.registry
+            .runtime_sessions()
+            .reopen_producer(CHAT)
+            .unwrap();
     }
 
     pub fn ends(&self) -> Vec<(RunOutcome, RunOrigin, Option<AgentRunFailureDetail>)> {

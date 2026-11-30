@@ -39,6 +39,11 @@ const PREAMBLE: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
 const ID: &str = "synthetic-input";
 type Effects = Rc<RefCell<Vec<&'static str>>>;
 
+#[path = "registered_input/preamble_cases.rs"]
+mod preamble_cases;
+#[path = "registered_input/selection_durability.rs"]
+mod selection_durability;
+
 struct Adoption(Rc<TranscriptLedgerStore>, Effects);
 
 impl TranscriptViewAdoption for Adoption {
@@ -96,9 +101,22 @@ fn boundary() -> PendingPreambleBoundary {
     }
 }
 
-async fn trace(scenario: &str) -> Value {
+async fn fixture(
+    scenario: &str,
+    preambles: Option<Rc<dyn InputPreambleSelection>>,
+) -> (tempfile::TempDir, RegisteredInputTranscript, Effects) {
+    fixture_with_registry(scenario, preambles, Default::default()).await
+}
+
+async fn fixture_with_registry(
+    scenario: &str,
+    preambles: Option<Rc<dyn InputPreambleSelection>>,
+    registry_options: garcon_chats::store::ChatRegistryOptions,
+) -> (tempfile::TempDir, RegisteredInputTranscript, Effects) {
     let root = tempfile::tempdir().unwrap();
-    let chats = ChatRegistry::open(root.path()).await.unwrap();
+    let chats = ChatRegistry::open_with_options(root.path(), registry_options)
+        .await
+        .unwrap();
     let ledger_root = root.path().join("ledger");
     let store = Rc::new(
         TranscriptLedgerStore::new(ledger_root.to_str().unwrap(), Default::default()).unwrap(),
@@ -167,9 +185,15 @@ async fn trace(scenario: &str) -> Value {
         service: service.clone(),
         store: store.clone(),
         adoption: Rc::new(Adoption(store.clone(), effects.clone())),
-        preambles: Rc::new(Preambles(effects.clone())),
+        preambles: preambles.unwrap_or_else(|| Rc::new(Preambles(effects.clone()))),
         selection_admission_lock: Rc::default(),
     };
+    (root, adapter, effects)
+}
+
+async fn trace(scenario: &str) -> Value {
+    let (_root, adapter, effects) = fixture(scenario, None).await;
+    let (chats, store, service) = (&adapter.chats, &adapter.store, &adapter.service);
     let options = UserInputAdmissionOptions {
         client_request_id: Some("synthetic-request".into()),
         client_message_id: Some(ID.into()),

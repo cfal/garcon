@@ -2,15 +2,36 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { backendsForTrace, remoteBackendsForTrace } from '../../../../integration-tests/support/execution-backend.js';
 import { junitTestIdentity, parseJunit } from '../../compare-junit.js';
 import { PIN } from '../bun-version.js';
-import { compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, type Traces } from '../traces.js';
+import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from '../traces.js';
 import { contractHeaders } from '../capture.js';
 import { runSuite, suitesCli } from '../suites-cli.js';
 import type { TraceRecord } from '../trace-sink.js';
 import { namedTracePattern, tracesCli } from '../traces-cli.js';
-import { STARTUP_SEARCH_STATUS, traceGroup } from '../trace-unstable.js';
+import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, traceGroup } from '../trace-unstable.js';
 import type { Json } from '../wildcard.js';
+
+test('selects one explicit reconnect direction only for a traced remote run', () => {
+  const directions = ['remote-controller-dials', 'remote-executor-dials'] as const;
+  expect(remoteBackendsForTrace({})).toEqual(directions);
+  expect(remoteBackendsForTrace({ GARCON_TEST_TRACE_DIR: 'trace' })).toEqual(directions);
+  for (const direction of directions) {
+    expect(remoteBackendsForTrace({ GARCON_TEST_EXECUTION_BACKEND: direction })).toEqual(directions);
+    expect(remoteBackendsForTrace({ GARCON_TEST_EXECUTION_BACKEND: direction, GARCON_TEST_TRACE_DIR: 'trace' })).toEqual([direction]);
+  }
+});
+
+test('selects a traced fixture variant without changing untraced coverage', () => {
+  const all = ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const;
+  expect(backendsForTrace(all, { GARCON_TEST_EXECUTION_BACKEND: 'remote-controller-dials' })).toEqual(all);
+  for (const backend of all) {
+    const traced = { GARCON_TEST_EXECUTION_BACKEND: backend, GARCON_TEST_TRACE_DIR: 'trace' };
+    expect(backendsForTrace(all, traced)).toEqual([backend]);
+    expect(backendsForTrace(['remote-executor-dials'], traced)).toEqual(backend === 'remote-executor-dials' ? ['remote-executor-dials'] : []);
+  }
+});
 
 test('records and compares both remote lanes without falling back to Local', async () => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-trace-lanes-'));
@@ -62,6 +83,59 @@ test(${JSON.stringify(name)}, async () => {
   }
 });
 
+test('strict suites report a trace with no stable original and still reject a real extra trace', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-strict-unstable-original-'));
+  const suite = 'integration-tests/tests/server/unstable-original.test.ts';
+  const name = 'unstable original';
+  const reason = 'Synthetic ordering race in the original.';
+  const extra = join(root, 'add-extra-trace');
+  const out = join(root, 'rust/parity/suite-traces/local');
+  const report = join(root, 'outcomes.md');
+  try {
+    await mkdir(join(root, 'integration-tests/tests/server'), { recursive: true });
+    await mkdir(join(root, 'rust/parity'), { recursive: true });
+    await mkdir(join(root, '.github/workflows'), { recursive: true });
+    await writeFile(join(root, PIN), `bun-version: ${Bun.version}\n`);
+    await writeFile(join(root, 'rust/parity/known-differences.json'), '[]');
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), JSON.stringify([
+      { lane: 'local', suite, test: name, path: '$.broadcasts', reason },
+    ]));
+    await writeFile(join(root, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
+    await writeFile(join(root, suite), `
+import { test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+test(${JSON.stringify(name)}, async () => {
+  const trace = join(process.env.GARCON_TEST_TRACE_DIR!, ${JSON.stringify(suite + '.jsonl')});
+  await mkdir(dirname(trace), { recursive: true });
+  await writeFile(process.env.GARCON_TEST_SUITE_LAUNCH_LOG!, 'controller:original\\n');
+  const names = [${JSON.stringify(name)}];
+  if (await Bun.file(${JSON.stringify(extra)}).exists()) names.push('undeclared trace');
+  await writeFile(trace, names.map(test => JSON.stringify({
+    test, order: 0, stream: 'broadcasts', socket: 1,
+    group: ${JSON.stringify(traceGroup(null, 'test-event'))}, value: { type: 'test-event' },
+  })).join('\\n') + '\\n');
+});`);
+    expect(await tracesCli(['record', '--broadcasts-only', '--suite', suite, '--out', out], root)).toBe(0);
+    expect(await readTraces(out, 'json')).toEqual(new Map());
+    const strict = ['--lanes', 'local', '--require-traces', '--report', report,
+      '--left', 'original,original,original', '--right', 'original,original,original', suite];
+    expect(await suitesCli(strict, root)).toBe(0);
+    const passed = await readFile(report, 'utf8');
+    expect(passed).toContain(`UNSTABLE ORIGINAL local ${suite} :: ${name}: ${reason}`);
+    expect(passed).not.toContain('TRACE DIFFERS');
+    expect(passed).not.toContain('TRACE REGRESSION');
+    expect(passed).toContain('| local | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 |');
+    await writeFile(extra, '');
+    expect(await suitesCli(strict, root)).toBe(1);
+    expect(await readFile(report, 'utf8')).toContain(`TRACE DIFFERS local ${suite} :: undeclared trace`);
+    await writeTraces(out, new Map([[suite, { [name]: { broadcasts: {}, broadcastOrder: {} } }]]));
+    expect(await tracesCli(['compare', out, join(root, 'raw'), '--broadcasts-only'], root)).toBe(2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('records contract response headers without incidental headers', () => {
   expect(contractHeaders(new Headers({
     'X-Content-Type-Options': 'nosniff',
@@ -99,6 +173,139 @@ test('orders HTTP and replies separately from arrival within each chat and event
       broadcasts: { 'chat-1 > changed': ['earlier', 'later'], 'chat-2 > changed': ['other chat'] },
     },
   });
+});
+
+const bulkReady = STARTUP_EXECUTOR_BULK_READY.group;
+
+function executorChange(order: number, socket = 1, direction = 'controller-connects', label = 'Integration worker', cliGrant = false): TraceRecord {
+  return {
+    test: 'startup', order, socket, stream: 'broadcasts', group: bulkReady,
+    value: { type: 'executors-changed', executors: [
+      { id: 'local', kind: 'local', bulk: null },
+      { id: '{{uuid}}', kind: 'remote', label, direction, enabled: true,
+        allowControllerCli: cliGrant, allowExecutorManagement: false, availability: 'ready', lastError: null,
+        bulk: { availability: 'ready', lastError: null } },
+    ] },
+  };
+}
+
+test('omits the attach-time bulk-ready executor frame on either remote lane, never on Local', () => {
+  for (const [lane, direction] of [['controller-dials', 'controller-connects'], ['worker-dials', 'executor-connects']] as const) {
+    const frame = executorChange(0, 1, direction);
+    const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+    expect(groupTrace([frame], true, excluded, lane)).toEqual({ startup: { broadcasts: {}, broadcastOrder: {} } });
+    expect(excluded.startupExecutorBulkReady).toBe(1);
+    expect(groupTrace([frame], true)).toMatchObject({ startup: { broadcasts: { [bulkReady]: { 1: [frame.value] } } } });
+  }
+});
+
+test('does not omit an executor frame when no such frame arrived', () => {
+  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
+  const group = traceGroup(null, 'settings-changed');
+  const value = { type: 'settings-changed' };
+  expect(groupTrace([{ test: 'startup', order: 0, stream: 'broadcasts', group, value }], true, excluded, 'controller-dials')).toEqual({
+    startup: { broadcasts: { [group]: { 1: [value] } }, broadcastOrder: {} },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(0);
+});
+
+test('omits at most one bulk-ready executor frame across sockets', () => {
+  const frame = executorChange(0);
+  const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+  expect(groupTrace([frame, executorChange(1), executorChange(2, 2)], true, excluded, 'controller-dials')).toEqual({
+    startup: { broadcasts: { [bulkReady]: { 1: [frame.value], 2: [frame.value] } }, broadcastOrder: {} },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(1);
+});
+
+test('keeps bulk recovery on a new socket after another socket observed a flap', () => {
+  const flap: TraceRecord = {
+    test: 'startup', order: 0, socket: 1, stream: 'broadcasts', group: bulkReady,
+    value: { type: 'executors-changed', executors: [{ id: '{{uuid}}', bulk: { availability: 'offline' } }] },
+  };
+  const recovered = executorChange(1, 2);
+  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
+  expect(groupTrace([flap, recovered], true, excluded, 'controller-dials')).toEqual({
+    startup: { broadcasts: { [bulkReady]: { 1: [flap.value], 2: [recovered.value] } }, broadcastOrder: {} },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(0);
+});
+
+test('keeps different executor payloads and later executor frames', () => {
+  const other = executorChange(0, 1, 'controller-connects', 'Renamed worker');
+  const ready = executorChange(1);
+  const chat = '1234567890123456';
+  const chatFrame: TraceRecord = {
+    test: 'startup', order: 2, socket: 2, stream: 'broadcasts', group: traceGroup(chat, 'chat-messages'),
+    value: { type: 'chat-messages', chatId: chat },
+  };
+  const late = executorChange(3, 2);
+  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
+  expect(groupTrace([other, ready, chatFrame, late], true, excluded, 'controller-dials')).toMatchObject({
+    startup: { broadcasts: { [bulkReady]: { 1: [other.value, ready.value], 2: [late.value] } } },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(0);
+});
+
+test('keeps the CLI grant mutation and subsequent bulk-ready snapshots on reattach', () => {
+  const mutation: TraceRecord = {
+    test: 'startup', order: 0, socket: 1, stream: 'http', value: {
+      request: { method: 'PATCH', path: '/api/v1/executors/{{uuid}}' }, status: 200,
+      requestBody: { kind: 'json', value: { allowControllerCli: true } },
+    },
+  };
+  const changed = executorChange(1, 1, 'executor-connects', 'Integration worker', true);
+  const restarted = executorChange(2, 2, 'executor-connects', 'Integration worker', true);
+  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
+  expect(groupTrace([mutation, changed, restarted, { ...restarted, order: 3 }], true, excluded, 'worker-dials')).toEqual({
+    startup: { broadcasts: { [bulkReady]: { 1: [changed.value], 2: [restarted.value, restarted.value] } }, broadcastOrder: {} },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(0);
+});
+
+test('an executor mutation without a socket does not close the first socket startup window', () => {
+  const mutation: TraceRecord = {
+    test: 'startup', order: 0, stream: 'http', value: {
+      request: { method: 'PATCH', path: '/api/v1/executors/{{uuid}}' }, status: 200,
+      requestBody: { kind: 'json', value: { allowControllerCli: true } },
+    },
+  };
+  const ready = executorChange(1, 1, 'controller-connects', 'Integration worker', true);
+  const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+  expect(groupTrace([mutation, ready, { ...ready, order: 2 }], true, excluded, 'controller-dials')).toEqual({
+    startup: { broadcasts: { [bulkReady]: { 1: [ready.value] } }, broadcastOrder: {} },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(1);
+});
+
+test.each(['local', 'worker-dials'] as const)('projects only index-zero metadata repair refreshes after restart on %s', lane => {
+  const group = RESTART_METADATA_REFRESH.group;
+  const refresh = (order: number, socket: number, afterControllerRestart?: true, reason = 'metadata-repaired'): TraceRecord => ({
+    test: 'restart', order, socket, stream: 'broadcasts', group, afterControllerRestart,
+    value: { type: 'chat-list-refresh-requested', chatId: null, reason },
+  });
+  const rows: TraceRecord = {
+    test: 'restart', order: 5, socket: 2, stream: 'broadcasts',
+    group: traceGroup('chat', 'chat-messages'), value: { type: 'chat-messages', chatId: 'chat' },
+  };
+  const firstStartup = refresh(0, 1);
+  const firstRestart = refresh(1, 2, true);
+  const secondOnSocket = refresh(2, 2, true);
+  const laterRestart = refresh(3, 3, true);
+  const otherRefresh = refresh(4, 4, true, 'other');
+  const afterOther = refresh(6, 4, true);
+  const ordinaryReconnect = refresh(7, 5);
+  const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+  expect(groupTrace([firstStartup, firstRestart, secondOnSocket, laterRestart, otherRefresh, rows, afterOther, ordinaryReconnect], true, excluded, lane)).toEqual({
+    restart: {
+      broadcasts: {
+        [group]: { 1: [firstStartup.value], 2: [secondOnSocket.value], 4: [otherRefresh.value, afterOther.value], 5: [ordinaryReconnect.value] },
+        [rows.group!]: { 2: [rows.value] },
+      },
+      broadcastOrder: { 2: { chat: [{ type: 'chat-messages' }] } },
+    },
+  });
+  expect(excluded.restartMetadataRefresh).toBe(2);
 });
 
 test('leaves out the startup search status frame and keeps every later search status in order', () => {
@@ -170,7 +377,7 @@ test('matches stable values and wildcards but reports order and shape difference
   expect(unstableBroadcasts).toHaveLength(1);
   expect(unstableBroadcasts[0]?.difference).toMatchObject({ path: '$.broadcasts.group[0]', kind: 'order' });
   const candidate = reports('def456', ['second', 'first']);
-  expect(compareTraces(golden, candidate)).toEqual({ total: 2, problems: [], excludedBroadcasts: 1, excludedTests: 0, excludedPaths: 0 });
+  expect(compareTraces(golden, candidate)).toEqual({ total: 2, problems: [], excludedBroadcasts: 1, excludedTests: 0, excludedPaths: 0, unstableOriginal: [] });
   const bad: Traces = new Map([['scenario.test.ts', {
     'variable payload': { http: [], replies: [] },
     'ordered broadcasts': { broadcasts: { group: ['second'], unexpected: ['new'] } },
@@ -203,7 +410,7 @@ test('uses later recordings to detect rare groups and applies only declared excl
   expect(problems).toEqual([]);
   expect(unstableBroadcasts[0]?.difference.kind).toBe('extra');
   expect(compareTraces(golden, run(200, { [rareGroup]: ['different'], [declaredGroup]: ['different'] }), [], excluded))
-    .toEqual({ total: 1, problems: [], excludedTests: 1, excludedBroadcasts: 2, excludedPaths: 0 });
+    .toEqual({ total: 1, problems: [], excludedTests: 1, excludedBroadcasts: 2, excludedPaths: 0, unstableOriginal: [] });
   expect(compareTraces(golden, run(201, {}), [], excluded).problems[0]?.difference.path).toBe('$.http[0].status');
 });
 
@@ -260,6 +467,16 @@ test('the opt-in client writes one named trace with HTTP, replies and attributed
         { request: { path: '/second' }, body: { value: { chatId: '{{chatId2}}', url: 'http://{{loopback}}:{{port2}}' } } },
       ],
       broadcasts: { '["{{chatId2}}","changed"]': [{ type: 'changed', chatId: '{{chatId2}}' }] },
+    });
+    expect(traces.get(suite)?.['normalizes only the random suffix of scripted model markers']).toMatchObject({
+      broadcasts: { '[null,"scripted-markers"]': [{
+        markers: [
+          'SCRIPTED_OPENCODE_COMPACTION_PROMPT_{{marker}}',
+          'SCRIPTED_OPENCODE_COMPACTION_SUMMARY_{{marker}}',
+          'SCRIPTED_CLAUDE_ANSWER_{{marker}}',
+          `SCRIPTED_OPENCODE_COMPACTION_PROMPT_${'d'.repeat(31)}`,
+        ],
+      }] },
     });
   } finally {
     await rm(directory, { recursive: true, force: true });

@@ -1,8 +1,12 @@
+import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { AgentHandoffCommandRequest } from '../../../common/chat-command-contracts.js';
+import type { ChatDetailsResponse } from '../../../common/chat-details.js';
 import type { TranscriptMessage } from '../../../common/chat-view.js';
 import { isRecord } from '../../../common/json.js';
+import type { ChatSessionCreatedMessage } from '../../../common/ws-events.js';
 import {
   assistantContents,
   userContents,
@@ -18,6 +22,7 @@ import {
 } from '../../support/integration-fixture.js';
 import { waitForPersistedChat } from '../../support/persisted-chat.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
 interface RecordedProviderRequest {
   readonly lastUserText: string;
@@ -162,6 +167,96 @@ describe('repeated agent handoff lifecycle', () => {
         users: ['recoverable-handoff-source', 'recovered-chat-new-work'],
         assistants: ['echo:recoverable-handoff-source', 'recovered-chat-answer'],
       });
+    });
+  }, 30_000);
+
+  test('[TLV5-HANDOFF.07-SERVER-01] advances the binding boundary before the new owner establishes its session', async () => {
+    await withIntegrationFixture('handoff-establishes-new-session', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const sourceAgent = fixture.directAgents.openAi;
+      const targetAgent = fixture.directAgents.anthropic;
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      const details = () => fixture.client.get<ChatDetailsResponse>(`/api/v1/chats/details?chatId=${chatId}`);
+      const initial = await fixture.client.startDirectChat({
+        chatId, content: 'Synthetic source input before a handoff', projectPath: fixture.dirs.project, agent: sourceAgent,
+      });
+      expect((await fixture.client.waitForTurnTerminal(chatId, initial.turnId)).type).toBe('agent-run-finished');
+      const source = (await fixture.client.listChats()).sessions.find(({ id }) => id === chatId);
+      if (!source) throw new Error('Handoff source was not registered.');
+      const sourceId = (await details()).agentSessionId;
+      expect(sourceId).toBeString();
+      const before = probeTranscriptLedger(ledger);
+      expect(before.filter(({ kind }) => kind === 'session').map(({ value }) => value.agentSessionId)).toEqual([sourceId]);
+      const sourceView = (await fixture.client.getMessages(chatId)).transcriptViewId;
+
+      const request = {
+        chatId,
+        clientRequestId: crypto.randomUUID(),
+        handoff: {
+          expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
+          target: {
+            agentId: targetAgent.agentId,
+            model: targetAgent.provider.model,
+            apiProviderId: targetAgent.provider.providerId,
+            modelEndpointId: targetAgent.provider.endpointId,
+            modelProtocol: targetAgent.provider.protocol,
+            permissionMode: 'default',
+            thinkingMode: 'none',
+            agentSettings: targetAgent.agentSettings,
+          },
+        },
+      } satisfies AgentHandoffCommandRequest;
+      const targetRequests = fixture.fakeProviders.anthropic.requests().length;
+      await fixture.client.post('/api/v1/chats/agent-handoff', request);
+      expect((await details()).agentSessionId).toBeNull();
+      expect(fixture.fakeProviders.anthropic.requests()).toHaveLength(targetRequests);
+      const switched = probeTranscriptLedger(ledger);
+      expect(switched.slice(0, before.length)).toEqual(before);
+      expect(switched.slice(before.length)).toEqual([
+        expect.objectContaining({
+          ordinal: before.at(-1)!.ordinal + 1,
+          kind: 'agent-switch',
+          value: expect.objectContaining({ fromAgentId: sourceAgent.agentId, toAgentId: targetAgent.agentId }),
+        }),
+      ]);
+      const boundary = switched.at(-1)!.ordinal;
+      const database = new Database(ledger, { readonly: true });
+      try {
+        expect(database.query(`
+          SELECT view_id AS viewId, content_start_ordinal AS contentStart
+          FROM transcript_views WHERE status = 'current'
+        `).get()).toEqual({ viewId: sourceView, contentStart: boundary + 1 });
+      } finally {
+        database.close();
+      }
+
+      const held = fixture.fakeProviders.anthropic.holdNext({ model: targetAgent.provider.model });
+      const cursor = fixture.client.markEvents();
+      const targetReply = 'Synthetic new owner reply';
+      const target = await fixture.client.runDirectChat({ chatId, agent: targetAgent, content: 'Synthetic new owner input' });
+      try {
+        await held.received;
+        await fixture.client.waitForEvent(
+          (event): event is ChatSessionCreatedMessage => event.type === 'chat-session-created' && event.chatId === chatId,
+          'the new owner establishing its session',
+          { afterIndex: cursor },
+        );
+        const targetId = (await details()).agentSessionId;
+        expect(targetId).toBeString();
+        expect(targetId).not.toBe(sourceId);
+        const newBinding = probeTranscriptLedger(ledger).filter(({ ordinal }) => ordinal > boundary);
+        expect(newBinding.map(({ kind }) => kind)).toEqual(['user-input', 'notice', 'session']);
+        expect(newBinding[1]?.value.message).toBe('Earlier chat history was small enough to carry over as context.');
+        expect(newBinding[2]?.value.agentSessionId).toBe(targetId);
+      } finally {
+        expect(held.releaseText(targetReply)).toBe(true);
+      }
+      expect((await fixture.client.waitForTurnTerminal(chatId, target.turnId)).type).toBe('agent-run-finished');
+      const rows = probeTranscriptLedger(ledger);
+      expect(rows.slice(0, switched.length)).toEqual(switched);
+      expect(rows.filter(({ ordinal }) => ordinal > boundary).map(({ kind }) => kind))
+        .toEqual(['user-input', 'notice', 'session', 'provider-row', 'run-ended']);
+      expect(rows.at(-2)?.value).toMatchObject({ type: 'assistant-message', content: targetReply });
     });
   }, 30_000);
 

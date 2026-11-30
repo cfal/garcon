@@ -18,6 +18,7 @@ import {
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
+  openCodeNativeSession,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
@@ -29,10 +30,9 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 // blockers while manualBypass remains automatic only for ordinary tool approval.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
-const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
 const PERMISSION_OCCURRENCE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-describeOnLinux('scripted OpenCode permissions', () => {
+describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', () => {
   beforeEach(() => {
     environment = startScriptedOpenCodeTestEnvironment();
   });
@@ -101,6 +101,45 @@ describeOnLinux('scripted OpenCode permissions', () => {
       expect(result?.isError).toBe(false);
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(2);
       testEnvironment.model.assertSettled();
+    }, withScriptedOpenCode());
+  }, 120_000);
+
+  test('[TLV5-PERM.01-OPENCODE-SCRIPTED-01] allocates a fresh occurrence UUID for each permission on a resumed session', async () => {
+    const { model } = requireEnvironment();
+    await withIntegrationFixture('opencode-distinct-permission-occurrences', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const occurrences: string[] = [];
+      for (const phase of ['start', 'resume'] as const) {
+        const output = marker(phase);
+        const reply = `Reply for ${output}`;
+        model.scriptTurn([chatCompletionsToolUse(`call_${phase}`, 'bash', {
+          command: `printf %s ${output} > ${phase}.marker`,
+        })]);
+        model.scriptTurn([chatCompletionsText(reply)]);
+        const input = { chatId, command: `Request ${output}`, permissionMode: 'default' as const };
+        const cursor = fixture.client.markEvents();
+        const turn = phase === 'start'
+          ? await fixture.client.startChat(scriptedOpenCodeStartRequest({ ...input, projectPath: fixture.dirs.project }))
+          : await fixture.client.runChat(scriptedOpenCodeRunRequest(input));
+        const permissionOccurrenceId = await waitForBashPermissionRequest(fixture.client, chatId, cursor);
+        expect(permissionOccurrenceId).toMatch(PERMISSION_OCCURRENCE_UUID);
+        expect(occurrences).not.toContain(permissionOccurrenceId);
+        occurrences.push(permissionOccurrenceId);
+        expect((await fixture.client.sendPermissionDecision({
+          clientRequestId: crypto.randomUUID(), chatId, permissionOccurrenceId, allow: true, alwaysAllow: false,
+        })).status).toBe('accepted');
+        await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+        expect(await readMarker(fixture.dirs.project, `${phase}.marker`)).toBe(output);
+      }
+      const { messages } = await fixture.client.getMessages(chatId);
+      expect(messagesOfType(messages, 'permission-request').map(({ permissionOccurrenceId }) => permissionOccurrenceId))
+        .toEqual(occurrences);
+      expect(messagesOfType(messages, 'permission-resolved').map(({ permissionOccurrenceId }) => permissionOccurrenceId))
+        .toEqual(occurrences);
+      const native = await openCodeNativeSession(fixture, chatId);
+      expect(model.requests().map(({ sessionIdHeader }) => sessionIdHeader))
+        .toEqual(Array(4).fill(native.agentSessionId));
+      model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
 

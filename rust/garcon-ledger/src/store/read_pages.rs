@@ -77,7 +77,7 @@ impl TranscriptLedgerStore {
             ));
         }
         validate_page_limit(limit)?;
-        self.read(chat_id, |entry| {
+        let rows = self.read(chat_id, |entry| {
             assert_current(entry, view_id)?;
             if through >= entry.next_ordinal {
                 return Err(type_error(
@@ -98,7 +98,17 @@ impl TranscriptLedgerStore {
                     bind_ordinal(limit)
                 ],
             )
-        })
+        })?;
+        #[cfg(feature = "test-support")]
+        self.replayed_rows
+            .set(self.replayed_rows.get() + rows.len() as u64);
+        Ok(rows)
+    }
+
+    /// Rows `replay_rows` has returned, so a test can bound what a consumer read.
+    #[cfg(feature = "test-support")]
+    pub fn replayed_rows(&self) -> u64 {
+        self.replayed_rows.get()
     }
 
     pub(crate) fn notice_rows_in_range(

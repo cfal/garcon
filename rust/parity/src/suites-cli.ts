@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { SERVER_SUITE_TIMEOUT_MS, withServerSuiteLane } from '../../../integration-tests/support/server-suite-lane.js';
 import { SUITE_LAUNCH_LOG } from '../../../integration-tests/support/suite-launch-evidence.js';
@@ -9,12 +9,12 @@ import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import nativeCounterparts from '../suite-native-counterparts.json';
 import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
-import { evidencePath, retainSuiteEvidence, writeSuiteReport } from './suite-evidence.js';
+import { prepareEvidenceAttempt, retainSuiteEvidence, writeSuiteReport } from './suite-evidence.js';
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { compareSuite, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
-import { compareSuiteTrace, loadSuiteTraces, trackTraceRegressions } from './suite-trace-check.js';
-import { readTraces } from './traces.js';
-import { STARTUP_SEARCH_STATUS } from './trace-unstable.js';
+import { compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, trackTraceRegressions } from './suite-trace-check.js';
+import { STARTUP_EXECUTOR_BULK_READY, readTraces, type ExcludedFrames } from './traces.js';
+import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS } from './trace-unstable.js';
 
 type Implementation = 'original' | 'rust';
 type Stack = [controller: Implementation, worker: Implementation, cli: Implementation];
@@ -23,7 +23,8 @@ const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 export const SUITES_USAGE = `  bun rust/parity/cli.ts suites --left <controller,worker,cli> --right <controller,worker,cli>
       --lanes <local,controller-dials,worker-dials> [--files-from <path>] [--report <path>]
       [--evidence <full commit SHA>] [--require-traces] <files, directories or globs>...
-      Each stack component is original or rust. Paths are relative to integration-tests/ or the repository root.`;
+      Each stack component is original or rust. Paths are relative to integration-tests/ or the repository root.
+      Retry an existing evidence report with --rerun-test <test name> --rerun-cause <cause>.`;
 
 export function parseStack(value: string): Stack {
   const [controller, worker, cli, ...extra] = value.split(',');
@@ -110,9 +111,11 @@ export async function runSuite(
   const isServer = file.startsWith('tests/server/');
   const timeout = isServer ? SERVER_SUITE_TIMEOUT_MS : file.startsWith('tests/e2e/') ? 60_000 : 120_000;
   const run = async (prepared: NodeJS.ProcessEnv) => {
+    // Bun package scripts in CI put workspace executables ahead of the inherited PATH.
+    const path = [join(cwd, 'node_modules', '.bin'), prepared.PATH].filter(Boolean).join(delimiter);
     const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', `--timeout=${timeout}`,
       '--reporter=junit', `--reporter-outfile=${xml}`, ...(testNamePattern ? ['--test-name-pattern', testNamePattern] : []), resolve(cwd, file)],
-    { cwd, env: { ...prepared, [SUITE_LAUNCH_LOG]: launchLog }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
+    { cwd, env: { ...prepared, PATH: path, [SUITE_LAUNCH_LOG]: launchLog }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
     return Promise.all([child.exited, new Response(child.stderr).text()]);
   };
   const [exit, stderr] = isServer ? await withLane([file], env, run) : await run(env);
@@ -159,12 +162,21 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       left: { type: 'string' }, right: { type: 'string' }, lanes: { type: 'string' },
       'files-from': { type: 'string', multiple: true }, report: { type: 'string' }, evidence: { type: 'string' },
+      'rerun-test': { type: 'string' }, 'rerun-cause': { type: 'string' },
       'require-traces': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     } });
     if (values.help) { console.log(SUITES_USAGE); return 0; }
     if (!values.left || !values.right || !values.lanes) throw new Error('--left, --right and --lanes are required.');
-    const reportPath = values.evidence === undefined ? undefined : evidencePath(repoRoot, values.evidence, values.report);
+    let rerun;
+    if (values['rerun-test'] !== undefined || values['rerun-cause'] !== undefined) {
+      const test = values['rerun-test']?.trim();
+      const cause = values['rerun-cause']?.trim();
+      if (!values.evidence || !test || !cause || /[\r\n]/.test(test + cause)) {
+        throw new Error('A rerun requires --evidence, a nonempty --rerun-test, and a nonempty --rerun-cause on one line each.');
+      }
+      rerun = { test, cause };
+    }
     const left = parseStack(values.left);
     const right = parseStack(values.right);
     const selectedLanes = parseLanes(values.lanes);
@@ -179,7 +191,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     for (const lane of selectedLanes) {
       const traces = await loadSuiteTraces(repoRoot, lane);
       if (values['require-traces']) {
-        const missing = files.filter(file => !traces?.goldens.has(`integration-tests/${file}`));
+        const missing = files.filter(file => !hasSuiteTrace(traces, `integration-tests/${file}`));
         if (missing.length) throw new Error(`Missing golden traces in ${lane}: ${missing.join(', ')}.`);
       }
       laneTraces.set(lane, traces);
@@ -197,6 +209,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     await checkBinaries(right, suiteEnvironment(repoRoot, selectedLanes[0], right));
     const bun = bunCheck('replay', Bun.version, await pinnedBunVersion(repoRoot), false);
     if (bun.warning) console.error(`warning: ${bun.warning}`);
+    const evidence = values.evidence === undefined ? undefined : await prepareEvidenceAttempt(repoRoot, values.evidence, values.report, rerun);
     const directory = await mkdtemp(join(tmpdir(), 'garcon-suite-parity-'));
     const rows = [];
     const details = [];
@@ -208,6 +221,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
         const counters = {
           equal: 0, differing: 0, 'partial-stack': 0, 'original-only': 0, 'failed-in-both': 0, 'skipped-in-both': 0, 'in-process': 0,
           originalOnlyTests: 0, failedBoth: 0, skippedBoth: 0, traced: 0, traceDifferences: 0, openTraces: 0, 'trace-regression': 0,
+          'unstable-original': 0, unstableOriginalTraces: 0,
         };
         const leftEnv = suiteEnvironment(repoRoot, lane, left);
         const rightEnv = suiteEnvironment(repoRoot, lane, right);
@@ -220,15 +234,21 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           let traceFailed = false;
           let traceRegression = false;
           const startupFrames = { left: 0, right: 0 };
+          const startupBulkFrames = { left: 0, right: 0 };
+          const restartRefreshFrames = { left: 0, right: 0 };
+          const unstableOriginal = new Map<string, string>();
           const run = async (side: 'left' | 'right', stack: Stack, env: NodeJS.ProcessEnv): Promise<SuiteRun> => {
-            if (!traces?.goldens.has(suite)) return runSuite(cwd, file, xml[side], env);
+            if (!hasSuiteTrace(traces, suite)) return runSuite(cwd, file, xml[side], env);
             const traceDir = join(directory, 'trace');
             await rm(traceDir, { recursive: true, force: true });
             const result = await runSuite(cwd, file, xml[side], { ...env, GARCON_TEST_TRACE_DIR: traceDir });
-            const excluded = { startupSearchStatus: 0 };
-            const actual = await readTraces(traceDir, 'jsonl', true, excluded);
+            const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+            const actual = await readTraces(traceDir, 'jsonl', true, excluded, lane);
             startupFrames[side] = excluded.startupSearchStatus;
+            startupBulkFrames[side] = excluded.startupExecutorBulkReady ?? 0;
+            restartRefreshFrames[side] = excluded.restartMetadataRefresh ?? 0;
             const comparison = compareSuiteTrace(suite, traces, actual, stack[0]);
+            for (const entry of comparison.unstableOriginal) unstableOriginal.set(entry.test, entry.reason);
             const tracked = trackTraceRegressions(comparison, suite, traces, stack[0]);
             counters.traced += comparison.total;
             counters.traceDifferences += tracked.unexpected.length + tracked.stale.length;
@@ -256,18 +276,28 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           };
           const before = await run('left', left, leftEnv);
           const after = await run('right', right, rightEnv);
-          if (traces?.goldens.has(suite)) {
+          if (hasSuiteTrace(traces, suite)) {
             startupExcluded ||= startupFrames.left + startupFrames.right > 0;
             if (startupFrames.left || startupFrames.right) {
               details.push(`TRACE EXCLUSION ${location}: startup search status frames left out, left ${startupFrames.left}, right ${startupFrames.right}.`);
             }
+            if (startupBulkFrames.left || startupBulkFrames.right) {
+              details.push(`TRACE EXCLUSION ${location}: initial worker bulk-ready frames left out, left ${startupBulkFrames.left}, right ${startupBulkFrames.right}. Pinned by ${STARTUP_EXECUTOR_BULK_READY.pinnedBy}.`);
+            }
+            if (restartRefreshFrames.left || restartRefreshFrames.right) {
+              details.push(`TRACE EXCLUSION ${location}: startup metadata refresh frames left out, left ${restartRefreshFrames.left}, right ${restartRefreshFrames.right}. Pinned by ${RESTART_METADATA_REFRESH.pinnedBy.join(' and ')}.`);
+            }
           }
+          counters.unstableOriginalTraces += unstableOriginal.size;
+          for (const [test, reason] of unstableOriginal) details.push(`UNSTABLE ORIGINAL ${location} :: ${test}: ${reason}`);
           const tests = originalOnly.get(file);
-          const { paired, missing, coverage } = stackEvidence(before, after, left, right);
+          const { exercised, required, paired, missing, coverage } = stackEvidence(before, after, left, right);
           const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined,
             coverage);
-          details.push(`STACK EVIDENCE ${location}: paired=${paired.join(',') || 'none'}; missing changed=${missing.join(',') || 'none'}`);
-          counters[traceFailed ? 'differing' : traceRegression && result.status === 'equal' ? 'trace-regression' : result.status]++;
+          details.push(`STACK EVIDENCE ${location}: paired=${paired.join(',') || 'none'}; missing changed=${missing.join(',') || 'none'}; required changed=${required.join(',') || 'none'}; left=${exercised.left.join(',') || 'none'}; right=${exercised.right.join(',') || 'none'}`);
+          const status = traceFailed ? 'differing' : result.status !== 'equal' ? result.status
+            : traceRegression ? 'trace-regression' : unstableOriginal.size ? 'unstable-original' : 'equal';
+          counters[status]++;
           counters.originalOnlyTests += result.originalOnly.length;
           counters.failedBoth += result.failedBoth.length;
           counters.skippedBoth += result.skippedBoth.length;
@@ -282,9 +312,9 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
               if (excerpt) details.push(`ASSERTION ${location} :: ${test} (${side}): ${excerpt}`);
             }
           }
-          if (reportPath && (traceFailed || traceRegression || result.status === 'differing'
+          if (evidence && (rerun || traceFailed || traceRegression || result.status === 'differing'
             || before.stderr !== undefined || after.stderr !== undefined)) {
-            const raw = await retainSuiteEvidence(reportPath, lane, file, {
+            const raw = await retainSuiteEvidence(evidence, lane, file, {
               left: { xml: xml.left, stderr: before.stderr },
               right: { xml: xml.right, stderr: after.stderr },
             });
@@ -299,7 +329,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           }
         }
         different ||= counters.differing > 0 || counters.failedBoth > 0 || counters['partial-stack'] > 0;
-        rows.push(`| ${lane} | ${counters.equal} | ${counters.differing} | ${counters['failed-in-both']} | ${counters['skipped-in-both']} | ${counters['partial-stack']} | ${counters['in-process']} | ${counters['original-only']} | ${counters.originalOnlyTests} | ${counters.failedBoth} | ${counters.skippedBoth} | ${counters.traced} | ${counters['trace-regression']} | ${counters.openTraces} | ${counters.traceDifferences} |`);
+        rows.push(`| ${lane} | ${counters.equal} | ${counters.differing} | ${counters['failed-in-both']} | ${counters['skipped-in-both']} | ${counters['partial-stack']} | ${counters['in-process']} | ${counters['original-only']} | ${counters.originalOnlyTests} | ${counters.failedBoth} | ${counters.skippedBoth} | ${counters.traced} | ${counters['trace-regression']} | ${counters.openTraces} | ${counters.traceDifferences} | ${counters['unstable-original']} | ${counters.unstableOriginalTraces} |`);
       }
     } finally {
       await rm(directory, { recursive: true, force: true });
@@ -307,9 +337,9 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     const report = [`Stacks (controller, worker, CLI): left=${left.join(',')}; right=${right.join(',')}. Bun ${Bun.version}.`,
       ...(startupExcluded ? [`The projection leaves out the startup search status frame (${STARTUP_SEARCH_STATUS.reason}); its publication is pinned by ${STARTUP_SEARCH_STATUS.pinnedBy.join(' and ')}.`] : []),
       '',
-      '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | Partial stack files | Files with no compared launch | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both | Traced tests | Files with open trace regressions | Open trace regressions | New or stale trace regressions |',
-      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
-    await writeSuiteReport(repoRoot, report, selectors, values.report, values.evidence);
+      '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | Partial stack files | Files with no compared launch | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both | Traced tests | Files with open trace regressions | Open trace regressions | New or stale trace regressions | Files classified unstable-original | Unstable original trace titles |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
+    await writeSuiteReport(repoRoot, report, selectors, values.report, evidence);
     console.log(report.trimEnd());
     return different ? 1 : 0;
   } catch (error) {
