@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-test-support = []
+test-support = ["garcon-base/test-support"]
 
 [dependencies]
 futures.workspace = true

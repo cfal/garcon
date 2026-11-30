@@ -9,7 +9,11 @@ use garcon_contract::pull_request_reviews::{
 };
 use garcon_contract::queue_state::QueuePauseKind;
 use garcon_execution::command_ledger::{InterruptionReason, LedgerAcceptInput};
-use garcon_execution::turn_identity::TurnIdentity;
+use garcon_execution::{
+    event_bus::TurnEventMetadata,
+    listener_dispatch::ListenerWork,
+    turn_identity::{TurnCommandType, TurnIdentity},
+};
 use garcon_ledger::{contracts::transcript_view_id, store::StageViewInput};
 use garcon_stores::pull_request_reviews::store::{
     PullRequestReviewStore, StoredRepository, StoredRun,
@@ -29,7 +33,7 @@ use super::{
 };
 use crate::{
     attention_tracker::original_event_wiring::StartupAttentionProbe,
-    telegram::original_event_wiring::RecordingTelegram,
+    chat_surface::StartedChatSurface, telegram::original_event_wiring::RecordingTelegram,
 };
 use garcon_interface::producer::{
     AgentFinalResponse, AgentProducerControlEvent, AgentRunFailureDetail, AgentRunOutcome,
@@ -762,10 +766,210 @@ fn assert_failed_before_a_ledger_run(fixture: &Fixture, content: &str) {
     assert_eq!(fixture.provider.start_count.get(), 0);
     let rows = fixture.store.current_rows(CHAT).unwrap();
     assert!(
-        matches!(rows.as_slice(), [row] if matches!(&row.data,
-        LedgerRowData::UserInput { detail } if detail.message.content == content)),
+        matches!(rows.last().map(|row| &row.data),
+        Some(LedgerRowData::UserInput { detail }) if detail.message.content == content),
         "{rows:?}"
     );
+    assert!(
+        matches!(
+            &rows[..rows.len() - 1],
+            [] | [LedgerRow {
+                data: LedgerRowData::Session { .. },
+                ..
+            }]
+        ),
+        "{rows:?}"
+    );
+}
+
+async fn assert_error_in_list_and_snapshot(fixture: &Fixture) {
+    let list = api(fixture, "GET", "chats", Value::Null).await;
+    let chat = list["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == CHAT)
+        .unwrap();
+    assert_eq!(chat["activityStatus"], "error", "{chat}");
+    let snapshot = api(
+        fixture,
+        "GET",
+        &format!("chats/snapshot?chatId={CHAT}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(snapshot["chat"]["activityStatus"], "error", "{snapshot}");
+}
+
+#[tokio::test]
+async fn publishes_pre_run_failures_through_list_snapshot_and_websocket_while_startup_repair_is_held()
+ {
+    LocalSet::new()
+        .run_until(async {
+            for from_agent in [true, false] {
+                let (release, held) = oneshot::channel();
+                StartedChatSurface::hold_next_startup_repair(held);
+                let (fixture, project) = project_fault_fixture().await;
+                timeout(WAIT, async {
+                    let mut browser = browser(&fixture).await;
+                    let repair = fixture.controller.chats().startup_tasks();
+                    assert!(!repair.is_empty());
+                    let message = "Synthetic pre-run failure";
+                    if from_agent {
+                        let runtime = &fixture.controller.chats().execution.runtime;
+                        let turn = TurnIdentity {
+                            turn_id: Some("agent-pre-run".into()),
+                            client_request_id: Some("agent-pre-run-request".into()),
+                        };
+                        runtime
+                            .coordinator
+                            .reserve_direct_turn(CHAT, &turn)
+                            .unwrap();
+                        runtime
+                            .registry
+                            .events()
+                            .track_turn(
+                                CHAT,
+                                &TurnEventMetadata {
+                                    client_request_id: turn.client_request_id,
+                                    turn_id: turn.turn_id,
+                                    command_type: Some(TurnCommandType::AgentRun),
+                                    ..Default::default()
+                                },
+                            )
+                            .unwrap();
+                        runtime
+                            .registry
+                            .events()
+                            .publish_run_failed(
+                                CHAT,
+                                "agent-pre-run",
+                                &AgentRunFailureDetail {
+                                    code: "INTERNAL_ERROR".into(),
+                                    message: Some(message.into()),
+                                },
+                                None,
+                            )
+                            .await;
+                    } else {
+                        project.failure.set(Some((message, false)));
+                        submit_direct(&fixture, "Synthetic failed input").await;
+                    }
+                    let activity = loop {
+                        let event = browser.next_matching(&["chat-activity-updated"]).await;
+                        if event["activityStatus"] == "error" {
+                            break event;
+                        }
+                    };
+                    assert_eq!(activity["chatId"], CHAT);
+                    assert!(
+                        fixture
+                            .store
+                            .current_rows(CHAT)
+                            .unwrap()
+                            .iter()
+                            .all(|row| !matches!(row.data, LedgerRowData::RunEnded { .. }))
+                    );
+                    assert_error_in_list_and_snapshot(&fixture).await;
+                    assert!(!repair.is_empty());
+                    release.send(()).unwrap();
+                    while !repair.is_empty() {
+                        tokio::task::yield_now().await;
+                    }
+                    assert_error_in_list_and_snapshot(&fixture).await;
+                })
+                .await
+                .unwrap();
+                fixture.close().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn notifies_after_a_direct_queued_or_offline_dispatch_fails_before_a_ledger_run_begins() {
+    LocalSet::new()
+        .run_until(async {
+            for (queued, offline, resuming) in [
+                (false, false, false),
+                (true, false, false),
+                (false, true, false),
+                (false, false, true),
+                (true, false, true),
+            ] {
+                let script = RecordingTelegram::install();
+                let (fixture, project) = project_fault_fixture().await;
+                if resuming {
+                    fixture
+                        .store
+                        .append(
+                            CHAT,
+                            &fixture.view,
+                            &[LedgerRowDraft {
+                                at: AT.into(),
+                                provider_meta: None,
+                                data: LedgerRowData::Session { detail: session() },
+                            }],
+                        )
+                        .unwrap();
+                }
+                timeout(WAIT, async {
+                    configure_telegram(&fixture, &script).await;
+                    let runtime = &fixture.controller.chats().execution.runtime;
+                    let order = Rc::new(RefCell::new(Vec::new()));
+                    let _input = runtime.registry.subscribe_transcript_commits(Rc::new({
+                        let order = order.clone();
+                        move |commit| {
+                            if let garcon_ledger::service::TranscriptCommitEvent::Rows {
+                                rows, ..
+                            } = commit.as_ref()
+                                && rows
+                                    .iter()
+                                    .any(|row| matches!(row.data, LedgerRowData::UserInput { .. }))
+                            {
+                                order.borrow_mut().push("input");
+                            }
+                            ListenerWork::Synchronous(Ok(()))
+                        }
+                    }));
+                    let _failure = runtime.coordinator.on_turn_failed({
+                        let order = order.clone();
+                        move |_, _, _| {
+                            order.borrow_mut().push("failure");
+                            Ok(())
+                        }
+                    });
+                    let error = "Synthetic source unavailable";
+                    project.failure.set(Some((error, offline)));
+                    if queued {
+                        enqueue(&fixture, "failed input").await;
+                        fixture.execution().trigger_drain(CHAT).await.unwrap();
+                    } else {
+                        submit_direct(&fixture, "Synthetic failed input").await;
+                    }
+                    fixture.execution().wait_for_dispatches().await.unwrap();
+                    fixture.execution().wait_for_execution_owners().await;
+                    fixture
+                        .ledger
+                        .capture_after_commit_dispatch(CHAT, || ())
+                        .await;
+                    assert_eq!(
+                        *order.borrow(),
+                        ["input", "failure"],
+                        "queued={queued} offline={offline} resuming={resuming}"
+                    );
+                    assert_first_failure(&script, "Synthetic failed input", error).await;
+                    assert!(!fixture.execution().owns_execution(CHAT));
+                    assert_eq!(project.resolve_count.get(), 1);
+                    assert_failed_before_a_ledger_run(&fixture, "Synthetic failed input");
+                })
+                .await
+                .unwrap();
+                fixture.close().await;
+                assert_eq!(script.count(), 1);
+            }
+        })
+        .await;
 }
 
 #[tokio::test]

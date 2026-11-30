@@ -909,3 +909,103 @@ async fn discarding_a_dequeue_preserves_earlier_dispatch_receipts_without_adding
     assert!(after.entries.is_empty());
     assert_eq!(after.recently_dispatched, before.recently_dispatched);
 }
+
+#[tokio::test]
+async fn tlv5_l04_03_dequeue_composes_and_removes_the_entry_in_one_poll() {
+    tokio::task::LocalSet::new()
+        .run_until(dequeue_composes_and_removes_the_entry_in_one_poll())
+        .await;
+}
+
+async fn dequeue_composes_and_removes_the_entry_in_one_poll() {
+    use garcon_contract::chat_types::UserMessage;
+    use garcon_ledger::{
+        contracts::{LedgerUserInputDetail, transcript_view_id},
+        service::{AppendInput, TranscriptLedgerService},
+        store::{InitializeViewInput, TranscriptLedgerStore},
+    };
+
+    let harness = Harness::new();
+    let control = &harness.operations;
+    let root = tempfile::tempdir().unwrap();
+    let store = Rc::new(
+        TranscriptLedgerStore::new(root.path().to_str().unwrap(), Default::default()).unwrap(),
+    );
+    let view = transcript_view_id("dequeue-view").unwrap();
+    store
+        .initialize_current_view(
+            "chat",
+            InitializeViewInput {
+                view_id: Some(view.clone()),
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .unwrap();
+    let service = TranscriptLedgerService::new(store.clone(), Default::default());
+    let detail = |id: &str, content: &str| LedgerUserInputDetail {
+        client_message_id: Some(id.into()),
+        message: UserMessage {
+            timestamp: "2030-01-01T00:00:00.000Z".into(),
+            content: content.into(),
+            images: None,
+            presentation: None,
+            metadata: None,
+        },
+        attachments: vec![],
+        steer: false,
+        preamble_boundary: None,
+        preamble_prefix_receipt: None,
+    };
+    fn input<'a>(
+        view: &'a garcon_ledger::contracts::TranscriptViewId,
+        detail: &'a LedgerUserInputDetail,
+    ) -> AppendInput<'a> {
+        AppendInput {
+            view_id: view,
+            detail,
+            excluded_ordinals: None,
+            preamble_boundary: None,
+            preambles: &[],
+        }
+    }
+    let open = service
+        .append_input_and_compose("chat", input(&view, &detail("open", "Unanswered input")))
+        .unwrap();
+    control
+        .create("chat", &create_input("queued-id", vec![]), None)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .find_submission_row("chat", &view, "queued-id")
+            .unwrap()
+            .is_none()
+    );
+
+    let mut dequeue = std::pin::pin!(control.dequeue_next_turn("chat", |entry| {
+        let DequeuedTurnInput::User { entry } = entry else {
+            panic!("expected a user entry")
+        };
+        let result = service.append_queued_input_and_compose(
+            "chat",
+            input(&view, &detail(&entry.id, &entry.content)),
+        )?;
+        assert!(result.inserted);
+        Ok(DequeuedTurnAdmission::Inserted)
+    }));
+    let std::task::Poll::Ready(dequeued) = futures::poll!(&mut dequeue) else {
+        panic!("dequeue yielded between the ready lock and the committed transition");
+    };
+    let dequeued = dequeued.unwrap().unwrap();
+    assert!(dequeued.control.entries.is_empty());
+    assert!(harness.ports.repository.load("chat").entries.is_empty());
+    let durable = store
+        .find_submission_row("chat", &view, "queued-id")
+        .unwrap()
+        .unwrap();
+    let prepared = service
+        .take_prepared_input("chat", Some("queued-id"))
+        .unwrap();
+    assert_eq!(prepared.prompt, [open.input.clone(), durable]);
+}
