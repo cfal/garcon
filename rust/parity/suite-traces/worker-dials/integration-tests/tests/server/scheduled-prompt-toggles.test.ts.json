@@ -142,6 +142,63 @@
           }
         ]
       }
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed"
+        ],
+        [
+          null,
+          "scheduled-prompts-invalidated",
+          "created"
+        ],
+        [
+          null,
+          "scheduled-prompts-invalidated",
+          "updated"
+        ]
+      ],
+      "2": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "scheduled-prompts-invalidated",
+          "updated"
+        ]
+      ]
     }
   }
 }
