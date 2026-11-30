@@ -606,6 +606,79 @@ test('[TLV5-SEARCH.10-GATE-05] compact prefix retains near-cap client headroom',
   }
 }, 180_000);
 
+async function verifyMountedCompactPrefix(name: string, {
+  chatCount, rowsPerChat, bodyBytes, hardBudgetMs, sampleBudgetMs, quantile,
+}: {
+  chatCount: number;
+  rowsPerChat: number;
+  bodyBytes: number;
+  hardBudgetMs: number;
+  sampleBudgetMs: number;
+  quantile: number;
+}): Promise<void> {
+  await withIntegrationFixture(name, async (fixture) => {
+    const tier = {
+      ...SEARCH_CORPUS_TIER_M,
+      denseChats: chatCount,
+      denseRowsPerChat: rowsPerChat,
+      maxChatRows: rowsPerChat,
+      sparseChats: 0,
+      bodyBytes,
+      phraseDecoy: false,
+    };
+    const corpus = await createSearchCorpusChats(fixture, tier);
+    await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+    await fixture.restartGarcon({
+      async beforeStart() {
+        const totals = await bulkAppendCorpusRows(fixture.dirs.workspace, corpus, tier);
+        expect(totals.rows).toBe(chatCount * rowsPerChat);
+        await rm(join(fixture.dirs.workspace, 'transcript-search'), { recursive: true, force: true });
+      },
+    });
+    const ready = await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: BUILD_BUDGET_MS });
+    expect(ready.chats.indexed).toBe(chatCount);
+    expect(ready.backlogRows).toBe(0);
+
+    const request = { query: corpus.secondaryMarkerTerm, mode: 'prefix', limit: 500, snippetLimit: 1 } as const;
+    const expectedChats = new Set(corpus.denseChatIds);
+    const samples: number[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      const { status, body, elapsedMs } = await fixture.client.timedSearchChats(request);
+      expect(status).toBe(200);
+      expect(elapsedMs).toBeLessThan(hardBudgetMs);
+      expect(body.mode).toBe('prefix');
+      expect(body.page).toEqual({ offset: 0, limit: 500, total: chatCount, hasMore: true, nextOffset: 500 });
+      expect(body.index.resultsTruncated).toBe(false);
+      expect(body.results).toHaveLength(500);
+      expect(new Set(body.results.map(({ chatId }) => chatId)).size).toBe(500);
+      expect(body.results.every(({ chatId, snippets }) =>
+        expectedChats.has(chatId) && snippets.length === 1 && snippets[0]!.text.includes(corpus.secondaryMarkerTerm),
+      )).toBe(true);
+      const hit = body.results[0]!;
+      const page = await fixture.client.getMessages(hit.chatId);
+      expect(page.transcriptViewId).toBe(hit.transcriptViewId);
+      expect(page.messages.some(({ ordinal }) => ordinal === hit.snippets[0]!.ordinal)).toBe(true);
+      samples.push(elapsedMs);
+    }
+    expect(percentile(samples, quantile)).toBeLessThan(sampleBudgetMs);
+    expect(fixture.garcon.capturedOutput()).not.toMatch(RESTART_LOG_PATTERN);
+  });
+}
+
+test('[TLV5-SEARCH.10-GATE-06] serves a mounted compact prefix across 525 short ledgers', async () => {
+  await verifyMountedCompactPrefix('mounted-short-prefix', {
+    chatCount: 525, rowsPerChat: 1, bodyBytes: 780,
+    hardBudgetMs: PREFIX_HARD_BUDGET_MS, sampleBudgetMs: SHORT_PREFIX_P95_BUDGET_MS, quantile: 0.95,
+  });
+}, 900_000);
+
+test('[TLV5-SEARCH.10-GATE-07] retains mounted compact prefix headroom across 600 near-cap ledgers', async () => {
+  await verifyMountedCompactPrefix('mounted-near-cap-prefix', {
+    chatCount: 600, rowsPerChat: 3, bodyBytes: 63_950,
+    hardBudgetMs: NEAR_CAP_PREFIX_HARD_BUDGET_MS, sampleBudgetMs: NEAR_CAP_PREFIX_P50_BUDGET_MS, quantile: 0.5,
+  });
+}, 900_000);
+
 test('[TLV5-SEARCH.10-GATE-02] one corrupt ledger degrades only its chat', async () => {
   await withIntegrationFixture('transcript-search-v9-poisoned-ledger', async (fixture) => {
     const corpus = await createSearchCorpusChats(fixture, SEARCH_CORPUS_TIER_S);

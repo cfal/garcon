@@ -497,12 +497,12 @@ test('[TLV5-L07.07-CODEX-SCRIPTED-01] keeps the established Codex source when an
   }
 }, 120_000);
 
-test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PERM.06-CODEX-SCRIPTED-01] fences distinct permission occurrences from real Codex clients', async () => {
+test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.02-CODEX-SCRIPTED-01] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PERM.06-CODEX-SCRIPTED-01] fences distinct permission occurrences from real Codex clients', async () => {
   const environment = await startScriptedCodexTestEnvironment();
   const serverEnvironment = { ...environment.serverEnvironment };
   const protocol = createLiveCodexProtocolProbe(serverEnvironment);
   try {
-    for (const label of ['first', 'second', 'stopped']) {
+    for (const label of ['first', 'second', 'stopped', 'skipped']) {
       const prompt = `Synthetic ${label} Codex approval`;
       environment.model.scriptTurnMatching(`${label} native approval`, request => request.lastUserText === prompt, [{
         type: 'function_call', name: 'request_user_input', call_id: `cts_${label}_approval`,
@@ -518,14 +518,16 @@ test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PE
       environment.model.scriptTurnMatching(`${label} approval response`, request => request.lastUserText === prompt, request => {
         expect(request.functionCallOutputs).toContainEqual({
           callId: `cts_${label}_approval`,
-          output: JSON.stringify({ answers: { mode: { answers: [label === 'first' ? 'Fast' : 'Careful'] } } }),
+          output: JSON.stringify({
+            answers: label === 'skipped' ? {} : { mode: { answers: [label === 'first' ? 'Fast' : 'Careful'] } },
+          }),
         });
         return [codexAssistantMessage(`Synthetic ${label} approval settled`)];
       });
     }
 
     await withIntegrationFixture('codex-ledger-approvals', async (fixture) => {
-      async function openApproval(label: 'first' | 'second' | 'stopped') {
+      async function openApproval(label: 'first' | 'second' | 'stopped' | 'skipped') {
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
         const turn = await fixture.client.startChat(liveCodexStartRequest({
@@ -598,11 +600,45 @@ test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PE
         afterIndex: second.cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
 
+      const skipped = await openApproval('skipped');
+      const skippedResponse = { type: 'ask-user-question-response', outcome: 'skipped' } as const;
+      expect(await fixture.client.sendPermissionDecision({
+        clientRequestId: crypto.randomUUID(),
+        chatId: skipped.chatId,
+        permissionOccurrenceId: skipped.permission.permissionOccurrenceId,
+        control: skipped.control,
+        allow: false,
+        alwaysAllow: false,
+        response: skippedResponse,
+      })).toMatchObject({ status: 'accepted' });
+      expectFinished((await fixture.client.waitForTurnTerminal(skipped.chatId, skipped.turn.turnId!, {
+        afterIndex: skipped.cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+      })).type);
+      expect((await fixture.client.getChatSnapshot(skipped.chatId, 0)).transientFeed.rows).toEqual([]);
+      const skippedPage = await fixture.client.getMessages(skipped.chatId);
+      const skippedLifecycle = skippedPage.messages.filter(({ message }) => message.type.startsWith('permission-'));
+      expect(skippedLifecycle).toHaveLength(2);
+      expect(skippedLifecycle.map(row => row.message)).toMatchObject([
+        { type: 'permission-request', permissionOccurrenceId: skipped.permission.permissionOccurrenceId },
+        {
+          type: 'permission-resolved', permissionOccurrenceId: skipped.permission.permissionOccurrenceId,
+          allowed: false, questionResponse: skippedResponse,
+        },
+      ]);
+      const skippedLive = fixture.client.eventsSince(skipped.cursor).flatMap(event =>
+        event.type === 'chat-messages' && event.chatId === skipped.chatId
+          ? event.messages.filter(({ message }) => message.type === 'permission-resolved').map(({ ordinal }) =>
+            ({ view: event.transcriptViewId, ordinal }))
+          : [],
+      );
+      expect(skippedLive).toEqual([{ view: skippedPage.transcriptViewId, ordinal: skippedLifecycle[1]!.ordinal }]);
+
       const approvals = await protocol.readApprovalRequestDetails();
       expect(approvals.map(entry => entry.method)).toEqual([
         'item/tool/requestUserInput', 'item/tool/requestUserInput', 'item/tool/requestUserInput',
+        'item/tool/requestUserInput',
       ]);
-      expect(new Set(approvals.map(entry => entry.appServerPid)).size).toBe(3);
+      expect(new Set(approvals.map(entry => entry.appServerPid)).size).toBe(4);
       expect(new Set(approvals.map(entry => entry.requestIdDigest)).size).toBe(1);
       for (const entry of [first, second]) {
         const rows = (await fixture.client.getMessages(entry.chatId)).messages.map(item => item.message);

@@ -131,6 +131,108 @@ async fn tlv5_adopt_11_codex_distinguishes_absent_invalid_and_mismatched_rollout
 }
 
 #[tokio::test]
+async fn tlv5_adopt_11_codex_discovers_a_relocated_legacy_rollout_through_the_pinned_cli() {
+    LocalSet::new()
+        .run_until(async {
+            const THREAD: &str = "10000000-0000-4000-8000-000000000021";
+            const OTHER: &str = "10000000-0000-4000-8000-000000000022";
+            const AT: &str = "2026-07-24T00:00:00.000Z";
+            const REPLY: &str = "Synthetic relocated reply";
+
+            let home = tempdir().unwrap();
+            let root = home.path().canonicalize().unwrap();
+            let sessions = root.join("sessions/2026/07/24");
+            tokio::fs::create_dir_all(&sessions).await.unwrap();
+            tokio::fs::write(root.join("config.toml"), "[features]\nplugins = false\n")
+                .await
+                .unwrap();
+            let preferred = root.join("old-rollout.jsonl");
+            let relocated = sessions.join(format!("rollout-2026-07-24T00-00-00-{THREAD}.jsonl"));
+            let lines = [
+                json!({"type":"session_meta","timestamp":AT,"payload":{
+                    "id":THREAD,"timestamp":AT,"cwd":root,"originator":"codex_cli_rs",
+                    "source":"cli","cli_version":"0.171.0","model_provider":"openai"
+                }}),
+                json!({"type":"event_msg","timestamp":AT,"payload":{
+                    "type":"user_message","message":"Synthetic original input",
+                    "images":[],"local_images":[],"text_elements":[]
+                }}),
+                json!({"type":"response_item","timestamp":AT,"payload":{
+                    "type":"message","role":"assistant","content":[{"type":"output_text","text":REPLY}]
+                }}),
+            ];
+            let rollout = lines.iter().map(|line| format!("{line}\n")).collect::<String>();
+            tokio::fs::write(&relocated, rollout).await.unwrap();
+
+            let make_client = Rc::new({
+                let home = root.to_str().unwrap().to_owned();
+                move || Ok(CodexAppServerClient::new(super::pinned::pinned_options(&home)))
+            });
+            let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                Rc::new({
+                    let make_client = make_client.clone();
+                    move |_, _| make_client()
+                }),
+                Rc::new(|| "synthetic-occurrence".into()),
+            ));
+            let codec = Rc::new(PathNativeSessionCodec::new("codex"));
+            let evidence = CodexNativeEvidence {
+                runtime,
+                history: Rc::new(CodexHistoryService {
+                    create_client: make_client,
+                    logger: Rc::new(NoopLogger),
+                }),
+                native_sessions: codec.clone(),
+                logger: Rc::new(NoopLogger),
+            };
+            let request = |thread: &str| AgentHistoryImportRequest {
+                chat: AgentChatReference {
+                    chat_id: "chat".into(),
+                    agent_id: "codex".into(),
+                    agent_session_id: Some(thread.into()),
+                    project_path: root.to_str().unwrap().into(),
+                    model: "synthetic-model".into(),
+                    native_session: codec.encode(PathNativeSessionValue {
+                        path: Some(preferred.to_str().unwrap().into()),
+                        agent_session_id: Some(thread.into()),
+                        model_endpoint_id: None,
+                    }),
+                    carry_over_revision: "synthetic".into(),
+                    native_seed_receipt: None,
+                    settings: AgentSettingsEnvelope {
+                        owner_id: "codex".into(), schema_version: 1, values: json!({}).into(),
+                    },
+                },
+                signal: CancellationToken::new(),
+            };
+            let selected = request(THREAD);
+            let check = tokio::time::timeout(Duration::from_secs(15), async {
+                assert!(evidence.load_legacy(request(OTHER)).await.unwrap().messages.is_empty());
+                assert_eq!(
+                    evidence.runtime.resolve_native_path(Some(THREAD)).await.unwrap().as_deref(),
+                    relocated.to_str(),
+                );
+                write_legacy_rollout(&preferred, OTHER, "Synthetic conflicting reply").await;
+                let error = evidence.load_legacy(selected.clone()).await.unwrap_err();
+                let typed = error.downcast_ref::<AgentIntegrationError>().unwrap();
+                assert_eq!(typed.code, AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE);
+                assert_eq!(typed.details.as_ref().unwrap()["reason"], "thread-mismatch");
+
+                tokio::fs::remove_file(&preferred).await.unwrap();
+                let restored = evidence.load_legacy(selected).await.unwrap();
+                let replies = restored.messages.iter().filter_map(|row| match &row.value {
+                    ChatMessage::Assistant(message) => Some(message.content.as_str()),
+                    _ => None,
+                }).collect::<Vec<_>>();
+                assert_eq!(replies, [REPLY]);
+            }).await;
+            evidence.runtime.shutdown().await;
+            check.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn native_evidence_keeps_pathless_identity_but_fails_closed_for_explicit_load() {
     LocalSet::new()
         .run_until(async {
