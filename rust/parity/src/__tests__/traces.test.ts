@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { remoteBackendsForTrace } from '../../../../integration-tests/support/execution-backend.js';
 import { junitTestIdentity, parseJunit } from '../../compare-junit.js';
 import { PIN } from '../bun-version.js';
 import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, type ExcludedFrames, type Traces } from '../traces.js';
@@ -11,6 +12,16 @@ import type { TraceRecord } from '../trace-sink.js';
 import { namedTracePattern, tracesCli } from '../traces-cli.js';
 import { STARTUP_SEARCH_STATUS, traceGroup } from '../trace-unstable.js';
 import type { Json } from '../wildcard.js';
+
+test('selects one explicit reconnect direction only for a traced remote run', () => {
+  const directions = ['remote-controller-dials', 'remote-executor-dials'] as const;
+  expect(remoteBackendsForTrace({})).toEqual(directions);
+  expect(remoteBackendsForTrace({ GARCON_TEST_TRACE_DIR: 'trace' })).toEqual(directions);
+  for (const direction of directions) {
+    expect(remoteBackendsForTrace({ GARCON_TEST_EXECUTION_BACKEND: direction })).toEqual(directions);
+    expect(remoteBackendsForTrace({ GARCON_TEST_EXECUTION_BACKEND: direction, GARCON_TEST_TRACE_DIR: 'trace' })).toEqual([direction]);
+  }
+});
 
 test('records and compares both remote lanes without falling back to Local', async () => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-trace-lanes-'));

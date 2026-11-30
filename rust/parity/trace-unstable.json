@@ -1,5 +1,11 @@
 [
   {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-scripted-steer-reconnect.test.ts",
+    "test": "a steer queued before the turn can take it reaches that turn across a link outage (remote-executor-dials)",
+    "reason": "Two original Bun 1.4.3 recordings observed six versus seven executors-changed frames on socket 1 after projecting attach-time frames. The live outage and recovery sequence is not reproducible; the test has no golden for this lane."
+  },
+  {
     "suite": "integration-tests/tests/server/fork-run.test.ts",
     "test": "fork-run lifecycle > atomically forks provider context, runs once, and survives restart",
     "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
