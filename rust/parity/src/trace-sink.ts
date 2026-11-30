@@ -37,7 +37,7 @@ const FIXTURE_PATH = /(?:\/[^/\s"'\\?&=#]+)*\/garcon-[\w-]+-[a-zA-Z0-9]{6}\b/g;
 const LOOPBACK = /\b(https?|wss?):\/\/(?:127\.0\.0\.1|localhost):(\d+)\b/g;
 const CHAT_ID = /\b\d{16}\b/g;
 const FIXTURE_PROVIDER = /\bintegration_fake_[a-z0-9_]+_[0-9a-f]{6}\b/g;
-const SCRIPTED_MARKER = /(SCRIPTED_(?:CODEX|OPENCODE_PERMISSION|PI_(?:INTERRUPT|STEER_STOP))_[A-Z_]+)_[0-9a-f]{32}\b/g;
+const SCRIPTED_MARKER = /(SCRIPTED_(?:(?:CODEX|OPENCODE_PERMISSION)_[A-Z_]+|PI_[A-Z0-9_]+))_[0-9a-f]{32}\b/g;
 const LEGACY_SCRIPTED_MARKER = /(SCRIPTED_(?:CLAUDE|OPENCODE_COMPACTION)_[A-Z_]+)_[0-9a-f]{32}\b/g;
 
 export function aliasTraceFixture(kind: FixtureAliasKind, literal: string, ...otherForms: string[]): void {
