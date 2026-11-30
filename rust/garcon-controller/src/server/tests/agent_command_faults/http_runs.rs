@@ -198,7 +198,7 @@ async fn post_run_rejects_a_handoff_before_preparation_when_the_chat_is_not_idle
         .await;
 }
 
-fn handoff_target() -> Value {
+pub(super) fn handoff_target() -> Value {
     json!({"expectedAgentOwnershipEpoch":"synthetic-epoch",
         "target":{"agentId":"codex","model":MODEL,"executorId":"local"},
     })

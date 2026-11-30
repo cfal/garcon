@@ -2,14 +2,14 @@
 
 Build: `garcon-server`
 
-Passed: 13173/13173 cases
-Matched natively: 123/13173 cases
-Matched via fallback: 13050/13173 cases
-Unported: 0/13173 cases
-Blocked by an unported step: 0/13173 cases
-After an unported write: 0/13173 cases
-Mismatching: 0/13173 cases
-Disk snapshots matched: 107/107 scenarios
+Passed: 13225/13225 cases
+Matched natively: 123/13225 cases
+Matched via fallback: 13102/13225 cases
+Unported: 0/13225 cases
+Blocked by an unported step: 0/13225 cases
+After an unported write: 0/13225 cases
+Mismatching: 0/13225 cases
+Disk snapshots matched: 109/109 scenarios
 
 ## Scenarios
 
@@ -47,6 +47,8 @@ Disk snapshots matched: 107/107 scenarios
 | chat-clear-seeded | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
 | chat-controls-seeded | 27/27 | 0/27 | 0 | 0 | 0 | 0 |
 | chat-fork-run | 16/16 | 0/16 | 0 | 0 | 0 | 0 |
+| chat-ledger-handoff | 39/39 | 0/39 | 0 | 0 | 0 | 0 |
+| chat-ledger-native-drift | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
 | chat-order | 33/33 | 0/33 | 0 | 0 | 0 | 0 |
 | chat-parent | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
 | chat-permission-decision | 12/12 | 0/12 | 0 | 0 | 0 | 0 |

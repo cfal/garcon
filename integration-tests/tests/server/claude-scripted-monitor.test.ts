@@ -6,7 +6,7 @@ import type { ChatMessagesMessage } from '../../../common/ws-events.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
-import { LIVE_TURN_TIMEOUT_MS, reloadUntilNativeStableAfterPrompt, waitForVisibleResponse } from '../../support/live-agent.js';
+import { LIVE_TURN_TIMEOUT_MS, reloadUntilNativeHasRows, waitForVisibleResponse } from '../../support/live-agent.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment, type ScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 
@@ -124,7 +124,13 @@ describe('scripted Claude Monitor', () => {
         }
         expect(messagesOfType(live.messages, 'tool-result').find((message) => message.toolId === 'toolu_discover_monitor')?.content)
           .toMatchObject({ items: [{ type: 'tool_reference', tool_name: 'Monitor' }], toolUseResult: { matches: ['Monitor'] } });
-        const reloaded = await reloadUntilNativeStableAfterPrompt(fixture, chatId, 'Synthetic successor input');
+        const reloaded = await reloadUntilNativeHasRows(fixture, chatId, (rows) => {
+          const replies = assistantContents(rows);
+          return assistantContents(live.messages).every((content) => replies.includes(content))
+            && userContents(rows).includes('Synthetic successor input')
+            && messagesOfType(rows, 'claude-tool-search-tool-use').some((row) => row.toolId === 'toolu_discover_monitor')
+            && messagesOfType(rows, 'claude-monitor-tool-use').some((row) => row.toolId === 'toolu_monitor');
+        }, 'the Monitor events, tool calls, and queued successor');
         expect(assistantContents(reloaded.messages)).toEqual(assistantContents(live.messages));
         expect(userContents(reloaded.messages)).toEqual(userContents(live.messages));
         for (const type of ['claude-tool-search-tool-use', 'claude-monitor-tool-use'] as const) {

@@ -10,6 +10,9 @@ use std::{
 use garcon_ledger::sqlite_operations::run_transaction;
 use rusqlite::Connection;
 
+#[path = "architecture/provider_tiers.rs"]
+mod provider_tiers;
+
 #[test]
 fn cts_coverage_lists_every_requirement_exactly_once() {
     let catalog = include_str!("../../../docs/transcript-ledger-v5-cts.md");
@@ -75,31 +78,55 @@ fn cts_coverage_lists_every_requirement_exactly_once() {
     );
 }
 
-fn cts_provider_evidence<'a>(
-    map: &'a str,
-    mapped: &BTreeMap<&str, (&str, bool)>,
-) -> BTreeSet<&'a str> {
+fn provider_evidence_rows(map: &str) -> impl Iterator<Item = [&str; 5]> {
     let (_, table) = map
         .split_once("\n## Provider evidence\n")
         .expect("provider table");
     let (_, table) = table
         .split_once("| --- | --- | --- | --- | --- |\n")
         .expect("provider table header");
+    table
+        .lines()
+        .take_while(|line| line.starts_with('|'))
+        .map(|line| {
+            let row = line
+                .strip_prefix("| `TLV5-")
+                .unwrap_or_else(|| panic!("invalid provider row: {line}"));
+            let [id, provider, tier, evidence, limits] = row
+                .strip_suffix(" |")
+                .unwrap()
+                .split(" | ")
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap_or_else(|_| panic!("invalid provider row: {line}"));
+            [
+                id.strip_suffix('`').unwrap(),
+                provider,
+                tier,
+                evidence,
+                limits,
+            ]
+        })
+}
+
+fn provider_evidence_links(evidence: &str) -> impl Iterator<Item = (&str, &str)> {
+    evidence.split("; ").map(|link| {
+        let (name, target) = link
+            .strip_prefix('[')
+            .and_then(|link| link.strip_suffix(')')?.split_once("]("))
+            .unwrap_or_else(|| panic!("expected a named test link: {link}"));
+        (name, target.split('#').next().unwrap())
+    })
+}
+
+fn cts_provider_evidence<'a>(
+    map: &'a str,
+    mapped: &BTreeMap<&str, (&str, bool)>,
+) -> BTreeSet<&'a str> {
     let mut previous = None;
     let mut rows = BTreeSet::new();
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    for line in table.lines().take_while(|line| line.starts_with('|')) {
-        let row = line
-            .strip_prefix("| `TLV5-")
-            .unwrap_or_else(|| panic!("invalid provider row: {line}"));
-        let [id, provider, tier, evidence, limits] = row
-            .strip_suffix(" |")
-            .unwrap()
-            .split(" | ")
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap_or_else(|_| panic!("invalid provider row: {line}"));
-        let id = id.strip_suffix('`').unwrap();
+    for [id, provider, tier, evidence, limits] in provider_evidence_rows(map) {
         assert!(
             mapped.contains_key(id),
             "unknown provider CTS row: TLV5-{id}"
@@ -124,12 +151,7 @@ fn cts_provider_evidence<'a>(
             !limits.is_empty(),
             "missing provider scope: TLV5-{id}/{provider}"
         );
-        for link in evidence.split("; ") {
-            let (name, target) = link
-                .strip_prefix('[')
-                .and_then(|link| link.strip_suffix(')')?.split_once("]("))
-                .unwrap_or_else(|| panic!("expected a named test link: {link}"));
-            let path = target.split('#').next().unwrap();
+        for (name, path) in provider_evidence_links(evidence) {
             let source = fs::read_to_string(directory.join(path))
                 .unwrap_or_else(|error| panic!("missing provider test file {path}: {error}"));
             let exists = if path.ends_with(".rs") {
@@ -223,6 +245,131 @@ fn tlv5_l11_02_only_an_absent_view_can_enter_genesis_import() {
             !reader.contains(fallback),
             "reader acquired a reconstruction path: {fallback}"
         );
+    }
+}
+
+#[test]
+fn tlv5_l01_04_ordinary_readers_do_not_reach_native_or_private_history() {
+    let reader = include_str!("../src/view_reader.rs");
+    for (surface, source, read) in [
+        (
+            "page",
+            include_str!("../../garcon-http/src/routes/chat_messages.rs"),
+            ".page(",
+        ),
+        (
+            "combined",
+            include_str!("../../garcon-http/src/routes/combined_messages.rs"),
+            ".anchor_page(",
+        ),
+        (
+            "replay",
+            include_str!("../../garcon-http/src/ws/chat_subscribe.rs"),
+            ".replay(",
+        ),
+        (
+            "share",
+            include_str!("../../garcon-http/src/routes/shares.rs"),
+            ".with_stored_snapshot(",
+        ),
+        (
+            "export",
+            include_str!("../../garcon-chats/src/transcript_export/mod.rs"),
+            ".with_stored_snapshot(",
+        ),
+    ] {
+        assert!(
+            source.contains(read),
+            "{surface} no longer uses the ledger read boundary"
+        );
+        for forbidden in [
+            "AgentHistoryImport",
+            "AgentNativeSessionAccess",
+            "legacy_history_import",
+            "native_history_import",
+            "import_native_history_drafts",
+            "load_legacy(",
+            "read_forked_native_history",
+            "garcon_agent_",
+            "garcon_agents_common",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "{surface} can access {forbidden}"
+            );
+            assert!(
+                !reader.contains(forbidden),
+                "view reader can access {forbidden}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tlv5_l12_02_explicit_transcript_operations_dispatch_through_provider_facets() {
+    for (source, required, forbidden) in [
+        (
+            include_str!("../src/service/producer.rs"),
+            &["event: AgentProducerEvent", "AgentProducerEvent::Rows"][..],
+            &[
+                ".legacy_history_import",
+                ".native_history_import",
+                ".forking",
+            ][..],
+        ),
+        (
+            include_str!("../../garcon-execution/src/agent_registry/adoption.rs"),
+            &["integration.legacy_history_import.clone()"][..],
+            &[".native_history_import", ".forking", ".native_sessions"][..],
+        ),
+        (
+            include_str!("../src/adoption.rs"),
+            &["integration.importer", "importer.load("][..],
+            &[".native_history_import", ".forking", ".native_sessions"][..],
+        ),
+        (
+            include_str!("../../garcon-execution/src/transcript_mutation.rs"),
+            &["integration.native_history_import.clone()"][..],
+            &[".legacy_history_import", ".forking", ".native_sessions"][..],
+        ),
+        (
+            include_str!("../src/native_history_seed.rs"),
+            &["dyn AgentHistoryImport", "input.importer.load("][..],
+            &[".legacy_history_import", ".forking", ".native_sessions"][..],
+        ),
+        (
+            include_str!("../../garcon-chats/src/native_activity.rs"),
+            &["dyn AgentNativeActivityProbe", "probe.last_activity("][..],
+            &[
+                ".legacy_history_import",
+                ".native_history_import",
+                ".forking",
+            ][..],
+        ),
+        (
+            include_str!("../../garcon-execution/src/runtime_router/fork.rs"),
+            &["&integration.forking", "let outcome = forking", ".fork("][..],
+            &[
+                ".legacy_history_import",
+                ".native_history_import",
+                ".native_sessions",
+            ][..],
+        ),
+        (
+            include_str!("../../garcon-execution/src/fork_native_history_reader.rs"),
+            &["&integration.native_history_import", "self.history.load("][..],
+            &[".legacy_history_import", ".forking", ".native_sessions"][..],
+        ),
+    ] {
+        for marker in required {
+            assert!(source.contains(marker), "Missing typed dispatch {marker}");
+        }
+        for marker in forbidden {
+            assert!(
+                !source.contains(marker),
+                "Transcript operation crossed facet {marker}"
+            );
+        }
     }
 }
 
