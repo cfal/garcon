@@ -95,7 +95,7 @@ async fn pair(
     let controller = link(LinkRole::Controller, secret);
     let (_worker_sessions, mut worker_sessions) = sessions(&worker);
     let (_controller_sessions, mut controller_sessions) = sessions(&controller);
-    let address = worker.listen(0, "0.0.0.0", None).await.unwrap();
+    let address = worker.listen(0, "127.0.0.1", None).await.unwrap();
     controller.dial(&address).unwrap();
     let controller_connection = controller_sessions.recv().await.unwrap();
     let worker_connection = worker_sessions.recv().await.unwrap();
@@ -730,6 +730,7 @@ async fn forwards_correlated_question_replies_unchanged_through_both_input_route
     }).await;
 }
 
+// The fixture checks Unix permission bits, not Windows ACLs.
 #[cfg(unix)]
 #[tokio::test]
 async fn existing_shared_readable_directories_retain_their_modes_while_runtime_files_stay_private()
