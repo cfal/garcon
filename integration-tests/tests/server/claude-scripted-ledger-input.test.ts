@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseAgentTurnReceipt } from '../../../common/agent-turn-receipt.js';
 import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { observeCurrentLedger, type ObservedLedgerRow } from '../../support/ledger-observations.js';
@@ -30,6 +31,49 @@ function assertInput(rows: ObservedLedgerRow[], clientMessageId: string, content
     clientMessageId, steer, message: { type: 'user-message', content },
   });
 }
+
+test('reports a missing Claude executable on the receipt, broadcast, and ledger', async () => {
+  const binary = 'garcon-absent-claude-940cc3';
+  const error = `Executable not found in $PATH: "${binary}"`;
+  await withIntegrationFixture('claude-missing-executable', async (fixture) => {
+    const { client, executionDirs } = fixture;
+    const chatId = fixture.newChatId();
+    const initial = await client.startDirectChat({
+      chatId, projectPath: executionDirs.project,
+      content: 'Synthetic predecessor input.', agent: fixture.directAgents.anthropic,
+    });
+    expect((await client.waitForTurnTerminal(chatId, initial.turnId)).type).toBe('agent-run-finished');
+    const { chat } = await client.getChatSnapshot(chatId, 0);
+    await client.post('/api/v1/chats/agent-handoff', {
+      chatId, clientRequestId: crypto.randomUUID(),
+      handoff: {
+        expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch,
+        target: { agentId: 'claude', model: 'sonnet' },
+      },
+    });
+
+    const cursor = client.markEvents();
+    const run = liveClaudeRunRequest({ chatId, command: 'Synthetic input after handoff.' });
+    const accepted = await client.runChat(run);
+    expect(await client.waitForTurnTerminal(chatId, accepted.turnId, {
+      afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+    })).toMatchObject({
+      type: 'agent-run-failed', clientRequestId: run.clientRequestId, error,
+    });
+    const receipt = parseAgentTurnReceipt(await client.get(
+      `/api/v1/chats/turn-receipt?chatId=${chatId}&turnId=${accepted.turnId}`,
+    ));
+    expect(receipt).toMatchObject({
+      state: 'failed', clientRequestId: run.clientRequestId, errorCode: 'INTERNAL_ERROR', error,
+    });
+    const terminals = observeCurrentLedger(ledgerPath(fixture, chatId))
+      .filter((row) => row.kind === 'run-ended').map(value);
+    expect(terminals).toMatchObject([
+      { outcome: 'finished' },
+      { outcome: 'failed', origin: 'provider', error: { code: 'PROVIDER_FAILURE', message: error } },
+    ]);
+  }, { serverEnvironment: { CLAUDE_BINARY: binary, ANTHROPIC_BASE_URL: 'http://127.0.0.1:1' } });
+});
 
 test('[TLV5-L04.01-CLAUDE-SCRIPTED-01] [TLV5-L05.01-CLAUDE-SCRIPTED-01] [TLV5-L06.02-CLAUDE-SCRIPTED-01] commits input before Claude starts and orders the session and turn rows', async () => {
   const { model, serverEnvironment, dispose } = await startScriptedClaudeTestEnvironment();

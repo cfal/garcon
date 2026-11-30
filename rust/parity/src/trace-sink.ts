@@ -4,6 +4,7 @@ import { parseTerminalStreamServerMessage, terminalIdForMessage } from '../../..
 import { contractHeaders, decodeBody, textOrBytes, type CapturedBody } from './capture.js';
 import { normalizeBody, normalizeValue, type Normalization } from './normalize.js';
 import { currentTraceTest, type TraceTest } from './trace-context.js';
+import type { FixtureAliasKind, FixtureTraceAlias } from './trace-literals.js';
 import { traceGroup } from './trace-unstable.js';
 import { isObject, type Json } from './wildcard.js';
 
@@ -16,6 +17,7 @@ export interface TraceRecord {
   group?: string;
   socket?: number;
   afterControllerRestart?: true;
+  fixtureAliases?: readonly FixtureTraceAlias[];
   value: Json;
 }
 
@@ -29,7 +31,7 @@ const FIXTURE_PATH = /(?:\/[^/\s"'\\?&=#]+)*\/garcon-[\w-]+-[a-zA-Z0-9]{6}\b/g;
 const LOOPBACK = /\b(https?|wss?):\/\/(?:127\.0\.0\.1|localhost):(\d+)\b/g;
 const CHAT_ID = /\b\d{16}\b/g;
 const FIXTURE_PROVIDER = /\bintegration_fake_[a-z0-9_]+_[0-9a-f]{6}\b/g;
-const SCRIPTED_MARKER = /(SCRIPTED_(?:CLAUDE|OPENCODE_COMPACTION)_[A-Z_]+)_[0-9a-f]{32}\b/g;
+const SCRIPTED_MARKER = /(SCRIPTED_(?:CLAUDE|CODEX|OPENCODE_(?:COMPACTION|PERMISSION)|PI_(?:INTERRUPT|STEER_STOP))_[A-Z_]+)_[0-9a-f]{32}\b/g;
 const REPLY_TYPES = new Set([
   'chat-subscribed', 'chat-reload-progress', 'chat-reloaded', 'client-request-error', 'reconnect-state', 'ws-pong',
 ]);
@@ -41,6 +43,15 @@ function dynamicValue(test: TraceTest, kind: string, id: string): string {
   const placeholder = `{{${kind}${[...test.ids.keys()].filter((entry) => entry.startsWith(`${kind}:`)).length + 1}}}`;
   test.ids.set(key, placeholder);
   return placeholder;
+}
+
+export function aliasTraceFixture(kind: FixtureAliasKind, literal: string, ...otherForms: string[]): void {
+  const test = currentTraceTest();
+  if (!test || !literal) return;
+  const replacement = dynamicValue(test, kind, literal);
+  for (const form of [literal, ...otherForms]) {
+    test.fixtureAliases.set(form, { kind, literal: form, replacement });
+  }
 }
 
 function traceNormalization(test: TraceTest, value: Json, origin: string, token: string | null, now: Date): Normalization {
@@ -62,7 +73,7 @@ function traceNormalization(test: TraceTest, value: Json, origin: string, token:
   for (const [marker, label] of text.matchAll(SCRIPTED_MARKER)) carried.set(marker, `${label}_{{marker}}`);
   const localDay = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
   const days = [...new Set([now.toISOString().slice(0, 10), localDay])].map((day) => [day, '{{today}}'] as const);
-  return { carried: [...carried].sort(([left], [right]) => right.length - left.length), days };
+  return { carried: [...carried].sort(([left], [right]) => right.length - left.length), days, fixtureAliases: [...test.fixtureAliases.values()] };
 }
 
 function sanitize(body: CapturedBody, redact: (value: Json) => Json): CapturedBody {
@@ -181,7 +192,8 @@ export class ClientTrace {
       write(this.directory, test, replyTest
         ? { order, stream: 'replies', value }
         : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), socket, value,
-            ...(afterControllerRestart ? { afterControllerRestart: true } : {}) });
+            ...(afterControllerRestart ? { afterControllerRestart: true } : {}),
+            ...(type === 'terminal-attached' && test.fixtureAliases.size ? { fixtureAliases: extra.fixtureAliases } : {}) });
     };
   }
 }

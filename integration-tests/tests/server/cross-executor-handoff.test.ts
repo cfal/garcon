@@ -7,8 +7,9 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 
-for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
   test(`promptless executor handoff persists and retargets project services before any send (${backend})`, async () => {
     await withIntegrationFixture(`immediate-executor-handoff-${backend}`, async (fixture) => {
       const { client, directAgents, dirs, executionDirs } = fixture;

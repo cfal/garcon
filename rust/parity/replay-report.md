@@ -2,14 +2,14 @@
 
 Build: `garcon-server`
 
-Passed: 13225/13225 cases
-Matched natively: 123/13225 cases
-Matched via fallback: 13102/13225 cases
-Unported: 0/13225 cases
-Blocked by an unported step: 0/13225 cases
-After an unported write: 0/13225 cases
-Mismatching: 0/13225 cases
-Disk snapshots matched: 109/109 scenarios
+Passed: 13238/13238 cases
+Matched natively: 123/13238 cases
+Matched via fallback: 13115/13238 cases
+Unported: 0/13238 cases
+Blocked by an unported step: 0/13238 cases
+After an unported write: 0/13238 cases
+Mismatching: 0/13238 cases
+Disk snapshots matched: 111/111 scenarios
 
 ## Scenarios
 
@@ -105,6 +105,7 @@ Disk snapshots matched: 109/109 scenarios
 | settings-shell | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
 | shared-representations | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
 | shares-export | 33/33 | 0/33 | 0 | 0 | 0 | 0 |
+| shell-command-surrogate | 4/4 | 0/4 | 0 | 0 | 0 | 0 |
 | snippets-count-limit | 50/50 | 0/50 | 0 | 0 | 0 | 0 |
 | snippets-seeded | 216/216 | 0/216 | 0 | 0 | 0 | 0 |
 | snippets-size-limits | 31/31 | 0/31 | 0 | 0 | 0 | 0 |
@@ -121,6 +122,7 @@ Disk snapshots matched: 109/109 scenarios
 | tickets-surrogates | 14/14 | 0/14 | 0 | 0 | 0 | 0 |
 | tickets | 980/980 | 0/980 | 0 | 0 | 0 | 0 |
 | usage | 283/283 | 0/283 | 0 | 0 | 0 | 0 |
+| validator-surrogates | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
 | websocket-session | 33/33 | 0/33 | 0 | 0 | 0 | 0 |
 | workspace-seeded | 66/66 | 0/66 | 0 | 0 | 0 | 0 |
 | workspace | 539/539 | 0/539 | 0 | 0 | 0 | 0 |

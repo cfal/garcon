@@ -55,12 +55,12 @@ use garcon_ledger::{
 };
 use remote_faults::{
     AGENT, Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,
-    in_both_directions_with_grace, in_both_directions_with_provider,
+    context_for_chat, in_both_directions_with_grace, in_both_directions_with_provider,
     in_both_directions_with_restarts, mark, start,
 };
 use serde_json::json;
 use tokio::{
-    sync::{Notify, oneshot},
+    sync::{Notify, mpsc, oneshot},
     time::{Instant, advance, sleep_until},
 };
 use tokio_util::sync::CancellationToken;
@@ -125,6 +125,7 @@ impl ExecutionIntegrationDirectory for Ports {
 #[derive(Default)]
 struct Decision {
     uncertain: bool,
+    occurrence: Option<String>,
     calls: RefCell<Vec<bool>>,
     done: Notify,
 }
@@ -132,7 +133,7 @@ struct Decision {
 #[async_trait(?Send)]
 impl RuntimePermissionResponse for Decision {
     fn permission_occurrence_id(&self) -> &str {
-        OCCURRENCE
+        self.occurrence.as_deref().unwrap_or(OCCURRENCE)
     }
     async fn respond(&self, decision: PermissionDecisionPayload) -> ExecutorResult<()> {
         self.calls.borrow_mut().push(decision.allow);
@@ -721,6 +722,99 @@ async fn production_reconnect_grace_keeps_permission_pending_until_three_hours()
         native.end(0, RUN.into());
         fixture.round_trip().await;
         assert_eq!(permission.rows(), fenced);
+    }).await;
+}
+}
+
+remote_fault_test! {
+async fn repeated_remote_retirement_releases_permissions_and_bindings_without_disturbing_a_peer() {
+    in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {
+        let integration = fixture.integration().await;
+        let (send_permissions, mut permissions) = mpsc::unbounded_channel();
+        let (send_rows, mut row_batches) = mpsc::unbounded_channel();
+        let _observe = Subscription::new(integration.producers.subscribe(Rc::new(move |note| {
+            match note.event {
+                AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
+                    run_id, permission: AgentProducerPermission::Requested { decision, .. },
+                }) => send_permissions.send((note.binding, run_id, decision.response)).unwrap(),
+                AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows { rows }) => {
+                    send_rows.send((note.binding, rows)).unwrap();
+                }
+                _ => {}
+            }
+            Ok(())
+        })));
+        let request = serde_json::from_value::<AgentRequestedPermission>(json!({
+            "kind":"requested", "permissionOccurrenceId":OCCURRENCE,
+            "requestedTool":{"type":"bash-tool-use","timestamp":"2026-01-01T00:00:00.000Z",
+                "toolId":"synthetic-tool","command":"pwd"}, "options":[],
+        })).unwrap();
+        let offer = |index, run: &str, decision: Rc<Decision>| {
+            let mut request = request.clone();
+            let AgentRequestedPermission::Requested { permission_occurrence_id, .. } = &mut request;
+            *permission_occurrence_id = decision.permission_occurrence_id().into();
+            native.publish(index, AgentRuntimeEvent::Permission {
+                run_id: run.into(),
+                lifecycle: AgentProviderPermissionLifecycle::Requested(request),
+                decision: Some(decision),
+            });
+        };
+        let allow = |response| AgentPermissionRespondRequest {
+            response,
+            decision: PermissionDecisionPayload { allow: true, always_allow: None, response: None },
+        };
+
+        let peer = context_for_chat(&integration, &fixture.project, CHAT, RUN).await;
+        let peer_binding = peer.producer_binding.clone();
+        integration.execution.start(start(peer), None).await.unwrap();
+        let peer_decision = Rc::new(Decision::default());
+        offer(0, RUN, peer_decision.clone());
+        let (binding, run, peer_response) = permissions.recv().await.unwrap();
+        assert_eq!(binding, peer_binding);
+        assert_eq!(run, RUN);
+        assert_eq!(fixture.relay_binding_count(), 1);
+
+        for index in 1..=16 {
+            mark(format!("retiring remote source {index} of 16"));
+            let run = format!("synthetic-retired-run-{index}");
+            let chat = (1_783_725_900_000_000_u64 + index as u64).to_string();
+            let context = context_for_chat(&integration, &fixture.project, &chat, &run).await;
+            let binding = context.producer_binding.clone();
+            integration.execution.start(start(context), None).await.unwrap();
+            let decision = Rc::new(Decision {
+                occurrence: Some(format!("11111111-1111-4111-8111-{index:012}")),
+                ..Default::default()
+            });
+            let callback = Rc::downgrade(&decision);
+            offer(index, &run, decision.clone());
+            let (observed, observed_run, response) = permissions.recv().await.unwrap();
+            assert_eq!(observed, binding);
+            assert_eq!(observed_run, run);
+            assert_eq!(fixture.relay_binding_count(), 2);
+            drop(decision);
+            assert!(callback.upgrade().is_some());
+
+            integration.producers.close(binding, None).await.unwrap();
+            assert_eq!(fixture.relay_binding_count(), 1);
+            assert!(callback.upgrade().is_none());
+            let stale = integration.permissions.respond(allow(response), None).await.unwrap_err();
+            assert_eq!(as_agent_call_error(stale.as_ref()).unwrap().code, AgentIntegrationErrorCode::STALE_RESOURCE);
+            native.publish(index, AgentRuntimeEvent::Rows { rows: vec![assistant_row("Synthetic retired source")] });
+            fixture.round_trip().await;
+            assert!(row_batches.try_recv().is_err());
+            assert!(peer_decision.calls.borrow().is_empty());
+            assert_eq!(native.aborts.get(), index);
+        }
+
+        integration.permissions.respond(allow(peer_response), None).await.unwrap();
+        assert_eq!(peer_decision.calls.borrow().as_slice(), [true]);
+        let expected = vec![assistant_row("Synthetic surviving source")];
+        native.publish(0, AgentRuntimeEvent::Rows { rows: expected.clone() });
+        assert_eq!(row_batches.recv().await.unwrap(), (peer_binding.clone(), expected));
+        native.end(0, RUN.into());
+        integration.producers.close(peer_binding, None).await.unwrap();
+        assert_eq!(fixture.relay_binding_count(), 0);
+        assert_eq!(native.aborts.get(), 16);
     }).await;
 }
 }

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { TerminalMetadata, TerminalOutputChunk, TerminalStreamServerMessage } from '../../../../common/terminal.js';
 import type { TraceRecord } from '../trace-sink.js';
+import type { FixtureTraceAlias } from '../trace-literals.js';
 import { traceGroup } from '../trace-unstable.js';
 import { compareTraces, groupTrace } from '../traces.js';
 import type { Json } from '../wildcard.js';
@@ -26,12 +27,17 @@ function status(latestOutputSequence: number, processStatus: TerminalMetadata['p
   return { type: 'terminal-status', attachmentId: 'attach1', terminal: { ...metadata, latestOutputSequence, processStatus } };
 }
 
-function trace(...frames: TerminalStreamServerMessage[]) {
+function traceWithAliases(fixtureAliases: readonly FixtureTraceAlias[], ...frames: TerminalStreamServerMessage[]) {
   const records = frames.map((frame, order): TraceRecord => ({
     test: 'terminal', order, socket: 1, stream: 'broadcasts', group: traceGroup(null, frame.type),
     value: JSON.parse(JSON.stringify(frame)) as Json,
+    ...(frame.type === 'terminal-attached' ? { fixtureAliases } : {}),
   }));
   return new Map([[suite, groupTrace(records, true)]]);
+}
+
+function trace(...frames: TerminalStreamServerMessage[]) {
+  return traceWithAliases([], ...frames);
 }
 
 test('compares the same terminal bytes across replay and live output chunkings', () => {
@@ -43,6 +49,31 @@ test('compares the same terminal bytes across replay and live output chunkings',
   });
 });
 
+test('aliases registered terminal literals after joining chunks without changing other bytes', () => {
+  const aliases = (cli: string, root: string, fence: string): FixtureTraceAlias[] => [
+    { kind: 'cliExecutable', literal: cli, replacement: '{{cliExecutable1}}' },
+    { kind: 'fixtureRoot', literal: root, replacement: '{{fixtureRoot1}}' },
+    { kind: 'terminalFence', literal: fence, replacement: '{{terminalFence1}}' },
+  ];
+  const original = traceWithAliases(aliases("'/test/bun' '/project/main.ts'", '/test/first', 'fixture-fence-1'),
+    attached([]), output(1, "'/test/bun' '/project/main.ts' --cwd /test/first/project\r\nfixture-fence-1\r\n"), status(1));
+  const rust = traceWithAliases(aliases("'/test/bin/garcon-cli'", '/test/second', 'fixture-fence-2'),
+    attached([{ sequence: 1, data: "'/test/bin/garcon" }]), output(2, "-cli' --cwd /test/sec"),
+    output(3, 'ond/project\r\nfixture-fence-2\r\n'), status(3));
+  expect(compareTraces(original, rust).problems).toEqual([]);
+  expect(rust.get(suite)?.terminal).toMatchObject({
+    broadcasts: { [traceGroup(null, 'terminal-attached')]: { 1: [
+      { output: { data: '{{cliExecutable1}} --cwd {{fixtureRoot1}}/project\r\n{{terminalFence1}}\r\n' } },
+    ] } },
+  });
+  const nearMiss = traceWithAliases(aliases('/test/cli', '/test/root', 'fixture-fence'),
+    attached([]), output(1, '/test/cli-helper /test/root-other fixture-fence-with-suffix'));
+  expect(nearMiss.get(suite)?.terminal).toMatchObject({
+    broadcasts: { [traceGroup(null, 'terminal-attached')]: { 1: [
+      { output: { data: '/test/cli-helper /test/root-other fixture-fence-with-suffix' } },
+    ] } },
+  });
+});
 test('rejects missing, duplicated, and reordered terminal byte ranges', () => {
   const original = trace(attached([]), output(1, 'a'), output(2, 'b'), output(3, 'c'));
   for (const frames of [
