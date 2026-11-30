@@ -2,14 +2,15 @@ use async_trait::async_trait;
 use garcon_base::log::create_logger;
 use garcon_cases::{CaseError, replay, text};
 use serde_json::{Value, json};
-use tokio::{task::LocalSet, time::Instant};
+use tokio::{sync::Notify, task::LocalSet, time::Instant};
 
 use super::*;
 
 struct Fake {
     scenario: String,
     calls: RefCell<Vec<Value>>,
-    release: CancellationToken,
+    release: RefCell<CancellationToken>,
+    released: Notify,
     last_signal: RefCell<Option<CancellationToken>>,
 }
 
@@ -18,7 +19,8 @@ impl Fake {
         Rc::new(Self {
             scenario: scenario.into(),
             calls: RefCell::default(),
-            release: CancellationToken::new(),
+            release: RefCell::default(),
+            released: Notify::new(),
             last_signal: RefCell::default(),
         })
     }
@@ -52,7 +54,11 @@ impl ResolveFileMentions for Fake {
         self.last_signal.replace(options.signal);
         match self.scenario.as_str() {
             "error" | "or-typed" => return Err("synthetic file error".into()),
-            "capacity" | "one-per-chat" | "stalled" => self.release.cancelled().await,
+            "capacity" | "one-per-chat" | "stalled" => {
+                let release = self.release.borrow().clone();
+                release.cancelled().await;
+                self.released.notify_one();
+            }
             _ => {}
         }
         Ok(format!("resolved: {content}"))
@@ -101,7 +107,7 @@ async fn trace(scenario: &str) -> Value {
             ))
             .await
             .unwrap();
-        fake.release.cancel();
+        fake.release.borrow().cancel();
         json!([
             repeat,
             pending.await,
@@ -175,7 +181,7 @@ async fn a_timed_out_lookup_holds_capacity_until_the_original_read_settles() {
                 "second"
             );
             assert_eq!(fake.calls.borrow().len(), 1);
-            fake.release.cancel();
+            fake.release.borrow().cancel();
             tokio::task::yield_now().await;
             assert_eq!(
                 context
@@ -184,6 +190,68 @@ async fn a_timed_out_lookup_holds_capacity_until_the_original_read_settles() {
                     .unwrap(),
                 "resolved: third"
             );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn tlv5_test_07_timed_out_steer_reads_release_capacity_when_they_settle() {
+    LocalSet::new()
+        .run_until(async {
+            let fake = Fake::new("stalled");
+            let context = fake.context();
+            assert_eq!(
+                context.resolve(input("peer", "peer", false)).await.unwrap(),
+                "peer"
+            );
+            let peer_release = fake.release.take();
+            assert!(fake.last_signal.borrow().as_ref().unwrap().is_cancelled());
+            assert_eq!(*context.in_flight.borrow(), HashSet::from(["peer".into()]));
+
+            for _ in 0..8 {
+                let chats: Vec<_> = (0..IN_FLIGHT_LIMIT - 1)
+                    .map(|index| format!("chat-{index}"))
+                    .collect();
+                let first_call = fake.calls.borrow().len();
+                let timed_out = futures::future::join_all(
+                    chats
+                        .iter()
+                        .map(|chat| context.resolve(input(chat, "typed context", false))),
+                )
+                .await;
+                for result in timed_out {
+                    assert_eq!(result.unwrap(), "typed context");
+                }
+                assert_eq!(context.in_flight.borrow().len(), IN_FLIGHT_LIMIT);
+                assert_eq!(fake.calls.borrow().len() - first_call, chats.len());
+                assert_eq!(
+                    context
+                        .resolve(input("overflow", "overflow", false))
+                        .await
+                        .unwrap(),
+                    "overflow"
+                );
+                assert_eq!(fake.calls.borrow().len() - first_call, chats.len());
+
+                fake.release.take().cancel();
+                tokio::time::timeout(FILE_CONTEXT_TIMEOUT, async {
+                    while context.in_flight.borrow().len() != 1 {
+                        fake.released.notified().await;
+                    }
+                })
+                .await
+                .expect("settled reads must return their capacity");
+                assert_eq!(*context.in_flight.borrow(), HashSet::from(["peer".into()]));
+            }
+
+            peer_release.cancel();
+            tokio::time::timeout(FILE_CONTEXT_TIMEOUT, async {
+                while !context.in_flight.borrow().is_empty() {
+                    fake.released.notified().await;
+                }
+            })
+            .await
+            .expect("the settled peer must return its capacity");
         })
         .await;
 }
