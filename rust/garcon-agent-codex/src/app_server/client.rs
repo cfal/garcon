@@ -220,6 +220,33 @@ impl CodexAppServerProcess {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn exit_observation_yields_after_the_process_exit_is_ready() {
+        let (exit, exited) = watch::channel(None);
+        let (stdin, _writes) = mpsc::unbounded_channel();
+        let process = CodexAppServerProcess {
+            #[cfg(unix)]
+            pid: u32::MAX,
+            stdin,
+            exited,
+            #[cfg(windows)]
+            signals: mpsc::unbounded_channel().0,
+        };
+        let mut waiting = std::pin::pin!(process.exit_by(Instant::now() + Duration::from_secs(5)));
+        assert!(futures::poll!(&mut waiting).is_pending());
+        exit.send_replace(Some(0));
+        assert!(
+            futures::poll!(&mut waiting).is_pending(),
+            "a settled exit observation must still cross the await boundary"
+        );
+        assert_eq!(waiting.await, Some(()));
+    }
+}
+
 #[derive(Default)]
 struct ClientState {
     process: Option<Rc<CodexAppServerProcess>>,
