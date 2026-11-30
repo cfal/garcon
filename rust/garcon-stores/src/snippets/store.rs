@@ -9,6 +9,7 @@ use std::{
 
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
+    event_loop::spawn_started,
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     keyed_lock::KeyedLock,
     stored_json::parse_stored_json,
@@ -290,7 +291,7 @@ impl SnippetStore {
         change: impl FnOnce(&mut Vec<Snippet>) -> Result<()> + 'static,
     ) -> Result<()> {
         let store = self.clone();
-        self.tasks.spawn_local(async move {
+        spawn_started(self.tasks.track_future(async move {
             store.lock.run_exclusive(LOCK, || async {
                 if store.unknown_durability.get() {
                     return Err(SnippetDomainError::new(SnippetErrorCode::CATALOG_SAVE_UNKNOWN,
@@ -318,7 +319,7 @@ impl SnippetStore {
                 }
                 result
             }, None).await?
-        }).await?
+        })).await?
     }
 }
 

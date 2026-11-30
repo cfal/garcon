@@ -185,6 +185,66 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn status_and_start_update_capture_the_target_before_yielding() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            for start in [false, true] {
+                let captured = Rc::new(RefCell::new(Vec::new()));
+                let gate = Rc::new(tokio::sync::Notify::new());
+                let mut options = fixture.options_for(pathstr(&fixture.launcher), false);
+                let environment = options.environment;
+                options.environment = Rc::new({
+                    let captured = captured.clone();
+                    move || {
+                        captured.borrow_mut().push("environment");
+                        environment()
+                    }
+                });
+                options.target = Rc::new({
+                    let captured = captured.clone();
+                    let gate = gate.clone();
+                    move || {
+                        let captured = captured.clone();
+                        let gate = gate.clone();
+                        async move {
+                            captured.borrow_mut().push("target");
+                            gate.notified().await;
+                            Err("target resolution stopped by fixture".into())
+                        }
+                        .boxed_local()
+                    }
+                });
+                let service = CliUpdateService::new(options);
+                let mut request = std::pin::pin!(async {
+                    if start {
+                        service.start_update().await
+                    } else {
+                        service
+                            .status(AgentCliUpdateStatusRequest {
+                                refresh: false,
+                                signal: None,
+                            })
+                            .await
+                    }
+                });
+                assert!(futures::poll!(&mut request).is_pending());
+                assert_eq!(
+                    *captured.borrow(),
+                    ["environment", "target"],
+                    "start={start} must enter target resolution before its first suspension"
+                );
+                gate.notify_one();
+                assert_eq!(
+                    request.await.unwrap_err().to_string(),
+                    "target resolution stopped by fixture"
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn a_failed_environment_read_rejects_status_and_update_before_target_resolution() {
     use garcon_agents_common::environment::read_environment::read_environment;
 
@@ -1006,19 +1066,91 @@ async fn reports_the_snapshot_taken_before_a_run_while_the_installer_runs() {
             assert_eq!(start.current_version.as_deref(), Some(BEFORE));
             assert_eq!(start.advisory, Advisory::BehindLatest);
             assert_eq!(start.run.state, State::Running);
-            second.start_update().await.unwrap();
-            timeout(Duration::from_secs(2), async {
-                while status(&second, false).await.run.message.as_deref()
-                    != Some("Waiting for another update to finish")
-                {
-                    sleep(Duration::from_millis(5)).await;
-                }
-            })
-            .await
-            .unwrap();
+            assert_eq!(
+                start.run.message,
+                Some(format!("Running {}", fixture.command()))
+            );
+            let waiting = second.start_update().await.unwrap();
+            assert_eq!(
+                waiting.run.message.as_deref(),
+                Some("Waiting for another update to finish"),
+            );
             let snapshot = status(&first, true).await;
             assert_eq!(snapshot.current_version.as_deref(), Some(BEFORE));
             assert_eq!(snapshot.run.state, State::Running);
+            fs::write(gate, "release").unwrap();
+            assert_eq!(settled(&first).await.run.state, State::Succeeded);
+            assert_eq!(settled(&second).await.run.state, State::Succeeded);
+        })
+        .await;
+}
+
+// Queues a status read when the run-start log is written, the last call before the installer starts.
+struct RunStartObserver {
+    service: RefCell<Option<CliUpdateService>>,
+    messages: Rc<RefCell<Vec<Option<String>>>>,
+}
+
+impl AgentLogger for RunStartObserver {
+    fn debug(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
+    fn info(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {
+        let Some(service) = self.service.borrow().clone() else {
+            return;
+        };
+        let messages = Rc::clone(&self.messages);
+        tokio::task::spawn_local(async move {
+            let status = service
+                .status(AgentCliUpdateStatusRequest {
+                    refresh: false,
+                    signal: None,
+                })
+                .await;
+            messages
+                .borrow_mut()
+                .push(status.ok().and_then(|status| status.run.message));
+        });
+    }
+    fn warn(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
+    fn error(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
+}
+
+#[tokio::test]
+async fn a_contended_installer_announces_its_wait_before_work_queued_at_run_start() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let gate = fixture.at("release-install");
+            fixture.npm(
+                AFTER,
+                &format!(
+                    "for i in $(seq 1 400); do [ -f {} ] && break; sleep 0.01; done; {}",
+                    quoted(&gate),
+                    fixture.install(AFTER)
+                ),
+            );
+            let first = fixture.service();
+            assert_eq!(
+                first.start_update().await.unwrap().run.state,
+                State::Running
+            );
+            let observer = Rc::new(RunStartObserver {
+                service: RefCell::new(None),
+                messages: Rc::default(),
+            });
+            let mut options = fixture.options_for(pathstr(&fixture.launcher), false);
+            options.logger = observer.clone();
+            let second = CliUpdateService::new(options);
+            *observer.service.borrow_mut() = Some(second.clone());
+            let waiting = second.start_update().await.unwrap();
+            assert_eq!(
+                observer.messages.borrow().as_slice(),
+                [Some("Waiting for another update to finish".into())],
+                "the installer must reach its lock wait before queued work runs"
+            );
+            assert_eq!(
+                waiting.run.message.as_deref(),
+                Some("Waiting for another update to finish")
+            );
             fs::write(gate, "release").unwrap();
             assert_eq!(settled(&first).await.run.state, State::Succeeded);
             assert_eq!(settled(&second).await.run.state, State::Succeeded);
