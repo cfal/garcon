@@ -746,3 +746,62 @@ async fn installs_the_candidate_and_fences_mutations_after_a_post_rename_failure
         })
         .await;
 }
+
+#[tokio::test]
+async fn keeps_a_post_rename_snippet_name_reserved_across_catalogs() {
+    use crate::snippets::service::service_tests::{
+        Fixture, assert_preamble_conflict, assert_snippet_error, definition, preamble_definition,
+    };
+    use garcon_contract::snippets::SnippetsInvalidationReason::{Created, Updated};
+
+    struct SyncFailure;
+
+    #[async_trait::async_trait(?Send)]
+    impl Writer for SyncFailure {
+        async fn write(&self, path: &str, file: &SnippetsFile) -> Result<()> {
+            JsonFileStore::default().write(path, file).await?;
+            if file.revision == 2 {
+                Err(
+                    SnippetCatalogCommittedUnknownError("injected directory sync failure".into())
+                        .into(),
+                )
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store =
+                SnippetStore::open_with_writer(root.path().to_str().unwrap(), Rc::new(SyncFailure))
+                    .await
+                    .unwrap();
+            let f = Fixture::new(root.path(), store.clone()).await;
+            let initial = f
+                .service
+                .create(0, &definition("before", "Snippet", ""))
+                .await
+                .unwrap();
+            let error = f
+                .service
+                .update(
+                    1,
+                    &initial.snippets[0].id,
+                    &definition("shared", "Updated", ""),
+                )
+                .await
+                .unwrap_err();
+            assert_snippet_error(error, SnippetErrorCode::CATALOG_SAVE_UNKNOWN, 503);
+            assert_eq!(store.snapshot().snippets[0].definition.short_name, "shared");
+            assert_eq!(f.events(), [(Created, 1), (Updated, 2)]);
+            let error = f
+                .preambles
+                .create(0, &preamble_definition("shared"))
+                .await
+                .unwrap_err();
+            assert_preamble_conflict(error);
+        })
+        .await;
+}
