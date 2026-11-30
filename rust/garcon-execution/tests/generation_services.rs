@@ -12,7 +12,9 @@ use garcon_base::{
 };
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::{
+    agent_execution::{AgentAuthSource, AgentAuthStatus},
     agents::AgentCatalogEntry,
+    chat_modes::ThinkingMode,
     error_codes::ErrorCode,
     generation_prompts::{
         GENERATION_PROMPT_TEMPLATE_MAX_LENGTH, PROMPT_REFINEMENT_USER_PROMPT_TOKEN,
@@ -46,6 +48,9 @@ use tokio::{sync::oneshot, task::LocalSet};
 
 const REMOTE: &str = "123e4567-e89b-42d3-a456-426614174000";
 
+#[path = "support/generation_model_tests.rs"]
+mod generation_model_tests;
+
 struct Gate {
     started: oneshot::Sender<()>,
     release: oneshot::Receiver<()>,
@@ -75,8 +80,12 @@ struct Fixture {
     settings_reads: Cell<usize>,
     holds_until_cancelled: Cell<bool>,
     discovery_gate: RefCell<Option<Gate>>,
+    discovery_ready: Cell<bool>,
+    discovery_calls: Cell<[usize; 3]>,
     query_gate: RefCell<Option<Gate>>,
     target: RefCell<Option<QueryTarget>>,
+    query_calls: RefCell<Vec<Option<String>>>,
+    query_effort: Cell<Option<ThinkingMode>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -97,6 +106,12 @@ impl Fixture {
             discovery: self.clone(),
         }
     }
+
+    fn discovered(&self, index: usize) {
+        let mut calls = self.discovery_calls.get();
+        calls[index] += 1;
+        self.discovery_calls.set(calls);
+    }
 }
 
 impl GenerationUiSettings for Fixture {
@@ -109,22 +124,45 @@ impl GenerationUiSettings for Fixture {
 #[async_trait(?Send)]
 impl GenerationDiscoveryAgents for Fixture {
     async fn get_agent_auth_status_map(&self) -> ExecutionOperationResult<AgentAuthMap> {
+        self.discovered(0);
         let gate = self.discovery_gate.borrow_mut().take();
         if let Some(gate) = gate {
             gate.block().await;
         }
-        Ok(AgentAuthMap::default())
+        if self.discovery_ready.get() {
+            Ok([(
+                "synthetic".into(),
+                AgentAuthStatus {
+                    authenticated: true,
+                    can_reauth: false,
+                    label: "Synthetic".into(),
+                    source: AgentAuthSource::Environment,
+                    detail: None,
+                },
+            )]
+            .into())
+        } else {
+            Ok(AgentAuthMap::default())
+        }
     }
 
     async fn get_agent_readiness_map(
         &self,
         _: &AgentAuthMap,
     ) -> ExecutionOperationResult<AgentReadinessMap> {
+        self.discovered(1);
         Ok(AgentReadinessMap::default())
     }
 
     async fn get_agent_catalog_entries(&self) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
-        Ok(Vec::new())
+        self.discovered(2);
+        if self.discovery_ready.get() {
+            Ok(garcon_js::json::from_str(include_str!(
+                "fixtures/generation-discovery-catalog.json"
+            ))?)
+        } else {
+            Ok(Vec::new())
+        }
     }
 }
 
@@ -136,6 +174,10 @@ impl GenerationQuery for Fixture {
         options: &SingleQueryOptions<'_>,
     ) -> ExecutionOperationResult<String> {
         self.prompt.replace(Some(prompt.into()));
+        self.query_calls
+            .borrow_mut()
+            .push(options.executor_id.map(str::to_owned));
+        self.query_effort.set(options.thinking_mode);
         self.target.replace(Some(QueryTarget {
             executor: options.executor_id.map(str::to_owned),
             agent: options.agent_id.into(),
