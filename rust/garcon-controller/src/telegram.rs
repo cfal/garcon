@@ -509,6 +509,8 @@ fn error(name: &str, message: impl Into<String>) -> Box<dyn Error> {
 #[cfg(test)]
 mod lifecycle;
 #[cfg(test)]
+pub(crate) mod original_event_wiring;
+#[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]
 mod tests;

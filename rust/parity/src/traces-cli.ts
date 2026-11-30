@@ -7,8 +7,8 @@ import { readKnownDifferences } from './known-differences.js';
 import { parseLane, type Lane } from './suite-lanes.js';
 import { compareNamedTrace, loadSuiteTraces, traceContext } from './suite-trace-check.js';
 import { parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
-import { STARTUP_SEARCH_STATUS, broadcastExclusions, readTraceExclusions, traceGroup } from './trace-unstable.js';
-import { compareTraces, formatTraceDifferences, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
+import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, broadcastExclusions, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
+import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatTraceDifferences, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only] [--lane <lane>]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
@@ -68,6 +68,8 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
     try {
       const samples: Traces[] = [];
       const startupFrames: number[] = [];
+      const startupBulkFrames: number[] = [];
+      const restartRefreshFrames: number[] = [];
       for (let index = 0; index < runs; index++) {
         const sample = join(directory, String(index));
         const run = await runSuite(cwd, file, join(directory, `${index}.xml`), { ...env, GARCON_TEST_TRACE_DIR: sample });
@@ -76,18 +78,30 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         if (lane !== 'local' && !run.launches?.has('worker:original')) {
           throw new Error(`No original worker launch in ${lane} recording run ${index + 1}`);
         }
-        const excluded = { startupSearchStatus: 0 };
-        const trace = await readTraces(sample, 'jsonl', broadcastsOnly, excluded);
+        const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+        const trace = await readTraces(sample, 'jsonl', broadcastsOnly, excluded, lane);
         if (!trace.has(name)) throw new Error(`The client captured no traces in run ${index + 1}`);
         samples.push(trace);
         startupFrames.push(excluded.startupSearchStatus);
+        startupBulkFrames.push(excluded.startupExecutorBulkReady ?? 0);
+        restartRefreshFrames.push(excluded.restartMetadataRefresh ?? 0);
       }
       const [first, second, ...rest] = samples;
       console.log(`Startup search status frames left out in ${name}, per run: ${startupFrames.join(', ')}`);
+      if (lane !== 'local') {
+        console.log(`Initial worker bulk-ready frames left out in ${name}, per run: ${startupBulkFrames.join(', ')}. Pinned by ${STARTUP_EXECUTOR_BULK_READY.pinnedBy}.`);
+      }
+      if (restartRefreshFrames.some(count => count > 0)) {
+        console.log(`Startup metadata refresh frames left out in ${name}, per run: ${restartRefreshFrames.join(', ')}. Pinned by ${RESTART_METADATA_REFRESH.pinnedBy.join(' and ')}.`);
+      }
       const declared = exclusions.filter((entry) => entry.suite === name);
       const { golden, problems, noise, unstableBroadcasts } = mergeTraces([first!, second!, ...rest], declared);
       for (const wildcard of noise) console.log(`wildcard ${wildcard}`);
       for (const entry of declared) {
+        if (isUnstableOriginal(entry)) {
+          console.log(`UNSTABLE ORIGINAL ${lane} ${name} > ${entry.test}: ${entry.reason}`);
+          continue;
+        }
         const target = 'test' in entry ? entry.test + (entry.path ? ` at ${entry.path}` : '') : traceGroup(entry.chat, entry.type);
         console.log(`DECLARED UNSTABLE ${name} > ${target}: ${entry.reason}`);
       }
@@ -98,10 +112,13 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         console.error(formatTraceDifferences(problems));
         failed = true;
       } else {
-        await writeTraces(output, golden);
+        const recorded = Object.keys(golden.get(name) ?? {}).length;
+        if (recorded === 0 && declared.some(isUnstableOriginal)) await rm(join(output, `${name}.json`), { force: true });
+        else await writeTraces(output, golden);
         const tests = declared.filter((entry) => 'test' in entry && !entry.path).length;
-        const paths = declared.filter((entry) => 'test' in entry && entry.path).length;
-        console.log(`Recorded ${name}: ${Object.keys(golden.get(name) ?? {}).length} tests, ${noise.length} wildcards, ${tests} tests, ${paths} paths, and ${declared.length - tests - paths + unstableBroadcasts.length} broadcast groups excluded`);
+        const paths = declared.filter((entry) => 'test' in entry && entry.path && !isUnstableOriginal(entry)).length;
+        const groups = declared.filter(entry => !('test' in entry)).length;
+        console.log(`Recorded ${name}: ${recorded} tests, ${noise.length} wildcards, ${tests} tests, ${paths} paths, and ${groups + unstableBroadcasts.length} broadcast groups excluded`);
       }
     } catch (error) {
       console.error(`${name}: ${error instanceof Error ? error.message : String(error)}`);
@@ -122,6 +139,12 @@ function reportStartupFrames(excluded: ExcludedFrames): void {
   if (excluded.startupSearchStatus) {
     console.log(`Left out ${excluded.startupSearchStatus} startup search status frame(s): ${STARTUP_SEARCH_STATUS.reason}.`);
   }
+  if (excluded.startupExecutorBulkReady) {
+    console.log(`Left out ${excluded.startupExecutorBulkReady} initial worker bulk-ready frame(s): ${STARTUP_EXECUTOR_BULK_READY.reason}. Pinned by ${STARTUP_EXECUTOR_BULK_READY.pinnedBy}.`);
+  }
+  if (excluded.restartMetadataRefresh) {
+    console.log(`Left out ${excluded.restartMetadataRefresh} startup metadata refresh frame(s): ${RESTART_METADATA_REFRESH.reason}. Pinned by ${RESTART_METADATA_REFRESH.pinnedBy.join(' and ')}.`);
+  }
 }
 
 async function replay(repoRoot: string, args: string[]): Promise<number> {
@@ -138,6 +161,11 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
   const suite = `integration-tests/${file}`;
   const name = values.test;
   const fixtures = await loadSuiteTraces(repoRoot, lane);
+  const unstable = fixtures?.exclusions.find(entry => isUnstableOriginal(entry) && entry.suite === suite && entry.test === name);
+  if (unstable) {
+    console.log(`UNSTABLE ORIGINAL ${lane} ${suite} > ${name}: ${unstable.reason}`);
+    return 2;
+  }
   const expected = fixtures?.goldens.get(suite)?.[name];
   if (!fixtures || !expected) throw new Error(`No golden trace in ${lane} for ${suite} > ${name}.`);
   const directory = await mkdtemp(join(tmpdir(), 'garcon-replay-trace-'));
@@ -146,7 +174,7 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
     const run = await runSuite(cwd, file, join(directory, 'suite.xml'), env, undefined, namedTracePattern(name));
     if (run.error) throw new Error(run.error);
     const excluded = { startupSearchStatus: 0 };
-    const actual = (await readTraces(directory, 'jsonl', true, excluded)).get(suite)?.[name];
+    const actual = (await readTraces(directory, 'jsonl', true, excluded, lane)).get(suite)?.[name];
     if (!actual) throw new Error(`No trace recorded for ${name}.`);
     reportStartupFrames(excluded);
     const problem = compareNamedTrace(fixtures, suite, name, expected, actual, stack[0]);
@@ -173,14 +201,18 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       const lane = parseLane(values.lane ?? 'local');
       const expected = await readTraces(paths[0]!, 'json');
       const excluded = { startupSearchStatus: 0 };
-      const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded);
-      if (expected.size === 0) throw new Error('No golden traces found');
+      const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded, lane);
       const known = await readKnownDifferences(repoRoot);
-      const exclusions = await readTraceExclusions(repoRoot, lane);
-      const { total, problems, excludedBroadcasts, excludedTests, excludedPaths } = compareTraces(expected, actual,
+      const declared = await readTraceExclusions(repoRoot, lane);
+      const exclusions = broadcastsOnly ? broadcastExclusions(declared) : declared;
+      if (expected.size === 0 && !exclusions.some(entry => isUnstableOriginal(entry) && actual.has(entry.suite))) {
+        throw new Error('No golden traces found');
+      }
+      const { total, problems, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal } = compareTraces(expected, actual,
         broadcastsOnly ? known.filter(entry => entry.path.startsWith('$.broadcast')) : known,
-        broadcastsOnly ? broadcastExclusions(exclusions) : exclusions);
+        exclusions);
       console.log(`Matched ${total - problems.length}/${total} traced tests`);
+      for (const entry of unstableOriginal) console.log(`UNSTABLE ORIGINAL ${lane} ${entry.suite} > ${entry.test}: ${entry.reason}`);
       reportStartupFrames(excluded);
       if (excludedBroadcasts || excludedTests || excludedPaths) {
         console.log(`Excluded as unstable: ${excludedTests} tests, ${excludedPaths} paths, ${excludedBroadcasts} broadcast groups`);

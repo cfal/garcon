@@ -685,4 +685,6 @@ fn format_message(
 }
 
 #[cfg(test)]
+pub(crate) mod original_event_wiring;
+#[cfg(test)]
 mod tests;

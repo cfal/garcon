@@ -4,15 +4,28 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
+use crate::{
+    abort_signal::AbortSignal,
+    errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
+};
 
 pub type ExecutorResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Debug, Clone, Default)]
-pub struct ExecutorCallOptions {
-    pub signal: Option<CancellationToken>,
+pub struct ExecutorCallOptions<S = CancellationToken> {
+    pub signal: Option<S>,
     pub timeout_ms: Option<f64>,
     pub dispatch_deadline: Option<f64>,
+}
+
+impl ExecutorCallOptions<AbortSignal> {
+    pub fn token_options(&self) -> ExecutorCallOptions {
+        ExecutorCallOptions {
+            signal: self.signal.as_ref().map(|signal| signal.token().clone()),
+            timeout_ms: self.timeout_ms,
+            dispatch_deadline: self.dispatch_deadline,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

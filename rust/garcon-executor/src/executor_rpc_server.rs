@@ -235,7 +235,13 @@ impl ExecutorRpcServer {
                 reply(
                     self.api
                         .projects
-                        .ticket_project_default_raw(request, options(signal))
+                        .ticket_project_default_raw(
+                            request,
+                            Some(ExecutorCallOptions {
+                                signal: Some(AbortSignal::from_token(signal)),
+                                ..Default::default()
+                            }),
+                        )
                         .await,
                 )
             }

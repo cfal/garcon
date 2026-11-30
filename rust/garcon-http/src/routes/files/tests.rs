@@ -11,6 +11,7 @@ use garcon_execution::{
     executor_manager::ExecutorManagerOptions, remote_client::RemoteExecutorClientFactory,
 };
 use garcon_interface::{
+    abort_signal::AbortSignal,
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectInspectResponse, ExecutionProjectService,
         ExecutionRuntimeApi, ExecutorAvailability, ExecutorInfo, ExecutorServices,
@@ -92,7 +93,7 @@ impl ExecutionProjectService for Probe {
     async fn ticket_project_default(
         &self,
         _: TicketProjectDefaultRequest,
-        _: Option<ExecutorCallOptions>,
+        _: Option<ExecutorCallOptions<AbortSignal>>,
     ) -> ExecutorResult<garcon_contract::tickets::TicketProjectDefault> {
         panic!("unexpected ticket operation")
     }
