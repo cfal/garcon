@@ -1,15 +1,7 @@
 {
   "note": "Open native regressions, not approved differences. Match entries by suite and test; first divergences are diagnostic and may move. Do not add traces. Remove an entry once its trace matches.",
   "lanes": {
-    "local": [
-      {
-        "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
-        "test": "refuses persisted ill-formed Shell schedules after controller restart",
-        "path": "$.broadcasts[\"[\\\"{{chatId3}}\\\",\\\"chat-activity-updated\\\"]\"][\"2\"]",
-        "expected": "2 working frames",
-        "actual": "3 working frames"
-      }
-    ],
+    "local": [],
     "controller-dials": [],
     "worker-dials": []
   }

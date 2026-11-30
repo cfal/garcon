@@ -50,7 +50,13 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
             let id = garcon_contract::chat_id::parse_chat_id(&json!("1783725900000000")).unwrap();
             let preparation = StartPreparation {
                 chats: chats.clone(),
-                capture_fanout: Rc::new(|_| Box::pin(std::future::ready(()))),
+                remove_failed_start: Rc::new({
+                    let chats = chats.clone();
+                    move |id| {
+                        let result = chats.remove_chat(&id, garcon_chats::store::ChatRemovalReason::StartCompensation);
+                        Box::pin(std::future::ready(result.map(|_| ()).map_err(Into::into)))
+                    }
+                }),
                 settings: settings.clone(),
                 metadata,
                 transcript_store: transcripts,
