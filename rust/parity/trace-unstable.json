@@ -718,5 +718,19 @@
     "test": "search keeps new response addresses visible after indexing is already enabled",
     "path": "$.broadcasts",
     "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 129: transcript-search-status (rebuilding) vs chat-messages for chat 1 (104,104) (changed span [129,149) vs [129,146); 276/273 total). Run 1 vs 3, socket 1 index 129: transcript-search-status (rebuilding) vs chat-messages for chat 1 (104,104) (changed span [129,149) vs [129,145); 276/272 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-restart.test.ts",
+    "test": "controller restart keeps native work alive without replay or overlapping turns (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 2 index 20: chat-reload-progress for chat 1 (saving) vs client-request-error for chat 1 (chat-reload,HISTORY_LOAD_FAILED) (changed span [20,20) vs [20,23); 37/40 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-restart.test.ts",
+    "test": "controller restart keeps native work alive without replay or overlapping turns (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 2 index 4: chat-messages for chat 1 (3,3) vs executors-changed (changed span [4,4) vs [4,5); 40/41 total)."
   }
 ]
