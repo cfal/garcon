@@ -71,6 +71,10 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "support/admission_abort.rs"]
 mod admission_abort;
+#[path = "support/coordinator_control_delivery.rs"]
+mod coordinator_control_delivery;
+#[path = "support/coordinator_control_queue.rs"]
+mod coordinator_control_queue;
 #[path = "support/cwd_write_failure.rs"]
 mod cwd_write_failure;
 #[path = "support/delete_command.rs"]
@@ -96,6 +100,13 @@ struct Ports {
     running: Cell<bool>,
     steerable: Cell<bool>,
     target_captures: Cell<usize>,
+    capture_entered: Notify,
+    capture_released: Notify,
+    capture_deadlines: RefCell<Vec<Option<f64>>>,
+    steer_entered: Notify,
+    steer_deadlines: RefCell<Vec<Option<f64>>>,
+    discarded_inputs: Cell<usize>,
+    policy_override: Cell<Option<AgentExecutionPolicy>>,
     project_checks: Cell<usize>,
     hold_project_check: Cell<bool>,
     checking_project: Notify,
@@ -144,6 +155,9 @@ impl AgentTurnRunnerPort for Ports {
             admission.signal().cancelled().await;
             return Err("Turn interrupted by the user".into());
         }
+        if self.scenario == "control-launch-failure" && content == "first control" {
+            return Err("control launch failed".into());
+        }
         if matches!(content, "queued while stopping" | "queued successor") {
             self.successor_released.notified().await;
         } else if self.scenario != "terminal" {
@@ -168,9 +182,17 @@ impl AgentTurnRunnerPort for Ports {
     async fn capture_steer_target(
         &self,
         _: &str,
-        _: Option<f64>,
+        deadline: Option<f64>,
     ) -> ExecutionOperationResult<Option<AgentSteerTarget>> {
         self.target_captures.set(self.target_captures.get() + 1);
+        self.capture_deadlines.borrow_mut().push(deadline);
+        self.capture_entered.notify_one();
+        match self.scenario.as_str() {
+            "held-control-capture" => self.capture_released.notified().await,
+            "capture-failure" => return Err("Synthetic capture failure".into()),
+            "capture-unavailable" => return Err(node_reconnecting().into()),
+            _ => {}
+        }
         if matches!(
             self.scenario.as_str(),
             "queued-steer-ready" | "manual-steer-refused"
@@ -196,12 +218,17 @@ impl AgentTurnRunnerPort for Ports {
         _: &AgentSteerOptions,
         _: Option<&AgentSteerTarget>,
         prepare: PrepareSteerDelivery<'_>,
-        _: Option<f64>,
+        deadline: Option<f64>,
     ) -> ExecutionOperationResult<AgentSteerResult> {
         self.effect(json!(["steer"]));
+        self.steer_entered.notify_one();
+        self.steer_deadlines.borrow_mut().push(deadline);
+        if self.scenario == "dispatch-unavailable" {
+            return Err(node_reconnecting().into());
+        }
         if matches!(
             self.scenario.as_str(),
-            "queued-steer-ready" | "manual-steer-refused"
+            "queued-steer-ready" | "manual-steer-refused" | "prepared-control-steer"
         ) {
             prepare().await?;
         }
@@ -257,9 +284,15 @@ impl ChatExecutionCoordinatorHost for Ports {
         self.ready.get()
     }
     fn is_control_input_view_current(&self, _: &str, _: &str) -> ExecutionOperationResult<bool> {
+        if self.scenario == "view-storage-error" {
+            return Err(std::io::Error::other("storage unavailable").into());
+        }
         Ok(self.scenario != "stale")
     }
     fn execution_policy(&self, _: &str) -> ExecutionOperationResult<AgentExecutionPolicy> {
+        if let Some(policy) = self.policy_override.get() {
+            return Ok(policy);
+        }
         if self.scenario == "policy-failure" {
             return Err("executor disappeared during policy lookup".into());
         }
@@ -367,6 +400,7 @@ impl AcceptedInputTranscriptPort for Ports {
         Ok(AcceptedInputTranscriptResult { inserted: true })
     }
     fn discard_prepared_input(&self, _: &str, _: Option<&str>) -> ExecutionOperationResult<()> {
+        self.discarded_inputs.set(self.discarded_inputs.get() + 1);
         Ok(())
     }
 }
@@ -392,6 +426,15 @@ fn fixture(scenario: &str) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
     })
 }
 
+fn node_reconnecting() -> DomainError {
+    DomainError::new(
+        ErrorCode::EXECUTOR_UNAVAILABLE,
+        "Node reconnecting",
+        503,
+        false,
+    )
+}
+
 fn fixture_with_ids(
     scenario: &str,
     new_id: impl Fn() -> String + 'static,
@@ -412,6 +455,13 @@ fn fixture_with_settlement(
         running: Cell::new(scenario == "provider"),
         steerable: Cell::new(false),
         target_captures: Cell::new(0),
+        capture_entered: Notify::new(),
+        capture_released: Notify::new(),
+        capture_deadlines: RefCell::default(),
+        steer_entered: Notify::new(),
+        steer_deadlines: RefCell::default(),
+        discarded_inputs: Cell::new(0),
+        policy_override: Cell::new(None),
         project_checks: Cell::new(0),
         hold_project_check: Cell::new(false),
         checking_project: Notify::new(),
