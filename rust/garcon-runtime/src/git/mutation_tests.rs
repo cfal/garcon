@@ -171,7 +171,7 @@ async fn staged_addition_with_unstaged_edits() -> GitFixture {
 }
 
 #[tokio::test]
-async fn discards_only_the_worktree_edit_of_a_staged_addition_like_the_original() {
+async fn discards_only_worktree_edits_for_staged_added_files_keeping_the_addition() {
     LocalSet::new()
         .run_until(async {
             let rust = staged_addition_with_unstaged_edits().await;

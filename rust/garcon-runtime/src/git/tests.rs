@@ -1,4 +1,5 @@
 mod commit_history;
+mod discard;
 #[cfg(unix)]
 mod executor_path_safety;
 #[cfg(unix)]
