@@ -2,11 +2,13 @@ use std::net::Ipv4Addr;
 
 use garcon_chats::store::ChatRemovalReason;
 use garcon_contract::chat_transient_feed::ChatTransientControlAction;
+use garcon_contract::project_resolution::{ProjectResolution, ProjectUnavailableReason};
 use garcon_contract::pull_request_reviews::{
     DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, PullRequestReviewRunState, PullRequestReviewScan,
     PullRequestReviewScanStatus,
 };
 use garcon_execution::command_ledger::{InterruptionReason, LedgerAcceptInput};
+use garcon_execution::turn_identity::TurnIdentity;
 use garcon_ledger::{contracts::transcript_view_id, store::StageViewInput};
 use garcon_stores::pull_request_reviews::store::{
     PullRequestReviewStore, StoredRepository, StoredRun,
@@ -24,8 +26,231 @@ use super::{
     },
     AgentExecutionContextV5, AgentProducerNotificationEvent, publish,
 };
-use crate::telegram::original_event_wiring::RecordingTelegram;
+use crate::{
+    attention_tracker::original_event_wiring::StartupAttentionProbe,
+    telegram::original_event_wiring::RecordingTelegram,
+};
 use garcon_interface::producer::{AgentFinalResponse, AgentProducerControlEvent, AgentRunOutcome};
+use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+
+use super::{
+    AgentIntegration, ApiProviderDiscoveryRequest, ApiProviderModelDiscoveryResponse,
+    ExecutionFilesService, ExecutionGhService, ExecutionGitService, ExecutionProjectInspectRequest,
+    ExecutionProjectInspectResponse, ExecutionProjectService, ExecutionRuntimeApi,
+    ExecutionTerminalService, ExecutorAvailability, ExecutorInfo, ResolveFileMentionsRequest,
+    TicketProjectDefault, TicketProjectDefaultRequest,
+};
+
+#[derive(Default)]
+struct ProjectFaults {
+    offline: Cell<bool>,
+    missing: Cell<bool>,
+    failure: Cell<Option<(&'static str, bool)>>,
+    resolve_count: Cell<usize>,
+    hold_resolution: Cell<Option<super::Barrier>>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl ExecutionProjectService for ProjectFaults {
+    async fn ticket_project_default(
+        &self,
+        _: TicketProjectDefaultRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<TicketProjectDefault> {
+        Err("Fixture does not infer ticket projects".into())
+    }
+
+    async fn inspect(
+        &self,
+        request: ExecutionProjectInspectRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ExecutionProjectInspectResponse> {
+        Ok(ExecutionProjectInspectResponse {
+            resolution: if self.missing.get() {
+                ProjectResolution::Unavailable {
+                    reason: ProjectUnavailableReason::NotFound,
+                }
+            } else {
+                ProjectResolution::Available {
+                    effective_project_key: request.project_path,
+                }
+            },
+            is_git_repository: Some(false),
+        })
+    }
+
+    async fn resolve_file_mentions(
+        &self,
+        request: ResolveFileMentionsRequest,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<String> {
+        self.resolve_count.set(self.resolve_count.get() + 1);
+        if let Some((entered, release)) = self.hold_resolution.take() {
+            entered.send(()).unwrap();
+            release.await?;
+        }
+        if let Some((message, offline)) = self.failure.take() {
+            self.offline.set(offline);
+            return Err(message.into());
+        }
+        Ok(request.command)
+    }
+}
+
+struct ProjectFaultRuntime {
+    inner: Local,
+    project: Rc<ProjectFaults>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl ExecutionRuntimeApi for ProjectFaultRuntime {
+    fn id(&self) -> &str {
+        self.inner.id()
+    }
+
+    fn availability(&self) -> ExecutorAvailability {
+        if self.project.offline.get() {
+            ExecutorAvailability::Offline
+        } else {
+            ExecutorAvailability::Ready
+        }
+    }
+
+    async fn get_info(&self, options: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo> {
+        self.inner.get_info(options).await
+    }
+
+    async fn get_agent_integration(
+        &self,
+        agent: &str,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<AgentIntegration>> {
+        self.inner.get_agent_integration(agent, options).await
+    }
+
+    async fn get_project_service(
+        &self,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
+        Ok(self.project.clone())
+    }
+
+    async fn discover_api_provider_models(
+        &self,
+        request: ApiProviderDiscoveryRequest,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
+        self.inner
+            .discover_api_provider_models(request, options)
+            .await
+    }
+
+    async fn get_files_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
+        self.inner.get_files_service(options).await
+    }
+
+    async fn get_git_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionGitService>> {
+        self.inner.get_git_service(options).await
+    }
+
+    async fn get_gh_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionGhService>> {
+        self.inner.get_gh_service(options).await
+    }
+
+    async fn get_terminal_service(
+        &self,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Rc<dyn ExecutionTerminalService>> {
+        self.inner.get_terminal_service(options).await
+    }
+
+    fn on_availability_changed(&self, listener: Rc<dyn Fn(ExecutorAvailability)>) -> Box<dyn Fn()> {
+        self.inner.on_availability_changed(listener)
+    }
+
+    async fn dispose(&self) -> ExecutorResult<()> {
+        self.inner.dispose().await
+    }
+}
+
+async fn project_fault_fixture() -> (Fixture, Rc<ProjectFaults>) {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = config(root.path());
+    config.auth_disabled = true;
+    let base = root.path().to_string_lossy().into_owned();
+    config.project_base_path = base.clone();
+    let db = PathBuf::from(&config.workspace_dir)
+        .join("transcript-ledgers")
+        .join(CHAT)
+        .join("ledger.sqlite");
+    let provider = Rc::new(Provider::default());
+    let project = Rc::new(ProjectFaults::default());
+    let controller = Controller::start(
+        config,
+        Rc::new(ProjectFaultRuntime {
+            inner: Local::new(base.clone(), &provider),
+            project: project.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+    let surface = controller.chats();
+    let mut entry = NewChatRegistryEntry::new(
+        ChatId::parse_str(CHAT).unwrap(),
+        AGENT.into(),
+        MODEL.into(),
+        base,
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    entry
+        .entry
+        .agent_settings_by_id
+        .insert(AGENT.into(), settings());
+    entry.entry.agent_ownership_epoch = "synthetic-epoch".into();
+    let established = session();
+    entry.entry.agent_session_id = Some(established.agent_session_id);
+    entry.entry.native_session = established.native_session;
+    let registry = surface.registry();
+    registry.add_chat(entry).unwrap();
+    registry.flush().await.unwrap();
+    let store = surface.execution.start_commands.transcript_store.clone();
+    let ledger = surface.execution.start_commands.transcript_service.clone();
+    let view = store
+        .initialize_current_view(
+            CHAT,
+            InitializeViewInput {
+                view_id: None,
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .unwrap()
+        .view_id;
+    (
+        Fixture {
+            controller,
+            provider,
+            ledger,
+            store,
+            view,
+            db,
+            _root: root,
+        },
+        project,
+    )
+}
 
 async fn api(fixture: &Fixture, method: &str, path: &str, body: Value) -> Value {
     let body = if body.is_null() {
@@ -155,6 +380,62 @@ async fn tlv5_search_09_ws_03_broadcasts_workspace_transcript_search_status() {
                         assert_eq!(event["status"]["version"], 1);
                         assert_eq!(event["status"]["chats"]["total"], 1);
                         break;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            fixture.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn deletes_search_state_when_the_chat_is_removed() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::open(false).await;
+            timeout(WAIT, async {
+                let mut browser = browser(&fixture).await;
+                fixture.publish("Synthetic indexed transcript");
+                browser.next_matching(&["chat-messages"]).await;
+                api(
+                    &fixture,
+                    "PUT",
+                    "app/settings",
+                    json!({
+                        "features":{"transcriptSearch":{"enabled":true}}
+                    }),
+                )
+                .await;
+                loop {
+                    let event = browser.next_matching(&["transcript-search-status"]).await;
+                    if event["status"]["phase"] == "ready"
+                        && event["status"]["chats"]["indexed"] == 1
+                    {
+                        break;
+                    }
+                }
+                let registry = fixture.controller.chats().registry();
+                assert!(
+                    registry
+                        .remove_chat(CHAT, ChatRemovalReason::UserDeletion)
+                        .unwrap()
+                );
+                let mut deleted = false;
+                let mut cleared = false;
+                while !deleted || !cleared {
+                    let event = browser
+                        .next_matching(&["chat-session-deleted", "transcript-search-status"])
+                        .await;
+                    if event["type"] == "chat-session-deleted" {
+                        assert_eq!(event["chatId"], CHAT);
+                        deleted = true;
+                    } else {
+                        let status = &event["status"];
+                        cleared = status["chats"]["total"] == 0
+                            && status["chats"]["indexed"] == 0
+                            && status["queuedJobs"] == 0;
                     }
                 }
             })
@@ -410,6 +691,182 @@ async fn telegram_enabled(fixture: &Fixture, enabled: bool) {
         }),
     )
     .await;
+}
+
+#[tokio::test]
+async fn startup_does_not_drain_empty_queues_or_read_transcripts_for_telegram() {
+    LocalSet::new()
+        .run_until(async {
+            for enabled in [false, true] {
+                let fixture = Fixture::open(true).await;
+                let runtime = &fixture.controller.chats().execution.runtime;
+                let registry = fixture.controller.chats().registry();
+                let idle_events = Rc::new(Cell::new(0));
+                let _listener = runtime.coordinator.on_chat_idle({
+                    let idle_events = idle_events.clone();
+                    move |chat| {
+                        assert_eq!(chat, CHAT);
+                        idle_events.set(idle_events.get() + 1);
+                        Ok(())
+                    }
+                });
+                let attention = StartupAttentionProbe::attach(
+                    enabled,
+                    &runtime.registry,
+                    &runtime.coordinator,
+                    &registry,
+                );
+                runtime.coordinator.wait_for_dispatches().await.unwrap();
+                assert_eq!(idle_events.get(), 0);
+                runtime.coordinator.trigger_drain(CHAT).await.unwrap();
+                runtime.coordinator.wait_for_dispatches().await.unwrap();
+                assert_eq!(idle_events.get(), 1);
+                assert_eq!(attention.stop_and_counts().await, (0, 0));
+                assert!(fixture.provider.resumed.borrow().is_empty());
+                fixture.close().await;
+            }
+        })
+        .await;
+}
+
+async fn submit_direct(fixture: &Fixture, content: &str) -> String {
+    let (status, _, reply) = fixture
+        .http(
+            "POST",
+            "run",
+            json!({
+                "chatId":CHAT, "transcriptViewId":fixture.view.as_str(), "command":content,
+                "clientRequestId":"direct-request", "clientMessageId":"direct-message",
+            }),
+        )
+        .await;
+    assert_eq!(status, 202, "{reply}");
+    reply["turnId"].as_str().unwrap().into()
+}
+
+async fn assert_first_failure(script: &RecordingTelegram, prompt: &str, error: &str) {
+    let delivered = script.first_message().await;
+    assert_eq!(delivered["chat_id"], "4242");
+    assert_eq!(delivered["parse_mode"], "HTML");
+    let html = delivered["text"].as_str().unwrap();
+    assert!(html.contains(prompt), "{html}");
+    assert!(html.contains(&format!("Failed: {error}")), "{html}");
+}
+
+fn assert_failed_before_a_ledger_run(fixture: &Fixture, content: &str) {
+    assert!(fixture.ledger.active_run_id(CHAT).is_none());
+    assert!(fixture.provider.resumed.borrow().is_empty());
+    assert_eq!(fixture.provider.start_count.get(), 0);
+    let rows = fixture.store.current_rows(CHAT).unwrap();
+    assert!(
+        matches!(rows.as_slice(), [row] if matches!(&row.data,
+        LedgerRowData::UserInput { detail } if detail.message.content == content)),
+        "{rows:?}"
+    );
+}
+
+#[tokio::test]
+async fn notifies_on_direct_failure_while_an_unpaused_follow_up_waits_for_its_offline_executor() {
+    LocalSet::new()
+        .run_until(async {
+            let script = RecordingTelegram::install();
+            let (fixture, project) = project_fault_fixture().await;
+            timeout(WAIT, async {
+                configure_telegram(&fixture, &script).await;
+                let (entered, started) = oneshot::channel();
+                let (release, held) = oneshot::channel();
+                project.hold_resolution.set(Some((entered, held)));
+                project.failure.set(Some(("Executor unavailable", true)));
+                submit_direct(&fixture, "Synthetic failed input").await;
+                started.await.unwrap();
+                let queued = enqueue(&fixture, "waiting follow-up").await;
+                release.send(()).unwrap();
+                assert_first_failure(&script, "Synthetic failed input", "Executor unavailable")
+                    .await;
+                fixture.execution().trigger_drain(CHAT).await.unwrap();
+                fixture.execution().wait_for_dispatches().await.unwrap();
+                let state = fixture
+                    .execution()
+                    .read_chat_execution_control(CHAT)
+                    .await
+                    .unwrap();
+                assert!(state.pause.is_none());
+                assert!(matches!(state.entries.as_slice(), [entry]
+                if entry.id == queued && entry.content == "Synthetic waiting follow-up"));
+                assert_eq!(project.resolve_count.get(), 1);
+                assert!(!fixture.execution().owns_execution(CHAT));
+                assert_failed_before_a_ledger_run(&fixture, "Synthetic failed input");
+            })
+            .await
+            .unwrap();
+            fixture.close().await;
+            assert_eq!(script.count(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn publishes_unavailable_project_queue_warnings_as_operational_notices() {
+    LocalSet::new()
+        .run_until(async {
+            let (fixture, project) = project_fault_fixture().await;
+            timeout(WAIT, async {
+                let mut browser = browser(&fixture).await;
+                let registry = fixture.controller.chats().registry();
+                let path = registry.get_chat(CHAT).unwrap().project_path;
+                let reason = ProjectUnavailableReason::NotFound;
+                let error =
+                    garcon_base::domain_error::DomainError::new_project_unavailable(&path, reason);
+                let guard = fixture
+                    .execution()
+                    .reserve_direct_turn(
+                        CHAT,
+                        &TurnIdentity {
+                            turn_id: Some("hold-dispatch".into()),
+                            client_request_id: Some("guard-request".into()),
+                        },
+                    )
+                    .unwrap();
+                fixture
+                    .execution()
+                    .create_chat_queue_entry(CHAT, "Synthetic queued input".into(), None)
+                    .await
+                    .unwrap();
+                project.missing.set(true);
+                fixture
+                    .execution()
+                    .release_direct_turn(&guard)
+                    .await
+                    .unwrap();
+                fixture.execution().trigger_drain(CHAT).await.unwrap();
+                let notice = browser
+                    .next_matching(&["chat-operational-notice", "chat-messages"])
+                    .await;
+                assert_eq!(notice["type"], "chat-operational-notice");
+                assert_eq!(notice["chatId"], CHAT);
+                assert_eq!(notice["noticeType"], "warning");
+                assert_eq!(notice["content"], error.message);
+                assert_eq!(
+                    notice["detail"],
+                    json!({
+                        "type":"project-unavailable","projectPath":path,"reason":"not-found",
+                    })
+                );
+                assert!(fixture.store.current_rows(CHAT).unwrap().is_empty());
+                let state = fixture
+                    .execution()
+                    .read_chat_execution_control(CHAT)
+                    .await
+                    .unwrap();
+                assert_eq!(state.entries.len(), 1);
+                assert!(state.pause.is_some());
+                assert_eq!(project.resolve_count.get(), 0);
+            })
+            .await
+            .unwrap();
+            fixture.close().await;
+        })
+        .await;
 }
 
 #[tokio::test]

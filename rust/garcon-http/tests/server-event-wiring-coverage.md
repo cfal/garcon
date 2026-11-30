@@ -38,11 +38,11 @@ References in the table:
 | retains pre-adoption run authority when an existing chat settles | Wiring contract: `retains_pre_adoption_run_authority_when_an_existing_chat_settles`. |
 | keeps Stop behind transcript fanout with multiple synchronous observers | Wiring contract: `keeps_stop_behind_transcript_fanout_with_multiple_synchronous_observers` drives the coordinator and both registry listeners against held fanout. |
 | retains %s cwd failure after ${outcome} and publishes its notice before terminal UI | Original titles: `retains_each_cwd_failure_after_finished_and_failed_and_publishes_its_notice_before_terminal_ui`, all six variants through the real directory settler and durable reopen. |
-| startup does not drain empty queues or read transcripts for Telegram: enabled=%p | Availability covers no startup queue wake. Missing: transcript read assertion with and without Telegram. |
+| startup does not drain empty queues or read transcripts for Telegram: enabled=%p | Availability: `settles_executor_loss_and_drains_only_when_ready` covers no startup queue wake. Controller composition: `startup_does_not_drain_empty_queues_or_read_transcripts_for_telegram` covers both enabled states and a genuine empty drain. The notification subscriber has no raw transcript reader; the probe checks its preview input and notification ports. |
 | notifies once after a direct turn and its queued follow-up using committed live context | Controller composition: `notifies_once_after_a_direct_turn_and_its_queued_follow_up_using_committed_live_context`. |
-| notifies after a %s dispatch fails before a ledger run begins | Missing. |
+| notifies after a %s dispatch fails before a ledger run begins | Missing: ready direct failure is visible to Rust observers before the admitted input commit and loses its Telegram delivery. The native-failing regression is held for the ordering fix. |
 | notifies on %s failure with executor ready=%p without dispatching a paused queue tail | Missing. |
-| notifies on direct failure while an unpaused follow-up waits for its offline executor | Missing. |
+| notifies on direct failure while an unpaused follow-up waits for its offline executor | Controller composition: `notifies_on_direct_failure_while_an_unpaused_follow_up_waits_for_its_offline_executor`. |
 | preserves a committed completion when the launch reply subsequently fails | Activity recovery: `a_delayed_launch_rejection_cannot_restore_status_after_completed_run_queue_acceptance`. |
 | settles ${method} during pre-run failure settlement and fences its successor | Original titles: `settles_stop_and_interrupt_during_pre_run_failure_settlement_and_fences_its_successor`, both methods while failure settlement is held. |
 | preserves a committed %s receipt when ${method} precedes terminal publication | Original titles: `preserves_a_committed_receipt_when_stop_or_interrupt_precedes_terminal_publication`, both methods crossed with finished with output, finished without output, and failed. |
@@ -61,7 +61,7 @@ References in the table:
 | publishes a dispatch failure once when %s reports first | Lifecycle: `deduplicates_agent_and_queue_failure_by_turn_and_settles_the_command` (queue first); wiring contract: `publishes_a_dispatch_failure_once_when_the_agent_reports_first`. |
 | does not deduplicate failures without a turn or request identity | Wiring contract: `does_not_deduplicate_failures_without_a_turn_or_request_identity`. |
 | shows a %s startup failure without requiring validated metadata or a ledger terminal | Wiring contract: `shows_a_startup_failure_without_validated_metadata_or_a_ledger_terminal`, agent and queue variants. |
-| publishes a %s pre-run failure through list, snapshot and WebSocket while startup repair is held | Missing: metadata `slow_outcome_repair_neither_delays_other_previews_nor_overwrites_a_live_failure` exercises the index, not all projections. |
+| publishes a %s pre-run failure through list, snapshot and WebSocket while startup repair is held | Missing: the queue projection loses Error activity when the direct dispatch failure arrives before the admitted input commit. The native-failing regression is held for the ordering fix. |
 | fences a late %s failure against %s after command settlement waits | Original titles: `fences_a_late_agent_or_queue_failure_after_command_settlement_waits`. The Rust in-memory settlement does not yield, so the publication queue holds the captured failure before settlement and projection, testing both failure sources and all four invalidations. |
 | clears the previous failure when input is accepted while processing stays idle | Wiring contract: `clears_the_previous_failure_when_input_is_accepted_while_processing_stays_idle`. |
 | records a %s failure for a run that executed while later input was queued | Wiring contract: `records_a_failure_for_a_run_that_executed_while_later_input_was_queued`, agent and queue. |
@@ -82,8 +82,8 @@ References in the table:
 | publishes handoff invalidation without rotating the transcript view | Wiring contract: `publishes_handoff_invalidation_without_rotating_the_transcript_view`. |
 | orders parent invalidation after pending transcript publication and skips deleted chats | Controller composition: `orders_parent_invalidation_after_pending_transcript_publication_and_skips_deleted_chats`. |
 | orders settings invalidation after pending transcript publication and skips deleted chats | Wiring contract: `orders_settings_invalidation_after_pending_transcript_publication_and_skips_deleted_chats`. |
-| deletes derived state and skips queued lifecycle broadcasts after removal | Original titles: `skips_queued_processing_and_stop_broadcasts_after_removal`; share shutdown: `shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain`. Missing: search cleanup in that interleaving. |
+| deletes derived state and skips queued lifecycle broadcasts after removal | Original titles: `skips_queued_processing_and_stop_broadcasts_after_removal`; controller composition: `deletes_search_state_when_the_chat_is_removed`; share shutdown: `shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain`. |
 | notifies review snapshots when an idle completed review chat is removed | Controller composition: `notifies_review_snapshots_when_an_idle_completed_review_chat_is_removed`. |
 | broadcasts operational notices without entering transcript sequence space | Wiring contract: `broadcasts_operational_notices_without_entering_transcript_sequence_space`. |
-| publishes unavailable-project queue warnings as operational notices | Missing. |
+| publishes unavailable-project queue warnings as operational notices | Controller composition: `publishes_unavailable_project_queue_warnings_as_operational_notices`. |
 | reports task failures through the shutdown drain | Ordering: `reports_task_failures_through_the_shutdown_drain`; the real command ledger fails during queued terminal settlement. |
