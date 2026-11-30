@@ -16,13 +16,25 @@ test('loads lane goldens and detects omitted or reordered browser broadcasts', a
   }]]);
   try {
     await writeTraces(join(root, 'rust/parity/suite-traces/local'), sample([1, 2]));
+    await writeTraces(join(root, 'rust/parity/suite-traces/controller-dials'), sample([1, 3]));
+    await writeTraces(join(root, 'rust/parity/suite-traces/worker-dials'), sample([1, 4]));
     await writeFile(join(root, 'rust/parity/known-differences.json'), '[]');
-    await writeFile(join(root, 'rust/parity/trace-unstable.json'), '[]');
+    const localExclusion = { suite, chat: null, type: 'local-only-frame', reason: 'Synthetic Local race.' };
+    const remoteExclusion = { suite, chat: null, type: 'other-frame', reason: 'Synthetic controller-dials race.' };
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), JSON.stringify([
+      localExclusion, { ...remoteExclusion, lane: 'controller-dials' },
+    ]));
     await writeFile(join(root, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
-    expect(await loadSuiteTraces(root, 'worker-dials')).toBeUndefined();
     const traces = await loadSuiteTraces(root, 'local');
-    expect(traces).toBeDefined();
+    const controllerDials = await loadSuiteTraces(root, 'controller-dials');
+    const workerDials = await loadSuiteTraces(root, 'worker-dials');
+    expect(traces?.exclusions).toEqual([localExclusion]);
+    expect(controllerDials?.exclusions).toEqual([remoteExclusion]);
+    expect(workerDials?.exclusions).toEqual([]);
     expect(compareSuiteTrace(suite, traces!, sample([1, 2]), 'original').problems).toEqual([]);
+    expect(compareSuiteTrace(suite, controllerDials!, sample([1, 3]), 'original').problems).toEqual([]);
+    expect(compareSuiteTrace(suite, workerDials!, sample([1, 4]), 'original').problems).toEqual([]);
+    expect(compareSuiteTrace(suite, workerDials!, sample([1, 3]), 'rust').problems).toHaveLength(1);
     expect(compareSuiteTrace(suite, traces!, new Map(), 'rust').problems).toHaveLength(1);
     expect(compareSuiteTrace(suite, traces!, sample([2, 1]), 'rust').problems[0]?.difference.path).toContain('ordinal');
   } finally {
@@ -94,5 +106,6 @@ test('a named replay accepts the suite known differences and reports stale ones'
   const candidate = native.get(suite)![testName]!;
   expect(compareNamedTrace({ ...fixtures, known: [] }, suite, testName, original, candidate)?.difference.path).toBe(path);
   expect(compareNamedTrace(fixtures, suite, testName, original, candidate)).toBeUndefined();
+  expect(compareNamedTrace(fixtures, suite, testName, original, candidate, 'original')?.difference.path).toBe(path);
   expect(compareNamedTrace(fixtures, suite, testName, original, original)?.difference.actual).toBe('matches the original recording');
 });

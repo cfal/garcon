@@ -90,6 +90,11 @@ pub(crate) struct CliGateway {
 }
 
 impl CliGateway {
+    #[cfg(test)]
+    pub(crate) fn abort_accept_loop(&self) {
+        self.task.borrow().as_ref().unwrap().abort();
+    }
+
     pub(crate) async fn start(
         data_dir: &str,
         current_connection: Rc<CurrentConnection>,

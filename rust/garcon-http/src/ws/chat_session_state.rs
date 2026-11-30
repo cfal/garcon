@@ -127,7 +127,7 @@ mod tests {
     use std::{cell::Cell, path::Path, process::Command};
 
     use garcon_chats::chat_processing_activity::{RunningChatSource, TurnReservationSource};
-    use garcon_contract::queue_state::QueueEntryKind;
+    use garcon_contract::queue_state::{QueueEntryKind, QueuePause, QueuePauseKind};
     use garcon_execution::{
         control_state::{
             StoredChatExecutionControlState, StoredQueueEntry, StoredQueueEntryStatus,
@@ -178,6 +178,7 @@ mod tests {
 
     struct ControlReads {
         gates: Option<(mpsc::UnboundedSender<String>, Rc<Semaphore>)>,
+        paused: bool,
     }
 
     #[async_trait(?Send)]
@@ -206,6 +207,21 @@ mod tests {
                 images: vec![],
                 submission: None,
             });
+            if self.paused {
+                control.pause = Some(QueuePause {
+                    id: "pause-manual".into(),
+                    kind: QueuePauseKind::Manual {
+                        paused_at: AT.into(),
+                    },
+                });
+                control.resume_pauses = Some(vec![QueuePause {
+                    id: "pause-hidden".into(),
+                    kind: QueuePauseKind::QueuedTurnFailed {
+                        entry_id: "entry".into(),
+                        paused_at: AT.into(),
+                    },
+                }]);
+            }
             Ok(control)
         }
         fn owns_execution(&self, _: &str) -> bool {
@@ -260,7 +276,10 @@ mod tests {
         let handler = fixture(
             directory.path(),
             &[SNAPSHOT.into(), UNAVAILABLE.into()],
-            ControlReads { gates: None },
+            ControlReads {
+                gates: None,
+                paused: false,
+            },
             Rc::default(),
         )
         .await;
@@ -288,6 +307,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn omits_the_server_only_pause_stack_from_reconnect_execution_control_snapshots() {
+        let directory = tempfile::tempdir().unwrap();
+        let handler = fixture(
+            directory.path(),
+            &[SNAPSHOT.into()],
+            ControlReads {
+                gates: None,
+                paused: true,
+            },
+            Rc::default(),
+        )
+        .await;
+        let request =
+            ReconnectStateQueryRequest::new(Some("request".into()), vec![SNAPSHOT.into()]);
+        let reply = handler.reconnect(&request, INSTANCE).await.unwrap();
+        let reply: Value = garcon_js::json::from_slice(&reply).unwrap();
+        let control = &reply["controlResults"][0]["control"];
+        assert_eq!(
+            control["queue"]["pause"],
+            json!({
+                "id":"pause-manual", "kind":"manual", "pausedAt":AT,
+            })
+        );
+        assert!(control.get("resumePauses").is_none());
+        assert!(control["queue"].get("resumePauses").is_none());
+        assert!(!control.to_string().contains("pause-hidden"));
+    }
+
+    #[test]
+    fn unexpected_reconnect_failures_keep_only_explicit_request_correlation() {
+        for (id, expected) in [
+            (
+                Some("request".to_owned()),
+                json!({
+                    "type":"client-request-error", "clientRequestId":"request",
+                    "requestType":"reconnect-state-query", "code":"INTERNAL_ERROR",
+                    "message":"Failed to reconcile reconnect state", "retryable":true,
+                }),
+            ),
+            (
+                None,
+                json!({"type":"ws-fault", "error":"Failed to reconcile reconnect state"}),
+            ),
+        ] {
+            let request = ReconnectStateQueryRequest::new(id, vec![SNAPSHOT.into()]);
+            let reply = reconnect_error(&request, "synthetic registry failure");
+            assert_eq!(serde_json::to_value(reply).unwrap(), expected);
+        }
+    }
+
+    #[tokio::test]
     async fn bounds_control_reads_and_samples_processing_after_they_settle() {
         let directory = tempfile::tempdir().unwrap();
         let ids: Vec<_> = [1, 3, 4, 5, 6, 7, 8, 9, 10]
@@ -301,6 +371,7 @@ mod tests {
             &ids,
             ControlReads {
                 gates: Some((started, release.clone())),
+                paused: false,
             },
             running.clone(),
         )

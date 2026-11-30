@@ -47,7 +47,37 @@ mod tests {
     use futures::stream;
 
     #[tokio::test]
-    async fn decodes_one_byte_frames_as_one_utf8_stream_and_replaces_partial_sequences() {
+    async fn accepts_absent_streams_and_exact_byte_limits() {
+        type ByteStream = stream::Empty<Result<Bytes, &'static str>>;
+        assert_eq!(
+            read_text_stream_prefix::<ByteStream, _>(None, 0, None::<fn() -> _>).await,
+            Ok(String::new())
+        );
+        assert_eq!(
+            read_text_stream_with_limit::<ByteStream, _>(None, 0, || "limit").await,
+            Ok(String::new())
+        );
+        let mut stream =
+            stream::iter([Ok(Bytes::from_static(b"ab")), Ok(Bytes::from_static(b"cd"))]);
+        assert_eq!(
+            read_text_stream_with_limit(Some(&mut stream), 4, || "limit").await,
+            Ok("abcd".into())
+        );
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn decodes_multibyte_text_across_chunk_boundaries() {
+        let text = "a\u{e9}\u{1f600}z";
+        let mut stream = stream::iter(text.bytes().map(|byte| Ok(Bytes::copy_from_slice(&[byte]))));
+        assert_eq!(
+            read_text_stream_with_limit(Some(&mut stream), text.len(), || "limit").await,
+            Ok(text.into())
+        );
+    }
+
+    #[tokio::test]
+    async fn retains_at_most_i_bytes_while_draining_all_chunks() {
         let text = "\u{feff}a\u{e9}\u{1f600}z";
         for limit in 0..=text.len() + 1 {
             let chunks = text
@@ -74,7 +104,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_limit_error_does_not_cancel_the_remaining_frames() {
+    async fn propagates_the_exact_limit_error_and_releases_without_cancelling_the_source() {
         let mut stream = stream::iter([
             Ok(Bytes::from_static(b"too long")),
             Ok(Bytes::from_static(b"tail")),
@@ -85,7 +115,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reports_a_pull_failure_even_after_retaining_all_the_bytes() {
+    async fn propagates_a_source_failure_even_after_the_prefix_is_full() {
         let mut stream = stream::iter([
             Ok(Bytes::from_static(b"prefix")),
             Err("synthetic stream failure"),

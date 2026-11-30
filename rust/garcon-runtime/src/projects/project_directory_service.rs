@@ -85,6 +85,57 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn does_not_resolve_a_blank_path_to_the_project_base() {
+        let result = inspect_project_directory::<io::Error, _>(" \t\n", |_| async {
+            panic!("blank path must not be resolved")
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            result,
+            ProjectResolution::Unavailable {
+                reason: ProjectUnavailableReason::NotFound
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn classifies_permission_denial_as_unavailable() {
+        let result = inspect_project_directory("project", |_| async {
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            result,
+            ProjectResolution::Unavailable {
+                reason: ProjectUnavailableReason::PermissionDenied
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn classifies_symlink_loops_as_missing_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("loop");
+        std::os::unix::fs::symlink("loop", &path).unwrap();
+        let result = inspect_project_directory(path.to_str().unwrap(), async |path| {
+            fs::canonicalize(path)
+                .await
+                .map(|path| path.to_str().unwrap().to_owned())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            result,
+            ProjectResolution::Unavailable {
+                reason: ProjectUnavailableReason::NotFound
+            }
+        );
+    }
+
+    #[tokio::test]
     async fn inspection_does_not_classify_unexpected_filesystem_failures_as_unavailable() {
         let error = inspect_project_directory("project", |_| async {
             Err(io::Error::other("synthetic unexpected failure"))

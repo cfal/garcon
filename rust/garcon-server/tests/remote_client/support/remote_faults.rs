@@ -6,7 +6,7 @@ mod provider;
 pub mod turns;
 mod watchdog;
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, ffi::OsString, rc::Rc, time::Duration};
 
 use garcon_base::{
     executor_connection_url::create_executor_secret,
@@ -55,12 +55,15 @@ const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 // This bounds one dial direction (setup, body, and disposal), not a product deadline.
 pub const LIMIT: Duration = Duration::from_secs(120);
 
+type ConfigureChildEnvironment = fn(&str, &mut Vec<(OsString, OsString)>);
+
 #[derive(Clone, Copy)]
 pub struct FixtureLimits {
     /// The budget of the original test a counterpart mirrors, which the watchdog never undercuts.
     pub timeout: Duration,
     pub reconnect_grace_ms: Option<u64>,
     pub relay: WorkerFixtureRelayOptions,
+    pub configure_child_environment: Option<ConfigureChildEnvironment>,
 }
 
 impl Default for FixtureLimits {
@@ -69,6 +72,7 @@ impl Default for FixtureLimits {
             timeout: Duration::ZERO,
             reconnect_grace_ms: None,
             relay: WorkerFixtureRelayOptions::default(),
+            configure_child_environment: None,
         }
     }
 }
@@ -145,10 +149,13 @@ impl Fixture {
         let from_worker = Wire::new(&worker_link);
         let mut provider = None;
         let mut data = None;
-        let environment: Vec<_> = ["PATH", "SystemRoot"]
+        let mut environment: Vec<_> = ["PATH", "SystemRoot"]
             .into_iter()
             .filter_map(|name| std::env::var_os(name).map(|value| (name.into(), value)))
             .collect();
+        if let Some(configure) = limits.configure_child_environment {
+            configure(&project, &mut environment);
+        }
         mark("building the worker");
         let worker = WorkerFixture::start(
             worker_link.clone(),

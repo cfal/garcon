@@ -12,3 +12,11 @@
 {"fn":"attention","args":[{"recipient":""},[{"kind":"finished","text":"Done"},{"kind":"idle"}]]}
 {"fn":"attention","args":[{"missing":true},[{"kind":"finished","text":"Done"},{"kind":"idle"}]]}
 {"fn":"attention","args":[{},[{"kind":"input","text":"Run tests"},{"kind":"stop","outcome":"interrupt-requested"},{"kind":"finished"},{"kind":"idle"},{"kind":"input","text":"continue"},{"kind":"failed","code":"PROVIDER_FAILURE"},{"kind":"idle"}]]}
+{"fn":"attention","args":[{"policy":"literal"},[{"kind":"input","text":"printf output"},{"kind":"failed","code":"PROVIDER_FAILURE","text":"Command failed"},{"kind":"idle"}]]}
+{"fn":"attention","args":[{},[{"kind":"permission","id":"incarnation-1"},{"kind":"permission","id":"incarnation-1"}]]}
+{"fn":"attention","args":[{},[{"kind":"permission","id":"incarnation-1"},{"kind":"permission","id":"incarnation-2"},{"kind":"cancelled","id":"incarnation-1"},{"kind":"idle"},{"kind":"cancelled","id":"incarnation-2"},{"kind":"finished"},{"kind":"idle"}]]}
+{"fn":"attention","args":[{},[{"kind":"permission","id":"incarnation-1"},{"kind":"failure","text":"Dispatch refused"},{"kind":"idle"},{"kind":"cancelled","id":"incarnation-1"},{"kind":"idle"}]]}
+{"fn":"attention","args":[{},[{"kind":"permission","id":"incarnation-1"},{"kind":"finished"},{"kind":"finished"},{"kind":"idle"}]]}
+{"fn":"attention","args":[{},[{"kind":"failure","text":{"repeat":"d","count":401}},{"kind":"idle"}]]}
+{"fn":"attention","args":[{},[{"kind":"input","text":"discard input"},{"kind":"assistant","text":"discard answer"},{"kind":"input","chat":"c2","text":"keep input"},{"kind":"assistant","chat":"c2","text":"keep answer"},{"kind":"finished"},{"kind":"finished","chat":"c2"},{"kind":"remove"},{"kind":"idle"},{"kind":"idle","chat":"c2"},{"kind":"finished"},{"kind":"idle"}]]}
+{"fn":"attention","args":[{},[{"kind":"permission","id":"incarnation-1"},{"kind":"permission","id":"incarnation-2"},{"kind":"cancelled","id":"incarnation-1"},{"kind":"failure","text":"Pending result"},{"kind":"idle"}]]}

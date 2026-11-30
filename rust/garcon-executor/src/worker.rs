@@ -393,13 +393,38 @@ impl Executor {
         options: ExecutorWorkerOptions,
         environment: Vec<(OsString, OsString)>,
     ) -> ExecutorResult<()> {
+        Self::serve_with_gateway(
+            options,
+            environment,
+            CancellationToken::new(),
+            start_gateway,
+            |url, advertised_url| {
+                frame(
+                    "executor-listening",
+                    Listening {
+                        url: url.as_str(),
+                        advertised_url,
+                    },
+                );
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    async fn serve_with_gateway(
+        options: ExecutorWorkerOptions,
+        environment: Vec<(OsString, OsString)>,
+        stop: CancellationToken,
+        start_gateway: impl AsyncFnOnce(&str, &Rc<Worker>) -> ExecutorResult<CliGateway>,
+        on_listening: impl FnOnce(&Url, Option<&str>) -> ExecutorResult<()>,
+    ) -> ExecutorResult<()> {
         let data_dir = executor_data_directory(&options.config_dir);
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]
         builder.mode(0o700);
         builder.create(&data_dir).await?;
-        let stop = CancellationToken::new();
         let lease = acquire_workspace_lease(
             &data_dir,
             WorkspaceLeaseOptions {
@@ -416,7 +441,15 @@ impl Executor {
         .await?;
         let environment =
             crate::cli::Environment::from(environment).for_worker(&options.config_dir);
-        let result = serve_leased(options, environment.into(), &lease.workspace_dir, stop).await;
+        let result = serve_leased(
+            options,
+            environment.into(),
+            &lease.workspace_dir,
+            stop,
+            start_gateway,
+            on_listening,
+        )
+        .await;
         let release = lease.release().await.map_err(Box::<dyn Error>::from);
         result.and(release)
     }
@@ -666,11 +699,30 @@ fn own_rpc_error(error: SessionError) -> Box<dyn Error> {
     Box::new(SharedDiagnosticError::new(error.clone(), metadata))
 }
 
+async fn start_gateway(data_dir: &str, worker: &Rc<Worker>) -> ExecutorResult<CliGateway> {
+    let worker = Rc::downgrade(worker);
+    CliGateway::start(
+        data_dir,
+        Rc::new(move || {
+            worker.upgrade().and_then(|worker| {
+                worker
+                    .serving
+                    .borrow()
+                    .as_ref()
+                    .map(|serving| Rc::clone(&serving.connection))
+            })
+        }),
+    )
+    .await
+}
+
 async fn serve_leased(
     options: ExecutorWorkerOptions,
     child_environment: ChildEnvironment,
     data_dir: &Path,
     stop: CancellationToken,
+    start_gateway: impl AsyncFnOnce(&str, &Rc<Worker>) -> ExecutorResult<CliGateway>,
+    on_listening: impl FnOnce(&Url, Option<&str>) -> ExecutorResult<()>,
 ) -> ExecutorResult<()> {
     let data_dir = data_dir.to_string_lossy();
     let gateway_file = cli_gateway_runtime_file(&data_dir);
@@ -713,23 +765,7 @@ async fn serve_leased(
         },
         EventLoopStallOptions::default(),
     );
-    let gateway = match CliGateway::start(
-        &data_dir,
-        Rc::new({
-            let worker = Rc::downgrade(&worker);
-            move || {
-                worker.upgrade().and_then(|worker| {
-                    worker
-                        .serving
-                        .borrow()
-                        .as_ref()
-                        .map(|serving| Rc::clone(&serving.connection))
-                })
-            }
-        }),
-    )
-    .await
-    {
+    let gateway = match start_gateway(&data_dir, &worker).await {
         Ok(gateway) => Some(gateway),
         Err(error) => {
             warn_frame(
@@ -788,13 +824,7 @@ async fn serve_leased(
                 if bind_address == "0.0.0.0" {
                     url.set_host(Some(&bind_address))?;
                 }
-                frame(
-                    "executor-listening",
-                    Listening {
-                        url: url.as_str(),
-                        advertised_url: options.advertised_url.as_deref(),
-                    },
-                );
+                on_listening(&url, options.advertised_url.as_deref())?;
             }
             WorkerConnection::Dial { url, .. } => {
                 link.dial(&url).map_err(startup_link_error)?;
@@ -831,7 +861,8 @@ async fn serve_leased(
         Some(executor) => executor.api.dispose().await,
         None => Ok(()),
     };
-    result.and(gateway_cleanup).and(executor_cleanup)
+    // Cleanup runs even after startup fails and reports its own first error.
+    gateway_cleanup.and(executor_cleanup).and(result)
 }
 
 fn startup_link_error(error: SessionError) -> Box<dyn Error> {
@@ -917,6 +948,8 @@ fn wire_frame(kind: &str, payload: impl Serialize) -> Result<String, serde_json:
 
 #[cfg(test)]
 mod tests {
+    mod gateway_lifecycle;
+
     use std::time::Duration;
 
     use garcon_base::domain_error::DomainError;
@@ -1113,6 +1146,11 @@ mod tests {
                 let info = api.get_info(None).await.unwrap();
                 assert!(info.services.files && info.services.terminals);
                 assert!(info.services.git && info.services.gh);
+                assert_eq!(
+                    info.services.directory_creation,
+                    garcon_runtime::files::directory_creation::descriptor_paths_directory()
+                        .is_some(),
+                );
                 assert!(Rc::ptr_eq(
                     &api.get_project_service(None).await.unwrap(),
                     &api.get_project_service(None).await.unwrap(),

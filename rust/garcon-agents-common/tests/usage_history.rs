@@ -10,7 +10,11 @@ use garcon_agents_common::usage::{
         UsageSpeed, parse_timestamp_ms, token_count,
     },
 };
-use garcon_base::{event_loop::EventLoopSteps, keyed_lock::LockAborted};
+use garcon_base::{
+    abort_signal::AbortSignal,
+    errors::{NamedError, SharedDiagnosticError},
+    event_loop::EventLoopSteps,
+};
 use garcon_contract::usage::{AgentUsageReportStatus, UsageReadRequest, parse_agent_usage_report};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
@@ -26,7 +30,6 @@ use garcon_js::{
 use serde_json::{Value, json};
 use tempfile::tempdir;
 use tokio::task::LocalSet;
-use tokio_util::sync::CancellationToken;
 
 struct TestFormat;
 impl TranscriptUsageFormat for TestFormat {
@@ -297,7 +300,7 @@ async fn rejects_invalid_windows() {
 }
 
 #[tokio::test]
-async fn serves_the_read_queued_behind_a_cancelled_read() {
+async fn rejects_a_cancelled_read_with_its_reason_and_serves_the_read_queued_behind_it() {
     LocalSet::new().run_until(async {
         let root = tempdir().unwrap();
         let history = history(root.path());
@@ -305,12 +308,19 @@ async fn serves_the_read_queued_behind_a_cancelled_read() {
             "at":"2026-10-05T12:00:00Z","model":"claude-opus-5-5","id":format!("r{index}"),"input":1,
         })).collect::<Vec<_>>();
         write_rows(&root.path().join("a.jsonl"), &rows);
-        let cancel = CancellationToken::new();
+        let cancel = AbortSignal::new();
         let mut cancelled = request("UTC");
         cancelled.signal = Some(cancel.clone());
-        let abort = async { tokio::task::yield_now().await; cancel.cancel(); };
+        let abort = async {
+            tokio::task::yield_now().await;
+            cancel.abort(SharedDiagnosticError::from_diagnostic(NamedError {
+                name: "Error".into(),
+                message: "cancelled".into(),
+                code: None,
+            }));
+        };
         let (cancelled, queued, ()) = tokio::join!(history.read(cancelled), history.read(request("UTC")), abort);
-        assert!(cancelled.unwrap_err().is::<LockAborted>());
+        assert_eq!(cancelled.unwrap_err().to_string(), "cancelled");
         let queued = queued.unwrap();
         assert_eq!(queued.buckets.iter().map(|bucket| bucket.records).collect::<Vec<_>>(), [5000]);
     }).await;

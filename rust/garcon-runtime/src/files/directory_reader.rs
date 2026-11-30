@@ -23,6 +23,9 @@ const MAX_ENTRIES: usize = 10_000;
 const MAX_LIST_BYTES: usize = 1024 * 1024;
 const DIRECTORY_READ_CONCURRENCY: usize = 16;
 
+#[cfg(test)]
+mod tests;
+
 fn skip_name(name: &str) -> bool {
     matches!(
         name,
@@ -77,12 +80,18 @@ enum Selection {
     Directories,
 }
 
+#[derive(Default)]
+struct DirectoryEntries {
+    items: Vec<FileTreeEntry>,
+    bytes: usize,
+}
+
 pub async fn read_file_directory(
     root: &str,
     directory: &str,
     signal: Option<&CancellationToken>,
 ) -> ExecutorResult<Vec<FileTreeEntry>> {
-    read_directory(root, directory, Selection::All, signal).await
+    read_directory(root, directory, Selection::All, signal, stat_entry).await
 }
 
 pub async fn read_directory_candidates(
@@ -91,7 +100,7 @@ pub async fn read_directory_candidates(
     signal: Option<&CancellationToken>,
 ) -> ExecutorResult<Vec<ExecutionFileEntry>> {
     Ok(
-        read_directory(root, directory, Selection::Directories, signal)
+        read_directory(root, directory, Selection::Directories, signal, stat_entry)
             .await?
             .into_iter()
             .map(|entry| ExecutionFileEntry {
@@ -109,12 +118,12 @@ async fn read_directory(
     directory: &str,
     selection: Selection,
     signal: Option<&CancellationToken>,
+    stat: impl AsyncFn(&str, &str) -> ExecutorResult<std::fs::Metadata>,
 ) -> ExecutorResult<Vec<FileTreeEntry>> {
     check_cancelled(signal)?;
     let mut handle = fs::read_dir(directory).await?;
-    let mut entries = Vec::new();
+    let mut entries = DirectoryEntries::default();
     let mut batch = Vec::with_capacity(DIRECTORY_READ_CONCURRENCY);
-    let mut bytes = 0;
     while let Some(entry) = handle.next_entry().await? {
         check_cancelled(signal)?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -135,8 +144,8 @@ async fn read_directory(
                 selection,
                 signal,
                 &batch,
+                &stat,
                 &mut entries,
-                &mut bytes,
             )
             .await?;
             batch.clear();
@@ -149,13 +158,14 @@ async fn read_directory(
             selection,
             signal,
             &batch,
+            &stat,
             &mut entries,
-            &mut bytes,
         )
         .await?;
     }
     check_cancelled(signal)?;
     Ok(tokio::task::spawn_blocking(move || {
+        let mut entries = entries.items;
         let collation = Collation::english();
         entries.sort_by(|left, right| match (left.r#type, right.r#type) {
             (FileTreeEntryType::Directory, FileTreeEntryType::File) => Ordering::Less,
@@ -173,18 +183,18 @@ async fn read_batch(
     selection: Selection,
     signal: Option<&CancellationToken>,
     batch: &[String],
-    entries: &mut Vec<FileTreeEntry>,
-    bytes: &mut usize,
+    stat: &impl AsyncFn(&str, &str) -> ExecutorResult<std::fs::Metadata>,
+    entries: &mut DirectoryEntries,
 ) -> ExecutorResult<()> {
     let items = try_join_all(
         batch
             .iter()
-            .map(|name| read_entry(root, directory, selection, signal, name)),
+            .map(|name| read_entry(root, directory, selection, signal, name, stat)),
     )
     .await?;
     for item in items.into_iter().flatten() {
-        *bytes += serde_json::to_vec(&item)?.len();
-        if entries.len() >= MAX_ENTRIES || *bytes > MAX_LIST_BYTES {
+        entries.bytes += serde_json::to_vec(&item)?.len();
+        if entries.items.len() >= MAX_ENTRIES || entries.bytes > MAX_LIST_BYTES {
             return Err(DomainError::new(
                 ErrorCode::FILE_LIST_TOO_LARGE,
                 "Directory contains too many entries to display",
@@ -193,9 +203,14 @@ async fn read_batch(
             )
             .into());
         }
-        entries.push(item);
+        entries.items.push(item);
     }
     Ok(())
+}
+
+async fn stat_entry(root: &str, candidate: &str) -> ExecutorResult<std::fs::Metadata> {
+    resolve_real_within_canonical_base(root, candidate).await?;
+    Ok(fs::metadata(candidate).await?)
 }
 
 async fn read_entry(
@@ -204,14 +219,11 @@ async fn read_entry(
     selection: Selection,
     signal: Option<&CancellationToken>,
     name: &str,
+    stat: &impl AsyncFn(&str, &str) -> ExecutorResult<std::fs::Metadata>,
 ) -> ExecutorResult<Option<FileTreeEntry>> {
     check_cancelled(signal)?;
     let candidate = native::join(&[directory, name]);
-    let stat: ExecutorResult<_> = async {
-        resolve_real_within_canonical_base(root, &candidate).await?;
-        Ok(fs::metadata(&candidate).await?)
-    }
-    .await;
+    let stat = stat(root, &candidate).await;
     check_cancelled(signal)?;
     let stat = match stat {
         Ok(stat) => stat,
@@ -268,8 +280,16 @@ pub async fn list_project_files(
     root: &str,
     signal: Option<&CancellationToken>,
 ) -> ExecutorResult<ExecutionFileList> {
+    list_project_files_with(root, signal, async |path| fs::read_dir(path).await).await
+}
+
+async fn list_project_files_with(
+    root: &str,
+    signal: Option<&CancellationToken>,
+    open: impl AsyncFn(&str) -> std::io::Result<fs::ReadDir>,
+) -> ExecutorResult<ExecutionFileList> {
     let mut listing = Listing::default();
-    listing.visit(root, root, 0, signal).await?;
+    listing.visit(root, root, 0, signal, &open).await?;
     Ok(tokio::task::spawn_blocking(move || {
         let collation = Collation::english();
         listing
@@ -290,9 +310,10 @@ impl Listing {
         directory: &'a str,
         depth: usize,
         signal: Option<&'a CancellationToken>,
+        open: &'a impl AsyncFn(&str) -> std::io::Result<fs::ReadDir>,
     ) -> LocalBoxFuture<'a, ExecutorResult<()>> {
         Box::pin(async move {
-            let mut handle = fs::read_dir(directory).await?;
+            let mut handle = open(directory).await?;
             while let Some(entry) = handle.next_entry().await? {
                 check_cancelled(signal)?;
                 if self.truncated {
@@ -312,7 +333,7 @@ impl Listing {
                 if kind.is_dir() && depth < 10 {
                     let child: ExecutorResult<()> = async {
                         resolve_real_within_canonical_base(root, &candidate).await?;
-                        self.visit(root, &candidate, depth + 1, signal).await
+                        self.visit(root, &candidate, depth + 1, signal, open).await
                     }
                     .await;
                     if let Err(error) = child {

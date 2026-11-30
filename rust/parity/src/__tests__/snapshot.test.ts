@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { normalizeValue } from '../normalize.js';
+import { compareScenario } from '../report.js';
 import { DISK_SNAPSHOT, assertScenario } from '../scenario.js';
 import { diskSnapshot } from '../snapshot.js';
 import type { ParityDirectories } from '../environment.js';
@@ -19,8 +20,10 @@ async function directories(): Promise<Directories> {
   roots.push(root);
   const configDir = join(root, 'config');
   const workspaceDir = join(root, 'workspace');
-  await mkdir(configDir);
-  await mkdir(workspaceDir);
+  for (const directory of [configDir, workspaceDir]) {
+    await mkdir(directory, { mode: 0o700 });
+    await chmod(directory, 0o700);
+  }
   return { root, configDir, workspaceDir };
 }
 
@@ -36,25 +39,34 @@ afterEach(async () => {
 });
 
 describe('diskSnapshot', () => {
-  test('reads every file under config/ and workspace/ by its kind, sorted by path, with its mode', async () => {
+  test('reads directories and files under config/ and workspace/ by sorted path and mode', async () => {
     const dirs = await directories();
     await mkdir(join(dirs.workspaceDir, 'nested'));
+    await chmod(join(dirs.workspaceDir, 'nested'), 0o750);
     await write(join(dirs.configDir, 'b.json'), '{"b":1,"a":[true,null]}', 0o600);
     await write(join(dirs.configDir, 'a.txt'), 'plain text\n');
     await write(join(dirs.workspaceDir, 'nested', 'data.bin'), new Uint8Array([0xff, 0x00, 0x10]));
-    await symlink('../config/b.json', join(dirs.workspaceDir, 'link'));
+    await symlink('nested', join(dirs.workspaceDir, 'link'));
     const db = new Database(join(dirs.workspaceDir, 'state.sqlite'));
     db.exec('CREATE TABLE items (id TEXT PRIMARY KEY, blob BLOB, n INTEGER)');
     db.query('INSERT INTO items VALUES (?, ?, ?)').run('second', null, 2);
     db.query('INSERT INTO items VALUES (?, ?, ?)').run('first', new Uint8Array([0xde, 0xad]), 1);
     db.close();
     await chmod(join(dirs.workspaceDir, 'state.sqlite'), 0o640);
+    await mkdir(join(dirs.workspaceDir, 'state.sqlite-wal'));
+    await chmod(join(dirs.workspaceDir, 'state.sqlite-wal'), 0o700);
 
     expect(await diskSnapshot(dirs, identity)).toEqual({
+      directories: {
+        config: '0700',
+        workspace: '0700',
+        'workspace/nested': '0750',
+        'workspace/state.sqlite-wal': '0700',
+      },
       files: {
         'config/a.txt': { kind: 'text', mode: '0644', value: 'plain text\n' },
         'config/b.json': { kind: 'json', mode: '0600', value: { b: 1, a: [true, null] } },
-        'workspace/link': { kind: 'symlink', target: '../config/b.json' },
+        'workspace/link': { kind: 'symlink', target: 'nested' },
         'workspace/nested/data.bin': { kind: 'binary', mode: '0644', length: 3, sha256: 'dfd2c92be8fbaebda905de7533a4705e4276487e5e2d0110dbc52854f1aa6968' },
         'workspace/state.sqlite': {
           kind: 'sqlite', mode: '0640', userVersion: 0,
@@ -121,8 +133,9 @@ describe('diskSnapshot', () => {
       const normalize = (value: Json): Json => normalizeValue(value, {
         carried: [[dirs.workspaceDir, '{{workspaceDir}}'], [chatId, '{{start.body.chatId}}']],
       });
-      const snapshot = await diskSnapshot(dirs, normalize) as { files: Record<string, Json> };
+      const snapshot = await diskSnapshot(dirs, normalize) as { directories: Record<string, string>; files: Record<string, Json> };
       const database = 'workspace/ledger/{{start.body.chatId}}/state.sqlite';
+      expect(snapshot.directories['workspace/ledger/{{start.body.chatId}}']).toBeDefined();
       expect(snapshot.files[database]).toMatchObject({
         sideCars: [`${database}-wal`, `${database}-shm`],
       });
@@ -134,9 +147,24 @@ describe('diskSnapshot', () => {
     }
   });
 
-  test('holds no file for an empty directory', async () => {
+  test('replay rejects an empty directory with the wrong mode or a missing empty directory', async () => {
     const dirs = await directories();
-    expect(await diskSnapshot(dirs, identity)).toEqual({ files: {} });
+    const empty = join(dirs.workspaceDir, 'empty');
+    await mkdir(empty, { mode: 0o700 });
+    await chmod(empty, 0o700);
+    const expected = await diskSnapshot(dirs, identity);
+    expect(expected).toEqual({ directories: { config: '0700', workspace: '0700', 'workspace/empty': '0700' }, files: {} });
+    const golden = { scenario: 'directories', cases: [{ name: DISK_SNAPSHOT, expected, noise: [] }] };
+    const replay = async () => compareScenario(golden, [{
+      name: DISK_SNAPSHOT, capture: await diskSnapshot(dirs, identity), fallbacks: [],
+    }], golden.scenario).cases[0]?.difference;
+    expect(await replay()).toBeNull();
+
+    await chmod(empty, 0o755);
+    expect(await replay()).toMatchObject({ path: '$.directories["workspace/empty"]', expected: '"0700"', actual: '"0755"' });
+
+    await rm(empty, { recursive: true });
+    expect(await replay()).toMatchObject({ path: '$.directories["workspace/empty"]', kind: 'missing' });
   });
 });
 

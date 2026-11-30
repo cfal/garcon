@@ -81,7 +81,7 @@ pub(super) async fn abort_execution_on_shutdown(
 }
 
 async fn wait_for_session_aborts<F>(
-    chats: IndexSet<String>,
+    mut chats: IndexSet<String>,
     timeout: Duration,
     logger: &Rc<dyn Logger>,
     abort: impl Fn(String) -> F,
@@ -89,6 +89,7 @@ async fn wait_for_session_aborts<F>(
 where
     F: Future<Output = ExecutorResult<bool>> + 'static,
 {
+    chats.retain(|chat| !chat.is_empty());
     if chats.is_empty() {
         return Ok(());
     }
@@ -124,7 +125,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use tokio::{sync::Notify, task::LocalSet, time::Instant};
 
@@ -140,6 +141,23 @@ mod tests {
             self.0.borrow_mut().push(message.into());
         }
         fn error(&self, _: &str) {}
+    }
+
+    #[tokio::test]
+    async fn ignores_running_session_records_without_usable_chat_ids() {
+        LocalSet::new()
+            .run_until(async {
+                let log: Rc<dyn Logger> = Rc::new(Warnings::default());
+                let attempted = Cell::new(false);
+                wait_for_session_aborts(["".into()].into(), Duration::from_secs(1), &log, |_| {
+                    attempted.set(true);
+                    std::future::ready(Ok(false))
+                })
+                .await
+                .unwrap();
+                assert!(!attempted.get());
+            })
+            .await;
     }
 
     #[tokio::test(start_paused = true)]

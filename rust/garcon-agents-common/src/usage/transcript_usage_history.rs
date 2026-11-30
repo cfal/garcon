@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::event_loop::EventLoopSteps;
+use garcon_base::{abort_signal::AbortSignal, event_loop::EventLoopSteps};
 use garcon_contract::usage::{
     AgentUsageReport, AgentUsageReportStatus, MAX_USAGE_BUCKETS, UsageReadRequest,
     UsageSourceCounts, parse_usage_read_request,
@@ -14,7 +14,6 @@ use garcon_interface::{
 use garcon_js::date_parse::date_parse;
 use serde_json::json;
 use tokio::sync::Mutex;
-use tokio_util::sync::CancellationToken;
 
 use super::{
     model_prices::USAGE_PRICING_AS_OF,
@@ -60,7 +59,7 @@ impl<F: TranscriptUsageFormat + 'static> AgentUsageHistory for TranscriptUsageHi
 async fn read<F: TranscriptUsageFormat>(
     scanner: &mut TranscriptUsageScanner<F>,
     window: UsageReadRequest,
-    signal: Option<&CancellationToken>,
+    signal: Option<&AbortSignal>,
 ) -> ExecutorResult<AgentUsageReport> {
     check_abort(signal)?;
     let mut steps = EventLoopSteps::new(scanner.operation());

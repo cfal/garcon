@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use garcon_base::http_error::json_error;
+use garcon_base::{abort_signal::AbortSignal, http_error::json_error};
 use garcon_execution::{
     generation_services::GenerationServices,
     refine_prompt::{PromptRefinementError, refine_prompt},
@@ -41,7 +41,7 @@ pub fn create_prompt_refinement_routes<C: Clock + 'static>(
                 )?
                 .map(Some));
             }
-            let signal = request.body().cancellation().clone();
+            let signal = AbortSignal::from_token(request.body().cancellation().clone());
             let body = read_json_body(request).await?;
             match refine_prompt(&body, &services, Some(&signal)).await {
                 Ok(value) => Ok(json_response(StatusCode::OK, &value)?),
