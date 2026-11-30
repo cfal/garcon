@@ -690,5 +690,26 @@
     "test": "transcript search maintenance adoption > [TLV5-L01.02-SEARCH-LAZY-ADOPTION-SERVER-01][TLV5-SEARCH.11-SERVER-01] adopts and indexes without opening the chat",
     "path": "$.broadcasts",
     "reason": "Three passing original samples have three orders. Socket 1 captures 36, 38, and 36 frames: search rebuilding/ready pulses move relative to seed rows, with one additional pair in run 2."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/transcript-search-pagination.test.ts",
+    "test": "pages and time-sorts transcript matches across HTTP",
+    "path": "$.broadcasts",
+    "reason": "Three passing original samples have 1697, 1695, and 1694 frames on socket 1. After the search settings frame they receive four, two, and one rebuilding snapshots respectively; all end in ready and return the same 105 matches."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-search-pagination.test.ts",
+    "test": "pages and time-sorts transcript matches across HTTP",
+    "path": "$.broadcasts",
+    "reason": "All three passing original samples have the same receive order, but socket 1 search status index 5 has activeChat {\"position\":0,\"total\":4} in run 1 and null in runs 2 and 3. No search-status payload group is excluded."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-search-pagination.test.ts",
+    "test": "pages and time-sorts transcript matches across HTTP",
+    "path": "$.broadcasts",
+    "reason": "Three passing original samples have 1697, 1700, and 1698 frames on socket 1. After the search settings frame they receive four, seven, and five rebuilding snapshots respectively; all end in ready and return the same 105 matches."
   }
 ]
