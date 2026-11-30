@@ -5,7 +5,10 @@ use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
 pub use garcon_base::chat_board_error::ChatBoardDomainError;
-use garcon_base::keyed_lock::KeyedLock;
+use garcon_base::{
+    event_loop::{microtask_hop, spawn_started},
+    keyed_lock::KeyedLock,
+};
 use garcon_contract::{
     chat_boards::{
         ChatBoardCatalog, ChatBoardColumn, ChatBoardMatchMode, calculate_chat_tag_transition,
@@ -175,7 +178,9 @@ impl ChatTagMutationService {
         let service = self.clone();
         let id = chat_id.to_owned();
         self.run_locked(format!("chat:{chat_id}"), async move {
-            match service.registry.reconcile_unknown_durability(&id).await {
+            let durability = service.registry.reconcile_unknown_durability(&id).await;
+            microtask_hop().await;
+            match durability {
                 ReconciledDurability::Unavailable => return Err(not_found().into()),
                 ReconciledDurability::StillUnknown => return Err(save_unknown(true).into()),
                 ReconciledDurability::Confirmed => {}
@@ -197,9 +202,15 @@ impl ChatTagMutationService {
     ) -> Result<T, BoxError> {
         let lock = self.mutation_lock.clone();
         // Dropping a reply must not release the chat and catalog locks during an admitted write.
-        self.writes
-            .spawn_local(async move { lock.run_exclusive_many(&[&key], || work).await })
-            .await?
+        spawn_started(self.writes.track_future(async move {
+            lock.run_exclusive_many(&[&key], || async {
+                let result = work.await;
+                microtask_hop().await;
+                result
+            })
+            .await
+        }))
+        .await?
     }
 
     async fn transition_locked(
@@ -212,11 +223,12 @@ impl ChatTagMutationService {
             .await?;
         let catalog = lease.catalog();
         let current = self.require_chat(&input.chat_id)?;
-        if self
+        let archived = self
             .archive_state
             .confirm_archive_state(&input.chat_id)
-            .await?
-        {
+            .await;
+        microtask_hop().await;
+        if archived? {
             return Err(ChatBoardDomainError::new(
                 "CHAT_BOARD_TRANSITION_CHAT_ARCHIVED",
                 "Archived chats cannot be transitioned",
