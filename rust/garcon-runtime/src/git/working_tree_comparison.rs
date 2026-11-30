@@ -83,6 +83,8 @@ async fn inspect_untracked_file(
 
     assert_git_working_path(&resolved).await?;
     let mut handle = File::open(resolved).await?;
+    #[cfg(test)]
+    super::comparison_tests::observe_untracked_stat(file_path).await;
     let result = read_file_summary(&mut handle, budget, signal).await;
     close_file(handle).await?;
     result
