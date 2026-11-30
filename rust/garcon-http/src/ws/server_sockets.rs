@@ -1012,6 +1012,9 @@ mod tests {
 
     #[tokio::test]
     async fn shared_listener_preserves_large_noise_messages_and_separates_primary_delivery() {
+        // Ends a hung run. A 16 MiB Noise round trip in an unoptimized build
+        // beside every other test took longer than the 15 s first given here.
+        const HANG_GUARD: Duration = Duration::from_secs(120);
         use tokio::io::AsyncWriteExt;
 
         LocalSet::new()
@@ -1043,7 +1046,7 @@ mod tests {
                 let reply = br#"{"type":"reply"}"#;
                 browser.write_all(&client_frame(1, reply)).await.unwrap();
                 assert_eq!(
-                    tokio::time::timeout(Duration::from_secs(3), server_frame(&mut browser))
+                    tokio::time::timeout(HANG_GUARD, server_frame(&mut browser))
                         .await
                         .unwrap(),
                     (0x81, reply.to_vec())
@@ -1062,7 +1065,7 @@ mod tests {
                         fixture.address,
                     ))
                     .unwrap();
-                let (left, right) = tokio::time::timeout(Duration::from_secs(5), async {
+                let (left, right) = tokio::time::timeout(HANG_GUARD, async {
                     tokio::join!(worker.ready(), controller.ready())
                 })
                 .await
@@ -1082,13 +1085,13 @@ mod tests {
                 let broadcast = Bytes::from_static(br#"{"type":"broadcast"}"#);
                 assert_ne!(fixture.sockets.publish(CHAT_TOPIC, &broadcast), 0);
                 assert_eq!(
-                    tokio::time::timeout(Duration::from_secs(3), server_frame(&mut browser))
+                    tokio::time::timeout(HANG_GUARD, server_frame(&mut browser))
                         .await
                         .unwrap(),
                     (0x81, broadcast.to_vec())
                 );
                 assert_eq!(
-                    tokio::time::timeout(Duration::from_secs(15), receive.recv())
+                    tokio::time::timeout(HANG_GUARD, receive.recv())
                         .await
                         .unwrap(),
                     Some(payload)
