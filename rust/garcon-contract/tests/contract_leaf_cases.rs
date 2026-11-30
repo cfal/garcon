@@ -350,3 +350,91 @@ mod clear_titles {
         }
     }
 }
+
+mod canvas_titles {
+    use garcon_contract::chat_canvas::*;
+    use serde_json::{Value, json};
+
+    fn content() -> Value {
+        json!({"title": "Work", "nodes": [
+            {"id": "box", "type": "box", "title": "Research", "position": {"x": -20, "y": 30}},
+            {"id": "chat", "type": "chat", "chatId": "1780000000000001", "boxId": "box", "position": {"x": 0, "y": 0}}
+        ], "connections": [
+            {"id": "connection", "source": "box", "target": "chat", "sourceSide": "right", "targetSide": "left", "label": "contains"}
+        ]})
+    }
+
+    #[test]
+    fn reports_unavailable_identities_and_rejects_malformed_or_overlapping_catalog_entries() {
+        let input = json!({"canvases": [], "unavailableIds": ["damaged"]});
+        assert_eq!(json!(parse_canvas_list(&input).unwrap()), input);
+        assert!(parse_canvas_list(&json!({"canvases": []})).is_err());
+        for ids in [
+            json!(["../outside"]),
+            json!(["duplicate", "duplicate"]),
+            json!(vec!["a"; 101]),
+        ] {
+            assert!(parse_canvas_list(&json!({"canvases": [], "unavailableIds": ids})).is_err());
+        }
+        assert!(
+            parse_canvas_list(
+                &json!({"canvases": [{"id": "a", "title": "Work", "revision": 1,
+            "updatedAt": "2026-09-07T00:00:00Z"}], "unavailableIds": ["a"]})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn round_trips_references_order_coordinates_labels_and_document_revisions() {
+        let at = "2026-09-07T00:00:00.000Z";
+        let input = json!({"version": 1, "id": "canvas-a", "revision": 3, "updatedAt": at, "content": content()});
+        let parsed = parse_chat_canvas(&input).unwrap();
+        assert_eq!(super::json_value(parsed), input);
+        let list = parse_canvas_list(&json!({"unavailableIds": [], "canvases": [
+            {"id": "canvas-a", "title": "Work", "revision": 3, "updatedAt": at}
+        ]}))
+        .unwrap();
+        assert_eq!(list.canvases.len(), 1);
+    }
+
+    #[test]
+    fn rejects_dangling_membership_duplicate_identities_malformed_positions_and_unknown_node_types()
+    {
+        for (pointer, replacement) in [
+            ("/nodes/1/boxId", json!("missing")),
+            ("/nodes/1/boxId", json!("chat")),
+            ("/nodes/1/id", json!("box")),
+            ("/nodes/0/position/x", json!(f64::INFINITY)),
+            ("/nodes/0/position/y", json!(1e10)),
+            ("/nodes/0/type", json!("circle")),
+            ("/nodes/1/chatId", json!("../chat")),
+            ("/connections/0/target", json!("unknown")),
+            ("/connections/0/target", json!("box")),
+            ("/title", json!(" ")),
+            ("/connections/0/sourceSide", json!("center")),
+        ] {
+            let mut input = content();
+            *input.pointer_mut(pointer).unwrap() = replacement;
+            assert!(parse_canvas_content(&input).is_err(), "{input}");
+        }
+        let mut input = content();
+        let connections = input["connections"].as_array_mut().unwrap();
+        connections.push(connections[0].clone());
+        assert!(parse_canvas_content(&input).is_err());
+    }
+
+    #[test]
+    fn strips_runtime_chat_data_and_permits_several_references_to_the_same_chat() {
+        let mut input = content();
+        input["nodes"][1]["transcript"] = json!("SYNTHETIC_UNPERSISTED_CONTENT");
+        let mut second = input["nodes"][1].clone();
+        second["id"] = json!("second-placement");
+        second["boxId"] = Value::Null;
+        input["nodes"].as_array_mut().unwrap().push(second);
+        let wire = json!(parse_canvas_content(&input).unwrap());
+        assert_eq!(wire["nodes"].as_array().unwrap().len(), 3);
+        assert_eq!(wire["nodes"][1]["chatId"], wire["nodes"][2]["chatId"]);
+        assert!(!wire.to_string().contains("transcript"));
+    }
+}
