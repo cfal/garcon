@@ -1,6 +1,7 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
+import type { Lane } from './suite-lanes.js';
 import { STARTUP_SEARCH_STATUS, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
@@ -14,7 +15,14 @@ const causalEvents = new Set(['chat-messages', 'chat-processing-updated', 'chat-
 
 export interface ExcludedFrames {
   startupSearchStatus: number;
+  startupExecutorBulkReady?: number;
 }
+
+export const STARTUP_EXECUTOR_BULK_READY = {
+  group: traceGroup(null, 'executors-changed'),
+  reason: 'initial worker bulk readiness versus socket attach',
+  pinnedBy: 'rust/garcon-server/tests/remote_client/bulk_status.rs: broadcasts_executors_changed_when_bulk_becomes_ready_in_both_dial_directions',
+} as const;
 
 function disabledSearchStatus(frame: Json): boolean {
   if (!isObject(frame) || frame.type !== 'transcript-search-status' || Object.keys(frame).length !== 2) return false;
@@ -39,7 +47,33 @@ function changesTranscriptSearch(exchange: Json): boolean {
   return isObject(features) && Object.hasOwn(features, 'transcriptSearch');
 }
 
-export function groupTrace(records: TraceRecord[], broadcastsOnly = false, excluded?: ExcludedFrames): Tests {
+function initialBulkReady(frame: Json, lane: Exclude<Lane, 'local'>, cliGrant: boolean): boolean {
+  if (!isObject(frame) || Object.keys(frame).length !== 2 || frame.type !== 'executors-changed'
+    || !Array.isArray(frame.executors) || frame.executors.length !== 2) return false;
+  const [local, worker] = frame.executors;
+  return isObject(local) && local.id === 'local' && local.kind === 'local' && local.bulk === null
+    && isObject(worker) && typeof worker.id === 'string' && worker.id !== 'local'
+    && worker.kind === 'remote' && worker.label === 'Integration worker'
+    && worker.direction === (lane === 'controller-dials' ? 'controller-connects' : 'executor-connects')
+    && worker.enabled === true && worker.availability === 'ready' && worker.lastError === null
+    && worker.allowControllerCli === cliGrant && worker.allowExecutorManagement === false
+    && isObject(worker.bulk) && Object.keys(worker.bulk).length === 2
+    && worker.bulk.availability === 'ready' && worker.bulk.lastError === null;
+}
+
+function executorMutation(exchange: Json): { cliGrant?: boolean } | undefined {
+  if (!isObject(exchange) || !isObject(exchange.request)) return;
+  const { method, path } = exchange.request;
+  if (typeof path !== 'string' || !/^\/api\/v1\/executors(?:[/?]|$)/.test(path)
+    || (method !== 'POST' && method !== 'PATCH' && method !== 'DELETE')) return;
+  const body = exchange.requestBody;
+  const value = isObject(body) && isObject(body.value) ? body.value : undefined;
+  const grant = value?.allowControllerCli;
+  return method === 'PATCH' && exchange.status === 200 && typeof grant === 'boolean' ? { cliGrant: grant } : {};
+}
+
+export function groupTrace(records: TraceRecord[], broadcastsOnly = false, excluded?: ExcludedFrames, lane: Lane = 'local'): Tests {
+  const executorStartup = new Map<string, { seen: Set<string>; closed: Set<string>; cliGrant: boolean }>();
   const tests = new Map<string, Streams | BroadcastStreams>();
   const searchSockets = new Map<string, { received: Set<string>; changed: Set<string> }>();
   const socketsOf = (test: string) => {
@@ -62,6 +96,28 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
         continue;
       }
     }
+    if (lane !== 'local') {
+      const state = executorStartup.get(test) ?? { seen: new Set<string>(), closed: new Set<string>(), cliGrant: false };
+      executorStartup.set(test, state);
+      state.seen.add(socketId);
+      if (stream === 'http') {
+        const mutation = executorMutation(value);
+        if (mutation) {
+          // The request is recorded in send order; its broadcast is never startup on an open socket.
+          for (const seen of state.seen) state.closed.add(seen);
+          if (mutation.cliGrant !== undefined) state.cliGrant = mutation.cliGrant;
+        }
+      } else if (stream === 'broadcasts'
+        && (group === STARTUP_EXECUTOR_BULK_READY.group || (isObject(value) && typeof value.chatId === 'string'))) {
+        const startup = !state.closed.has(socketId);
+        state.closed.add(socketId);
+        // The first executor event after chat traffic is not the startup frame.
+        if (startup && group === STARTUP_EXECUTOR_BULK_READY.group && initialBulkReady(value, lane, state.cliGrant)) {
+          if (excluded) excluded.startupExecutorBulkReady = (excluded.startupExecutorBulkReady ?? 0) + 1;
+          continue;
+        }
+      }
+    }
     if (stream === 'broadcasts') {
       if (group === undefined) throw new Error(`A broadcast for ${test} has no chat/type group`);
       if ('broadcastOrder' in streams) {
@@ -78,7 +134,7 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
 }
 
 export async function readTraces(
-  directory: string, ext: 'json' | 'jsonl', broadcastsOnly = false, excluded?: ExcludedFrames,
+  directory: string, ext: 'json' | 'jsonl', broadcastsOnly = false, excluded?: ExcludedFrames, lane: Lane = 'local',
 ): Promise<Traces> {
   const traces: Traces = new Map();
   const exists = await stat(directory).catch((error: NodeJS.ErrnoException) => {
@@ -89,7 +145,7 @@ export async function readTraces(
   for (const file of files) {
     const text = await readFile(join(directory, file), 'utf8');
     const tests = ext === 'json' ? JSON.parse(text) as Tests
-      : groupTrace(text.trimEnd().split('\n').map((line) => JSON.parse(line) as TraceRecord), broadcastsOnly, excluded);
+      : groupTrace(text.trimEnd().split('\n').map((line) => JSON.parse(line) as TraceRecord), broadcastsOnly, excluded, lane);
     traces.set(file.slice(0, -ext.length - 1), tests);
   }
   return traces;

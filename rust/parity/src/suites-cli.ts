@@ -13,7 +13,7 @@ import { evidencePath, retainSuiteEvidence, writeSuiteReport } from './suite-evi
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { compareSuite, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, loadSuiteTraces, trackTraceRegressions } from './suite-trace-check.js';
-import { readTraces } from './traces.js';
+import { STARTUP_EXECUTOR_BULK_READY, readTraces, type ExcludedFrames } from './traces.js';
 import { STARTUP_SEARCH_STATUS } from './trace-unstable.js';
 
 type Implementation = 'original' | 'rust';
@@ -220,14 +220,16 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           let traceFailed = false;
           let traceRegression = false;
           const startupFrames = { left: 0, right: 0 };
+          const startupBulkFrames = { left: 0, right: 0 };
           const run = async (side: 'left' | 'right', stack: Stack, env: NodeJS.ProcessEnv): Promise<SuiteRun> => {
             if (!traces?.goldens.has(suite)) return runSuite(cwd, file, xml[side], env);
             const traceDir = join(directory, 'trace');
             await rm(traceDir, { recursive: true, force: true });
             const result = await runSuite(cwd, file, xml[side], { ...env, GARCON_TEST_TRACE_DIR: traceDir });
-            const excluded = { startupSearchStatus: 0 };
-            const actual = await readTraces(traceDir, 'jsonl', true, excluded);
+            const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+            const actual = await readTraces(traceDir, 'jsonl', true, excluded, lane);
             startupFrames[side] = excluded.startupSearchStatus;
+            startupBulkFrames[side] = excluded.startupExecutorBulkReady ?? 0;
             const comparison = compareSuiteTrace(suite, traces, actual, stack[0]);
             const tracked = trackTraceRegressions(comparison, suite, traces, stack[0]);
             counters.traced += comparison.total;
@@ -260,6 +262,9 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             startupExcluded ||= startupFrames.left + startupFrames.right > 0;
             if (startupFrames.left || startupFrames.right) {
               details.push(`TRACE EXCLUSION ${location}: startup search status frames left out, left ${startupFrames.left}, right ${startupFrames.right}.`);
+            }
+            if (startupBulkFrames.left || startupBulkFrames.right) {
+              details.push(`TRACE EXCLUSION ${location}: initial worker bulk-ready frames left out, left ${startupBulkFrames.left}, right ${startupBulkFrames.right}. Pinned by ${STARTUP_EXECUTOR_BULK_READY.pinnedBy}.`);
             }
           }
           const tests = originalOnly.get(file);

@@ -8,7 +8,7 @@ import { parseLane, type Lane } from './suite-lanes.js';
 import { compareNamedTrace, loadSuiteTraces, traceContext } from './suite-trace-check.js';
 import { parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
 import { STARTUP_SEARCH_STATUS, broadcastExclusions, readTraceExclusions, traceGroup } from './trace-unstable.js';
-import { compareTraces, formatTraceDifferences, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
+import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatTraceDifferences, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only] [--lane <lane>]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
@@ -68,6 +68,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
     try {
       const samples: Traces[] = [];
       const startupFrames: number[] = [];
+      const startupBulkFrames: number[] = [];
       for (let index = 0; index < runs; index++) {
         const sample = join(directory, String(index));
         const run = await runSuite(cwd, file, join(directory, `${index}.xml`), { ...env, GARCON_TEST_TRACE_DIR: sample });
@@ -76,14 +77,18 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         if (lane !== 'local' && !run.launches?.has('worker:original')) {
           throw new Error(`No original worker launch in ${lane} recording run ${index + 1}`);
         }
-        const excluded = { startupSearchStatus: 0 };
-        const trace = await readTraces(sample, 'jsonl', broadcastsOnly, excluded);
+        const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+        const trace = await readTraces(sample, 'jsonl', broadcastsOnly, excluded, lane);
         if (!trace.has(name)) throw new Error(`The client captured no traces in run ${index + 1}`);
         samples.push(trace);
         startupFrames.push(excluded.startupSearchStatus);
+        startupBulkFrames.push(excluded.startupExecutorBulkReady ?? 0);
       }
       const [first, second, ...rest] = samples;
       console.log(`Startup search status frames left out in ${name}, per run: ${startupFrames.join(', ')}`);
+      if (lane !== 'local') {
+        console.log(`Initial worker bulk-ready frames left out in ${name}, per run: ${startupBulkFrames.join(', ')}. Pinned by ${STARTUP_EXECUTOR_BULK_READY.pinnedBy}.`);
+      }
       const declared = exclusions.filter((entry) => entry.suite === name);
       const { golden, problems, noise, unstableBroadcasts } = mergeTraces([first!, second!, ...rest], declared);
       for (const wildcard of noise) console.log(`wildcard ${wildcard}`);
@@ -122,6 +127,9 @@ function reportStartupFrames(excluded: ExcludedFrames): void {
   if (excluded.startupSearchStatus) {
     console.log(`Left out ${excluded.startupSearchStatus} startup search status frame(s): ${STARTUP_SEARCH_STATUS.reason}.`);
   }
+  if (excluded.startupExecutorBulkReady) {
+    console.log(`Left out ${excluded.startupExecutorBulkReady} initial worker bulk-ready frame(s): ${STARTUP_EXECUTOR_BULK_READY.reason}. Pinned by ${STARTUP_EXECUTOR_BULK_READY.pinnedBy}.`);
+  }
 }
 
 async function replay(repoRoot: string, args: string[]): Promise<number> {
@@ -146,7 +154,7 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
     const run = await runSuite(cwd, file, join(directory, 'suite.xml'), env, undefined, namedTracePattern(name));
     if (run.error) throw new Error(run.error);
     const excluded = { startupSearchStatus: 0 };
-    const actual = (await readTraces(directory, 'jsonl', true, excluded)).get(suite)?.[name];
+    const actual = (await readTraces(directory, 'jsonl', true, excluded, lane)).get(suite)?.[name];
     if (!actual) throw new Error(`No trace recorded for ${name}.`);
     reportStartupFrames(excluded);
     const problem = compareNamedTrace(fixtures, suite, name, expected, actual, stack[0]);
@@ -173,7 +181,7 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       const lane = parseLane(values.lane ?? 'local');
       const expected = await readTraces(paths[0]!, 'json');
       const excluded = { startupSearchStatus: 0 };
-      const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded);
+      const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded, lane);
       if (expected.size === 0) throw new Error('No golden traces found');
       const known = await readKnownDifferences(repoRoot);
       const exclusions = await readTraceExclusions(repoRoot, lane);

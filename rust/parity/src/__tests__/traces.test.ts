@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { junitTestIdentity, parseJunit } from '../../compare-junit.js';
 import { PIN } from '../bun-version.js';
-import { compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, type Traces } from '../traces.js';
+import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, type ExcludedFrames, type Traces } from '../traces.js';
 import { contractHeaders } from '../capture.js';
 import { runSuite, suitesCli } from '../suites-cli.js';
 import type { TraceRecord } from '../trace-sink.js';
@@ -99,6 +99,81 @@ test('orders HTTP and replies separately from arrival within each chat and event
       broadcasts: { 'chat-1 > changed': ['earlier', 'later'], 'chat-2 > changed': ['other chat'] },
     },
   });
+});
+
+const bulkReady = STARTUP_EXECUTOR_BULK_READY.group;
+
+function executorChange(order: number, socket = 1, direction = 'controller-connects', label = 'Integration worker', cliGrant = false): TraceRecord {
+  return {
+    test: 'startup', order, socket, stream: 'broadcasts', group: bulkReady,
+    value: { type: 'executors-changed', executors: [
+      { id: 'local', kind: 'local', bulk: null },
+      { id: '{{uuid}}', kind: 'remote', label, direction, enabled: true,
+        allowControllerCli: cliGrant, allowExecutorManagement: false, availability: 'ready', lastError: null,
+        bulk: { availability: 'ready', lastError: null } },
+    ] },
+  };
+}
+
+test('omits the attach-time bulk-ready executor frame on either remote lane, never on Local', () => {
+  for (const [lane, direction] of [['controller-dials', 'controller-connects'], ['worker-dials', 'executor-connects']] as const) {
+    const frame = executorChange(0, 1, direction);
+    const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+    expect(groupTrace([frame], true, excluded, lane)).toEqual({ startup: { broadcasts: {}, broadcastOrder: {} } });
+    expect(excluded.startupExecutorBulkReady).toBe(1);
+    expect(groupTrace([frame], true)).toMatchObject({ startup: { broadcasts: { [bulkReady]: { 1: [frame.value] } } } });
+  }
+});
+
+test('does not omit an executor frame when no such frame arrived', () => {
+  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
+  const group = traceGroup(null, 'settings-changed');
+  const value = { type: 'settings-changed' };
+  expect(groupTrace([{ test: 'startup', order: 0, stream: 'broadcasts', group, value }], true, excluded, 'controller-dials')).toEqual({
+    startup: { broadcasts: { [group]: { 1: [value] } }, broadcastOrder: {} },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(0);
+});
+
+test('omits at most one bulk-ready executor frame per socket', () => {
+  const frame = executorChange(0);
+  const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+  expect(groupTrace([frame, executorChange(1), executorChange(2, 2)], true, excluded, 'controller-dials')).toEqual({
+    startup: { broadcasts: { [bulkReady]: { 1: [frame.value] } }, broadcastOrder: {} },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(2);
+});
+
+test('keeps different executor payloads and later executor frames', () => {
+  const other = executorChange(0, 1, 'controller-connects', 'Renamed worker');
+  const ready = executorChange(1);
+  const chat = '1234567890123456';
+  const chatFrame: TraceRecord = {
+    test: 'startup', order: 2, socket: 2, stream: 'broadcasts', group: traceGroup(chat, 'chat-messages'),
+    value: { type: 'chat-messages', chatId: chat },
+  };
+  const late = executorChange(3, 2);
+  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
+  expect(groupTrace([other, ready, chatFrame, late], true, excluded, 'controller-dials')).toMatchObject({
+    startup: { broadcasts: { [bulkReady]: { 1: [other.value, ready.value], 2: [late.value] } } },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(0);
+});
+
+test('keeps the CLI grant mutation but omits one bulk-ready snapshot with that grant on reattach', () => {
+  const mutation: TraceRecord = {
+    test: 'startup', order: 0, socket: 1, stream: 'http', value: {
+      request: { method: 'PATCH', path: '/api/v1/executors/{{uuid}}' }, status: 200,
+      requestBody: { kind: 'json', value: { allowControllerCli: true } },
+    },
+  };
+  const changed = executorChange(1, 1, 'executor-connects', 'Integration worker', true);
+  const restarted = executorChange(2, 2, 'executor-connects', 'Integration worker', true);
+  const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+  expect(groupTrace([mutation, changed, restarted, { ...restarted, order: 3 }], true, excluded, 'worker-dials')).toEqual({
+    startup: { broadcasts: { [bulkReady]: { 1: [changed.value], 2: [restarted.value] } }, broadcastOrder: {} },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(1);
 });
 
 test('leaves out the startup search status frame and keeps every later search status in order', () => {
