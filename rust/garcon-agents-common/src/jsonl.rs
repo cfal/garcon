@@ -39,9 +39,7 @@ pub fn parse_first_jsonl_value(line: &str) -> JsonlLineResult {
             error: syntax_error(message),
         };
     };
-    // The chunk parser accepted the text by Bun's rules. What a Rust value
-    // cannot hold of it, a number beyond the double range or nesting deeper
-    // than 128 levels, is a parse error here.
+    // The shared JSON boundary applies the Rust number and nesting limits.
     let Ok(value) = garcon_js::json::from_str::<Opaque>(&input[first.clone()]) else {
         return JsonlLineResult::Invalid {
             error: syntax_error(FAILED_TO_PARSE_JSONL),

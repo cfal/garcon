@@ -786,11 +786,11 @@ fn encode_frame(
     seq: u64,
     notification: &AgentProducerNotification,
 ) -> Result<String, serde_json::Error> {
-    let payload = serde_json::to_string(&AgentProducerFrame { seq, notification })?;
+    let payload = garcon_js::json::to_string(&AgentProducerFrame { seq, notification })?;
     if payload.len() <= SESSION_MESSAGE_BYTES {
         return Ok(payload);
     }
-    serde_json::to_string(&AgentProducerFrame {
+    garcon_js::json::to_string(&AgentProducerFrame {
         seq,
         notification: AgentProducerNotification {
             binding: notification.binding.clone(),

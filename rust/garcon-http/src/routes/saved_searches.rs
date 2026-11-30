@@ -22,6 +22,14 @@ pub fn create_saved_search_routes(
     settings: &Rc<SettingsStore>,
     clock: Rc<dyn Clock>,
 ) -> RouteMap<Route> {
+    create_saved_search_routes_with_id(settings, clock, Rc::new(|| Uuid::new_v4().to_string()))
+}
+
+fn create_saved_search_routes_with_id(
+    settings: &Rc<SettingsStore>,
+    clock: Rc<dyn Clock>,
+    new_id: Rc<dyn Fn() -> String>,
+) -> RouteMap<Route> {
     let read = {
         let settings = settings.clone();
         Route::new(Default::default(), move |_, _, _| {
@@ -35,9 +43,9 @@ pub fn create_saved_search_routes(
         })
     };
     let mutation = |action| {
-        let (settings, clock) = (settings.clone(), clock.clone());
+        let (settings, clock, new_id) = (settings.clone(), clock.clone(), new_id.clone());
         Route::new(Default::default(), move |request, url, _| {
-            let (settings, clock) = (settings.clone(), clock.clone());
+            let (settings, clock, new_id) = (settings.clone(), clock.clone(), new_id.clone());
             async move {
                 let body = if matches!(action, Mutation::Remove) {
                     Value::Null
@@ -47,7 +55,16 @@ pub fn create_saved_search_routes(
                 let id = url
                     .query_pairs()
                     .find_map(|(key, value)| (key == "id").then_some(value));
-                match mutate(&settings, clock.as_ref(), action, &body, id.as_deref()).await {
+                match mutate(
+                    &settings,
+                    clock.as_ref(),
+                    new_id.as_ref(),
+                    action,
+                    &body,
+                    id.as_deref(),
+                )
+                .await
+                {
                     Ok(response) => Ok(response),
                     Err(error) => unknown_error_response(error.as_ref()),
                 }
@@ -101,12 +118,13 @@ struct Success {
 async fn mutate(
     settings: &Rc<SettingsStore>,
     clock: &dyn Clock,
+    new_id: &dyn Fn() -> String,
     action: Mutation,
     body: &Value,
     query_id: Option<&str>,
 ) -> RouteResult {
     match action {
-        Mutation::Create => create(settings, clock, body).await,
+        Mutation::Create => create(settings, clock, new_id, body).await,
         Mutation::Update => update(settings, clock, body).await,
         Mutation::Remove => {
             let Some(id) = query_id.filter(|id| !id.is_empty()) else {
@@ -137,7 +155,12 @@ async fn mutate(
     }
 }
 
-async fn create(settings: &Rc<SettingsStore>, clock: &dyn Clock, body: &Value) -> RouteResult {
+async fn create(
+    settings: &Rc<SettingsStore>,
+    clock: &dyn Clock,
+    new_id: &dyn Fn() -> String,
+    body: &Value,
+) -> RouteResult {
     let Some(query) = body["query"]
         .as_str()
         .map(trim)
@@ -160,7 +183,7 @@ async fn create(settings: &Rc<SettingsStore>, clock: &dyn Clock, body: &Value) -
     let now = to_iso_string(clock.now_ms())?;
     let saved_search = settings
         .add_saved_search(SavedChatSearch {
-            id: Uuid::new_v4().to_string(),
+            id: new_id(),
             title: title.map(str::to_owned),
             query: query.into(),
             show_as_sidebar_pill,
@@ -260,3 +283,6 @@ fn not_found() -> RouteResponse {
         None,
     )
 }
+
+#[cfg(test)]
+mod tests;

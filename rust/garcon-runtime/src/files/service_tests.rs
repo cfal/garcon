@@ -19,12 +19,36 @@ use tokio::task::LocalSet;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
+use super::directory_creation::descriptor_paths_directory;
 use super::service::{FilesService, FilesServiceOptions};
 use crate::git::operation_context::is_git_cancellation;
 
 struct Fixture {
     _temp: TempDir,
     target: ExecutionFileTarget,
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn detects_descriptor_paths_on_linux_with_procfs() {
+    let procfs = "/proc/self/fd";
+    let expected = std::path::Path::new(procfs).exists().then_some(procfs);
+    assert_eq!(descriptor_paths_directory(), expected);
+}
+
+#[test]
+fn files_service_capability_respects_each_descriptor_path_option() {
+    for (descriptor_paths, expected) in [
+        (None, descriptor_paths_directory().is_some()),
+        (Some(None), false),
+        (Some(Some("/garcon-injected-descriptor-paths".into())), true),
+    ] {
+        let service = FilesService::new(FilesServiceOptions {
+            descriptor_paths,
+            ..Default::default()
+        });
+        assert_eq!(service.can_create_directories(), expected);
+    }
 }
 
 #[tokio::test]
@@ -48,6 +72,26 @@ async fn unsupported_directory_creation_wins_before_validating_the_request() {
     let error = as_domain_error(result.as_ref()).unwrap();
     assert_eq!(error.code, ErrorCode::OPERATION_UNSUPPORTED);
     assert_eq!(error.status, 501);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn accepts_the_longest_directory_name() {
+    let fixture = Fixture::new().await;
+    let service = fixture.service(FilesServiceOptions::default());
+    let name = "\u{00e9}".repeat(127) + "x";
+    let created = service
+        .create_directory(
+            ExecutionDirectoryCreation {
+                parent_path: fixture.target.project_path.clone(),
+                name: name.clone(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.name, name);
+    assert!(std::path::Path::new(&created.path).is_dir());
 }
 
 #[cfg(target_os = "linux")]

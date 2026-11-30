@@ -68,7 +68,7 @@ impl Entry {
                 ordinal, message, ..
             } => Self::message(
                 *ordinal,
-                wire(serde_json::to_value(projected.unwrap_or(message)))?,
+                wire(garcon_js::json::to_value(projected.unwrap_or(message)))?,
             ),
             TranscriptExportEntry::RunEnded {
                 ordinal,

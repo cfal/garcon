@@ -25,6 +25,9 @@ use crate::{
 
 use super::*;
 
+#[path = "tests/mutation_routes.rs"]
+mod mutation_routes;
+
 fn runtime(path: &Path) -> Rc<TicketRuntime> {
     Rc::new(initialize_tickets(
         path,

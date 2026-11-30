@@ -165,6 +165,9 @@ impl PrimarySocketDelivery {
 
 #[cfg(test)]
 mod tests {
+    use garcon_contract::auth::AuthTokenIdentity;
+    use garcon_stores::auth::token::VerifiedAuthClaims;
+
     use super::*;
     use crate::websocket_capacity::WebSocketAdmissionController;
     use crate::ws::CHAT_TOPIC;
@@ -207,10 +210,89 @@ mod tests {
         admission: &Rc<WebSocketAdmissionController>,
         id: u128,
     ) -> (Rc<PrimaryPeer>, Rc<FixtureWire>) {
+        attach_principal(delivery, admission, id, BrowserPrincipal::Local)
+    }
+
+    fn attach_principal(
+        delivery: &PrimarySocketDelivery,
+        admission: &Rc<WebSocketAdmissionController>,
+        id: u128,
+        principal: BrowserPrincipal,
+    ) -> (Rc<PrimaryPeer>, Rc<FixtureWire>) {
         let transport = Rc::new(FixtureWire::default());
         let slot = admission.try_reserve(Uuid::from_u128(id)).unwrap();
-        let peer = delivery.add(slot, BrowserPrincipal::Local, transport.clone());
+        let peer = delivery.add(slot, principal, transport.clone());
         (peer, transport)
+    }
+
+    fn credentials(revision: u64) -> BrowserPrincipal {
+        BrowserPrincipal::Authenticated(VerifiedAuthClaims {
+            identity: AuthTokenIdentity {
+                owner_key: "synthetic-owner".into(),
+                credential_revision: revision,
+                session_id: format!("{revision:064}"),
+            },
+            username: "synthetic-owner".into(),
+            expires_at_ms: 60_000,
+        })
+    }
+
+    #[test]
+    fn credential_retirement_fences_every_old_peer_before_cleanup_and_permits_replacements() {
+        let admission = WebSocketAdmissionController::new(3).unwrap();
+        let delivery = Rc::new(PrimarySocketDelivery::new(1024));
+        let (first, first_wire) = attach_principal(&delivery, &admission, 1, credentials(1));
+        let (second, second_wire) = attach_principal(&delivery, &admission, 2, credentials(1));
+        let (local, local_wire) = attach(&delivery, &admission, 3);
+        for peer in [&first, &second, &local] {
+            assert!(peer.subscribe(CHAT_TOPIC));
+        }
+        let cleaned = Rc::new(RefCell::new(Vec::new()));
+        for (id, wire) in [(1, &first_wire), (2, &second_wire)] {
+            let first = Rc::downgrade(&first);
+            let second = Rc::downgrade(&second);
+            let delivery = Rc::downgrade(&delivery);
+            let cleaned = cleaned.clone();
+            *wire.on_close.borrow_mut() = Some(Box::new(move || {
+                let delivery = delivery.upgrade().unwrap();
+                assert!(!first.upgrade().unwrap().is_open());
+                assert!(!second.upgrade().unwrap().is_open());
+                assert!(delivery.remove(Uuid::from_u128(1)).is_none());
+                assert!(delivery.remove(Uuid::from_u128(2)).is_none());
+                cleaned.borrow_mut().push(id);
+            }));
+        }
+        let revoked = BrowserClose {
+            code: 4001,
+            reason: "AUTH_REVOKED",
+        };
+        assert_eq!(
+            delivery.retire_where(|principal| matches!(
+                principal,
+                BrowserPrincipal::Authenticated(_)
+            )
+            .then_some(revoked)),
+            2
+        );
+        assert_eq!(cleaned.borrow().as_slice(), [1, 2]);
+        assert_eq!(first_wire.close.get(), Some(revoked));
+        assert_eq!(second_wire.close.get(), Some(revoked));
+        assert!(local.is_open());
+        let (replacement, replacement_wire) =
+            attach_principal(&delivery, &admission, 4, credentials(2));
+        assert!(replacement.subscribe(CHAT_TOPIC));
+        let after = Bytes::from_static(b"after");
+        assert_eq!(delivery.publish(CHAT_TOPIC, &after), -1);
+        assert!(first_wire.deliveries.borrow().is_empty());
+        assert!(second_wire.deliveries.borrow().is_empty());
+        assert_eq!(
+            local_wire.deliveries.borrow().as_slice(),
+            std::slice::from_ref(&after)
+        );
+        assert_eq!(
+            replacement_wire.deliveries.borrow().as_slice(),
+            std::slice::from_ref(&after)
+        );
     }
 
     #[test]
@@ -309,6 +391,41 @@ mod tests {
         assert!(Rc::ptr_eq(&peer, &removed));
         assert!(delivery.remove(Uuid::from_u128(1)).is_none());
         assert_eq!(peer.send(Bytes::from_static(b"late")), SendResult::Dropped);
+        assert_eq!(
+            delivery.publish(CHAT_TOPIC, &Bytes::from_static(b"late")),
+            0
+        );
+        assert!(wire.deliveries.borrow().is_empty());
+    }
+
+    #[test]
+    fn counts_native_buffered_bytes_not_the_uncompressed_message_size() {
+        let admission = WebSocketAdmissionController::new(1).unwrap();
+        let delivery = PrimarySocketDelivery::new(16);
+        let (peer, wire) = attach(&delivery, &admission, 1);
+        wire.immediate.set(true);
+        let large = Bytes::from("large immediately delivered message".repeat(100));
+        assert_eq!(peer.send(large.clone()), SendResult::Sent(large.len()));
+        assert_eq!(wire.buffered_amount(), 0);
+        assert!(peer.is_open());
+        assert!(!wire.terminated.get());
+    }
+
+    #[test]
+    fn stops_delivery_during_a_locally_initiated_close() {
+        let admission = WebSocketAdmissionController::new(1).unwrap();
+        let delivery = PrimarySocketDelivery::new(16);
+        let (peer, wire) = attach(&delivery, &admission, 1);
+        assert!(peer.subscribe(CHAT_TOPIC));
+        let close = BrowserClose {
+            code: 1013,
+            reason: "closing",
+        };
+        peer.close(close);
+        assert_eq!(wire.close.get(), Some(close));
+        let late = Bytes::from_static(b"late");
+        assert_eq!(peer.send(late.clone()), SendResult::Dropped);
+        assert_eq!(delivery.publish(CHAT_TOPIC, &late), 0);
         assert!(wire.deliveries.borrow().is_empty());
     }
 }

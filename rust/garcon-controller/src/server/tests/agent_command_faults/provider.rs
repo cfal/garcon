@@ -78,6 +78,7 @@ pub(super) struct Local {
     integrations: Vec<Rc<AgentIntegration>>,
     base: String,
     project_delay: Rc<Cell<std::time::Duration>>,
+    files: Option<Rc<dyn ExecutionFilesService>>,
 }
 
 impl Local {
@@ -90,12 +91,18 @@ impl Local {
             integrations: vec![Self::integration_for(provider, agent)],
             base,
             project_delay: provider.project_delay.clone(),
+            files: None,
         }
     }
 
     pub(super) fn with_agent(mut self, provider: &Rc<Provider>, agent: &str) -> Self {
         self.integrations
             .push(Self::integration_for(provider, agent));
+        self
+    }
+
+    pub(super) fn with_files(mut self, files: Rc<dyn ExecutionFilesService>) -> Self {
+        self.files = Some(files);
         self
     }
 
@@ -200,7 +207,7 @@ impl ExecutionRuntimeApi for Local {
                 .map(|agent| agent.descriptor.id.clone())
                 .collect(),
             services: ExecutorServices {
-                files: false,
+                files: self.files.is_some(),
                 git: false,
                 gh: false,
                 terminals: false,
@@ -241,7 +248,9 @@ impl ExecutionRuntimeApi for Local {
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
-        Err("No fixture Files service".into())
+        self.files
+            .clone()
+            .ok_or_else(|| "No fixture Files service".into())
     }
     async fn get_git_service(
         &self,
