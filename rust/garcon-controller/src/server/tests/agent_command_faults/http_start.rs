@@ -333,25 +333,34 @@ async fn refused_scheduled_start_publishes_the_committed_terminal_row_before_com
         assert!(commands.submit_start(input).await.is_err());
         f.assert_child_not_created(CHILD);
 
-        let first = browser
-            .next_matching(&["chat-messages", "chat-session-deleted"])
-            .await;
-        assert_eq!(first["type"], "chat-messages");
-        assert_eq!(first["chatId"], CHILD);
+        let mut activity = Vec::new();
+        let mut rows = Vec::new();
+        loop {
+            let event = browser
+                .next_matching(&[
+                    "chat-activity-updated",
+                    "chat-messages",
+                    "chat-session-deleted",
+                ])
+                .await;
+            if event["chatId"] != CHILD {
+                continue;
+            }
+            match event["type"].as_str().unwrap() {
+                "chat-activity-updated" => activity.push(event["activityStatus"].clone()),
+                "chat-messages" => rows.push(event),
+                "chat-session-deleted" => break,
+                _ => unreachable!(),
+            }
+        }
+        let [first, terminal] = rows.as_slice() else {
+            panic!("expected input and terminal fanout before removal, got {rows:?}");
+        };
         assert_eq!(first["firstOrdinal"], 1);
-        let terminal = browser
-            .next_matching(&["chat-messages", "chat-session-deleted"])
-            .await;
-        assert_eq!(terminal["type"], "chat-messages");
-        assert_eq!(terminal["chatId"], CHILD);
         assert_eq!(terminal["firstOrdinal"], 2);
         assert_eq!(terminal["messages"], json!([]));
         assert!(terminal["turnId"].as_str().is_some_and(|id| !id.is_empty()));
-        let deleted = browser
-            .next_matching(&["chat-messages", "chat-session-deleted"])
-            .await;
-        assert_eq!(deleted["type"], "chat-session-deleted");
-        assert_eq!(deleted["chatId"], CHILD);
+        assert_eq!(activity, [json!("working"), json!("working")]);
     })
     .await;
 }
