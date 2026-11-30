@@ -11,7 +11,6 @@ use std::{
 
 use garcon_base::{
     domain_error::as_domain_error,
-    event_loop::microtask_hop,
     log::{Logger, create_logger},
 };
 use garcon_chats::{registry_contracts::CarryOverSegmentRef, store::ChatRegistry};
@@ -145,8 +144,6 @@ impl ChatReloadHandler {
         progress: Rc<Progress>,
         reply: oneshot::Receiver<()>,
     ) -> LedgerResult<TranscriptPage> {
-        // The request and its initial progress are visible before adoption resumes.
-        microtask_hop().await;
         // INFALLIBLE: the controller binds this handler before serving requests.
         let events = self
             .events
