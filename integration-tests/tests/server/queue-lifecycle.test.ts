@@ -17,10 +17,11 @@ import {
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-async function waitForFile(filePath: string): Promise<void> {
+async function waitForFile(filePath: string, minimumBytes = 0): Promise<void> {
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline) {
-    if (await Bun.file(filePath).exists()) return;
+    const file = Bun.file(filePath);
+    if (await file.exists() && file.size >= minimumBytes) return;
     await Bun.sleep(10);
   }
   throw new Error(`Timed out waiting for ${filePath}`);
@@ -710,6 +711,7 @@ describe('queue lifecycle', () => {
         'interrupt-requested',
         'already-idle',
       ]);
+      await waitForFile(interruptPath, 'interrupt\n'.length);
       expect((await readFile(interruptPath, 'utf8')).trim().split('\n')).toEqual(['interrupt']);
       expect(fixture.client.eventsSince(cursor).filter((event) =>
         event.type === 'chat-session-stopped'
