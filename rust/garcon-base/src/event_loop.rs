@@ -11,7 +11,10 @@ use std::{
 };
 
 use garcon_js::performance_now_ms;
-use tokio::time::{Sleep, sleep};
+use tokio::{
+    task::{JoinHandle, spawn_local},
+    time::{Sleep, sleep},
+};
 
 const STEP_BUDGET_MS: f64 = 10.0;
 const SLOW_STEP_MS: f64 = 50.0;
@@ -39,6 +42,24 @@ pub async fn microtask_hop() {
         Poll::Pending
     })
     .await;
+}
+
+/// Runs a JavaScript async call's synchronous prefix inline, then spawns on the current LocalSet.
+/// The prefix runs inside the caller's borrow scope; do not hold a RefCell borrow across this call.
+pub fn spawn_started<F>(future: F) -> JoinHandle<F::Output>
+where
+    F: Future + 'static,
+    F::Output: 'static,
+{
+    let mut future = Box::pin(future);
+    match future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(value) => spawn_local(async move { value }),
+        // The spawned task is always polled once, even if the inline poll already woke it.
+        Poll::Pending => spawn_local(future),
+    }
 }
 
 /// Gives the current-thread runtime's timer and I/O driver a turn.
@@ -228,6 +249,84 @@ mod tests {
                 "after hop"
             ],
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn spawn_started_runs_the_prefix_before_the_caller_continues_and_later_socket_io() {
+        LocalSet::new()
+            .run_until(async {
+                let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                let mut peer =
+                    std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let started = Rc::new(Cell::new(false));
+                let (armed, waiting) = oneshot::channel();
+                let (release, continuation) = oneshot::channel();
+                let reader = spawn_local({
+                    let started = started.clone();
+                    async move {
+                        let mut byte = [0];
+                        let mut read = pin!(socket.read_exact(&mut byte));
+                        assert!(futures::poll!(&mut read).is_pending());
+                        armed.send(()).unwrap();
+                        read.await.unwrap();
+                        assert!(started.get(), "later I/O must see the prefix's effect");
+                        release.send(()).unwrap();
+                    }
+                });
+                waiting.await.unwrap();
+
+                let task = spawn_started({
+                    let started = started.clone();
+                    async move {
+                        started.set(true);
+                        continuation.await.unwrap();
+                    }
+                });
+                assert!(started.get(), "the caller must see the prefix's effect");
+                peer.write_all(b"x").unwrap();
+                reader.await.unwrap();
+                task.await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn spawn_started_returns_a_value_ready_in_the_prefix() {
+        LocalSet::new()
+            .run_until(async {
+                let value = Rc::new(42);
+                let output = spawn_started({
+                    let value = value.clone();
+                    async move { value }
+                });
+                assert!(Rc::ptr_eq(&output.await.unwrap(), &value));
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn spawn_started_progresses_after_a_wake_during_the_prefix() {
+        LocalSet::new()
+            .run_until(async {
+                let mut woke = false;
+                let task = spawn_started(poll_fn(move |cx| {
+                    if woke {
+                        return Poll::Ready(42);
+                    }
+                    woke = true;
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                }));
+                assert_eq!(
+                    tokio::time::timeout(Duration::from_secs(1), task)
+                        .await
+                        .expect("the inline wake must not strand the task")
+                        .unwrap(),
+                    42
+                );
+            })
+            .await;
     }
 
     #[tokio::test(start_paused = true)]
