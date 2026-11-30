@@ -867,6 +867,26 @@ impl ExecutorRpc {
         await_reply(self.start_call(integration_id, method, request, None, options))
     }
 
+    /// Sends a launch without normalizing escapes in its prompt.
+    pub fn call_launch(
+        self: &Rc<Self>,
+        integration_id: &str,
+        method: &str,
+        request: Opaque,
+        raw: Option<Box<RawValue>>,
+        options: RpcCallOptions,
+    ) -> impl Future<Output = RpcResult> + use<> {
+        let started = if raw.is_some() && !matches!(method, "execution.start" | "execution.resume")
+        {
+            Err(protocol_error(
+                "Only execution start and resume preserve raw prompts",
+            ))
+        } else {
+            self.start_call(integration_id, method, request, raw, options)
+        };
+        await_reply(started)
+    }
+
     #[cfg(feature = "test-support")]
     pub fn set_test_before_call(&self, hook: TestBeforeCall) {
         self.test_before_call.replace(Some(hook));

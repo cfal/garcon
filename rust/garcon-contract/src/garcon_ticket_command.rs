@@ -1,6 +1,6 @@
 //! Ports `common/garcon-ticket-command.ts`.
 
-use garcon_js::json::from_str;
+use garcon_js::json::{from_str, parse_replacing_unpaired_surrogate_values};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -87,15 +87,19 @@ pub fn parse_garcon_ticket_command(content: &str) -> Option<GarconTicketCommand>
     } else {
         Some(ticket_id(&json!(attr("ticket-id"))).ok()?.to_owned())
     };
+    let read = matches!(action, List | Read | History);
     let body = &envelope.body;
     let body_json = || {
         if body.is_empty() {
             Some(json!({}))
-        } else {
+        } else if read {
             from_str::<Value>(body).ok()
+        } else {
+            // Mutation text validators must see the ill-formed input as invalid.
+            parse_replacing_unpaired_surrogate_values(body, false).ok()
         }
     };
-    if matches!(action, List | Read | History) {
+    if read {
         let payload = match action {
             List => TicketReadPayload::List {
                 query: parse_ticket_list_query(&body_json()?).ok()?,

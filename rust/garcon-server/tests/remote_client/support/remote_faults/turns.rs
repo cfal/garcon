@@ -61,6 +61,7 @@ pub const CHAT: &str = "1783725900000000";
 pub fn start_options() -> StartSessionOptions {
     StartSessionOptions {
         on_context_preparation: None,
+        raw_command: None,
         images: None,
         model: None,
         permission_mode: None,

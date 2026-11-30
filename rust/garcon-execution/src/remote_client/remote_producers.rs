@@ -45,7 +45,7 @@ use garcon_link::{
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
@@ -238,6 +238,7 @@ impl RemoteProducers {
         binding_ref: &AgentProducerBinding,
         run_id: &str,
         input: Opaque,
+        raw: Option<Box<RawValue>>,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
         let state = self.bindings.borrow().get(&binding_ref.id).cloned();
@@ -287,7 +288,10 @@ impl RemoteProducers {
                         }
                     }
                 }));
-                let result = held.backing.rpc.call(&id, method, input.clone(), call);
+                let result =
+                    held.backing
+                        .rpc
+                        .call_launch(&id, method, input.clone(), raw.clone(), call);
                 Box::pin(async move {
                     let result = result.await.map_err(own_rpc_error)?;
                     decode(result.as_ref())

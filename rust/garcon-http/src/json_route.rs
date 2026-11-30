@@ -3,7 +3,7 @@ use std::error::Error;
 use bytes::{Buf, Bytes};
 use garcon_base::{
     errors::ErrorInput,
-    http_body::{JsonBodyError, parse_json_body},
+    http_body::{JsonBodyError, MalformedJsonError, parse_json_body, parse_json_body_with},
     http_error::json_error_from_unknown,
 };
 use garcon_interface::resources::ExecutorResult;
@@ -19,7 +19,20 @@ use super::http_route_types::{RouteResponse, RouteResult};
 pub async fn read_json_body(
     request: Request<impl Body<Data: Buf, Error = Box<dyn Error + Send + Sync>>>,
 ) -> ExecutorResult<Value> {
-    match parse_json_body(request).await {
+    body_result(parse_json_body(request).await)
+}
+
+pub async fn read_json_body_with<T>(
+    request: Request<impl Body<Data: Buf, Error = Box<dyn Error + Send + Sync>>>,
+    parse: impl FnOnce(&str) -> Result<T, MalformedJsonError>,
+) -> ExecutorResult<T> {
+    body_result(parse_json_body_with(request, parse).await)
+}
+
+fn body_result<T>(
+    result: Result<T, JsonBodyError<Box<dyn Error + Send + Sync>>>,
+) -> ExecutorResult<T> {
+    match result {
         Ok(body) => Ok(body),
         Err(JsonBodyError::Malformed(error)) => Err(error.into()),
         Err(JsonBodyError::Read(error)) => Err(error),
@@ -48,7 +61,6 @@ pub fn json_response(
 mod tests {
     use std::io;
 
-    use garcon_base::http_body::MalformedJsonError;
     use http_body_util::StreamBody;
     use hyper::body::Frame;
 
