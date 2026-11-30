@@ -579,7 +579,7 @@ impl AgentSingleQuery for CodexSingleQuery {
             },
             |signal| async move {
                 let configuration = execution
-                    .endpoint_configuration(request.endpoint.as_ref(), &signal)
+                    .endpoint_configuration(request.endpoint.as_ref(), signal.token())
                     .await?;
                 // Keeps directory cleanup alive when the caller's wait is cancelled.
                 tokio::task::spawn_local(async move {
@@ -590,7 +590,12 @@ impl AgentSingleQuery for CodexSingleQuery {
                             None => {
                                 execution
                                     .host_provider_configuration(
-                                        execution.auth.for_exec(&signal).await?.kind.as_str(),
+                                        execution
+                                            .auth
+                                            .for_exec(signal.token())
+                                            .await?
+                                            .kind
+                                            .as_str(),
                                     )
                                     .await?
                             }

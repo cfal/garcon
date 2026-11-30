@@ -1,6 +1,8 @@
 use std::{
     collections::VecDeque,
     error::Error,
+    future::ready,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -9,22 +11,25 @@ use garcon_contract::chat_search::{
     ChatSearchResultMode, ChatSearchSnippetRole, TranscriptSearchAllowedChat,
     compile_chat_search_query,
 };
-use garcon_js::clock::ManualClock;
+use garcon_js::{Number, clock::ManualClock};
 use tokio::{
-    sync::oneshot,
+    sync::{mpsc, oneshot},
     task::LocalSet,
     time::{sleep, timeout},
 };
 
 use crate::{
-    query::TranscriptSearchOrder,
+    indexer::IndexerWorker,
+    query::{SearchIndexOptions, TranscriptSearchOrder, search_transcript_index_v1},
     reader::{ReaderSlot, ReaderWorker},
     rows::{HistoricalSearchMessageRow, SearchMessageRowInput},
     schema::{
-        MAX_SAFE_ORDINAL, SearchChatStatus, SearchSyncMode, get_chat_state,
-        open_search_read_database, status_counts,
+        MAX_SAFE_ORDINAL, SearchChatStatus, SearchStatusCounts, SearchSyncMode, get_chat_state,
+        open_search_database, open_search_read_database, status_counts,
     },
-    worker_protocol::{ReaderEvent, ReaderFrame, ReaderRequest, ReaderSearch},
+    worker_protocol::{
+        IndexerEvent, IndexerRequest, ReaderEvent, ReaderFrame, ReaderRequest, ReaderSearch,
+    },
     worker_supervisor::{SearchWorker, WorkerSlot},
 };
 
@@ -35,7 +40,7 @@ const OTHER: &str = "0000000000000002";
 const VIEW: &str = "synthetic-view";
 
 #[derive(Default)]
-pub(super) struct Logs(RefCell<Vec<String>>);
+pub(super) struct Logs(RefCell<Vec<String>>, RefCell<Option<[f64; 3]>>);
 
 impl AgentLogger for Logs {
     fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
@@ -47,6 +52,14 @@ impl AgentLogger for Logs {
             .and_then(|code| code.as_str())
         {
             self.0.borrow_mut().push(code.into());
+            if code == "SEARCH_TIMEOUT"
+                && let Some(fields) = fields
+            {
+                self.1.replace(Some(
+                    ["clauseCount", "phraseClauseCount", "literalClauseCount"]
+                        .map(|key| fields[key].as_f64().unwrap()),
+                ));
+            }
         }
     }
 }
@@ -201,7 +214,13 @@ async fn streams_bounded_frames_and_publishes_durable_resync_and_disabled_status
             eventually(|| service.status().phase == TranscriptSearchPhase::Disabled).await;
             assert_eq!(service.status().chats.total, 0);
             assert_eq!(service.status().chats.indexed, 0);
+            assert_eq!(service.status().chats.pending, 0);
+            assert_eq!(service.status().chats.failed, 0);
             assert_eq!(service.status().queued_jobs, 0);
+            assert_eq!(service.status().backlog_rows, 0);
+            assert_eq!(service.status().resync, None);
+            assert_eq!(service.status().active_chat, None);
+            assert_eq!(service.status().last_error_code, None);
             assert!(!dir.path().join("transcript-search").exists());
             assert!(phases.borrow().contains(&TranscriptSearchPhase::Opening));
             assert!(phases.borrow().contains(&TranscriptSearchPhase::Rebuilding));
@@ -814,13 +833,462 @@ fn controlled_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
 }
 
 fn controlled_slot() -> ReaderSlot {
+    reader_slot_with(controlled_reader)
+}
+
+fn reader_slot_with(spawn: fn(u64) -> std::io::Result<ReaderWorker>) -> ReaderSlot {
     WorkerSlot::new(
-        controlled_reader,
+        spawn,
         ReaderRequest::Open,
         || ReaderRequest::Close,
         |event| matches!(event, ReaderEvent::Opened),
         |event| matches!(event, ReaderEvent::Closed),
     )
+}
+
+struct AdmissionProbe {
+    started: mpsc::UnboundedSender<()>,
+    release_first: oneshot::Receiver<()>,
+}
+
+thread_local! {
+    static ADMISSION_PROBE: RefCell<Option<AdmissionProbe>> = const { RefCell::new(None) };
+}
+
+fn admission_probe_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
+    let AdmissionProbe {
+        started,
+        release_first,
+    } = ADMISSION_PROBE.take().unwrap();
+    SearchWorker::spawn(
+        "admission-probe-reader",
+        epoch,
+        "SEARCH_TIMEOUT",
+        move |mut rx, _| {
+            let mut db = None;
+            let mut next = None;
+            let mut release = Some(release_first);
+            while let Some(command) = rx.blocking_recv() {
+                let event = match command.request {
+                    ReaderRequest::Open(path) => {
+                        db = Some(open_search_read_database(&path).unwrap());
+                        ReaderEvent::Opened
+                    }
+                    ReaderRequest::Close => ReaderEvent::Closed,
+                    ReaderRequest::Search(ReaderFrame::SearchStart(search)) => {
+                        next = Some(search);
+                        continue;
+                    }
+                    ReaderRequest::Search(ReaderFrame::SearchAllowlistChunk {
+                        done,
+                        allowed_chats,
+                        ..
+                    }) => {
+                        assert!(done);
+                        started.send(()).unwrap();
+                        if let Some(first) = release.take() {
+                            first.blocking_recv().unwrap();
+                        }
+                        let search = next.take().unwrap();
+                        ReaderEvent::SearchResult(
+                            search_transcript_index_v1(
+                                db.as_ref().unwrap(),
+                                SearchIndexOptions {
+                                    query: &search.query,
+                                    allowed_chats: &allowed_chats,
+                                    order: search.order,
+                                    mode: search.mode,
+                                    offset: Some(Number(search.offset as f64)),
+                                    limit: Some(Number(search.limit as f64)),
+                                    snippet_limit: Some(Number(search.snippet_limit as f64)),
+                                },
+                            )
+                            .unwrap(),
+                        )
+                    }
+                };
+                let close = matches!(event, ReaderEvent::Closed);
+                let _ = command
+                    .reply
+                    .send
+                    .blocking_send((command.identity, Ok(event)));
+                if close {
+                    break;
+                }
+            }
+        },
+    )
+}
+
+#[tokio::test]
+async fn tlv5_search_08_svc_01_admitted_caller_cancellation_preserves_its_reader() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(Logs::default());
+            let mut service = service(dir.path(), logs.clone());
+            let (started, mut searches) = mpsc::unbounded_channel();
+            let (release, release_first) = oneshot::channel();
+            ADMISSION_PROBE.set(Some(AdmissionProbe {
+                started,
+                release_first,
+            }));
+            Rc::get_mut(&mut service).unwrap().readers.slots[0].worker =
+                reader_slot_with(admission_probe_reader);
+            let signal = CancellationToken::new();
+            service.enable(&signal).await.unwrap();
+            build_marker(&service, 100).await;
+
+            let caller = CancellationToken::new();
+            let mut request = search_request(CHAT, 100, &signal);
+            request.admission_signal = Some(&caller);
+            let result = async {
+                assert_eq!(
+                    timeout(Duration::from_secs(10), searches.recv())
+                        .await
+                        .unwrap(),
+                    Some(())
+                );
+                caller.cancel();
+                release.send(()).unwrap();
+            };
+            let (reply, ()) = tokio::join!(service.search(request), result);
+            assert_eq!(reply.unwrap().results[0].chat_id, CHAT);
+            assert_eq!(
+                service
+                    .search(search_request(CHAT, 100, &signal))
+                    .await
+                    .unwrap()
+                    .results[0]
+                    .chat_id,
+                CHAT
+            );
+            assert_eq!(searches.try_recv(), Ok(()));
+            assert_eq!(service.query_stats().timed_out, 0);
+            assert!(
+                !logs
+                    .0
+                    .borrow()
+                    .iter()
+                    .any(|code| code == "SEARCH_READER_RESTARTED")
+            );
+            service.close().await;
+        })
+        .await;
+}
+
+fn interrupted_reader<const INVALID: bool>(epoch: u64) -> std::io::Result<ReaderWorker> {
+    if epoch != 1 {
+        return crate::reader::spawn_reader(epoch);
+    }
+    SearchWorker::spawn(
+        "test-interrupted-reader",
+        epoch,
+        "SEARCH_TIMEOUT",
+        |mut rx, retired| {
+            while let Some(command) = rx.blocking_recv() {
+                let (reply, close) = match command.request {
+                    ReaderRequest::Open(_) => (Ok(ReaderEvent::Opened), false),
+                    ReaderRequest::Close => (Ok(ReaderEvent::Closed), true),
+                    ReaderRequest::Search(ReaderFrame::SearchAllowlistChunk {
+                        done: true, ..
+                    }) => {
+                        if !INVALID {
+                            tokio::runtime::Builder::new_current_thread()
+                                .build()
+                                .unwrap()
+                                .block_on(retired.cancelled());
+                            break;
+                        }
+                        (Err(WorkerError::InvalidMessage), false)
+                    }
+                    ReaderRequest::Search(_) => continue,
+                };
+                let _ = command.reply.send.blocking_send((command.identity, reply));
+                if close {
+                    break;
+                }
+            }
+        },
+    )
+}
+
+async fn build_marker(service: &Rc<TranscriptSearchService>, through: u64) {
+    service
+        .sync_chat(sync_request(
+            CHAT,
+            through,
+            vec![TranscriptSearchSyncFrame {
+                rows: (1..=through)
+                    .map(|ordinal| row(ordinal, "Synthetic marker #731"))
+                    .collect(),
+                advance_to: through,
+            }],
+        ))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn tlv5_search_08_svc_05_one_reader_continues_while_its_peer_is_replaced() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(Logs::default());
+            let mut service = service(dir.path(), logs.clone());
+            Rc::get_mut(&mut service).unwrap().readers.slots[0].worker =
+                reader_slot_with(interrupted_reader::<true>);
+            let signal = CancellationToken::new();
+            service.enable(&signal).await.unwrap();
+            build_marker(&service, 20).await;
+            let [first, peer] = &service.readers.slots;
+            let failure = service.search(search_request(CHAT, 20, &signal)).await;
+            assert!(
+                matches!(
+                    failure,
+                    Err(SearchServiceError::Worker(WorkerError::InvalidMessage))
+                ),
+                "{failure:?}"
+            );
+            assert!(first.worker.worker().is_none());
+            assert_eq!(peer.worker.worker().unwrap().epoch(), 1);
+            assert_eq!(
+                service
+                    .search(search_request(CHAT, 20, &signal))
+                    .await
+                    .unwrap()
+                    .results[0]
+                    .chat_id,
+                CHAT
+            );
+
+            eventually(|| {
+                logs.0
+                    .borrow()
+                    .iter()
+                    .any(|code| code == "SEARCH_READER_RESTARTED")
+            })
+            .await;
+            assert_eq!(first.worker.worker().unwrap().epoch(), 2);
+            assert_eq!(peer.worker.worker().unwrap().epoch(), 1);
+            assert_eq!(
+                service
+                    .search(search_request(CHAT, 20, &signal))
+                    .await
+                    .unwrap()
+                    .results[0]
+                    .chat_id,
+                CHAT
+            );
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(Logs::default());
+            let mut service = service(dir.path(), logs.clone());
+            let service_ref = Rc::get_mut(&mut service).unwrap();
+            let deadline = Duration::from_secs(4);
+            service_ref.reader_request_timeout = deadline;
+            service_ref.readers.slots[0].worker = reader_slot_with(interrupted_reader::<false>);
+            let signal = CancellationToken::new();
+            service.enable(&signal).await.unwrap();
+            let scope = service.begin_resync(1).unwrap();
+            build_marker(&service, 20).await;
+            scope.chat_settled().unwrap();
+            scope.complete().unwrap();
+            eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
+            let mut request = search_request(CHAT, 20, &signal);
+            request.search.query = compile_chat_search_query("\"marker\" #731", None);
+            tokio::time::pause();
+            let mut stalled = std::pin::pin!(service.search(request));
+            tokio::select! { biased;
+                _ = &mut stalled => panic!("stalled reader settled before its deadline"),
+                () = ready(()) => {},
+            }
+            tokio::time::advance(deadline).await;
+            assert_eq!(stalled.await.unwrap_err().to_string(), "SEARCH_TIMEOUT");
+            tokio::time::resume();
+            assert_eq!(service.query_stats().timed_out, 1);
+            assert_eq!(*logs.1.borrow(), Some([2.0, 1.0, 1.0]));
+            let [first, peer] = &service.readers.slots;
+            assert!(first.worker.worker().is_none());
+            assert_eq!(peer.worker.worker().unwrap().epoch(), 1);
+            assert_eq!(
+                service
+                    .search(search_request(CHAT, 20, &signal))
+                    .await
+                    .unwrap()
+                    .results[0]
+                    .chat_id,
+                CHAT
+            );
+            eventually(|| service.status().phase == TranscriptSearchPhase::Degraded).await;
+            eventually(|| {
+                logs.0
+                    .borrow()
+                    .iter()
+                    .any(|code| code == "SEARCH_READER_RESTARTED")
+            })
+            .await;
+            assert_eq!(first.worker.worker().unwrap().epoch(), 2);
+            service.close().await;
+        })
+        .await;
+}
+
+fn recording_deletion_indexer(epoch: u64) -> std::io::Result<IndexerWorker> {
+    SearchWorker::spawn(
+        "test-deletion-indexer",
+        epoch,
+        "WORKER_TIMEOUT",
+        |mut rx, _| {
+            let mut trace = None;
+            while let Some(command) = rx.blocking_recv() {
+                let (reply, entry) = match command.request {
+                    IndexerRequest::Open(path) => {
+                        let db = open_search_database(&path).unwrap();
+                        trace = Some(std::fs::File::create(path.with_extension("trace")).unwrap());
+                        (
+                            IndexerEvent::Opened {
+                                recreated: db.recreated,
+                            },
+                            None,
+                        )
+                    }
+                    IndexerRequest::StatusSnapshot => (
+                        IndexerEvent::Status {
+                            counts: SearchStatusCounts {
+                                indexed: 0,
+                                pending: 0,
+                                failed: 0,
+                                backlog_rows: 0,
+                            },
+                        },
+                        None,
+                    ),
+                    IndexerRequest::DeleteChat { chat_id } => {
+                        assert_eq!(chat_id, CHAT);
+                        (IndexerEvent::Ack, Some("delete-chat"))
+                    }
+                    IndexerRequest::Checkpoint => (
+                        IndexerEvent::CheckpointComplete { busy: 0 },
+                        Some("checkpoint"),
+                    ),
+                    IndexerRequest::Maintenance => (IndexerEvent::Ack, Some("maintenance")),
+                    IndexerRequest::Close => (IndexerEvent::Closed, None),
+                    other => panic!("unexpected indexer request: {other:?}"),
+                };
+                let closed = reply == IndexerEvent::Closed;
+                if let Some(entry) = entry {
+                    writeln!(trace.as_mut().unwrap(), "{entry}").unwrap();
+                }
+                let _ = command
+                    .reply
+                    .send
+                    .blocking_send((command.identity, Ok(reply)));
+                if closed {
+                    break;
+                }
+            }
+        },
+    )
+}
+
+#[tokio::test]
+async fn tlv5_search_07_svc_05_deletion_sequences_bounded_maintenance_after_checkpoint() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(Logs::default());
+            let mut service = service(dir.path(), logs.clone());
+            Rc::get_mut(&mut service).unwrap().indexer = WorkerSlot::new(
+                recording_deletion_indexer,
+                IndexerRequest::Open,
+                || IndexerRequest::Close,
+                |event| matches!(event, IndexerEvent::Opened { .. }),
+                |event| matches!(event, IndexerEvent::Closed),
+            );
+            service.enable(&CancellationToken::new()).await.unwrap();
+            timeout(Duration::from_secs(10), service.delete_chat(CHAT.into()))
+                .await
+                .unwrap()
+                .unwrap();
+            let trace = std::fs::read_to_string(service.db_path.with_extension("trace")).unwrap();
+            assert_eq!(
+                trace,
+                "delete-chat\ncheckpoint\nmaintenance\nmaintenance\nmaintenance\nmaintenance\n"
+            );
+            assert!(
+                !logs
+                    .0
+                    .borrow()
+                    .iter()
+                    .any(|code| code.contains("TIMEOUT") || code.contains("RESTARTED"))
+            );
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_search_07_svc_06_fragmented_churn_keeps_ingest_slices_bounded() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(Logs::default());
+            let service = service(dir.path(), logs.clone());
+            let signal = CancellationToken::new();
+            service.enable(&signal).await.unwrap();
+            for cycle in 0..200 {
+                if cycle > 0 {
+                    service.delete_chat(CHAT.into()).await.unwrap();
+                }
+                let view = format!("view-fragmented-{cycle}");
+                let mut sync = sync_request(
+                    CHAT,
+                    64,
+                    vec![TranscriptSearchSyncFrame {
+                        rows: (1..=64)
+                            .map(|ordinal| row(ordinal, "Synthetic fragmented marker #731"))
+                            .collect(),
+                        advance_to: 64,
+                    }],
+                );
+                sync.transcript_view_id.clone_from(&view);
+                timeout(Duration::from_secs(2), service.sync_chat(sync))
+                    .await
+                    .unwrap_or_else(|_| {
+                        panic!("ingest cycle {cycle} exceeded its two second budget")
+                    })
+                    .unwrap();
+                if cycle % 20 == 19 {
+                    let mut request = search_request(CHAT, 64, &signal);
+                    request.allowed_chats[0]
+                        .transcript_view_id
+                        .clone_from(&view);
+                    let result = service.search(request).await.unwrap();
+                    assert_eq!(result.results.len(), 1);
+                    assert_eq!(result.results[0].chat_id, CHAT);
+                    assert_eq!(result.results[0].transcript_view_id, view);
+                    assert_eq!(result.results[0].matched_message_count, 64);
+                }
+            }
+            assert!(
+                !logs
+                    .0
+                    .borrow()
+                    .iter()
+                    .any(|code| code.contains("TIMEOUT") || code.contains("RESTARTED"))
+            );
+            service.close().await;
+        })
+        .await;
 }
 
 #[tokio::test]

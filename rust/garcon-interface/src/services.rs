@@ -383,5 +383,5 @@ pub struct AgentSingleQueryRequest {
     pub settings: AgentSettingsEnvelope,
     pub endpoint: Option<AgentEndpointSelection>,
     #[serde(skip)]
-    pub signal: CancellationToken,
+    pub signal: crate::abort_signal::AbortSignal,
 }

@@ -405,7 +405,10 @@ mod tests {
 
     #[test]
     fn uses_bounded_replay_pages_without_the_temporary_slow_replay_watchdog() {
-        for source in [include_str!("chat_subscribe.rs"), include_str!("primary.rs")] {
+        for source in [
+            include_str!("chat_subscribe.rs"),
+            include_str!("primary.rs"),
+        ] {
             let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
             assert!(!production.contains("SLOW_REPLAY_WARNING_MS"));
             assert!(!production.contains("watch_slow_replay"));
@@ -445,6 +448,41 @@ mod tests {
         );
         let uncorrelated = reply(r#"{"type":"reconnect-state-query"}"#).await.unwrap();
         assert!(uncorrelated.get("clientRequestId").is_none());
+    }
+
+    #[tokio::test]
+    async fn correlates_invalid_chat_ids_and_keeps_uncorrelatable_faults_global() {
+        for ty in ["chat-subscribe", "chat-reload"] {
+            for chat_id in [None, Some(Value::Null), Some(json!("")), Some(json!(123))] {
+                for cursor in [false, true] {
+                    let mut request = json!({"type":ty, "clientRequestId":"missing"});
+                    if let Some(chat_id) = &chat_id {
+                        request["chatId"] = chat_id.clone();
+                    }
+                    if cursor {
+                        request["transcriptViewId"] = json!("view-1");
+                        request["afterOrdinal"] = json!(0);
+                    }
+                    assert_eq!(
+                        reply(&request.to_string()).await,
+                        Some(json!({
+                            "type":"client-request-error", "clientRequestId":"missing",
+                            "requestType":ty, "code":"MISSING_CHAT_ID", "retryable":false,
+                            "message":format!("Missing chatId for {ty:?}"),
+                        })),
+                    );
+                }
+            }
+            let request = json!({"type":ty});
+            let fault = reply(&request.to_string()).await.unwrap();
+            assert_eq!(fault["type"], "ws-fault");
+            assert!(fault.get("clientRequestId").is_none());
+        }
+        let fault = reply(r#"{"type":"chat-reload-cancel","reloadRequestId":"target"}"#)
+            .await
+            .unwrap();
+        assert_eq!(fault["type"], "ws-fault");
+        assert!(fault.get("clientRequestId").is_none());
     }
 
     #[tokio::test]

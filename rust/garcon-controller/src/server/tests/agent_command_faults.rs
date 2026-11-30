@@ -10,6 +10,7 @@ mod http_start;
 mod http_steer;
 mod project_path_publication;
 mod provider;
+mod scheduled_start;
 mod transcript_publication;
 
 use std::{

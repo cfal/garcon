@@ -87,6 +87,12 @@ fn matches_pattern(pattern: &str, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use indexmap::IndexMap;
+    #[cfg(test)]
+    impl<H> RouteTable<H> {
+        pub(crate) fn registrations(&self) -> &RouteMap<H> {
+            &self.routes
+        }
+    }
 
     use super::*;
 

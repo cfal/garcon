@@ -35,7 +35,8 @@ pub async fn read_forked_native_history(
 ) -> ExecutionOperationResult<Option<Vec<LedgerRowDraft>>> {
     let expected = &input.fork.scope;
     let integration = directory.require(&expected.integration_id, Some(&expected.executor_id))?;
-    assert_agent_resource_scope(&integration.producers.scope()?, expected)?;
+    assert_agent_resource_scope(&integration.producers.scope()?, expected)
+        .map_err(|error| *error)?;
     let Some(history) = &integration.native_history_import else {
         return Ok(None);
     };

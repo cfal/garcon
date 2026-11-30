@@ -732,6 +732,40 @@ fn ticket_chat_expands_once_and_bounds_utf16_before_trimming() {
 }
 
 #[test]
+fn stores_only_the_prompt_with_no_execution_selection() {
+    for (input, output) in [
+        (
+            json!({"customPrompt": "{{ticket_id}}", "executorId": "remote", "agentId": "codex", "model": "model"}),
+            json!({"customPrompt": "{{ticket_id}}"}),
+        ),
+        (json!({"model": "model"}), Value::Null),
+        (json!("invalid"), Value::Null),
+        (json!({"customPrompt": ""}), json!({"customPrompt": ""})),
+    ] {
+        assert_eq!(json!(normalize_ticket_chat_ui_settings(&input)), output);
+    }
+}
+
+#[test]
+fn round_trips_through_remote_settings() {
+    let prompt = json!({"customPrompt": "{{ticket_id}}"});
+    let snapshot = normalize_remote_settings_snapshot(&json!({
+        "version": 1,
+        "features": {"transcriptSearch": {"enabled": false}},
+        "ui": {"ticketChat": prompt},
+        "uiEffective": {},
+        "paths": {"pinnedProjectPaths": [], "browseStartPath": "", "recentProjectPaths": []},
+        "pinnedChatIds": [], "recentAgentSettings": [],
+        "executionDefaults": {"global": {"permissionMode": "default", "thinkingMode": "none", "agentSettingsById": {}}, "byAgent": {}},
+        "projectBasePath": "/",
+        "telegram": {"botTokenAvailable": false, "botUsername": null, "botFirstName": null,
+            "recipientUsername": null, "recipientDisplayName": null, "recipientLinked": false,
+            "pendingLink": false, "linkUrl": null}
+    })).unwrap().unwrap();
+    assert_eq!(json!(snapshot.ui.ticket_chat), prompt);
+}
+
+#[test]
 fn ticket_source_navigation_recordings() {
     use garcon_contract::ticket_source_navigation::parse_ticket_source_resolution;
     assert_recording(

@@ -127,3 +127,38 @@ pub fn parse_user_message_presentation(
         collapsed,
     }))
 }
+#[cfg(test)]
+mod tests {
+    use crate::{chat_types::parse_chat_message, chat_view::parse_transcript_message};
+    use serde_json::json;
+
+    #[test]
+    fn round_trips_presentation_as_a_first_class_user_message_field() {
+        for (content, presentation) in [
+            (
+                "Body only",
+                json!({"origin": "cli", "style": "error", "title": "Blocker"}),
+            ),
+            (
+                "Collapsed body",
+                json!({"origin": "cli", "disclosure": "collapsed"}),
+            ),
+        ] {
+            let message = json!({"type": "user-message", "timestamp": "2026-08-22T00:00:00.000Z", "content": content, "presentation": presentation});
+            assert_eq!(json!(parse_chat_message(&message).unwrap()), message);
+        }
+    }
+
+    #[test]
+    fn degrades_malformed_serialized_presentation_without_throwing() {
+        let expected = json!({"type": "user-message", "timestamp": "2026-08-22T00:00:00.000Z", "content": "Body only"});
+        let mut input = expected.clone();
+        input["presentation"] =
+            json!({"origin": "cli", "style": "notice", "title": "invalid\ntitle"});
+        assert_eq!(json!(parse_chat_message(&input).unwrap()), expected);
+        let item = parse_transcript_message(&json!({"ordinal": 1, "message": input}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(json!(item.message), expected);
+    }
+}
