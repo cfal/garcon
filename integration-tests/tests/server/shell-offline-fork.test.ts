@@ -25,6 +25,6 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
       }))).toMatchObject({ status: 503, body: { errorCode: 'EXECUTOR_UNAVAILABLE' } });
       expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).not.toContain(executingForkId);
-    }, { executionBackend });
+    }, { executionBackend, executorReadiness: 'primary-and-bulk' });
   }, 60_000);
 }
