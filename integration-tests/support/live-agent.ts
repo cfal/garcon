@@ -1,4 +1,5 @@
 import { expect } from 'bun:test';
+import type { TranscriptMessage } from '../../common/chat-view.js';
 import type { PrimaryWsServerMessage as ServerWsMessage } from '../../common/ws-protocol.js';
 import { assistantContents } from './chat-assertions.js';
 import { GarconWsRequestError, type GarconTestClient } from './garcon-client.js';
@@ -123,6 +124,18 @@ export async function reloadUntilNativeContains(
   chatId: string,
   marker: string,
 ): Promise<void> {
+  await reloadUntilNativeHasRows(fixture, chatId,
+    (rows) => assistantContents(rows).some((content) => content.includes(marker)),
+    marker);
+}
+
+// Await the rows this case requires. An unchanged page does not mean Claude has finished writing.
+export async function reloadUntilNativeHasRows(
+  fixture: IntegrationFixture,
+  chatId: string,
+  hasRows: (rows: readonly TranscriptMessage[]) => boolean,
+  description: string,
+): Promise<Awaited<ReturnType<IntegrationFixture['client']['getMessages']>>> {
   const deadline = Date.now() + RELOAD_SETTLE_TIMEOUT_MS;
   for (;;) {
     try {
@@ -136,9 +149,9 @@ export async function reloadUntilNativeContains(
       continue;
     }
     const page = await fixture.client.getMessages(chatId);
-    if (assistantContents(page.messages).some((content) => content.includes(marker))) return;
+    if (hasRows(page.messages)) return page;
     if (Date.now() >= deadline) {
-      throw new Error(`Native history for ${chatId} never persisted ${marker}`);
+      throw new Error(`Native history for ${chatId} never persisted ${description}`);
     }
     await Bun.sleep(POLL_INTERVAL_MS);
   }

@@ -20,7 +20,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import {
   LIVE_TURN_TIMEOUT_MS,
   reloadUntilNativeContains,
-  reloadUntilNativeStableAfterPrompt,
+  reloadUntilNativeHasRows,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -439,7 +439,9 @@ describe('scripted Claude persistence', () => {
         marker: reply,
         afterIndex: cursor,
       });
-      await reloadUntilNativeStableAfterPrompt(fixture, chatId, prompt);
+      await reloadUntilNativeHasRows(fixture, chatId, (rows) =>
+        userContents(rows).includes(prompt) && assistantContents(rows).includes(reply),
+      'the baseline prompt and reply before adding provider rows');
 
       const binding = await waitForPersistedNativeSession({
         directories: fixture.dirs,
@@ -683,7 +685,11 @@ describe('scripted Claude persistence', () => {
       const liveQueuedPrompt = live.messages.find((entry) =>
         entry.message.type === 'user-message' && entry.message.content === queuedPrompt);
       if (!liveQueuedPrompt) throw new Error('Live queued prompt was not committed.');
-      const reloaded = await reloadUntilNativeStableAfterPrompt(fixture, chatId, queuedPrompt);
+      const reloaded = await reloadUntilNativeHasRows(fixture, chatId, (rows) => {
+        const replies = assistantContents(rows);
+        return userContents(rows).includes(queuedPrompt)
+          && replies.includes(sourceReply) && replies.includes(queuedReply);
+      }, 'the queued prompt and both scripted replies');
       const reloadedQueuedPrompt = reloaded.messages.find((entry) =>
         entry.message.type === 'user-message' && entry.message.content === queuedPrompt);
       if (!reloadedQueuedPrompt) throw new Error('Reloaded queued prompt was not imported.');

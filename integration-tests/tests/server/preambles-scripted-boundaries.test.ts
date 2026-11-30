@@ -3,12 +3,15 @@ import type {
   ChatPreambleSelectionTargetResponse,
   UpdateChatPreambleSelectionResponse,
 } from '../../../common/chat-preamble-selection-contracts.js';
+import type { AgentHandoffCommandRequest } from '../../../common/chat-command-contracts.js';
+import { renderPreamblePrefix } from '../../../common/preamble-prefix.js';
 import type {
   PreambleDefinitionInput,
   PreamblesMutationResponse,
   PreamblesSnapshot,
 } from '../../../common/preambles.js';
 import { userContents } from '../../support/chat-assertions.js';
+import { expectedCarriedInput } from '../../support/carried-context.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
@@ -43,6 +46,7 @@ import {
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 
 const PREAMBLE_BODY = 'SYNTHETIC_SCRIPTED_PROVIDER_PREAMBLE_BODY';
 const PREAMBLE_BODY_TEMPLATE = `${PREAMBLE_BODY} for {{chat_id}}; literal \\{{chat_id}}`;
@@ -290,7 +294,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
         chatId, projectPath: fixture.dirs.project, command: slash,
       });
       const blocked = { status: 422, body: { errorCode: 'PREAMBLE_SLASH_COMMAND_BLOCKED' } };
-      await expect(fixture.client.startChat(start)).rejects.toMatchObject(blocked);
+      expect(await rejectionOf(fixture.client.startChat(start))).toMatchObject(blocked);
       const empty = await fixture.client.getMessages(chatId);
       expect(userContents(empty.messages)).toEqual([]);
       expect(applicationTitles(empty)).toEqual([]);
@@ -327,8 +331,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
         { id: manualId, title: manualTitle }, { id: defaultId, title: PREAMBLE_TITLE },
       ]);
       const beforeBlocked = await fixture.client.getMessages(chatId);
-      await expect(fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId, command: slash })))
-        .rejects.toMatchObject(blocked);
+      expect(await rejectionOf(fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId, command: slash }))))
+        .toMatchObject(blocked);
       expect((await fixture.client.getMessages(chatId)).messages).toEqual(beforeBlocked.messages);
       expect(model.requests()).toHaveLength(1);
 
@@ -426,6 +430,91 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
       expect(await assertHistory(forkId, [first, second])).not.toBe(forkView);
       expect(receipts(forkId)).toEqual(forkReceipts);
       await assertHistory(chatId, [first]);
+    });
+  }, 120_000);
+
+  test('[TLV5-PREAMBLE.09-OPENCODE-SCRIPTED-01] [TLV5-FORK.04-OPENCODE-SCRIPTED-01] delivers inherited preambles and only the selected frozen history to OpenCode', async () => {
+    await withOpenCodePreambleFixture(async (fixture, { model, agentModel }) => {
+      const bodyA = 'SYNTHETIC_INHERITED_PREAMBLE_A';
+      const bodyB = 'SYNTHETIC_INHERITED_PREAMBLE_B';
+      const firstId = await createGlobalPreamble(fixture, {
+        enabled: true, title: 'First inherited instruction', content: `${bodyA} for {{chat_id}}`, scope: { type: 'global' },
+      });
+      const secondId = await createGlobalPreamble(fixture, {
+        enabled: true, title: 'Second inherited instruction', content: `${bodyB} for {{chat_id}}`, scope: { type: 'global' },
+      });
+      const prefix = (chatId: string) => renderPreamblePrefix([`${bodyB} for ${chatId}`, `${bodyA} for ${chatId}`]);
+      const sourceChatId = fixture.newChatId();
+      const direct = fixture.directAgents.openAi;
+      const early = 'Synthetic source input included in the fork';
+      const late = 'Synthetic source input excluded by the fork cursor';
+      const initialCursor = fixture.client.markEvents();
+      const initial = await fixture.client.startDirectChat({
+        chatId: sourceChatId, content: early, projectPath: fixture.dirs.project, agent: direct, orderedPreambleIds: [],
+      });
+      await waitForVisibleResponse({ fixture, chatId: sourceChatId, turnId: initial.turnId, marker: `echo:${early}`, afterIndex: initialCursor });
+      const sourcePage = await fixture.client.getMessages(sourceChatId);
+      const cutoff = sourcePage.messages.find(({ message }) => message.type === 'assistant-message')?.ordinal;
+      if (cutoff === undefined) throw new Error('Expected a fork cursor at the first source reply.');
+      const lateCursor = fixture.client.markEvents();
+      const extra = await fixture.client.runDirectChat({ chatId: sourceChatId, content: late, agent: direct });
+      await waitForVisibleResponse({ fixture, chatId: sourceChatId, turnId: extra.turnId, marker: `echo:${late}`, afterIndex: lateCursor });
+
+      const selection = await fixture.client.get<ChatPreambleSelectionTargetResponse>(`/api/v1/chats/preambles?chatId=${sourceChatId}`);
+      await fixture.client.put<UpdateChatPreambleSelectionResponse>('/api/v1/chats/preambles', {
+        chatId: sourceChatId,
+        transcriptViewId: sourcePage.transcriptViewId,
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        expectedRevision: selection.selection.revision, orderedPreambleIds: [secondId, firstId],
+      });
+      const source = (await fixture.client.listChats()).sessions.find(({ id }) => id === sourceChatId);
+      if (!source) throw new Error('Source chat was not registered.');
+      await fixture.client.post('/api/v1/chats/agent-handoff', {
+        chatId: sourceChatId,
+        clientRequestId: crypto.randomUUID(),
+        handoff: {
+          expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
+          target: { agentId: 'opencode', model: agentModel, permissionMode: 'bypassPermissions', thinkingMode: 'none' },
+        },
+      } satisfies AgentHandoffCommandRequest);
+
+      const forkId = fixture.newChatId();
+      await fixture.client.forkChat({
+        sourceChatId, chatId: forkId, transcriptViewId: sourcePage.transcriptViewId,
+        upToOrdinal: cutoff, allowHandoffFork: true,
+      });
+      const fullSource = [early, `echo:${early}`, late, `echo:${late}`];
+      const proveFirstPrompt = async (
+        chatId: string,
+        command: string,
+        history: readonly string[],
+        start: () => Promise<{ turnId?: string }>,
+      ) => {
+        const index = model.markRequests();
+        const cursor = fixture.client.markEvents();
+        const reply = `Synthetic OpenCode reply for ${command}`;
+        model.scriptTurn([chatCompletionsText(reply)]);
+        const turn = await start();
+        await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+        const requests = model.requestsSince(index);
+        expect(requests).toHaveLength(1);
+        expect(requests[0]?.lastUserText).toBe(expectedCarriedInput(history, `${prefix(chatId)}${command}`));
+      };
+      const forkPrompt = 'Synthetic first input to the frozen fork';
+      await proveFirstPrompt(forkId, forkPrompt, fullSource.slice(0, 2), () =>
+        fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId: forkId, command: forkPrompt })));
+
+      const continuationId = fixture.newChatId();
+      const continuationPrompt = 'Synthetic first input to the continuation';
+      await proveFirstPrompt(continuationId, continuationPrompt, fullSource, () =>
+        fixture.client.post<{ turnId?: string }>('/api/v1/chats/handoff-run', {
+          sourceChatId, chatId: continuationId, command: continuationPrompt,
+          clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        }));
+
+      const sourcePrompt = 'Synthetic first input to the switched owner';
+      await proveFirstPrompt(sourceChatId, sourcePrompt, fullSource, () =>
+        fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId: sourceChatId, command: sourcePrompt })));
     });
   }, 120_000);
 });
