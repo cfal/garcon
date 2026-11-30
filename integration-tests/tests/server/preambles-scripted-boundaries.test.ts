@@ -1,4 +1,6 @@
+import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import type {
   ChatPreambleSelectionTargetResponse,
   UpdateChatPreambleSelectionResponse,
@@ -16,7 +18,7 @@ import { claudeText } from '../../support/fake-claude-model.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { forkAfterSourceSettles } from '../../support/fork-test-support.js';
-import type { ChatMessagesPage } from '../../support/garcon-client.js';
+import { GarconApiError, type ChatMessagesPage } from '../../support/garcon-client.js';
 import {
   type IntegrationFixture,
   withIntegrationFixture,
@@ -29,6 +31,7 @@ import {
   liveClaudeRunRequest,
   liveClaudeStartRequest,
 } from '../../support/live-claude.js';
+import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import {
   startScriptedClaudeTestEnvironment,
   type ScriptedClaudeTestEnvironment,
@@ -39,6 +42,7 @@ import {
 } from '../../support/scripted-codex.js';
 import {
   openCodeNativeSession,
+  readOpenCodeSessionCount,
   readOpenCodeSessionRows,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
@@ -433,6 +437,100 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
     });
   }, 120_000);
 
+  test('[TLV5-PREAMBLE.04-OPENCODE-SCRIPTED-02] [TLV5-ADOPT.08-OPENCODE-SCRIPTED-02] refuses a native OpenCode fork without the completed preamble occurrence, then reconstructs it on retry', async () => {
+    await withOpenCodePreambleFixture(async (fixture, { model }) => {
+      await createGlobalPreamble(fixture);
+      const { client } = fixture;
+      const sourceChatId = fixture.newChatId();
+      const command = 'Synthetic completed input with a preamble receipt';
+      const reply = 'Synthetic completed reply to the preamble input';
+      model.scriptTurn([chatCompletionsText(reply)]);
+      const cursor = client.markEvents();
+      const start = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId: sourceChatId, projectPath: fixture.dirs.project, command,
+      }));
+      await waitForVisibleResponse({ fixture, chatId: sourceChatId, turnId: start.turnId, marker: reply, afterIndex: cursor });
+      const native = await openCodeNativeSession(fixture, sourceChatId);
+      const providerInput = model.requests()[0]?.lastUserText;
+      if (!providerInput) throw new Error('The pinned model did not receive the source input.');
+      expectPrefixedPrompt(providerInput, command, sourceChatId);
+      expect(readOpenCodeSessionRows(native).parts.map(({ data }) => data.text)).toContain(providerInput);
+      const sourceLedger = transcriptLedgerPath(fixture.dirs.workspace, sourceChatId);
+      const sourceRows = probeTranscriptLedger(sourceLedger);
+      const sourceInput = sourceRows.find(({ kind }) => kind === 'user-input');
+      expect(sourceInput?.value.preamblePrefixReceipt).toMatchObject({ format: 'preamble-v1' });
+      expect(sourceRows.at(-1)).toMatchObject({ kind: 'run-ended', value: { outcome: 'finished', origin: 'provider' } });
+      const sourcePage = await client.getMessages(sourceChatId);
+
+      const chatId = fixture.newChatId();
+      const childLedger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      const forkPath = `/session/${encodeURIComponent(native.agentSessionId)}/fork`;
+      await transport.holdNextResponse(forkPath);
+      const outcome = client.forkChat({ sourceChatId, chatId }).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      const held = await transport.waitForResponseHeld(forkPath);
+      let incompleteChild: string;
+      try {
+        const db = new Database(native.databasePath);
+        try {
+          const children = db.query<{ id: string }, [string]>('SELECT id FROM session WHERE id != ?').all(native.agentSessionId);
+          expect(children).toHaveLength(1);
+          incompleteChild = children[0]!.id;
+          const removed = db.query<{ id: string }, [string, string]>(`
+            DELETE FROM part
+            WHERE session_id = ? AND json_extract(data, '$.text') = ?
+            RETURNING id
+          `).all(incompleteChild, providerInput);
+          expect(removed).toHaveLength(1);
+        } finally {
+          db.close();
+        }
+      } finally {
+        await transport.releaseResponse(held);
+      }
+      const failure = await outcome;
+      expect(failure).toBeInstanceOf(GarconApiError);
+      expect(failure).toMatchObject({
+        status: 409,
+        body: { errorCode: 'HISTORY_LOAD_FAILED', retryable: true },
+      });
+      const childPath = `/session/${encodeURIComponent(incompleteChild)}`;
+      await transport.waitForRequest('GET', `${childPath}/message`);
+      await transport.waitForRequest('DELETE', childPath);
+      expect(readOpenCodeSessionCount(native.databasePath)).toBe(1);
+      expect((await client.listChats()).sessions.map(({ id }) => id)).toEqual([sourceChatId]);
+      if (existsSync(childLedger)) {
+        const db = new Database(childLedger, { readonly: true });
+        try {
+          expect(db.query('SELECT view_id FROM transcript_views').all()).toEqual([]);
+          expect(db.query('SELECT ordinal FROM transcript_rows').all()).toEqual([]);
+        } finally {
+          db.close();
+        }
+      }
+      expect(await client.getMessages(sourceChatId)).toEqual(sourcePage);
+      expect(probeTranscriptLedger(sourceLedger)).toEqual(sourceRows);
+
+      const retried = await client.forkChat({ sourceChatId, chatId });
+      expect(retried.chat.id).toBe(chatId);
+      const fork = await openCodeNativeSession(fixture, chatId);
+      expect(fork.agentSessionId).not.toBe(incompleteChild);
+      expect(fork.agentSessionId).not.toBe(native.agentSessionId);
+      expect(readOpenCodeSessionRows(fork).parts.map(({ data }) => data.text)).toContain(providerInput);
+      const forkPage = await client.getMessages(chatId);
+      expect(userContents(forkPage.messages)).toEqual([command]);
+      expect(applicationTitles(forkPage)).toEqual([[PREAMBLE_TITLE]]);
+      expectApplicationImmediatelyBefore(forkPage, command);
+      expect(JSON.stringify(forkPage)).not.toContain(PREAMBLE_BODY);
+      const forkInput = probeTranscriptLedger(childLedger).find(({ kind }) => kind === 'user-input');
+      expect(forkInput?.value.preamblePrefixReceipt).toEqual(sourceInput?.value.preamblePrefixReceipt);
+      model.assertSettled();
+    }, { proxy: true });
+  }, 120_000);
+
   test('[TLV5-PREAMBLE.09-OPENCODE-SCRIPTED-01] [TLV5-FORK.04-OPENCODE-SCRIPTED-01] delivers inherited preambles and only the selected frozen history to OpenCode', async () => {
     await withOpenCodePreambleFixture(async (fixture, { model, agentModel }) => {
       const bodyA = 'SYNTHETIC_INHERITED_PREAMBLE_A';
@@ -521,8 +619,9 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
 
 async function withOpenCodePreambleFixture(
   run: (fixture: IntegrationFixture, environment: ScriptedOpenCodeTestEnvironment) => Promise<void>,
+  options: { proxy?: boolean } = {},
 ): Promise<void> {
-  const environment = startScriptedOpenCodeTestEnvironment();
+  const environment = startScriptedOpenCodeTestEnvironment(options);
   try {
     await withIntegrationFixture('preambles-scripted-opencode', (fixture) => run(fixture, environment), {
       resolveServerEnvironment: environment.resolveServerEnvironment,
