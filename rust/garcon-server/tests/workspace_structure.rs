@@ -1,6 +1,6 @@
 //! Keeps the controller and the executor separate crate graphs (ADR-022).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -68,6 +68,45 @@ fn workspace_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("the crate lives in the workspace")
+}
+
+fn rust_sources(path: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in path.read_dir().unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            if path.file_name().unwrap() != "tests" {
+                files.extend(rust_sources(&path));
+            }
+        } else if path.extension().is_some_and(|extension| extension == "rs")
+            && path.file_stem().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                name != "tests" && !name.ends_with("_tests")
+            })
+        {
+            files.push(path);
+        }
+    }
+    files
+}
+
+fn source_at(path: &str) -> String {
+    std::fs::read_to_string(workspace_root().join(path)).unwrap()
+}
+
+fn provider_source_roots() -> Vec<PathBuf> {
+    workspace_root()
+        .read_dir()
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("garcon-agent-")
+        })
+        .map(|path| path.join("src"))
+        .collect()
 }
 
 #[test]
@@ -212,7 +251,7 @@ fn provider_crates_are_composed_only_by_the_executor_in_production() {
     let providers: Vec<_> = core
         .iter()
         .filter_map(|package| package["name"].as_str())
-        .filter(|name| name.starts_with("garcon-agent-") && *name != "garcon-agent-factory")
+        .filter(|name| name.starts_with("garcon-agent-"))
         .collect();
     assert!(!providers.is_empty());
     for package in core {
@@ -239,6 +278,213 @@ fn provider_crates_are_composed_only_by_the_executor_in_production() {
             );
         }
     }
+}
+
+#[test]
+fn moves_every_provider_implementation_into_an_isolated_package() {
+    let roots = provider_source_roots();
+    assert!(!roots.is_empty());
+    for root in roots {
+        let package = root.parent().unwrap();
+        assert!(package.join("Cargo.toml").is_file());
+        assert!(root.join("lib.rs").is_file());
+        let id = package.file_name().unwrap().to_string_lossy();
+        let provider = id.strip_prefix("garcon-agent-").unwrap();
+        for core in [
+            "garcon-controller/src",
+            "garcon-execution/src",
+            "garcon-runtime/src/agents",
+        ] {
+            assert!(
+                !workspace_root().join(core).join(provider).exists(),
+                "{core}/{provider}"
+            );
+        }
+    }
+    assert!(!workspace_root().join("garcon-runtime/src/acp").exists());
+    assert!(
+        !workspace_root()
+            .join("garcon-execution/src/direct")
+            .exists()
+    );
+}
+
+#[test]
+fn uses_direct_integrations_without_a_legacy_compatibility_layer() {
+    assert!(
+        !workspace_root()
+            .join("garcon-agents-common/src/legacy")
+            .exists()
+    );
+    assert!(!source_at("garcon-agents-common/src/lib.rs").contains("mod legacy;"));
+    for root in provider_source_roots() {
+        assert!(
+            rust_sources(&root)
+                .iter()
+                .any(|path| std::fs::read_to_string(path)
+                    .unwrap()
+                    .contains("impl AgentIntegrationClass for ")),
+            "{root:?}"
+        );
+    }
+}
+
+#[test]
+fn imports_provider_packages_only_from_the_default_composition_module() {
+    let imports: Vec<_> = provider_source_roots()
+        .iter()
+        .map(|root| {
+            root.parent()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .replace('-', "_")
+        })
+        .collect();
+    let root = workspace_root().join("garcon-executor/src");
+    let composition = root.join("default_agent_integrations.rs");
+    for path in rust_sources(&root) {
+        let source = std::fs::read_to_string(&path).unwrap();
+        for name in &imports {
+            let cited = source.contains(&format!("{name}::"));
+            assert_eq!(cited, path == composition, "provider {name} in {path:?}");
+        }
+    }
+}
+
+#[test]
+fn routes_transcript_events_through_concrete_operation_publishers() {
+    let shared = workspace_root().join("garcon-agents-common/src");
+    assert!(!shared.join("execution/run_tracker.rs").exists());
+    let mut adapters = 0;
+    for path in provider_source_roots()
+        .into_iter()
+        .chain([shared])
+        .flat_map(|root| rust_sources(&root))
+    {
+        let source = std::fs::read_to_string(&path).unwrap();
+        for legacy in [
+            "AgentRunTracker",
+            "subscribe_runtime_events",
+            "execution::run_tracker",
+        ] {
+            assert!(!source.contains(legacy), "{path:?}: {legacy}");
+        }
+        if source.contains("impl AgentRuntimeExecution for ") {
+            adapters += 1;
+            assert!(source.contains("AgentRuntimePublisher"), "{path:?}");
+        }
+    }
+    assert!(adapters > 0);
+}
+
+#[test]
+fn fences_agent_actions_synchronously_and_stops_handoff_recovery_before_shutdown_drains_dependencies()
+ {
+    let server = source_at("garcon-controller/src/server.rs");
+    let shutdown = server.split_once("pub async fn shutdown(self)").unwrap().1;
+    assert!(
+        shutdown.find("self.shutting_down.set(true)").unwrap() < shutdown.find(".await").unwrap()
+    );
+
+    let cleanup = source_at("garcon-controller/src/server/cleanup.rs");
+    let before_drain = cleanup
+        .split_once("let scheduled = self.scheduled.take()")
+        .unwrap()
+        .1
+        .split_once("drain!(\"browser socket drain\"")
+        .unwrap()
+        .0;
+    assert!(before_drain.contains("StartedChatSurface::quiesce_execution"));
+    assert!(!before_drain.contains(".await"));
+
+    let surface = source_at("garcon-controller/src/chat_surface/startup.rs");
+    let quiesce = surface
+        .split_once("pub(crate) fn quiesce_execution(")
+        .unwrap()
+        .1
+        .split_once("pub(crate) fn registry(")
+        .unwrap()
+        .0;
+    let actions = quiesce.find("self.agent_commands.shutdown()").unwrap();
+    let queue = quiesce.find("coordinator.begin_shutdown()").unwrap();
+    let handoffs = quiesce.find("handoffs.shutdown()").unwrap();
+    assert!(actions < queue && queue < handoffs);
+}
+
+#[test]
+fn forwards_canonical_controls_through_every_single_query_integration() {
+    let mut adapters = 0;
+    for root in provider_source_roots() {
+        let sources = rust_sources(&root)
+            .iter()
+            .map(|path| std::fs::read_to_string(path).unwrap())
+            .collect::<Vec<_>>();
+        if !sources
+            .iter()
+            .any(|source| source.contains("single_query: Some("))
+        {
+            continue;
+        }
+        adapters += 1;
+        assert!(
+            sources
+                .iter()
+                .any(|source| source.contains("single_query_runtime_options(")),
+            "{root:?}"
+        );
+    }
+    assert!(adapters > 0);
+    let direct = source_at("garcon-agents-common/src/direct/integration.rs");
+    let controls = direct
+        .split_once("DirectSingleQueryOptions {")
+        .unwrap()
+        .1
+        .split_once('}')
+        .unwrap()
+        .0;
+    for field in [
+        "model: request.model",
+        "thinking_mode: request.thinking_mode",
+        "timeout_ms: request.timeout_ms",
+        "signal: request.signal",
+    ] {
+        assert!(controls.contains(field), "{field}");
+    }
+}
+
+#[test]
+fn keeps_ledger_conversation_projection_out_of_the_universal_execution_contract() {
+    let roots = provider_source_roots().into_iter().chain([
+        workspace_root().join("garcon-agents-common/src"),
+        workspace_root().join("garcon-execution/src"),
+        workspace_root().join("garcon-runtime/src/agents"),
+    ]);
+    for path in roots.flat_map(|root| rust_sources(&root)) {
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("prior_context"),
+            "{path:?}"
+        );
+    }
+    let launch = source_at("garcon-execution/src/runtime_router/launch.rs");
+    let calls = launch
+        .match_indices(".create_carried_context(")
+        .map(|(offset, _)| offset)
+        .collect::<Vec<_>>();
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0] < launch.find(".start_with_admission(").unwrap());
+    let contract = source_at("garcon-interface/src/execution_v5.rs");
+    let resume = contract
+        .split_once("pub struct AgentResumeRequestV5 {")
+        .unwrap()
+        .1
+        .split_once('}')
+        .unwrap()
+        .0;
+    assert!(!resume.contains("carried_context"));
 }
 
 #[test]
