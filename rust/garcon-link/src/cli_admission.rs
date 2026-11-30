@@ -179,4 +179,76 @@ mod tests {
         }
         assert!(admission.state.borrow().executors.is_empty());
     }
+
+    #[test]
+    fn a_released_lease_restores_every_counter_it_took() {
+        let admission = CliAdmission::default();
+        let short = |executor: &str, lane: RpcLane| {
+            admission.acquire(executor, CliPool::Short, lane).unwrap()
+        };
+        // A long lease keeps this executor's counts while its short leases come and go.
+        let long = admission
+            .acquire("executor", CliPool::Long, RpcLane::Primary)
+            .unwrap();
+        let bulk_short: Vec<_> = (0..4).map(|_| short("executor", RpcLane::Bulk)).collect();
+        let primary_short: Vec<_> = (0..2)
+            .map(|_| short("executor", RpcLane::Primary))
+            .collect();
+        // Thirty-two short leases in all, twenty-four of them bulk short.
+        let other_short: Vec<_> = (0..6)
+            .map(|index| short(&format!("short-{index}"), RpcLane::Primary))
+            .collect();
+        let other_bulk_short: Vec<_> = (0..20)
+            .map(|index| short(&format!("bulk-{index}"), RpcLane::Bulk))
+            .collect();
+        let full = || {
+            assert!(
+                admission
+                    .acquire("executor", CliPool::Short, RpcLane::Primary)
+                    .is_err()
+            );
+            assert!(
+                admission
+                    .acquire("elsewhere", CliPool::Short, RpcLane::Primary)
+                    .is_err()
+            );
+            assert!(
+                admission
+                    .acquire("elsewhere", CliPool::Short, RpcLane::Bulk)
+                    .is_err()
+            );
+        };
+        full();
+
+        // Each released lease gives back exactly one place of its kind: the executor's
+        // bulk short place is still taken until a second bulk short lease returns.
+        bulk_short[0].release();
+        other_short[0].release();
+        let executor_short = short("executor", RpcLane::Primary);
+        let elsewhere_bulk = short("elsewhere", RpcLane::Bulk);
+        full();
+        bulk_short[1].release();
+        let executor_bulk = short("executor", RpcLane::Bulk);
+        full();
+
+        // Releasing everything admits the same leases again from zero.
+        for lease in bulk_short.into_iter().skip(2).chain(primary_short) {
+            lease.release();
+        }
+        executor_short.release();
+        executor_bulk.release();
+        // The executor's counts survive through its long lease, so a stale one would show.
+        let bulk_again = short("executor", RpcLane::Bulk);
+        for lease in other_short.into_iter().skip(1).chain(other_bulk_short) {
+            lease.release();
+        }
+        elsewhere_bulk.release();
+        let short_again = short("elsewhere", RpcLane::Primary);
+        let bulk_elsewhere_again = short("elsewhere", RpcLane::Bulk);
+        // A lease releases through its method, never through drop.
+        for lease in [bulk_again, short_again, bulk_elsewhere_again, long] {
+            lease.release();
+        }
+        assert!(admission.state.borrow().executors.is_empty());
+    }
 }
