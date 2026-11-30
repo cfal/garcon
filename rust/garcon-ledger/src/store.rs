@@ -902,6 +902,78 @@ mod close_tests {
     }
 
     #[test]
+    fn tlv5_test_07_ledger_eviction_and_close_return_connections_to_baseline() {
+        let root = tempfile::tempdir().unwrap();
+        let store = TranscriptLedgerStore::new(
+            root.path().to_str().unwrap(),
+            TranscriptLedgerStoreOptions {
+                connection_cache_size: Some(2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        for round in 0..4 {
+            let chats = ["cached", "evicted", "new"].map(|role| format!("{role}-{round}"));
+            let mut expected = Vec::new();
+            for (index, chat) in chats.iter().enumerate() {
+                if index == 2 {
+                    assert!(store.current_view(&chats[0]).unwrap().is_some());
+                }
+                let view = initialize(&store, chat);
+                let rows = store
+                    .append(chat, &view.view_id, &[notice_draft(chat)])
+                    .unwrap();
+                let (checkpoints, database) =
+                    observe_checkpoints(&store, chat, "PASSIVE", Authorization::Allow);
+                let wal = database.with_file_name("ledger.sqlite-wal");
+                assert!(wal.exists(), "{chat}");
+                expected.push((rows, checkpoints, wal));
+            }
+
+            let (entries, failed_close) = {
+                let state = store.state.borrow();
+                let cache = &state.connections;
+                (
+                    cache.entries.keys().cloned().collect::<Vec<_>>(),
+                    cache.failed_close.len(),
+                )
+            };
+            assert_eq!(entries, [chats[0].clone(), chats[2].clone()]);
+            assert_eq!(failed_close, 0);
+            assert_eq!(expected[1].1.load(Ordering::Relaxed), 1);
+            assert!(
+                !expected[1].2.exists(),
+                "evicted SQLite handle is still open"
+            );
+            assert_eq!(expected[0].1.load(Ordering::Relaxed), 0);
+            assert_eq!(expected[2].1.load(Ordering::Relaxed), 0);
+
+            store.close_chat(&chats[0]).unwrap();
+            assert_eq!(expected[0].1.load(Ordering::Relaxed), 1);
+            assert!(
+                !expected[0].2.exists(),
+                "explicitly closed SQLite handle is still open"
+            );
+            assert_eq!(expected[2].1.load(Ordering::Relaxed), 0);
+            store.close().unwrap();
+            {
+                let state = store.state.borrow();
+                assert!(state.connections.entries.is_empty());
+                assert!(state.connections.failed_close.is_empty());
+            }
+
+            let reopened = cache_of_one(&root);
+            for (chat, (rows, checkpoints, wal)) in chats.iter().zip(expected) {
+                assert_eq!(checkpoints.load(Ordering::Relaxed), 1, "{chat}");
+                assert!(!wal.exists(), "{chat}");
+                assert_eq!(reopened.current_rows(chat).unwrap(), rows, "{chat}");
+            }
+            reopened.close().unwrap();
+        }
+    }
+
+    #[test]
     fn close_errors_remain_concrete_and_the_chat_keeps_its_fence() {
         for close_all in [false, true] {
             let root = tempfile::tempdir().unwrap();
