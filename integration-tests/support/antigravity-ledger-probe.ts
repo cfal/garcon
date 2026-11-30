@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { once } from 'node:events';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -16,9 +16,17 @@ interface StoredRow {
 }
 
 interface Observation {
-  method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/prompt';
+  method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/prompt' | 'prompt-writing';
   source: string;
   texts: string[];
+  rows: StoredRow[];
+}
+
+// One frame agy sent Garcon, with the ledger rows committed before Garcon received it.
+export interface AcpFrame {
+  kind: 'update' | 'reply';
+  update?: string;
+  stopReason?: string;
   rows: StoredRow[];
 }
 
@@ -60,7 +68,7 @@ export function antigravityLedgerProbeOptions(
         '  exit 42',
         'fi',
         '"$SCRIPTED_LEDGER_BUN" "$SCRIPTED_LEDGER_PROBE" "$$" source-start || exit "$?"',
-        '"$SCRIPTED_LEDGER_BUN" "$SCRIPTED_LEDGER_PROBE" "$$" | "$SCRIPTED_AGY" "$@"',
+        '"$SCRIPTED_LEDGER_BUN" "$SCRIPTED_LEDGER_PROBE" "$$" | "$SCRIPTED_AGY" "$@" | "$SCRIPTED_LEDGER_BUN" "$SCRIPTED_LEDGER_PROBE" "$$" output',
         '',
       ].join('\n'), { mode: 0o700 });
     },
@@ -82,35 +90,116 @@ export async function antigravityObservations(fixture: IntegrationFixture): Prom
   return log.trim().split('\n').map(line => JSON.parse(line) as Observation);
 }
 
-async function probe(source: string, mode: string | undefined): Promise<void> {
+// Waits until the probe has recorded an observation of this kind.
+export async function antigravityObservation(
+  fixture: IntegrationFixture,
+  method: Observation['method'],
+  timeoutMs: number,
+): Promise<Observation> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const observation = (await antigravityObservations(fixture).catch(() => [])).find(entry => entry.method === method);
+    if (observation) return observation;
+    if (Date.now() > deadline) throw new Error(`agy probe never recorded ${method}`);
+    await Bun.sleep(20);
+  }
+}
+
+export async function antigravityAcpFrames(fixture: IntegrationFixture): Promise<(AcpFrame & { source: string })[]> {
+  const log = await readFile(join(fixture.executionDirs.home, 'agy-ledger-frames.jsonl'), 'utf8');
+  return log.trim().split('\n').map(line => JSON.parse(line) as AcpFrame & { source: string });
+}
+
+// A prompt at least this wide is held while `agy-hold-prompt` exists, before the rest of it is written.
+const HELD_PROMPT_BYTES = 32_000;
+
+function committedRows(address: string): StoredRow[] {
+  // Reads committed rows on a separate SQLite connection before agy can observe the input.
+  return existsSync(address) ? readScriptedLedgerRows(address) : [];
+}
+
+async function forward(line: string): Promise<void> {
+  if (!process.stdout.write(`${line}\n`)) await once(process.stdout, 'drain');
+}
+
+async function relayInput(source: string): Promise<void> {
   const home = process.env.HOME!;
   const address = readFileSync(join(home, 'agy-ledger-address'), 'utf8');
   const observations = join(home, 'agy-ledger-observations.jsonl');
+  const hold = join(home, 'agy-hold-prompt');
+  const chunk = Buffer.allocUnsafe(65_536);
   function record(method: Observation['method'], texts: string[] = []): void {
-    // Reads committed rows on a separate SQLite connection before agy can observe the input.
-    const observation: Observation = { method, source, texts, rows: readScriptedLedgerRows(address) };
+    const observation: Observation = { method, source, texts, rows: committedRows(address) };
     appendFileSync(observations, `${JSON.stringify(observation)}\n`);
   }
+  let line = Buffer.alloc(0);
+  // Reads one bounded chunk at a time, so a held prompt keeps Garcon's write of it pending.
+  for (;;) {
+    if (line.length >= HELD_PROMPT_BYTES && line.subarray(0, 200).includes('"session/prompt"') && existsSync(hold)) {
+      record('prompt-writing');
+      while (existsSync(hold)) await Bun.sleep(20);
+    }
+    const bytes = readSync(0, chunk, 0, chunk.length, null);
+    if (bytes === 0) return;
+    line = Buffer.concat([line, chunk.subarray(0, bytes)]);
+    for (let end = line.indexOf(0x0a); end !== -1; end = line.indexOf(0x0a)) {
+      const frame = line.subarray(0, end).toString('utf8');
+      line = line.subarray(end + 1);
+      if (!frame) continue;
+      const { method, params } = JSON.parse(frame) as {
+        method?: string;
+        params?: { prompt?: { type: string; text?: string }[] };
+      };
+      if (method === 'initialize' || method === 'session/new' || method === 'session/resume' || method === 'session/prompt') {
+        const texts = params?.prompt?.flatMap(part => part.type === 'text' && part.text ? [part.text] : []) ?? [];
+        record(method, texts);
+      }
+      if (method === 'session/cancel') {
+        const barrier = join(home, 'agy-hold-cancel');
+        while (existsSync(barrier)) await Bun.sleep(20);
+      }
+      await forward(frame);
+    }
+  }
+}
+
+async function observeOutput(source: string): Promise<void> {
+  const home = process.env.HOME!;
+  const address = readFileSync(join(home, 'agy-ledger-address'), 'utf8');
+  const frames = join(home, 'agy-ledger-frames.jsonl');
+  const heldTool = join(home, 'agy-held-tool-update');
+  for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+    if (!line) continue;
+    const { method, params, result } = JSON.parse(line) as {
+      method?: string;
+      params?: { update?: { sessionUpdate?: string; toolCallId?: string; status?: string } };
+      result?: { stopReason?: string };
+    };
+    const update = params?.update;
+    // A held completion is recorded with, and reaches Garcon after, the rows committed at its release.
+    const held = existsSync(heldTool) ? readFileSync(heldTool, 'utf8').trim() : '';
+    const isHeld = update?.sessionUpdate === 'tool_call_update' && update.status === 'completed' && update.toolCallId === held;
+    while (isHeld && existsSync(heldTool)) await Bun.sleep(20);
+    const frame: AcpFrame | null = method === 'session/update'
+      ? { kind: 'update', update: update?.sessionUpdate, rows: committedRows(address) }
+      : result?.stopReason
+        ? { kind: 'reply', stopReason: result.stopReason, rows: committedRows(address) }
+        : null;
+    if (frame) appendFileSync(frames, `${JSON.stringify({ source, ...frame })}\n`);
+    await forward(line);
+  }
+}
+
+async function probe(source: string, mode: string | undefined): Promise<void> {
   if (mode === 'source-start') {
-    record(mode);
+    const home = process.env.HOME!;
+    const address = readFileSync(join(home, 'agy-ledger-address'), 'utf8');
+    const observation: Observation = { method: mode, source, texts: [], rows: committedRows(address) };
+    appendFileSync(join(home, 'agy-ledger-observations.jsonl'), `${JSON.stringify(observation)}\n`);
     return;
   }
-  for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-    const frame = line ? JSON.parse(line) as {
-      method?: string;
-      params?: { prompt?: { type: string; text?: string }[] };
-    } : {};
-    const method = frame.method;
-    if (method === 'initialize' || method === 'session/new' || method === 'session/resume' || method === 'session/prompt') {
-      const texts = frame.params?.prompt?.flatMap(part => part.type === 'text' && part.text ? [part.text] : []) ?? [];
-      record(method, texts);
-    }
-    if (method === 'session/cancel') {
-      const barrier = join(home, 'agy-hold-cancel');
-      while (existsSync(barrier)) await Bun.sleep(20);
-    }
-    if (!process.stdout.write(`${line}\n`)) await once(process.stdout, 'drain');
-  }
+  if (mode === 'output') await observeOutput(source);
+  else await relayInput(source);
 }
 
 if (import.meta.main) await probe(process.argv[2]!, process.argv[3]);
