@@ -747,7 +747,7 @@ mod tests {
     use super::*;
     use crate::{
         chat_types::{AssistantMessage, ChatMessage},
-        garcon_commands::extract_garcon_commands,
+        garcon_commands::{GarconCommandTransform, extract_garcon_commands},
     };
     use std::cell::Cell;
 
@@ -763,28 +763,62 @@ mod tests {
         });
     }
 
+    fn assert_linear_scan(content: String) -> GarconCommandTransform {
+        let max_units = 12 * content.encode_utf16().count();
+        SEARCHED_UNITS.set(Some(0));
+        let result = extract_garcon_commands(&ChatMessage::Assistant(AssistantMessage {
+            timestamp: "2030-01-01T00:00:00.000Z".into(),
+            content,
+            questions: None,
+        }))
+        .unwrap();
+        let units = SEARCHED_UNITS.replace(None).unwrap();
+        assert!(
+            (1..=max_units).contains(&units),
+            "searched {units} code units, linear bound {max_units}"
+        );
+        result
+    }
+
+    fn check_prompt_command_chains(prefix: &str) {
+        const PAIRS: usize = 2_000;
+        const PAIR: &str = concat!(
+            "<garcon-start-agent ref=\"task\" title=\"Example &amp; test\">\nSynthetic.\n</garcon-start-agent>\n",
+            "<garcon-resume-agent ref=\"task\" chat-id=\"1111111111111111\">\nSynthetic.\n</garcon-resume-agent>\n",
+        );
+        let commands = PAIR.repeat(PAIRS);
+        let result = assert_linear_scan(format!("{prefix}{}", commands.trim_end()));
+        assert_eq!(result.commands.len(), 2 * PAIRS);
+        assert_eq!(result.issues, []);
+        assert_eq!(
+            result
+                .message
+                .as_ref()
+                .map(|message| message.content.as_str()),
+            (!prefix.is_empty()).then(|| prefix.trim_end())
+        );
+    }
+
+    #[test]
+    fn scans_long_prompt_command_chains_once_with_an_empty_prefix() {
+        check_prompt_command_chains("");
+    }
+
+    #[test]
+    fn scans_long_prompt_command_chains_once_with_a_summary_prefix() {
+        check_prompt_command_chains("Summary.\n");
+    }
+
     #[test]
     fn scans_comparison_heavy_suffix_lines_without_repeatedly_searching_their_remainder() {
         let command = "<garcon-start-agent ref=\"task\">Synthetic.</garcon-start-agent>";
         for repeats in [1_024, 2_048] {
             let prose = "Compare a<b. It doesn't work. ".repeat(repeats);
             let content = format!("{command}\n{prose}\n{command}");
-            let max_units = 12 * content.encode_utf16().count();
-            SEARCHED_UNITS.set(Some(0));
-            let result = extract_garcon_commands(&ChatMessage::Assistant(AssistantMessage {
-                timestamp: "2030-01-01T00:00:00.000Z".into(),
-                content,
-                questions: None,
-            }))
-            .unwrap();
-            let units = SEARCHED_UNITS.replace(None).unwrap();
+            let result = assert_linear_scan(content);
             assert_eq!(result.commands.len(), 2);
             assert_eq!(result.issues, []);
             assert_eq!(result.message.unwrap().content, prose.trim_end());
-            assert!(
-                units <= max_units,
-                "searched {units} code units, linear bound {max_units}"
-            );
         }
     }
 
