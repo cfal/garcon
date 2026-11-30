@@ -105,13 +105,6 @@
         "expected": "18 items",
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update...",
         "intermittent": true
-      },
-      {
-        "suite": "integration-tests/tests/server/executor-terminals.test.ts",
-        "test": "real PTYs preserve identity and jobs through browser/controller replacement (remote-controller-dials)",
-        "path": "$.receiveOrder[\"1\"]",
-        "expected": "13 items",
-        "actual": "14 items: [[null,\"ws-pong\"],[null,\"api-providers-invalidated\"],[null,\"api-providers-invalidated\"],[null,\"api-providers-invalida..."
       }
     ],
     "worker-dials": [
@@ -173,13 +166,6 @@
         "expected": "3 items",
         "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":...",
         "intermittent": true
-      },
-      {
-        "suite": "integration-tests/tests/server/executor-terminals.test.ts",
-        "test": "real PTYs preserve identity and jobs through browser/controller replacement (remote-executor-dials)",
-        "path": "$.receiveOrder[\"1\"]",
-        "expected": "13 items",
-        "actual": "14 items: [[null,\"ws-pong\"],[null,\"api-providers-invalidated\"],[null,\"api-providers-invalidated\"],[null,\"api-providers-invalida..."
       }
     ]
   }
