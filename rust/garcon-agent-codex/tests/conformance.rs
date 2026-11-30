@@ -161,7 +161,7 @@ async fn preserves_version_1_settings_and_native_session_migration_envelopes() {
             timeout_ms: None,
             settings,
             endpoint: None,
-            signal: CancellationToken::new(),
+            signal: Default::default(),
         })
         .await
         .unwrap_err();
@@ -260,7 +260,7 @@ async fn reports_a_stalled_authentication_probe_as_a_retryable_single_query_time
                     timeout_ms: None,
                     settings: integration.settings.defaults().unwrap(),
                     endpoint: None,
-                    signal: CancellationToken::new(),
+                    signal: Default::default(),
                 })
                 .await
                 .unwrap_err();

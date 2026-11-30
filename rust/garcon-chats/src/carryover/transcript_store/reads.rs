@@ -250,7 +250,7 @@ impl CarryOverTranscriptStore {
                     if count != 0 {
                         digest.update(b",");
                     }
-                    digest.update(serde_json::to_vec(&message)?);
+                    digest.update(garcon_js::json::to_vec(&message)?);
                     count += 1;
                 }
                 Ok::<_, serde_json::Error>((digest, count))
@@ -417,7 +417,7 @@ impl ProjectionBuffer {
                 self.gap.get_or_insert(message);
             } else if is_projectable_message(&message) {
                 let message = bound_projected_message(message);
-                let bytes = serde_json::to_vec(&message)?.len() + 1;
+                let bytes = garcon_js::json::to_vec(&message)?.len() + 1;
                 self.bytes += bytes;
                 self.order += 1;
                 let target = if matches!(message, ChatMessage::User(_)) {

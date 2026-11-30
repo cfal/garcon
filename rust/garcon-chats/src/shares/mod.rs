@@ -59,7 +59,7 @@ pub(super) fn render_stored_share(
             code: error.diagnostic_metadata().code.map(str::to_owned),
         })?;
         if let Some(message) = ledger_row_to_message(&header.entry.chat_id, &row) {
-            messages.push(serde_json::to_value(message).map_err(failure)?);
+            messages.push(garcon_js::json::to_value(&message).map_err(failure)?);
             frozen += u64::from(row.ordinal < content_start);
         }
     }

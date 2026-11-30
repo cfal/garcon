@@ -1,5 +1,5 @@
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::{error::Error, io::ErrorKind, os::unix::fs::PermissionsExt};
 
 use garcon_base::json_file_store::{
     JsonFileStore, JsonWriteOptions, ReadJsonStateError, WriteFileError,
@@ -68,6 +68,31 @@ async fn writes_and_reads_original_state_in_both_directions() {
 }
 
 #[tokio::test]
+async fn writes_json_atomically_without_leaving_temp_files() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("settings.json");
+    let payload = json!({"ok": true});
+    JsonFileStore::default()
+        .write_json_file_atomic(
+            path.to_str().unwrap(),
+            &payload,
+            JsonWriteOptions::default(),
+        )
+        .await
+        .unwrap();
+    let bytes = fs::read(&path).await.unwrap();
+    assert_eq!(
+        garcon_js::json::from_slice::<Value>(&bytes).unwrap(),
+        payload
+    );
+    let entries = std::fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect::<Vec<_>>();
+    assert_eq!(entries, ["settings.json"]);
+}
+
+#[tokio::test]
 async fn quarantines_malformed_state_without_losing_its_bytes_or_mode() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("auth.json");
@@ -121,7 +146,7 @@ async fn quarantines_malformed_state_without_losing_its_bytes_or_mode() {
 }
 
 #[tokio::test]
-async fn returns_empty_only_when_the_file_and_tombstone_are_both_absent() {
+async fn returns_empty_state_only_when_no_canonical_file_or_quarantine_exists() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("state.json");
     let file_path = path.to_str().unwrap();
@@ -131,6 +156,14 @@ async fn returns_empty_only_when_the_file_and_tombstone_are_both_absent() {
         .await
         .unwrap();
     assert_eq!(value["fresh"], true);
+    fs::write(&path, br#"{"records":["a"]}"#).await.unwrap();
+    let value = store
+        .read_json_state_file(file_path, Opaque::default, Ok)
+        .await
+        .unwrap();
+    assert_eq!(value["records"], json!(["a"]));
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    fs::remove_file(&path).await.unwrap();
     for suffix in ["second", "first"] {
         fs::write(format!("{file_path}.corrupt-{suffix}"), b"{")
             .await
@@ -147,6 +180,63 @@ async fn returns_empty_only_when_the_file_and_tombstone_are_both_absent() {
         error.quarantine_path,
         Some(format!("{file_path}.corrupt-second"))
     );
+}
+
+#[tokio::test]
+async fn does_not_quarantine_state_after_non_enoent_read_failures() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state.json");
+    fs::create_dir(&path).await.unwrap();
+    let result = JsonFileStore::default()
+        .read_json_state_file(path.to_str().unwrap(), Opaque::default, Ok)
+        .await;
+    assert!(matches!(result, Err(ReadJsonStateError::Io(ref error))
+        if error.kind() == ErrorKind::IsADirectory));
+    assert!(path.is_dir());
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn quarantines_state_that_is_not_json_without_logging_or_keeping_its_content() {
+    const CHILD: &str = "GARCON_TEST_JSON_LOG_REDACTION_CHILD";
+    const SENTINEL: &str = "SYNTHETIC_SENTINEL";
+    // Captures the actual console without changing the process environment.
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "json_file_store::quarantines_state_that_is_not_json_without_logging_or_keeping_its_content",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("GARCON_LOG_LEVEL", "error")
+            .output()
+            .await
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{stderr}");
+        assert!(stderr.contains("is corrupt and was quarantined"));
+        assert!(!stderr.contains(SENTINEL), "{stderr}");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("executor-secret.json");
+    fs::write(&path, format!(r#"{{"secret": {SENTINEL}}}"#))
+        .await
+        .unwrap();
+    let result = JsonFileStore::default()
+        .read_json_state_file(path.to_str().unwrap(), Opaque::default, Ok)
+        .await;
+    let Err(ReadJsonStateError::Corrupt(error)) = result else {
+        panic!("expected corrupt state, got {result:?}");
+    };
+    assert_eq!(
+        error.source().unwrap().to_string(),
+        "executor-secret.json is not valid JSON"
+    );
+    assert!(!format!("{error:?}").contains(SENTINEL));
+    assert!(!path.exists());
+    assert!(Path::new(&error.quarantine_path.unwrap()).is_file());
 }
 
 #[tokio::test]

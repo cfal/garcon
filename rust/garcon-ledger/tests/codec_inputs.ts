@@ -239,4 +239,10 @@ call('fenceDiagnostic', 'SQLiteError', 'SQLITE_CORRUPT', false);
 call('fenceDiagnostic', 'not a name', 'not a code', true);
 call('fenceDiagnostic', 'A'.repeat(64), 'A'.repeat(65), true);
 
+let nested: unknown = 'Synthetic leaf';
+for (let depth = 0; depth < 1_100; depth += 1) nested = [nested];
+call('encodeDecodedLedgerDraft', row('provider-row', {
+  type: 'tool-result', timestamp: at, toolId: 'synthetic-tool', content: { nested }, isError: false,
+}));
+
 await Bun.write(new URL('./inputs/codec.jsonl', import.meta.url), calls.map(value => JSON.stringify(value)).join('\n') + '\n');

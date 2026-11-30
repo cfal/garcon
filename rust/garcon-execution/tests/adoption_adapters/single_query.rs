@@ -343,7 +343,7 @@ async fn routes_through_the_selected_integration_with_parsed_defaults() {
     assert_eq!(requests[0].model, "model-a");
     assert_eq!(requests[0].settings, settings("test", "default"));
     assert!(requests[0].endpoint.is_none());
-    assert!(!requests[0].signal.is_cancelled());
+    assert!(!requests[0].signal.aborted());
 }
 
 #[tokio::test]
@@ -409,7 +409,7 @@ async fn preserves_one_shot_controls_without_passing_filesystem_context() {
     let request = &requests[0];
     assert_eq!(request.thinking_mode, ThinkingMode::Xhigh);
     assert_eq!(request.timeout_ms.unwrap().0, 110_000.0);
-    assert!(request.signal.is_cancelled());
+    assert!(request.signal.aborted());
     let wire = json!(request);
     assert!(wire.get("projectPath").is_none());
     assert!(wire.get("cwd").is_none());

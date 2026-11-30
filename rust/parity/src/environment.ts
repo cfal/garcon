@@ -1,6 +1,7 @@
 import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { parseChatId } from '../../../common/chat-id.js';
 import { Deferred, withTimeout } from '../../../integration-tests/support/deferred.js';
 import { FakeChatCompletionsModel, chatCompletionsText, type HeldChatCompletionsTurn } from '../../../integration-tests/support/fake-chat-completions-model.js';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../integration-tests/support/fixture-auth.js';
@@ -78,6 +79,7 @@ export interface StartedServer {
 export interface ServerOptions {
   basePath?: string;
   files?: Record<string, string>;
+  transcriptViews?: Record<string, string>;
   projectFixture?: ProjectFixture;
   terminalFixture?: 'quiet-shell';
   modelFixture?: ModelFixture;
@@ -167,6 +169,23 @@ async function seedFiles(dirs: ParityDirectories, files: Record<string, string>)
       await mkdir(dirname(target), { recursive: true, mode: PRIVATE_DIRECTORY });
       await writeFile(target, contents, { mode: PRIVATE_FILE });
     }
+  }
+}
+
+// Seeds empty current views through the original store so artifacts can
+// compare token estimates derived from the same view ID in every run.
+async function seedTranscriptViews(dirs: ParityDirectories, views: Record<string, string>): Promise<void> {
+  const { TranscriptLedgerStore } = await import('../../../server/controller/ledger/store.js');
+  const { transcriptViewId } = await import('../../../server/controller/ledger/contracts.js');
+  const store = new TranscriptLedgerStore(join(dirs.workspaceDir, 'transcript-ledgers'), {
+    now: () => '2026-01-03T12:00:00.000Z',
+  });
+  try {
+    for (const [chatId, viewId] of Object.entries(views)) {
+      store.initializeCurrentView(parseChatId(chatId), { viewId: transcriptViewId(viewId), contentStartOrdinal: 1 });
+    }
+  } finally {
+    store.close();
   }
 }
 
@@ -305,6 +324,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       await chmod(join(path, 'quiet-terminal'), 0o700);
     }
     await seedFiles(dirs, options.files ?? {});
+    if (options.transcriptViews) await seedTranscriptViews(dirs, options.transcriptViews);
     if (options.modelFixture) {
       model = FakeChatCompletionsModel.start();
       heldTurn = await seedModelFixture(dirs, model, options.modelFixture);

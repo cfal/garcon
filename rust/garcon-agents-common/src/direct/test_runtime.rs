@@ -1,25 +1,77 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Duration,
 };
 
 use async_trait::async_trait;
 use garcon_contract::{
     api_providers::ApiProtocol,
     chat_modes::{PermissionMode, ThinkingMode},
+    chat_types::ChatMessage,
 };
 use garcon_interface::{
     execution::AgentRunningSession, resources::ExecutorResult, transcript::AgentNativeSessionRef,
 };
 use serde_json::json;
+use tokio::{sync::mpsc, time::timeout};
 
 use super::{
+    direct_chat_runtime_base::{DirectChatProtocol, DirectChatRuntimeBase},
     router::{DirectCompatibleRuntime, DirectEndpointRouterConfig, DirectEndpointRouterRuntime},
     runtime_types::*,
 };
-use crate::execution::runtime_events::runtime_operation;
+use crate::execution::runtime_events::{AgentRuntimeEvent, ProviderRunOutcome, runtime_operation};
 
 pub(super) const SESSION_ID: &str = "10000000-0000-4000-8000-000000000001";
+
+pub(super) async fn start<P: DirectChatProtocol + 'static>(
+    runtime: &DirectChatRuntimeBase<P>,
+    mut execution: DirectExecutionRequest,
+    on_session_activated: Option<SessionActivated>,
+    observe: impl Fn(&AgentRuntimeEvent) + 'static,
+) -> (DirectStartedSession, Vec<String>, ProviderRunOutcome) {
+    let (sender, mut events) = mpsc::unbounded_channel();
+    let id = execution.operation.run_id.clone();
+    execution.operation = runtime_operation(
+        id.clone(),
+        Rc::new(move |event| {
+            observe(&event);
+            sender.send(event).unwrap();
+        }),
+    );
+    let started = runtime
+        .start_session(DirectStartRequest {
+            execution,
+            on_session_activated,
+        })
+        .await
+        .unwrap();
+    let (assistant, outcome) = timeout(Duration::from_secs(10), async {
+        let mut assistant = Vec::new();
+        while let Some(event) = events.recv().await {
+            match event {
+                AgentRuntimeEvent::Rows { rows } => assistant.extend(rows.into_iter().map(|row| {
+                    let ChatMessage::Assistant(message) = row.message else {
+                        panic!("expected an assistant row")
+                    };
+                    message.content
+                })),
+                AgentRuntimeEvent::RunEnded {
+                    run_id, outcome, ..
+                } => {
+                    assert_eq!(run_id, id);
+                    return (assistant, outcome);
+                }
+                _ => panic!("unexpected Direct runtime event"),
+            }
+        }
+        panic!("run ended without a terminal outcome");
+    })
+    .await
+    .unwrap();
+    (started, assistant, outcome)
+}
 
 pub(super) fn native_session() -> AgentNativeSessionRef {
     AgentNativeSessionRef {

@@ -70,6 +70,24 @@ fn workspace_root() -> &'static Path {
         .expect("the crate lives in the workspace")
 }
 
+#[test]
+fn keeps_json_persistence_modules_on_the_shared_atomic_writer() {
+    for path in [
+        "garcon-stores/src/auth/store.rs",
+        "garcon-chats/src/store.rs",
+        "garcon-stores/src/settings/store.rs",
+        "garcon-stores/src/shares/store.rs",
+        "garcon-chats/src/metadata_store.rs",
+        "garcon-stores/src/api_providers/mod.rs",
+    ] {
+        let source = std::fs::read_to_string(workspace_root().join(path)).unwrap();
+        let production = source.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+        assert!(production.contains("json_file_store::"), "{path}");
+        assert!(production.contains(".write_json_file_atomic("), "{path}");
+        assert!(!production.contains("fs::write("), "{path}");
+    }
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "cargo metadata is not outside JSON, and the binary crate has no JSON dependency of its own"
