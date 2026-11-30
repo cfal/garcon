@@ -2730,6 +2730,31 @@
             }
           ]
         }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn3}}"
+            }
+          ]
+        }
       }
     },
     "replyPayloads": {
@@ -6877,6 +6902,10 @@
           "working"
         ],
         [
+          null,
+          "settings-changed"
+        ],
+        [
           "{{chatId1}}",
           "chat-messages",
           3,
@@ -6907,10 +6936,6 @@
           "{{chatId1}}",
           "agent-run-finished",
           "finished"
-        ],
-        [
-          null,
-          "settings-changed"
         ]
       ]
     }
@@ -7776,6 +7801,26 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
             }
           ]
         }
@@ -9124,6 +9169,26 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
             }
           ]
         }

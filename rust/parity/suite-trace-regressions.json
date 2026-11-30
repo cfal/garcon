@@ -42,7 +42,7 @@
         "expected": "\"running\"",
         "actual": "null",
         "intermittent": true,
-        "note": "duplicate processing publication"
+        "note": "duplicate processing publication: a second idle phase after agent-run-failed; intermittent, matched four of four remote runs when re-recorded"
       }
     ],
     "worker-dials": [
@@ -62,7 +62,7 @@
         "expected": "\"running\"",
         "actual": "null",
         "intermittent": true,
-        "note": "duplicate processing publication"
+        "note": "duplicate processing publication: a second idle phase after agent-run-failed; intermittent, matched four of four remote runs when re-recorded"
       }
     ]
   }
