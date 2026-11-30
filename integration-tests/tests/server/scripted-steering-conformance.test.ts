@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { AgentRunCommandRequest, StartChatCommandRequest } from '../../../common/chat-command-contracts.js';
+import type { AgentRunCommandRequest, StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
 import type { ChatSessionStoppedMessage } from '../../../common/ws-events.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { geminiText } from '../../support/fake-gemini-model.js';
+import type { GarconTestClient } from '../../support/garcon-client.js';
 import {
   type IntegrationDirectories,
   withIntegrationFixture,
@@ -37,6 +38,7 @@ import {
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 interface HeldModelTurn {
   readonly requested: Promise<{
@@ -57,11 +59,11 @@ interface SteeringContractDriver {
     directories: IntegrationDirectories,
   ) => Record<string, unknown>;
   readonly emitsTurnTerminalOnStop?: boolean;
-  startRequest(input: {
+  startChat(client: GarconTestClient, input: {
     chatId: string;
     projectPath: string;
     command: string;
-  }): StartChatCommandRequest;
+  }): Promise<StartChatCommandResponse>;
   runRequest(input: { chatId: string; command: string }): Omit<AgentRunCommandRequest, 'transcriptViewId'>;
   holdReply(reply: string): HeldModelTurn;
   scriptReply(reply: string): void;
@@ -108,11 +110,11 @@ function defineSteeringConformance(
         await withIntegrationFixture(`${driver.id}-scripted-queue-steering`, async (fixture) => {
           const chatId = fixture.newChatId();
           const activeCursor = fixture.client.markEvents();
-          const active = await fixture.client.startChat(driver.startRequest({
+          const active = await driver.startChat(fixture.client, {
             chatId,
             projectPath: fixture.dirs.project,
             command: firstPrompt,
-          }));
+          });
           if (!active.turnId) throw new Error(`${providerName} omitted the active turn id.`);
           await held.requested;
 
@@ -216,11 +218,11 @@ function defineSteeringConformance(
       try {
         await withIntegrationFixture(`${driver.id}-scripted-steering-stop`, async (fixture) => {
           const chatId = fixture.newChatId();
-          const active = await fixture.client.startChat(driver.startRequest({
+          const active = await driver.startChat(fixture.client, {
             chatId,
             projectPath: fixture.dirs.project,
             command: firstPrompt,
-          }));
+          });
           if (!active.turnId) throw new Error(`${providerName} omitted the active turn id.`);
           await held.requested;
 
@@ -310,7 +312,7 @@ defineSteeringConformance('Claude', async () => {
     driver: {
       id: 'claude',
       serverEnvironment: environment.serverEnvironment,
-      startRequest: liveClaudeStartRequest,
+      startChat: (client, input) => client.startChat(liveClaudeStartRequest(input)),
       runRequest: liveClaudeRunRequest,
       holdReply: (reply) => environment.model.scriptHeldTurn([claudeText(reply)]),
       scriptReply: (reply) => environment.model.scriptTurn([claudeText(reply)]),
@@ -331,7 +333,7 @@ defineSteeringConformance('Codex', async () => {
       id: 'codex',
       serverEnvironment: environment.serverEnvironment,
       prepareWorkspace: environment.prepareWorkspace,
-      startRequest: liveCodexStartRequest,
+      startChat: (client, input) => startAndObserveStartupPreferences(client, liveCodexStartRequest(input)),
       runRequest: liveCodexRunRequest,
       holdReply: (reply) => environment.model.scriptHeldTurn([codexAssistantMessage(reply)]),
       scriptReply: (reply) => environment.model.scriptTurn([codexAssistantMessage(reply)]),
@@ -356,7 +358,7 @@ if (process.platform === 'linux') {
         afterGarconStop: environment.afterGarconStop,
         extraDiagnostics: environment.extraDiagnostics,
         emitsTurnTerminalOnStop: false,
-        startRequest: scriptedOpenCodeStartRequest,
+        startChat: (client, input) => client.startChat(scriptedOpenCodeStartRequest(input)),
         runRequest: scriptedOpenCodeRunRequest,
         holdReply: (reply) => environment.model.scriptHeldTurn([chatCompletionsText(reply)]),
         scriptReply: (reply) => environment.model.scriptTurn([chatCompletionsText(reply)]),
@@ -379,7 +381,7 @@ if (ANTIGRAVITY_BINARY) {
         id: 'antigravity',
         serverEnvironment: environment.serverEnvironment,
         prepareWorkspace: environment.prepareWorkspace,
-        startRequest: scriptedAntigravityStartRequest,
+        startChat: (client, input) => client.startChat(scriptedAntigravityStartRequest(input)),
         runRequest: scriptedAntigravityRunRequest,
         holdReply: (reply) => environment.model.scriptHeldTurn([geminiText(reply)]),
         scriptReply: (reply) => environment.model.scriptTurn([geminiText(reply)]),
