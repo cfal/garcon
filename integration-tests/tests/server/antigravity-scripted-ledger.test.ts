@@ -24,7 +24,9 @@ import {
   scriptedAntigravityRunRequest,
   scriptedAntigravityStartRequest,
   startScriptedAntigravityTestEnvironment,
+  waitForScriptedFixtureSettings,
 } from '../../support/scripted-antigravity.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 const FIRST = 'Synthetic Antigravity initial ledger input';
 const RESUME = 'Synthetic Antigravity resumed ledger input';
@@ -93,7 +95,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         expect(final.slice(firstRows.length).map(row => row.kind)).toEqual(['user-input', 'provider-row', 'run-ended']);
         expect(storedValue(final.at(-2)!)).toMatchObject({ type: 'assistant-message', content: 'Synthetic resumed reply' });
         environment.model.assertSettled();
-      }, antigravityLedgerProbeOptions(environment));
+      }, { ...antigravityLedgerProbeOptions(environment), executorReadiness: 'primary-and-bulk' });
     } finally { environment.dispose(); }
   }, TIMEOUT_MS);
 
@@ -251,8 +253,9 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         const failing = fixture.newChatId();
         const healthyLedger = scriptedLedgerPath(fixture, healthy);
         const failingLedger = scriptedLedgerPath(fixture, failing);
+        await waitForScriptedFixtureSettings(client);
         const cursor = client.markEvents();
-        const first = await client.startChat(scriptedAntigravityStartRequest({
+        const first = await startAndObserveStartupPreferences(client, scriptedAntigravityStartRequest({
           chatId: healthy, projectPath: executionDirs.project, command: FIRST,
         }));
         try {
@@ -260,10 +263,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
           await antigravityAgentSessionId(fixture, healthy);
           const healthyRows = readScriptedLedgerRows(healthyLedger);
           expect(healthyRows.map(row => row.kind)).toEqual(['user-input', 'session']);
-          environment.model.scriptFault({ kind: 'http-error', status: 400, reason: 'INVALID_ARGUMENT', message: failureText });
-          const other = await client.startChat(scriptedAntigravityStartRequest({
+          const failure = environment.model.scriptHeldTurn({ kind: 'http-error', status: 400, reason: 'INVALID_ARGUMENT', message: failureText });
+          const other = await startAndObserveStartupPreferences(client, scriptedAntigravityStartRequest({
             chatId: failing, projectPath: executionDirs.project, command: 'Synthetic input to the failing chat',
           }));
+          failure.release();
           expect(await client.waitForTurnTerminal(failing, other.turnId, {
             afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
           })).toMatchObject({ type: 'agent-run-failed' });
