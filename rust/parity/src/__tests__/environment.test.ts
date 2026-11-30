@@ -157,6 +157,25 @@ describe('startServer', () => {
     });
   });
 
+  test('reports a Pi startup failure after a complete RPC line without waiting for EOF', async () => {
+    const server = await start({ account: 'none', agentCliFixture: 'fail-start' });
+    const pi = join(server.dirs.root, 'bin', 'pi');
+    const run = async (input: string, endStdin: boolean) => {
+      const child = Bun.spawn({
+        cmd: [pi, '--mode', 'rpc'], stdin: 'pipe', stdout: 'ignore', stderr: 'pipe',
+        signal: AbortSignal.timeout(3_000),
+      });
+      await child.stdin.write(input);
+      if (endStdin) await child.stdin.end();
+      return { code: await child.exited, stderr: await new Response(child.stderr).text() };
+    };
+    const request = '{"type":"prompt","message":"Synthetic prompt"}';
+    expect(await run(request, true)).toEqual({ code: 72, stderr: '' });
+    expect(await run(`${request}\n`, false)).toEqual({
+      code: 71, stderr: 'Synthetic CLI startup failure\n',
+    });
+  });
+
   test('provisions an account and takes a session token by default', async () => {
     const server = await start();
     expect(server.token).toBe('probe-session-token');

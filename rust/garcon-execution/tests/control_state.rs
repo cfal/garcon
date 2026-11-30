@@ -29,6 +29,7 @@ fn add(
     create_queue_entry(
         state,
         &QueueEntryInput {
+            raw_content: None,
             content: content.into(),
             images,
             command: None,
@@ -40,6 +41,61 @@ fn add(
             unsettled_queue_receipt_keys: &HashSet::new,
         },
     )
+}
+
+#[test]
+fn queue_create_keeps_the_surrogate_token_on_the_entry() {
+    let result = create_queue_entry(
+        &empty_stored_chat_execution_control("server"),
+        &QueueEntryInput {
+            content: "content \u{fffd}".into(),
+            raw_content: Some(r#""content \ud800""#.into()),
+            images: Vec::new(),
+            command: None,
+            submission: None,
+        },
+        &TransitionContext {
+            now: NOW,
+            new_id: &|| "entry".into(),
+            unsettled_queue_receipt_keys: &HashSet::new,
+        },
+    );
+    assert_eq!(
+        result.next.entries[0].raw_content.as_deref(),
+        Some(r#""content \ud800""#)
+    );
+}
+
+#[test]
+fn queue_edit_replaces_the_surrogate_token_and_can_clear_it() {
+    let state = add(
+        &empty_stored_chat_execution_control("server"),
+        "initial",
+        Vec::new(),
+        "entry",
+    )
+    .next;
+    let context = TransitionContext {
+        now: NOW,
+        new_id: &|| panic!("replacement has an entry ID"),
+        unsettled_queue_receipt_keys: &HashSet::new,
+    };
+    let mut edit = ReplaceQueueEntryInput {
+        entry_id: "entry".into(),
+        content: "content \u{fffd}".into(),
+        raw_content: Some(r#""content \udc00""#.into()),
+        expected_revision: 1,
+        command: None,
+    };
+    let state = replace_queue_entry(&state, &edit, &context).next;
+    assert_eq!(
+        state.entries[0].raw_content.as_deref(),
+        Some(r#""content \udc00""#)
+    );
+    edit.raw_content = None;
+    edit.expected_revision = 2;
+    let state = replace_queue_entry(&state, &edit, &context).next;
+    assert!(state.entries[0].raw_content.is_none());
 }
 
 fn bun_output(source: &str) -> String {
@@ -353,6 +409,7 @@ fn protects_unsettled_receipts_over_the_terminal_receipt_capacity() {
     let result = create_queue_entry(
         &state,
         &QueueEntryInput {
+            raw_content: None,
             content: "next".into(),
             images: Vec::new(),
             submission: None,

@@ -28,7 +28,7 @@ use garcon_js::{
     clock::{Clock, InvalidTimeValue, SystemClock, to_iso_string},
     date_parse::date_parse,
     is_safe_integer,
-    json::as_number,
+    json::{UnpairedSurrogateSources, as_number},
     path::native,
 };
 use serde::Serialize;
@@ -199,7 +199,7 @@ fn normalize_legacy_scheduled_prompt(value: &Value, version: u64) -> Option<Sche
     })
 }
 
-fn normalize_file(value: &Value) -> Result<NormalizedScheduledPromptsFile> {
+fn normalize_file(value: &Value, source: &str) -> Result<NormalizedScheduledPromptsFile> {
     let Some(raw) = value.as_object() else {
         return Ok(NormalizedScheduledPromptsFile {
             invalid_container_shape: true,
@@ -217,18 +217,34 @@ fn normalize_file(value: &Value) -> Result<NormalizedScheduledPromptsFile> {
     };
     let revision = raw.get("revision").and_then(normalize_revision);
     let entries = raw.get("prompts").and_then(Value::as_array);
+    let tokens = entries
+        .is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry["prompt"]
+                    .as_str()
+                    .is_some_and(|text| text.contains('\u{fffd}'))
+            })
+        })
+        .then(|| UnpairedSurrogateSources::new(source))
+        .transpose()?;
     let mut seen = HashSet::new();
     let mut prompts = Vec::new();
     let mut ignored_prompt_count = 0;
-    for value in entries.into_iter().flatten() {
+    for (index, entry) in entries.into_iter().flatten().enumerate() {
         let prompt = match source_version {
-            1 | 2 => normalize_legacy_scheduled_prompt(value, source_version),
-            3 => normalize_scheduled_prompt(&with_legacy_preamble_choice(value)),
-            _ => normalize_scheduled_prompt(value),
+            1 | 2 => normalize_legacy_scheduled_prompt(entry, source_version),
+            3 => normalize_scheduled_prompt(&with_legacy_preamble_choice(entry)),
+            _ => normalize_scheduled_prompt(entry),
         };
-        if let Some(prompt) = prompt
+        if let Some(mut prompt) = prompt
             && seen.insert(prompt.id.clone())
         {
+            prompt.raw_prompt = tokens
+                .as_ref()
+                .and_then(|tokens| {
+                    tokens.get(value, |tree| tree.get("prompts")?.get(index)?.get("prompt"))
+                })
+                .map(str::to_owned);
             prompts.push(prompt);
         } else {
             ignored_prompt_count += 1;
@@ -255,11 +271,9 @@ async fn read_file(file_path: &str) -> Result<(NormalizedScheduledPromptsFile, O
         }
         Err(error) => return Err(error.into()),
     };
-    let value = parse_stored_json(
-        &String::from_utf8_lossy(&source),
-        &native::basename(file_path),
-    )?;
-    Ok((normalize_file(&value)?, Some(source)))
+    let text = String::from_utf8_lossy(&source);
+    let value = parse_stored_json(&text, &native::basename(file_path))?;
+    Ok((normalize_file(&value, &text)?, Some(source)))
 }
 
 async fn find_existing_backup(

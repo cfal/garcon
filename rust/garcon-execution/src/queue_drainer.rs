@@ -570,6 +570,7 @@ fn options_for_turn(
             options.created_at = Some(entry.input.created_at.clone());
         }
         DequeuedTurnInput::User { entry } => {
+            options.raw_command.clone_from(&entry.raw_content);
             if let Some(submission) = submission {
                 options.transcript_view_id = Some(submission.transcript_view_id.clone());
                 if let Some(ordinals) = submission
@@ -601,4 +602,29 @@ fn content(input: &DequeuedTurnInput) -> &str {
         DequeuedTurnInput::User { entry } => &entry.content,
         DequeuedTurnInput::Control { entry } => &entry.input.content,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dequeued_surrogate_source_is_carried_to_the_turn_options() {
+    use crate::control_state::StoredQueueEntry;
+    use garcon_contract::queue_state::QueueEntryKind;
+
+    let raw = r#""Shell input \ud801""#;
+    let input = DequeuedTurnInput::User {
+        entry: StoredQueueEntry {
+            id: "entry".into(),
+            content: "Shell input \u{fffd}".into(),
+            raw_content: Some(raw.into()),
+            images: Vec::new(),
+            kind: QueueEntryKind::Turn,
+            revision: 2,
+            status: StoredQueueEntryStatus::Queued,
+            created_at: "2026-01-01T00:00:00.000Z".into(),
+            updated_at: "2026-01-01T00:00:00.000Z".into(),
+            submission: None,
+        },
+    };
+    let options = options_for_turn(RunAgentTurnOptions::default(), &input, &|| "id".into());
+    assert_eq!(options.raw_command.as_deref(), Some(raw));
 }
