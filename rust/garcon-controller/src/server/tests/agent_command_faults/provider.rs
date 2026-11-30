@@ -124,7 +124,7 @@ impl Local {
                     ThinkingMode::Medium,
                     ThinkingMode::Ultra,
                 ],
-                supports_images: false,
+                supports_images: provider.supports_images.get(),
                 supports_project_path_update: provider.project_path_updates.get(),
                 requires_native_path_for_project_path_update: false,
                 supported_endpoint_protocols: if provider.endpoint_fixture.get() {
@@ -317,8 +317,9 @@ impl ExecutionProjectService for Project {
 
 #[derive(Default)]
 pub(super) struct Provider {
+    pub(super) supports_images: Cell<bool>,
     pub(super) endpoint_fixture: Cell<bool>,
-    pub(super) validated_endpoints: RefCell<Vec<AgentEndpointSelection>>,
+    pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
     agent_id: OnceCell<String>,
     pub(super) project_delay: Rc<Cell<std::time::Duration>>,
     pub(super) request_permission: Cell<bool>,
@@ -641,8 +642,9 @@ impl AgentEndpoints for Provider {
         selection: AgentEndpointSelection,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        assert!(options.unwrap().dispatch_deadline.is_some());
-        self.validated_endpoints.borrow_mut().push(selection);
+        self.validated_endpoints
+            .borrow_mut()
+            .push((selection, options.unwrap().dispatch_deadline));
         Ok(())
     }
 }
