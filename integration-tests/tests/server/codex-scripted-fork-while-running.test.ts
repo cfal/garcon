@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { messagesOfType, userContents } from '../../support/chat-assertions.js';
+import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import { userContents } from '../../support/chat-assertions.js';
+import { codexLedgerPath, codexRowValue, readCodexLedger, readCodexLedgerViewId } from '../../support/codex-ledger-probe.js';
 import {
   codexAssistantMessage,
   codexExecCommandCall,
@@ -14,7 +16,6 @@ import {
 import {
   LIVE_TURN_TIMEOUT_MS,
   reloadUntilNativeAnswersAfter,
-  waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
 import {
@@ -45,27 +46,40 @@ describe('scripted Codex fork while running', () => {
     await withIntegrationFixture('codex-scripted-fork-running', async (fixture) => {
       const sourceChatId = fixture.newChatId();
       const cursor = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(liveCodexStartRequest({
+      const request = liveCodexStartRequest({
         chatId: sourceChatId,
         projectPath: fixture.dirs.project,
         command: prompt,
         permissionMode: 'bypassPermissions',
-      }));
+      });
+      const turn = await fixture.client.startChat(request);
       await fixture.client.waitForProcessing(sourceChatId, true, {
         afterIndex: cursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
       await heldReply.requested;
-      const streamedBash = await waitForBash(fixture, sourceChatId, command);
+      const toolBatch = await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === sourceChatId
+          && event.messages.some(row => row.message.type === 'bash-tool-use'),
+        `${sourceChatId} streamed tool batch`,
+        { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+      );
+      const streamedTools = toolBatch.messages.filter(row => row.message.type === 'bash-tool-use');
+      expect(streamedTools).toHaveLength(1);
+      const streamedBash = { transcriptViewId: toolBatch.transcriptViewId, ordinal: streamedTools[0]!.ordinal };
+      const beforeReply = await fixture.client.getMessages(sourceChatId);
+      expect(beforeReply.transcriptViewId).toBe(streamedBash.transcriptViewId);
+      expect(beforeReply.messages.filter(row => row.ordinal === streamedBash.ordinal)).toEqual(streamedTools);
+      expect(streamedTools[0]!.message).toMatchObject({ type: 'bash-tool-use', command });
+      expect(beforeReply.messages.filter(({ message }) => message.type === 'user-message'
+        && message.metadata?.clientMessageId === request.clientMessageId))
+        .toMatchObject([{ message: { type: 'user-message', content: prompt } }]);
       expect(testEnvironment.model.requests()).toHaveLength(2);
 
       try {
         const wholeForkId = fixture.newChatId();
         await fixture.client.forkChat({ sourceChatId, chatId: wholeForkId });
-        const wholeFork = await fixture.client.getMessages(wholeForkId);
-        expect(userContents(wholeFork.messages)).toEqual([prompt]);
-        expect(messagesOfType(wholeFork.messages, 'assistant-message')
-          .some((message) => message.content.includes(reply))).toBe(false);
+        await expectForkRows(fixture, wholeForkId, prompt, []);
 
         // A point inside the running turn names an in-progress turn, which the
         // app-server refuses; without consent that surfaces as the typed refusal
@@ -87,27 +101,34 @@ describe('scripted Codex fork while running', () => {
           transcriptViewId: streamedBash.transcriptViewId,
           allowHandoffFork: true,
         });
-        const streamedFork = await fixture.client.getMessages(streamedForkId);
-        expect(userContents(streamedFork.messages)).toEqual([prompt]);
-        expect(messagesOfType(streamedFork.messages, 'bash-tool-use')
-          .some((message) => message.command === command)).toBe(true);
-        expect(messagesOfType(streamedFork.messages, 'assistant-message')
-          .some((message) => message.content.includes(reply))).toBe(false);
+        await expectForkRows(fixture, streamedForkId, prompt, [], [command]);
       } finally {
         heldReply.release();
       }
 
-      await waitForVisibleResponse({
-        fixture,
-        chatId: sourceChatId,
-        turnId: turn.turnId,
-        marker: reply,
-        afterIndex: cursor,
-      });
+      expect((await fixture.client.waitForTurnTerminal(sourceChatId, turn.turnId, {
+        afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+      })).type).toBe('agent-run-finished');
+      const afterReply = await fixture.client.getMessages(sourceChatId);
+      expect(afterReply.transcriptViewId).toBe(beforeReply.transcriptViewId);
+      const finalRows = afterReply.messages.filter(row => row.ordinal > beforeReply.lastOrdinal);
+      expect(finalRows).toMatchObject([{ message: { type: 'assistant-message', content: reply } }]);
+      const events = fixture.client.eventsSince(cursor);
+      const publication = events.findIndex(event => event.type === 'chat-messages' && event.chatId === sourceChatId
+        && event.transcriptViewId === afterReply.transcriptViewId
+        && event.messages.some(row => row.ordinal === finalRows[0]!.ordinal));
+      expect(publication).toBeGreaterThan(events.indexOf(toolBatch));
+      expect(events.findIndex((event, index) => index > publication && event.type === 'chat-processing-updated'
+        && event.chatId === sourceChatId && event.phase === null)).toBeGreaterThan(publication);
+      expect(events.findIndex(event => event.type === 'agent-run-finished'
+        && event.chatId === sourceChatId && event.turnId === turn.turnId)).toBeGreaterThan(publication);
       const persisted = await reloadUntilNativeAnswersAfter(fixture, sourceChatId, 0);
-      const persistedBash = persisted.messages.find((entry) =>
-        entry.message.type === 'bash-tool-use' && entry.message.command === command);
-      if (!persistedBash) throw new Error('Codex did not persist the scripted command.');
+      const persistedTools = readCodexLedger(codexLedgerPath(fixture.dirs.workspace, sourceChatId))
+        .filter(row => row.kind === 'provider-row' && codexRowValue(row).type === 'bash-tool-use');
+      expect(persistedTools).toHaveLength(1);
+      const persistedBash = persistedTools[0]!;
+      expect(persisted.messages.filter(row => row.ordinal === persistedBash.ordinal))
+        .toMatchObject([{ message: { type: 'bash-tool-use', command } }]);
       expect(persisted.transcriptViewId).not.toBe(streamedBash.transcriptViewId);
 
       await expectForkRefusal(fixture.client.forkChat({
@@ -127,12 +148,7 @@ describe('scripted Codex fork while running', () => {
         upToOrdinal: persistedBash.ordinal,
         transcriptViewId: persisted.transcriptViewId,
       });
-      const recovered = await fixture.client.getMessages(recoveredForkId);
-      expect(userContents(recovered.messages)).toEqual([prompt]);
-      expect(messagesOfType(recovered.messages, 'bash-tool-use')
-        .some((message) => message.command === command)).toBe(true);
-      expect(messagesOfType(recovered.messages, 'assistant-message')
-        .some((message) => message.content.includes(reply))).toBe(true);
+      await expectForkRows(fixture, recoveredForkId, prompt, [reply], [command]);
       const registry = JSON.parse(
         await readFile(join(fixture.dirs.workspace, 'chats.json'), 'utf8'),
       ) as { sessions: Record<string, { agentSessionId?: string | null }> };
@@ -145,20 +161,38 @@ describe('scripted Codex fork while running', () => {
   }, 120_000);
 });
 
-async function waitForBash(
+async function expectForkRows(
   fixture: IntegrationFixture,
   chatId: string,
-  command: string,
-): Promise<{ ordinal: number; transcriptViewId: string }> {
-  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const page = await fixture.client.getMessages(chatId);
-    const bash = page.messages.find((entry) =>
-      entry.message.type === 'bash-tool-use' && entry.message.command === command);
-    if (bash) return { ordinal: bash.ordinal, transcriptViewId: page.transcriptViewId };
-    await Bun.sleep(100);
+  prompt: string,
+  assistantPayloads: string[],
+  commandPayloads?: string[],
+): Promise<void> {
+  const page = await fixture.client.getMessages(chatId);
+  expect(page.chatId).toBe(chatId);
+  const ledger = codexLedgerPath(fixture.dirs.workspace, chatId);
+  const transcriptViewId = readCodexLedgerViewId(ledger);
+  expect(page.transcriptViewId).toBe(transcriptViewId);
+  const stored = readCodexLedger(ledger);
+  const addresses = (rows: readonly { ordinal: number }[]) =>
+    rows.map(({ ordinal }) => ({ chatId, transcriptViewId, ordinal }));
+  const assistant = page.messages.filter(row => row.message.type === 'assistant-message');
+  expect(addresses(assistant)).toEqual(addresses(
+    stored.filter(row => row.kind === 'provider-row' && codexRowValue(row).type === 'assistant-message'),
+  ));
+  expect(assistant.map(row => row.message)).toMatchObject(
+    assistantPayloads.map(content => ({ type: 'assistant-message', content })),
+  );
+  expect(userContents(page.messages)).toEqual([prompt]);
+  if (commandPayloads) {
+    const commands = page.messages.filter(row => row.message.type === 'bash-tool-use');
+    expect(addresses(commands)).toEqual(addresses(
+      stored.filter(row => row.kind === 'provider-row' && codexRowValue(row).type === 'bash-tool-use'),
+    ));
+    expect(commands.map(row => row.message)).toMatchObject(
+      commandPayloads.map(command => ({ type: 'bash-tool-use', command })),
+    );
   }
-  throw new Error(`Codex never rendered ${command}.`);
 }
 
 

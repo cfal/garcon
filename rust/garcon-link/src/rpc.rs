@@ -2016,14 +2016,18 @@ mod tests {
                             Err(Rc::new(error) as SessionError)
                         })
                     }));
-                    let error = controller
-                        .call(
-                            "synthetic-agent",
-                            method,
-                            Opaque::from_value(Value::Null),
-                            Default::default(),
-                        )
+                    let call = controller.call(
+                        "synthetic-agent",
+                        method,
+                        Opaque::from_value(Value::Null),
+                        RpcCallOptions {
+                            timeout: RpcTimeout::Milliseconds(2000),
+                            ..RpcCallOptions::default()
+                        },
+                    );
+                    let error = tokio::time::timeout(Duration::from_secs(2), call)
                         .await
+                        .expect("the call settles")
                         .unwrap_err();
                     let failure = error.downcast_ref::<AgentIntegrationError>().unwrap();
                     assert_eq!(failure.code, AgentIntegrationErrorCode::PROVIDER_FAILURE);
@@ -2530,11 +2534,18 @@ mod tests {
                         ..RpcCallOptions::default()
                     },
                 );
-                running.await.unwrap();
+                // A call that never reaches its handler must fail here, not hang.
+                tokio::time::timeout(Duration::from_secs(2), running)
+                    .await
+                    .expect("the call reaches its handler")
+                    .unwrap();
                 tokio::time::advance(Duration::from_millis(DEFAULT_RPC_TIMEOUT_MS + 1000)).await;
                 assert_eq!(admission.outgoing.size(), 1);
                 signal.cancel();
-                let error = result.await.unwrap_err();
+                let error = tokio::time::timeout(Duration::from_secs(2), result)
+                    .await
+                    .expect("a cancelled call settles without a deadline")
+                    .unwrap_err();
                 assert_eq!(
                     error.to_string(),
                     "The request was cancelled after it was sent to the executor."
@@ -2579,8 +2590,11 @@ mod tests {
                 worker.transport.close(None);
                 assert_eq!(parked.size(), 1);
                 tokio::time::advance(Duration::from_millis(51)).await;
+                let reply = tokio::time::timeout(Duration::from_secs(1), reply)
+                    .await
+                    .expect("a parked call stops waiting at its dispatch deadline");
                 assert_eq!(
-                    reply.await.unwrap_err().to_string(),
+                    reply.unwrap_err().to_string(),
                     "The executor did not reconnect in time, so the outcome is unknown."
                 );
                 assert_eq!(parked.size(), 0);
