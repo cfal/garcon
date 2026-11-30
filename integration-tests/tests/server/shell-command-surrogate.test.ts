@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
+import type { ChatActivityUpdatedMessage } from '../../../common/ws-events.js';
 import { executionBackend } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -34,8 +35,17 @@ test(`Shell refuses unpaired source on start and resume without executing it (${
     const resumed = await client.runChat({
       chatId, command, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
     });
-    expect(await client.waitForTurnTerminal(chatId, resumed.turnId))
-      .toMatchObject({ type: 'agent-run-failed', error });
+    const failed = await client.waitForTurnTerminal(chatId, resumed.turnId);
+    expect(failed).toMatchObject({ type: 'agent-run-failed', error });
     expect(await Bun.file(join(projectPath, 'must-not-execute')).exists()).toBe(false);
+    if (process.env.GARCON_TEST_TRACE_DIR) {
+      // The failure receipt precedes two further processing/activity publications.
+      await client.waitForEventCount(
+        (event): event is ChatActivityUpdatedMessage =>
+          event.type === 'chat-activity-updated' && event.chatId === chatId && event.activityStatus === 'error',
+        2, 'post-refusal activity publications', { afterIndex: client.events().lastIndexOf(failed) + 1 },
+      );
+      await client.ping();
+    }
   }, { executionBackend: backend });
 }, 60_000);

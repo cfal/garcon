@@ -14,7 +14,9 @@ use crate::{
 use async_trait::async_trait;
 use futures::TryStreamExt;
 use garcon_base::{
-    event_loop::EventLoopSteps, json_file_store::AtomicJsonWriteError, keyed_lock::LockAborted,
+    event_loop::{EventLoopSteps, microtask_hop},
+    json_file_store::AtomicJsonWriteError,
+    keyed_lock::LockAborted,
 };
 use garcon_chats::{
     agent_command_composition::AgentCommandLedgerNotices,
@@ -318,7 +320,11 @@ pub(super) async fn dispatch(
             admission,
             progress: progress.clone(),
         }));
-        owner.runner.start_session(&chat, &command, options).await
+        let result = owner.runner.start_session(&chat, &command, options).await;
+        // The runner can commit a terminal and reject in the same poll. Its
+        // original promise gives commit listeners precedence over the fallback.
+        microtask_hop().await;
+        result
     }
     .await;
     if let Err(error) = &result {

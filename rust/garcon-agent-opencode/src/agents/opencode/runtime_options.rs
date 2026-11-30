@@ -1,8 +1,9 @@
 //! Ports `server-agents/opencode/src/agents/opencode/runtime-options.ts`.
 
-use std::rc::Rc;
+use std::{ffi::OsStr, rc::Rc};
 
 use futures::{FutureExt, future::LocalBoxFuture};
+use garcon_agents_common::which::which;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{Clock, SystemClock};
 use tokio_util::task::TaskTracker;
@@ -43,6 +44,8 @@ pub struct OpenCodeRuntimeOptions {
     pub clock: Option<Rc<dyn Clock>>,
     pub new_id: Option<Rc<dyn Fn() -> String>>,
     pub create_instance: Option<OpenCodeInstanceFactory>,
+    /// `Bun.which('opencode')` reads the live PATH, which a test cannot change safely.
+    pub find_executable: Option<Rc<dyn Fn() -> bool>>,
 }
 
 pub struct NormalizedOpenCodeRuntimeOptions {
@@ -58,6 +61,7 @@ pub struct NormalizedOpenCodeRuntimeOptions {
     pub clock: Rc<dyn Clock>,
     pub requires_executable: bool,
     pub create_instance: OpenCodeInstanceFactory,
+    pub find_executable: Rc<dyn Fn() -> bool>,
 }
 
 pub(super) fn normalize_open_code_runtime_options(
@@ -103,6 +107,10 @@ pub(super) fn normalize_open_code_runtime_options(
                 create_open_code_instance(signal, processes.clone()).boxed_local()
             })
         }),
+        find_executable: options
+            .find_executable
+            .clone()
+            .unwrap_or_else(|| Rc::new(|| which(OsStr::new("opencode")).is_some())),
     }
 }
 

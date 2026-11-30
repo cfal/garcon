@@ -1,0 +1,26 @@
+{
+  "bun": "1.4.3",
+  "count": 20,
+  "cases": [
+    "bun-server-masked-text",
+    "noise-server-sync-binary",
+    "bun-client-onmessage-text",
+    "noise-client-listener-binary"
+  ],
+  "order": [
+    "start 1",
+    "micro 1",
+    "after-await 1",
+    "nested 1",
+    "after-two-awaits 1",
+    "deep 1",
+    "after-three-awaits 1",
+    "start 2",
+    "micro 2",
+    "after-await 2",
+    "nested 2",
+    "after-two-awaits 2",
+    "deep 2",
+    "after-three-awaits 2"
+  ]
+}

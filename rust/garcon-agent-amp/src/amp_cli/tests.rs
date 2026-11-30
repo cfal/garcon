@@ -230,3 +230,97 @@ async fn ends_stdin_before_close_returns_when_the_writer_is_idle() {
         .await
         .unwrap();
 }
+
+async fn supervise_cat(runtime: &AmpCliRuntime, id: &str, turn: &Turn) -> Rc<AmpChild> {
+    let mut child = Command::new("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    *turn.stdin.lock().await = child.stdin.take();
+    let process = Rc::new(AmpChild::supervise(child));
+    turn.process.replace(Some(process.clone()));
+    runtime.0.sessions.borrow()[id]
+        .sources
+        .borrow_mut()
+        .push(turn.clone());
+    process
+}
+
+#[tokio::test]
+async fn tlv5_l07_10_amp_retires_sources_and_acknowledgements_without_disturbing_a_peer() {
+    LocalSet::new()
+        .run_until(timeout(Duration::from_secs(15), async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = make_runtime(root.path());
+            let peer_rows = Rc::new(Cell::new(0));
+            let peer = active_turn(&runtime, "peer", Rc::new({
+                let peer_rows = peer_rows.clone();
+                move |event| {
+                    if matches!(event, AgentRuntimeEvent::Rows { .. }) {
+                        peer_rows.set(peer_rows.get() + 1);
+                    }
+                }
+            }));
+            let peer_session = runtime.0.sessions.borrow()["peer"].clone();
+            let peer_process = supervise_cat(&runtime, "peer", &peer).await;
+            let row = json!({"type":"user","message":{"content":[{"type":"text","text":"synthetic row"}]}});
+
+            for round in 1..=8 {
+                let id = format!("retired-{round}");
+                let callback = Rc::new(Cell::new(0));
+                let weak_callback = Rc::downgrade(&callback);
+                let turn = active_turn(&runtime, &id, Rc::new({
+                    let callback = callback.clone();
+                    move |_| callback.set(callback.get() + 1)
+                }));
+                let old = runtime.0.sessions.borrow()[&id].clone();
+                let process = supervise_cat(&runtime, &id, &turn).await;
+                let weak_process = Rc::downgrade(&process);
+                let target = runtime.capture_steer_target(&id).unwrap();
+                let (acknowledge, confirmed) = oneshot::channel();
+                let echo = Rc::new(());
+                let weak_echo = Rc::downgrade(&echo);
+                turn.pending_echoes.borrow_mut().push_back(PendingEcho {
+                    text: "synthetic steer".to_owned(), acknowledge: Some(acknowledge), identity: Some(echo),
+                });
+
+                runtime.release_session(&old.chat_id, Some(&id));
+                assert!(runtime.0.exits.assert_clear(&id).is_err());
+                assert!(matches!(confirmed.await.unwrap(), AgentSteerResult::Failed { outcome: AgentSteerFailureOutcome::Unknown, .. }));
+                assert!(turn.pending_echoes.borrow().is_empty());
+                assert!(weak_echo.upgrade().is_none());
+                let termination = turn.termination.borrow().clone().unwrap();
+                assert!(termination.await);
+                assert!(process.exited.borrow().is_some());
+                runtime.0.exits.assert_clear(&id).unwrap();
+
+                assert!(matches!(runtime.steer(RuntimeSteerRequest {
+                    question_reply: None, chat_id: old.chat_id.clone(),
+                    project_path: root.path().display().to_string(), agent_session_id: id,
+                    native_session: None, target: Some(target), input: "stale steer".to_owned(),
+                    client_message_id: "stale".to_owned(), prepare_delivery: Rc::new(|| panic!("prepared a retired steer")),
+                }).await.unwrap(), AgentSteerResult::Rejected { .. }));
+                runtime.route_message(&old, &turn, &row);
+                assert_eq!(callback.get(), 0);
+                assert!(old.sources.borrow().is_empty());
+                assert!(turn.process.borrow().is_none());
+                drop((old, turn, process, callback));
+                assert!(weak_callback.upgrade().is_none());
+                assert!(weak_process.upgrade().is_none());
+
+                assert_eq!(runtime.0.sessions.borrow().len(), 1);
+                assert_eq!(peer_session.sources.borrow().len(), 1);
+                assert!(peer_process.exited.borrow().is_none());
+                runtime.route_message(&peer_session, &peer, &row);
+                assert_eq!(peer_rows.get(), round);
+            }
+            runtime.release_session(&peer_session.chat_id, Some("peer"));
+            let termination = peer.termination.borrow().clone().unwrap();
+            assert!(termination.await);
+            assert!(peer_process.exited.borrow().is_some());
+        }))
+        .await
+        .unwrap();
+}

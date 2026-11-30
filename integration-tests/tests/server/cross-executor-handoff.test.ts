@@ -3,11 +3,14 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { waitForPersistedChat } from '../../support/persisted-chat.js';
 import type { AgentHandoffCommandRequest, AgentHandoffCommandResponse } from '../../../common/chat-command-contracts.js';
+import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
+import type { SettingsChangedMessage } from '../../../common/ws-events.js';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 for (const backend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
   test(`promptless executor handoff persists and retargets project services before any send (${backend})`, async () => {
@@ -19,7 +22,12 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       await runFixtureGit(executionDirs.project, 'checkout', '-b', 'destination-branch');
       await writeFile(join(executionDirs.project, 'remote-only.txt'), 'Synthetic remote file');
       const chatId = fixture.newChatId();
-      const started = await client.startDirectChat({ executorId: 'local', chatId, projectPath: dirs.project, content: 'Synthetic original prompt', agent });
+      const content = 'Synthetic original prompt';
+      const output = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
+      const started = await startAndObserveStartupPreferences(client, client.directStartRequest({
+        executorId: 'local', chatId, projectPath: dirs.project, content, agent,
+      }));
+      output.releaseEcho();
       await client.waitForTurnTerminal(chatId, started.turnId);
       const before = await client.getChatSnapshot(chatId);
       if (before.transcript.availability !== 'available') throw new Error('Synthetic source transcript is unavailable');
@@ -66,7 +74,7 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       const resumed = await fixture.client.runChat({ chatId, command: 'Synthetic explicit destination prompt', clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID() });
       await fixture.client.waitForTurnTerminal(chatId, resumed.turnId);
       expect(userContents((await fixture.client.getMessages(chatId)).messages)).toEqual(['Synthetic original prompt', 'Synthetic explicit destination prompt']);
-    }, { executionBackend: backend, projectRoots: 'separate' });
+    }, { executionBackend: backend, projectRoots: 'separate', executorReadiness: 'primary-and-bulk' });
   }, 60_000);
 
   test(`same-agent handoff starts fresh on the destination and can leave a deleted source (${backend})`, async () => {
@@ -91,7 +99,12 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       expect(await nativeId()).not.toBe(localSession);
       expect((await client.getMessages(chatId)).transcriptViewId).toBe(original.transcriptViewId);
       await client.waitForProcessing(chatId, false);
+      const { version } = await client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
+      const deletionCursor = client.markEvents();
       await client.delete(`/api/v1/executors/${client.executorId}`);
+      await client.waitForEvent((event): event is SettingsChangedMessage =>
+        event.type === 'settings-changed' && event.settings.version === version + 1,
+      'the deleted executor preferences were pruned', { afterIndex: deletionCursor });
       expect((await client.listChats()).sessions.find((chat) => chat.id === chatId)?.executorId).toBe(client.executorId);
       expect(userContents((await client.getMessages(chatId)).messages)).toEqual(['Synthetic local input', 'Synthetic remote input']);
       const returned = await client.handoffDirectChat({ chatId, agent, content: 'Synthetic return input', executorId: 'local', projectPath: fixture.dirs.project });

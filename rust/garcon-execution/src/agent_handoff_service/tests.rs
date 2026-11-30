@@ -18,10 +18,14 @@ use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage, UserMessage},
     preambles::ChatPreambleSelection,
 };
-use garcon_interface::integration::AgentIntegration;
+use garcon_interface::{
+    integration::AgentIntegration,
+    producer::{AgentProducedRow, AgentProducerEvent},
+};
 use garcon_js::clock::ManualClock;
 use garcon_ledger::{
     contracts::{LedgerNoticeDetail, LedgerRowDraft, LedgerUserInputDetail},
+    errors::TranscriptSinkClosedError,
     service::TranscriptLedgerServiceOptions,
     store::TranscriptLedgerStoreOptions,
 };
@@ -711,6 +715,45 @@ async fn resumes_background_recovery_at_producer_reopen_after_the_journal_is_dis
             runtime.committed.notified().await;
             assert_eq!(runtime.reopen_attempts.get(), REQUEST_ATTEMPTS + 1);
             assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn recovery_fences_a_late_provider_row_before_the_handoff_boundary() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let producer = service.deps.ledger.open_producer(CHAT, "codex").unwrap();
+            let sink = producer.sink();
+            let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::LedgerBoundary);
+            let mut attempt = Box::pin(service.recover(recovery, 0));
+            assert!(futures::poll!(&mut attempt).is_pending());
+
+            let error = sink
+                .publish(AgentProducerEvent::Rows {
+                    rows: vec![AgentProducedRow {
+                        message: ChatMessage::Assistant(AssistantMessage {
+                            timestamp: AT.into(),
+                            content: "Synthetic late source output".into(),
+                            questions: None,
+                        }),
+                        provider_meta: None,
+                    }],
+                })
+                .expect_err("late source output must be rejected before recovery yields");
+            assert!(error.is::<TranscriptSinkClosedError>());
+            let rows = service.deps.store.current_rows(CHAT).unwrap();
+            assert_eq!(rows.len(), 2);
+            assert!(matches!(rows[1].data, LedgerRowData::AgentSwitch { .. }));
+            assert!(service.is_pending(&intent));
+            assert_eq!(runtime.reopen_attempts.get(), 0);
+
+            attempt.await;
+            assert_recovered(&service, 2);
+            runtime.committed.notified().await;
         })
         .await;
 }

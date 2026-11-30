@@ -13,6 +13,7 @@ import { parseGarconCommandRejection, garconCommandRejectionContent } from '../.
 import { withTimeout } from '../../support/deferred.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { waitForReloadIdleActivity } from '../../support/reload-activity-barrier.js';
 
 function ticketCommands(fixture: IntegrationFixture, chatId: string) {
   let sequence = 0;
@@ -119,12 +120,16 @@ describe('Garcon ticket commands', () => {
       await emit('<garcon-ticket-list />');
       const before = messagesOfType((await fixture.client.getMessages(chatId)).messages, 'transcript-notice')
         .filter((message) => message.detail?.type === 'ticket-command-outcome');
+      const reloadCursor = fixture.client.markEvents();
       await fixture.client.reloadChat(chatId);
       const after = messagesOfType((await fixture.client.getMessages(chatId)).messages, 'transcript-notice')
         .filter((message) => message.detail?.type === 'ticket-command-outcome');
       expect(after.map(({ content, title, detail }) => ({ content, title, detail })))
         .toEqual(before.map(({ content, title, detail }) => ({ content, title, detail })));
       expect(after).toHaveLength(6);
+      if (process.env.GARCON_TEST_TRACE_DIR) {
+        await waitForReloadIdleActivity(fixture.client, chatId, reloadCursor);
+      }
     });
   }, 60_000);
 

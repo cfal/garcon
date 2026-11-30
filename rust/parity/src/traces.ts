@@ -3,10 +3,9 @@ import { dirname, join } from 'node:path';
 import { ChatOrderProjection, legacyChatOrderTypes, orderFreeFrame, type ChatOrder } from './chat-order.js';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import { NoticeRows } from './notice-order.js';
-import type { Lane } from './suite-lanes.js';
 import { receiveEvent, replyTypes, type ReceiveEvent } from './receive-order.js';
 import { terminalStreamProjections } from './terminal-trace.js';
-import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
+import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
 
@@ -23,76 +22,13 @@ type BroadcastStreams = {
 };
 
 export interface ExcludedFrames {
-  startupSearchStatus: number;
-  startupExecutorBulkReady?: number;
-  restartMetadataRefresh?: number;
+  restartMetadataRefresh: number;
 }
 
-export const STARTUP_EXECUTOR_BULK_READY = {
-  group: traceGroup(null, 'executors-changed'),
-  reason: 'first executor state broadcast at controller startup versus socket attach',
-  pinnedBy: 'rust/garcon-server/tests/remote_client/bulk_status.rs: broadcasts_executors_changed_when_bulk_becomes_ready_in_both_dial_directions',
-} as const;
-
-function disabledSearchStatus(frame: Json): boolean {
-  if (!isObject(frame) || frame.type !== 'transcript-search-status' || Object.keys(frame).length !== 2) return false;
-  const { status } = frame;
-  if (!isObject(status) || Object.keys(status).length !== 9 || status.version !== 1 || status.phase !== 'disabled') return false;
-  const { chats, updatedAt } = status;
-  return isObject(chats) && Object.keys(chats).length === 5
-    && ['total', 'indexed', 'pending', 'failed', 'unindexed'].every(key => chats[key] === 0)
-    && status.queuedJobs === 0 && status.backlogRows === 0 && status.resync === null
-    && status.activeChat === null && status.lastErrorCode === null
-    && typeof updatedAt === 'string'
-    && (updatedAt === '{{timestamp}}' || /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(updatedAt));
-}
-
-function changesTranscriptSearch(exchange: Json): boolean {
-  if (!isObject(exchange) || !isObject(exchange.request)) return false;
-  const { method, path } = exchange.request;
-  if (method === 'POST' && path === '/api/v1/chats/search/rebuild') return true;
-  if (method !== 'PUT' || path !== '/api/v1/app/settings') return false;
-  const body = exchange.requestBody;
-  const features = isObject(body) && isObject(body.value) ? body.value.features : undefined;
-  return isObject(features) && Object.hasOwn(features, 'transcriptSearch');
-}
-
-function initialBulkReady(frame: Json, lane: Exclude<Lane, 'local'>, cliGrant: boolean): boolean {
-  if (!isObject(frame) || Object.keys(frame).length !== 2 || frame.type !== 'executors-changed'
-    || !Array.isArray(frame.executors) || frame.executors.length !== 2) return false;
-  const [local, worker] = frame.executors;
-  return isObject(local) && local.id === 'local' && local.kind === 'local' && local.bulk === null
-    && isObject(worker) && typeof worker.id === 'string' && worker.id !== 'local'
-    && worker.kind === 'remote' && worker.label === 'Integration worker'
-    && worker.direction === (lane === 'controller-dials' ? 'controller-connects' : 'executor-connects')
-    && worker.enabled === true && worker.availability === 'ready' && worker.lastError === null
-    && worker.allowControllerCli === cliGrant && worker.allowExecutorManagement === false
-    && isObject(worker.bulk) && Object.keys(worker.bulk).length === 2
-    && worker.bulk.availability === 'ready' && worker.bulk.lastError === null;
-}
-
-function executorMutation(exchange: Json): { cliGrant?: boolean } | undefined {
-  if (!isObject(exchange) || !isObject(exchange.request)) return;
-  const { method, path } = exchange.request;
-  if (typeof path !== 'string' || !/^\/api\/v1\/executors(?:[/?]|$)/.test(path)
-    || (method !== 'POST' && method !== 'PATCH' && method !== 'DELETE')) return;
-  const body = exchange.requestBody;
-  const value = isObject(body) && isObject(body.value) ? body.value : undefined;
-  const grant = value?.allowControllerCli;
-  return method === 'PATCH' && exchange.status === 200 && typeof grant === 'boolean' ? { cliGrant: grant } : {};
-}
-
-export function groupTrace(records: TraceRecord[], broadcastsOnly = false, excluded?: ExcludedFrames, lane: Lane = 'local'): Tests {
-  const executorStartup = new Map<string, { seen: Set<string>; closed: Set<string>; cliGrant: boolean; sawExecutorState: boolean }>();
+export function groupTrace(records: TraceRecord[], broadcastsOnly = false, excluded?: ExcludedFrames): Tests {
   const tests = new Map<string, Streams | BroadcastStreams>();
-  const searchSockets = new Map<string, { received: Set<string>; changed: Set<string> }>();
   const restartRefreshSockets = new Map<string, Set<string>>();
   const projections = new Map<string, ChatOrderProjection>();
-  const socketsOf = (test: string) => {
-    const sockets = searchSockets.get(test) ?? { received: new Set<string>(), changed: new Set<string>() };
-    searchSockets.set(test, sockets);
-    return sockets;
-  };
   records.sort((a, b) => a.order - b.order);
   const terminalProjections = broadcastsOnly ? terminalStreamProjections(records) : undefined;
   for (const [index, { test, stream, group, socket, request, contractIds, afterControllerRestart, value }] of records.entries()) {
@@ -116,42 +52,8 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
       received.add(socketId);
       if (first && afterControllerRestart && isObject(value) && Object.keys(value).length === 3
         && value.type === 'chat-list-refresh-requested' && value.chatId === null && value.reason === 'metadata-repaired') {
-        if (excluded) excluded.restartMetadataRefresh = (excluded.restartMetadataRefresh ?? 0) + 1;
+        if (excluded) excluded.restartMetadataRefresh++;
         continue;
-      }
-    }
-    if (stream === 'broadcasts' && group === STARTUP_SEARCH_STATUS.group) {
-      const sockets = socketsOf(test);
-      const first = !sockets.received.has(socketId);
-      sockets.received.add(socketId);
-      // The first status a socket receives is the startup frame unless that socket's client had
-      // already changed the search setting; a later disabled status answers that change.
-      if (first && disabledSearchStatus(value) && !sockets.changed.has(socketId)) {
-        if (excluded) excluded.startupSearchStatus += 1;
-        continue;
-      }
-    }
-    if (lane !== 'local' && terminalProjection !== null) {
-      const state = executorStartup.get(test) ?? { seen: new Set<string>(), closed: new Set<string>(), cliGrant: false, sawExecutorState: false };
-      executorStartup.set(test, state);
-      if (stream !== 'http' || socket !== undefined) state.seen.add(socketId);
-      const executorState = stream === 'broadcasts' && group === STARTUP_EXECUTOR_BULK_READY.group;
-      if (stream === 'http') {
-        const mutation = executorMutation(value);
-        if (mutation) {
-          // The request is recorded in send order; its broadcast is never startup on an open socket.
-          for (const seen of state.seen) state.closed.add(seen);
-          if (mutation.cliGrant !== undefined) state.cliGrant = mutation.cliGrant;
-        }
-      } else if (executorState || (stream === 'broadcasts' && isObject(value) && typeof value.chatId === 'string')) {
-        const startup = !state.sawExecutorState && !state.closed.has(socketId);
-        state.closed.add(socketId);
-        if (executorState) state.sawExecutorState = true;
-        // A new socket does not reopen startup after the test has observed an executor change.
-        if (startup && executorState && initialBulkReady(value, lane, state.cliGrant)) {
-          if (excluded) excluded.startupExecutorBulkReady = (excluded.startupExecutorBulkReady ?? 0) + 1;
-          continue;
-        }
       }
     }
     if (stream === 'broadcasts') {
@@ -165,7 +67,6 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
         if (chat !== null && legacyChatOrderTypes.has(type)) ((streams.broadcastOrder[socketId] ??= {})[chat] ??= []).push({ type });
       } else (streams.broadcasts[group] ??= []).push(value);
     } else {
-      if (stream === 'http' && changesTranscriptSearch(value)) socketsOf(test).changed.add(socketId);
       if ('http' in streams) streams[stream].push(value);
       else if (stream === 'replies' && socket !== undefined && isObject(value) && typeof value.type === 'string') {
         const chat = typeof value.chatId === 'string' ? value.chatId : null;
@@ -183,7 +84,7 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
 }
 
 export async function readTraces(
-  directory: string, ext: 'json' | 'jsonl', broadcastsOnly = false, excluded?: ExcludedFrames, lane: Lane = 'local',
+  directory: string, ext: 'json' | 'jsonl', broadcastsOnly = false, excluded?: ExcludedFrames,
 ): Promise<Traces> {
   const traces: Traces = new Map();
   const exists = await stat(directory).catch((error: NodeJS.ErrnoException) => {
@@ -194,7 +95,7 @@ export async function readTraces(
   for (const file of files) {
     const text = await readFile(join(directory, file), 'utf8');
     const tests = ext === 'json' ? JSON.parse(text) as Tests
-      : groupTrace(text.trimEnd().split('\n').map((line) => JSON.parse(line) as TraceRecord), broadcastsOnly, excluded, lane);
+      : groupTrace(text.trimEnd().split('\n').map((line) => JSON.parse(line) as TraceRecord), broadcastsOnly, excluded);
     traces.set(file.slice(0, -ext.length - 1), tests);
   }
   return traces;
