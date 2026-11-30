@@ -149,6 +149,58 @@ describe('ConversationPanelRegistry', () => {
 		expect(CHAT_TRANSCRIPT_CACHE_LIMIT).toBe(25);
 	});
 
+	it('[TLV5-TEST.07-WEB-UNIT-01] repeatedly retires active and parked browser transcript resources', () => {
+		vi.useFakeTimers();
+		const baselineTimers = vi.getTimerCount();
+		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		const surfaceId = 'chat-view:window-left';
+		const peer = 'live-peer';
+		try {
+			seed(cache, peer);
+			switchPanel(registry, peer);
+			cache.flush();
+			const peerTranscript = registry.panel(surfaceId)?.transcript;
+			expect(peerTranscript).toBeDefined();
+			const peerCursor = cache.readAppliedCursor(peer);
+			for (let round = 0; round < 16; round += 1) {
+				const chatId = `retired-${round}`;
+				seed(cache, chatId);
+				switchPanel(registry, chatId);
+				const snapshot = cache.trackSnapshotRead(chatId);
+				const replay = cache.trackReplayValidation(chatId);
+				expect(snapshot.isCurrent()).toBe(true);
+				expect(replay.isCurrent()).toBe(true);
+				expect(vi.getTimerCount()).toBeGreaterThan(baselineTimers);
+				if (round % 2 === 0) {
+					switchPanel(registry, peer);
+					expect(registry.hasInactiveWindow(chatId)).toBe(true);
+				} else {
+					expect(registry.panel(surfaceId)?.chatId).toBe(chatId);
+				}
+
+				registry.removeChat(chatId);
+				expect(snapshot.isCurrent()).toBe(false);
+				expect(replay.isCurrent()).toBe(false);
+				snapshot.release();
+				replay.release();
+				expect(registry.hasInactiveWindow(chatId)).toBe(false);
+				expect(registry.panel(surfaceId)?.chatId).not.toBe(chatId);
+				cache.flush();
+				expect(cache.get(chatId)).toBeNull();
+				expect(cache.hydrate(chatId)).toBeNull();
+				expect(cache.listCursors().map(cursor => cursor.chatId)).toEqual([peer]);
+				expect(vi.getTimerCount()).toBe(baselineTimers);
+				switchPanel(registry, peer);
+				expect(registry.panel(surfaceId)?.transcript).toBe(peerTranscript);
+				expect(cache.readAppliedCursor(peer)).toEqual(peerCursor);
+			}
+		} finally {
+			registry.destroy();
+			cache.flush();
+			vi.useRealTimers();
+		}
+	});
+
 	it.each([false, true])('retains attached fullscreen chats without parking them (combined: %s)', async (retainInactive) => {
 		const loadTranscriptSnapshot = vi.fn();
 		const { cache, registry } = fixture({ retainInactiveWindows: () => retainInactive, loadTranscriptSnapshot });
