@@ -6,7 +6,10 @@ use std::{
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{domain_error::DomainError, keyed_lock::KeyedLock};
+use garcon_base::{
+    domain_error::DomainError, interactive_deadline::INTERACTIVE_EXECUTOR_WAIT_MS,
+    keyed_lock::KeyedLock,
+};
 use garcon_chats::{
     agent_child_turn_replies::{ChildTurnReceipt, ChildTurnTerminals},
     agent_command_composition::{
@@ -60,14 +63,17 @@ use garcon_contract::{
     },
     start_selection::{ResolvedModelSelection, ResolvedStartSelection, StartSelectionError},
 };
-use garcon_js::{ManualClock, OptionalNullable};
+use garcon_js::{ManualClock, OptionalNullable, performance_now_ms};
 use garcon_ledger::{
     contracts::{TranscriptViewId, transcript_view_id},
     garcon_command_publication::{AgentCommandSource as CommittedSource, GarconCommandDispatch},
     sqlite_operations::LedgerResult,
 };
 use serde_json::{Value, json};
-use tokio::{sync::oneshot, task::LocalSet};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::LocalSet,
+};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 const SOURCE: &str = "1000000000000001";
@@ -111,8 +117,22 @@ struct Fixture {
     requests: RefCell<Vec<ScheduleForChatRequest>>,
     cancel: RefCell<Option<CancellationToken>>,
     active_turn: RefCell<Option<oneshot::Receiver<()>>>,
+    other_active_turn: RefCell<Option<oneshot::Receiver<()>>>,
     next_view: Cell<bool>,
     target_removed: Cell<bool>,
+    other_available: Cell<bool>,
+    target_adoption_failure: Cell<bool>,
+    messages_disabled: Cell<bool>,
+    message_queued: Cell<bool>,
+    target_receipt_failure: Cell<bool>,
+    message_adoptions: Cell<usize>,
+    message_offers: RefCell<Option<mpsc::UnboundedSender<String>>>,
+    message_deadline: Cell<Option<f64>>,
+    held_offer: Cell<Option<oneshot::Receiver<()>>>,
+    on_message_offer: Cell<Option<Box<dyn FnOnce()>>>,
+    message_queued_targets: RefCell<Vec<String>>,
+    message_errors: RefCell<Vec<Value>>,
+    message_tasks: TaskTracker,
     failure: Cell<Option<ErrorCode>>,
     stop_remove: Cell<bool>,
     start: Rc<Cell<bool>>,
@@ -135,17 +155,32 @@ impl Fixture {
 
     fn messages(self: &Rc<Self>) -> Rc<InterAgentMessageController> {
         let fixture = self.clone();
+        let features = self.clone();
+        let diagnostics = self.clone();
         InterAgentMessageController::new(InterAgentMessageControllerOptions {
-            chat_exists: Rc::new(move |id| id == TARGET && !fixture.target_removed.get()),
+            chat_exists: Rc::new(move |id| {
+                (id == TARGET && !fixture.target_removed.get())
+                    || (id == OTHER && fixture.other_available.get())
+            }),
             adoption: self.clone(),
             execution: self.clone(),
             notices: self.clone(),
             chat_mutation_lock: self.lock.clone(),
-            is_enabled: Rc::new(|| true),
+            is_enabled: Rc::new(move || !features.messages_disabled.get()),
             on_disposition: None,
-            on_error: None,
-            tasks: Default::default(),
+            on_error: Some(Rc::new(move |error, context| {
+                diagnostics.message_errors.borrow_mut().push(json!({
+                    "error": error.to_string(), "sourceChatId": context.source_chat_id,
+                    "targetChatId": context.target_chat_id, "phase": context.phase,
+                }));
+            })),
+            tasks: self.message_tasks.clone(),
         })
+    }
+
+    async fn settle_messages(&self) {
+        self.message_tasks.close();
+        self.message_tasks.wait().await;
     }
 }
 
@@ -163,6 +198,9 @@ impl AgentCommandNotices for Fixture {
         view: &TranscriptViewId,
         notice: AgentCommandNotice,
     ) -> LedgerResult<()> {
+        if chat == TARGET && self.target_receipt_failure.get() {
+            return Err("Synthetic target receipt failure".into());
+        }
         self.events.borrow_mut().push(json!({"chatId":chat,"viewId":view,"title":notice.title,"content":notice.content,"detail":notice.detail,"at":notice.at}));
         Ok(())
     }
@@ -191,7 +229,11 @@ impl AgentCommandControl for Fixture {
 
 #[async_trait(?Send)]
 impl InterAgentMessageAdoption for Fixture {
-    async fn ensure(&self, _: &str, _: &CancellationToken) -> LedgerResult<TranscriptViewId> {
+    async fn ensure(&self, chat: &str, _: &CancellationToken) -> LedgerResult<TranscriptViewId> {
+        self.message_adoptions.update(|count| count + 1);
+        if chat == TARGET && self.target_adoption_failure.get() {
+            return Err("Synthetic target adoption failure".into());
+        }
         Ok(transcript_view_id(if self.next_view.get() {
             NEXT_VIEW
         } else {
@@ -204,30 +246,50 @@ impl InterAgentMessageAdoption for Fixture {
 impl InterAgentMessageExecution for Fixture {
     async fn offer_server_control_input(
         &self,
-        _: &str,
+        chat: &str,
         input: ServerControlInput,
         signal: &CancellationToken,
         deadline: f64,
     ) -> LedgerResult<InterAgentControlOffer> {
         assert!(deadline.is_finite());
+        self.message_deadline.set(Some(deadline));
         self.control.borrow_mut().push(input);
         self.cancel.replace(Some(signal.clone()));
+        if let Some(offers) = self.message_offers.borrow().as_ref() {
+            offers.send(chat.into()).unwrap();
+        }
+        if let Some(release) = self.held_offer.take() {
+            release.await?;
+        }
+        if let Some(on_offer) = self.on_message_offer.take() {
+            on_offer();
+        }
         if let Some(code) = self.failure.get() {
             return Err(DomainError::new(code, "fixture error", 409, false).into());
         }
-        if let Some(settled) = self.active_turn.take() {
+        let active = if chat == OTHER {
+            &self.other_active_turn
+        } else {
+            &self.active_turn
+        };
+        if let Some(settled) = active.take() {
             return Ok(InterAgentControlOffer::AfterTurn(Box::pin(async move {
                 Ok(settled.await?)
             })));
         }
-        Ok(InterAgentControlOffer::Delivered)
+        Ok(if self.message_queued.get() {
+            InterAgentControlOffer::Queued
+        } else {
+            InterAgentControlOffer::Delivered
+        })
     }
     async fn queue_server_control_input(
         &self,
-        _: &str,
+        chat: &str,
         input: ServerControlInput,
         _: &CancellationToken,
     ) -> LedgerResult<()> {
+        self.message_queued_targets.borrow_mut().push(chat.into());
         self.control.borrow_mut().push(input);
         Ok(())
     }
@@ -242,6 +304,353 @@ fn request(recipients: &[&str], hide_sender: bool) -> InterAgentMessageRequest {
         hide_sender,
         body: "fixture <&>".into(),
     }
+}
+
+async fn next_message_offer(offers: &mut mpsc::UnboundedReceiver<String>) -> String {
+    tokio::time::timeout(Duration::from_secs(5), offers.recv())
+        .await
+        .expect("target reached its provider offer")
+        .expect("offer observer remains registered")
+}
+
+#[tokio::test(start_paused = true)]
+async fn starts_an_offers_interactive_deadline_when_it_asks_for_the_targets_lock() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Rc::new(Fixture::default());
+            let messages = f.messages();
+            let asked_at = f
+                .lock
+                .run_exclusive(
+                    &format!("chat:{TARGET}"),
+                    || async {
+                        let asked_at = performance_now_ms();
+                        messages.request(request(&[TARGET], false));
+                        assert!(f.control.borrow().is_empty());
+                        tokio::time::advance(Duration::from_secs(29)).await;
+                        asked_at
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            f.settle_messages().await;
+            assert_eq!(
+                f.message_deadline.get(),
+                Some(asked_at + INTERACTIVE_EXECUTOR_WAIT_MS)
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn records_a_disabled_outcome_without_adopting_or_delivering_to_targets() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Rc::new(Fixture::default());
+            f.messages_disabled.set(true);
+            f.messages().request(request(&[TARGET, OTHER], false));
+            f.settle_messages().await;
+            assert_eq!(f.message_adoptions.get(), 0);
+            assert!(f.control.borrow().is_empty());
+            assert_eq!(
+                *f.events.borrow(),
+                [json!({
+                    "chatId": SOURCE, "viewId": VIEW, "title": "Inter-agent message",
+                    "content": "fixture <&>", "at": AT,
+                    "detail": { "type": "inter-agent-message-outcome",
+                            "results": [
+                                { "chatId": TARGET, "status": "failed", "reason": "disabled" },
+                                { "chatId": OTHER, "status": "failed", "reason": "disabled" },
+                            ] },
+                })]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn delivers_the_exact_visible_sender_envelope_and_records_target_then_source_notices() {
+    LocalSet::new().run_until(async {
+        let f = Rc::new(Fixture::default());
+        f.messages().request(request(&[TARGET], false));
+        f.settle_messages().await;
+        let controls = f.control.borrow();
+        assert_eq!(controls.len(), 1);
+        let control = &controls[0];
+        let title = format!("Message from chat {SOURCE}");
+        let received = json!({"type": "inter-agent-message-received", "fromChatId": SOURCE});
+        assert_eq!(control.content, format!("<garcon-message from=\"{SOURCE}\">\nfixture <&>\n</garcon-message>"));
+        assert_eq!((control.transcript_view_id.as_str(), control.created_at.as_str()), (VIEW, AT));
+        let receipt = control.receipt.as_ref().unwrap();
+        assert_eq!(receipt.title, title);
+        assert_eq!(receipt.content, "fixture <&>");
+        assert_eq!(serde_json::to_value(&receipt.detail).unwrap(), received);
+        assert_eq!(*f.events.borrow(), [
+            json!({"chatId": TARGET, "viewId": VIEW, "title": title, "content": "fixture <&>", "detail": received, "at": AT}),
+            json!({"chatId": SOURCE, "viewId": VIEW, "title": "Inter-agent message", "content": "fixture <&>", "at": AT,
+                "detail": {"type": "inter-agent-message-outcome", "results": [{"chatId": TARGET, "status": "delivered"}]}}),
+        ]);
+    }).await;
+}
+
+#[tokio::test]
+async fn hides_sender_identity_and_reports_process_ephemeral_queue_admission_honestly() {
+    LocalSet::new().run_until(async {
+        let f = Rc::new(Fixture::default());
+        f.message_queued.set(true);
+        f.messages().request(request(&[TARGET], true));
+        f.settle_messages().await;
+        let controls = f.control.borrow();
+        assert_eq!(controls.len(), 1);
+        let control = &controls[0];
+        assert_eq!(control.content, "<garcon-message>\nfixture <&>\n</garcon-message>");
+        assert_eq!((control.transcript_view_id.as_str(), control.created_at.as_str()), (VIEW, AT));
+        let receipt = control.receipt.as_ref().unwrap();
+        assert_eq!(receipt.title, "Inter-agent message");
+        assert_eq!(receipt.content, "fixture <&>");
+        assert_eq!(serde_json::to_value(&receipt.detail).unwrap(), json!({
+            "type": "inter-agent-message-received", "fromChatId": null,
+        }));
+        assert_eq!(*f.events.borrow(), [json!({
+            "chatId": SOURCE, "viewId": VIEW, "title": "Inter-agent message",
+            "content": "fixture <&>", "at": AT,
+            "detail": {"type": "inter-agent-message-outcome", "results": [{"chatId": TARGET, "status": "queued"}]},
+        })]);
+    }).await;
+}
+
+#[tokio::test]
+async fn keeps_an_accepted_delivery_successful_when_its_target_receipt_cannot_be_stored() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Rc::new(Fixture::default());
+            f.target_receipt_failure.set(true);
+            f.messages().request(request(&[TARGET], true));
+            f.settle_messages().await;
+            assert_eq!(f.control.borrow().len(), 1);
+            let events = f.events.borrow();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0]["chatId"], SOURCE);
+            assert_eq!(
+                events[0]["detail"]["results"],
+                json!([{"chatId": TARGET, "status": "delivered"}])
+            );
+            assert_eq!(
+                *f.message_errors.borrow(),
+                [json!({
+                    "error": "Synthetic target receipt failure", "sourceChatId": SOURCE,
+                    "targetChatId": TARGET, "phase": "target-receipt",
+                })]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn keeps_later_messages_to_a_target_behind_one_waiting_for_its_running_turn() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Rc::new(Fixture::default());
+            let (offers, mut offered) = mpsc::unbounded_channel();
+            f.message_offers.replace(Some(offers));
+            let (settle, settled) = oneshot::channel();
+            f.active_turn.replace(Some(settled));
+            f.message_queued.set(true);
+            let messages = f.messages();
+            messages.request(InterAgentMessageRequest {
+                body: "first".into(),
+                ..request(&[TARGET], true)
+            });
+            assert_eq!(next_message_offer(&mut offered).await, TARGET);
+            messages.request(InterAgentMessageRequest {
+                body: "second".into(),
+                ..request(&[TARGET], true)
+            });
+            assert_eq!(f.control.borrow().len(), 1);
+            assert!(f.events.borrow().is_empty());
+            settle.send(()).unwrap();
+            f.settle_messages().await;
+            let controls = f.control.borrow();
+            assert_eq!(
+                controls
+                    .iter()
+                    .map(|control| control.receipt.as_ref().unwrap().content.as_str())
+                    .collect::<Vec<_>>(),
+                ["first", "first", "second"]
+            );
+            let events = f.events.borrow();
+            assert_eq!(events.len(), 2);
+            let mut contents = Vec::new();
+            for event in events.iter() {
+                assert_eq!(event["chatId"], SOURCE);
+                assert_eq!(
+                    event["detail"]["results"],
+                    json!([{"chatId": TARGET, "status": "queued"}])
+                );
+                contents.push(event["content"].as_str().unwrap());
+            }
+            contents.sort();
+            assert_eq!(contents, ["first", "second"]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn checks_the_target_again_after_its_running_turn_settles() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Rc::new(Fixture::default());
+            let (offers, mut offered) = mpsc::unbounded_channel();
+            f.message_offers.replace(Some(offers));
+            f.other_available.set(true);
+            let (settle, settled) = oneshot::channel();
+            let (settle_other, settled_other) = oneshot::channel();
+            f.active_turn.replace(Some(settled));
+            f.other_active_turn.replace(Some(settled_other));
+            f.messages().request(request(&[TARGET, OTHER], true));
+            let mut arrived = [
+                next_message_offer(&mut offered).await,
+                next_message_offer(&mut offered).await,
+            ];
+            arrived.sort();
+            assert_eq!(arrived, [TARGET, OTHER]);
+            assert_eq!(f.control.borrow().len(), 2);
+
+            f.target_removed.set(true);
+            f.next_view.set(true);
+            settle.send(()).unwrap();
+            settle_other.send(()).unwrap();
+            f.settle_messages().await;
+            assert_eq!(*f.message_queued_targets.borrow(), [OTHER]);
+            let controls = f.control.borrow();
+            assert_eq!(controls.len(), 3);
+            assert_eq!(controls[2].transcript_view_id.as_str(), NEXT_VIEW);
+            let events = f.events.borrow();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0]["chatId"], SOURCE);
+            assert_eq!(
+                events[0]["detail"]["results"],
+                json!([
+                    {"chatId": TARGET, "status": "failed", "reason": "target-not-found"},
+                    {"chatId": OTHER, "status": "queued"},
+                ])
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn classifies_adoption_failure_and_provider_rejection_without_target_receipts() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Rc::new(Fixture::default());
+            f.other_available.set(true);
+            f.target_adoption_failure.set(true);
+            f.failure.set(Some(ErrorCode::STEER_PROVIDER_REJECTED));
+            f.messages().request(request(&[TARGET, OTHER], false));
+            f.settle_messages().await;
+            assert_eq!(f.message_adoptions.get(), 2);
+            assert_eq!(f.control.borrow().len(), 1);
+            let events = f.events.borrow();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0]["chatId"], SOURCE);
+            assert_eq!(
+                events[0]["detail"]["results"],
+                json!([
+                    {"chatId": TARGET, "status": "failed", "reason": "target-unavailable"},
+                    {"chatId": OTHER, "status": "failed", "reason": "provider-rejected"},
+                ])
+            );
+            assert_eq!(
+                *f.message_errors.borrow(),
+                [json!({
+                    "error": "Synthetic target adoption failure", "sourceChatId": SOURCE,
+                    "targetChatId": TARGET, "phase": "target-adoption",
+                })]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn classifies_project_admission_failure_as_target_unavailable() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Rc::new(Fixture::default());
+            f.failure.set(Some(ErrorCode::PROJECT_UNAVAILABLE));
+            f.messages().request(request(&[TARGET], false));
+            f.settle_messages().await;
+            let events = f.events.borrow();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0]["chatId"], SOURCE);
+            assert_eq!(
+                events[0]["detail"]["results"],
+                json!([{"chatId": TARGET, "status": "failed", "reason": "target-unavailable"}])
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn serializes_separate_commands_to_one_target_without_deduplicating_them() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Rc::new(Fixture::default());
+            f.message_queued.set(true);
+            let (release, released) = oneshot::channel();
+            f.held_offer.set(Some(released));
+            let (offers, mut offered) = mpsc::unbounded_channel();
+            f.message_offers.replace(Some(offers));
+            let messages = f.messages();
+            messages.request(InterAgentMessageRequest {
+                body: "first".into(),
+                ..request(&[TARGET], true)
+            });
+            assert_eq!(next_message_offer(&mut offered).await, TARGET);
+            messages.request(InterAgentMessageRequest {
+                body: "second".into(),
+                ..request(&[TARGET], true)
+            });
+            assert_eq!(f.control.borrow().len(), 1);
+            assert!(f.events.borrow().is_empty());
+            release.send(()).unwrap();
+            f.settle_messages().await;
+            assert_eq!(
+                f.control
+                    .borrow()
+                    .iter()
+                    .map(|input| input.receipt.as_ref().unwrap().content.as_str())
+                    .collect::<Vec<_>>(),
+                ["first", "second"]
+            );
+            assert_eq!(f.events.borrow().len(), 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn aborts_source_reporting_without_retracting_target_owned_accepted_work() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Rc::new(Fixture::default());
+            f.message_queued.set(true);
+            let messages = f.messages();
+            let weak = Rc::downgrade(&messages);
+            let accepted = Rc::new(Cell::new(false));
+            let target = accepted.clone();
+            f.on_message_offer.set(Some(Box::new(move || {
+                target.set(true);
+                weak.upgrade().unwrap().discard_source(SOURCE);
+            })));
+            messages.request(request(&[TARGET], true));
+            f.settle_messages().await;
+            assert!(accepted.get());
+            assert!(f.cancel.borrow().as_ref().unwrap().is_cancelled());
+            assert_eq!(f.control.borrow().len(), 1);
+            assert!(f.events.borrow().is_empty());
+        })
+        .await;
 }
 
 #[tokio::test]
