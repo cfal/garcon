@@ -5,6 +5,8 @@ use std::future::Future;
 use futures::{StreamExt, stream::FuturesUnordered};
 use garcon_js::is_integer;
 
+use crate::event_loop::microtask_hop;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConcurrencyError<E> {
     #[error("Concurrency limit must be a positive integer")]
@@ -37,7 +39,7 @@ where
     if !is_integer(limit) || limit < 1.0 {
         return Err(ConcurrencyError::InvalidLimit);
     }
-    tokio::task::yield_now().await;
+    microtask_hop().await;
     let concurrent = (limit as usize).min(items.len());
     let mut next = items.iter().enumerate();
     let mut pending = FuturesUnordered::new();

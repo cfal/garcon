@@ -56,6 +56,38 @@ pub struct EncodedLedgerDraft {
 }
 
 pub fn encode_ledger_draft(draft: &LedgerRowDraft) -> Result<EncodedLedgerDraft, LedgerCodecError> {
+    let (encoded, payload) = encode_draft_payload(draft)?;
+    json::drop_value(payload);
+    Ok(encoded)
+}
+
+pub(super) fn encode_draft_for_staging(
+    draft: &LedgerRowDraft,
+) -> Result<(EncodedLedgerDraft, Option<Value>), LedgerCodecError> {
+    let (encoded, mut payload) = encode_draft_payload(draft)?;
+    // Retain the typed input only where re-reading it would scan attachment data.
+    let user_input = if draft.provider_meta.is_none()
+        && let LedgerRowData::UserInput { detail } = &draft.data
+        && (!detail.attachments.is_empty()
+            || detail
+                .message
+                .images
+                .as_ref()
+                .is_some_and(|images| !images.is_empty()))
+    {
+        let mut value = std::mem::take(&mut payload["value"]);
+        json::normalize(&mut value);
+        Some(value)
+    } else {
+        None
+    };
+    json::drop_value(payload);
+    Ok((encoded, user_input))
+}
+
+fn encode_draft_payload(
+    draft: &LedgerRowDraft,
+) -> Result<(EncodedLedgerDraft, Value), LedgerCodecError> {
     use LedgerRowData::*;
     let client_message_id = match &draft.data {
         UserInput { detail } => detail.client_message_id.clone(),
@@ -75,7 +107,8 @@ pub fn encode_ledger_draft(draft: &LedgerRowDraft) -> Result<EncodedLedgerDraft,
         _ => None,
     };
     let value = match &draft.data {
-        UserInput { detail } => serialized_value(detail),
+        // This bounded type has no opaque JSON or JS raw number tokens.
+        UserInput { detail } => Ok(serde_json::to_value(detail)?),
         ProviderRow { message } => serialized_value(message),
         Notice { message, detail } => {
             let mut value = Map::new();
@@ -112,12 +145,17 @@ pub fn encode_ledger_draft(draft: &LedgerRowDraft) -> Result<EncodedLedgerDraft,
     payload.insert("value".into(), value);
     let payload = Value::Object(payload);
     let payload_json = stable_json_stringify(&payload);
-    json::drop_value(payload);
-    json::check_depth(payload_json.as_bytes())?;
-    Ok(EncodedLedgerDraft {
-        client_message_id,
-        payload_json,
-    })
+    if let Err(error) = json::check_depth(payload_json.as_bytes()) {
+        json::drop_value(payload);
+        return Err(error.into());
+    }
+    Ok((
+        EncodedLedgerDraft {
+            client_message_id,
+            payload_json,
+        },
+        payload,
+    ))
 }
 
 struct RowFields<'a> {
@@ -143,6 +181,34 @@ pub fn decode_ledger_row(row: &StoredLedgerRow) -> Result<LedgerRow, LedgerCodec
 
 fn decode_row(payload_json: &str, fields: RowFields<'_>) -> Result<LedgerRow, LedgerCodecError> {
     let (provider_meta, value) = parse_payload(payload_json)?;
+    decode_row_parts(provider_meta, &value, fields)
+}
+
+pub(super) fn materialize_staged_row(
+    view_id: &TranscriptViewId,
+    ordinal: u64,
+    draft: &LedgerRowDraft,
+    encoded: &EncodedLedgerDraft,
+    user_input: Option<&Value>,
+) -> Result<LedgerRow, LedgerCodecError> {
+    let fields = RowFields {
+        view_id: view_id.as_str(),
+        ordinal: Some(ordinal as f64),
+        kind: Ok(draft.data.kind()),
+        at: Some(&draft.at),
+        client_message_id: Some(encoded.client_message_id.as_deref()),
+    };
+    match user_input {
+        Some(value) => decode_row_parts(None, value, fields),
+        None => decode_row(&encoded.payload_json, fields),
+    }
+}
+
+fn decode_row_parts(
+    provider_meta: Option<Opaque>,
+    value: &Value,
+    fields: RowFields<'_>,
+) -> Result<LedgerRow, LedgerCodecError> {
     let ordinal = positive_integer(fields.ordinal, "ordinal")?;
     let at = non_empty_string(fields.at, "row timestamp")?;
     let kind = fields.kind.map_err(|kind| {
@@ -151,7 +217,7 @@ fn decode_row(payload_json: &str, fields: RowFields<'_>) -> Result<LedgerRow, Le
     })?;
     let data = decode_row_data(
         kind,
-        &value,
+        value,
         fields.client_message_id,
         provider_meta.is_none(),
     )?;

@@ -35,6 +35,8 @@ pub enum StoredQueueEntryStatus {
 pub struct StoredQueueEntry {
     pub id: String,
     pub content: String,
+    #[serde(skip)]
+    pub raw_content: Option<String>,
     pub kind: QueueEntryKind,
     pub images: Vec<AgentCommandImage>,
     pub revision: u64,

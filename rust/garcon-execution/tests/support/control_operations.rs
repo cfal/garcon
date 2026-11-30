@@ -220,6 +220,7 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.create(
                     chat,
                     &QueueEntryInput {
+                        raw_content: None,
                         content: typed(&arg["content"])?,
                         images: images(&arg["images"])?,
                         command: typed(&arg["command"])?,
@@ -262,6 +263,7 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.replace(
                     chat,
                     &ReplaceQueueEntryInput {
+                        raw_content: None,
                         entry_id: typed(arg)?,
                         content: typed(&step[3])?,
                         expected_revision: typed(&step[4])?,
@@ -373,6 +375,7 @@ fn control_operations_recordings() {
 
 fn create_input(entry: &str, images: Vec<AgentCommandImage>) -> QueueEntryInput {
     QueueEntryInput {
+        raw_content: None,
         content: "queued work".into(),
         images,
         submission: None,
@@ -604,6 +607,7 @@ async fn control_operations_rejections_keep_concrete_error_types_after_erasure()
         .replace(
             "chat",
             &ReplaceQueueEntryInput {
+                raw_content: None,
                 entry_id: "entry".into(),
                 content: String::new(),
                 expected_revision: 1,
@@ -622,6 +626,7 @@ async fn control_operations_rejections_keep_concrete_error_types_after_erasure()
         .replace(
             "chat",
             &ReplaceQueueEntryInput {
+                raw_content: None,
                 entry_id: "entry".into(),
                 content: "stale".into(),
                 expected_revision: 9,

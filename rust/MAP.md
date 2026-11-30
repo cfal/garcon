@@ -18,6 +18,10 @@ then `DECISIONS.md`, `RULES.md`, and `GLOSSARY.md`.
 | static-assets | done | ADR-004, ADR-005, ADR-011. 120 cases native; 683/683 pass. Kill switch `GARCON_RS_UNIT_STATIC_ASSETS`. |
 | native controller | routes complete | ADR-012. Every route answers natively; native replay 12,774/12,774 with no fallback (`rust/parity/replay-report-native.md`). The lift waits for the suites under the Rust controller and the user's review of the known differences. |
 
+The [Transcript Ledger V5 conformance map](garcon-ledger/tests/cts-coverage.md)
+has 164 covered, 33 partial, and 0 missing requirements (197 total).
+This is clause-level evidence, not a release suite outcome.
+
 ## Strategy
 
 Route-by-route migration behind the proxy stops at ADR-003: every remaining

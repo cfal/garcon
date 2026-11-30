@@ -62,6 +62,7 @@ test('aliases only the OpenCode session ID in a synthetic task result', () => {
 });
 
 test('aliases only exact registered marker suffixes in a Codex readline echo', () => {
+  const ids = new Map<string, string>();
   const first = 'a'.repeat(32);
   const second = 'b'.repeat(32);
   const markers = new Set([`SCRIPTED_CODEX_STDIN_FIRST_${first}`, `SCRIPTED_CODEX_STDIN_SECOND_${second}`]);
@@ -72,15 +73,15 @@ test('aliases only exact registered marker suffixes in a Codex readline echo', (
     `\r<STDIN_FIRST_${first}extra\r\n`,
   ].join('');
   const frame = result(`bash-5.2$ \r<_CODEX_STDIN_FIRST_${first}\r\n\r<STDIN_SECOND_${second}; exit\r\n${retained}`);
-  aliasCodexReadlineEchoes(frame, markers);
-  expect(frame).toEqual(result(`bash-5.2$ \r<_CODEX_STDIN_FIRST_{{codexStdinFirst}}\r\n\r<STDIN_SECOND_{{codexStdinSecond}}; exit\r\n${retained}`));
+  aliasCodexReadlineEchoes(frame, markers, ids);
+  expect(frame).toEqual(result(`bash-5.2$ \r<_CODEX_STDIN_FIRST_{{marker1}}\r\n\r<STDIN_SECOND_{{marker2}}; exit\r\n${retained}`));
   const croppedFirst = result(`\r<${first}\r\n`);
   const croppedSecond = result(`\r<${second}\r\n`);
   const otherTool = result(`\r<${second}\r\n`, 'other_terminal');
-  aliasCodexReadlineEchoes(croppedFirst, markers);
-  aliasCodexReadlineEchoes(croppedSecond, markers);
-  aliasCodexReadlineEchoes(otherTool, markers);
-  expect(croppedFirst).toEqual(result('\r<{{codexStdinFirst}}\r\n'));
-  expect(croppedSecond).toEqual(result('\r<{{codexStdinSecond}}\r\n'));
+  aliasCodexReadlineEchoes(croppedFirst, markers, ids);
+  aliasCodexReadlineEchoes(croppedSecond, markers, ids);
+  aliasCodexReadlineEchoes(otherTool, markers, ids);
+  expect(croppedFirst).toEqual(result('\r<{{marker1}}\r\n'));
+  expect(croppedSecond).toEqual(result('\r<{{marker2}}\r\n'));
   expect(otherTool).toEqual(result(`\r<${second}\r\n`, 'other_terminal'));
 });

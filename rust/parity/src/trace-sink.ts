@@ -34,7 +34,8 @@ const FIXTURE_PATH = /(?:\/[^/\s"'\\?&=#]+)*\/garcon-[\w-]+-[a-zA-Z0-9]{6}\b/g;
 const LOOPBACK = /\b(https?|wss?):\/\/(?:127\.0\.0\.1|localhost):(\d+)\b/g;
 const CHAT_ID = /\b\d{16}\b/g;
 const FIXTURE_PROVIDER = /\bintegration_fake_[a-z0-9_]+_[0-9a-f]{6}\b/g;
-const SCRIPTED_MARKER = /(SCRIPTED_(?:CLAUDE|CODEX|OPENCODE_(?:COMPACTION|PERMISSION)|PI_(?:INTERRUPT|STEER_STOP))_[A-Z_]+)_[0-9a-f]{32}\b/g;
+const SCRIPTED_MARKER = /(SCRIPTED_(?:CODEX|OPENCODE_PERMISSION|PI_(?:INTERRUPT|STEER_STOP))_[A-Z_]+)_[0-9a-f]{32}\b/g;
+const LEGACY_SCRIPTED_MARKER = /(SCRIPTED_(?:CLAUDE|OPENCODE_COMPACTION)_[A-Z_]+)_[0-9a-f]{32}\b/g;
 const REPLY_TYPES = new Set([
   'chat-subscribed', 'chat-reload-progress', 'chat-reloaded', 'client-request-error', 'reconnect-state', 'ws-pong',
 ]);
@@ -42,9 +43,8 @@ const REPLY_TYPES = new Set([
 export function aliasTraceFixture(kind: FixtureAliasKind, literal: string, ...otherForms: string[]): void {
   const test = currentTraceTest();
   if (!test || !literal) return;
-  const replacement = traceId(test.ids, kind, literal);
   for (const form of [literal, ...otherForms]) {
-    test.fixtureAliases.set(form, { kind, literal: form, replacement });
+    test.fixtureAliases.set(form, { kind, literal: form, replacement: traceId(test.ids, kind, form) });
   }
 }
 
@@ -68,7 +68,8 @@ function traceNormalization(test: TraceTest, value: Json, origin: string, token:
     if (Math.abs(Number(id) / 1000 - now.getTime()) < 3_600_000) carried.set(id, traceId(test.ids, 'chatId', id));
   }
   for (const [id] of text.matchAll(FIXTURE_PROVIDER)) carried.set(id, traceId(test.ids, 'providerId', id));
-  for (const [marker, label] of text.matchAll(SCRIPTED_MARKER)) carried.set(marker, `${label}_{{marker}}`);
+  for (const [marker, label] of text.matchAll(SCRIPTED_MARKER)) carried.set(marker, `${label}_${traceId(test.ids, 'marker', marker)}`);
+  for (const [marker, label] of text.matchAll(LEGACY_SCRIPTED_MARKER)) carried.set(marker, `${label}_{{marker}}`);
   const localDay = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
   const days = [...new Set([now.toISOString().slice(0, 10), localDay])].map((day) => [day, '{{today}}'] as const);
   return { carried: [...carried].sort(([left], [right]) => right.length - left.length), days, fixtureAliases: [...test.fixtureAliases.values()] };
@@ -186,7 +187,7 @@ export class ClientTrace {
       const extra = traceNormalization(test, raw, this.origin, this.token, now);
       const value = normalizeValue(raw, extra);
       if (!replyTest && test.suite === OPENCODE_PERMISSIONS_SUITE) aliasOpenCodePermissionIds(value, test.ids);
-      if (!replyTest && test.readlineMarkers.size) aliasCodexReadlineEchoes(value, test.readlineMarkers);
+      if (!replyTest && test.readlineMarkers.size) aliasCodexReadlineEchoes(value, test.readlineMarkers, test.ids);
       if (!replyTest && type.startsWith('terminal-')) normalizeTerminalBroadcast(test, raw, value);
       const normalizedChat = chatId === null ? null : normalizeValue(chatId, extra) as string;
       write(this.directory, test, replyTest
