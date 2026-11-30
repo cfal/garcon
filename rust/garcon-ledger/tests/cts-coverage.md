@@ -20,7 +20,7 @@ not Rust unit tests. A manifest covers captured calls, not the full source file.
 The catalog defines 170 atomic requirements, 15 accepted-loss requirements,
 and 10 test-quality requirements. Its 15 stabilization risks are aliases, not
 additional obligations. The baseline had 37 covered, 121 partial, and 37
-missing requirements. The current map has 58 covered, 112 partial, and 25 missing.
+missing requirements. The current map has 59 covered, 111 partial, and 25 missing.
 
 The original ledger service file has 39 test declarations, seven with a
 `TLV5-` case ID (47 effective cases after expanding its three `it.each`
@@ -156,7 +156,7 @@ are not promoted by adding a ledger unit test.
 | [`TLV5-CHAT-ROW.04`](../../../docs/transcript-ledger-v5-cts.md#L460) | partial | [`notifies_once_for_a_fresh_chat_row_and_not_for_its_exact_retry`](../../garcon-ledger/tests/storage/service.rs#L286); [`chat-transcript-seeded`](../../parity/golden/chat-transcript-seeded.json) (`reject-stale-write`); [`tlv5_chat_row_04_reload_interleaving_core_unit_01_holds_the_shared_mutation_lock_through_reload_cleanup`](storage/reload.rs) | View checks and a held Reload that retains the shared lock through reservation release. The competing mutation is a direct lock probe, not a mounted chat-row route. |
 | [`TLV5-CHAT-ROW.05`](../../../docs/transcript-ledger-v5-cts.md#L461) | covered | [`garcon-cli-add-row.test.ts:153`](../../../integration-tests/tests/server/garcon-cli-add-row.test.ts#L153); [`chat-transcript-seeded`](../../parity/golden/chat-transcript-seeded.json) | Black-box command plus exact addressed HTTP and replay data. |
 | [`TLV5-CHAT-ROW.06`](../../../docs/transcript-ledger-v5-cts.md#L462) | missing | - | No native-run Chromium evidence located; unchanged frontend tests cover client behavior only. |
-| [`TLV5-CHAT-ROW.07`](../../../docs/transcript-ledger-v5-cts.md#L463) | partial | [`share_transforms_match_the_recorded_bun_bytes`](../../garcon-chats/tests/share_cases.rs#L117); [`share_artifacts_match_bun_on_ledgers_from_both_writers`](../../garcon-chats/tests/shares.rs) | Public snapshot and artifact bytes; a single exact all-fields provenance assertion after publish was not located. |
+| [`TLV5-CHAT-ROW.07`](../../../docs/transcript-ledger-v5-cts.md#L463) | covered | [`tlv5_chat_row_07_preserves_the_exact_published_cli_row_and_its_origin`](../../garcon-chats/tests/shares.rs); [`share_transforms_match_the_recorded_bun_bytes`](../../garcon-chats/tests/share_cases.rs#L117) | Reopened share, without its source ledger, retains the exact row content, title, format, disclosure and custom presentation; the stored origin identifies the source view and ordinal and the text artifact retains the CLI role. |
 
 ## Genesis Adoption
 
