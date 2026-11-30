@@ -357,7 +357,10 @@ async fn re_raises_a_recorded_execution_failure_instead_of_a_projection_error() 
         record_failure(f, "PROVIDER_FAILURE", "the provider failed").await;
         let commands = &f.controller.chats().fork_handoff.continuation;
         let error = commands
-            .submit(parse_self_handoff_run_command_request(&input()).unwrap(), None)
+            .submit(
+                parse_self_handoff_run_command_request(&input()).unwrap(),
+                None,
+            )
             .await
             .unwrap_err();
         let error = error.downcast_ref::<CommandValidationError>().unwrap();
@@ -397,7 +400,10 @@ fn preseed_target_metadata(f: &Fixture) {
 async fn fails_while_inheriting_the_source_metadata(f: &Fixture) {
     let commands = &f.controller.chats().fork_handoff.continuation;
     let error = commands
-        .submit(parse_self_handoff_run_command_request(&input()).unwrap(), None)
+        .submit(
+            parse_self_handoff_run_command_request(&input()).unwrap(),
+            None,
+        )
         .await
         .unwrap_err();
     assert_eq!(
