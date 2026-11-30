@@ -1,9 +1,9 @@
-use std::cell::Cell;
+use std::{cell::Cell, collections::BTreeMap};
 
 use futures::future::LocalBoxFuture;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
-    executor_disconnect::as_agent_call_error,
+    executor_disconnect::{as_agent_call_error, as_agent_integration_error},
 };
 use garcon_chats::carryover::{
     context::CreateCarriedContextInput,
@@ -13,7 +13,7 @@ use garcon_contract::{
     agent_execution::AgentEndpointSelection,
     api_providers::ApiProtocol,
     chat_modes::{PermissionMode, ThinkingMode},
-    chat_types::UserMessage,
+    chat_types::{AssistantMessage, ChatMessage, UserMessage},
     error_codes::ErrorCode,
     preambles::{
         ChatPreambleSelection, PendingPreambleBoundary, Preamble, PreambleDefinition,
@@ -26,6 +26,7 @@ use garcon_execution::{
     file_mentions_port::ResolveFileMentions,
     runtime_router::{
         LaunchContext, RegisteredTurnRunner, RegisteredTurnRunnerOptions, RuntimeTranscriptLedger,
+        SingleQueryOptions, SingleQueryService,
     },
     session_types::{
         CompactSessionOptions, ContextPreparationPhase, RunAgentTurnOptions, StartSessionOptions,
@@ -33,21 +34,26 @@ use garcon_execution::{
     types::{AgentTurnRunnerPort, ExecutionOperationResult},
 };
 use garcon_interface::{
-    errors::{AgentCallError, AgentDeliveryOutcome},
+    errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+    },
     execution::AgentExecutionAdmission,
     execution_v5::{AgentExecutionContextV5, AgentExecutionKind},
     producer::{
-        AgentLaunchOutcome, AgentProducerControlEvent, AgentProducerEvent,
-        AgentProducerNotificationEvent, AgentRunFailureDetail, AgentRunOutcome,
+        AgentEstablishedSession, AgentLaunchOutcome, AgentProducedRow, AgentProducerControlEvent,
+        AgentProducerEvent, AgentProducerNotificationEvent, AgentRunFailureDetail, AgentRunOutcome,
     },
     resources::create_agent_resource_ref,
-    services::{AgentCompaction, AgentEndpoints, AgentLiteralExecution},
+    services::{
+        AgentCompaction, AgentEndpoints, AgentLiteralExecution, AgentSingleQuery,
+        AgentSingleQueryRequest,
+    },
 };
 use garcon_js::OptionalNullable;
 use garcon_ledger::{
     contracts::{
-        LedgerRowData, LedgerUserInputDetail, RunOrigin, RunOutcome, TranscriptView,
-        TranscriptViewId, transcript_view_id,
+        LedgerNoticeDetail, LedgerRowData, LedgerUserInputDetail, RunOrigin, RunOutcome,
+        TranscriptView, TranscriptViewId, transcript_view_id,
     },
     service::{AppendInput, TranscriptLedgerService, TranscriptNoticeInput},
     sqlite_operations::LedgerResult,
@@ -70,14 +76,36 @@ struct Peer {
     launch_entered: tokio::sync::Notify,
     release_launch: tokio::sync::Notify,
     revoke_on_bind: Option<Rc<ApiProviderAssignmentStore>>,
+    executor: &'static str,
+    closed: RefCell<Vec<AgentProducerBinding>>,
+    close_done: tokio::sync::Notify,
 }
+
+const OTHER_EXECUTOR: &str = "22222222-2222-4222-8222-222222222222";
+const LOCAL_CHAT: &str = "1783725900000201";
+const OTHER_CHAT: &str = "1783725900000202";
 
 type NotificationListener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 
 impl Peer {
+    fn new(executor: &'static str, scenario: &str, effects: Effects) -> Self {
+        Self {
+            scenario: scenario.into(),
+            executor,
+            effects,
+            binding: RefCell::default(),
+            closed: RefCell::default(),
+            listener: RefCell::default(),
+            launch_entered: tokio::sync::Notify::new(),
+            release_launch: tokio::sync::Notify::new(),
+            revoke_on_bind: None,
+            close_done: tokio::sync::Notify::new(),
+        }
+    }
+
     fn scope(&self) -> AgentResourceScope {
         AgentResourceScope {
-            executor_id: REMOTE.into(),
+            executor_id: self.executor.into(),
             instance_id: "instance".into(),
             integration_id: "test".into(),
         }
@@ -145,10 +173,26 @@ impl AgentExecutionV5 for Peer {
                 .borrow_mut()
                 .push(json!(["seed", request.carried_context]));
         }
+        let binding = request.context.producer_binding.clone();
         let result = self.launch("start", request.context, &request.prompt, None, options);
-        if self.scenario == "launch-interrupted" {
+        if matches!(
+            self.scenario.as_str(),
+            "launch-interrupted" | "routing-lost"
+        ) {
             self.launch_entered.notify_one();
             self.release_launch.notified().await;
+        }
+        if self.scenario == "routing-lost" && self.closed.borrow().contains(&binding) {
+            self.effects
+                .borrow_mut()
+                .push(json!(["abort", "handle", self.executor]));
+            return Err(AgentIntegrationError::new(
+                AgentIntegrationErrorCode::STALE_RESOURCE,
+                "Producer binding has closed",
+                false,
+                None,
+            )
+            .into());
         }
         result
     }
@@ -189,7 +233,8 @@ impl AgentExecutionV5 for Peer {
         if matches!(
             self.scenario.as_str(),
             "launch-interrupted" | "launch-lost-adopted" | "launch-lost-stopped"
-        ) {
+        ) || self.scenario.starts_with("routing-")
+        {
             self.effects
                 .borrow_mut()
                 .push(json!(["abort", handle.id, handle.scope.executor_id]));
@@ -240,6 +285,19 @@ impl AgentEndpoints for Peer {
 }
 
 #[async_trait(?Send)]
+impl AgentSingleQuery for Peer {
+    async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
+        self.effects
+            .borrow_mut()
+            .push(json!(["query", request.prompt]));
+        Ok(self.executor.into())
+    }
+    fn runs_tools_without_permission(&self) -> bool {
+        false
+    }
+}
+
+#[async_trait(?Send)]
 impl AgentProducers for Peer {
     fn scope(&self) -> ExecutorResult<AgentResourceScope> {
         Ok(self.scope())
@@ -273,15 +331,58 @@ impl AgentProducers for Peer {
     }
     async fn close(
         &self,
-        _: AgentProducerBinding,
+        binding: AgentProducerBinding,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
+        self.closed.borrow_mut().push(binding);
+        self.close_done.notify_one();
         Ok(())
     }
     fn detach(&self, _: AgentProducerBinding) {}
     fn subscribe(&self, listener: Rc<NotificationListener>) -> Box<dyn Fn()> {
         self.listener.replace(Some(listener));
         Box::new(|| {})
+    }
+}
+
+struct RoutingDirectory {
+    integrations: BTreeMap<&'static str, Rc<AgentIntegration>>,
+    other_ready: Cell<bool>,
+}
+
+impl ExecutionIntegrationDirectory for RoutingDirectory {
+    fn require_integration(
+        &self,
+        target: &AgentExecutionTarget,
+    ) -> ExecutorResult<Rc<AgentIntegration>> {
+        if self.is_ready(&target.executor_id)
+            && let Some(integration) = self.known_integration(target)
+        {
+            return Ok(integration);
+        }
+        Err(DomainError::new(
+            ErrorCode::EXECUTOR_UNAVAILABLE,
+            "Executor is unavailable",
+            503,
+            true,
+        )
+        .into())
+    }
+    fn known_integration(&self, target: &AgentExecutionTarget) -> Option<Rc<AgentIntegration>> {
+        (target.agent_id == "test")
+            .then(|| self.integrations.get(target.executor_id.as_str()).cloned())
+            .flatten()
+    }
+    fn integrations_for(&self, executor: &str) -> ExecutorResult<Vec<Rc<AgentIntegration>>> {
+        self.require_integration(&AgentExecutionTarget {
+            executor_id: executor.into(),
+            agent_id: "test".into(),
+        })
+        .map(|integration| vec![integration])
+    }
+    fn is_ready(&self, executor: &str) -> bool {
+        self.integrations.contains_key(executor)
+            && (executor != OTHER_EXECUTOR || self.other_ready.get())
     }
 }
 
@@ -339,6 +440,19 @@ fn native_fixture() -> AgentNativeSessionRef {
         owner_id: "test".into(),
         schema_version: 1,
         value: Opaque::from_value(json!({"id":"native-session"})),
+    }
+}
+
+fn assistant_rows(content: &str) -> AgentProducerEvent {
+    AgentProducerEvent::Rows {
+        rows: vec![AgentProducedRow {
+            message: ChatMessage::Assistant(AssistantMessage {
+                timestamp: "2026-01-01T00:00:00.000Z".into(),
+                content: content.into(),
+                questions: None,
+            }),
+            provider_meta: None,
+        }],
     }
 }
 
@@ -513,6 +627,7 @@ async fn trace(scenario: &str) -> Value {
     entry.entry.agent_ownership_epoch = "epoch-a".into();
     entry.entry.executor_id = OptionalNullable::some(REMOTE.into());
     let compact = scenario.starts_with("compact");
+    let routed = scenario.starts_with("routing-");
     let revoke_on_bind = scenario.contains("-revoke-on-bind");
     let omitted_resume_options = scenario == "resume-options-omitted";
     if scenario.starts_with("resume")
@@ -571,6 +686,50 @@ async fn trace(scenario: &str) -> Value {
         store.clone(),
         Default::default(),
     ));
+    let other_peers = routed.then(|| {
+        [
+            (
+                LOCAL_CHAT,
+                Rc::new(Peer::new("local", "routing-normal", Effects::default())),
+            ),
+            (
+                OTHER_CHAT,
+                Rc::new(Peer::new(
+                    OTHER_EXECUTOR,
+                    "routing-normal",
+                    Effects::default(),
+                )),
+            ),
+        ]
+    });
+    if let Some(peers) = &other_peers {
+        for (chat, peer) in peers {
+            let mut entry = NewChatRegistryEntry::new(
+                parse_chat_id(&json!(chat)).unwrap(),
+                "test".into(),
+                "saved".into(),
+                "/project".into(),
+                ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids: vec![],
+                },
+            );
+            if peer.executor != "local" {
+                entry.entry.executor_id = OptionalNullable::some(peer.executor.into());
+            }
+            chats.add_chat(entry).unwrap();
+            store
+                .initialize_current_view(
+                    chat,
+                    InitializeViewInput {
+                        view_id: Some(transcript_view_id(chat).unwrap()),
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .unwrap();
+        }
+    }
     let private_preamble = scenario.starts_with("seed-private-");
     if private_preamble {
         let stamp = "2026-01-01T00:00:00.000Z";
@@ -619,15 +778,9 @@ async fn trace(scenario: &str) -> Value {
             .unwrap();
     }
     let effects = Effects::default();
-    let peer = Rc::new(Peer {
-        scenario: scenario.into(),
-        effects: effects.clone(),
-        binding: RefCell::default(),
-        listener: RefCell::default(),
-        launch_entered: tokio::sync::Notify::new(),
-        release_launch: tokio::sync::Notify::new(),
-        revoke_on_bind: revoke_on_bind.then(|| assignments.clone()),
-    });
+    let mut peer = Peer::new(REMOTE, scenario, effects.clone());
+    peer.revoke_on_bind = revoke_on_bind.then(|| assignments.clone());
+    let peer = Rc::new(peer);
     let admission_signal = CancellationToken::new();
     let setup = Rc::new(Setup {
         peer: peer.clone(),
@@ -641,6 +794,9 @@ async fn trace(scenario: &str) -> Value {
         let integration = Rc::get_mut(&mut integration).unwrap();
         integration.producers = peer.clone();
         integration.execution = peer.clone();
+        if routed {
+            integration.single_query = Some(peer.clone());
+        }
         if compact && scenario != "compact-unsupported" {
             integration.compaction = Some(peer.clone());
         }
@@ -668,7 +824,25 @@ async fn trace(scenario: &str) -> Value {
             });
         }
     }
-    let directory = Rc::new(AgentDirectory::new(Rc::new(DirectoryFixture(integration))));
+    let routing = other_peers.as_ref().map(|peers| {
+        let mut integrations = BTreeMap::from([(REMOTE, integration.clone())]);
+        for (_, peer) in peers {
+            let mut other = Rc::into_inner(fixture_integration(None, None, None)).unwrap();
+            other.execution = peer.clone();
+            other.producers = peer.clone();
+            other.single_query = Some(peer.clone());
+            integrations.insert(peer.executor, Rc::new(other));
+        }
+        Rc::new(RoutingDirectory {
+            integrations,
+            other_ready: Cell::new(true),
+        })
+    });
+    let integrations: Rc<dyn ExecutionIntegrationDirectory> = match &routing {
+        Some(routing) => routing.clone(),
+        None => Rc::new(DirectoryFixture(integration)),
+    };
+    let directory = Rc::new(AgentDirectory::new(integrations));
     let logger = Rc::new(create_logger("test"));
     let handoff_pending = Rc::new(std::cell::Cell::new(scenario == "handoff-pending"));
     let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
@@ -686,17 +860,18 @@ async fn trace(scenario: &str) -> Value {
         }),
         logger: logger.clone(),
     }));
-    let _commits = (scenario == "resume-late-after-loss" || scenario.ends_with("-binding-unknown"))
-        .then(|| {
-            let commands = Rc::new(
-                CommandLedger::new(
-                    CommandLedgerOptions::default(),
-                    Rc::new(garcon_js::SystemClock),
-                )
-                .unwrap(),
-            );
-            registry.bind_transcript_commits(&ledger, commands)
-        });
+    let _commits =
+        (scenario == "resume-late-after-loss" || scenario.ends_with("-binding-unknown") || routed)
+            .then(|| {
+                let commands = Rc::new(
+                    CommandLedger::new(
+                        CommandLedgerOptions::default(),
+                        Rc::new(garcon_js::SystemClock),
+                    )
+                    .unwrap(),
+                );
+                registry.bind_transcript_commits(&ledger, commands)
+            });
     let access = ApiProviderAccess::new(
         ApiProviderStore::open(path, Rc::new(garcon_js::SystemClock))
             .await
@@ -704,24 +879,25 @@ async fn trace(scenario: &str) -> Value {
         assignments.clone(),
         Rc::new(|id| id == REMOTE),
     );
+    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+        access,
+        Rc::new(move |_, _| {
+            if revoke_on_bind {
+                vec![ApiProtocol::OpenAiCompatible]
+            } else {
+                vec![]
+            }
+        }),
+    ));
     let runner = RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
         chats: chats.clone(),
-        directory,
+        directory: directory.clone(),
         registry: registry.clone(),
         ledger: ledger.clone(),
         store: store.clone(),
         file_mentions: setup.clone(),
         adoption: setup.clone(),
-        endpoints: Rc::new(ApiProviderEndpointResolver::new(
-            access,
-            Rc::new(move |_, _| {
-                if revoke_on_bind {
-                    vec![ApiProtocol::OpenAiCompatible]
-                } else {
-                    vec![]
-                }
-            }),
-        )),
+        endpoints: endpoints.clone(),
         context: setup,
         max_sessions: if scenario == "session-limit" {
             1.0
@@ -766,6 +942,21 @@ async fn trace(scenario: &str) -> Value {
             },
         )
     };
+    if routed {
+        for chat in [LOCAL_CHAT, OTHER_CHAT] {
+            runner
+                .run_agent_turn(
+                    chat,
+                    "synthetic prompt",
+                    RunAgentTurnOptions {
+                        turn_id: Some(format!("run-{chat}")),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+        }
+    }
     let result = if compact {
         runner
             .compact_session(
@@ -818,6 +1009,31 @@ async fn trace(scenario: &str) -> Value {
                 },
             )
             .await
+    } else if scenario == "routing-lost" {
+        let (result, ()) = tokio::join!(launch(), async {
+            peer.launch_entered.notified().await;
+            let retired = peer.binding.borrow().clone().unwrap();
+            registry.execution_session_lost(REMOTE);
+            assert!(!registry.is_chat_running(CHAT));
+            peer.emit(AgentProducerNotificationEvent::Provider(
+                AgentProducerEvent::Session {
+                    session: AgentEstablishedSession {
+                        agent_session_id: "stale-session".into(),
+                        native_session: None,
+                        native_seed_receipt: None,
+                    },
+                },
+            ));
+            peer.close_done.notified().await;
+            assert!(peer.closed.borrow().contains(&retired));
+            peer.release_launch.notify_one();
+        });
+        let error = as_agent_integration_error(result.as_ref().unwrap_err().as_ref()).unwrap();
+        assert_eq!(error.code, AgentIntegrationErrorCode::STALE_RESOURCE);
+        assert!(store.current_session(CHAT).unwrap().is_none());
+        assert!(registry.is_chat_running(LOCAL_CHAT));
+        assert!(registry.is_chat_running(OTHER_CHAT));
+        result
     } else if scenario == "resume-late-after-loss" {
         let (result, ()) = tokio::join!(launch(), async {
             peer.launch_entered.notified().await;
@@ -896,6 +1112,136 @@ async fn trace(scenario: &str) -> Value {
         assert_eq!(error.status, 409);
         assert!(!assignments.allows(REMOTE, "acme").unwrap());
         assert!(!registry.is_chat_running(CHAT));
+    }
+    if scenario == "routing-normal" {
+        let peers = other_peers.as_ref().unwrap();
+        let operations = |peer: &Peer, operation: &str| {
+            peer.effects
+                .borrow()
+                .iter()
+                .filter(|row| row[0] == operation)
+                .count()
+        };
+        for target in [&peers[0].1, &peer, &peers[1].1] {
+            assert_eq!(operations(target, "start"), 1);
+        }
+        let expansions: Vec<_> = effects
+            .borrow()
+            .iter()
+            .filter(|row| row[0] == "files")
+            .map(|row| row[3].as_str().unwrap_or("local").to_owned())
+            .collect();
+        assert_eq!(expansions, ["local", OTHER_EXECUTOR, REMOTE]);
+        assert!(registry.runtime_sessions().abort_session(CHAT).unwrap());
+        assert!(!registry.is_chat_running(CHAT));
+        assert!(registry.is_chat_running(LOCAL_CHAT) && registry.is_chat_running(OTHER_CHAT));
+        assert_eq!(operations(&peer, "abort"), 1);
+        assert_eq!(operations(&peers[0].1, "abort"), 0);
+        assert_eq!(operations(&peers[1].1, "abort"), 0);
+
+        let service = SingleQueryService {
+            directory,
+            endpoints,
+        };
+        let options = SingleQueryOptions {
+            agent_id: "test",
+            executor_id: Some(OTHER_EXECUTOR),
+            model: Some("saved"),
+            thinking_mode: None,
+            timeout_ms: None,
+            api_provider_id: None,
+            model_endpoint_id: None,
+            agent_settings: None,
+            signal: None,
+        };
+        assert_eq!(
+            service.run("synthetic query", &options).await.unwrap(),
+            OTHER_EXECUTOR
+        );
+        routing.as_ref().unwrap().other_ready.set(false);
+        let error = service.run("synthetic query", &options).await.unwrap_err();
+        assert_eq!(
+            as_domain_error(error.as_ref()).unwrap().code,
+            ErrorCode::EXECUTOR_UNAVAILABLE
+        );
+        assert_eq!(operations(&peer, "query"), 0);
+        assert_eq!(operations(&peers[0].1, "query"), 0);
+        assert_eq!(operations(&peers[1].1, "query"), 1);
+    }
+    if scenario.starts_with("publication-gap-") {
+        let stopped = scenario.ends_with("-stopped");
+        assert!(result.is_ok());
+        let lease = registry.runtime_sessions().producer(CHAT).unwrap();
+        if stopped {
+            assert!(registry.runtime_sessions().abort_session(CHAT).unwrap());
+        }
+        let gap = || {
+            peer.emit(AgentProducerNotificationEvent::Control(
+                AgentProducerControlEvent::PublicationGap,
+            ))
+        };
+        gap();
+        peer.emit(AgentProducerNotificationEvent::Provider(assistant_rows(
+            "Late output",
+        )));
+        let rows = store.current_rows(CHAT).unwrap();
+        assert_eq!(
+            rows.iter()
+                .filter(|row| matches!(&row.data, LedgerRowData::Notice { .. }))
+                .count(),
+            1
+        );
+        assert!(rows.iter().any(|row| matches!(&row.data, LedgerRowData::Notice {
+            message, detail: LedgerNoticeDetail::Other(detail)
+        } if message.contains("Reload from native history") && detail.as_value() == &json!({"type":"publication-gap", "title":"Output not delivered"}))));
+        assert!(
+            matches!(&rows.last().unwrap().data, LedgerRowData::ProviderRow { message: ChatMessage::Assistant(message) } if message.content == "Late output")
+        );
+        assert_eq!(registry.is_chat_running(CHAT), !stopped);
+        lease.close().unwrap();
+        gap();
+        assert_eq!(store.current_rows(CHAT).unwrap(), rows);
+    }
+    if scenario.starts_with("routing-publication-") {
+        let peers = other_peers.as_ref().unwrap();
+        let lease = registry.runtime_sessions().producer(CHAT).unwrap();
+        let db =
+            rusqlite::Connection::open(root.path().join("ledger").join(CHAT).join("ledger.sqlite"))
+                .unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER reject_publication BEFORE INSERT ON transcript_rows
+            BEGIN SELECT RAISE(FAIL, 'synthetic publication failure'); END",
+        )
+        .unwrap();
+        drop(db);
+        let event = if scenario.ends_with("-rows") {
+            assistant_rows("Undelivered response")
+        } else {
+            AgentProducerEvent::RunEnded {
+                run_id: "synthetic-turn".into(),
+                outcome: AgentRunOutcome::Finished {
+                    final_response: None,
+                },
+                working_directory: None,
+            }
+        };
+        peer.emit(AgentProducerNotificationEvent::Provider(event));
+        ledger.drain_commit_notifications().await;
+        assert!(lease.closed());
+        assert!(!registry.is_chat_running(CHAT));
+        assert!(registry.is_chat_running(LOCAL_CHAT) && registry.is_chat_running(OTHER_CHAT));
+        assert!(store.current_rows(CHAT).unwrap().is_empty());
+        assert_eq!(
+            effects
+                .borrow()
+                .iter()
+                .filter(|row| row[0] == "abort")
+                .collect::<Vec<_>>(),
+            [&json!(["abort", "handle", REMOTE])]
+        );
+        for (_, peer) in peers {
+            assert!(!peer.effects.borrow().iter().any(|row| row[0] == "abort"));
+        }
     }
     if scenario.contains("-unknown-loss") {
         assert!(result.is_ok());
@@ -1493,6 +1839,52 @@ async fn fences_a_start_reply_and_producer_event_arriving_after_terminal_session
     assert!(result["error"].is_null(), "{result}");
     assert_eq!(result["terminal"]["code"], "OUTCOME_UNKNOWN", "{result}");
     assert_eq!(result["active"], "successor", "{result}");
+}
+
+#[tokio::test]
+async fn same_agent_execution_expansion_stop_and_one_shot_queries_resolve_the_selected_executor() {
+    let result = LocalSet::new().run_until(trace("routing-normal")).await;
+    assert!(result["error"].is_null(), "{result}");
+}
+
+#[tokio::test]
+async fn executor_loss_settles_its_pending_launch_and_fences_its_producer_without_disturbing_other_executors()
+ {
+    let result = LocalSet::new()
+        .run_until(tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            trace("routing-lost"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(result["terminal"]["code"], "OUTCOME_UNKNOWN", "{result}");
+    assert!(result["active"].is_null(), "{result}");
+}
+
+#[tokio::test]
+async fn a_rejected_rows_or_run_ended_publication_aborts_only_its_captured_execution() {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in ["routing-publication-rows", "routing-publication-run-ended"] {
+                let result = trace(scenario).await;
+                assert!(result["error"].is_null(), "{result}");
+                assert!(result["active"].is_null(), "{result}");
+                assert!(result["terminal"].is_null(), "{result}");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_remote_delivery_gap_records_a_notice_while_the_run_is_active_or_stopped() {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in ["publication-gap-active", "publication-gap-stopped"] {
+                let result = trace(scenario).await;
+                assert!(result["error"].is_null(), "{result}");
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
