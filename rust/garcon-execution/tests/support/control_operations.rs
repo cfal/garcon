@@ -261,6 +261,7 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.create_steer(
                     chat,
                     &typed::<String>(arg)?,
+                    None,
                     &typed(&step[3])?,
                     &submission(&step[4])?,
                 )
@@ -913,11 +914,11 @@ async fn queues_a_steer_ahead_of_queued_turns_and_publishes_it_once() {
         excluded_resend_ordinals: None,
     };
     let first = ops
-        .create_steer("chat", "guidance", &command, &submission)
+        .create_steer("chat", "guidance", None, &command, &submission)
         .await
         .unwrap();
     let duplicate = ops
-        .create_steer("chat", "guidance", &command, &submission)
+        .create_steer("chat", "guidance", None, &command, &submission)
         .await
         .unwrap();
     assert!(!first.duplicate);
