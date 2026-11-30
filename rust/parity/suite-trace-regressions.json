@@ -123,23 +123,6 @@
         "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
         "expected": "\"working\"",
         "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
-        "test": "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers",
-        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"]",
-        "expected": "6 items",
-        "actual": "7 items: [{\"type\":\"chat-processing-updated\",\"chat\":\"{{chatId2}}\",\"detail\":\"running\"},{\"type\":\"chat-processing-updated\",\"chat\":...",
-        "note": "duplicate processing publication: a second idle phase after agent-run-failed"
-      },
-      {
-        "suite": "integration-tests/tests/server/openai-responses-chat-lifecycle.test.ts",
-        "test": "OpenAI Responses chat lifecycle > rejects Responses failures without persisting partial assistant output",
-        "path": "$.chatOrder.processing[\"1\"][\"{{chatId4}}\"][1].detail",
-        "expected": "\"running\"",
-        "actual": "null",
-        "intermittent": true,
-        "note": "duplicate processing publication: a second idle phase after agent-run-failed; intermittent, matched four of four remote runs when re-recorded"
       }
     ],
     "worker-dials": [
@@ -201,24 +184,6 @@
         "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
         "expected": "\"working\"",
         "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
-        "test": "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers",
-        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"]",
-        "expected": "6 items",
-        "actual": "7 items: [{\"type\":\"chat-processing-updated\",\"chat\":\"{{chatId2}}\",\"detail\":\"running\"},{\"type\":\"chat-processing-updated\",\"chat\":...",
-        "intermittent": true,
-        "note": "duplicate processing publication: a second idle phase after agent-run-failed"
-      },
-      {
-        "suite": "integration-tests/tests/server/openai-responses-chat-lifecycle.test.ts",
-        "test": "OpenAI Responses chat lifecycle > rejects Responses failures without persisting partial assistant output",
-        "path": "$.chatOrder.processing[\"1\"][\"{{chatId3}}\"][1].detail",
-        "expected": "\"running\"",
-        "actual": "null",
-        "intermittent": true,
-        "note": "duplicate processing publication: a second idle phase after agent-run-failed; intermittent, matched four of four remote runs when re-recorded"
       }
     ]
   }
