@@ -31,6 +31,8 @@ impl TrackedTasks {
     /// in the prefix degrades to a local hop without polling the I/O driver, and a panic in the
     /// prefix unwinds into the caller instead of resolving the handle to an error.
     /// Like [`spawn_started`], this must not be called while holding a RefCell borrow.
+    /// The inline poll can pass a synchronous Rust await; use
+    /// [`crate::event_loop::microtask_hop`] at the original's first await boundary in that case.
     pub fn spawn_started<F: Future + 'static>(&self, task: F) -> JoinHandle<Option<F::Output>>
     where
         F::Output: 'static,

@@ -16,7 +16,7 @@ then `DECISIONS.md`, `RULES.md`, and `GLOSSARY.md`.
 | --- | --- | --- |
 | front-door | done | ADR-001, ADR-007. Replays 683/683 with every unit sent to the original. |
 | static-assets | done | ADR-004, ADR-005, ADR-011. 120 cases native; 683/683 pass. Kill switch `GARCON_RS_UNIT_STATIC_ASSETS`. |
-| native controller | routes complete | ADR-012. Every route answers natively; native replay 12,774/12,774 with no fallback (`rust/parity/replay-report-native.md`). The lift waits for the suites under the Rust controller and the user's review of the known differences. |
+| native controller | routes complete | ADR-012. Every route answers natively; [native replay](parity/replay-report-native.md) at `8db83bdf9` matches 13,385/13,385 cases and 127/127 disk snapshots with no fallback. The lift waits for the suites under the Rust controller and the user's review of the known differences. |
 
 The [Transcript Ledger V5 conformance map](garcon-ledger/tests/cts-coverage.md)
 has 165 covered, 32 partial, and 0 missing requirements (197 total).
@@ -360,6 +360,30 @@ history. The nesting regression was fixed in `3086610d8`. No shared failures
 or incomplete runs; three Bun-preload-only cases per lane were listed with
 their native counterparts. The [lift gate](#lift-gate) tracks the current run.
 
+### Verification limits
+
+- **WebSocket receive order.** The [default projection](parity/src/traces.ts)
+  compares broadcast payloads in order within each `(socket, chat, type)`
+  group. Its separate cross-type order per socket and chat covers only
+  `chat-messages`, `chat-processing-updated`, `chat-session-stopped`,
+  `agent-run-finished`, and `agent-run-failed`. It missed native
+  `chat-session-created` arriving after, rather than before, the second
+  processing/activity pair in the Local preamble trace. The harness's
+  [opt-in receive-order projection](https://github.com/cfal/garcon/commit/458d54ebcf1a07a68e59c596ffda0e9420bd4505)
+  compares received broadcasts and correlated replies on each socket; goldens
+  must opt in. Rollout is in progress; neither projection orders across sockets.
+- **First-await ordering sweep.** An eager poll runs Bun's synchronous prefix
+  only, stopping at the first `await` in the call chain. If the Rust operand
+  can be ready, keep the [boundary](RULES.md#concurrency-adr-017) with
+  `microtask_hop`; it is not atomic against I/O under backlog. `8db83bdf9`
+  includes direct admission, per-chat control loads and the cached Pi runtime
+  hop. The integration follow-up through `04c921e55` covers terminals, the
+  abandoned-launch abort, Codex, CLI updates, Factory and Antigravity, plus
+  the cooperative-budget fix. Foundation `319880da9` gates the store and
+  HTTP route conversions. The sweep is not complete: site 62 settings
+  publication remains an open remote trace regression; the inline-start
+  experiment kept all three frames in 12/12 runs on each dial lane.
+
 ## Decision index
 
 | ADR | Decision |
@@ -411,8 +435,8 @@ lift waits for all of the following, with artifacts committed under
 | Native replay of every recorded case without `--allow-unported`, as a required CI job with the report diffed; the Rust-worker interop test and one parallel `cargo test` in CI | link | [Linux parity](../.github/workflows/rust-parity.yml) and [Windows smoke](../.github/workflows/rust-windows.yml) green at [`4a0b2a849`](https://github.com/cfal/garcon/commit/4a0b2a849be57eb3652076137fee45498f456bd3); Windows green again at [`28fddbd60`](https://github.com/cfal/garcon/commit/28fddbd60ec3a59038260648905fef6450caa525). |
 | Suite runner counts failed-in-both, skipped-in-both and in-process (TypeScript-only) files separately, never as equal; outcome reports committed | harness | The [runner](README.md#harness-modes) records paired launches for each required role and keeps noncomparable outcomes separate. The [discovery baseline](parity/evidence/fc6f03f4a5d8b3b433fb47be9dae07a6b2ddac40/README.md) is committed, not a lift result. |
 | All server suite files on three lanes for the Rust controller with the original worker and for the all-Rust stack, plus e2e and Chromium on Local: zero differing; every in-process file has a reviewed Rust counterpart covering each titled scenario | harness, every owner | Evidence run in progress at [`4a0b2a849`](https://github.com/cfal/garcon/commit/4a0b2a849be57eb3652076137fee45498f456bd3); follow-ups planned at [`13d12abb8`](https://github.com/cfal/garcon/commit/13d12abb8ee1b719c928730bcd1a062e6bbad9fd). |
-| Replay compares a workspace and SQLite snapshot after each scenario and supports a restart step; recorded cases for the Git mutation routes and more for the chat execution routes | scenarios | disk snapshots match in all 107 scenarios and 19 scenarios restart on the same directories and read back (native report at f13685b2a); every `/api/v1` route has recorded cases. Limits: snapshots follow a graceful stop, and directory modes and empty directories are not recorded yet (scenarios) |
-| Broadcast traces recorded from the original and compared with the Rust controller on the core suites, goldens committed | harness, foundation, research, agent-acp, agent-pi | The initial 48 Local traces matched. Remote coverage expanded by 14 more suites in both dial directions, with 34 stable goldens per direction ([controller dials](parity/suite-traces/controller-dials), [worker dials](parity/suite-traces/worker-dials)). [Known trace regressions](parity/suite-trace-regressions.json) remain separate. |
+| Replay compares a workspace and SQLite snapshot after each scenario and supports a restart step; recorded cases for the Git mutation routes and more for the chat execution routes | scenarios | Disk snapshots match in all 127 scenarios at `8db83bdf9`; 28 scenarios restart on the same directories. Every `/api/v1` route has recorded cases. Limits: snapshots follow a graceful stop, and directory modes and empty directories are not recorded yet (scenarios). |
+| Broadcast traces recorded from the original and compared with the Rust controller on the core suites, goldens committed | harness, foundation, research, agent-acp, agent-pi | At `8db83bdf9` the inventory has 126 [Local](parity/suite-traces/local), 140 [controller-dials](parity/suite-traces/controller-dials), and 137 [worker-dials](parity/suite-traces/worker-dials) golden test titles, not pass totals. [Open trace regressions](parity/suite-trace-regressions.json) and [verification limits](#verification-limits) are tracked separately. |
 | A disposition table per domain mapping every original unit-test file to its Rust tests, recording, suite, or a reason, with a checker that fails on a missing row; missing reconnect, event-wiring and ledger conformance tests written | agent-codex (checker), every owner | tables cover all 801 original files (7,720 tests) and the checker fails on a missing or duplicated row. The statuses overstate: 304 covered rows admit a gap in their own text and 69 rows are unreviewed (46 in execution). In progress: a `partial` status enforced by the checker, cited tests and suites resolved by the checker (agent-codex), and the missing titles ported by every owner |
 | Mutation sample on ledger, execution, link and stores with every survivor killed or justified | test-warden, owners | first sample at 90669c3ff: viable mutants surviving their own crate's tests: ledger 36 of 165, execution 29 of 127 (coordinator 21 of 43), link 35 of 123, stores 44 of 141. Since then killed by named tests: link 35 of 35, ledger 33 planted variants with one documented as equivalent, stores 18 plus 23 ticket mutations, execution 8 with 21 rows remaining. A rerun of the sample at the current state by the warden is pending |
 | Protocol review gate covers the Rust wire sources; protocol revision equality test; Rust counterpart of the CLI allowlist accounting test | link, interface | done: `scripts/protocol-review-gate.ts` lists the Rust wire sources, `garcon-link/tests/protocol_revision.rs` asserts revision equality, and the garcon-server remote client suite enumerates every `GarconClient` method against `CLI_OPERATIONS`. Residual: the wire source list is fixed, so a new wire module must be added to it |

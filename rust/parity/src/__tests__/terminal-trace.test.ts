@@ -3,7 +3,7 @@ import type { TerminalMetadata, TerminalOutputChunk, TerminalStreamServerMessage
 import type { TraceRecord } from '../trace-sink.js';
 import type { FixtureTraceAlias } from '../trace-literals.js';
 import { traceGroup } from '../trace-unstable.js';
-import { compareTraces, groupTrace } from '../traces.js';
+import { compareTraces, groupTrace, mergeTraces, type Traces } from '../traces.js';
 import type { Json } from '../wildcard.js';
 
 const suite = 'integration-tests/tests/server/executor-terminals.test.ts';
@@ -40,10 +40,19 @@ function trace(...frames: TerminalStreamServerMessage[]) {
   return traceWithAliases([], ...frames);
 }
 
+const legacy = (sample: Traces) => mergeTraces([sample, sample]).golden;
+
 test('compares the same terminal bytes across replay and live output chunkings', () => {
   const original = trace(attached([]), output(1, '$ '), output(2, 'job \u2603\r\n'), status(2));
   const rust = trace(attached([{ sequence: 1, data: '$ ' }]), output(2, 'job '), output(3, '\u2603\r\n'), status(3));
-  expect(compareTraces(original, rust).problems).toEqual([]);
+  expect(compareTraces(legacy(original), rust).problems).toEqual([]);
+  expect(compareTraces(original, rust).problems[0]?.difference.path).toContain('receiveOrder');
+  expect(original.get(suite)?.terminal).toMatchObject({ receiveOrder: { 1: [
+    [null, 'terminal-attached', 'term1', 'running', 'attached'],
+    [null, 'terminal-output', 'term1', 1],
+    [null, 'terminal-output', 'term1', 2],
+    [null, 'terminal-status', 'term1', 'running', 'attached'],
+  ] } });
   expect(original.get(suite)?.terminal).toMatchObject({
     broadcasts: { [traceGroup(null, 'terminal-status')]: { 1: [{ terminal: { outputByteOffset: 11 } }] } },
   });
@@ -60,7 +69,7 @@ test('aliases registered terminal literals after joining chunks without changing
   const rust = traceWithAliases(aliases("'/test/bin/garcon-cli'", '/test/second', 'fixture-fence-2'),
     attached([{ sequence: 1, data: "'/test/bin/garcon" }]), output(2, "-cli' --cwd /test/sec"),
     output(3, 'ond/project\r\nfixture-fence-2\r\n'), status(3));
-  expect(compareTraces(original, rust).problems).toEqual([]);
+  expect(compareTraces(legacy(original), rust).problems).toEqual([]);
   expect(rust.get(suite)?.terminal).toMatchObject({
     broadcasts: { [traceGroup(null, 'terminal-attached')]: { 1: [
       { output: { data: '{{cliExecutable1}} --cwd {{fixtureRoot1}}/project\r\n{{terminalFence1}}\r\n' } },
