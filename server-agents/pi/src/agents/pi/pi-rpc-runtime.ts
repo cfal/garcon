@@ -426,6 +426,7 @@ export class PiRpcRuntime {
     const thinking = mapThinkingMode(request.thinkingMode);
     const proc = Bun.spawn(buildPiRpcSpawnCommand({
       config: this.#config,
+      projectPath: request.projectPath,
       model,
       thinking,
       permissionMode: request.permissionMode,
