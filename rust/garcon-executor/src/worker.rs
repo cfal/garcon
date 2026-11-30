@@ -909,7 +909,7 @@ fn wire_frame(kind: &str, payload: impl Serialize) -> Result<String, serde_json:
         #[serde(flatten)]
         payload: T,
     }
-    serde_json::to_string(&Frame {
+    garcon_js::json::to_string(&Frame {
         r#type: kind,
         payload,
     })

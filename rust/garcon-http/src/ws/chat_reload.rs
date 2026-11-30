@@ -325,7 +325,7 @@ fn send_error(
 }
 
 fn send(peer: &PrimaryPeer, message: &impl Serialize) {
-    match serde_json::to_vec(message) {
+    match garcon_js::json::to_vec(message) {
         Ok(bytes) => {
             peer.send(bytes.into());
         }

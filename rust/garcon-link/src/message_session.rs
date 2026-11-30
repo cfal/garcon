@@ -175,7 +175,7 @@ impl MessageSession {
     }
 
     pub fn offer_bulk_control(self: &Rc<Self>, frame: &BulkConnectionControl) -> bool {
-        let Ok(body) = serde_json::to_string(frame) else {
+        let Ok(body) = garcon_js::json::to_string(frame) else {
             return false;
         };
         let bytes = body.len();

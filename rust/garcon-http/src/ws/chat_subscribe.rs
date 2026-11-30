@@ -152,7 +152,7 @@ fn fit_chat_subscribed_page(
         resend_candidates,
         transient_feed,
     );
-    let full = serde_json::to_vec(&page)?;
+    let full = garcon_js::json::to_vec(&page)?;
     if full.len() <= MAX_TRANSCRIPT_REPLAY_FRAME_BYTES {
         return Ok(Bytes::from(full));
     }
@@ -185,7 +185,7 @@ fn fit_chat_subscribed_page(
             lower = count + 1;
             continue;
         }
-        let bytes = serde_json::to_vec(&page)?;
+        let bytes = garcon_js::json::to_vec(&page)?;
         if bytes.len() <= MAX_TRANSCRIPT_REPLAY_FRAME_BYTES {
             fitted = Some(Bytes::from(bytes));
             lower = count + 1;

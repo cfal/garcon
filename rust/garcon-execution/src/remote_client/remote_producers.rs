@@ -805,7 +805,7 @@ fn decode_event(
             return Err("Invalid launch outcome".into());
         }
     }
-    decode(Some(&Opaque::from_value(value.clone())))
+    decode(Some(&Opaque::from_ref(value)))
 }
 
 fn is_failure_detail(value: &Value) -> bool {

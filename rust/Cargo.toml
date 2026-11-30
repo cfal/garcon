@@ -64,7 +64,7 @@ indexmap = { version = "2", features = ["serde"] }
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
 ryu-js = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value", "unbounded_depth"] }
 sha2 = "0.10"
 tempfile = "3"
 thiserror = "2"

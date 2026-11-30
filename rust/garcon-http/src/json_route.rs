@@ -35,7 +35,7 @@ pub fn json_response(
     status: StatusCode,
     body: &impl Serialize,
 ) -> Result<RouteResponse, serde_json::Error> {
-    let mut response = Response::new(Some(Bytes::from(serde_json::to_vec(body)?)));
+    let mut response = Response::new(Some(Bytes::from(garcon_js::json::to_vec(body)?)));
     *response.status_mut() = status;
     response.headers_mut().insert(
         CONTENT_TYPE,

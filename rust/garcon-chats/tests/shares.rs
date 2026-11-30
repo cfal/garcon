@@ -1,11 +1,18 @@
 use std::{future::ready, path::Path, process::Command, rc::Rc, sync::Arc, time::Duration};
 
 use garcon_chats::{shares::page::SharePage, transcript_rendering::TranscriptRenderingWorker};
-use garcon_contract::{chat_types::parse_chat_message, share_types::SharedChatOrigin};
+use garcon_contract::{
+    chat_types::parse_chat_message,
+    cli_presentation::{CliBodyDisclosure, CliRowFormat},
+    share_types::SharedChatOrigin,
+};
 use garcon_js::clock::ManualClock;
 use garcon_ledger::{
     codec::StoredLedgerRow,
-    contracts::{LedgerRowData, LedgerRowDraft, transcript_view_id},
+    contracts::{
+        AppendChatRowRequest, LedgerCliRowNoticeDetail, LedgerRowData, LedgerRowDraft,
+        transcript_view_id,
+    },
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use garcon_stores::shares::{
@@ -309,6 +316,89 @@ async fn both_stores_read_the_others_artifacts_and_revoke_without_the_ledger() {
     assert_eq!(other["page"]["messages"], json!(selected.messages));
     assert!(store.revoke_share_by_chat_id(CHAT).await.unwrap());
     assert!(store.get_text_path(&token).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn tlv5_chat_row_07_preserves_the_exact_published_cli_row_and_its_origin() {
+    let root = tempfile::tempdir().unwrap();
+    let source = ledger(root.path());
+    let view = transcript_view_id(VIEW).unwrap();
+    source
+        .initialize_current_view(
+            CHAT,
+            InitializeViewInput {
+                view_id: Some(view.clone()),
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .unwrap();
+    let content = "  **Synthetic custom.**\nSecond line.\n";
+    let presentation = json!({
+        "style": "custom", "customStyle": { "lightAccent": "#7c3aed", "darkAccent": "#c4b5fd" },
+    });
+    let row = source
+        .append_chat_row(
+            CHAT,
+            AppendChatRowRequest {
+                view_id: &view,
+                at: AT,
+                message: content,
+                detail: &LedgerCliRowNoticeDetail {
+                    client_message_id: "synthetic-cli-row".into(),
+                    presentation: presentation.clone().into(),
+                    format: CliRowFormat::Markdown,
+                    disclosure: CliBodyDisclosure::Collapsed,
+                    title: Some("Synthetic deployment".into()),
+                },
+            },
+        )
+        .unwrap();
+    assert_eq!(row.row.ordinal, 1);
+    source.close().unwrap();
+
+    let open_store = || {
+        ShareStore::new(
+            root.path(),
+            ShareStoreOptions::new(Rc::new(TranscriptRenderingWorker::new())),
+        )
+    };
+    let shares = open_store();
+    shares.init().await.unwrap();
+    let mut request = publication(row.row.ordinal);
+    request.content_start_ordinal = 1;
+    let token = shares
+        .publish(CHAT, request, stored_rows(root.path()).await, None)
+        .await
+        .unwrap()
+        .share_token;
+    drop(shares);
+    std::fs::remove_dir_all(root.path().join("ledgers")).unwrap();
+
+    let shares = open_store();
+    shares.init().await.unwrap();
+    let header = shares.get_header(&token).await.unwrap().unwrap();
+    let origin = header.origin.unwrap();
+    assert_eq!(
+        (origin.transcript_view_id.as_str(), origin.last_ordinal),
+        (VIEW, 1)
+    );
+    assert_eq!(header.message_count, 1);
+    let page = shares.get_messages(&token, None).await.unwrap().unwrap();
+    assert_eq!(page.messages.len(), 1);
+    let message: Value = garcon_js::json::from_str(&page.messages[0]).unwrap();
+    assert_eq!(
+        message,
+        json!({
+            "type": "cli-row", "timestamp": AT, "content": content, "presentation": presentation,
+            "format": "markdown", "disclosure": "collapsed", "title": "Synthetic deployment",
+        })
+    );
+    let path = shares.get_text_path(&token).await.unwrap().unwrap();
+    let text = tokio::fs::read_to_string(path).await.unwrap();
+    assert!(text.contains(&format!(
+        "[CLI Custom \u{2014} Synthetic deployment] {AT}\n{content}"
+    )));
 }
 
 #[tokio::test]

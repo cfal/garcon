@@ -359,12 +359,12 @@ impl Reply {
             ReplyMessage::Encoded(payload) => return Ok(payload.clone()),
         };
         let bytes = if self.unported.is_some() {
-            serde_json::to_vec(&Marked {
+            json::to_vec(&Marked {
                 message,
                 unported: true,
             })
         } else {
-            serde_json::to_vec(message)
+            json::to_vec(message)
         }?;
         Ok(Bytes::from(bytes))
     }
