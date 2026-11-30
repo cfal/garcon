@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::future::Future;
 
+use garcon_base::event_loop::microtask_hop;
 use garcon_base::subscription::Subscription;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::is_truthy;
@@ -90,8 +91,10 @@ impl AcpClient {
     }
 
     pub async fn connect(&self, spec: &AcpSpawnSpec) -> ExecutorResult<AcpClientConnection> {
-        self.transport.connect(spec)?;
-        tokio::task::yield_now().await;
+        let connected = self.transport.connect(spec);
+        // The original awaits the connect even when spawning fails.
+        microtask_hop().await;
+        connected?;
         let initialize = serde_json::to_string(&self.options.initialize)?;
         let params = garcon_js::json::parse(&initialize)?;
         let initialized = self.request("initialize", params).await?;

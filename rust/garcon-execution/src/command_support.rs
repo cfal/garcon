@@ -14,12 +14,13 @@ use garcon_contract::{
     error_codes::ErrorCode,
     ws_requests::AgentCommandImage,
 };
-use garcon_js::trim;
+use garcon_js::{json::map_json_string_chunks, trim};
 use garcon_ledger::{
     contracts::{LedgerRow, LedgerRowData, TranscriptView, TranscriptViewId},
     store::TranscriptLedgerStore,
     view_reader::TranscriptViewAdoption,
 };
+use serde_json::Value;
 use tokio_util::task::TaskTracker;
 
 use crate::{
@@ -136,6 +137,18 @@ impl CommandSupport {
             if code.is_some() { 422 } else { 409 },
         ))
     }
+}
+
+pub(crate) fn include_raw_command_identity(
+    payload: &mut Value,
+    raw_command: Option<&str>,
+) -> ExecutionOperationResult<()> {
+    if let Some(source) = raw_command {
+        // The decoded text cannot distinguish lone surrogates from U+FFFD.
+        payload["rawCommand"] =
+            Value::String(map_json_string_chunks(source, |chunk, _| Ok(chunk.into()))?);
+    }
+    Ok(())
 }
 
 pub(crate) fn assert_content(

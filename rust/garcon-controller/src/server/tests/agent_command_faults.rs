@@ -591,8 +591,12 @@ async fn reload_preserves_original_request_addresses_and_trailing_result_evidenc
             let detail = garcon_contract::transcript_notice_details::parse_transcript_notice_detail(&outcomes[trailing].0).unwrap();
             fixture.notice(&replaced.view_id, "2030-01-01T00:03:00.000Z", Some(&detail));
             fixture.provider.native_at.set(Some("2030-01-01T00:02:00.000Z"));
+            // A started probe releases its attempt and publishes its notice after its
+            // microtask boundary, where the original's finally block runs.
+            tokio::task::yield_now().await;
             activity.request_activation_check(CHAT);
             timeout(WAIT, fixture.provider.probed.notified()).await.unwrap();
+            tokio::task::yield_now().await;
             assert_eq!(warnings.borrow().len(), 1);
         }
         assert_eq!(fixture.controller.chats().agent_command_request_count(), 3);

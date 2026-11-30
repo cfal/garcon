@@ -24,8 +24,8 @@ use garcon_chats::{
     },
     registry_contracts::ChatRegistrySnapshot,
     store::{
-        ChatRegistry, ChatRegistryOptions, ChatRemovalReason, NewChatRegistryEntry, RegistryEvent,
-        RegistryWriteFailure, RegistryWriter,
+        ChatRegistry, ChatRegistryOptions, ChatRegistryPatch, ChatRemovalReason,
+        NewChatRegistryEntry, RegistryEvent, RegistryWriteFailure, RegistryWriter,
     },
 };
 use garcon_contract::{
@@ -510,6 +510,177 @@ async fn cancelled_transition_keeps_the_catalog_and_chat_locks_until_the_write_s
                 fixture.registry.get_chat(A).unwrap().tags,
                 ["review", "testing"]
             );
+        })
+        .await;
+}
+
+async fn before_later_chat_locks<R>(
+    fixture: &Fixture,
+    operation: impl Future<Output = R>,
+    chat_ids: &[&str],
+) -> R {
+    let (at_write, release) = fixture.hold_write();
+    let mut operation = pin!(operation);
+    assert!(futures::poll!(operation.as_mut()).is_pending());
+    let keys: Vec<_> = chat_ids.iter().map(|chat| format!("chat:{chat}")).collect();
+    let mut later: Vec<_> = keys
+        .iter()
+        .map(|key| Box::pin(fixture.lock.run_exclusive(key, || async {}, None)))
+        .collect();
+    for request in &mut later {
+        assert!(
+            futures::poll!(request.as_mut()).is_pending(),
+            "later chat request overtook the mutation"
+        );
+    }
+    at_write.await.unwrap();
+    release.send(()).unwrap();
+    let reply = operation.await;
+    for request in later {
+        request.await.unwrap();
+    }
+    reply
+}
+
+#[tokio::test]
+async fn parent_write_claims_both_chat_locks_before_later_requests() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &[]);
+            add(&fixture.registry, B, None, &[]);
+            fixture.registry.flush().await.unwrap();
+            let parents = fixture.parent_service();
+            let reply = before_later_chat_locks(&fixture, parents.set(parent(A, Some(B))), &[A, B])
+                .await
+                .unwrap();
+            assert_eq!(reply.parent_chat_id, Some(id(B)));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tag_write_claims_the_chat_lock_before_a_later_request() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &["ready"]);
+            fixture.registry.flush().await.unwrap();
+            let tags = fixture.tag_service(
+                Boards::new(ChatBoardMatchMode::All),
+                Rc::new(Archive::default()),
+            );
+            let reply = before_later_chat_locks(&fixture, tags.set(set_tags(&["review"])), &[A])
+                .await
+                .unwrap();
+            assert_eq!(reply.tags, ["review"]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn unchanged_tag_callback_keeps_its_chat_lock_through_the_await_boundary() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &["ready"]);
+            fixture.registry.flush().await.unwrap();
+            let tags = fixture.tag_service(
+                Boards::new(ChatBoardMatchMode::All),
+                Rc::new(Archive::default()),
+            );
+            let mut save = pin!(tags.set(set_tags(&["ready"])));
+            assert!(futures::poll!(save.as_mut()).is_pending());
+            let key = format!("chat:{A}");
+            let mut later = pin!(fixture.lock.run_exclusive(&key, || async {}, None));
+            assert!(
+                futures::poll!(later.as_mut()).is_pending(),
+                "the ready tag callback released its lock inline"
+            );
+            assert!(!save.await.unwrap().changed);
+            later.await.unwrap();
+        })
+        .await;
+}
+
+async fn before_later_registry_flush<R>(
+    fixture: &Fixture,
+    operation: impl Future<Output = R>,
+) -> R {
+    let (mut at_write, release) = fixture.hold_write();
+    let previous_writes = fixture.writer.writes.get();
+    let mut operation = pin!(operation);
+    assert!(futures::poll!(operation.as_mut()).is_pending());
+    assert!(
+        at_write.try_recv().is_ok(),
+        "registry request did not claim the writer before a later flush"
+    );
+
+    let mut later = pin!(fixture.registry.flush());
+    assert!(futures::poll!(later.as_mut()).is_pending());
+    assert_eq!(fixture.writer.writes.get(), previous_writes + 1);
+    release.send(()).unwrap();
+    let reply = operation.await;
+    later.await.unwrap();
+    assert_eq!(fixture.writer.writes.get(), previous_writes + 2);
+    reply
+}
+
+#[tokio::test]
+async fn flush_claims_the_registry_writer_before_a_later_flush() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &[]);
+            before_later_registry_flush(&fixture, fixture.registry.flush())
+                .await
+                .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn flushed_update_claims_the_registry_writer_before_a_later_flush() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &[]);
+            before_later_registry_flush(
+                &fixture,
+                fixture.registry.update_chat_flushed(
+                    A,
+                    ChatRegistryPatch {
+                        model: Some("updated".into()),
+                        ..Default::default()
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(fixture.registry.get_chat(A).unwrap().model, "updated");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn phased_update_claims_the_registry_writer_before_a_later_flush() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            add(&fixture.registry, A, None, &[]);
+            before_later_registry_flush(
+                &fixture,
+                fixture.registry.update_chat_phased(
+                    A,
+                    ChatRegistryPatch {
+                        model: Some("updated".into()),
+                        ..Default::default()
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(fixture.registry.get_chat(A).unwrap().model, "updated");
         })
         .await;
 }

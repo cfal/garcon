@@ -612,29 +612,31 @@ pub fn read_git_blob_prefix(
     object: &str,
     signal: Option<CancellationToken>,
 ) -> impl Future<Output = ExecutorResult<Vec<u8>>> + use<> {
-    let cwd = cwd.to_owned();
-    let object = object.to_owned();
     let options = git_operation_options(read_only_git_options(GitCommandOptions {
         signal,
         ..Default::default()
     }));
-    track_git_process(async move {
+    let command: ExecutorResult<_> = (|| {
         let options = options?;
         if signals_aborted(&options) {
             return Err(abort_error_with_message("The operation was aborted").into());
         }
         let mut command = Command::new("git");
         command
-            .current_dir(&cwd)
-            .args(["show", &object])
+            .current_dir(cwd)
+            .args(["show", object])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
         apply_environment(&mut command, &options.options);
-        let mut child = command
+        let child = command
             .spawn()
-            .map_err(|error| git_spawn_error(&cwd, &options.options, error))?;
+            .map_err(|error| git_spawn_error(cwd, &options.options, error))?;
+        Ok((options, child))
+    })();
+    track_git_process(async move {
+        let (options, mut child) = command?;
         let mut prefix = Vec::new();
         let stdout = child
             .stdout

@@ -6,6 +6,7 @@ use futures::future::LocalBoxFuture;
 use garcon_agents_common::execution::runtime_events::{
     PrepareDelivery, RuntimeSteerRequest, RuntimeSteerTarget,
 };
+use garcon_base::event_loop::spawn_started;
 use garcon_interface::{
     resources::ExecutorResult,
     services::{
@@ -14,12 +15,12 @@ use garcon_interface::{
 };
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
-use tokio::{sync::oneshot, task::spawn_local};
+use tokio::sync::oneshot;
 
 use super::{
     endpoint_coordinator::{OpenCodeEndpointRequest, OpenCodeRequestControl},
     prompt::build_prompt_body,
-    request_control::with_abortable_timeout,
+    request_control::{await_promise, with_abortable_timeout},
     sdk_client::{OpenCodeClient, OpenCodeRequest},
     sdk_result::{
         OpenCodeRequestScope, OpenCodeSdkResult, has_open_code_result_error,
@@ -216,7 +217,7 @@ impl OpenCodeSteeringController {
             acknowledgement,
         };
         let controller = self.clone();
-        spawn_local(async move { controller.deliver(delivery).await }).await?
+        spawn_started(async move { controller.deliver(delivery).await }).await?
     }
 
     async fn deliver(&self, delivery: SteeringDelivery) -> ExecutorResult<AgentSteerResult> {
@@ -258,7 +259,7 @@ impl OpenCodeSteeringController {
         prepare: PrepareDelivery,
         acknowledgement: oneshot::Receiver<()>,
     ) -> (ExecutorResult<AgentSteerResult>, bool) {
-        if let Err(error) = prepare().await {
+        if let Err(error) = await_promise(prepare()).await {
             return (Err(error), false);
         }
         let result = match (self.options.run_scoped_request)(request).await {

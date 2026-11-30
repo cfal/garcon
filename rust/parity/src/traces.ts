@@ -1,10 +1,12 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { ChatOrderProjection, legacyChatOrderTypes, orderFreeFrame, type ChatOrder } from './chat-order.js';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
+import { NoticeRows } from './notice-order.js';
 import type { Lane } from './suite-lanes.js';
-import { receiveEvent, type ReceiveEvent } from './receive-order.js';
+import { receiveEvent, replyTypes, type ReceiveEvent } from './receive-order.js';
 import { terminalStreamProjections } from './terminal-trace.js';
-import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
+import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
 
@@ -15,9 +17,10 @@ type Order = Record<string, Array<{ type: string }>>;
 type BroadcastStreams = {
   broadcasts: Record<string, Record<string, Json[]>>;
   broadcastOrder: Record<string, Order>;
+  chatOrder: ChatOrder;
+  replyPayloads: Record<string, Record<string, Json[]>>;
   receiveOrder: Record<string, ReceiveEvent[]>;
 };
-const causalEvents = new Set(['chat-messages', 'chat-processing-updated', 'chat-session-stopped', 'agent-run-finished', 'agent-run-failed']);
 
 export interface ExcludedFrames {
   startupSearchStatus: number;
@@ -84,6 +87,7 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
   const tests = new Map<string, Streams | BroadcastStreams>();
   const searchSockets = new Map<string, { received: Set<string>; changed: Set<string> }>();
   const restartRefreshSockets = new Map<string, Set<string>>();
+  const projections = new Map<string, ChatOrderProjection>();
   const socketsOf = (test: string) => {
     const sockets = searchSockets.get(test) ?? { received: new Set<string>(), changed: new Set<string>() };
     searchSockets.set(test, sockets);
@@ -91,11 +95,19 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
   };
   records.sort((a, b) => a.order - b.order);
   const terminalProjections = broadcastsOnly ? terminalStreamProjections(records) : undefined;
-  for (const [index, { test, stream, group, socket, afterControllerRestart, value }] of records.entries()) {
+  for (const [index, { test, stream, group, socket, request, contractIds, afterControllerRestart, value }] of records.entries()) {
     const streams = tests.get(test) ?? (broadcastsOnly
-      ? { broadcasts: {}, broadcastOrder: {}, receiveOrder: {} } : { http: [], replies: [], broadcasts: {} });
+      ? { broadcasts: {}, broadcastOrder: {}, chatOrder: {}, replyPayloads: {}, receiveOrder: {} } : { http: [], replies: [], broadcasts: {} });
     tests.set(test, streams);
     const socketId = String(socket ?? 1);
+    const project = (chat: string | null, type: string, request?: string) => {
+      if (!('chatOrder' in streams)) return;
+      const projection = projections.get(test) ?? new ChatOrderProjection();
+      projections.set(test, projection);
+      const payload = contractIds && isObject(value) ? { ...value, ...contractIds } : value;
+      projection.add({ socket: socketId, chat, type, payload, request });
+      streams.chatOrder = projection.tracks;
+    };
     const terminalProjection = terminalProjections?.get(index);
     if (stream === 'broadcasts' && group === RESTART_METADATA_REFRESH.group) {
       const received = restartRefreshSockets.get(test) ?? new Set<string>();
@@ -147,9 +159,10 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
       if ('broadcastOrder' in streams) {
         const [chat, type] = JSON.parse(group) as [string | null, string];
         (streams.receiveOrder[socketId] ??= []).push(receiveEvent(chat, type, value));
+        project(chat, type);
         if (terminalProjection === null) continue;
         ((streams.broadcasts[group] ??= {})[socketId] ??= []).push(terminalProjection?.value ?? value);
-        if (chat && causalEvents.has(type)) ((streams.broadcastOrder[socketId] ??= {})[chat] ??= []).push({ type });
+        if (chat !== null && legacyChatOrderTypes.has(type)) ((streams.broadcastOrder[socketId] ??= {})[chat] ??= []).push({ type });
       } else (streams.broadcasts[group] ??= []).push(value);
     } else {
       if (stream === 'http' && changesTranscriptSearch(value)) socketsOf(test).changed.add(socketId);
@@ -157,9 +170,15 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
       else if (stream === 'replies' && socket !== undefined && isObject(value) && typeof value.type === 'string') {
         const chat = typeof value.chatId === 'string' ? value.chatId : null;
         (streams.receiveOrder[socketId] ??= []).push(receiveEvent(chat, value.type, value));
+        const requestId = request ?? (typeof value.clientRequestId === 'string' ? value.clientRequestId : undefined);
+        project(chat, value.type, requestId);
+        const { clientRequestId: _id, ...body } = value;
+        if (value.type === 'ws-pong') delete body.sentAt;
+        ((streams.replyPayloads[socketId] ??= {})[requestId ?? traceGroup(chat, value.type)] ??= []).push(body);
       }
     }
   }
+  for (const projection of projections.values()) projection.finish();
   return Object.fromEntries(tests);
 }
 
@@ -244,18 +263,54 @@ function differing(samples: (Json | undefined)[], path = '$'): Difference | null
 
 function withoutGroups(sample: Json | undefined, groups: ReadonlySet<string>): Json | undefined {
   if (!isObject(sample) || !isObject(sample.broadcasts) || !groups.size) return sample;
-  const projected = { ...sample, broadcasts: Object.fromEntries(Object.entries(sample.broadcasts).filter(([key]) => !groups.has(key))) };
-  if (!isObject(sample.broadcastOrder)) return projected;
-  const broadcastOrder = Object.fromEntries(Object.entries(sample.broadcastOrder).flatMap<[string, Json]>(([socket, chats]) => {
-    if (!isObject(chats)) return [[socket, chats]];
-    const kept = Object.entries(chats).flatMap<[string, Json]>(([chat, order]) => {
-      if (!Array.isArray(order)) return [[chat, order]];
-      const retained = order.filter(event => !isObject(event) || typeof event.type !== 'string' || !groups.has(traceGroup(chat, event.type)));
-      return retained.length ? [[chat, retained]] : [];
-    });
-    return kept.length ? [[socket, Object.fromEntries(kept)]] : [];
-  }));
-  return { ...projected, broadcastOrder };
+  const projected: Record<string, Json> = {
+    ...sample, broadcasts: Object.fromEntries(Object.entries(sample.broadcasts).filter(([key]) => !groups.has(key))),
+  };
+  if (isObject(sample.receiveOrder)) {
+    projected.receiveOrder = Object.fromEntries(Object.entries(sample.receiveOrder).flatMap<[string, Json]>(([socket, events]) => {
+      if (!Array.isArray(events)) return [[socket, events]];
+      const retained = events.filter(event => {
+        if (!Array.isArray(event)) return true;
+        const [chat, type] = event;
+        return (chat !== null && typeof chat !== 'string') || typeof type !== 'string' || !groups.has(traceGroup(chat, type));
+      });
+      return retained.length ? [[socket, retained]] : [];
+    }));
+  }
+  for (const field of ['chatOrder', 'replyPayloads'] as const) {
+    const filter = (node: Json, depth: number): Json | undefined => {
+      if (depth === 0 && Array.isArray(node)) {
+        const retained = node.filter(event => {
+          if (!isObject(event) || typeof event.type !== 'string') return true;
+          const chat = field === 'chatOrder' ? event.chat : event.chatId;
+          return !groups.has(traceGroup(typeof chat === 'string' ? chat : null, event.type));
+        });
+        return retained.length ? retained : undefined;
+      }
+      if (!isObject(node)) return node;
+      const entries = Object.entries(node).flatMap(([key, child]) => {
+        const retained = filter(child, depth - 1);
+        return retained === undefined ? [] : [[key, retained]];
+      });
+      return entries.length ? Object.fromEntries(entries) : undefined;
+    };
+    const node = sample[field];
+    if (node !== undefined) projected[field] = filter(node, field === 'chatOrder' ? 3 : 2) ?? {};
+  }
+  for (const field of ['broadcastOrder'] as const) {
+    const bySocket = sample[field];
+    if (!isObject(bySocket)) continue;
+    projected[field] = Object.fromEntries(Object.entries(bySocket).flatMap<[string, Json]>(([socket, chats]) => {
+      if (!isObject(chats)) return [[socket, chats]];
+      const kept = Object.entries(chats).flatMap<[string, Json]>(([chat, order]) => {
+        if (!Array.isArray(order)) return [[chat, order]];
+        const retained = order.filter(event => !isObject(event) || typeof event.type !== 'string' || !groups.has(traceGroup(chat, event.type)));
+        return retained.length ? [[chat, retained]] : [];
+      });
+      return kept.length ? [[socket, Object.fromEntries(kept)]] : [];
+    }));
+  }
+  return projected;
 }
 
 function withoutPaths(sample: Json | undefined, paths: ReadonlySet<string> | undefined, path = '$'): Json | undefined {
@@ -271,9 +326,10 @@ function withoutPaths(sample: Json | undefined, paths: ReadonlySet<string> | und
   }));
 }
 
-function withoutReceiveOrder(sample: Json | undefined): Json | undefined {
-  if (!isObject(sample) || !Object.hasOwn(sample, 'receiveOrder')) return sample;
-  const { receiveOrder: _receiveOrder, ...streams } = sample;
+function withoutFields(sample: Json | undefined, fields: readonly string[]): Json | undefined {
+  if (!isObject(sample) || !fields.some(field => Object.hasOwn(sample, field))) return sample;
+  const streams = { ...sample };
+  for (const field of fields) delete streams[field];
   return streams;
 }
 
@@ -342,9 +398,9 @@ export function mergeTraces(runs: [Traces, Traces, ...Traces[]], exclusions: rea
     for (const test of [...new Set(sampleTests.flatMap((sample) => Object.keys(sample)))].sort()) {
       if (declarations.tests.has(test) || declarations.unstableOriginal.has(test)) continue;
       const paths = declarations.paths.get(test);
-      // Recording the legacy streams does not opt a title into strict receive order.
+      // Recording the legacy streams does not opt a title into either additional projection.
       const samples = sampleTests.map((sample) =>
-        withoutPaths(withoutReceiveOrder(Object.hasOwn(sample, test) ? sample[test] : undefined), paths));
+        withoutPaths(withoutFields(Object.hasOwn(sample, test) ? sample[test] : undefined, ['receiveOrder', 'chatOrder', 'replyPayloads']), paths));
       const streams = stableStreams(samples, declarations.groups, (difference) => unstableBroadcasts.push({ suite, test, difference }));
       const difference = differing(streams.values);
       if (difference) {
@@ -379,9 +435,123 @@ export function assertNoUnstableOriginalGoldens(goldens: Traces, exclusions: rea
   }
 }
 
+export type ReceiveOrderObservation = TraceDifference & {
+  kind: 'accepted interleaving' | 'contract also differs' | 'chatOrder not recorded' | 'frame inventory differs';
+};
+
+function receiveInventory(order: Json | undefined): Json | undefined {
+  if (!isObject(order)) return;
+  return Object.fromEntries(Object.entries(order).map(([socket, events]) =>
+    [socket, Array.isArray(events) ? events.map(event => JSON.stringify(event)).sort() : events]));
+}
+
+function replyInventory(order: Json | undefined): Json | undefined {
+  if (!isObject(order)) return;
+  return Object.fromEntries(Object.entries(order).flatMap(([socket, events]) => {
+    if (!Array.isArray(events)) return [];
+    const replies = events.filter(event => Array.isArray(event) && typeof event[1] === 'string' && replyTypes.has(event[1]));
+    return replies.length ? [[socket, replies.map(event => JSON.stringify(event)).sort()]] : [];
+  }));
+}
+
+type FreeFrameCount = { suite: string; test: string; socket: string; group: string; expected: number; actual: number };
+
+function scopedPayloads(sample: Json | undefined): { projected: Json | undefined; notices: boolean } {
+  if (!isObject(sample) || !isObject(sample.broadcasts)) return { projected: sample, notices: false };
+  let notices = false;
+  const broadcasts = { ...sample.broadcasts };
+  for (const [group, value] of Object.entries(sample.broadcasts)) {
+    let identity: unknown;
+    try { identity = JSON.parse(group); } catch { continue; }
+    if (!Array.isArray(identity) || !isObject(value) || typeof identity[1] !== 'string') continue;
+    const [chat, type] = identity;
+    if (type.startsWith('terminal-')) {
+      const terminal = (frame: Json) => {
+        if (!isObject(frame)) return '';
+        return JSON.stringify([isObject(frame.terminal) ? frame.terminal.terminalId : frame.terminalId, frame.attachmentId]);
+      };
+      broadcasts[group] = Object.fromEntries(Object.entries(value).map(([socket, frames]) => [socket,
+        Array.isArray(frames) ? [...frames].sort((a, b) => terminal(a).localeCompare(terminal(b))) : frames,
+      ]));
+    } else if (type === 'chat-messages' && typeof chat === 'string') {
+      const rows: Record<string, Json> = {};
+      const noticesBySocket: Record<string, Json> = {};
+      for (const [socket, frames] of Object.entries(value)) {
+        if (!Array.isArray(frames)) { rows[socket] = frames; continue; }
+        const projector = new NoticeRows();
+        const kept: Json[] = [];
+        const independent: Json[] = [];
+        for (const frame of frames) {
+          if (!isObject(frame)) { kept.push(frame); continue; }
+          const projected = projector.project(frame);
+          if (projected.rows !== undefined) kept.push(projected.rows);
+          if (projected.notices) independent.push(...projected.notices);
+        }
+        if (kept.length) rows[socket] = kept;
+        if (independent.length) noticesBySocket[socket] = independent;
+      }
+      if (Object.keys(rows).length === 0) delete broadcasts[group];
+      else broadcasts[group] = rows;
+      if (Object.keys(noticesBySocket).length > 0) {
+        broadcasts[traceGroup(chat, 'async-inter-agent-notices')] = noticesBySocket;
+        notices = true;
+      }
+    }
+  }
+  return { projected: { ...sample, broadcasts }, notices };
+}
+
+function alignFreePayloads(expected: Json | undefined, actual: Json | undefined, approvals: readonly KnownDifference[],
+  report: (count: Omit<FreeFrameCount, 'suite' | 'test'>) => void): [Json | undefined, Json | undefined] {
+  if (!isObject(expected) || !isObject(expected.broadcasts) || !isObject(actual) || !isObject(actual.broadcasts)) return [expected, actual];
+  const baseline = { ...expected.broadcasts };
+  const broadcasts = { ...actual.broadcasts };
+  for (const group of keys(expected.broadcasts, actual.broadcasts)) {
+    let encoded: unknown;
+    try { encoded = JSON.parse(group); } catch { continue; }
+    if (!Array.isArray(encoded) || typeof encoded[1] !== 'string' || !orderFreeFrame(encoded[1])) continue;
+    const before = expected.broadcasts[group];
+    const after = actual.broadcasts[group];
+    if (before !== undefined && !isObject(before) || after !== undefined && !isObject(after)) continue;
+    const beforeSockets = { ...before };
+    const sockets = { ...after };
+    for (const socket of keys(before ?? {}, after ?? {})) {
+      const original = before?.[socket] ?? [];
+      const candidate = after?.[socket] ?? [];
+      if (!Array.isArray(original) || !Array.isArray(candidate)) continue;
+      if (original.length !== candidate.length) report({ socket, group, expected: original.length, actual: candidate.length });
+      if (!original.length || !candidate.length) continue;
+      const scoped = approvals.filter(entry => entry.parts[0] === 'broadcasts' && entry.parts[1] === group
+        && (entry.parts.length === 2 || entry.parts[2] === socket));
+      if (scoped.some(entry => typeof entry.parts[3] !== 'number')) continue;
+      const perFrame = original.map((_, index) => scoped.filter(entry => entry.parts[3] === index).map(entry => {
+        const parts = entry.parts.slice(4);
+        return { ...entry, parts, path: parts.reduce<string>(childPath, '$') };
+      }));
+      const matches = (index: number, peer: Json) => !compareWithKnown(original[index], peer, perFrame[index]!);
+      const aligned = original.map((_, index) => candidate.findIndex(peer => matches(index, peer)));
+      const originalSeen = aligned.map(index => index >= 0);
+      const candidateSeen = candidate.map(frame => original.some((_, index) => matches(index, frame)));
+      // A shared settings prefix can end with either capture. Its unmatched suffix is still reported.
+      const countOnlySuffix = !scoped.length && encoded[1] === 'settings-changed' && (original.length > candidate.length
+        ? candidateSeen.every(Boolean) && originalSeen.slice(0, candidate.length).every(Boolean)
+        : candidate.length > original.length && originalSeen.every(Boolean) && candidateSeen.slice(0, original.length).every(Boolean));
+      if (countOnlySuffix || originalSeen.every(Boolean) && candidateSeen.every(Boolean)) {
+        beforeSockets[socket] = original.filter((_, index) => aligned[index]! >= 0);
+        sockets[socket] = aligned.flatMap(index => index < 0 ? [] : [candidate[index]!]);
+      }
+    }
+    if (before !== undefined) baseline[group] = beforeSockets;
+    if (after !== undefined) broadcasts[group] = sockets;
+  }
+  return [{ ...expected, broadcasts: baseline }, { ...actual, broadcasts }];
+}
+
 export function compareTraces(expected: Traces, actual: Traces, known: readonly KnownDifference[] = [], exclusions: readonly TraceExclusion[] = []): {
   total: number;
   problems: TraceDifference[];
+  receiveOrder: ReceiveOrderObservation[];
+  freeFrameCounts: FreeFrameCount[];
   excludedBroadcasts: number;
   excludedTests: number;
   excludedPaths: number;
@@ -389,6 +559,8 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
 } {
   assertNoUnstableOriginalGoldens(expected, exclusions);
   const problems: TraceDifference[] = [];
+  const receiveOrder: ReceiveOrderObservation[] = [];
+  const freeFrameCounts: FreeFrameCount[] = [];
   const unstableOriginal: { suite: string; test: string; reason: string }[] = [];
   let total = 0;
   let excludedBroadcasts = 0;
@@ -419,24 +591,67 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
         }
       }
       const received = Object.hasOwn(after, test) ? after[test] : undefined;
-      const actualTest = isObject(expectedTest) && Object.hasOwn(expectedTest, 'receiveOrder')
-        ? received : withoutReceiveOrder(received);
       const paths = declarations.paths.get(test);
-      const difference = compareWithKnown(
-        withoutPaths(withoutGroups(expectedTest, groups), paths),
-        withoutPaths(withoutGroups(actualTest, groups), paths),
-        approvals.filter((entry) => entry.case === test),
-      );
+      let projectedExpected = withoutPaths(withoutGroups(expectedTest, groups), paths);
+      let projectedActual = withoutPaths(withoutGroups(received, groups), paths);
+      const contract = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'chatOrder');
+      const replies = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'replyPayloads');
+      const testApprovals = approvals.filter(entry => entry.case === test);
+      let noticeDifference: Difference | null = null;
+      if (contract) {
+        const beforePayloads = scopedPayloads(projectedExpected);
+        const afterPayloads = scopedPayloads(projectedActual);
+        if (beforePayloads.notices && afterPayloads.notices && isObject(projectedExpected) && isObject(projectedActual)) {
+          const raw = firstDifference(projectedExpected.broadcasts, projectedActual.broadcasts, '$.broadcasts');
+          if (raw?.path.includes('chat-messages')) noticeDifference = raw;
+        }
+        projectedExpected = beforePayloads.projected;
+        projectedActual = afterPayloads.projected;
+        [projectedExpected, projectedActual] = alignFreePayloads(projectedExpected, projectedActual, testApprovals,
+          count => freeFrameCounts.push({ suite, test, ...count }));
+      }
+      const contractApprovals = testApprovals.filter(entry => entry.parts[0] === 'chatOrder');
+      const contractActual: Json = isObject(projectedActual) && Object.hasOwn(projectedActual, 'chatOrder') ? { chatOrder: projectedActual.chatOrder! } : {};
+      let difference = contract && isObject(projectedExpected) && isObject(projectedActual)
+        ? compareWithKnown({ chatOrder: projectedExpected.chatOrder! }, contractActual, contractApprovals)
+        : null;
+      const omitted = ['receiveOrder', 'chatOrder', ...(contract ? ['broadcastOrder'] : [])];
+      difference ??= compareWithKnown(withoutFields(projectedExpected, omitted),
+        withoutFields(projectedActual, replies ? omitted : [...omitted, 'replyPayloads']),
+        testApprovals.filter(entry => !omitted.includes(String(entry.parts[0]))));
+      const original = isObject(projectedExpected) ? projectedExpected.receiveOrder : undefined;
+      const candidate = isObject(projectedActual) ? projectedActual.receiveOrder : undefined;
+      if (!difference && !replies && isObject(original) && isObject(candidate)) {
+        difference = firstDifference(replyInventory(original), replyInventory(candidate), '$.replyInventory');
+      }
       if (difference) problems.push({ suite, test, difference });
+      if (original === undefined || !isObject(projectedActual)) continue;
+      const rawOrderDifference = firstDifference(original, candidate, '$.receiveOrder');
+      if (!rawOrderDifference) {
+        if (noticeDifference && !difference) receiveOrder.push({ suite, test, difference: noticeDifference, kind: 'accepted interleaving' });
+        continue;
+      }
+      const orderDifference = compareWithKnown({ receiveOrder: original! }, candidate === undefined ? {} : { receiveOrder: candidate },
+        testApprovals.filter(entry => isReceiveOrderPath(entry.path)));
+      if (!orderDifference) continue;
+      const kind = difference ? 'contract also differs'
+        : !contract ? 'chatOrder not recorded'
+        : firstDifference(receiveInventory(original), receiveInventory(candidate)) ? 'frame inventory differs'
+        : 'accepted interleaving';
+      receiveOrder.push({ suite, test, difference: orderDifference, kind });
     }
     for (const entry of approvals) {
-      if (names.has(entry.case) || declarations.tests.has(entry.case) || declarations.unstableOriginal.has(entry.case)) continue;
+      if (isReceiveOrderPath(entry.path) || names.has(entry.case) || declarations.tests.has(entry.case) || declarations.unstableOriginal.has(entry.case)) continue;
       names.add(entry.case);
       total += 1;
       problems.push({ suite, test: entry.case, difference: missingKnownCase(entry) });
     }
   }
-  return { total, problems, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal };
+  return { total, problems, receiveOrder, freeFrameCounts, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal };
+}
+
+export function formatReceiveOrderObservation({ kind, difference }: ReceiveOrderObservation): string {
+  return `${kind} at ${difference.path}: expected ${difference.expected}, got ${difference.actual}`;
 }
 
 export function formatTraceDifferences(problems: TraceDifference[], label = 'FAIL'): string {

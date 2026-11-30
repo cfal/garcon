@@ -67,6 +67,98 @@ async fn transitions_enter_in_invocation_order_even_when_awaited_out_of_order() 
 }
 
 #[tokio::test]
+async fn protected_fork_reserves_its_lease_before_a_later_transition() {
+    LocalSet::new()
+        .run_until(async {
+            let order = Rc::new(RefCell::new(Vec::new()));
+            let coordinator = coordinator(
+                Rc::new({
+                    let ready = immediately_ready(instance());
+                    let order = order.clone();
+                    move || {
+                        order.borrow_mut().push("fork lease");
+                        ready()
+                    }
+                }),
+                Rc::default(),
+            );
+            let (release_previous, held_previous) = oneshot::channel();
+            let previous = coordinator.run_transition(|| async move {
+                held_previous.await?;
+                Ok(())
+            });
+            let (release_fork, held_fork) = oneshot::channel();
+            let fork = coordinator.run_protected_native_fork({
+                let coordinator = coordinator.clone();
+                || async move {
+                    coordinator
+                        .fork_session(
+                            "source",
+                            OpenCodeForkOptions {
+                                project_path: None,
+                                message_id: None,
+                                signal: None,
+                            },
+                            |request| async move {
+                                assert_eq!(request.operation, OpenCodeRequest::SessionFork);
+                                held_fork.await?;
+                                Ok(OpenCodeSdkResult::success(json!({"id": "forked"}), 200))
+                            },
+                            |_, _, _| async { panic!("the fork was not cancelled") },
+                        )
+                        .await
+                }
+            });
+            let later = coordinator.run_transition({
+                let order = order.clone();
+                || async move {
+                    order.borrow_mut().push("later transition");
+                    Ok(())
+                }
+            });
+
+            release_previous.send(()).unwrap();
+            previous.await.unwrap();
+            later.await.unwrap();
+            assert_eq!(*order.borrow(), ["fork lease", "later transition"]);
+            assert!(!coordinator.idle(), "the fork reply is still held");
+            release_fork.send(()).unwrap();
+            assert_eq!(fork.await.unwrap(), "forked");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_ready_protected_operation_starts_inline_but_settles_after_the_caller() {
+    LocalSet::new()
+        .run_until(async {
+            let coordinator = coordinator(immediately_ready(instance()), Rc::default());
+            let entered = Rc::new(Cell::new(false));
+            let mut cleanup = coordinator.run_protected_native_cleanup({
+                let entered = entered.clone();
+                || async move {
+                    entered.set(true);
+                    Ok(())
+                }
+            });
+
+            assert!(entered.get());
+            assert!(futures::poll!(&mut cleanup).is_pending());
+            assert_eq!(coordinator.protected_native_work.borrow().pending.len(), 1);
+
+            cleanup.await.unwrap();
+            assert!(
+                coordinator
+                    .protected_native_work
+                    .borrow()
+                    .pending
+                    .is_empty()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn cancellation_while_a_client_is_being_acquired_does_not_leak_a_lease() {
     LocalSet::new()
         .run_until(async {

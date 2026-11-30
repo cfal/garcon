@@ -15,7 +15,10 @@ import type {
   StartChatCommandRequest,
 } from '../../common/chat-command-contracts.js';
 import type { PermissionMode } from '../../common/chat-modes.js';
+import type { RemoteSettingsSnapshot } from '../../common/settings.js';
+import type { SettingsChangedMessage } from '../../common/ws-events.js';
 import { FakeGeminiModel, FAKE_GEMINI_API_KEY } from './fake-gemini-model.js';
+import type { GarconTestClient } from './garcon-client.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
 import { waitForPersistedNativeSession } from './persisted-chat.js';
 
@@ -32,6 +35,13 @@ const ANTIGRAVITY_AGENT_SETTINGS: AgentSettingsEnvelope = {
 };
 
 export const ANTIGRAVITY_BINARY = process.env.ANTIGRAVITY_BIN ?? '';
+
+export async function waitForScriptedFixtureSettings(client: GarconTestClient): Promise<void> {
+  const { version } = await client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
+  await client.waitForEvent((event): event is SettingsChangedMessage =>
+    event.type === 'settings-changed' && event.settings.version === version,
+  'the scripted fixture settings');
+}
 
 export interface ScriptedAntigravityTestEnvironment {
   readonly model: FakeGeminiModel;

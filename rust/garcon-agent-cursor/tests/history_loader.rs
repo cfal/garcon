@@ -586,3 +586,146 @@ async fn rejects_an_invalid_preferred_store_before_using_the_fallback_and_retrie
     .await
     .unwrap();
 }
+
+/// A store holding one user prompt and one reply, as Cursor leaves one.
+fn filled_store(path: &str, prompt: &str, reply: &str) -> rusqlite::Connection {
+    let db = store(path);
+    blob(
+        &db,
+        "user_blob",
+        &json!({"role":"user","timestamp":"2026-05-22T02:00:00.000Z","content":format!("<user_query>{prompt}</user_query>")}),
+    );
+    blob(
+        &db,
+        "assistant_blob",
+        &json!({"role":"assistant","timestamp":"2026-05-22T02:00:01.000Z","content":reply}),
+    );
+    db
+}
+
+/// The `type` and `content` of what an importer returns for a request.
+async fn texts(
+    importer: &dyn AgentHistoryImport,
+    request: AgentHistoryImportRequest,
+) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    let imported = rows(importer, request).await?;
+    Ok(imported
+        .iter()
+        .map(|row| {
+            json!({
+                "type": serde_json::to_value(&row.message).unwrap()["type"],
+                "content": serde_json::to_value(&row.message).unwrap()["content"],
+            })
+        })
+        .collect())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn distinguishes_absence_two_candidates_and_a_mismatched_preferred_store_over_real_files() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_str().unwrap();
+        let (legacy, native) = history_importers(home, root.path());
+        let request = request(home, SESSION);
+        let preferred = cursor_acp_store_db_path(SESSION, Some(home)).unwrap();
+        let fallback =
+            cursor_stream_json_store_db_path(SESSION, &request.chat.project_path, Some(home))
+                .unwrap();
+
+        // True absence: no candidate exists for the session. The legacy facet
+        // imports it as empty and the native facet reports it by name.
+        assert!(texts(&*legacy, request.clone()).await.unwrap().is_empty());
+        let missing = rows(&*native, request.clone()).await.unwrap_err();
+        assert_eq!(missing.to_string(), "Cursor transcript database not found");
+        assert_eq!(
+            garcon_base::errors::error_metadata(missing.as_ref()).name,
+            "CursorTranscriptNotFoundError"
+        );
+
+        // Two plausible candidates: the preferred store answers, and nothing
+        // of the other one is merged in.
+        let prompt = |prompt: &str| {
+            [
+                json!({ "type": "user-message", "content": prompt }),
+                json!({ "type": "assistant-message", "content": format!("{prompt} reply") }),
+            ]
+        };
+        drop(filled_store(
+            &preferred,
+            "Preferred prompt",
+            "Preferred prompt reply",
+        ));
+        drop(filled_store(
+            &fallback,
+            "Fallback prompt",
+            "Fallback prompt reply",
+        ));
+        let imported = texts(&*legacy, request.clone()).await.unwrap();
+        assert_eq!(imported, prompt("Preferred prompt"));
+        let imported = texts(&*native, request.clone()).await.unwrap();
+        assert_eq!(imported, prompt("Preferred prompt"));
+
+        // A preferred candidate that is present but is not the session's store
+        // fails both facets alike; the valid fallback is never used.
+        let refuses_alike = || async {
+            let legacy = rows(&*legacy, request.clone())
+                .await
+                .unwrap_err()
+                .to_string();
+            let native = rows(&*native, request.clone())
+                .await
+                .unwrap_err()
+                .to_string();
+            assert_eq!(legacy, native);
+            assert_ne!(legacy, "Cursor transcript database not found");
+            legacy
+        };
+        std::fs::remove_file(&preferred).unwrap();
+        std::fs::create_dir(&preferred).unwrap();
+        assert_eq!(
+            refuses_alike().await,
+            "Cursor transcript source is not a regular file"
+        );
+        std::fs::remove_dir(&preferred).unwrap();
+        std::fs::write(&preferred, "not a sqlite database").unwrap();
+        refuses_alike().await;
+        std::fs::remove_file(&preferred).unwrap();
+        rusqlite::Connection::open(&preferred)
+            .unwrap()
+            .execute("CREATE TABLE other (id TEXT PRIMARY KEY)", [])
+            .unwrap();
+        refuses_alike().await;
+        std::fs::remove_file(&preferred).unwrap();
+        let db = store(&preferred);
+        blob(
+            &db,
+            "invalid-message",
+            &json!({"role":"user","content":[{"type":"text"}]}),
+        );
+        drop(db);
+        assert_eq!(
+            refuses_alike().await,
+            "Cursor transcript message has an invalid content part"
+        );
+
+        // The same request retries once the preferred candidate is repaired in place.
+        std::fs::remove_file(&preferred).unwrap();
+        drop(filled_store(
+            &preferred,
+            "Repaired prompt",
+            "Repaired prompt reply",
+        ));
+        let imported = texts(&*legacy, request.clone()).await.unwrap();
+        assert_eq!(imported, prompt("Repaired prompt"));
+
+        // Without a preferred candidate the other one is the source.
+        std::fs::remove_file(&preferred).unwrap();
+        let imported = texts(&*legacy, request.clone()).await.unwrap();
+        assert_eq!(imported, prompt("Fallback prompt"));
+        let imported = texts(&*native, request.clone()).await.unwrap();
+        assert_eq!(imported, prompt("Fallback prompt"));
+    })
+    .await
+    .unwrap();
+}

@@ -438,5 +438,215 @@
     "suite": "integration-tests/tests/server/chat-reorder.test.ts",
     "test": "root and child moves persist single-ID priorities without rewriting delegation",
     "reason": "The session snapshot alternates between complete and null; cause not yet identified."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
+    "test": "delegated startup progress > acknowledges before compaction, releases the parent, and replays durable milestones",
+    "path": "$.broadcasts",
+    "reason": "Two of three original full receive orders captured the parent working activity at socket 1 index 181 before restart; one ended after the preceding running frame."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
+    "test": "delegated startup progress > acknowledges before compaction, releases the parent, and replays durable milestones",
+    "path": "$.broadcasts",
+    "reason": "One of three original orders captured the parent running and working frames at socket 1 indices 180-181 and socket 2 indices 16-17 before restart; two ended before both frames."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
+    "test": "delegated startup progress > retains the accepted child and returns its failed turn when compaction exhausts retries",
+    "path": "$.broadcasts",
+    "reason": "One of three original orders captured the parent running and working frames at socket 1 indices 165-166 before restart; two ended before both frames."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
+    "test": "delegated startup progress > stops compaction promptly and reports interruption for the accepted child",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders captured the parent running and working frames at socket 1 indices 166-167 before teardown; one ended before both frames."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
+    "test": "delegated startup progress > acknowledges before compaction, releases the parent, and replays durable milestones",
+    "path": "$.broadcasts",
+    "reason": "All three original orders differed. One had settings-changed at socket 1 index 23 and no trailing parent running/working frames. Two had it at index 17 and the tails at socket 1 indices 180-181 and socket 2 indices 16-17. One of those two also captured executors-changed at socket 3 index 1 after restart."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
+    "test": "delegated startup progress > retains the accepted child and returns its failed turn when compaction exhausts retries",
+    "path": "$.broadcasts",
+    "reason": "All three original orders differed. One omitted the trailing parent running and working frames at socket 1 indices 165-166; two captured both. Only one of those two received settings-changed at index 17 rather than 18."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
+    "test": "delegated startup progress > stops compaction promptly and reports interruption for the accepted child",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders captured the parent running and working frames at socket 1 indices 166-167 before teardown; one ended before both frames."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > cross-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "Three original orders, one per run. Relative to run 1, run 2 swaps the parent and child running/working pairs at socket 1 indices 70-73; run 3 places the parent reply before the child reply at indices 42-54."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > same-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "One of three original orders receives the child reply first at socket 1 index 42; two receive the parent reply first. The differing window through the resumed turns ends at index 86."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > cross-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders receive the child reply first at socket 1 index 42; one receives the parent reply first. The differing window through the resumed turns ends at index 86."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > reports user-stop for the exact delegated child turn",
+    "path": "$.broadcasts",
+    "reason": "All three original orders differ. Run 2 has 64 rather than 68 socket 1 frames, first differing from run 1 at index 38 when the child goes straight to its Stop rows rather than running and working. Run 3 instead moves the parent running/working pair ahead of child row 3 at indices 32-34."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > same-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "All three original orders differ. Relative to run 1, run 2 advances parent running/working ahead of child rows 5 and 6 at socket 1 indices 33-36; run 3 delivers the child reply ahead of the parent reply at indices 42-54."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > cross-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "All three original orders differ. Relative to run 1, run 2 delivers the parent's resume acknowledgment reply before the child reply at socket 1 indices 74-86; run 3 advances the initial parent reply before the child reply at indices 42-54. Only run 1 receives executors-changed at socket 2 index 6 after restart."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > reports chat-deleted for the exact delegated child turn",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders deliver the interrupted child row and stop before the parent acknowledgment reply. One sends the parent reply first at socket 1 index 40; the differing window ends at index 55."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > reports user-stop for the exact delegated child turn",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders deliver child row 3 before parent running/working at socket 1 indices 32-34; one delivers the parent running/working pair first."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > same-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders send child rows 5 and 6 before parent running/working; one sends the parent frames first at socket 1 index 33. The differing window through the first pair of replies ends at index 54."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > [TLV5-L11.05-SERVER-01] keeps durable history readable after a write failure",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,24) vs [17,24); 32/32 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > releases execution after a provider-row write fails during a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 36: settings-changed vs chat-messages for chat 2 (3,3) (changed span [36,37) vs [36,36); 43/42 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > releases execution after a run-ended write fails during a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 37: chat-messages for chat 2 (3,3) vs settings-changed (changed span [37,37) vs [37,38); 43/44 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > [TLV5-L11.05-SERVER-01] keeps durable history readable after a write failure",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,24) vs [17,24); 32/32 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Antigravity scripted steering conformance > keeps accepted guidance durable across best-effort stop",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 35: chat-processing-updated for chat 1 (running) vs chat-messages for chat 1 (6,6) (changed span [35,38) vs [35,38); 44/44 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Antigravity scripted steering conformance > uses queue position 1 as same-turn steering input exactly once",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 43: (end) vs settings-changed (changed span [43,43) vs [43,44); 43/44 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "OpenCode scripted steering conformance > keeps accepted guidance durable across best-effort stop",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 21: chat-activity-updated for chat 1 (null) vs chat-messages for chat 1 (5,5) (changed span [21,42) vs [21,41); 46/45 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
+    "path": "$.broadcasts",
+    "reason": "This unchanged test had a trailing null activity frame at socket 1 index 40 in one of six original runs; five ended at index 39. In the latest three runs, two observed settings-changed before two preamble invalidations at indices 7-9 and one observed it after both."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
+    "path": "$.broadcasts",
+    "reason": "Across six original runs of this unchanged test, three received a second null activity frame at socket 1 index 40 after Reload and three ended at index 39."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
+    "path": "$.broadcasts",
+    "reason": "Across six original runs of this unchanged test, one received a second null activity frame at socket 1 index 40 after Reload and five ended at index 39."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > keeps a pending question inert after restart and rejects its stale control",
+    "path": "$.broadcasts",
+    "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-01] [TLV5-OPENCODE.01-SCRIPTED-05] threshold compaction shows a boundary and pins native markers",
+    "path": "$.broadcasts",
+    "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/executor-queue-reconnect.test.ts",
+    "test": "a queue resumed while its executor reconnects holds its turn until the executor is ready (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 0: ws-pong vs executors-changed (changed span [0,3) vs [0,3); 48/48 total). Run 1 vs 3, socket 1 index 2: executors-changed vs api-providers-invalidated (changed span [2,3) vs [2,2); 48/47 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/executor-queue-reconnect.test.ts",
+    "test": "a queue resumed while its executor reconnects holds its turn until the executor is ready (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 37: chat-processing-updated for chat 1 (running) vs executors-changed (changed span [37,40) vs [37,40); 46/46 total)."
   }
 ]

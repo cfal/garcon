@@ -1,5 +1,8 @@
 //! Ports `server-agents/pi/src/agents/pi/pi-rpc-runtime.ts`.
 
+#[cfg(all(test, unix))]
+mod tests;
+
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -26,6 +29,7 @@ use garcon_agents_common::{
 };
 use garcon_base::{
     errors::{ErrorInput, abort_error_with_message, js_string},
+    event_loop::{microtask_hop, spawn_started},
     executor_disconnect::as_agent_integration_error,
 };
 use garcon_contract::{
@@ -309,7 +313,7 @@ impl PiRuntime for PiRpcRuntime {
     async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
         let runtime = self.clone();
         // The provider owns a dispatched steer until its acknowledgement or failure.
-        tokio::task::spawn_local(async move { runtime.steer_owned(request).await }).await?
+        spawn_started(async move { runtime.steer_owned(request).await }).await?
     }
 
     async fn release_session(&self, chat_id: &str, agent_session_id: &str) -> ExecutorResult<()> {
@@ -1259,7 +1263,10 @@ impl PiRpcRuntime {
                 || {
                     async move {
                         if let Some(process) = process {
-                            terminate_pi_process(&process).await?;
+                            let terminated = terminate_pi_process(&process).await;
+                            // The original clears the session a microtask after the exit, on failure too.
+                            microtask_hop().await;
+                            terminated?;
                         }
                         {
                             let mut state = session.borrow_mut();
@@ -1401,7 +1408,10 @@ impl PiRpcRuntime {
             runtime: self,
             session: &captured.session,
         };
-        (request.prepare_delivery)().await?;
+        let prepared = (request.prepare_delivery)().await;
+        // The original resumes after the preparation in a microtask, on failure too.
+        microtask_hop().await;
+        prepared?;
         if let Some(rejection) = validate() {
             return Ok(rejection);
         }
@@ -1435,6 +1445,7 @@ impl PiRpcRuntime {
                 Some(observer),
             )
             .await;
+        microtask_hop().await;
         let disposition = response
             .and_then(|response| Ok(pi_input_disposition(&response, PiInputCommand::Steer)?));
         match disposition {

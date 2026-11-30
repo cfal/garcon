@@ -36,7 +36,11 @@ use garcon_agents_common::{
     },
     spawn_failure::spawn_failure,
 };
-use garcon_base::{abort_signal::AbortSignal, errors::abort_error};
+use garcon_base::{
+    abort_signal::AbortSignal,
+    errors::abort_error,
+    event_loop::{microtask_hop, spawn_started},
+};
 use garcon_contract::chat_types::{ChatMessage, UserMessage};
 use garcon_interface::{
     execution::AgentRunningSession,
@@ -892,7 +896,7 @@ impl AmpCliRuntime {
         }
         let turn = turn.clone();
         let logger = self.0.logger.clone();
-        spawn_local(async move {
+        spawn_started(async move {
             if let Some(mut stdin) = turn.stdin.lock().await.take()
                 && let Err(error) = stdin.shutdown().await
             {
@@ -920,7 +924,7 @@ impl AmpCliRuntime {
     pub async fn steer(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
         let runtime = self.clone();
         // The acknowledgement or process exit settles a dispatched write even if its caller disconnects.
-        spawn_local(async move { runtime.steer_owned(request).await }).await?
+        spawn_started(async move { runtime.steer_owned(request).await }).await?
     }
 
     async fn steer_owned(&self, request: RuntimeSteerRequest) -> ExecutorResult<AgentSteerResult> {
@@ -947,7 +951,10 @@ impl AmpCliRuntime {
         turn.delivery_reservations
             .set(turn.delivery_reservations.get() + 1);
         let result = async {
-            (request.prepare_delivery)().await?;
+            let prepared = (request.prepare_delivery)().await;
+            // The original resumes after each of these awaits in a microtask, on failure too.
+            microtask_hop().await;
+            prepared?;
             if let Some(result) = self.reject_steer(&request, target) {
                 return Ok(result);
             }
@@ -959,7 +966,9 @@ impl AmpCliRuntime {
                 identity: Some(identity.clone()),
             });
             let input = build_amp_user_input(&request.input, &request.client_message_id, &[], true);
-            if let Err(error) = write_input(turn, &input).await {
+            let written = write_input(turn, &input).await;
+            microtask_hop().await;
+            if let Err(error) = written {
                 turn.pending_echoes.borrow_mut().retain(|echo| {
                     echo.identity
                         .as_ref()
@@ -967,7 +976,9 @@ impl AmpCliRuntime {
                 });
                 return Ok(unknown_steer(error.to_string()));
             }
-            Ok(confirmed.await.unwrap_or_else(|_| {
+            let acknowledgement = confirmed.await;
+            microtask_hop().await;
+            Ok(acknowledgement.unwrap_or_else(|_| {
                 unknown_steer("Amp process exited before acknowledging steering".to_owned())
             }))
         }

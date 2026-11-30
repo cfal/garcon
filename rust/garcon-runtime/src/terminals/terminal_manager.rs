@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::event_loop::spawn_started;
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
@@ -323,7 +323,14 @@ impl TerminalManager {
                 .create_lock
                 .run_exclusive(
                     &principal.key,
-                    || manager.create_locked(&principal, request),
+                    || async {
+                        let result = manager.create_locked(&principal, request).await;
+                        // The original awaits the body's result before its finally releases the
+                        // lock, so the principal's next operation queues behind a body that
+                        // finished at once.
+                        microtask_hop().await;
+                        result
+                    },
                     None,
                 )
                 .await?
@@ -524,7 +531,12 @@ impl TerminalManager {
                 .create_lock
                 .run_exclusive(
                     &principal.key,
-                    || async { manager.terminate_locked(&principal, id, request_id) },
+                    || async {
+                        let result = manager.terminate_locked(&principal, id, request_id);
+                        // As in create, the lock passes on one microtask after the body.
+                        microtask_hop().await;
+                        result
+                    },
                     None,
                 )
                 .await?
@@ -853,14 +865,14 @@ impl TerminalManager {
                     };
                     // The original chains queued operations on promises, which never yield to
                     // the event loop between them, so neither does this loop.
-                    manager.run_operation(&session, operation).await;
+                    manager.run_operation(&session, operation);
                 }
             });
         }
         Ok(())
     }
 
-    async fn run_operation(&self, session: &SessionRef, queued: QueuedOperation) {
+    fn run_operation(&self, session: &SessionRef, queued: QueuedOperation) {
         let pty = if expired(&queued.principal, self.now()) {
             None
         } else {
@@ -889,11 +901,16 @@ impl TerminalManager {
             }
         };
         if let Some(pty) = pty {
+            // A write is handed to the PTY's writer thread and returns at once, as the
+            // original's synchronous write does, so the pending caps are released here at
+            // hand-off (the original releases them in the chain's finally). They bound what is
+            // queued in the manager, not what the thread still holds for a shell that reads
+            // nothing, which grows with the input sent.
             let result = match queued.operation {
-                Operation::Input(data) => pty.write(data).await,
+                Operation::Input(data) => pty.write(data),
                 Operation::Resize(resize) => {
                     let (cols, rows) = resize.dimensions.get();
-                    pty.resize(cols, rows).await
+                    pty.resize(cols, rows)
                 }
             };
             if let Err(error) = result {
@@ -1136,8 +1153,33 @@ pub(super) fn stopping() -> TerminalError {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
+    use std::pin::pin;
+    use std::rc::Rc;
 
+    use garcon_interface::resources::ExecutorResult;
+    use tokio::sync::mpsc;
+
+    use super::pty::PtyControl;
     use super::pty_environment;
+    use super::{
+        SpawnedPty, TerminalAuthority, TerminalCreateRequest, TerminalManager,
+        TerminalManagerOptions,
+    };
+
+    /// A terminal that takes no input and never exits.
+    struct IdlePty;
+
+    impl PtyControl for IdlePty {
+        fn write(&self, _data: String) -> ExecutorResult<()> {
+            Ok(())
+        }
+
+        fn resize(&self, _cols: u16, _rows: u16) -> ExecutorResult<()> {
+            Ok(())
+        }
+
+        fn kill(&self) {}
+    }
 
     #[test]
     fn pty_overrides_win_with_mixed_case_inherited_names() {
@@ -1165,5 +1207,69 @@ mod tests {
                 (OsStr::new(key), OsStr::new(expected))
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_create_started_right_after_a_terminate_queues_behind_the_released_lock() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let temp = tempfile::tempdir().unwrap();
+                let mut options =
+                    TerminalManagerOptions::new(temp.path().to_str().unwrap().to_owned());
+                options.spawn_pty = Some(Rc::new(|_| {
+                    Box::pin(async {
+                        Ok(SpawnedPty {
+                            control: Rc::new(IdlePty),
+                            events: mpsc::channel(1).1,
+                        })
+                    })
+                }));
+                let manager = TerminalManager::new(options);
+                let principal = TerminalAuthority {
+                    key: "alice".to_owned(),
+                    expires_at_ms: None,
+                };
+                let request = || TerminalCreateRequest {
+                    request_id: "shell".to_owned(),
+                    executor_id: None,
+                    expected_terminal_runtime_id: None,
+                    requested_initial_working_directory: None,
+                };
+                let created = manager
+                    .create(principal.clone(), request())
+                    .await
+                    .unwrap()
+                    .terminal;
+
+                // One poll each, in the same turn. The body of terminate has run to its end;
+                // the create after it, which the cache answers at once, queues behind that.
+                let terminating =
+                    manager.terminate(principal.clone(), created.terminal_id, "stop".to_owned());
+                tokio::pin!(terminating);
+                assert!(futures::poll!(terminating.as_mut()).is_pending());
+                assert!(manager.list(&principal).is_empty());
+                let creating = manager.create(principal.clone(), request());
+                tokio::pin!(creating);
+                assert!(futures::poll!(creating.as_mut()).is_pending());
+                let mut probe = pin!(manager.0.create_lock.run_exclusive(
+                    "alice",
+                    || async {},
+                    None
+                ));
+                assert!(
+                    futures::poll!(probe.as_mut()).is_pending(),
+                    "the lock passes on one microtask after a body that finished at once"
+                );
+                terminating.await.unwrap();
+                creating.await.unwrap();
+                // The probe takes the lock in its turn and hands it on.
+                probe.as_mut().await.unwrap();
+                let free = manager
+                    .0
+                    .create_lock
+                    .run_exclusive("alice", || async {}, None);
+                assert!(futures::poll!(pin!(free)).is_ready());
+            })
+            .await;
     }
 }

@@ -4,6 +4,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
+    event_loop::{microtask_hop, spawn_started},
     keyed_lock::KeyedLock,
 };
 use garcon_contract::{
@@ -42,19 +43,18 @@ impl ChatParentMutationService {
         let registry = self.registry.clone();
         let lock = self.mutation_lock.clone();
         // Dropping a reply must not release the chat locks during an admitted write.
-        self.writes
-            .spawn_local(async move {
-                let child_key = format!("chat:{}", input.chat_id);
-                let parent_key = input.parent_chat_id.as_ref().map(|id| format!("chat:{id}"));
-                let mut keys = vec![child_key.as_str()];
-                if let Some(key) = parent_key.as_deref() {
-                    keys.push(key);
-                }
-                lock.run_exclusive_many(&keys, || set_locked(registry, input))
-                    .await
-            })
-            .await
-            .map_err(|error| save_failed(Box::new(error)))?
+        spawn_started(self.writes.track_future(async move {
+            let child_key = format!("chat:{}", input.chat_id);
+            let parent_key = input.parent_chat_id.as_ref().map(|id| format!("chat:{id}"));
+            let mut keys = vec![child_key.as_str()];
+            if let Some(key) = parent_key.as_deref() {
+                keys.push(key);
+            }
+            lock.run_exclusive_many(&keys, || set_locked(registry, input))
+                .await
+        }))
+        .await
+        .map_err(|error| save_failed(Box::new(error)))?
     }
 }
 
@@ -62,7 +62,9 @@ async fn set_locked(
     registry: Rc<ChatRegistry>,
     input: SetChatParentRequest,
 ) -> Result<SetChatParentResponse, Box<dyn Error>> {
-    match registry.reconcile_unknown_durability(&input.chat_id).await {
+    let durability = registry.reconcile_unknown_durability(&input.chat_id).await;
+    microtask_hop().await;
+    match durability {
         ReconciledDurability::Unavailable => return Err(not_found().into()),
         ReconciledDurability::StillUnknown => return Err(save_unknown().into()),
         ReconciledDurability::Confirmed => {}

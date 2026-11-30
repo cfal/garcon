@@ -212,10 +212,12 @@ impl OpenCodeRuntime {
         let _lease = RequestLease(&self.endpoint);
         let signal = request.control.signal.unwrap_or_default();
         signal.throw_if_aborted()?;
-        request
-            .client
-            .request(request.operation, request.parameters, &signal)
-            .await
+        await_promise(
+            request
+                .client
+                .request(request.operation, request.parameters, &signal),
+        )
+        .await
     }
 
     fn launch_prompt(
@@ -248,7 +250,7 @@ impl OpenCodeRuntime {
             &scope,
         );
         let runtime = self.clone();
-        spawn_local(async move {
+        spawn_started(async move {
             runtime.complete_prompt_request(request, route, scope).await;
         });
     }
