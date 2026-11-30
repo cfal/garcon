@@ -374,6 +374,13 @@ fn validation_error() -> SnippetDomainError {
 }
 
 #[cfg(test)]
+mod contract_tests;
+#[cfg(test)]
+pub(super) mod service_tests;
+#[cfg(test)]
+mod template_tests;
+
+#[cfg(test)]
 mod tests {
     use serde_json::json;
 
