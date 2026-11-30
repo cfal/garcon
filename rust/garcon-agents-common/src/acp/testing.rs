@@ -82,6 +82,7 @@ struct FakePipe {
     closed: bool,
     failure: Option<String>,
     waker: Option<Waker>,
+    reader_dropped: Option<Deferred<()>>,
 }
 
 impl FakePipe {
@@ -93,6 +94,14 @@ impl FakePipe {
 }
 
 struct FakePipeReader(Rc<RefCell<FakePipe>>);
+
+impl Drop for FakePipeReader {
+    fn drop(&mut self) {
+        if let Some(dropped) = self.0.borrow_mut().reader_dropped.take() {
+            dropped.resolve(());
+        }
+    }
+}
 
 impl AsyncRead for FakePipeReader {
     fn poll_read(
@@ -273,6 +282,16 @@ impl FakeAcpControl {
         let mut pipe = self.0.stdout.borrow_mut();
         pipe.closed = true;
         pipe.wake();
+    }
+
+    /// Observes the drop of the attached stdout reader without closing its pipe.
+    pub fn when_stdout_reader_drops(
+        &self,
+    ) -> impl Future<Output = Result<(), Rc<io::Error>>> + use<> {
+        let dropped = Deferred::new();
+        let completion = dropped.shared();
+        self.0.stdout.borrow_mut().reader_dropped = Some(dropped);
+        completion
     }
 
     pub fn fail_stdout(&self, message: &str) {
