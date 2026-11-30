@@ -319,23 +319,15 @@ async fn dispatch(
         timeout_ms: Some(budget_ms.min(GIT_OPERATION_TIMEOUT_MS as f64)),
         ..Default::default()
     });
-    let call = match call {
-        GitRequests::GetWorkbenchSnapshot(input) => {
-            let result = service.get_workbench_snapshot(input, options).await?;
-            let trace = review::WorkbenchTrace::snapshot(&result.result);
-            return scoped_json(executor_id, method, result, started, Some(trace));
-        }
-        GitRequests::GetWorkingTreeFingerprint(input) => {
-            let result = service.get_working_tree_fingerprint(input, options).await?;
-            let trace = review::WorkbenchTrace::fingerprint(&result.result);
-            return scoped_json(executor_id, method, result, started, Some(trace));
-        }
-        call => call,
-    };
     macro_rules! dispatch {
-        ($($variant:ident => $method:ident),+ $(,)?) => {
+        ($($plain:ident => $call:ident),+; $($traced:ident => $trace_call:ident),+ $(,)?) => {
             match call {
-                $(GitRequests::$variant(input) => scoped_json(executor_id, method, service.$method(input, options).await?, started, None),)+
+                $(GitRequests::$plain(input) => scoped_json(executor_id, method, service.$call(input, options).await?, started, None),)+
+                $(GitRequests::$traced(input) => {
+                    let result = service.$trace_call(input, options).await?;
+                    let trace = review::GitRouteTrace::from(&result.result);
+                    scoped_json(executor_id, method, result, started, Some(trace))
+                },)+
                 _ => Err(GitServiceError::new(GitServiceErrorCode::GIT_INVALID_INPUT, "Invalid Git route operation").into()),
             }
         };
@@ -353,10 +345,10 @@ async fn dispatch(
         MarkConflictResolved => mark_conflict_resolved, GetStashes => get_stashes,
         CreateStash => create_stash, ApplyStash => apply_stash, PopStash => pop_stash,
         DropStash => drop_stash, GetFileHistory => get_file_history, GetBlame => get_blame,
-        GetGraph => get_graph,
+        GetGraph => get_graph, StageSelection => stage_selection, StageHunk => stage_hunk;
         GetHistoryCommits => get_history_commits, GetCommitSnapshot => get_commit_snapshot,
+        GetWorkbenchSnapshot => get_workbench_snapshot, GetWorkingTreeFingerprint => get_working_tree_fingerprint,
         GetQuickSummary => get_quick_summary, GetReviewDocumentFileBodies => get_review_document_file_bodies,
-        StageSelection => stage_selection, StageHunk => stage_hunk,
         GetComparisonSnapshot => get_comparison_snapshot, GetComparisonFreshness => get_comparison_freshness,
     )
 }
@@ -366,7 +358,7 @@ fn scoped_json(
     method: GitMethod,
     mut result: ExecutionGitResult<impl Serialize>,
     started: std::time::Instant,
-    workbench: Option<review::WorkbenchTrace>,
+    trace: Option<review::GitRouteTrace>,
 ) -> RouteResult {
     if result.scope.executor_id != executor_id {
         let code = if is_git_mutation(method) {
@@ -377,8 +369,8 @@ fn scoped_json(
         return Err(GitServiceError::new(code, "Git returned a different executor").into());
     }
     let diagnostics = result.diagnostics.take();
-    if review::traces(method) {
-        return review::trace_response(method, &result, diagnostics, started, workbench);
+    if let Some(trace) = trace {
+        return review::trace_response(&result, diagnostics, started, trace);
     }
     Ok(json_response(StatusCode::OK, &result)?)
 }

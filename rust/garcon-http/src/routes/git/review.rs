@@ -16,9 +16,9 @@ use crate::http_route_types::RouteResult;
 
 use super::request_fields::{GitInputError, number_in_range};
 
-mod workbench_trace;
-use workbench_trace::TraceTimings;
-pub(super) use workbench_trace::WorkbenchTrace;
+mod route_trace;
+pub(super) use route_trace::GitRouteTrace;
+use route_trace::TraceTimings;
 
 pub(super) fn request_fields(
     method: GitMethod,
@@ -230,38 +230,21 @@ fn revision(value: &Value, require_hash: bool) -> Option<Value> {
     Some(json!({"kind": "revision", "revision": revision, "hash": hash}))
 }
 
-pub(super) fn traces(method: GitMethod) -> bool {
-    use GitMethod::*;
-    matches!(
-        method,
-        GetHistoryCommits
-            | GetCommitSnapshot
-            | GetWorkbenchSnapshot
-            | GetWorkingTreeFingerprint
-            | GetQuickSummary
-            | GetReviewDocumentFileBodies
-            | GetComparisonSnapshot
-            | GetComparisonFreshness
-    )
-}
-
 pub(super) fn trace_response(
-    method: GitMethod,
     result: &impl Serialize,
     diagnostics: Option<GitOperationDiagnostics>,
     started: Instant,
-    workbench: Option<WorkbenchTrace>,
+    trace: GitRouteTrace,
 ) -> RouteResult {
     static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("routes:git"));
-    trace_response_with_logger(method, result, diagnostics, started, workbench, &*LOGGER)
+    trace_response_with_logger(result, diagnostics, started, trace, &*LOGGER)
 }
 
 fn trace_response_with_logger(
-    method: GitMethod,
     result: &impl Serialize,
     diagnostics: Option<GitOperationDiagnostics>,
     started: Instant,
-    workbench: Option<WorkbenchTrace>,
+    trace: GitRouteTrace,
     logger: &dyn Logger,
 ) -> RouteResult {
     let serialize = Instant::now();
@@ -276,26 +259,19 @@ fn trace_response_with_logger(
             .sum()
     });
     let elapsed = serialize.duration_since(started).as_secs_f64() * 1000.0;
-    if let Some(workbench) = workbench {
-        workbench.log(
-            logger,
-            diagnostics.as_ref(),
-            body.len(),
-            TraceTimings {
-                total: duration,
-                git: git_duration,
-                call: elapsed,
-                serialize: rendered,
-            },
-        );
-    }
+    trace.log(
+        logger,
+        diagnostics.as_ref(),
+        body.len(),
+        TraceTimings {
+            total: duration,
+            git: git_duration,
+            call: elapsed,
+            serialize: rendered,
+        },
+    );
     let mut phases = diagnostics.map_or_else(Vec::new, |diagnostics| diagnostics.metrics.phases);
-    if matches!(
-        method,
-        GitMethod::GetCommitSnapshot
-            | GitMethod::GetWorkbenchSnapshot
-            | GitMethod::GetComparisonSnapshot
-    ) {
+    if trace.measures_summary() {
         if let Some(existing) = phases
             .iter_mut()
             .find(|phase| phase.name == GitReviewRoutePhaseName::SummaryGit)
@@ -327,7 +303,15 @@ mod tests {
     use std::cell::RefCell;
 
     use garcon_base::log::{LogLevel, LogMethod, Sink};
-    use garcon_contract::git_diagnostics::{GitCommandDiagnostics, GitReviewRouteMetrics};
+    use garcon_contract::{
+        git::{
+            GitCommitSnapshotResponse, GitComparisonEndpointSide, GitComparisonFreshnessResponse,
+            GitComparisonSnapshotResponse, GitHistoryCommitListResponse, GitQuickSummaryResponse,
+            GitReviewDocumentFileBodiesResponse, GitWorkbenchSnapshotResponse,
+            GitWorkingTreeFingerprintResponse,
+        },
+        git_diagnostics::{GitCommandDiagnostics, GitReviewRouteMetrics},
+    };
 
     use super::*;
 
@@ -354,11 +338,15 @@ mod tests {
             },
         };
         let reply = trace_response(
-            GitMethod::GetReviewDocumentFileBodies,
             &result,
             Some(diagnostics),
             Instant::now(),
-            None,
+            GitRouteTrace::from(&GitReviewDocumentFileBodiesResponse::Ready {
+                document_id: "fixture".into(),
+                files: Default::default(),
+                errors: Default::default(),
+                deferred_files: vec![],
+            }),
         )
         .unwrap();
         assert_eq!(reply.headers()[CONTENT_TYPE], "application/json");
@@ -380,15 +368,19 @@ mod tests {
         }
     }
 
-    fn assert_safe_workbench_trace(
-        method: GitMethod,
-        trace: WorkbenchTrace,
+    const PRIVATE_PROJECT: &str = "/private/\u{e9}-project";
+
+    fn assert_safe_route_trace<T: Serialize>(
+        result: &T,
         route: &str,
+        status: &str,
         expected_phases: &[&str],
-    ) -> Value {
+        expected_counts: &[(&str, u64)],
+    ) where
+        for<'a> GitRouteTrace: From<&'a T>,
+    {
         let logs = Logs::default();
         let logger = ScopedLogger::with_sink("routes:git", LogLevel::Debug, &logs);
-        let result = json!({"status":"ready", "project":"/private/\u{e9}-project"});
         let diagnostics = GitOperationDiagnostics {
             commands: [
                 ("status", 1.2),
@@ -416,16 +408,20 @@ mod tests {
             },
         };
         let response = trace_response_with_logger(
-            method,
-            &result,
+            result,
             Some(diagnostics),
             Instant::now(),
-            Some(trace),
+            GitRouteTrace::from(result),
             &logger,
         )
         .unwrap();
         assert_eq!(response.status(), http::StatusCode::OK);
-        assert!(response.headers().contains_key("server-timing"));
+        let timing = response.headers()["server-timing"].to_str().unwrap();
+        assert!(timing.contains("git;dur=10.2, resolve;dur=2.5"), "{timing}");
+        assert_eq!(
+            timing.contains("summary-git;dur="),
+            expected_phases.contains(&"summary-git")
+        );
         let records = logs.0.borrow();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].0, LogMethod::Debug);
@@ -440,7 +436,7 @@ mod tests {
         );
         let fields: Value = garcon_js::json::from_str(record).unwrap();
         assert_eq!(fields["route"], route);
-        assert_eq!(fields["status"], "ready");
+        assert_eq!(fields["status"], status);
         assert!(fields["durationMs"].is_u64());
         assert_eq!(fields["commandCount"], 3);
         assert_eq!(fields["gitDurationMs"], 10);
@@ -455,8 +451,24 @@ mod tests {
         for (phase, expected) in phases.iter().zip(expected_phases) {
             assert_eq!(phase["name"], *expected);
             assert!(phase["durationMs"].is_u64());
+            if *expected == "resolve" {
+                assert_eq!(phase["durationMs"], 3);
+            }
         }
-        fields
+        assert!(
+            fields
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .eq(TRACE_FIELDS
+                    .iter()
+                    .copied()
+                    .chain(expected_counts.iter().map(|&(key, _)| key)))
+        );
+        for &(key, value) in expected_counts {
+            assert_eq!(fields[key], value, "{route}: {key}");
+        }
     }
 
     const TRACE_FIELDS: &[&str] = &[
@@ -471,54 +483,153 @@ mod tests {
         "phases",
     ];
 
+    fn summary_counts(files: u64, rows: u64) -> [(&'static str, u64); 5] {
+        [
+            ("fileCount", files),
+            ("rowCount", rows),
+            ("cacheHits", 2),
+            ("batchCount", 3),
+            ("bisectionCount", 0),
+        ]
+    }
+
+    fn summary_file(path: &str, rows: u64) -> Value {
+        json!({
+            "path":path, "status":"modified", "rawStatus":"M", "category":"normal",
+            "indexStatus":" ", "workTreeStatus":"M", "additions":1, "deletions":0,
+            "estimatedRows":rows, "bodyState":"unloaded", "bodyFingerprint":"fixture",
+            "isGenerated":false, "isBinary":false, "isTooLarge":false,
+        })
+    }
+
     #[test]
     fn emits_a_safe_route_trace_for_successful_workbench_snapshot_loads() {
-        let fields = assert_safe_workbench_trace(
-            GitMethod::GetWorkbenchSnapshot,
-            WorkbenchTrace::Snapshot {
-                counts: Some((1, 7.0)),
-            },
+        let result: GitWorkbenchSnapshotResponse = serde_json::from_value(json!({
+            "status":"ready", "project":PRIVATE_PROJECT,
+            "target":{"projectPath":PRIVATE_PROJECT,"repoRoot":PRIVATE_PROJECT,"worktreePath":PRIVATE_PROJECT,
+                "label":"fixture", "branch":"main", "source":"chat-project"},
+            "tree":{"root":[], "hasCommits":true, "statsState":"loaded"},
+            "reviewSummary":{"documentId":"fixture", "project":PRIVATE_PROJECT, "mode":"working", "context":5,
+                "files":[summary_file(PRIVATE_PROJECT, 7)], "limits":GIT_REVIEW_DOCUMENT_LIMITS},
+            "selectedFile":null, "firstBodyCandidates":[], "snapshotId":"fixture", "workbenchFingerprint":"v1:fixture",
+        })).unwrap();
+        assert_safe_route_trace(
+            &result,
             "workbench-snapshot",
+            "ready",
             &["resolve", "summary-git", "serialize"],
+            &summary_counts(1, 7),
         );
-        assert_eq!(fields["phases"][0]["durationMs"], 3);
-        let counts = [
-            "fileCount",
-            "rowCount",
-            "cacheHits",
-            "batchCount",
-            "bisectionCount",
-        ];
-        assert_eq!(
-            fields
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            [TRACE_FIELDS, &counts].concat()
-        );
-        for (key, value) in counts.into_iter().zip([1, 7, 2, 3, 0]) {
-            assert_eq!(fields[key], value);
-        }
     }
 
     #[test]
     fn emits_a_safe_route_trace_for_successful_workbench_fingerprint_loads() {
-        let fields = assert_safe_workbench_trace(
-            GitMethod::GetWorkingTreeFingerprint,
-            WorkbenchTrace::Fingerprint { status: "ready" },
+        let result = GitWorkingTreeFingerprintResponse::Ready {
+            project: PRIVATE_PROJECT.into(),
+            fingerprint_version: 1,
+            fingerprint: "v1:fixture".into(),
+            changed_path_count: Number(0.0),
+        };
+        assert_safe_route_trace(
+            &result,
             "working-tree-fingerprint",
+            "ready",
             &["serialize"],
+            &[],
         );
-        assert_eq!(
-            fields
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            TRACE_FIELDS
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_history_commits() {
+        let result = GitHistoryCommitListResponse {
+            project: PRIVATE_PROJECT.into(),
+            reference: "private-ref".into(),
+            commits: vec![],
+            next_offset: None,
+        };
+        assert_safe_route_trace(&result, "history-commits", "ready", &["serialize"], &[]);
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_commit_snapshot() {
+        let result: GitCommitSnapshotResponse = serde_json::from_value(json!({
+            "status":"ready", "project":PRIVATE_PROJECT, "documentId":"fixture",
+            "commit":{"hash":"fixture", "shortHash":"fixture", "parents":[], "author":"Synthetic", "authorEmail":"",
+                "authorDate":"", "committer":"Synthetic", "committerEmail":"", "committerDate":"", "subject":"fixture", "body":"", "refs":[]},
+            "selectedParent":null, "parentOptions":[], "files":[summary_file(PRIVATE_PROJECT, 2), summary_file("b.txt", 4)],
+            "limits":GIT_REVIEW_DOCUMENT_LIMITS, "firstBodyCandidates":[],
+        })).unwrap();
+        assert_safe_route_trace(
+            &result,
+            "history-commit-snapshot",
+            "ready",
+            &["resolve", "summary-git", "serialize"],
+            &summary_counts(2, 6),
+        );
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_comparison_snapshot() {
+        let revision = json!({"kind":"revision", "requestedRevision":"private-ref", "label":"fixture", "hash":"fixture", "shortHash":"fixture"});
+        let result: GitComparisonSnapshotResponse = serde_json::from_value(json!({
+            "status":"ready", "project":PRIVATE_PROJECT, "repoRoot":PRIVATE_PROJECT, "documentId":"fixture",
+            "mode":"direct", "from": revision, "to": revision, "effectiveFromHash":"fixture",
+            "files":[summary_file(PRIVATE_PROJECT, 9)], "limits":GIT_REVIEW_DOCUMENT_LIMITS, "firstBodyCandidates":[],
+        })).unwrap();
+        assert_safe_route_trace(
+            &result,
+            "comparison-snapshot",
+            "ready",
+            &["resolve", "summary-git", "serialize"],
+            &summary_counts(1, 9),
+        );
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_comparison_freshness() {
+        let result = GitComparisonFreshnessResponse::NotFound {
+            project: PRIVATE_PROJECT.into(),
+            endpoint: GitComparisonEndpointSide::From,
+            revision: "private-ref".into(),
+            message: "No revision private-ref".into(),
+        };
+        assert_safe_route_trace(
+            &result,
+            "comparison-freshness",
+            "not-found",
+            &["serialize"],
+            &[],
+        );
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_quick_summary() {
+        let result = GitQuickSummaryResponse::NotGitRepository {
+            project: PRIVATE_PROJECT.into(),
+            message: format!("No repository at {PRIVATE_PROJECT}"),
+        };
+        assert_safe_route_trace(
+            &result,
+            "quick-summary",
+            "not-git-repository",
+            &["serialize"],
+            &[],
+        );
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_review_document_files() {
+        let result = GitReviewDocumentFileBodiesResponse::Stale {
+            document_id: "private-ref".into(),
+            changed_paths: vec![PRIVATE_PROJECT.into()],
+            message: "Snapshot changed".into(),
+        };
+        assert_safe_route_trace(
+            &result,
+            "review-document-files",
+            "stale",
+            &["resolve", "serialize"],
+            &summary_counts(999, 999),
         );
     }
 }
