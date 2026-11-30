@@ -4836,19 +4836,24 @@ describe('CodexAppServerRuntime', () => {
         command: 'printf ready',
       },
     }));
-    clients[0].emit('notification', {
+    const [[first], [second]] = operations.map(({ events }) => permissionEvents(events));
+    expect(first.lifecycle.permissionOccurrenceId).not.toBe(second.lifecycle.permissionOccurrenceId);
+    const resolved = {
       method: 'serverRequest/resolved',
       params: { threadId: 'thread-1', requestId: 'shared-request-id' },
-    });
+    };
+    clients[0].emit('notification', resolved);
+    clients[0].emit('notification', resolved);
 
-    expect(permissionEvents(operations[0].events).map((event) => event.lifecycle.kind))
-      .toEqual(['requested', 'expired']);
-    expect(permissionEvents(operations[1].events).map((event) => event.lifecycle.kind))
-      .toEqual(['requested']);
-    const first = permissionEvents(operations[0].events)[0];
+    expect(permissionEvents(operations[0].events)).toEqual([
+      first,
+      expect.objectContaining({ lifecycle: {
+        kind: 'expired', permissionOccurrenceId: first.lifecycle.permissionOccurrenceId,
+      } }),
+    ]);
+    expect(permissionEvents(operations[1].events)).toEqual([second]);
     await expect(first.decision.respond({ allow: true }))
       .rejects.toThrow('no longer pending');
-    const second = permissionEvents(operations[1].events)[0];
     await second.decision.respond({ allow: true });
     expect(clients[0].respond).not.toHaveBeenCalled();
     expect(clients[1].respond).toHaveBeenCalledWith('shared-request-id', { decision: 'accept' });

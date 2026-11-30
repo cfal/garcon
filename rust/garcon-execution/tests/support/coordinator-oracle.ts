@@ -18,6 +18,7 @@ const CASES = [
   'hidden-missing', 'receipt', 'receipt-failure', 'stale', 'fallback', 'ambiguous', 'plain-stop',
   'shutdown', 'deletion', 'suppressed-drain',
   'admission-stop', 'admission-shutdown', 'admission-deletion',
+  'terminal-before-launch-return',
 ] as const;
 type Scenario = typeof CASES[number];
 
@@ -168,6 +169,25 @@ async function trace(scenario: Scenario, checkAdmission: AdmissionCheck) {
       values.push((await execution.stopActiveTurn(CHAT)).outcome, execution.ownsExecution(CHAT));
       settlement.resolve({ kind: 'settled' });
       await ended;
+      break;
+    }
+    case 'terminal-before-launch-return': {
+      const reservation = execution.reserveDirectTurn(CHAT, FIRST);
+      execution.onProcessingInvalidated((chatId) => {
+        effects.push(['processing-invalidated', chatId, execution.isChatTurnReserved(chatId)]);
+      });
+      const dispatched = run(reservation);
+      await launched.promise;
+      values.push(execution.isChatTurnReserved(CHAT));
+
+      execution.markRunTerminalCommitted(CHAT, FIRST.turnId);
+      await terminal(FIRST.turnId);
+      values.push(execution.ownsExecution(CHAT));
+      effects.push(['terminal-settled']);
+
+      released.resolve();
+      await dispatched;
+      effects.push(['launch-returned']);
       break;
     }
     case 'snapshot': {

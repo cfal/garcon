@@ -466,9 +466,9 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
             .await;
     }
 
-    async fn wait_for_interrupted_terminal_enqueue(&self, chat_id: &str, run_id: &str) {
+    async fn wait_for_terminal_enqueue(&self, chat_id: &str, run_id: &str) {
         self.agents
-            .wait_for_interrupted_terminal_enqueue(&self.transcript, chat_id, run_id)
+            .wait_for_terminal_enqueue(&self.transcript, chat_id, run_id)
             .await;
     }
 

@@ -174,7 +174,6 @@ impl InterAgentMessageController {
                             .map(|target| self.deliver_to_target(input, &source, target, signal)),
                     )
                     .await;
-                    tokio::task::yield_now().await;
                     if signal.is_cancelled() {
                         return;
                     }
@@ -326,7 +325,6 @@ impl InterAgentMessageController {
                         return Ok(self.failed(input, target, Failure::TargetNotFound).into());
                     }
                     let adopted = self.options.adoption.ensure(target.as_str(), signal).await;
-                    tokio::task::yield_now().await;
                     check_signal(signal)?;
                     if !exists() {
                         return Ok(self.failed(input, target, Failure::TargetNotFound).into());

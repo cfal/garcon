@@ -9,6 +9,7 @@ use futures::{
     FutureExt, StreamExt,
     future::{LocalBoxFuture, Shared, pending},
 };
+use garcon_base::event_loop::microtask_hop;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::timer_delay;
 use indexmap::IndexMap;
@@ -355,7 +356,7 @@ impl OpenCodeGlobalEventListener {
             self.arm_heartbeat(attempt);
             self.resolve_event_waiters(attempt.generation, &event);
             (self.options.handle_event)(client.clone(), event)?;
-            tokio::task::yield_now().await;
+            microtask_hop().await;
         }
         Ok(())
     }

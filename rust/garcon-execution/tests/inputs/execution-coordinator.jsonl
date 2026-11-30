@@ -15,3 +15,4 @@
 {"fn":"coordinatorTrace","args":["shutdown"]}
 {"fn":"coordinatorTrace","args":["deletion"]}
 {"fn":"coordinatorTrace","args":["suppressed-drain"]}
+{"fn":"coordinatorTrace","args":["terminal-before-launch-return"]}

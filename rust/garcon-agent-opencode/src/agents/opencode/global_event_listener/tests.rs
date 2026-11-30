@@ -121,6 +121,56 @@ async fn waits_for_provider_event_delivery_confirmation_after_server_connected()
 }
 
 #[tokio::test(start_paused = true)]
+async fn resumes_the_delivery_waiter_between_buffered_events() {
+    LocalSet::new()
+        .run_until(async {
+            let (client, provider) = stream();
+            let confirmed = Rc::new(Cell::new(false));
+            let (observed, observation) = oneshot::channel();
+            let observed = Cell::new(Some(observed));
+            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
+                confirm_event_delivery: Rc::new({
+                    let confirmed = confirmed.clone();
+                    move |input| {
+                        let barrier = (input.wait_for_event)(
+                            Rc::new(|event| event.kind == "test.delivery-confirmed"),
+                            Some(input.signal),
+                        );
+                        let confirmed = confirmed.clone();
+                        async move {
+                            barrier.await?;
+                            confirmed.set(true);
+                            Ok(())
+                        }
+                        .boxed_local()
+                    }
+                }),
+                handle_event: Rc::new(move |_, event| {
+                    if event.kind == "test.next-buffered-event" {
+                        observed.take().unwrap().send(confirmed.get()).unwrap();
+                    }
+                    Ok(())
+                }),
+                ..options(get_client(client))
+            });
+            for kind in [
+                "server.connected",
+                "test.delivery-confirmed",
+                "test.next-buffered-event",
+            ] {
+                provider.send(event(kind)).unwrap();
+            }
+            listener.start(None).await.expect("delivery confirmed");
+            assert!(
+                observation.await.unwrap(),
+                "buffered event overtook the delivery waiter"
+            );
+            listener.close();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn does_not_reject_replacement_generation_waiters_when_the_old_stream_retires() {
     LocalSet::new()
         .run_until(async {
