@@ -14,7 +14,7 @@ thread_local! {
     static NEXT_LOCK: RefCell<Option<Probe>> = const { RefCell::new(None) };
 }
 
-pub(super) fn probe_next_lock() -> (oneshot::Receiver<()>, Rc<Cell<bool>>) {
+pub(in crate::git) fn probe_next_lock() -> (oneshot::Receiver<()>, Rc<Cell<bool>>) {
     let (requested, request) = oneshot::channel();
     let entered = Rc::new(Cell::new(false));
     assert!(

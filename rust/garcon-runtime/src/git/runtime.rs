@@ -148,10 +148,11 @@ impl ProcessAdmission {
                 })
             })
             .collect();
-        create_logger("git:runtime").warn(&format!(
-            "Git operation capacity is exhausted {}",
-            json!({"method": method, "reads": self.reads, "mutations": self.mutations, "admitted": admitted}),
-        ));
+        let diagnostic = json!({"method": method, "reads": self.reads, "mutations": self.mutations, "admitted": admitted});
+        #[cfg(test)]
+        super::runtime_tests::observe_admission_refusal(&diagnostic);
+        create_logger("git:runtime")
+            .warn(&format!("Git operation capacity is exhausted {diagnostic}"));
     }
 }
 
@@ -556,6 +557,8 @@ impl GitRuntimeState {
             }
             result => result?,
         };
+        #[cfg(test)]
+        super::runtime_tests::observe_repository_validation(&project).await;
         match fs::metadata(&project).await {
             Ok(meta) if meta.is_dir() => (),
             Ok(_) => return Err(not_repo("Git project must be a directory")),
