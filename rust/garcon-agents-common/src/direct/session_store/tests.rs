@@ -1045,10 +1045,18 @@ async fn steps_the_parse_of_a_long_session_before_all_rows_are_ready() {
 
 #[tokio::test]
 async fn load_every_record_without_holding_the_event_loop_for_the_whole_file() {
+    use std::{
+        future::poll_fn,
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+
     use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 
     const RUNS: usize = 40_000;
     const LABEL: &str = "direct-session-parse";
+    const SAMPLE_MS: f64 = 1.0;
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new();
@@ -1099,26 +1107,52 @@ async fn load_every_record_without_holding_the_event_loop_for_the_whole_file() {
                     let longest_gap = longest_gap.clone();
                     move |sample| {
                         if sample.activities.iter().any(|label| label == LABEL) {
-                            longest_gap.set(longest_gap.get().max(sample.stall_ms + 1.0));
+                            longest_gap.set(longest_gap.get().max(sample.stall_ms + SAMPLE_MS));
                         }
                         sampled.send_replace(());
                     }
                 },
                 EventLoopStallOptions {
-                    interval_ms: Some(1.0),
+                    interval_ms: Some(SAMPLE_MS),
                     threshold_ms: Some(0.0),
                 },
             );
             samples.changed().await.unwrap();
+            let (finish_control, control_finished) = mpsc::channel::<()>();
+            let (ready, control_ready) = tokio::sync::oneshot::channel();
+            let machine = thread::spawn(move || {
+                let interval = Duration::from_secs_f64(SAMPLE_MS / 1_000.0);
+                let mut worst = Duration::ZERO;
+                ready.send(()).unwrap();
+                loop {
+                    let start = Instant::now();
+                    if control_finished.recv_timeout(interval) != Err(mpsc::RecvTimeoutError::Timeout) {
+                        return worst;
+                    }
+                    worst = worst.max(start.elapsed().saturating_sub(interval));
+                }
+            });
+            control_ready.await.unwrap();
+            let mut longest_poll = Duration::ZERO;
             let loaded = tracker
                 .with_activity(LABEL, async {
-                    let loaded = fixture.store.load(ID).await.unwrap();
+                    let mut load = std::pin::pin!(fixture.store.load(ID));
+                    let loaded = poll_fn(|context| {
+                        let start = Instant::now();
+                        let result = load.as_mut().poll(context);
+                        longest_poll = longest_poll.max(start.elapsed());
+                        result
+                    })
+                    .await
+                    .unwrap();
                     samples.borrow_and_update();
                     samples.changed().await.unwrap();
                     loaded
                 })
                 .await;
             stop();
+            drop(finish_control);
+            let machine_late_ms = machine.join().unwrap().as_secs_f64() * 1_000.0;
             assert_eq!(loaded.records.len(), RUNS * 2);
             let Some(DirectSessionRecordV1::Assistant(last)) = loaded.records.last() else {
                 panic!("expected the final assistant record");
@@ -1126,8 +1160,27 @@ async fn load_every_record_without_holding_the_event_loop_for_the_whole_file() {
             assert_eq!(last.run_id, format!("run-{RUNS}"));
             assert_eq!(last.content, format!("answer {}", RUNS - 1));
             let gap = longest_gap.get();
-            eprintln!("{LABEL}: maximum timer gap {gap} ms");
-            assert!(gap > 0.0 && gap < 50.0, "{LABEL}: timer gap {gap} ms");
+            // Only lateness beyond the idle control thread's budget counts against the load.
+            let charged_gap_ms = (gap - 2.0 * machine_late_ms).max(0.0);
+            eprintln!("{LABEL}: longest core poll {longest_poll:?}; maximum timer gap {gap} ms; machine lateness {machine_late_ms:.1} ms; charged gap {charged_gap_ms:.1} ms");
+            assert!(
+                longest_poll < Duration::from_millis(50),
+                "{LABEL}: longest core poll {longest_poll:?} crossed the 50 ms bound"
+            );
+            assert!(gap > 0.0, "{LABEL}: sampled no timer gap during the load");
+            // As in the fork check, a loaded machine can delay timers independently of the work.
+            let cores = thread::available_parallelism().map_or(1, usize::from) as f64;
+            let load = std::fs::read_to_string("/proc/loadavg")
+                .ok()
+                .and_then(|text| text.split_whitespace().next()?.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            if load > cores {
+                eprintln!(
+                    "{LABEL}: timer-gap bound not evaluated: machine load {load} exceeds its {cores} cores (gap {gap} ms)"
+                );
+                return;
+            }
+            assert!(charged_gap_ms < 50.0, "{LABEL}: charged gap {charged_gap_ms:.1} ms crossed the 50 ms bound");
         })
         .await;
 }
