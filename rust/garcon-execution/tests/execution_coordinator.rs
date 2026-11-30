@@ -14,6 +14,8 @@ use garcon_base::{
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
     agents::AgentExecutionPolicy,
+    chat_command_contracts::SteerDeliveryOutcome,
+    chat_modes::PermissionMode,
     chat_stop::ChatStopOutcome,
     chat_types::UserMessage,
     error_codes::ErrorCode,
@@ -37,7 +39,8 @@ use garcon_execution::{
     },
     command_ledger::{CommandLedger, LedgerAcceptInput, LedgerAcceptResult},
     control_input_delivery::ControlInputSignal,
-    control_state::{StoredControlInputEntry, StoredControlReceipt},
+    control_state::{StoredControlInputEntry, StoredControlReceipt, StoredQueueEntryStatus},
+    queue_steer_error::QueueEntrySteerError,
     session_types::{AgentSteerOptions, RunAgentTurnOptions},
     transcript_mutation::TranscriptMutationCoordinator,
     turn_identity::TurnIdentity,
@@ -46,17 +49,19 @@ use garcon_execution::{
         WorkingDirectorySettlementPort,
     },
     types::{
-        AcceptedExecutionCommand, AcceptedQueueSteerCreate, AgentTurnRunnerPort,
-        ChatExecutionCommands, ChatExecutionQueries, DirectTurnReservation,
-        ExecutionOperationResult, PrepareSteerDelivery, ProjectAdmissionPort,
-        QueuedAttachmentAdmissionPort, ServerControlInput, ServerControlOffer,
-        UserInputAdmissionOptions, execution_error_input,
+        AcceptedExecutionCommand, AcceptedQueueEntrySteer, AcceptedQueueSteerCreate,
+        AcceptedSteerInput, AgentTurnRunnerPort, ChatExecutionCommands, ChatExecutionQueries,
+        DirectTurnReservation, ExecutionOperationResult, PrepareSteerDelivery,
+        ProjectAdmissionPort, QueuedAttachmentAdmissionPort, ServerControlInput,
+        ServerControlOffer, UserInputAdmissionOptions, execution_error_input,
     },
 };
 use garcon_interface::{
     execution::AgentExecutionAdmission,
     resources::{AgentResourceRef, AgentResourceScope},
-    services::{AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind},
+    services::{
+        AgentSteerRejectionReason, AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind,
+    },
 };
 use garcon_js::clock::ManualClock;
 use garcon_ledger::{clear::TranscriptClearExecution, view_mutation::TranscriptMutationExecution};
@@ -95,6 +100,9 @@ struct Ports {
     hold_project_check: Cell<bool>,
     checking_project: Notify,
     project_checked: Notify,
+    selection_lock: Rc<KeyedLock>,
+    saved_permission_mode: Cell<Option<PermissionMode>>,
+    dispatched_permission_mode: Cell<Option<PermissionMode>>,
     effects: RefCell<Vec<Value>>,
     launched: Notify,
     last_turn: RefCell<Option<String>>,
@@ -121,6 +129,7 @@ impl AgentTurnRunnerPort for Ports {
         content: &str,
         options: RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
+        self.dispatched_permission_mode.set(options.permission_mode);
         self.effect(json!([
             "run",
             content,
@@ -162,7 +171,11 @@ impl AgentTurnRunnerPort for Ports {
         _: Option<f64>,
     ) -> ExecutionOperationResult<Option<AgentSteerTarget>> {
         self.target_captures.set(self.target_captures.get() + 1);
-        if self.scenario == "queued-steer-ready" && !self.steerable.get() {
+        if matches!(
+            self.scenario.as_str(),
+            "queued-steer-ready" | "manual-steer-refused"
+        ) && !self.steerable.get()
+        {
             return Ok(None);
         }
         Ok(Some(AgentResourceRef {
@@ -186,8 +199,17 @@ impl AgentTurnRunnerPort for Ports {
         _: Option<f64>,
     ) -> ExecutionOperationResult<AgentSteerResult> {
         self.effect(json!(["steer"]));
-        if self.scenario == "queued-steer-ready" {
+        if matches!(
+            self.scenario.as_str(),
+            "queued-steer-ready" | "manual-steer-refused"
+        ) {
             prepare().await?;
+        }
+        if self.scenario == "manual-steer-refused" {
+            return Ok(AgentSteerResult::Rejected {
+                reason: AgentSteerRejectionReason::TurnNotSteerable,
+                message: "Synthetic refusal".into(),
+            });
         }
         if self.scenario == "fallback" {
             Err(Box::new(DomainError::new(
@@ -322,10 +344,14 @@ impl AcceptedInputTranscriptPort for Ports {
     async fn admit_input(
         &self,
         _: &str,
-        _: UserMessage,
+        message: UserMessage,
         _: IdentifiedUserInput<'_>,
     ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
-        self.effect(json!(["direct-admission"]));
+        if self.scenario == "manual-steer-refused" {
+            self.effect(json!(["direct-admission", message.content]));
+        } else {
+            self.effect(json!(["direct-admission"]));
+        }
         Ok(AcceptedInputTranscriptResult { inserted: true })
     }
     fn admit_queued_input(
@@ -390,6 +416,9 @@ fn fixture_with_settlement(
         hold_project_check: Cell::new(false),
         checking_project: Notify::new(),
         project_checked: Notify::new(),
+        selection_lock: Rc::new(KeyedLock::new()),
+        saved_permission_mode: Cell::new(None),
+        dispatched_permission_mode: Cell::new(None),
         effects: RefCell::default(),
         launched: Notify::new(),
         last_turn: RefCell::default(),
@@ -417,11 +446,17 @@ fn fixture_with_settlement(
         ChatExecutionCoordinatorDeps {
             turn_runner: ports.clone(),
             input_transcript: ports.clone(),
-            get_drain_options: Rc::new(move |_| {
-                if no_options {
-                    return Err("session disappeared".into());
+            get_drain_options: Rc::new({
+                let ports = ports.clone();
+                move |_| {
+                    if no_options {
+                        return Err("session disappeared".into());
+                    }
+                    Ok(RunAgentTurnOptions {
+                        permission_mode: ports.saved_permission_mode.get(),
+                        ..RunAgentTurnOptions::default()
+                    })
                 }
-                Ok(RunAgentTurnOptions::default())
             }),
             controls: repository,
             options: ChatExecutionCoordinatorOptions {
@@ -429,7 +464,7 @@ fn fixture_with_settlement(
                 working_directory_settlement: settlement.or_else(|| Some(ports.clone())),
                 project_admission: ports.clone(),
                 attachment_admission: ports.clone(),
-                selection_admission_lock: Rc::new(KeyedLock::new()),
+                selection_admission_lock: ports.selection_lock.clone(),
                 unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
                     create_logger("test"),
                 ))),
@@ -1218,6 +1253,69 @@ async fn queue_drain_cannot_take_a_direct_reservation_snapshot_or_settling_attem
 }
 
 #[tokio::test]
+async fn a_server_control_turn_reads_the_permission_mode_after_an_in_flight_settings_save_commits()
+{
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("control-settings");
+            ports
+                .saved_permission_mode
+                .set(Some(PermissionMode::BypassPermissions));
+            let (commit, committed) = tokio::sync::oneshot::channel();
+            let lock_key = format!("chat:{CHAT}");
+            let mut save = std::pin::pin!(ports.selection_lock.run_exclusive(
+                &lock_key,
+                || async {
+                    committed.await.unwrap();
+                    ports
+                        .saved_permission_mode
+                        .set(Some(PermissionMode::Default));
+                },
+                None,
+            ));
+            assert!(futures::poll!(&mut save).is_pending());
+
+            ports.hold_project_check.set(true);
+            let token = CancellationToken::new();
+            let mut run = std::pin::pin!(execution.deliver_control_input(
+                CHAT,
+                "synthetic control",
+                VIEW,
+                None,
+                ControlInputSignal {
+                    token: &token,
+                    reason: &|| "cancelled".into(),
+                },
+                Box::new(|_| Ok(())),
+            ));
+            tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::select! {
+                    early = &mut run => panic!("control finished before project admission: {early:?}"),
+                    () = ports.checking_project.notified() => {}
+                }
+            })
+            .await
+            .expect("control reaches project admission");
+            assert_eq!(ports.project_checks.get(), 1);
+            ports.project_checked.notify_one();
+            assert!(futures::poll!(&mut run).is_pending());
+            assert!(ports.last_turn.borrow().is_none());
+
+            commit.send(()).unwrap();
+            save.await.unwrap();
+            run.await.unwrap();
+            ports.released.notify_one();
+            execution.wait_for_dispatches().await.unwrap();
+            assert!(ports.last_turn.borrow().is_some());
+            assert_eq!(
+                ports.dispatched_permission_mode.get(),
+                Some(PermissionMode::Default)
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn shutdown_during_a_queue_project_check_prevents_transcript_and_provider_admission() {
     LocalSet::new()
         .run_until(async {
@@ -1432,6 +1530,99 @@ async fn queue_fixture_steer(execution: &ChatExecutionCoordinator) {
         .await
         .unwrap();
     execution.wait_for_dispatches().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_manually_steered_input_can_commit_before_rejection_and_later_leave_the_queue_without_a_receipt()
+ {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("manual-steer-refused");
+            let reservation = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            queue_fixture_steer(&execution).await;
+            assert!(
+                execution
+                    .pause_chat_queue(CHAT)
+                    .await
+                    .unwrap()
+                    .pause
+                    .is_some()
+            );
+            ports.steerable.set(true);
+            let target = execution
+                .capture_steer_target(CHAT, 1_000.0)
+                .await
+                .unwrap()
+                .unwrap();
+            let ledger = Rc::new(
+                CommandLedger::new(Default::default(), Rc::new(ManualClock::new(60_123))).unwrap(),
+            );
+            let LedgerAcceptResult::Accepted { record } = ledger
+                .accept(&LedgerAcceptInput {
+                    command_type: "agent-steer".into(),
+                    chat_id: CHAT.into(),
+                    client_request_id: "manual-request".into(),
+                    payload: json!({}).into(),
+                    turn_id: None,
+                    entry_id: Some("steer-1".into()),
+                })
+                .await
+                .unwrap()
+            else {
+                panic!("expected a fresh manual steer command");
+            };
+            let rejected = execution
+                .deliver_accepted_queue_entry_steer(AcceptedQueueEntrySteer {
+                    steer: AcceptedSteerInput {
+                        command: AcceptedExecutionCommand {
+                            key: record.key,
+                            chat_id: CHAT.into(),
+                            client_request_id: "manual-request".into(),
+                            turn_id: None,
+                            entry_id: "steer-1".into(),
+                        },
+                        content: "early guidance".into(),
+                        provider_content: "early guidance".into(),
+                        client_message_id: "message-steer".into(),
+                        transcript_view_id: VIEW.into(),
+                        target,
+                        settlement: Rc::new(ChatCommandSettlement::new(ledger)),
+                        question_reply: None,
+                        user_message_presentation: None,
+                    },
+                    expected_revision: 1,
+                    expected_reorder_revision: 0,
+                })
+                .await
+                .expect_err("provider refused the admitted steer");
+            assert_eq!(
+                rejected
+                    .downcast_ref::<QueueEntrySteerError>()
+                    .unwrap()
+                    .delivery_outcome,
+                SteerDeliveryOutcome::NotSent
+            );
+            let admitted: Vec<_> = ports
+                .effects
+                .borrow()
+                .iter()
+                .filter(|event| event[0] == "direct-admission")
+                .cloned()
+                .collect();
+            assert_eq!(admitted, [json!(["direct-admission", "early guidance"])]);
+            let control = execution.read_chat_execution_control(CHAT).await.unwrap();
+            assert!(matches!(&control.entries[..], [entry] if
+                entry.id == "steer-1" && entry.status == StoredQueueEntryStatus::Queued));
+            assert!(control.recently_dispatched.is_empty());
+            let cleared = execution.clear_chat_queue(CHAT).await.unwrap();
+            assert!(cleared.entries.is_empty());
+            assert!(cleared.recently_dispatched.is_empty());
+            execution.complete_direct_turn(&reservation).await.unwrap();
+            execution.wait_for_dispatches().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
