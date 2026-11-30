@@ -116,7 +116,7 @@ async fn prefixes_a_new_direct_session_with_carried_context_and_publishes_its_re
 }
 
 #[tokio::test]
-async fn resumes_from_the_exact_native_session() {
+async fn resumes_from_the_exact_native_session_without_forwarding_ledger_context() {
     let (trace, execution) = fixture();
     execution
         .resume(
@@ -132,12 +132,24 @@ async fn resumes_from_the_exact_native_session() {
         .await
         .unwrap();
     let requests = trace.resumes.borrow();
-    assert_eq!(requests[0].execution.command, "continue");
-    assert_eq!(requests[0].native_session, Some(native_session()));
+    let [
+        DirectResumeRequest {
+            execution,
+            agent_session_id,
+            native_session: reference,
+        },
+    ] = requests.as_slice()
+    else {
+        panic!("expected exactly the resume request");
+    };
+    assert_eq!(agent_session_id, SESSION_ID);
+    assert_eq!(execution.command, "continue");
+    assert_eq!(reference, &Some(native_session()));
 }
 
 #[tokio::test]
-async fn keeps_each_concrete_request_bound_to_the_publisher_that_created_it() {
+async fn tlv5_l07_03_direct_unit_01_keeps_each_concrete_request_bound_to_the_publisher_that_created_it()
+ {
     let (trace, execution) = fixture();
     let first = Rc::new(RefCell::new(Vec::new()));
     let second = Rc::new(RefCell::new(Vec::new()));
@@ -165,6 +177,21 @@ async fn keeps_each_concrete_request_bound_to_the_publisher_that_created_it() {
         ]
     ));
     assert!(second.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn tlv5_l07_05_direct_unit_01_exposes_no_unnamed_runtime_emission_surface() {
+    let (_, execution) = fixture();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    execution
+        .start(start("named-run", None), capture_events(events.clone()))
+        .await
+        .unwrap();
+    // The Rust runtime can publish only through a concrete request's operation.
+    assert!(matches!(
+        events.borrow().as_slice(),
+        [AgentRuntimeEvent::Session { .. }]
+    ));
 }
 
 #[tokio::test]

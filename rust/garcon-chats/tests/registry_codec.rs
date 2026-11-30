@@ -10,7 +10,9 @@ use garcon_chats::{
     store::{ChatRegistry, ChatRegistryPatch, NewChatRegistryEntry},
 };
 use garcon_contract::{
+    agents::DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID,
     chat_id::{InvalidChatIdError, InvalidChatIdValue, parse_chat_id},
+    chat_modes::ThinkingMode,
     preambles::{ChatPreambleSelection, PendingPreambleBoundary},
 };
 use garcon_js::{
@@ -22,6 +24,48 @@ use serde_json::{Value, json};
 use tokio::{runtime::Runtime, task::LocalSet};
 
 const CHAT_ID: &str = "1783725900000200";
+
+#[tokio::test]
+async fn normalizes_invalid_untyped_effort_to_default() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let registry = ChatRegistry::open(workspace.path()).await.unwrap();
+            let mut entry = NewChatRegistryEntry::new(
+                parse_chat_id(&json!(CHAT_ID)).unwrap(),
+                DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID.into(),
+                "synthetic-model".into(),
+                "/workspace/project".into(),
+                ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids: Vec::new(),
+                },
+            );
+            entry.entry.thinking_mode = ThinkingMode::High;
+            registry.add_chat(entry).unwrap();
+            registry.flush().await.unwrap();
+            let path = registry.path().to_owned();
+            drop(registry);
+            let mut saved: Value =
+                garcon_js::json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
+            assert_eq!(saved["sessions"][CHAT_ID]["thinkingMode"], "high");
+            saved["sessions"][CHAT_ID]["thinkingMode"] = json!("invalid");
+            tokio::fs::write(&path, serde_json::to_vec(&saved).unwrap())
+                .await
+                .unwrap();
+            let loaded = ChatRegistry::open(workspace.path())
+                .await
+                .unwrap()
+                .get_chat(CHAT_ID)
+                .unwrap();
+            assert_eq!(
+                loaded.agent_id,
+                DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID
+            );
+            assert_eq!(loaded.thinking_mode, ThinkingMode::None);
+        })
+        .await;
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
