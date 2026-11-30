@@ -281,6 +281,55 @@ async fn closes_terminal_before_chat_and_logs_the_close_diagnostic() {
 }
 
 #[tokio::test]
+async fn always_closes_chat_when_terminal_cleanup_throws() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use garcon_base::log::{LogMethod, Sink};
+
+    #[derive(Clone, Default)]
+    struct ChatLog(Rc<RefCell<Vec<String>>>);
+
+    impl Sink for ChatLog {
+        fn write(&self, method: LogMethod, line: &str) {
+            assert_eq!(method, LogMethod::Info);
+            self.0.borrow_mut().push(line.into());
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            fixture
+                .attach(&fixture.new_shell().await, "attachment")
+                .await;
+            fixture.service.fail_detach.set(true);
+            let written = ChatLog::default();
+            let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone(), None)
+                .with_terminal_streams(fixture.streams)
+                .with_chat_log_sink(written.clone());
+            let panic = catch_unwind(AssertUnwindSafe(|| {
+                handler.closed(
+                    &fixture.socket,
+                    BrowserCloseDiagnostic {
+                        code: 1013,
+                        reason: "capacity".into(),
+                    },
+                );
+            }))
+            .unwrap_err();
+            assert_eq!(
+                panic.downcast_ref::<&str>().copied(),
+                Some("terminal cleanup failed")
+            );
+            assert_eq!(
+                *written.0.borrow(),
+                ["[ws:chat] ws: chat client disconnected 1013 (capacity)"],
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn routes_known_chat_and_terminal_types_to_only_their_handler() {
     LocalSet::new()
         .run_until(async {
