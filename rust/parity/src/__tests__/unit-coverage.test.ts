@@ -375,6 +375,29 @@ test('resolves the untyped entry test for unrepresentable input', () => {
   }
 });
 
+test('preserves local suffix priority and finds named macro tests and suite wildcards', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
+  const original = 'cli/__tests__/args.test.ts';
+  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  try {
+    writeFixture(fixture, original, "test('a', () => {});");
+    writeFixture(fixture, 'rust/garcon-cli/src/wires/peer.rs', '#[test]\nfn local_peer() {}\n'
+      + 'remote_fault_test! {\n#[exclusive]\nasync fn dropped_peer() {}\n}\n');
+    writeFixture(fixture, 'rust/garcon-http/src/wires/peer.rs', '#[test]\nfn foreign_peer() {}\n');
+    writeFixture(fixture, 'integration-tests/tests/server/peer-smoke.test.ts', '');
+    writeFixture(fixture, table, header + row(original, 1, 'tests',
+      '`wires/peer.rs::nested::local_peer`, `wires/peer.rs::dropped_peer`, `peer-*.test.ts`.'));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([]);
+    writeFixture(fixture, table, header + row(original, 1, 'tests', '`wires/peer.rs::foreign_peer`.'));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([
+      `${table}:3: "${original}" cites a nonexistent Rust test: wires/peer.rs::foreign_peer`,
+    ]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+// The full tree's file reads can wait behind other jobs on the shared VM.
 test('every original unit test file has exactly one disposition row', () => {
   const review = reviewUnitCoverage(root);
   for (const domain of review.domains) {
