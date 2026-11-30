@@ -33,7 +33,10 @@ use crate::{
     command_ledger::{
         CommandLedgerStatus, LedgerAcceptInput, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
     },
-    command_support::{assert_content, require_message_id, require_request_id, validation},
+    command_support::{
+        assert_content, include_raw_command_identity, require_message_id, require_request_id,
+        validation,
+    },
     directory::AgentDirectory,
     fork_chat::inherit_chat_presentation,
     fork_commands::{assert_agent_available, normalize_source_thinking, source_chat},
@@ -162,6 +165,7 @@ impl SelfHandoffCommands {
         if let Some(images) = &input.images {
             payload["images"] = serde_json::to_value(images)?;
         }
+        include_raw_command_identity(&mut payload, raw_command.as_deref())?;
         let record = session
             .ledger
             .accept(&LedgerAcceptInput {

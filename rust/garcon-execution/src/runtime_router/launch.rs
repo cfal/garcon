@@ -183,7 +183,9 @@ impl RegisteredTurnRunner {
                 let limit = number_to_string(self.options.max_sessions);
                 return Err(DomainError::new(ErrorCode::SESSION_LIMIT, format!("Session limit reached ({limit}). Wait for existing sessions to complete or increase GARCON_MAX_SESSIONS."), 429, true).into());
             }
-            self.ensure_adopted(chat, &options).await?;
+            let adoption = self.ensure_adopted(chat, &options).await;
+            microtask_hop().await;
+            adoption?;
             let entry = require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
             let integration = self.options.directory.require(&entry.agent_id, entry.executor_id.as_deref())?;
             let selection = resolve_execution_selection(&self.options.endpoints, &entry, &options)?;
@@ -526,11 +528,10 @@ impl AgentTurnRunnerPort for RegisteredTurnRunner {
     ) -> ExecutionOperationResult<()> {
         let prepare = async {
             Self::assert_admission(&options)?;
-            self.ensure_adopted(chat, &options).await?;
-            if options.command_type == Some(TurnCommandType::ForkRun) {
-                // A settled adoption still defers dispatch past the fork acknowledgement in Bun.
-                microtask_hop().await;
-            }
+            let adoption = self.ensure_adopted(chat, &options).await;
+            // Inline dispatch stops at Bun's adoption await, even for an existing view.
+            microtask_hop().await;
+            adoption?;
             require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())
         };
         let entry = prepare.await.map_err(execution_setup_failure)?;
