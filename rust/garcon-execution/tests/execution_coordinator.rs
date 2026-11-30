@@ -1066,6 +1066,27 @@ async fn leaves_a_resumed_queue_unowned_and_untouched_until_its_executor_is_read
 }
 
 #[tokio::test]
+async fn publishes_idle_for_an_empty_unpaused_queue_on_a_ready_executor() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("idle-empty");
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let _idle = execution.on_chat_idle({
+                let events = events.clone();
+                move |chat| {
+                    events.borrow_mut().push(chat.to_owned());
+                    Ok(())
+                }
+            });
+            execution.check_chat_idle(CHAT).await.unwrap();
+            assert_eq!(*events.borrow(), [CHAT]);
+            assert_eq!(ports.project_checks.get(), 0);
+            assert!(ports.effects.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn idle_dispatch_requires_a_ready_executor_and_an_unpaused_queue() {
     LocalSet::new()
         .run_until(async {
