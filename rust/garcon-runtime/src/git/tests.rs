@@ -5,6 +5,7 @@ mod executor_path_safety;
 mod literal_selections;
 #[cfg(unix)]
 mod network_options;
+mod refs;
 mod review_file_bodies;
 #[cfg(unix)]
 mod untracked_cancellation;
