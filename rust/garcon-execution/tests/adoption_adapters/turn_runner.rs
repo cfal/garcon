@@ -32,8 +32,8 @@ use garcon_interface::{
     execution::AgentExecutionAdmission,
     execution_v5::{AgentExecutionContextV5, AgentExecutionKind},
     producer::{
-        AgentLaunchOutcome, AgentProducerControlEvent, AgentProducerNotificationEvent,
-        AgentRunFailureDetail,
+        AgentLaunchOutcome, AgentProducerControlEvent, AgentProducerEvent,
+        AgentProducerNotificationEvent, AgentRunFailureDetail, AgentRunOutcome,
     },
     resources::create_agent_resource_ref,
     services::{AgentCompaction, AgentLiteralExecution},
@@ -76,6 +76,12 @@ impl Peer {
         }
     }
 
+    fn emit(&self, event: AgentProducerNotificationEvent) {
+        let listener = self.listener.borrow().clone().unwrap();
+        let binding = self.binding.borrow().clone().unwrap();
+        listener(AgentProducerNotification { binding, event }).unwrap();
+    }
+
     fn launch(
         &self,
         action: &str,
@@ -96,7 +102,11 @@ impl Peer {
             options.and_then(|options| options.dispatch_deadline)
         ]));
         match self.scenario.as_str() {
-            "launch-unknown" | "launch-reconciled" => Err(AgentCallError::new(
+            "launch-unknown"
+            | "launch-reconciled"
+            | "launch-lost-adopted"
+            | "launch-lost-stopped"
+            | "resume-unknown-ended" => Err(AgentCallError::new(
                 AgentDeliveryOutcome::Unknown,
                 "synthetic lost reply",
             )
@@ -137,20 +147,33 @@ impl AgentExecutionV5 for Peer {
         request: AgentResumeRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
-        self.launch(
+        let result = self.launch(
             "resume",
             request.context,
             &request.prompt,
             Some(&request.agent_session_id),
             options,
-        )
+        );
+        if self.scenario == "resume-unknown-ended" {
+            self.emit(AgentProducerNotificationEvent::Provider(
+                AgentProducerEvent::RunEnded {
+                    run_id: "synthetic-turn".into(),
+                    outcome: AgentRunOutcome::Interrupted,
+                    working_directory: None,
+                },
+            ));
+        }
+        result
     }
     async fn abort(
         &self,
         handle: AgentExecutionHandle,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<bool> {
-        if self.scenario == "launch-interrupted" {
+        if matches!(
+            self.scenario.as_str(),
+            "launch-interrupted" | "launch-lost-adopted" | "launch-lost-stopped"
+        ) {
             self.effects
                 .borrow_mut()
                 .push(json!(["abort", handle.id, handle.scope.executor_id]));
@@ -198,6 +221,19 @@ impl AgentProducers for Peer {
         self.effects
             .borrow_mut()
             .push(json!(["bind", request.chat_id]));
+        if self.scenario.ends_with("-binding-unknown")
+            && self
+                .effects
+                .borrow()
+                .iter()
+                .filter(|effect| effect[0] == "bind")
+                .count()
+                == 1
+        {
+            return Err(
+                AgentCallError::new(AgentDeliveryOutcome::Unknown, "Lost binding reply").into(),
+            );
+        }
         self.binding.replace(Some(request.binding));
         Ok(())
     }
@@ -278,6 +314,11 @@ impl TranscriptViewAdoption for Setup {
     ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
         Box::pin(async move {
             self.peer.effects.borrow_mut().push(json!(["adopt", chat]));
+            if self.peer.scenario.starts_with("adoption-unknown") {
+                return Err(
+                    AgentCallError::new(AgentDeliveryOutcome::Unknown, "Lost setup reply").into(),
+                );
+            }
             if self.peer.scenario == "compact-repair" {
                 self.chats.update_chat(
                     chat,
@@ -312,6 +353,11 @@ impl ResolveFileMentions for Setup {
             .effects
             .borrow_mut()
             .push(json!(["files", prompt, path, executor]));
+        if self.peer.scenario.starts_with("files-unknown") {
+            return Err(
+                AgentCallError::new(AgentDeliveryOutcome::Unknown, "Lost setup reply").into(),
+            );
+        }
         Ok(format!("resolved: {prompt}"))
     }
 }
@@ -334,7 +380,7 @@ impl LaunchContext for Setup {
             input.destination_prompt,
             input.transcript_view_id
         ]));
-        if self.peer.scenario == "setup-unknown" {
+        if self.peer.scenario.starts_with("setup-unknown") {
             return Err(
                 AgentCallError::new(AgentDeliveryOutcome::Unknown, "synthetic lost reply").into(),
             );
@@ -432,7 +478,9 @@ async fn trace(scenario: &str) -> Value {
     entry.entry.executor_id = OptionalNullable::some(REMOTE.into());
     let compact = scenario.starts_with("compact");
     let omitted_resume_options = scenario == "resume-options-omitted";
-    if matches!(scenario, "resume" | "seed-private-resume")
+    if scenario.starts_with("resume")
+        || matches!(scenario, "seed-private-resume" | "handoff-pending")
+        || scenario.starts_with("launch-lost-")
         || omitted_resume_options
         || (compact && scenario != "compact-repair")
     {
@@ -555,6 +603,7 @@ async fn trace(scenario: &str) -> Value {
     }
     let directory = Rc::new(AgentDirectory::new(Rc::new(DirectoryFixture(integration))));
     let logger = Rc::new(create_logger("test"));
+    let handoff_pending = Rc::new(std::cell::Cell::new(scenario == "handoff-pending"));
     let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
         runtime: AgentRuntimeRouterOptions {
             registry: Rc::new(RouterChats(chats.clone())),
@@ -564,7 +613,10 @@ async fn trace(scenario: &str) -> Value {
         },
         directory: directory.clone(),
         get_carry_over_revision: Rc::new(|_| String::new()),
-        ownership_transfer_pending: Rc::new(|_| false),
+        ownership_transfer_pending: Rc::new({
+            let pending = handoff_pending.clone();
+            move |_| pending.get()
+        }),
         logger: logger.clone(),
     }));
     ApiProviderAssignmentStore::initialize_fresh_workspace(root.path())
@@ -639,10 +691,13 @@ async fn trace(scenario: &str) -> Value {
                 },
             )
             .await
-    } else if matches!(
-        scenario,
-        "seed-progress" | "seed-stop-during-adoption" | "seed-stopped-before-adoption"
-    ) {
+    } else if scenario.ends_with("-direct")
+        || scenario == "start-binding-unknown"
+        || matches!(
+            scenario,
+            "seed-progress" | "seed-stop-during-adoption" | "seed-stopped-before-adoption"
+        )
+    {
         runner
             .start_session(
                 CHAT,
@@ -696,6 +751,69 @@ async fn trace(scenario: &str) -> Value {
     } else {
         launch().await
     };
+    if scenario == "handoff-pending" {
+        assert_eq!(
+            as_domain_error(result.as_ref().unwrap_err().as_ref())
+                .unwrap()
+                .code,
+            ErrorCode::OWNERSHIP_TRANSFER_PENDING
+        );
+        assert!(!registry.is_chat_running(CHAT));
+        assert!(effects.borrow().iter().all(|event| event[0] != "resume"));
+        handoff_pending.set(false);
+        runner
+            .run_agent_turn(
+                CHAT,
+                "resume after handoff",
+                RunAgentTurnOptions {
+                    turn_id: Some("successor".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(ledger.active_run_id(CHAT).as_deref(), Some("successor"));
+        assert_eq!(
+            effects
+                .borrow()
+                .iter()
+                .filter(|event| event[0] == "resume")
+                .count(),
+            1
+        );
+    }
+    if scenario.starts_with("launch-lost-") {
+        assert!(result.is_ok());
+        assert!(registry.is_chat_running(CHAT));
+        let stopped_first = scenario == "launch-lost-stopped";
+        if stopped_first {
+            assert!(registry.runtime_sessions().abort_session(CHAT).unwrap());
+        }
+        let handle = create_agent_resource_ref(peer.scope(), AgentExecutionKind::Execution, || {
+            "recovered-handle".into()
+        });
+        assert!(effects.borrow().iter().all(|effect| effect[0] != "abort"));
+        peer.emit(AgentProducerNotificationEvent::Control(
+            AgentProducerControlEvent::LaunchSettled {
+                run_id: "synthetic-turn".into(),
+                outcome: AgentLaunchOutcome::Started { handle },
+            },
+        ));
+        if !stopped_first {
+            assert!(registry.is_chat_running(CHAT));
+            assert!(effects.borrow().iter().all(|effect| effect[0] != "abort"));
+            assert!(registry.runtime_sessions().abort_session(CHAT).unwrap());
+        }
+        assert!(!registry.is_chat_running(CHAT));
+        let effects = effects.borrow();
+        assert_eq!(
+            effects
+                .iter()
+                .filter(|effect| effect[0] == "abort")
+                .collect::<Vec<_>>(),
+            [&json!(["abort", "recovered-handle", REMOTE])]
+        );
+    }
     if matches!(scenario, "running-handle" | "session-limit") {
         assert!(result.is_ok());
         assert_eq!(registry.get_running_chat_ids_snapshot(), [CHAT]);
@@ -745,10 +863,8 @@ async fn trace(scenario: &str) -> Value {
         }
     }
     if scenario == "launch-reconciled" {
-        let listener = peer.listener.borrow().clone().unwrap();
-        listener(AgentProducerNotification {
-            binding: peer.binding.borrow().clone().unwrap(),
-            event: AgentProducerNotificationEvent::Control(
+        for _ in 0..2 {
+            peer.emit(AgentProducerNotificationEvent::Control(
                 AgentProducerControlEvent::LaunchSettled {
                     run_id: "synthetic-turn".into(),
                     outcome: AgentLaunchOutcome::Failed {
@@ -758,9 +874,17 @@ async fn trace(scenario: &str) -> Value {
                         },
                     },
                 },
-            ),
-        })
-        .unwrap();
+            ));
+        }
+        assert_eq!(
+            store
+                .current_rows(CHAT)
+                .unwrap()
+                .iter()
+                .filter(|row| row.data.kind() == "run-ended")
+                .count(),
+            1
+        );
     }
     if scenario == "compact-unsupported" {
         let error = result.as_ref().unwrap_err();
@@ -783,6 +907,9 @@ async fn trace(scenario: &str) -> Value {
     if scenario.starts_with("seed-") {
         result["rows"] = json!(rows.iter().map(|row| row.data.kind()).collect::<Vec<_>>());
         result["tracked"] = json!(registry.events().get_active_turn(CHAT).is_some());
+    }
+    if scenario.contains("-unknown") && !matches!(scenario, "setup-unknown" | "launch-unknown") {
+        result["rowKinds"] = json!(rows.iter().map(|row| row.data.kind()).collect::<Vec<_>>());
     }
     if compact {
         result["hasExecutionSnapshot"] = json!(
@@ -1043,6 +1170,86 @@ async fn prepends_a_private_preamble_to_a_resumed_provider_prompt_without_planni
     ));
     assert!(outbound.ends_with("resolved: work on the task"));
     assert_eq!(result["rows"], json!(["notice", "user-input"]));
+}
+
+#[tokio::test]
+async fn classifies_unknown_adoption_and_file_mentions_failures_before_a_run_exists() {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in [
+                "adoption-unknown",
+                "adoption-unknown-direct",
+                "files-unknown",
+                "files-unknown-direct",
+            ] {
+                let result = trace(scenario).await;
+                assert_eq!(result["error"]["outcome"], "not-dispatched", "{result}");
+                assert_eq!(result["rowKinds"], json!([]));
+                assert!(!operations(&result).contains(&"bind"));
+                assert!(result["active"].is_null());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn settles_an_unknown_producer_binding_failure_before_start_resume_or_compact_dispatch() {
+    LocalSet::new().run_until(async {
+        for scenario in ["start-binding-unknown", "resume-binding-unknown", "compact-binding-unknown"] {
+            let result = trace(scenario).await;
+            assert_eq!(result["error"]["outcome"], "not-dispatched", "{result}");
+            assert_eq!(result["terminal"], json!({
+                "code":"UNAVAILABLE", "message":"The turn did not start: Lost binding reply",
+            }));
+            assert_eq!(result["rowKinds"], json!(["run-ended"]));
+            assert!(!operations(&result).iter().any(|op| matches!(*op, "start" | "resume" | "compact")));
+            assert!(result["active"].is_null());
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn settles_an_unknown_carryover_failure_before_direct_or_delegated_start_dispatch() {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in ["setup-unknown-delegated", "setup-unknown-direct"] {
+                let result = trace(scenario).await;
+                assert_eq!(result["error"]["outcome"], "not-dispatched", "{result}");
+                assert_eq!(result["rowKinds"], json!(["run-ended"]));
+                assert!(!operations(&result).contains(&"start"));
+                assert!(result["active"].is_null());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn still_reports_an_unknown_launch_outcome_once_its_run_has_ended() {
+    let result = LocalSet::new()
+        .run_until(trace("resume-unknown-ended"))
+        .await;
+    assert_eq!(result["error"]["outcome"], "unknown", "{result}");
+    assert_eq!(result["rowKinds"], json!(["run-ended"]));
+    assert!(result["active"].is_null());
+}
+
+#[tokio::test]
+async fn adopts_the_reconciled_handle_or_aborts_it_if_the_run_was_stopped() {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in ["launch-lost-adopted", "launch-lost-stopped"] {
+                let result = trace(scenario).await;
+                assert!(result["error"].is_null(), "{result}");
+                assert!(result["active"].is_null());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn refuses_to_publish_until_roll_forward_discharges_the_decision() {
+    let result = LocalSet::new().run_until(trace("handoff-pending")).await;
+    assert_eq!(result["active"], "successor");
 }
 
 fn replay_runner(cases: &str) {
