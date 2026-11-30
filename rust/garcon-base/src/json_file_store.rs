@@ -270,6 +270,9 @@ pub async fn sync_directory(dir: impl AsRef<Path>) -> io::Result<()> {
     }
 }
 
+#[cfg(test)]
+mod tests;
+
 #[cfg(feature = "test-support")]
 pub mod testing {
     use std::{

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readKnownDifferences, type KnownDifference } from './known-differences.js';
+import type { Lane } from './suite-lanes.js';
 import { broadcastExclusions, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
 import { compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
 import { isObject, parseJsonPath, type Json } from './wildcard.js';
@@ -16,7 +17,7 @@ interface SuiteTraces {
   regressions?: readonly TraceRegression[];
 }
 
-export async function loadSuiteTraces(repoRoot: string, lane: string): Promise<SuiteTraces | undefined> {
+export async function loadSuiteTraces(repoRoot: string, lane: Lane): Promise<SuiteTraces | undefined> {
   const inventory = JSON.parse(await readFile(join(repoRoot, 'rust/parity/suite-trace-regressions.json'), 'utf8')) as {
     lanes: Readonly<Record<string, readonly TraceRegression[]>>;
   };
@@ -31,7 +32,7 @@ export async function loadSuiteTraces(repoRoot: string, lane: string): Promise<S
     keys.add(key);
   }
   if (!goldens.size) return;
-  const [known, exclusions] = await Promise.all([readKnownDifferences(repoRoot), readTraceExclusions(repoRoot)]);
+  const [known, exclusions] = await Promise.all([readKnownDifferences(repoRoot), readTraceExclusions(repoRoot, lane)]);
   return { goldens, known: known.filter(entry => entry.path.startsWith('$.broadcast')), exclusions: broadcastExclusions(exclusions),
     regressions: entries };
 }
@@ -48,10 +49,10 @@ export function compareSuiteTrace(
 // A named replay compares its one test as the suite run would, so the same known differences
 // and exclusions apply to it.
 export function compareNamedTrace(
-  fixtures: SuiteTraces, suite: string, name: string, expected: Json, actual: Json,
+  fixtures: SuiteTraces, suite: string, name: string, expected: Json, actual: Json, controller: 'original' | 'rust' = 'rust',
 ): TraceDifference | undefined {
   return compareSuiteTrace(suite, { ...fixtures, goldens: new Map([[suite, { [name]: expected }]]) },
-    new Map([[suite, { [name]: actual }]]), 'rust').problems[0];
+    new Map([[suite, { [name]: actual }]]), controller).problems[0];
 }
 
 export function trackTraceRegressions(comparison: ReturnType<typeof compareSuiteTrace>, suite: string,

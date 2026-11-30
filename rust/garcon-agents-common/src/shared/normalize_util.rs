@@ -17,7 +17,7 @@ pub fn normalize_tool_input(value: Option<&Opaque>) -> Opaque {
     };
     match value.as_value() {
         Value::Null => empty_object(),
-        value @ Value::Object(_) => value.clone().into(),
+        value @ Value::Object(_) => Opaque::from_ref(value),
         Value::String(text) if !text.is_empty() => {
             match parse(text).ok().filter(|parsed| parsed.is_object()) {
                 Some(parsed) => parsed,
@@ -34,7 +34,7 @@ pub fn normalize_tool_result_content(value: Option<&Opaque>) -> Opaque {
     };
     match value.as_value() {
         Value::Null => empty_object(),
-        value @ Value::Object(_) => value.clone().into(),
+        value @ Value::Object(_) => Opaque::from_ref(value),
         Value::Array(_) => wrapped("items", value),
         Value::String(text) => {
             if trim(text).is_empty() {

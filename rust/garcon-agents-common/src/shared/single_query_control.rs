@@ -100,7 +100,7 @@ pub fn single_query_runtime_options(
             settings
                 .iter()
                 .filter(|(key, _)| key.as_str() != "signal")
-                .map(|(key, item)| (key.clone(), Opaque::from_value(item.clone()))),
+                .map(|(key, item)| (key.clone(), Opaque::from_ref(item))),
         );
     }
     values.insert(

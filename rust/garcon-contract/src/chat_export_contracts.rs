@@ -204,3 +204,34 @@ fn record<'a>(
         .as_object()
         .ok_or_else(|| TranscriptExportContractError::new(format!("{field} must be an object")))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn defines_the_closed_format_category_and_cli_alias_vocabularies() {
+        use TranscriptEntryOptionalCategory::{Handoffs, ToolCalls, ToolResults};
+        assert_eq!(json!(TRANSCRIPT_EXPORT_FORMATS), json!(["markdown", "xml"]));
+        assert_eq!(
+            json!(TRANSCRIPT_EXPORT_CATEGORIES),
+            json!([
+                "tool-calls",
+                "tool-results",
+                "reasoning",
+                "permissions",
+                "diagnostics",
+                "handoffs"
+            ])
+        );
+        assert_eq!(
+            TRANSCRIPT_EXPORT_CATEGORY_ALIASES,
+            &[("tools", &[ToolCalls, ToolResults][..])]
+        );
+        assert_eq!(
+            canonical_transcript_export_categories([Handoffs, ToolResults, ToolCalls, ToolResults]),
+            [ToolCalls, ToolResults, Handoffs]
+        );
+    }
+}

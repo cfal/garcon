@@ -7,6 +7,7 @@ mod cli_mutations;
 mod cli_response_limits;
 mod deadlines;
 mod execution_lifecycle;
+mod executor_readiness;
 mod files;
 mod fork_instance;
 mod git_contract;

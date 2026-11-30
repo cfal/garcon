@@ -257,6 +257,136 @@ fn turn(id: &str) -> TurnEventMetadata {
     }
 }
 
+#[tokio::test]
+async fn publishes_an_unpersisted_failure_once_and_fences_it_from_a_successor() {
+    let bus = AgentEventBus::new();
+    let failed = Rc::new(RefCell::new(Vec::new()));
+    let log = failed.clone();
+    let _listen = bus.on_failed(Rc::new(move |chat, message, code, metadata| {
+        let metadata = metadata.unwrap();
+        log.borrow_mut().push(json!([
+            chat,
+            message,
+            code,
+            metadata.turn_id,
+            metadata.client_request_id
+        ]));
+        ListenerWork::Synchronous(Ok(()))
+    }));
+    let first = turn("turn-1");
+    bus.track_turn(CHAT, &first).unwrap();
+    let failure = AgentRunFailureDetail {
+        code: "TRANSCRIPT_UNAVAILABLE".into(),
+        message: Some("Transcript storage failed".into()),
+    };
+    bus.publish_run_failed(CHAT, "turn-1", &failure, None).await;
+    assert!(bus.get_active_turn(CHAT).is_none());
+    bus.publish_run_failed(CHAT, "turn-1", &failure, None).await;
+    let successor = turn("turn-2");
+    bus.track_turn(CHAT, &successor).unwrap();
+    bus.publish_run_failed(CHAT, "turn-1", &failure, None).await;
+    assert_eq!(
+        *failed.borrow(),
+        [json!([
+            CHAT,
+            "Transcript storage failed",
+            "TRANSCRIPT_UNAVAILABLE",
+            "turn-1",
+            "request-turn-1"
+        ])]
+    );
+    assert_eq!(
+        bus.get_active_turn(CHAT).unwrap().turn_id.as_deref(),
+        Some("turn-2")
+    );
+}
+
+#[tokio::test]
+async fn publishes_a_steerable_run_to_every_listener() {
+    let bus = AgentEventBus::new();
+    let listeners = Rc::new(RefCell::new(Vec::new()));
+    let log = listeners.clone();
+    let _failed = bus.on_run_steerable(Rc::new(move |chat| {
+        log.borrow_mut().push((1, chat.to_owned()));
+        ListenerWork::Synchronous(Err("listener failed".into()))
+    }));
+    let log = listeners.clone();
+    let _next = bus.on_run_steerable(Rc::new(move |chat| {
+        log.borrow_mut().push((2, chat.to_owned()));
+        ListenerWork::Synchronous(Ok(()))
+    }));
+    bus.publish_run_steerable(CHAT).await;
+    assert_eq!(
+        *listeners.borrow(),
+        [(1, CHAT.to_owned()), (2, CHAT.to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn continues_terminal_listener_delivery_after_a_listener_fails() {
+    let bus = AgentEventBus::new();
+    let terminals = Rc::new(RefCell::new(Vec::new()));
+    let _bad_finish = bus.on_finished(Rc::new(|_, _, _, _| {
+        ListenerWork::Synchronous(Err("finished listener failed".into()))
+    }));
+    let log = terminals.clone();
+    let _finished = bus.on_finished(Rc::new(move |chat, exit, metadata, outcome| {
+        let metadata = metadata.unwrap();
+        log.borrow_mut().push(json!([
+            "finished",
+            chat,
+            exit,
+            metadata.turn_id,
+            metadata.client_request_id,
+            outcome
+        ]));
+        ListenerWork::Synchronous(Ok(()))
+    }));
+    let _bad_fail = bus.on_failed(Rc::new(|_, _, _, _| {
+        ListenerWork::Synchronous(Err("failed listener failed".into()))
+    }));
+    let log = terminals.clone();
+    let _failed = bus.on_failed(Rc::new(move |chat, message, code, metadata| {
+        log.borrow_mut().push(json!([
+            "failed",
+            chat,
+            message,
+            code,
+            metadata.unwrap().turn_id
+        ]));
+        ListenerWork::Synchronous(Ok(()))
+    }));
+    bus.track_turn(CHAT, &turn("turn-1")).unwrap();
+    bus.publish_run_ended(
+        CHAT,
+        "turn-1",
+        CommittedRunOutcome::Completed(AgentRunCompletionOutcome::Finished),
+        None,
+    )
+    .await;
+    assert!(bus.get_active_turn(CHAT).is_none());
+    let settled = turn("turn-2");
+    bus.track_turn(CHAT, &settled).unwrap();
+    bus.settle_turn(CHAT, &settled);
+    bus.publish_run_ended(
+        CHAT,
+        "turn-2",
+        CommittedRunOutcome::Failed(Some(AgentRunFailureDetail {
+            code: "START_FAILED".into(),
+            message: Some("Could not start".into()),
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(
+        *terminals.borrow(),
+        [
+            json!(["finished", CHAT, 0, "turn-1", "request-turn-1", "finished"]),
+            json!(["failed", CHAT, "Could not start", "START_FAILED", "turn-2"]),
+        ]
+    );
+}
+
 async fn event_trace(spec: &str) -> Value {
     let bus = Rc::new(AgentEventBus::new());
     let effects = Rc::new(RefCell::new(Vec::new()));

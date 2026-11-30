@@ -5,10 +5,13 @@ use std::rc::Rc;
 
 use garcon_cases::{CaseError, replay, round_tripped};
 use garcon_contract::git::{
-    GitCommitFileStatus, GitFileReviewCategory, GitReviewBodyPurpose, GitReviewBodyState,
-    GitReviewDocumentFileBodiesOptions, GitReviewDocumentFileBodiesResponse as Response,
-    GitReviewFilePatchBody, GitReviewLimitReason, GitReviewMode,
+    GitCommitFileStatus, GitFileReviewCategory, GitMethod, GitReviewBodyPurpose,
+    GitReviewBodyState, GitReviewDocumentFileBodiesOptions,
+    GitReviewDocumentFileBodiesResponse as Response, GitReviewFilePatchBody, GitReviewLimitReason,
+    GitReviewMode,
 };
+use garcon_contract::git_execution::{GIT_MAX_RESULT_BYTES, GitExecutorScope};
+use garcon_contract::git_result_validation::validate_git_result;
 use garcon_js::Number;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -99,6 +102,118 @@ fn review_file(
     }
 }
 
+#[test]
+fn splits_batches_by_estimated_rows() {
+    let files = [
+        review_file("large.ts", GitCommitFileStatus::Modified, "M", 20_000.0),
+        review_file("next.ts", GitCommitFileStatus::Modified, "M", 1.0),
+    ];
+    let batches: Vec<Vec<_>> = plan_review_diff_batches(&files)
+        .iter()
+        .map(|batch| batch.iter().map(|file| file.path.as_str()).collect())
+        .collect();
+    assert_eq!(batches, [vec!["large.ts"], vec!["next.ts"]]);
+}
+
+#[tokio::test]
+async fn bounds_individual_encoded_bodies_without_shrinking_the_document_budget() {
+    LocalSet::new()
+        .run_until(async {
+            for character in ['x', '\t'] {
+                let repo = GitFixture::with_commit().await;
+                let path = repo.path().to_str().unwrap();
+                let names = ["a.txt", "b.txt"];
+                tokio::fs::write(repo.path().join("b.txt"), "old b\n")
+                    .await
+                    .unwrap();
+                repo.run(&["add", "b.txt"]).await;
+                repo.run(&["commit", "-m", "base"]).await;
+                let base = repo.run(&["rev-parse", "HEAD"]).await;
+                let content = format!("{}\n", character.to_string().repeat(9_999)).repeat(250);
+                for (index, name) in names.iter().enumerate() {
+                    let text = if character == '\t' && index > 0 {
+                        "small change\n"
+                    } else {
+                        &content
+                    };
+                    tokio::fs::write(repo.path().join(name), text)
+                        .await
+                        .unwrap();
+                }
+                repo.run(&["commit", "-am", "bounded review"]).await;
+                let target = repo.run(&["rev-parse", "HEAD"]).await;
+                let registration = Registration {
+                    project_path: path,
+                    repo_root: path,
+                    source_cache_key: "review:encoded-bodies",
+                    context: 3,
+                    source: GitReviewDocumentSource::ComparisonRevisions {
+                        effective_from_hash: base.trim().into(),
+                        to_hash: target.trim().into(),
+                    },
+                    files: names
+                        .iter()
+                        .map(|name| review_file(name, GitCommitFileStatus::Modified, "M", 3.0))
+                        .collect(),
+                };
+                let registry = GitReviewDocumentRegistry::new(Default::default());
+                let document = registration.register(&registry);
+                let requested: Vec<_> = names
+                    .iter()
+                    .map(|name| &document.files_by_path[*name])
+                    .collect();
+                let context = GitReviewDiffBatchContext {
+                    trace: None,
+                    signal: None,
+                    metrics: None,
+                    temporary_index: &TemporaryGitIndexEnvironment::default(),
+                };
+                let loaded =
+                    load_review_diff_batches(&document, &requested, &context, Default::default())
+                        .await
+                        .unwrap();
+                assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+                let bodies = limit_git_review_response_bodies(loaded.bodies);
+                assert_eq!(bodies.len(), 2);
+                if character == 'x' {
+                    assert!(
+                        bodies.iter().map(|body| body.patch_bytes.0).sum::<f64>()
+                            > GIT_MAX_RESULT_BYTES as f64
+                    );
+                }
+                let scope = GitExecutorScope {
+                    executor_id: "local".into(),
+                    instance_id: "synthetic-instance".into(),
+                };
+                for (index, body) in bodies.into_iter().enumerate() {
+                    let too_large = character == '\t' && index == 0;
+                    assert_eq!(body.path, names[index]);
+                    assert_eq!(
+                        body.body_state,
+                        if too_large {
+                            GitReviewBodyState::TooLarge
+                        } else {
+                            GitReviewBodyState::Loaded
+                        }
+                    );
+                    assert_eq!(
+                        body.limit_reason,
+                        too_large.then_some(GitReviewLimitReason::FileTooManyBytes)
+                    );
+                    let response = json!({
+                        "executorId": scope.executor_id, "instanceId": scope.instance_id,
+                        "status": "ready", "documentId": document.id,
+                        "files": {(body.path.clone()): body}, "errors": {}, "deferredFiles": [],
+                    });
+                    assert!(garcon_js::json::stringify(&response).len() < GIT_MAX_RESULT_BYTES);
+                    validate_git_result(GitMethod::GetReviewDocumentFileBodies, &response, &scope)
+                        .unwrap();
+                }
+            }
+        })
+        .await;
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Registration<'a> {
@@ -161,7 +276,7 @@ async fn bun_review_bodies(registration: &Registration<'_>, requests: &[Value]) 
 }
 
 #[tokio::test]
-async fn loads_multiple_revision_files_through_one_compact_body_batch_and_caches_them() {
+async fn loads_multiple_revision_files_with_one_git_diff_process() {
     LocalSet::new().run_until(async {
         let repo = GitFixture::with_commit().await;
         tokio::fs::write(repo.path().join("2"), "old displayed\n").await.unwrap();
@@ -260,6 +375,9 @@ async fn stops_later_git_batches_after_the_response_reaches_the_aggregate_row_bu
         let result = load_review_diff_batches(&document, &files, &context, Default::default()).await.unwrap();
         assert_eq!(trace.borrow().len(), 3);
         assert_eq!(result.bodies.iter().map(|body| body.path.as_str()).collect::<Vec<_>>(), paths[..3]);
+        assert_eq!(result.bodies[0].body_state, GitReviewBodyState::Loaded);
+        assert_eq!(result.bodies[1].body_state, GitReviewBodyState::Loaded);
+        assert_eq!(result.bodies[2].body_state, GitReviewBodyState::TooLarge);
         assert_eq!(result.bodies[2].limit_reason, Some(GitReviewLimitReason::CollectionTooManyRows));
         assert_eq!(result.bodies[2].limit_message.as_deref(), Some("Stopped loading after 68,004 rendered rows."));
         let operations = GitReviewDocumentOperations::new(registry);
@@ -348,6 +466,115 @@ async fn keeps_staged_bodies_valid_across_worktree_only_edits() {
             assert!(
                 matches!(after, Response::Stale { changed_paths, .. } if changed_paths == paths)
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn loads_an_untracked_group_with_one_scratch_index_while_preserving_attributes_and_literal_paths()
+ {
+    use std::cell::Cell;
+
+    LocalSet::new()
+        .run_until(async {
+            let repo = GitFixture::with_commit().await;
+            let path = repo.path().to_str().unwrap();
+            let attributes = repo.path().join(".gitattributes");
+            tokio::fs::write(&attributes, "*.txt text eol=lf\n")
+                .await
+                .unwrap();
+            repo.run(&["add", ".gitattributes"]).await;
+            tokio::fs::remove_file(attributes).await.unwrap();
+            let names = [
+                "new.txt",
+                "space name.txt",
+                "line\nname.txt",
+                ":literal.txt",
+                "other.txt",
+            ];
+            for name in names {
+                tokio::fs::write(repo.path().join(name), "synthetic\r\n")
+                    .await
+                    .unwrap();
+            }
+            let dot_git = repo.path().join(".git");
+            let index = dot_git.join("index");
+            let original_index = tokio::fs::read(&index).await.unwrap();
+            let base = repo.run(&["rev-parse", "HEAD"]).await;
+            let registration = Registration {
+                project_path: path,
+                repo_root: path,
+                source_cache_key: "review:untracked-attributes",
+                context: 3,
+                source: GitReviewDocumentSource::Workbench {
+                    mode: GitReviewMode::Working,
+                    staged_base_hash: base.trim().into(),
+                    fingerprint: "fixture".into(),
+                },
+                files: names
+                    .iter()
+                    .map(|path| review_file(path, GitCommitFileStatus::Added, "?", 2.0))
+                    .collect(),
+            };
+            let registry = GitReviewDocumentRegistry::new(Default::default());
+            let doc = registration.register(&registry);
+            let files: Vec<_> = names.iter().map(|name| &doc.files_by_path[*name]).collect();
+            let scratch_count = Rc::new(Cell::new(0));
+            let count = scratch_count.clone();
+            let temporary_index = TemporaryGitIndexEnvironment {
+                next_id: Rc::new(move || {
+                    count.set(count.get() + 1);
+                    format!("fixture-{}", count.get())
+                }),
+                ..Default::default()
+            };
+            let trace = RefCell::new(Vec::new());
+            let context = GitReviewDiffBatchContext {
+                trace: Some(&trace),
+                signal: None,
+                metrics: None,
+                temporary_index: &temporary_index,
+            };
+            let result = load_review_diff_batches(&doc, &files, &context, Default::default())
+                .await
+                .unwrap();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(
+                result
+                    .bodies
+                    .iter()
+                    .map(|body| body.path.as_str())
+                    .collect::<Vec<_>>(),
+                names
+            );
+            for body in result.bodies {
+                assert_eq!(body.body_state, GitReviewBodyState::Loaded);
+                let patch = body.patch.unwrap();
+                assert!(patch.contains("+synthetic\n"));
+                assert!(!patch.contains('\r'));
+            }
+            assert_eq!(scratch_count.get(), 1);
+            let trace = trace.into_inner();
+            for command in ["add", "diff"] {
+                assert_eq!(
+                    trace
+                        .iter()
+                        .filter(|entry| entry.args[0] == command)
+                        .count(),
+                    1
+                );
+            }
+            assert_eq!(tokio::fs::read(index).await.unwrap(), original_index);
+            let mut entries = tokio::fs::read_dir(dot_git).await.unwrap();
+            while let Some(entry) = entries.next_entry().await.unwrap() {
+                assert!(
+                    !entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".garcon-index-")
+                );
+            }
         })
         .await;
 }

@@ -939,9 +939,9 @@ fn same_session(left: Option<&AgentEstablishedSession>, right: &AgentEstablished
 }
 
 fn same_json<T: serde::Serialize>(left: &T, right: &T) -> bool {
-    serde_json::to_vec(left)
+    garcon_js::json::to_vec(left)
         .ok()
-        .zip(serde_json::to_vec(right).ok())
+        .zip(garcon_js::json::to_vec(right).ok())
         .is_some_and(|(left, right)| left == right)
 }
 

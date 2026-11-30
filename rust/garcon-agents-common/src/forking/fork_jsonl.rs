@@ -166,7 +166,7 @@ async fn fork_into_target(
     }
     let expected_semantic_digest = if let Some(transformed) = transformed {
         for value in transformed.entries {
-            let serialized = serde_json::to_string(&value).map_err(|_| {
+            let serialized = garcon_js::json::to_string(&value).map_err(|_| {
                 format!(
                     "Fork transcript transformer returned a non-JSON value for {}",
                     request.source_path
@@ -407,7 +407,7 @@ fn project(
     match rewrite(&value, &context)? {
         ForkEntryRewrite::Unchanged => Ok((value, raw)),
         ForkEntryRewrite::Replace(value) => {
-            let serialized = serde_json::to_string(&value).map_err(|_| non_json())?;
+            let serialized = garcon_js::json::to_string(&value).map_err(|_| non_json())?;
             Ok((value, serialized))
         }
         ForkEntryRewrite::Undefined => Err(non_json().into()),

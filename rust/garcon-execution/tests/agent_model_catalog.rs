@@ -600,6 +600,61 @@ async fn an_old_catalog_failure_cannot_evict_a_replacement() {
     );
 }
 
+#[tokio::test]
+async fn rebuilds_after_clear_is_called() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(CachePorts {
+                pending: RefCell::default(),
+                fail_first: false,
+                next: Cell::new(0),
+                calls: RefCell::default(),
+            });
+            let cache = Rc::new(ModelCatalogResponseCache::new(
+                Rc::new(ManualClock::new(2_000)),
+                Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
+                    "test",
+                )))),
+            ));
+            let first = cache.get_snapshot(ports.clone(), None, None).await.unwrap();
+            assert_eq!(first.body.catalog.agents[0].id, "agent-1");
+            cache.clear(None);
+            let second = cache.get_snapshot(ports.clone(), None, None).await.unwrap();
+            assert_eq!(second.body.catalog.agents[0].id, "agent-2");
+            assert_eq!(ports.next.get(), 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_commit_a_stale_snapshot_when_clear_runs_during_an_in_flight_fetch() {
+    LocalSet::new()
+        .run_until(async {
+            let (resolve, pending) = oneshot::channel();
+            let ports = Rc::new(CachePorts {
+                pending: RefCell::new(Some(pending)),
+                fail_first: false,
+                next: Cell::new(0),
+                calls: RefCell::default(),
+            });
+            let cache = Rc::new(ModelCatalogResponseCache::new(
+                Rc::new(ManualClock::new(2_000)),
+                Rc::new(install_unhandled_rejection_policy(Rc::new(create_logger(
+                    "test",
+                )))),
+            ));
+            let mut stale = Box::pin(cache.get_snapshot(ports.clone(), None, None));
+            assert!(futures::poll!(stale.as_mut()).is_pending());
+            cache.clear(None);
+            resolve.send(Ok(vec![agent("agent-1")])).unwrap();
+            assert_eq!(stale.await.unwrap().body.catalog.agents[0].id, "agent-1");
+            let fresh = cache.get_snapshot(ports.clone(), None, None).await.unwrap();
+            assert_eq!(fresh.body.catalog.agents[0].id, "agent-2");
+            assert_eq!(ports.next.get(), 2);
+        })
+        .await;
+}
+
 #[test]
 fn reordering_nested_models_and_providers_does_not_change_the_etag() {
     assert_eq!(etag_trace("normal"), etag_trace("reverse"));

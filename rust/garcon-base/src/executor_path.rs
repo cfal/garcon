@@ -30,4 +30,38 @@ mod tests {
         assert_eq!(to_executor_path(r"/dir/a\b", Some("/")), r"/dir/a\b");
         assert_eq!(to_native_path(r"/dir/a\b", Some("/")), r"/dir/a\b");
     }
+
+    #[test]
+    fn portable_path_conversion_preserves_roots_spaces_unicode_and_posix_backslashes() {
+        use garcon_contract::executor_path::is_within_executor_path;
+
+        for native in [
+            r"C:\",
+            r"C:\Projects\with space",
+            r"\\server\share\project",
+            "D:\\Projects\\\u{03bb}",
+        ] {
+            let portable = to_executor_path(native, Some("\\"));
+            assert_eq!(to_native_path(&portable, Some("\\")), native);
+            assert_eq!(to_native_path(&portable, Some("/")), portable);
+        }
+        for native in [
+            "/",
+            "/home/project with space",
+            "/home/\u{03bb}",
+            r"/home/literal\name",
+        ] {
+            assert_eq!(to_executor_path(native, Some("/")), native);
+            assert_eq!(to_native_path(native, Some("/")), native);
+        }
+        assert_eq!(
+            to_executor_path(r"\\server\share\", Some("\\")),
+            "//server/share/"
+        );
+        assert!(is_within_executor_path("C:/", "C:/project"));
+        assert!(!is_within_executor_path(
+            "//server/share",
+            "//server/shared/project"
+        ));
+    }
 }

@@ -36,7 +36,7 @@ where
         pages.bytes = 0;
         loop {
             for row in pages.rows.by_ref() {
-                let size = serde_json::to_vec(&row)
+                let size = garcon_js::json::to_vec(&row)
                     .map_err(|error| Rc::new(error) as SessionError)?
                     .len()
                     + 1;

@@ -479,6 +479,6 @@ pub fn normalize_native_session(
     Ok(Some(AgentNativeSessionRef {
         owner_id: agent_id.to_owned(),
         schema_version,
-        value: Opaque::from_value(value.clone()),
+        value: Opaque::from_ref(value),
     }))
 }

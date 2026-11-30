@@ -40,3 +40,44 @@ fn renders_titles_and_manifests_as_the_original_does() {
 fn rejects_a_malformed_manifest() {
     assert!(apply_manifest_title("{", &PublicAppTitle::default()).is_err());
 }
+
+fn title(title: &str) -> PublicAppTitle {
+    PublicAppTitle {
+        title: title.into(),
+        version: 3,
+    }
+}
+
+#[test]
+fn injects_app_title_into_the_spa_shell() {
+    let html = inject_app_title_into_shell(
+        "<head><title>Garcon</title></head>",
+        &title("Garcon - Work"),
+    );
+    assert!(html.contains("<title>Garcon - Work</title>"));
+    assert!(html.contains("__GARCON_APP_TITLE__"));
+}
+
+#[test]
+fn escapes_app_title_while_injecting_shell_metadata() {
+    let html = inject_app_title_into_shell(
+        r#"<head><meta name="apple-mobile-web-app-title" content="Garcon" /><title>Garcon</title></head>"#,
+        &title("Team <script>"),
+    );
+    assert!(html.contains("<title>Team &lt;script&gt;</title>"));
+    assert!(html.contains(r#"content="Team &lt;script&gt;""#));
+    assert!(!html.contains("<title>Team <script></title>"));
+}
+
+#[test]
+fn applies_app_title_to_manifest_name_and_short_name() {
+    let raw = apply_manifest_title(
+        r#"{"name":"Garcon","short_name":"Garcon"}"#,
+        &title("Garcon - Work"),
+    )
+    .unwrap();
+    assert_eq!(
+        garcon_js::json::from_str::<Value>(&raw).unwrap(),
+        json!({"name":"Garcon - Work","short_name":"Garcon - Work"})
+    );
+}

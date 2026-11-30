@@ -287,6 +287,117 @@ test('resolves every Rust and suite citation, rejecting missing files, non-tests
   }
 });
 
+test('accepts only named, reasoned per-title exemptions and still reports other gaps', () => {
+  const file = 'cli/__tests__/args.test.ts';
+  const injection = 'Not applicable: injection-only `reads corrupt settings after startup` [reason: Missing files are rejected before startup].';
+  const dead = 'Not applicable: no production caller `runs the legacy helper` [reason: All production callers were removed].';
+  const javascript = 'Not applicable: unit stays JavaScript `loads the shipped plugin` [reason: `cli/plugin.mjs`; `cli/__tests__/args.test.ts`].';
+  expect(parseCoverageTable(header + row(file, 3, 'tests', `${injection} ${dead} ${javascript}`)).problems).toEqual([]);
+  expect(parseCoverageTable(header + row(file, 3, 'tests', `${injection} Missing: a different reachable title.`)).problems).toEqual([
+    `line 3: "${file}" admits a coverage gap; use "partial" instead of "tests"`,
+  ]);
+  for (const malformed of [
+    'Not applicable: injection-only `title`',
+    'Not applicable: no production caller `title` [reason: ]',
+    'Not applicable: injection-only ` ` [reason: verified]',
+    'Not applicable: unit stays JavaScript `title` [reason: a file still tests it]',
+    'Not applicable: unit stays JavaScript `title` [reason: `cli/plugin.mjs`; `docs/plugin.md`]',
+    'Not applicable: unsupported kind `title` [reason: has no replacement]',
+    'Not applicable: `title`; informal reason',
+  ]) {
+    expect(parseCoverageTable(header + row(file, 1, 'tests', malformed)).problems).toEqual([
+      `line 3: "${file}" has an invalid per-title exemption; use "Not applicable: KIND \`TITLE\` [reason: EVIDENCE]"`,
+    ]);
+  }
+  expect(parseCoverageTable(header + row(file, 1, 'not applicable', 'The whole file exercises the Bun worker packager.')).problems).toEqual([]);
+});
+
+test('checks the shipped JavaScript asset and the original test in a title exemption', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
+  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const file = 'cli/__tests__/args.test.ts';
+  const asset = 'cli/plugin.mjs';
+  const exemption = (test: string) => row(file, 1, 'tests',
+    `Not applicable: unit stays JavaScript \`runs the hook\` [reason: \`${asset}\`; \`${test}\`].`);
+  try {
+    writeFixture(fixture, file, "test('runs the hook', () => {});");
+    writeFixture(fixture, table, header + exemption('cli/__tests__/dead.test.ts'));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([
+      `${table}:3: "${file}" cites a nonexistent shipped JavaScript asset: ${asset}`,
+      `${table}:3: "${file}" cites a nonexistent original JavaScript test file: cli/__tests__/dead.test.ts`,
+    ]);
+    writeFixture(fixture, asset, 'export {};');
+    writeFixture(fixture, table, header + exemption(file));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test('requires a Rust type and an untyped entry disposition for unrepresentable input', () => {
+  const file = 'cli/__tests__/args.test.ts';
+  const exemption = (evidence: string) => header + row(file, 1, 'tests',
+    `Not applicable: input not representable \`handles a short identity\` [reason: ${evidence}].`);
+  expect(parseCoverageTable(exemption('`fn accept_id(id: [u8; 16])`; no untyped entry')).problems).toEqual([]);
+  expect(parseCoverageTable(exemption('`AgentId`; `src/lib.rs::rejects_unknown_agent_id`')).problems).toEqual([]);
+  for (const evidence of [
+    '`AgentId`',
+    '; no untyped entry',
+    '`AgentId`; no boundary',
+    '`AgentId`; `src/lib.rs`',
+    '`AgentId`; `rejects_unknown_agent_id`',
+  ]) {
+    expect(parseCoverageTable(exemption(evidence)).problems).toEqual([
+      `line 3: "${file}" has an invalid per-title exemption; use "Not applicable: KIND \`TITLE\` [reason: EVIDENCE]"`,
+    ]);
+  }
+});
+
+test('resolves the untyped entry test for unrepresentable input', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
+  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const file = 'cli/__tests__/args.test.ts';
+  const exemption = 'Not applicable: input not representable `handles a null ID` [reason: `ChatId`; `src/lib.rs::rejects_null_id`].';
+  try {
+    writeFixture(fixture, file, "test('handles a null ID', () => {});");
+    writeFixture(fixture, table, header + row(file, 1, 'tests', exemption));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([
+      `${table}:3: "${file}" cites a nonexistent Rust file: src/lib.rs`,
+    ]);
+    writeFixture(fixture, 'rust/garcon-cli/src/lib.rs', 'fn rejects_null_id() {}\n');
+    expect(reviewUnitCoverage(fixture).problems).toEqual([
+      `${table}:3: "${file}" cites a nonexistent Rust test: src/lib.rs::rejects_null_id`,
+    ]);
+    writeFixture(fixture, 'rust/garcon-cli/src/lib.rs', '#[test]\nfn rejects_null_id() {}\n');
+    expect(reviewUnitCoverage(fixture).problems).toEqual([]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test('preserves local suffix priority and finds named macro tests and suite wildcards', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
+  const original = 'cli/__tests__/args.test.ts';
+  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  try {
+    writeFixture(fixture, original, "test('a', () => {});");
+    writeFixture(fixture, 'rust/garcon-cli/src/wires/peer.rs', '#[test]\nfn local_peer() {}\n'
+      + 'remote_fault_test! {\n#[exclusive]\nasync fn dropped_peer() {}\n}\n');
+    writeFixture(fixture, 'rust/garcon-http/src/wires/peer.rs', '#[test]\nfn foreign_peer() {}\n');
+    writeFixture(fixture, 'integration-tests/tests/server/peer-smoke.test.ts', '');
+    writeFixture(fixture, table, header + row(original, 1, 'tests',
+      '`wires/peer.rs::nested::local_peer`, `wires/peer.rs::dropped_peer`, `peer-*.test.ts`.'));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([]);
+    writeFixture(fixture, table, header + row(original, 1, 'tests', '`wires/peer.rs::foreign_peer`.'));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([
+      `${table}:3: "${original}" cites a nonexistent Rust test: wires/peer.rs::foreign_peer`,
+    ]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+// The full tree's file reads can wait behind other jobs on the shared VM.
 test('every original unit test file has exactly one disposition row', () => {
   const review = reviewUnitCoverage(root);
   for (const domain of review.domains) {
@@ -294,4 +405,4 @@ test('every original unit test file has exactly one disposition row', () => {
   }
   console.log(`${review.files} files, ${review.tests} tests, ${review.domains.length} tables; ${review.partialFiles} partial files (${review.partialTests} tests)`);
   expect(review.problems).toEqual([]);
-});
+}, 20_000);

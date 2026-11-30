@@ -405,6 +405,47 @@ async fn post_run_returns_before_agent_completion_and_persists_before_running() 
 }
 
 #[tokio::test]
+async fn tlv5_l04_06_rejects_a_stale_run_before_deduplicating_into_the_replacement_view() {
+    use garcon_execution::command_ledger::command_ledger_key;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            *f.provider.history.borrow_mut() = vec![imported("assistant-message", AT, "Imported reply.")];
+            let replacement = f.reload().reload(CHAT, TranscriptReloadOptions::default()).await.unwrap();
+            assert_ne!(replacement.view_id, f.view);
+
+            let (entered, release) = f.hold_resume();
+            let mut current = f.direct_input(REQUEST, MESSAGE);
+            current["transcriptViewId"] = json!(replacement.view_id.as_str());
+            let (status, _, reply) = f.http("POST", "run", current).await;
+            check_acknowledgement(status, &reply);
+            timeout(WAIT, entered).await.unwrap().unwrap();
+            let (idle, drained) = oneshot::channel();
+            let _listener = idle_once(f.execution(), idle);
+            release.send(()).unwrap();
+            timeout(WAIT, drained).await.unwrap().unwrap();
+
+            let durable = f.store.current_rows(CHAT).unwrap();
+            let input = durable.iter().find(|row| matches!(&row.data,
+                LedgerRowData::UserInput { detail }
+                if detail.client_message_id.as_deref() == Some(MESSAGE) && detail.message.content == PROMPT
+            )).expect("the replacement view already owns the submitted message identity");
+            assert_eq!(input.view_id, replacement.view_id);
+
+            let (status, _, reply) = f.http("POST", "run", f.direct_input("stale-request", MESSAGE)).await;
+            assert_eq!(status, 409, "{reply}");
+            assert_eq!(reply["errorCode"], "STALE_TRANSCRIPT_VIEW");
+            assert_eq!(f.store.current_rows(CHAT).unwrap(), durable);
+            assert_eq!(f.provider.resumed.borrow().len(), 1);
+            let commands = &f.controller.chats().execution.runtime.command_ledger;
+            assert!(commands.get_record(&command_ledger_key("agent-run", CHAT, "stale-request")).await.is_none());
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn post_run_returns_current_execution_control_when_direct_admission_is_busy() {
     LocalSet::new()
         .run_until(async {

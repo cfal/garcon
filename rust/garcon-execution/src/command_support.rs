@@ -16,7 +16,9 @@ use garcon_contract::{
 };
 use garcon_js::trim;
 use garcon_ledger::{
-    contracts::LedgerRowData, store::TranscriptLedgerStore, view_reader::TranscriptViewAdoption,
+    contracts::{LedgerRow, LedgerRowData, TranscriptView, TranscriptViewId},
+    store::TranscriptLedgerStore,
+    view_reader::TranscriptViewAdoption,
 };
 use tokio_util::task::TaskTracker;
 
@@ -164,6 +166,30 @@ pub(crate) fn assert_question_reply(
     transcripts: &TranscriptLedgerStore,
     input: QuestionReplyInput<'_>,
 ) -> ExecutionOperationResult<()> {
+    assert_question_reply_with(
+        chats,
+        input,
+        |chat| transcripts.current_view(chat),
+        |chat| Ok(transcripts.high_watermark(chat)?.ordinal),
+        |chat, view, after, through, limit| {
+            transcripts.replay_rows(chat, view, after, through, limit)
+        },
+    )
+}
+
+fn assert_question_reply_with(
+    chats: &ChatRegistry,
+    input: QuestionReplyInput<'_>,
+    current_view: impl FnOnce(&str) -> ExecutionOperationResult<Option<TranscriptView>>,
+    high_watermark: impl FnOnce(&str) -> ExecutionOperationResult<u64>,
+    replay_rows: impl FnOnce(
+        &str,
+        &TranscriptViewId,
+        u64,
+        u64,
+        u64,
+    ) -> ExecutionOperationResult<Vec<LedgerRow>>,
+) -> ExecutionOperationResult<()> {
     let Some(reply) = input.reply else {
         return Ok(());
     };
@@ -186,7 +212,7 @@ pub(crate) fn assert_question_reply(
             400,
         )
     };
-    let view = transcripts.current_view(chat_id)?;
+    let view = current_view(chat_id)?;
     let (Some(source), Some(view)) = (reply.source.as_ref(), view) else {
         return Err(invalid_source().into());
     };
@@ -194,12 +220,12 @@ pub(crate) fn assert_question_reply(
         || source.transcript_view_id != input.transcript_view_id
         || view.view_id.as_str() != source.transcript_view_id
         || source.ordinal < view.content_start_ordinal
-        || source.ordinal > transcripts.high_watermark(chat_id)?.ordinal
+        || source.ordinal > high_watermark(chat_id)?
         || input.content != async_question_reply_text(reply)
     {
         return Err(invalid_source().into());
     }
-    let rows = transcripts.replay_rows(
+    let rows = replay_rows(
         chat_id,
         &view.view_id,
         source.ordinal.saturating_sub(1),
@@ -225,6 +251,9 @@ pub(crate) fn assert_question_reply(
     )
     .into())
 }
+
+#[cfg(test)]
+mod question_reply_tests;
 
 pub(crate) fn require_request_id(value: &str) -> Result<&str, CommandValidationError> {
     require_bounded_id(value, "clientRequestId", COMMAND_CORRELATION_ID_MAX_BYTES)

@@ -34,6 +34,7 @@ const REMOTE: &str = "12345678-1234-4abc-8abd-1234567890ab";
 struct Peer {
     ids: RefCell<IndexSet<String>>,
     events: RefCell<Vec<Message>>,
+    reject_terminal_error: Cell<bool>,
 }
 
 impl TerminalPeer for Peer {
@@ -45,6 +46,11 @@ impl TerminalPeer for Peer {
     }
     fn send_terminal_message(&self, message: TerminalStreamServerMessage) {
         assert!(message.attachment_id.is_none());
+        if matches!(&message.payload, Message::TerminalError { .. })
+            && self.reject_terminal_error.replace(false)
+        {
+            return;
+        }
         self.events.borrow_mut().push(message.payload);
     }
 }
@@ -428,6 +434,53 @@ async fn broadcasts_exit_and_termination_to_attached_and_displaced_peers() {
 }
 
 #[tokio::test]
+async fn renames_running_and_exited_sessions_and_broadcasts_the_current_metadata() {
+    run(async {
+        let (_temp, options, spawns) = options();
+        let manager = TerminalManager::new(options);
+        let created = create(&manager, "rename").await;
+        let id = created.terminal_id;
+        assert_eq!(created.title, None);
+        let rename = manager.rename(&alice(), &id, Some("Build logs".into())).unwrap();
+        assert!(rename.success);
+        assert_eq!(rename.terminal_id, id);
+        assert_eq!(rename.title.as_deref(), Some("Build logs"));
+        assert_eq!(manager.list(&alice())[0].title.as_deref(), Some("Build logs"));
+        assert!(manager.rename(&principal("bob"), &id, Some("Other".into())).is_err());
+
+        let browser = Rc::new(Peer::default());
+        manager.attach(&alice(), browser.clone(), attach_request(&id, "browser", None)).unwrap();
+        assert!(matches!(browser.take().last(), Some(Message::TerminalAttached { terminal, .. })
+            if terminal.title.as_deref() == Some("Build logs")));
+        spawns.borrow()[0].output.try_send(PtyEvent::Exited(0)).unwrap();
+        until(|| manager.list(&alice())[0].process_status == Process::Exited).await;
+        browser.take();
+        let rename = manager.rename(&alice(), &id, None).unwrap();
+        assert!(rename.success);
+        assert_eq!(rename.title, None);
+        assert!(matches!(browser.take().as_slice(), [Message::TerminalStatus { terminal }]
+            if terminal.terminal_id == id && terminal.title.is_none() && terminal.process_status == Process::Exited));
+    }).await;
+}
+
+#[tokio::test]
+async fn kills_every_remaining_pty_during_shutdown() {
+    run(async {
+        let (_temp, options, spawns) = options();
+        let manager = TerminalManager::new(options);
+        for id in ["first", "second", "third"] {
+            create(&manager, id).await;
+        }
+        assert_eq!(manager.list(&alice()).len(), 3);
+        manager.shutdown();
+        manager.shutdown();
+        assert!(manager.list(&alice()).is_empty());
+        assert!(spawns.borrow().iter().all(|pty| pty.pty.kills.get() == 1));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn detaches_one_terminal_without_affecting_another_on_the_same_peer() {
     run(async {
         let (_temp, options, spawns) = options();
@@ -487,6 +540,33 @@ async fn orders_input_and_coalesces_only_adjacent_resizes_even_after_an_operatio
         assert_eq!(manager.terminate(alice(), id, "stop".into()).await.unwrap(), first);
         assert_eq!(pty.kills.get(), 1);
     }).await;
+}
+
+#[tokio::test]
+async fn settles_the_operation_chain_when_the_error_notification_send_fails() {
+    run(async {
+        let (_temp, options, spawns) = options();
+        let manager = TerminalManager::new(options);
+        let id = create(&manager, "one").await.terminal_id;
+        let peer = Rc::new(Peer::default());
+        manager
+            .attach(&alice(), peer.clone(), attach_request(&id, "one", None))
+            .unwrap();
+        peer.take();
+        let pty = spawns.borrow()[0].pty.clone();
+        pty.fail_next_write.set(true);
+        peer.reject_terminal_error.set(true);
+        manager
+            .input(alice(), peer.clone(), &id, "fails".into())
+            .unwrap();
+        until(|| !peer.reject_terminal_error.get()).await;
+        assert!(peer.take().is_empty());
+
+        manager.input(alice(), peer, &id, "next".into()).unwrap();
+        until(|| !pty.operations.borrow().is_empty()).await;
+        assert_eq!(&*pty.operations.borrow(), &[Op::Write("next".into())]);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -736,6 +816,177 @@ async fn real_shell_keeps_its_state_across_disconnect_and_drains_output_before_e
         ));
         runtime.shutdown();
     }).await;
+}
+
+#[tokio::test]
+async fn preserves_admission_notifications_and_input_ordering_through_the_service_boundary() {
+    run(async {
+        let (_temp, options, spawns) = options();
+        let runtime = TerminalRuntime::new(options);
+        let service = runtime.service("local").unwrap();
+        let results = futures::future::join_all((0..9).map(|index| {
+            service.create(
+                alice(),
+                create_request(&format!("create-{index}"), Some(runtime.id())),
+                None,
+            )
+        }))
+        .await;
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 8);
+        assert_eq!(spawns.borrow().len(), 8);
+        let first_reply = service
+            .create(
+                alice(),
+                create_request("create-0", Some(runtime.id())),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(spawns.borrow().len(), 8);
+        let id = first_reply.terminal.terminal_id;
+        let first = Rc::new(Peer::default());
+        let second = Rc::new(Peer::default());
+        let epoch = epoch(&service).await;
+        service
+            .attach(
+                alice(),
+                first.clone(),
+                attach_request(&id, "first", Some(&epoch)),
+            )
+            .await
+            .unwrap();
+        let mut takeover = attach_request(&id, "second", Some(&epoch));
+        takeover.intent = TerminalAttachIntent::Takeover;
+        service
+            .attach(alice(), second.clone(), takeover)
+            .await
+            .unwrap();
+        assert!(
+            first
+                .take()
+                .iter()
+                .any(|message| matches!(message, Message::TerminalTakenOver { .. }))
+        );
+        assert!(
+            service
+                .input(alice(), first.clone(), id.clone(), "stale".into())
+                .await
+                .is_err()
+        );
+
+        service
+            .rename(alice(), id.clone(), Some("Build logs".into()), None)
+            .await
+            .unwrap();
+        for browser in [&first, &second] {
+            assert!(browser.take().iter().any(
+                |message| matches!(message, Message::TerminalStatus { terminal }
+                if terminal.title.as_deref() == Some("Build logs"))
+            ));
+        }
+        service
+            .resize(
+                alice(),
+                second.clone(),
+                id.clone(),
+                Number(100.0),
+                Number(30.0),
+            )
+            .await
+            .unwrap();
+        service
+            .input(alice(), second.clone(), id.clone(), "command\r".into())
+            .await
+            .unwrap();
+        service
+            .resize(
+                alice(),
+                second.clone(),
+                id.clone(),
+                Number(120.0),
+                Number(40.0),
+            )
+            .await
+            .unwrap();
+        let pty = spawns.borrow()[0].pty.clone();
+        until(|| pty.operations.borrow().len() >= 3).await;
+        assert_eq!(
+            &*pty.operations.borrow(),
+            &[
+                Op::Resize(100, 30),
+                Op::Write("command\r".into()),
+                Op::Resize(120, 40)
+            ]
+        );
+        let expired = TerminalAuthority {
+            expires_at_ms: Some(1),
+            ..alice()
+        };
+        assert_eq!(
+            error_code(service.list(expired, None).await),
+            Code::TERMINAL_AUTH_EXPIRED
+        );
+        let removed = service
+            .terminate(alice(), id.clone(), "terminate".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .terminate(alice(), id, "terminate".into(), None)
+                .await
+                .unwrap(),
+            removed
+        );
+        for browser in [&first, &second] {
+            assert!(
+                browser
+                    .take()
+                    .iter()
+                    .any(|message| matches!(message, Message::TerminalTerminated { .. }))
+            );
+        }
+        assert_eq!(pty.kills.get(), 1);
+        assert_eq!(
+            service.list(alice(), None).await.unwrap().terminals.len(),
+            7
+        );
+        runtime.shutdown();
+    })
+    .await;
+}
+
+#[test]
+fn round_trips_executor_creation_and_attachment_identity() {
+    use garcon_contract::terminal::{
+        parse_terminal_create_request, parse_terminal_stream_client_message,
+        parse_terminal_stream_server_message,
+    };
+    use serde_json::{json, to_value};
+
+    let create = json!({
+        "requestId": "request", "executorId": "local",
+        "expectedTerminalRuntimeId": REMOTE, "requestedInitialWorkingDirectory": null,
+    });
+    assert_eq!(
+        to_value(parse_terminal_create_request(&create).unwrap()).unwrap(),
+        create
+    );
+    let mut invalid = create;
+    invalid["executorId"] = json!("invalid");
+    assert!(parse_terminal_create_request(&invalid).is_none());
+    let detach = json!({
+        "type": "terminal-detach", "terminalId": "terminal", "attachmentId": "attachment",
+    });
+    assert_eq!(
+        to_value(parse_terminal_stream_client_message(&detach).unwrap()).unwrap(),
+        detach
+    );
+    let output = json!({
+        "type": "terminal-output", "terminalId": "terminal", "attachmentId": "attachment",
+        "sequence": 1, "data": "text",
+    });
+    let parsed = parse_terminal_stream_server_message(&output).unwrap();
+    assert_eq!(to_value(parsed).unwrap(), output);
 }
 
 #[tokio::test]

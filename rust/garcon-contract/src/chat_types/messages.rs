@@ -234,7 +234,7 @@ pub fn is_tool_use_message(message: &ChatMessage) -> bool {
 
 fn durable_cli_presentation_wire(value: &Value) -> Opaque {
     if is_cli_presentation(value).is_some() {
-        return value.clone().into();
+        return Opaque::from_ref(value);
     }
     match coerce_durable_cli_presentation(value) {
         // The fallback rebuilds the outer object but keeps the validated customStyle object.
@@ -371,7 +371,7 @@ pub fn parse_chat_message(data: &Value) -> Result<Option<ChatMessage>, InvalidAs
             Message::PermissionCancelled(PermissionCancelledMessage {
                 timestamp: timestamp(),
                 permission_occurrence_id: id,
-                reason: raw.get("reason").cloned().map(Opaque::from_value),
+                reason: raw.get("reason").map(Opaque::from_ref),
             })
         }
         Some(PermissionExpiredMessage::TYPE) => {
