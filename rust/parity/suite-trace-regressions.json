@@ -9,13 +9,6 @@
         "expected": "9 items",
         "actual": "8 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type...",
         "intermittent": true
-      },
-      {
-        "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
-        "test": "transcript search v9 availability > [TLV5-SEARCH.06-SERVER-01] startup prunes only absent registry chats without rewriting live frontiers",
-        "path": "$.broadcasts[\"[null,\\\"transcript-search-status\\\"]\"][\"2\"]",
-        "expected": "(absent)",
-        "actual": "[{\"status\":{\"version\":1,\"phase\":\"ready\",\"chats\":{\"total\":2,\"indexed\":2,\"pending\":0,\"failed\":0,\"unindexed\":0},\"queuedJ..."
       }
     ],
     "controller-dials": [],

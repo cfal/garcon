@@ -217,6 +217,7 @@ export interface GarconTestClientOptions {
   authToken?: string | null;
   createWebSocket?: (url: string, protocols: string[]) => GarconWebSocket;
   traceAfterControllerRestart?: boolean;
+  beforeConnect?: (client: GarconTestClient) => Promise<void>;
   redactSensitiveDiagnostics?: boolean;
   requestTimeoutMs?: number;
 }
@@ -360,6 +361,7 @@ export class GarconTestClient {
 
   static async connect(baseUrl: string, options: GarconTestClientOptions = {}): Promise<GarconTestClient> {
     const client = new GarconTestClient(baseUrl, options);
+    if (options.beforeConnect) await options.beforeConnect(client);
     await client.#connectSocket(options.traceAfterControllerRestart);
     return client;
   }

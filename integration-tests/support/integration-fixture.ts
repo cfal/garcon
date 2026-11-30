@@ -425,6 +425,7 @@ export class IntegrationFixture {
 
   async restartGarcon(options: {
     beforeStart?: () => Promise<void>;
+    beforeConnect?: GarconTestClientOptions['beforeConnect'];
     preserveExecutorWorker?: boolean;
   } = {}): Promise<void> {
     await this.#closeClients();
@@ -433,7 +434,7 @@ export class IntegrationFixture {
     this.#archiveCurrentRun();
     this.#clients.clear();
     await options.beforeStart?.();
-    await this.#startReplacementGarcon();
+    await this.#startReplacementGarcon(undefined, options.beforeConnect);
   }
 
   async crashAndRestartGarcon(options: {
@@ -610,7 +611,7 @@ export class IntegrationFixture {
     }
   }
 
-  async #startReplacementGarcon(port?: number): Promise<void> {
+  async #startReplacementGarcon(port?: number, beforeConnect?: GarconTestClientOptions['beforeConnect']): Promise<void> {
     this.garcon = await this.#backend.start({
       repoRoot: REPO_ROOT,
       configDir: this.dirs.config,
@@ -627,6 +628,7 @@ export class IntegrationFixture {
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
       traceAfterControllerRestart: true,
+      beforeConnect,
     });
     this.#clients.set('primary', this.client);
     try {
