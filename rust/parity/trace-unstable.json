@@ -14,6 +14,41 @@
     "reason": "The two original recordings produced 14 versus 17 transcript-search-status broadcasts on socket 1 after startup projection, during the pending-handoff recovery."
   },
   {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/native-transcript-reload.test.ts",
+    "test": "native transcript reload > [TLV5-L08.04-SERVER-01] [TLV5-L09.05-SERVER-01] keeps drift transient until explicit native Reload",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 28 versus 31 transcript-search-status broadcasts on socket 1 during search indexing and reload."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-04] interruption during summary and continuation leaves the next turn clean",
+    "path": "$.broadcasts",
+    "reason": "Original runs produced 14 versus 15 chat-activity-updated broadcasts on socket 2 for the interrupted continuation."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > a transient summary fault is retried by the provider loop and still publishes one boundary",
+    "path": "$.broadcasts",
+    "reason": "Original runs produced nine versus ten chat-activity-updated broadcasts on socket 1 during the retried compaction."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > manual compaction runs as its own turn with a boundary row and hidden internals",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 15 versus 14 chat-activity-updated broadcasts on socket 1."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > repeated manual compactions each publish one boundary row",
+    "path": "$.broadcasts",
+    "reason": "After normalizing only the scripted-model markers, two original recordings produced 12 versus 13 chat-activity-updated broadcasts on socket 1."
+  },
+  {
     "suite": "integration-tests/tests/server/chat-boards.test.ts",
     "chat": null,
     "type": "chat-list-refresh-requested",
