@@ -134,12 +134,12 @@ where control dispatch or queue ownership is tested at its own boundary.
 | keeps user target capture fail-fast when the node is unavailable | `tests/support/coordinator_control_delivery.rs::keeps_user_target_capture_fail_fast_when_the_node_is_unavailable`. |
 | cancels control fallback while waiting after failed target capture | `tests/support/coordinator_control_delivery.rs::cancels_control_fallback_while_waiting_after_failed_target_capture`. |
 | does not fall back after steering accepts without preparing delivery | `execution_delivery.rs::an_acceptance_without_the_pre_send_checkpoint_is_uncertain` and `coordinatorTrace#12`. |
-| queues ticket %s even when the active turn would acknowledge but not sample a steer | Missing: the ticket-targeting policy for both report variants. |
+| queues ticket %s even when the active turn would acknowledge but not sample a steer | `garcon-controller/src/server/tests/agent_command_faults/tickets.rs::queues_ticket_rejection_even_when_the_active_turn_would_acknowledge_but_not_sample_a_steer` and `garcon-controller/src/server/tests/agent_command_faults/tickets.rs::queues_ticket_result_even_when_the_active_turn_would_acknowledge_but_not_sample_a_steer` exercise both production producers through the coordinator. |
 | steers inter-agent control input to the active target before queue admission | `tests/support/coordinator_control_delivery.rs::steers_inter_agent_control_input_to_the_active_target_before_queue_admission`. |
 | queues inter-agent control input after a definitively rejected attempt settles | `coordinatorTrace#11` (`fallback`). |
 | drains queued inter-agent control input with a receipt and no user admission | `coordinatorTrace#8` (`receipt`). |
 | queues inter-agent control input behind a shared pause without steering | `tests/support/coordinator_control_queue.rs::queues_inter_agent_control_input_behind_a_shared_pause_without_steering`. |
-| serializes a handoff decision against control enqueue without locking other chats | Missing: the competing control enqueue and independent chat. |
+| serializes a handoff decision against control enqueue without locking other chats | `tests/support/coordinator_control_terminal.rs::serializes_a_handoff_decision_against_control_enqueue_without_locking_other_chats`. |
 | drains preserved control input after the public queue is cleared | `tests/support/coordinator_control_queue.rs::drains_preserved_control_input_after_the_public_queue_is_cleared`. |
 | retains queued control input when receipt admission fails | `coordinatorTrace#9` (`receipt-failure`). |
 | drops stale-view controls before receipt admission (${receipt === null ? 'null' : 'received'} receipt) | `coordinatorTrace#10` (`stale`) and `drops_a_stale_view_control_without_a_receipt_before_dispatch`. |
@@ -151,10 +151,10 @@ where control dispatch or queue ownership is tested at its own boundary.
 | blocks hidden control delivery when pause state exists without entries | `coordinatorTrace#6` (`hidden-paused`). |
 | blocks hidden control delivery while chat deletion is suppressing execution | `blocks_hidden_control_delivery_while_chat_deletion_is_suppressing_execution`. |
 | blocks hidden control delivery after the chat leaves the registry | `coordinatorTrace#7` (`hidden-missing`). |
-| reports pending queue work after unsupported steering and releases ownership | Missing at coordinator entry. |
+| reports pending queue work after unsupported steering and releases ownership | `tests/support/coordinator_control_terminal.rs::reports_pending_queue_work_after_unsupported_steering_and_releases_ownership`. |
 | runs a queued steer as the next turn when no turn is running | `tests/support/coordinator_control_queue.rs::runs_a_queued_steer_as_the_next_turn_when_no_turn_is_running`. |
 | steers a queued steer into the active turn once its run reports that it can take it | `steers_a_queued_steer_into_the_active_turn_once_it_can_take_it` exercises the coordinator's retry and admission. |
-| treats an accepted queued steer without preparation as an unknown outcome | Missing: the inline checkpoint test does not pin queue consumption or pause. |
+| treats an accepted queued steer without preparation as an unknown outcome | `tests/support/coordinator_control_terminal.rs::treats_an_accepted_queued_steer_without_preparation_as_an_unknown_outcome` checks queue consumption, the dispatch marker, and the terminal command outcome. |
 | retires an interrupted run immediately and starts its queued successor | `retires_an_interrupted_run_and_starts_its_successor_before_the_old_reply`. |
 | ignores a late provider rejection after interruption | `retires_an_interrupted_run_and_starts_its_successor_before_the_old_reply`, late rejection variant. |
 | pauses queued work for a plain Stop instead of draining it | `coordinatorTrace#13` (`plain-stop`). |

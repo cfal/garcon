@@ -1,16 +1,22 @@
-use garcon_base::KeyedLock;
+use garcon_base::{KeyedLock, interactive_deadline::interactive_deadline};
 use garcon_chats::{
     agent_command_composition::AgentTicketCommands,
+    agent_command_rejections::AgentCommandRejections,
     agent_command_replies::{
         AgentCommandContext, AgentCommandNotice, AgentCommandNotices, AgentCommandReplyContext,
-        AgentCommandSource,
+        AgentCommandSource, GarconCommandRejectionSource,
     },
     store::{ChatRegistryPatch, ChatRemovalReason},
 };
 use garcon_contract::{
-    garcon_command_envelope::escape_garcon_xml_text,
+    garcon_command_envelope::{escape_garcon_xml_text, garcon_envelope_command_at},
+    garcon_command_rejection::{
+        GarconCommandIssue, GarconCommandIssueEdge, GarconCommandIssueReason,
+        parse_garcon_command_rejection,
+    },
     garcon_ticket_command::{GarconTicketCommand, parse_garcon_ticket_command},
     garcon_ticket_result::parse_garcon_ticket_result,
+    settings::DEFAULT_REMOTE_FEATURE_SETTINGS,
     ticket_commands::{parse_markup_ticket_mutation_payload, parse_ticket_mutation_payload},
     tickets::{
         TICKET_LIMITS, TicketProjectDefault, TicketProjectKind, TicketSource, TicketWriteResult,
@@ -351,6 +357,169 @@ fn bind(
         runtime.clone(),
         surface.execution.runtime.manager.clone(),
     )
+}
+
+async fn assert_ticket_feedback_waits_for_the_next_turn(rejection: bool) {
+    let provider = Rc::new(Provider::default());
+    provider.steering_enabled.set(true);
+    provider.steer_available.set(true);
+    let server = Fixture::open_using(true, provider).await;
+    let (source_run, release_source) = super::http_queue::start_held_run(&server).await;
+    let execution = server.execution();
+    assert!(
+        execution
+            .capture_steer_target(CHAT, interactive_deadline())
+            .await
+            .unwrap()
+            .is_some_and(|target| target.turn_id == source_run && target.provider_target.is_some()),
+        "the active provider would accept a steer"
+    );
+
+    let surface = server.controller.chats();
+    let registry = surface.registry();
+    let context = AgentCommandContext {
+        replies: AgentCommandReplyContext {
+            chat_exists: Rc::new(move |chat| registry.has_chat(chat)),
+            notices: Rc::new(View(server.store.clone())),
+            execution: Rc::new(AgentCommandQueue(execution.clone())),
+            chat_mutation_lock: surface
+                .execution
+                .session_commands
+                .support
+                .chat_mutation_lock
+                .clone(),
+            clock: Rc::new(garcon_js::clock::ManualClock::new(1_900_000_000_000)),
+            tasks: TaskTracker::new(),
+        },
+        is_enabled: Rc::new(|| true),
+    };
+    let runtime = tickets_runtime(&server, &context, &Rc::default(), &Rc::default());
+    let commands = bind(&server, &context, &runtime);
+    let rejections = AgentCommandRejections::new(
+        context.replies.clone(),
+        Rc::new(|| DEFAULT_REMOTE_FEATURE_SETTINGS.agent_commands),
+    );
+    if rejection {
+        rejections.reject(
+            GarconCommandRejectionSource {
+                chat_id: CHAT.into(),
+                view_id: server.view.clone(),
+                notice_ordinal: 2,
+            },
+            vec![GarconCommandIssue {
+                command: garcon_envelope_command_at(CREATE, 0.0).unwrap(),
+                reason: GarconCommandIssueReason::Malformed,
+                edge: GarconCommandIssueEdge::Leading,
+            }],
+        );
+    } else {
+        commands
+            .request(
+                AgentCommandSource {
+                    chat_id: CHAT.into(),
+                    view_id: server.view.clone(),
+                    request_ordinal: 1,
+                    run_id: Some(source_run.clone()),
+                    at: AT.into(),
+                },
+                parse_garcon_ticket_command("<garcon-ticket-list />").unwrap(),
+            )
+            .unwrap();
+    }
+
+    context.replies.tasks.close();
+    timeout(WAIT, context.replies.tasks.wait()).await.unwrap();
+    assert!(
+        server.provider.steers.borrow().is_empty(),
+        "ticket feedback must not be sent as a steer"
+    );
+    assert_eq!(server.provider.resumed.borrow().len(), 1);
+    let pending = execution.read_chat_execution_control(CHAT).await.unwrap();
+    let [entry] = pending.control_entries.as_slice() else {
+        panic!("expected exactly one queued ticket reply: {pending:?}");
+    };
+    assert_eq!(entry.input.transcript_view_id, server.view.as_str());
+    assert!(entry.input.receipt.is_none());
+    assert!(pending.entries.is_empty());
+    let content = &entry.input.content;
+    if rejection {
+        let rejection = parse_garcon_command_rejection(content).unwrap();
+        assert_eq!(rejection.source_view_id, server.view.as_str());
+        assert_eq!(rejection.source_ordinal, 2);
+    } else {
+        let result = serde_json::to_value(parse_garcon_ticket_result(content).unwrap()).unwrap();
+        assert_eq!(result["command"], "list");
+        assert_eq!(result["status"], "ok");
+        assert_eq!(result["requestOrdinal"], 1);
+    }
+
+    let accepted = Rc::new(Cell::new(0));
+    let _accepted = execution.on_input_accepted({
+        let accepted = accepted.clone();
+        move |_, _| {
+            accepted.set(accepted.get() + 1);
+            Ok(())
+        }
+    });
+    let (resumed, resume) = oneshot::channel();
+    server
+        .provider
+        .before_resume
+        .set(Some(Box::new(move |request| {
+            resumed
+                .send((
+                    request.context.chat_id.clone(),
+                    request.context.run_id.clone(),
+                ))
+                .unwrap();
+        })));
+    let (entered, dispatched) = oneshot::channel();
+    let (release, held) = oneshot::channel();
+    server.provider.resume_barrier.set(Some((entered, held)));
+    release_source.send(()).unwrap();
+    timeout(WAIT, dispatched).await.unwrap().unwrap();
+    let (chat, run) = resume.await.unwrap();
+    assert_eq!(chat, CHAT);
+    assert_ne!(run, source_run);
+    assert_eq!(server.provider.resumed.borrow().get(1), Some(content));
+    let drained = execution.read_chat_execution_control(CHAT).await.unwrap();
+    assert!(drained.control_entries.is_empty());
+    assert!(drained.entries.is_empty());
+
+    let (idle, settled) = oneshot::channel();
+    let _idle = idle_once(execution, idle);
+    release.send(()).unwrap();
+    timeout(WAIT, settled).await.unwrap().unwrap();
+    execution.wait_for_dispatches().await.unwrap();
+    assert_eq!(accepted.get(), 0);
+    assert_eq!(server.provider.resumed.borrow().len(), 2);
+    let rows = server.store.current_rows(CHAT).unwrap();
+    assert_eq!(
+        rows.iter()
+            .filter(|row| matches!(row.data, LedgerRowData::UserInput { .. }))
+            .count(),
+        1,
+        "only the source turn is admitted as user input"
+    );
+    rejections.shutdown();
+    commands.shutdown();
+    runtime.close();
+    server.close().await;
+}
+
+#[tokio::test]
+async fn queues_ticket_rejection_even_when_the_active_turn_would_acknowledge_but_not_sample_a_steer()
+ {
+    LocalSet::new()
+        .run_until(assert_ticket_feedback_waits_for_the_next_turn(true))
+        .await;
+}
+
+#[tokio::test]
+async fn queues_ticket_result_even_when_the_active_turn_would_acknowledge_but_not_sample_a_steer() {
+    LocalSet::new()
+        .run_until(assert_ticket_feedback_waits_for_the_next_turn(false))
+        .await;
 }
 
 #[tokio::test]

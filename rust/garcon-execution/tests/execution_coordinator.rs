@@ -75,6 +75,8 @@ mod admission_abort;
 mod coordinator_control_delivery;
 #[path = "support/coordinator_control_queue.rs"]
 mod coordinator_control_queue;
+#[path = "support/coordinator_control_terminal.rs"]
+mod coordinator_control_terminal;
 #[path = "support/cwd_write_failure.rs"]
 mod cwd_write_failure;
 #[path = "support/delete_command.rs"]
@@ -94,6 +96,7 @@ const TIME: &str = "1970-01-01T00:01:00.123Z";
 
 struct Ports {
     stopped: RefCell<Option<Subscription>>,
+    control_repository: Rc<InMemoryChatExecutionControlRepository>,
     scenario: String,
     exists: Cell<bool>,
     ready: Cell<bool>,
@@ -225,6 +228,15 @@ impl AgentTurnRunnerPort for Ports {
         self.steer_deadlines.borrow_mut().push(deadline);
         if self.scenario == "dispatch-unavailable" {
             return Err(node_reconnecting().into());
+        }
+        if self.scenario == "control-unsupported" {
+            return Err(DomainError::new(
+                ErrorCode::OPERATION_UNSUPPORTED,
+                "This turn cannot be steered",
+                422,
+                false,
+            )
+            .into());
         }
         if matches!(
             self.scenario.as_str(),
@@ -447,8 +459,10 @@ fn fixture_with_settlement(
     new_id: impl Fn() -> String + 'static,
     settlement: Option<Rc<dyn WorkingDirectorySettlementPort>>,
 ) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
+    let repository = Rc::new(InMemoryChatExecutionControlRepository::new("server".into()));
     let ports = Rc::new(Ports {
         stopped: RefCell::default(),
+        control_repository: repository.clone(),
         scenario: scenario.into(),
         exists: Cell::new(scenario != "hidden-missing"),
         ready: Cell::new(!matches!(scenario, "receipt" | "receipt-failure" | "stale")),
@@ -480,7 +494,6 @@ fn fixture_with_settlement(
         settling: Notify::new(),
         settlement: Notify::new(),
     });
-    let repository = Rc::new(InMemoryChatExecutionControlRepository::new("server".into()));
     if scenario == "hidden-paused" {
         let mut control = repository.load(CHAT);
         control.pause = Some(QueuePause {
