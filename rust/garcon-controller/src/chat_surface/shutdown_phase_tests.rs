@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 
+use futures::FutureExt;
 use tokio::sync::oneshot;
 
 use super::*;

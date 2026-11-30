@@ -1,4 +1,4 @@
-use std::{path::Path, rc::Rc};
+use std::{future::Future, path::Path, pin::Pin, rc::Rc};
 
 use crate::execution::{
     CommandSurface, ExecutionAdoption, ExecutionFoundation, ExecutionHandles, ExecutionStartup,
@@ -8,7 +8,6 @@ use crate::provider_configuration::ProviderConfiguration;
 use crate::search::startup::{SearchSurface, SearchSurfaceOptions};
 use crate::server::SHUTDOWN_TIMEOUT;
 use async_trait::async_trait;
-use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_base::{
     KeyedLock,
     errors::abort_error,
@@ -899,13 +898,12 @@ impl StartedChatSurface {
             self.logger.as_ref(),
         );
         let drained = BackgroundDrain {
-            commands: self.drain_command_producers().boxed_local(),
-            recovery: self.drain_recovery().boxed_local(),
-            artifacts: async {
+            commands: Box::pin(self.drain_command_producers()),
+            recovery: Box::pin(self.drain_recovery()),
+            artifacts: Box::pin(async {
                 self.artifacts.close().await;
                 Ok(())
-            }
-            .boxed_local(),
+            }),
         }
         .wait(SHUTDOWN_TIMEOUT, &mut error, self.logger.as_ref())
         .await;
@@ -925,19 +923,19 @@ impl StartedChatSurface {
         self.execution.runtime.unsubscribe();
         settle_shutdown_cleanups(
             [
-                self.search.close(SHUTDOWN_TIMEOUT).boxed_local(),
-                async {
+                Box::pin(self.search.close(SHUTDOWN_TIMEOUT)),
+                Box::pin(async {
                     self.carryover.close();
                     Ok(())
-                }
-                .boxed_local(),
-                self.execution
-                    .runtime
-                    .manager
-                    .dispose_after_mutation_drain()
-                    .boxed_local(),
-                async { self.ledger.close() }.boxed_local(),
-                async {
+                }),
+                Box::pin(
+                    self.execution
+                        .runtime
+                        .manager
+                        .dispose_after_mutation_drain(),
+                ),
+                Box::pin(async { self.ledger.close() }),
+                Box::pin(async {
                     tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
                         metadata_closed.await?;
                         self.metadata.drain_saves().await;
@@ -945,17 +943,15 @@ impl StartedChatSurface {
                     })
                     .await
                     .unwrap_or_else(|_| Err("server: metadata drain timed out".into()))
-                }
-                .boxed_local(),
-                async {
+                }),
+                Box::pin(async {
                     tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
                         self.chats.drain().await;
                         self.chats.flush().await.map_err(Into::into)
                     })
                     .await
                     .unwrap_or_else(|_| Err("server: chat registry drain timed out".into()))
-                }
-                .boxed_local(),
+                }),
             ],
             &mut error,
             self.logger.as_ref(),
@@ -999,10 +995,12 @@ impl StartedChatSurface {
     }
 }
 
+type ShutdownPhase<'a> = Pin<Box<dyn Future<Output = ExecutorResult<()>> + 'a>>;
+
 struct BackgroundDrain<'a> {
-    commands: LocalBoxFuture<'a, ExecutorResult<()>>,
-    recovery: LocalBoxFuture<'a, ExecutorResult<()>>,
-    artifacts: LocalBoxFuture<'a, ExecutorResult<()>>,
+    commands: ShutdownPhase<'a>,
+    recovery: ShutdownPhase<'a>,
+    artifacts: ShutdownPhase<'a>,
 }
 
 impl BackgroundDrain<'_> {
@@ -1024,8 +1022,8 @@ impl BackgroundDrain<'_> {
     }
 }
 
-async fn settle_shutdown_cleanups<'a>(
-    phases: impl IntoIterator<Item = LocalBoxFuture<'a, ExecutorResult<()>>>,
+async fn settle_shutdown_cleanups<const N: usize>(
+    phases: [ShutdownPhase<'_>; N],
     first: &mut Option<Box<dyn std::error::Error>>,
     logger: &dyn Logger,
 ) {
