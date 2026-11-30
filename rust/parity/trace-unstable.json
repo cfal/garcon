@@ -487,5 +487,68 @@
     "test": "delegated startup progress > stops compaction promptly and reports interruption for the accepted child",
     "path": "$.broadcasts",
     "reason": "Two of three original orders captured the parent running and working frames at socket 1 indices 166-167 before teardown; one ended before both frames."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > cross-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "Three original orders, one per run. Relative to run 1, run 2 swaps the parent and child running/working pairs at socket 1 indices 70-73; run 3 places the parent reply before the child reply at indices 42-54."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > same-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "One of three original orders receives the child reply first at socket 1 index 42; two receive the parent reply first. The differing window through the resumed turns ends at index 86."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > cross-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders receive the child reply first at socket 1 index 42; one receives the parent reply first. The differing window through the resumed turns ends at index 86."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > reports user-stop for the exact delegated child turn",
+    "path": "$.broadcasts",
+    "reason": "All three original orders differ. Run 2 has 64 rather than 68 socket 1 frames, first differing from run 1 at index 38 when the child goes straight to its Stop rows rather than running and working. Run 3 instead moves the parent running/working pair ahead of child row 3 at indices 32-34."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > same-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "All three original orders differ. Relative to run 1, run 2 advances parent running/working ahead of child rows 5 and 6 at socket 1 indices 33-36; run 3 delivers the child reply ahead of the parent reply at indices 42-54."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > cross-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "All three original orders differ. Relative to run 1, run 2 delivers the parent's resume acknowledgment reply before the child reply at socket 1 indices 74-86; run 3 advances the initial parent reply before the child reply at indices 42-54. Only run 1 receives executors-changed at socket 2 index 6 after restart."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > reports chat-deleted for the exact delegated child turn",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders deliver the interrupted child row and stop before the parent acknowledgment reply. One sends the parent reply first at socket 1 index 40; the differing window ends at index 55."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > reports user-stop for the exact delegated child turn",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders deliver child row 3 before parent running/working at socket 1 indices 32-34; one delivers the parent running/working pair first."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > same-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders send child rows 5 and 6 before parent running/working; one sends the parent frames first at socket 1 index 33. The differing window through the first pair of replies ends at index 54."
   }
 ]
