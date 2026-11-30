@@ -665,19 +665,27 @@ directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
 build-machine mirror has no `.git`. Pull the evidence directory back through
 the wrapper and commit only the generated Markdown outcome reports (`*.md`).
 For a failing or differing suite, the report shows the first lines of each
-failure and points to `raw/<report>/<lane>/<suite>/`. That ignored directory
+failure and points to `raw/<report>/<attempt>/<lane>/<suite>/`. That ignored directory
 keeps each stack's JUnit XML and the Bun stderr log of any failed or incomplete
 run.
+
+The first evidence report and its raw diagnostics are not overwritten. To
+investigate a flake, reuse its `--evidence` SHA and `--report` name with
+`--rerun-test <test name>` and `--rerun-cause <cause>`. The attempt writes a
+separate report and both stacks' JUnit, even if it passes, and adds the test,
+SHA, cause, and report links to `flakes.md`.
 
 Each file runs in a separate Bun process on each stack with concurrency one.
 Server files use the same lane setup as the regular integration runner.
 The report names missing or changed outcomes, shared failures, and shared
 skips. To count as equal, a file must have comparable tests, all passing, and
-both sides must have launched the requested implementation of every role
-that changes between the stacks. For identical stacks, at least one paired
-launch is required. The report lists the paired and missing roles per file.
-A passing controller-only suite in an all-Rust comparison is partial stack
-evidence, not a worker or CLI pass. A suite
+paired launches of the requested implementations for every changed role the
+left run actually launched. At least one changed role must be exercised (or
+one paired launch for identical stacks). The report lists each side's
+launches and the required, paired, and missing roles per file. A passing
+controller-only suite can match without a worker or CLI launch; an original
+worker launch without a corresponding Rust worker launch is partial stack
+evidence. A suite
 that starts the CLI itself does so through `spawnCli` in
 `integration-tests/support/cli-fixture.ts`, which honors the CLI binary
 override and records the launch; spawning `cliCommand()` directly leaves no

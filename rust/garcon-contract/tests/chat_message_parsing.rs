@@ -112,6 +112,81 @@ fn rejects_inherited_parser_keys_and_preserves_the_transcript_fallback() {
     }
 }
 
+#[test]
+fn tlv5_preamble_11_websocket_selection_notices_keep_titles_and_fence_addressing() {
+    const CHAT: &str = "1783725900000200";
+    let first = json!({"id":"3502b645-222b-49d2-ac39-1c91f9fb1174","title":"Synthetic first"});
+    let second = json!({"id":"80becfa6-c9c7-4b31-9190-fd23c0bedf9c","title":"Synthetic second"});
+    let notice = json!({"type":"transcript-notice","timestamp":AT,"content":"Preambles updated"});
+    let frame = |detail: Value| {
+        let mut message = notice.clone();
+        message["detail"] = detail;
+        json!({
+            "type":"chat-messages", "chatId":CHAT, "transcriptViewId":"synthetic-view",
+            "firstOrdinal":3, "lastOrdinal":3, "resendCandidates":[],
+            "messages":[{"ordinal":3,"message":message}],
+        })
+    };
+    let selection = |preambles| json!({"type":"preamble-selection-changed","preambles":preambles});
+    for entries in [json!([]), json!([second, first])] {
+        let valid = frame(selection(entries));
+        assert_eq!(
+            json!(parse_server_ws_message(&valid).unwrap().unwrap()),
+            valid
+        );
+        for (field, value) in [
+            ("transcriptViewId", json!("")),
+            ("firstOrdinal", json!(4)),
+            ("lastOrdinal", json!(2)),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[field] = value;
+            assert!(
+                parse_server_ws_message(&invalid).unwrap().is_none(),
+                "{invalid}"
+            );
+        }
+    }
+
+    let mut private = first.clone();
+    private["content"] = json!("Synthetic private body");
+    let mut malformed_id = first.clone();
+    malformed_id["id"] = json!("not-a-preamble-id");
+    for entries in [
+        json!([first, first]),
+        json!([private]),
+        json!([malformed_id]),
+    ] {
+        let parsed = parse_server_ws_message(&frame(selection(entries)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            json!(parsed)["messages"],
+            json!([{"ordinal":3,"message":notice}])
+        );
+    }
+
+    let invalidation = json!({"type":"chat-preambles-invalidated","chatId":CHAT,"revision":0});
+    assert_eq!(
+        json!(parse_server_ws_message(&invalidation).unwrap().unwrap()),
+        invalidation
+    );
+    for (field, value) in [
+        ("chatId", json!("chat-1")),
+        ("chatId", json!("")),
+        ("revision", json!(-1)),
+        ("revision", json!(1.5)),
+        ("revision", json!(9_007_199_254_740_992_u64)),
+    ] {
+        let mut malformed = invalidation.clone();
+        malformed[field] = value;
+        assert!(
+            parse_server_ws_message(&malformed).unwrap().is_none(),
+            "{malformed}"
+        );
+    }
+}
+
 mod transcript_notice_contract {
     use super::*;
     use garcon_contract::agent_start_progress::{
