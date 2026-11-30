@@ -301,7 +301,7 @@ fn lost(outcome: AgentDeliveryOutcome, message: &'static str) -> SessionError {
 }
 
 fn serialize(frame: impl Serialize) -> Result<String, SessionError> {
-    serde_json::to_string(&frame).map_err(|error| Rc::new(error) as SessionError)
+    garcon_js::json::to_string(&frame).map_err(|error| Rc::new(error) as SessionError)
 }
 
 fn positive_sequence(value: &Value) -> Option<u64> {
@@ -1292,7 +1292,7 @@ impl ExecutorRpc {
             if let Some(late) = late {
                 late.release();
                 if kind == "result" {
-                    let result = frame.get("value").cloned().map(Opaque::from_value);
+                    let result = frame.get("value").map(Opaque::from_ref);
                     let rpc = Rc::clone(self);
                     spawn_local(async move {
                         if rpc.retired() {
@@ -1327,7 +1327,7 @@ impl ExecutorRpc {
         }
         match failure {
             Some(error) => call.settle(Err(error)),
-            None => call.settle(Ok(frame.get("value").cloned().map(Opaque::from_value))),
+            None => call.settle(Ok(frame.get("value").map(Opaque::from_ref))),
         }
         Ok(())
     }
@@ -1755,13 +1755,9 @@ fn frame_reply(id: &str, result: RpcResult) -> ReplyFrame<'_> {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "borrows the original JSON body token before Unicode normalization"
-)]
 fn controller_cli_body_token(mut raw: &str) -> Option<&str> {
     for key in ["request", "http", "body"] {
-        let fields: HashMap<String, &RawValue> = serde_json::from_str(raw).ok()?;
+        let fields: HashMap<String, &RawValue> = garcon_js::json::from_raw_str(raw).ok()?;
         raw = fields.get(key)?.get();
     }
     Some(raw)
@@ -1778,7 +1774,9 @@ fn prompt_had_unpaired_surrogate(method: &str, raw: &str, frame: &Value) -> bool
 }
 
 fn opaque_field(value: &Value, key: &str) -> Opaque {
-    Opaque::from_value(value.get(key).cloned().unwrap_or(Value::Null))
+    value
+        .get(key)
+        .map_or_else(Opaque::default, Opaque::from_ref)
 }
 
 fn parse_producer_ack(frame: &Value) -> Option<Vec<ProducerAcknowledgement>> {

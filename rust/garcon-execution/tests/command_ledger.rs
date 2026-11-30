@@ -18,6 +18,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+#[path = "command_ledger/child_replies.rs"]
+mod child_replies;
+
 fn typed<T: DeserializeOwned>(value: &Value) -> Result<T, CaseError> {
     serde_json::from_value(value.clone())
         .map_err(|error| CaseError::undeliverable(error.to_string()))

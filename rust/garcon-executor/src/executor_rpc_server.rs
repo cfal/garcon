@@ -1,6 +1,6 @@
 //! The process services exposed on one authenticated executor session.
 
-use garcon_base::subscription::Subscription;
+use garcon_base::{abort_signal::AbortSignal, subscription::Subscription};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -739,7 +739,7 @@ async fn handle_integration(
         "singleQuery.run" => {
             let facet = capability(&integration.single_query)?;
             let mut request: AgentSingleQueryRequest = integration_request(request)?;
-            request.signal = signal;
+            request.signal = garcon_base::abort_signal::AbortSignal::from_token(signal);
             reply(facet.run(request).await)
         }
         "nativeActivity.lastActivity" => reply(
@@ -793,7 +793,7 @@ async fn handle_integration(
         "usageHistory.read" => {
             let facet = capability(&integration.usage_history)?;
             let mut request: AgentUsageReadRequest = integration_request(request)?;
-            request.signal = Some(signal);
+            request.signal = Some(AbortSignal::from_token(signal));
             reply(facet.read(request).await)
         }
         "cliUpdates.status" => {

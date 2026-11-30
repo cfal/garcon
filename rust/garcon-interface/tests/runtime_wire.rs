@@ -62,7 +62,13 @@ fn usage_history_dtos_round_trip_bun_json() {
     let lines = fixtures();
     let mut usage: AgentUsageReadRequest = from_str(&lines[5]).unwrap();
     assert!(usage.signal.is_none());
-    usage.signal = Some(tokio_util::sync::CancellationToken::new());
+    let signal = garcon_interface::abort_signal::AbortSignal::new();
+    signal.abort(
+        garcon_interface::diagnostics::SharedDiagnosticError::from_diagnostic(
+            garcon_interface::diagnostics::abort_error_with_message("Cancelled locally"),
+        ),
+    );
+    usage.signal = Some(signal);
     assert_eq!(serde_json::to_string(&usage).unwrap(), lines[5]);
     round_trip::<AgentUsageReport>(&lines[6]);
 }

@@ -9,7 +9,10 @@ use std::{
 
 use async_trait::async_trait;
 use futures::poll;
-use garcon_base::errors::abort_error;
+use garcon_base::{
+    abort_signal::AbortSignal,
+    errors::{abort_error_with_message, share_error},
+};
 use garcon_contract::{
     agent_cli_update::AgentCliUpdateStatus,
     usage::{AgentUsageReport, UsageReadRequest},
@@ -50,7 +53,7 @@ fn report() -> AgentUsageReport {
 #[derive(Default)]
 struct Usage {
     received: RefCell<Vec<AgentUsageReadRequest>>,
-    wait: Cell<Option<oneshot::Sender<CancellationToken>>>,
+    wait: Cell<Option<oneshot::Sender<AbortSignal>>>,
 }
 
 impl Usage {
@@ -68,8 +71,8 @@ impl AgentUsageHistory for Usage {
         if let Some(wait) = self.wait.take() {
             let signal = request.signal.unwrap();
             wait.send(signal.clone()).unwrap();
-            signal.cancelled().await;
-            Err(abort_error())
+            signal.token().cancelled().await;
+            Err(signal.abort_reason().into())
         } else {
             Ok(report())
         }
@@ -89,7 +92,7 @@ async fn usage_report_and_request_cross_the_bulk_link_intact() {
             .unwrap()
             .read(AgentUsageReadRequest {
                 request: window(),
-                signal: Some(CancellationToken::new()),
+                signal: Some(AbortSignal::new()),
             })
             .await
             .unwrap();
@@ -105,7 +108,7 @@ async fn usage_report_and_request_cross_the_bulk_link_intact() {
             received[0]
                 .signal
                 .as_ref()
-                .is_some_and(|signal| !signal.is_cancelled())
+                .is_some_and(|signal| !signal.aborted())
         );
     })
     .await;
@@ -118,7 +121,7 @@ async fn cancelling_usage_read_cancels_the_workers_scan() {
         let integration = fixture.integration().await;
         let (entered, wait) = oneshot::channel();
         native.wait.set(Some(entered));
-        let signal = CancellationToken::new();
+        let signal = AbortSignal::new();
         let mut reading = Box::pin(integration.usage_history.as_ref().unwrap().read(
             AgentUsageReadRequest {
                 request: window(),
@@ -127,10 +130,10 @@ async fn cancelling_usage_read_cancels_the_workers_scan() {
         ));
         assert!(poll!(&mut reading).is_pending());
         let worker = wait.await.unwrap();
-        signal.cancel();
-        reading.await.unwrap_err();
-        worker.cancelled().await;
-        assert!(worker.is_cancelled());
+        signal.abort(share_error(Box::new(abort_error_with_message("Caller stopped usage"))));
+        assert_eq!(reading.await.unwrap_err().to_string(), "Caller stopped usage");
+        worker.token().cancelled().await;
+        assert_eq!(worker.abort_reason().to_string(), "The operation was aborted.");
         assert_eq!(native.received.borrow().len(), 1);
     })
     .await;

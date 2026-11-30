@@ -1,6 +1,6 @@
-use std::path::Path;
+use std::{error::Error, path::Path};
 
-use garcon_base::domain_error::as_domain_error;
+use garcon_base::{domain_error::as_domain_error, json_file_store::ReadJsonStateError};
 use garcon_contract::error_codes::ErrorCode;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
@@ -129,6 +129,11 @@ async fn serializes_conflicting_names_and_validates_connector_changes_before_wri
                 ""
             );
             let before = tokio::fs::read(&path).await.unwrap();
+            let error = store.remove("local".into()).await.unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::EXECUTOR_NOT_FOUND
+            );
             let changed = store
                 .update(
                     first.id.clone(),
@@ -235,8 +240,104 @@ async fn retains_legacy_grant_defaults_and_quarantines_retired_schema_without_ex
             assert!(error.to_string().contains(quarantine));
             assert_eq!(tokio::fs::read_to_string(quarantine).await.unwrap(), broken);
             assert!(!path.exists());
+            let entry = stored["executors"][0].as_object_mut().unwrap();
+            let no_tls = entry.shift_remove("allowInsecureDevelopment").unwrap();
+            entry.insert("noTls".into(), no_tls);
+            let mut options = tokio::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            use tokio::io::AsyncWriteExt;
+            options
+                .open(&path)
+                .await
+                .unwrap()
+                .write_all(stored.to_string().as_bytes())
+                .await
+                .unwrap();
+            assert_eq!(
+                ExecutorConfigStore::open(workspace)
+                    .await
+                    .unwrap()
+                    .require(&executor.id)
+                    .unwrap()
+                    .secret,
+                executor.secret
+            );
         })
         .await;
+}
+
+#[tokio::test]
+async fn url_edits_preserve_identity_and_return_detached_configuration() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = ExecutorConfigStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let original = store.create(create("Original"), None).await.unwrap();
+            let url = format!(
+                "ws://127.0.0.1:8080/executor/{}#secret={}",
+                original.id, original.secret
+            );
+            store
+                .update(
+                    original.id.clone(),
+                    json!({"connection": {
+                        "direction":"executor-connects", "connectionUrl":url, "noTls":true,
+                    }}),
+                    None,
+                )
+                .await
+                .unwrap();
+            let renamed = store
+                .update(
+                    original.id.clone(),
+                    json!({"label":"Renamed", "enabled":false}),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert_eq!(renamed.id, original.id);
+            assert_eq!(renamed.secret, original.secret);
+            assert_eq!(
+                store
+                    .connection(&original.id, Some("not a public URL"))
+                    .unwrap()
+                    .connection_url,
+                url
+            );
+            let mut snapshot = store.list();
+            snapshot[0].label = "Corrupted".into();
+            assert_eq!(store.require(&original.id).unwrap().label, "Renamed");
+            store.remove(original.id).await.unwrap();
+            assert!(store.list().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn inbound_creation_expands_and_validates_advertised_urls_before_writing() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().to_str().unwrap();
+        let store = ExecutorConfigStore::open(workspace).await.unwrap();
+        let created = store.create(json!({
+            "direction":"executor-connects", "label":"Proxied",
+            "advertisedUrl":"wss://controller.test/proxy/{executorId}?route={executorId}&tag=a&tag=b",
+        }), None).await.unwrap();
+        let expected = format!("wss://controller.test/proxy/{}?route={}&tag=a&tag=b#secret={}", created.id, created.id, created.secret);
+        assert_eq!(store.connection(&created.id, None).unwrap().connection_url, expected);
+        let path = root.path().join("executors.json");
+        let before = tokio::fs::read(&path).await.unwrap();
+        for advertised in ["ws://controller.test", "wss://0.0.0.0/executor", "wss://controller.test/#secret=secret", "https://controller.test"] {
+            assert!(store.create(json!({"direction":"executor-connects", "label":"Invalid", "advertisedUrl":advertised}), None).await.is_err(), "{advertised}");
+        }
+        assert_eq!(tokio::fs::read(&path).await.unwrap(), before);
+        let reopened = ExecutorConfigStore::open(workspace).await.unwrap();
+        assert_eq!(reopened.connection(&created.id, None).unwrap().connection_url, expected);
+    }).await;
 }
 
 #[tokio::test]
@@ -253,12 +354,19 @@ async fn validates_url_expansion_transport_policy_and_canonical_credentials() {
         let mut conflict = config;
         conflict["label"] = json!("Another");
         assert!(store.create(conflict, None).await.err().unwrap().to_string().contains("unique IDs and shared secrets"));
+        let (second, third) = tokio::join!(store.create(create("Second"), None), store.create(create("Third"), None));
+        let second = second.unwrap();
+        let third = third.unwrap();
+        assert_ne!(second.secret, third.secret);
         let oversized = json!({"direction":"executor-connects","label":"Oversized","advertisedUrl":format!("wss://fixture.invalid/{}", "{executorId}".repeat(150))});
         assert!(store.create(oversized, None).await.err().unwrap().to_string().contains("exceeds 4096"));
         let no_tls_url = connection_url.replace("wss:", "ws:");
         let replace = json!({"connection":{"direction":"controller-connects","connectionUrl":no_tls_url,"noTls":true,"allowUnverifiedTls":true}});
         store.update(first.id.clone(), replace, None).await.unwrap();
         let reopened = ExecutorConfigStore::open(workspace).await.unwrap();
+        assert_eq!(reopened.list().len(), 3);
+        assert_eq!(reopened.require(&second.id).unwrap().secret, second.secret);
+        assert_eq!(reopened.require(&third.id).unwrap().secret, third.secret);
         let connection = reopened.connection(&first.id, None).unwrap();
         assert!(connection.no_tls);
         assert!(!connection.allow_unverified_tls);
@@ -266,6 +374,242 @@ async fn validates_url_expansion_transport_policy_and_canonical_credentials() {
         let policy_only = json!({"connection":{"direction":"controller-connects","noTls":false}});
         assert!(reopened.update(first.id, policy_only, None).await.err().unwrap().to_string().contains("require TLS"));
     }).await;
+}
+
+#[tokio::test]
+async fn normalized_connection_addresses_remain_usable_within_request_and_response_limits() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = ExecutorConfigStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let created = store.create(create("Worker"), None).await.unwrap();
+            let path = root.path().join("executors.json");
+            let before = tokio::fs::read(&path).await.unwrap();
+            let connection_url = format!("wss://worker.test/{}/#secret={}", " ".repeat(1500), "A".repeat(43));
+            let errors = [
+                store.create(json!({
+                    "direction":"controller-connects", "label":"Oversized", "connectionUrl":connection_url
+                }), None).await.err().unwrap(),
+                store.update(created.id, json!({
+                    "connection":{"direction":"controller-connects", "connectionUrl":connection_url, "noTls":false}
+                }), None).await.err().unwrap(),
+            ];
+            for error in errors {
+                assert!(error.to_string().contains("exceeds 4096"), "{error}");
+            }
+            assert_eq!(tokio::fs::read(&path).await.unwrap(), before);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn policy_only_updates_validate_the_retained_explicit_url() {
+    LocalSet::new()
+        .run_until(async {
+            for direction in ["executor-connects", "controller-connects"] {
+                let root = tempfile::tempdir().unwrap();
+                let store = ExecutorConfigStore::open(root.path().to_str().unwrap())
+                    .await
+                    .unwrap();
+                let executor = store.create(create("Explicit"), None).await.unwrap();
+                let id = executor.id;
+                let connection_url =
+                    format!("ws://worker.test/executor#secret={}", executor.secret);
+                store.update(id.clone(), json!({
+                    "connection":{"direction":direction,"connectionUrl":connection_url,"noTls":true}
+                }), None).await.unwrap();
+                store
+                    .update(
+                        id.clone(),
+                        json!({
+                            "connection":{"direction":direction,"noTls":true}
+                        }),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                let before = store.connection(&id, None).unwrap();
+                assert_eq!(before.connection_url, connection_url);
+                let error = store
+                    .update(
+                        id.clone(),
+                        json!({
+                            "connection":{"direction":direction,"noTls":false}
+                        }),
+                        None,
+                    )
+                    .await
+                    .err()
+                    .unwrap();
+                assert!(error.to_string().contains("require TLS"));
+                let after = store.connection(&id, None).unwrap();
+                assert_eq!(after.connection_url, before.connection_url);
+                assert!(after.no_tls);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn arbitrary_public_urls_survive_updates_and_restart() {
+    LocalSet::new()
+        .run_until(async {
+            let connection_url = format!(
+                "wss://proxy.example.com/any-prefix?route=worker&tag=a&tag=b#secret={}",
+                "A".repeat(43)
+            );
+            for direction in ["executor-connects", "controller-connects"] {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let store = ExecutorConfigStore::open(workspace).await.unwrap();
+                let mut input = json!({"direction":direction,"label":"Proxied worker"});
+                if direction == "controller-connects" {
+                    input["connectionUrl"] = json!(connection_url);
+                }
+                let original = store.create(input, None).await.unwrap();
+                store.update(original.id.clone(), json!({
+                    "connection":{"direction":direction,"connectionUrl":connection_url,"noTls":false}
+                }), None).await.unwrap();
+                let reopened = ExecutorConfigStore::open(workspace).await.unwrap();
+                let persisted = reopened.require(&original.id).unwrap();
+                assert_eq!(persisted.id, original.id);
+                assert_eq!(reopened.connection(&original.id, None).unwrap().connection_url, connection_url);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tls_verification_defaults_on_and_opt_out_survives_restart_and_rename() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().to_str().unwrap();
+            let store = ExecutorConfigStore::open(workspace).await.unwrap();
+            let connection_url = format!("wss://worker.example.com/executor#secret={}", "A".repeat(43));
+            let executor = store.create(json!({
+                "direction":"controller-connects","label":"Worker","connectionUrl":connection_url,
+            }), None).await.unwrap();
+            let id = executor.id;
+            assert!(!store.connection(&id, None).unwrap().allow_unverified_tls);
+            store.update(id.clone(), json!({"connection":{
+                "direction":"controller-connects","connectionUrl":connection_url,"noTls":false,
+                "allowUnverifiedTls":true,
+            }}), None).await.unwrap();
+            store.update(id.clone(), json!({"label":"Renamed"}), None).await.unwrap();
+            let reopened = ExecutorConfigStore::open(workspace).await.unwrap();
+            let connection = reopened.connection(&id, None).unwrap();
+            assert_eq!(connection.connection_url, connection_url);
+            assert!(!connection.no_tls);
+            assert!(connection.allow_unverified_tls);
+            reopened.update(id.clone(), json!({"connection":{
+                "direction":"controller-connects","connectionUrl":connection_url,"noTls":false,
+            }}), None).await.unwrap();
+            assert!(!reopened.connection(&id, None).unwrap().allow_unverified_tls);
+            reopened.update(id.clone(), json!({"connection":{
+                "direction":"controller-connects","connectionUrl":connection_url.replace("wss:", "ws:"),
+                "noTls":true,"allowUnverifiedTls":true,
+            }}), None).await.unwrap();
+            assert!(!reopened.connection(&id, None).unwrap().allow_unverified_tls);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn renames_reject_collisions_with_disabled_executors_but_allow_their_own_capitalization() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = ExecutorConfigStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let first = store.create(create("First"), None).await.unwrap();
+            let second = store.create(create("Second"), None).await.unwrap();
+            store
+                .update(first.id.clone(), json!({"enabled":false}), None)
+                .await
+                .unwrap();
+            let path = root.path().join("executors.json");
+            let before = tokio::fs::read(&path).await.unwrap();
+            for (label, expected) in [(" FIRST ", "already exists"), ("LOCAL", "reserved")] {
+                let error = store
+                    .update(
+                        second.id.clone(),
+                        json!({
+                            "label":label,"allowControllerCli":true,
+                        }),
+                        None,
+                    )
+                    .await
+                    .err()
+                    .unwrap();
+                assert!(error.to_string().contains(expected), "{error}");
+            }
+            assert_eq!(tokio::fs::read(&path).await.unwrap(), before);
+            let unchanged = store.require(&second.id).unwrap();
+            assert_eq!(unchanged.label, second.label);
+            assert!(!unchanged.allow_controller_cli);
+            let changed = store
+                .update(second.id.clone(), json!({"label":"SECOND"}), None)
+                .await
+                .unwrap();
+            assert_eq!(changed.label, "SECOND");
+            let (renamed, rejected) = tokio::join!(
+                store.update(first.id.clone(), json!({"label":"Shared"}), None),
+                store.update(second.id.clone(), json!({"label":"SHARED"}), None),
+            );
+            assert_eq!(renamed.unwrap().label, "Shared");
+            assert!(
+                rejected
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("already exists")
+            );
+            store.remove(first.id).await.unwrap();
+            let changed = store
+                .update(second.id, json!({"label":"shared"}), None)
+                .await
+                .unwrap();
+            assert_eq!(changed.label, "shared");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn malformed_stored_connections_retain_their_validation_failure() {
+    LocalSet::new()
+        .run_until(async {
+            for connection in [
+                json!({"kind":"executor-connects"}),
+                json!({"kind":"executor-connects","advertisedUrl":1}),
+                json!({"kind":"controller-connects"}),
+                json!({"kind":"controller-connects","targetUrl":null}),
+                json!({"kind":"controller-connects","targetUrl":1}),
+                json!({"kind":"unknown","targetUrl":"wss://worker.test/executor"}),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let path = root.path().join("executors.json");
+                let store = ExecutorConfigStore::open(workspace).await.unwrap();
+                store.create(create("Worker"), None).await.unwrap();
+                let raw = tokio::fs::read_to_string(&path).await.unwrap();
+                let mut stored = garcon_js::json::parse(&raw).unwrap();
+                stored["executors"][0]["connection"] = connection;
+                tokio::fs::write(&path, stored.to_string()).await.unwrap();
+                let error = ExecutorConfigStore::open(workspace).await.err().unwrap();
+                let Some(ReadJsonStateError::Corrupt(cause)) = error.downcast_ref() else {
+                    panic!("expected a corrupt state file, got {error}");
+                };
+                assert_eq!(
+                    cause.source().unwrap().to_string(),
+                    "Invalid executor connection configuration"
+                );
+            }
+        })
+        .await;
 }
 
 #[tokio::test]

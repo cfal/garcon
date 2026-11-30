@@ -426,7 +426,7 @@ pub fn parse_controller_cli_request(value: &Value) -> Result<ControllerCliReques
                 .into_iter()
                 .map(|pair| pair.map(str::to_owned))
                 .collect(),
-            body: Opaque::from_value(body.clone()),
+            body: Opaque::from_ref(body),
             wire_order,
         },
     })
@@ -538,12 +538,12 @@ pub fn parse_cli_http_response(value: &Value) -> Result<CliHttpResponse, DomainE
     sort_object_keys(&mut wire_order);
     Ok(CliHttpResponse {
         status: status as u16,
-        body: Opaque::from_value(body.clone()),
+        body: Opaque::from_ref(body),
         retry_after: retry_after.map(str::to_owned),
         extra: fields
             .iter()
             .filter(|(key, _)| !matches!(key.as_str(), "status" | "body" | "retryAfter"))
-            .map(|(key, value)| (key.clone(), Opaque::from_value(value.clone())))
+            .map(|(key, value)| (key.clone(), Opaque::from_ref(value)))
             .collect(),
         wire_order,
     })

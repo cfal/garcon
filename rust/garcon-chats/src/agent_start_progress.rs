@@ -36,8 +36,9 @@ pub struct AgentStartProgress {
     last_phase: Cell<Option<AgentStartProgressPhase>>,
     signal: CancellationToken,
     done: CancellationToken,
+    terminal_committed_before_abort: Cell<bool>,
     tasks: TaskTracker,
-    subscription: RefCell<Option<Subscription>>,
+    subscriptions: RefCell<Option<[Subscription; 2]>>,
 }
 
 impl AgentStartProgress {
@@ -60,8 +61,9 @@ impl AgentStartProgress {
             last_phase: Cell::new(None),
             signal,
             done: CancellationToken::new(),
+            terminal_committed_before_abort: Cell::new(false),
             tasks,
-            subscription: RefCell::default(),
+            subscriptions: RefCell::default(),
         });
         let weak = Rc::downgrade(&progress);
         let subscription = ledger.subscribe(Rc::new(move |event| {
@@ -70,7 +72,21 @@ impl AgentStartProgress {
             }
             TranscriptCommitWork::Complete(Ok(()))
         }));
-        progress.subscription.replace(Some(subscription));
+        // Commit and cancellation can both happen before either task is polled.
+        let weak = Rc::downgrade(&progress);
+        let terminal = ledger.subscribe_run_ended_committed(Rc::new(move |run| {
+            if let Some(progress) = weak.upgrade()
+                && progress.chat_id == run.chat_id
+                && progress.turn_id == run.run_id
+                && !progress.signal.is_cancelled()
+            {
+                progress.terminal_committed_before_abort.set(true);
+            }
+            Ok(())
+        }));
+        progress
+            .subscriptions
+            .replace(Some([subscription, terminal]));
         if !progress.signal.is_cancelled() {
             let weak = Rc::downgrade(&progress);
             let done = progress.done.clone();
@@ -80,7 +96,7 @@ impl AgentStartProgress {
                     biased;
                     () = done.cancelled() => {},
                     () = signal.cancelled() => if let Some(progress) = weak.upgrade() {
-                        progress.finish_failure(AgentStartProgressPhase::Interrupted, None);
+                        progress.finish_abort(None);
                     },
                 }
             });
@@ -140,15 +156,19 @@ impl AgentStartProgress {
     pub fn fail(self: &Rc<Self>, error: &(dyn Error + 'static)) {
         let explanation = as_domain_error(error).map(|error| error.message.as_str());
         if self.signal.is_cancelled() {
-            // Already queued commit notifications precede the abort fallback.
             let progress = self.clone();
             let explanation = explanation.map(str::to_owned);
             self.tasks.spawn_local(async move {
-                progress
-                    .finish_failure(AgentStartProgressPhase::Interrupted, explanation.as_deref());
+                progress.finish_abort(explanation.as_deref());
             });
         } else {
             self.finish_failure(AgentStartProgressPhase::Failed, explanation);
+        }
+    }
+
+    fn finish_abort(&self, explanation: Option<&str>) {
+        if !self.terminal_committed_before_abort.get() {
+            self.finish_failure(AgentStartProgressPhase::Interrupted, explanation);
         }
     }
 
@@ -180,6 +200,10 @@ impl AgentStartProgress {
                 && view_id == &self.view_id
                 && run_id == &self.turn_id =>
             {
+                if self.signal.is_cancelled() && !self.terminal_committed_before_abort.get() {
+                    self.finish_abort(None);
+                    return;
+                }
                 match row.data {
                     LedgerRowData::RunEnded {
                         outcome: RunOutcome::Failed,
@@ -198,7 +222,7 @@ impl AgentStartProgress {
 
     pub fn dispose(&self) {
         self.done.cancel();
-        drop(self.subscription.take());
+        drop(self.subscriptions.take());
     }
 }
 

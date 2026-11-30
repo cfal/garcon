@@ -47,6 +47,7 @@ use garcon_agents_common::{
     },
     spawn_failure::spawn_failure,
 };
+use garcon_base::abort_signal::AbortSignal;
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{
@@ -326,7 +327,7 @@ async fn run_factory_exec(
 pub async fn run_single_query(
     prompt: &str,
     options: &Value,
-    signal: Option<CancellationToken>,
+    signal: Option<AbortSignal>,
     config: &FactoryConfig,
     models: &FactoryModelCatalogService,
 ) -> ExecutorResult<String> {

@@ -129,3 +129,98 @@ pub(super) fn index_status(
         allowed_count.saturating_sub(status.indexed_chat_count + status.failed_chat_count);
     Ok(status)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use garcon_contract::chat_search::{ChatSearchResultMode, compile_chat_search_query};
+    use garcon_js::clock::ManualClock;
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+    use crate::{
+        query::{SearchIndexOptions, TranscriptSearchOrder, search_transcript_index_v1},
+        schema::{mark_chat_failed, open_search_database, open_search_read_database},
+        worker_protocol::{ReaderEvent, WorkerIdentity, valid_reader_event},
+    };
+
+    use super::*;
+
+    #[test]
+    fn reads_failure_counts_and_details_from_one_database_snapshot() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("index.sqlite");
+        let writer = open_search_database(&path).unwrap().db;
+        let mut reader = open_search_read_database(&path).unwrap();
+        let chat_id = "1785337200123456";
+        let view = "view-1";
+        let allowed = [TranscriptSearchAllowedChat {
+            chat_id: chat_id.into(),
+            transcript_view_id: view.into(),
+            through_ordinal: 0,
+        }];
+        let injected = Arc::new(AtomicBool::new(false));
+        let did_inject = injected.clone();
+        // The detail query first reads last_error_code after the count query has run.
+        reader
+            .authorizer(Some(move |context: AuthContext<'_>| {
+                if matches!(
+                    context.action,
+                    AuthAction::Read {
+                        table_name: "search_chat_state",
+                        column_name: "last_error_code"
+                    }
+                ) && !did_inject.swap(true, Ordering::Relaxed)
+                {
+                    mark_chat_failed(
+                        &writer,
+                        chat_id,
+                        view,
+                        "SEARCH_ROW_INVALID",
+                        &ManualClock::new(0),
+                    )
+                    .unwrap();
+                }
+                Authorization::Allow
+            }))
+            .unwrap();
+
+        let query = compile_chat_search_query("", None);
+        let search = || {
+            search_transcript_index_v1(
+                &reader,
+                SearchIndexOptions {
+                    query: &query,
+                    allowed_chats: &allowed,
+                    order: TranscriptSearchOrder::Relevance,
+                    mode: ChatSearchResultMode::Page,
+                    offset: None,
+                    limit: None,
+                    snippet_limit: None,
+                },
+            )
+            .unwrap()
+        };
+        let before = search();
+        assert!(injected.load(Ordering::Relaxed));
+        assert_eq!(before.index.failed_chat_count, 0);
+        assert!(before.index.failed_chats.is_empty());
+        assert_eq!(before.index.failed_chats_omitted_count, 0);
+        assert_eq!(before.index.pending_chat_count, 1);
+        assert!(valid_reader_event(
+            &ReaderEvent::SearchResult(before),
+            WorkerIdentity {
+                epoch: 1,
+                request_id: 1,
+            }
+        ));
+
+        let after = search();
+        assert_eq!(after.index.failed_chat_count, 1);
+        assert_eq!(after.index.failed_chats.len(), 1);
+        assert_eq!(after.index.failed_chats[0].chat_id, chat_id);
+    }
+}

@@ -1,12 +1,5 @@
-use std::time::Duration;
-
-use serde_json::{Value, json};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
-    process::Command,
-    time::timeout,
-};
+use serde_json::json;
+use tokio::process::Command;
 
 use super::*;
 
@@ -42,29 +35,12 @@ async fn validate(controller: &Controller, path: &Path) -> (u16, Value) {
     let query = Serializer::new(String::new())
         .append_pair("path", path.to_str().unwrap())
         .finish();
-    let addr = ([127, 0, 0, 1], controller.address.port());
-    let request = format!(
-        "GET /api/v1/chats/validate-start?{query} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-    );
-    let reply = timeout(Duration::from_secs(10), async {
-        let mut socket = TcpStream::connect(std::net::SocketAddr::from(addr))
-            .await
-            .unwrap();
-        socket.write_all(request.as_bytes()).await.unwrap();
-        let mut reply = String::new();
-        socket.read_to_string(&mut reply).await.unwrap();
-        reply
-    })
+    get_json(
+        ([127, 0, 0, 1], controller.address.port()).into(),
+        &format!("/api/v1/chats/validate-start?{query}"),
+        Duration::from_secs(10),
+    )
     .await
-    .unwrap();
-    let (headers, body) = reply.split_once("\r\n\r\n").unwrap();
-    let status = headers
-        .split_ascii_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse()
-        .unwrap();
-    (status, garcon_js::json::from_str(body).unwrap())
 }
 
 async fn init_repo(path: &Path) {

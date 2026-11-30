@@ -5,11 +5,13 @@ use std::{
 };
 
 use async_trait::async_trait;
+use garcon_base::domain_error::DomainError;
 use garcon_cases::{CaseError, replay, round_tripped, text};
 use garcon_chats::{
     agent_child_turn_replies::{
         AgentChildTurnReplies, ChildAdmission, ChildTurnReceipt, ChildTurnTerminals,
     },
+    agent_command_composition::AgentCommandLedgerNotices,
     agent_command_rejections::AgentCommandRejections,
     agent_command_replies::{
         AgentCommandContext, AgentCommandControl, AgentCommandNotice, AgentCommandNotices,
@@ -21,6 +23,8 @@ use garcon_chats::{
 };
 use garcon_contract::{
     agent_start_progress::AgentStartProgressPhase,
+    chat_types::ChatMessage,
+    error_codes::ErrorCode,
     garcon_command_envelope::GARCON_ENVELOPE_COMMANDS,
     garcon_command_rejection::{
         GarconCommandIssue, GarconCommandIssueEdge, GarconCommandIssueReason,
@@ -28,20 +32,30 @@ use garcon_contract::{
     garcon_command_results::AgentCommandOutcomeNoticeDetail,
     garcon_command_results::parse_agent_command_outcome,
     settings::DEFAULT_REMOTE_FEATURE_SETTINGS,
+    transcript_notice_details::TranscriptNoticeDetail,
 };
+use garcon_interface::producer::{AgentProducerEvent, AgentRunOutcome};
 use garcon_js::ManualClock;
 use garcon_ledger::{
-    contracts::{TranscriptViewId, transcript_view_id},
+    contracts::{
+        LedgerNoticeDetail, LedgerRow, LedgerRowData, TranscriptViewId, transcript_view_id,
+    },
+    presentation::ledger_row_to_message,
+    projection::frozen_conversation_drafts,
     service::TranscriptLedgerService,
     sqlite_operations::LedgerResult,
-    store::TranscriptLedgerStore,
+    store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use serde_json::{Value, json};
 use tokio::{io::AsyncWriteExt, process::Command, task::LocalSet};
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 const CHAT: &str = "1000000000000001";
 const VIEW: &str = "11111111-1111-4111-8111-111111111111";
+const STARTUP_TURN: &str = "startup-turn";
+
+#[path = "agent_command_replies/rejection_cases.rs"]
+mod rejection_cases;
 
 #[test]
 fn recorded_direct_child_checks_match() {
@@ -324,41 +338,340 @@ async fn observes_terminal_before_dispatch_and_records_it_after_acceptance() {
 async fn records_interruption_once_and_rejects_late_phases() {
     LocalSet::new()
         .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let store = Rc::new(
-                TranscriptLedgerStore::new(&root.path().to_string_lossy(), Default::default())
-                    .unwrap(),
-            );
-            let ledger = TranscriptLedgerService::new(store, Default::default());
-            let fixture = Rc::new(Fixture::default());
-            let signal = CancellationToken::new();
-            let progress = AgentStartProgress::new(
-                fixture.clone(),
-                &ledger,
-                CHAT,
-                "synthetic-turn",
-                signal.clone(),
-                Default::default(),
-            )
-            .unwrap();
-            progress
+            let f = ProgressLedger::new();
+            f.progress
                 .report(AgentStartProgressPhase::PreparingContext, None)
                 .unwrap();
-            signal.cancel();
-            progress
+            f.signal.cancel();
+            f.progress
                 .report(AgentStartProgressPhase::StartingAgent, None)
                 .unwrap();
-            let error: Box<dyn std::error::Error> = "Synthetic private failure".into();
-            progress.fail(error.as_ref());
-            tokio::task::yield_now().await;
-            tokio::task::yield_now().await;
-            let rows = fixture.events.borrow();
+            f.progress
+                .fail(&std::io::Error::other("Synthetic private failure"));
+            f.drain().await;
+            let rows = f.store.current_rows(CHAT).unwrap();
+            assert_eq!(progress_phases(&rows), ["preparing-context", "interrupted"]);
+            assert!(
+                matches!(&rows[1].data, LedgerRowData::Notice { message, .. }
+                if message == "Agent startup was interrupted.")
+            );
+        })
+        .await;
+}
+
+struct ProgressLedger {
+    progress: Rc<AgentStartProgress>,
+    ledger: Rc<TranscriptLedgerService>,
+    store: Rc<TranscriptLedgerStore>,
+    tasks: TaskTracker,
+    signal: CancellationToken,
+    root: tempfile::TempDir,
+}
+
+fn initialize_progress_view(store: &TranscriptLedgerStore, view: &str) {
+    store
+        .initialize_current_view(
+            CHAT,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id(view).unwrap()),
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .unwrap();
+}
+
+impl ProgressLedger {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let store = Rc::new(
+            TranscriptLedgerStore::new(&root.path().to_string_lossy(), Default::default()).unwrap(),
+        );
+        initialize_progress_view(&store, VIEW);
+        let ledger = Rc::new(TranscriptLedgerService::new(
+            store.clone(),
+            Default::default(),
+        ));
+        let signal = CancellationToken::new();
+        let tasks = TaskTracker::new();
+        let progress = AgentStartProgress::new(
+            Rc::new(AgentCommandLedgerNotices {
+                store: store.clone(),
+                service: ledger.clone(),
+            }),
+            &ledger,
+            CHAT,
+            STARTUP_TURN,
+            signal.clone(),
+            tasks.clone(),
+        )
+        .unwrap();
+        Self {
+            progress,
+            ledger,
+            store,
+            tasks,
+            signal,
+            root,
+        }
+    }
+
+    async fn drain(&self) {
+        self.ledger.drain_commit_notifications().await;
+        self.tasks.close();
+        self.tasks.wait().await;
+        self.ledger.drain_commit_notifications().await;
+    }
+}
+
+fn progress_phases(rows: &[LedgerRow]) -> Vec<&str> {
+    rows.iter()
+        .filter_map(|row| match &row.data {
+            LedgerRowData::Notice {
+                detail: LedgerNoticeDetail::Other(detail),
+                ..
+            } => Some(detail["phase"].as_str().unwrap()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn appends_persistent_phase_history_without_affecting_context_or_the_frozen_seed() {
+    LocalSet::new()
+        .run_until(async {
+            use AgentStartProgressPhase::*;
+            let f = ProgressLedger::new();
+            for phase in [
+                PreparingContext,
+                CompactingContext,
+                StartingAgent,
+                Started,
+                Started,
+            ] {
+                f.progress.report(phase, None).unwrap();
+            }
+            f.signal.cancel();
+            f.drain().await;
+            let rows = f.store.current_rows(CHAT).unwrap();
+            let expected = [
+                "preparing-context",
+                "compacting-context",
+                "starting-agent",
+                "started",
+            ];
+            assert_eq!(progress_phases(&rows), expected);
             let phases: Vec<_> = rows
                 .iter()
-                .map(|row| row["detail"]["phase"].as_str().unwrap())
+                .map(|row| {
+                    let Some(ChatMessage::Notice(notice)) = ledger_row_to_message(CHAT, row) else {
+                        panic!("startup progress must be a visible notice");
+                    };
+                    let Some(TranscriptNoticeDetail::AgentStartProgress(detail)) = notice.detail
+                    else {
+                        panic!("startup progress notice lost its typed detail");
+                    };
+                    detail.phase.as_str()
+                })
                 .collect();
-            assert_eq!(phases, ["preparing-context", "interrupted"]);
-            assert_eq!(rows[1]["content"], "Agent startup was interrupted.");
+            assert_eq!(phases, expected);
+            assert!(
+                f.ledger
+                    .carryover_messages(CHAT, &Default::default(), None)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(frozen_conversation_drafts(&rows).is_empty());
+            f.store.close().unwrap();
+
+            let reopened = Rc::new(
+                TranscriptLedgerStore::new(&f.root.path().to_string_lossy(), Default::default())
+                    .unwrap(),
+            );
+            assert_eq!(reopened.current_rows(CHAT).unwrap(), rows);
+            assert!(
+                TranscriptLedgerService::new(reopened, Default::default())
+                    .active_chat_ids()
+                    .is_empty()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn preserves_a_committed_outcome_when_abort_precedes_notification() {
+    LocalSet::new()
+        .run_until(async {
+            for (outcome, phases) in [
+                (
+                    AgentRunOutcome::Failed { error: None },
+                    &["starting-agent", "failed"][..],
+                ),
+                (
+                    AgentRunOutcome::Finished {
+                        final_response: None,
+                    },
+                    &["starting-agent"][..],
+                ),
+            ] {
+                let f = ProgressLedger::new();
+                let lease = f.ledger.open_producer(CHAT, "test").unwrap();
+                f.ledger.begin_run(CHAT, Some(STARTUP_TURN)).unwrap();
+                f.progress
+                    .report(AgentStartProgressPhase::StartingAgent, None)
+                    .unwrap();
+                lease
+                    .sink()
+                    .publish(AgentProducerEvent::RunEnded {
+                        run_id: STARTUP_TURN.into(),
+                        outcome,
+                        working_directory: None,
+                    })
+                    .unwrap();
+                assert_eq!(
+                    progress_phases(&f.store.current_rows(CHAT).unwrap()),
+                    ["starting-agent"]
+                );
+                f.signal.cancel();
+                f.progress
+                    .fail(&std::io::Error::other("Late startup rejection"));
+                f.drain().await;
+                assert_eq!(
+                    progress_phases(&f.store.current_rows(CHAT).unwrap()),
+                    phases
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn keeps_interruption_when_abort_precedes_a_later_terminal_commit() {
+    LocalSet::new()
+        .run_until(async {
+            let f = ProgressLedger::new();
+            let lease = f.ledger.open_producer(CHAT, "test").unwrap();
+            f.ledger.begin_run(CHAT, Some(STARTUP_TURN)).unwrap();
+            f.progress
+                .report(AgentStartProgressPhase::StartingAgent, None)
+                .unwrap();
+            f.signal.cancel();
+            lease
+                .sink()
+                .publish(AgentProducerEvent::RunEnded {
+                    run_id: STARTUP_TURN.into(),
+                    outcome: AgentRunOutcome::Failed { error: None },
+                    working_directory: None,
+                })
+                .unwrap();
+            f.drain().await;
+            assert_eq!(
+                progress_phases(&f.store.current_rows(CHAT).unwrap()),
+                ["starting-agent", "interrupted"]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retains_an_actionable_domain_failure_without_leaking_unknown_exception_details() {
+    LocalSet::new()
+        .run_until(async {
+            let prefix = "Agent startup failed. The chat and task have been retained.";
+            let public = DomainError::new(
+                ErrorCode::CARRYOVER_COMPACTION_FAILED,
+                "Choose another compaction model.",
+                422,
+                false,
+            );
+            let internal = std::io::Error::other("Synthetic private implementation data");
+            let cases: [(&(dyn std::error::Error + 'static), String); 2] = [
+                (&public, format!("{prefix} Choose another compaction model.")),
+                (&internal, prefix.to_owned()),
+            ];
+            for (error, expected) in cases {
+                let f = ProgressLedger::new();
+                f.progress.fail(error);
+                f.drain().await;
+                let rows = f.store.current_rows(CHAT).unwrap();
+                assert_eq!(progress_phases(&rows), ["failed"]);
+                assert!(matches!(&rows[0].data, LedgerRowData::Notice { message, .. } if message == &expected), "{rows:?}");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_recreate_a_deleted_chat_or_publish_into_its_replacement_view() {
+    LocalSet::new()
+        .run_until(async {
+            let f = ProgressLedger::new();
+            f.store.delete_chat(CHAT).unwrap();
+            f.progress
+                .report(AgentStartProgressPhase::StartingAgent, None)
+                .unwrap();
+            assert!(!f.root.path().join(CHAT).exists());
+            initialize_progress_view(&f.store, "22222222-2222-4222-8222-222222222222");
+            f.progress
+                .report(AgentStartProgressPhase::StartingAgent, None)
+                .unwrap();
+            f.signal.cancel();
+            f.drain().await;
+            assert!(f.store.current_rows(CHAT).unwrap().is_empty());
+        })
+        .await;
+}
+
+struct ProgressWriteFailure {
+    writes: Cell<usize>,
+}
+
+impl AgentCommandNotices for ProgressWriteFailure {
+    fn existing_current_view(&self, _: &str) -> LedgerResult<Option<TranscriptViewId>> {
+        Ok(Some(transcript_view_id(VIEW).unwrap()))
+    }
+
+    fn append_notice(
+        &self,
+        _: &str,
+        _: &TranscriptViewId,
+        _: AgentCommandNotice,
+    ) -> LedgerResult<()> {
+        self.writes.update(|count| count + 1);
+        Err(std::io::Error::other("Synthetic persistence failure").into())
+    }
+}
+
+#[tokio::test]
+async fn does_not_let_a_failed_outcome_write_replace_the_startup_error() {
+    LocalSet::new()
+        .run_until(async {
+            let f = ProgressLedger::new();
+            f.progress.dispose();
+            let failing = Rc::new(ProgressWriteFailure {
+                writes: Cell::new(0),
+            });
+            let progress = AgentStartProgress::new(
+                failing.clone(),
+                &f.ledger,
+                CHAT,
+                STARTUP_TURN,
+                f.signal.clone(),
+                f.tasks.clone(),
+            )
+            .unwrap();
+            let error = DomainError::new(
+                ErrorCode::CARRYOVER_COMPACTION_FAILED,
+                "Synthetic startup failure",
+                502,
+                false,
+            );
+            progress.fail(&error);
+            f.signal.cancel();
+            f.drain().await;
+            assert_eq!(failing.writes.get(), 1);
+            assert!(f.store.current_rows(CHAT).unwrap().is_empty());
         })
         .await;
 }

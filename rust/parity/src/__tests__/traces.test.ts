@@ -1,15 +1,66 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { junitTestIdentity, parseJunit } from '../../compare-junit.js';
+import { PIN } from '../bun-version.js';
 import { compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, type Traces } from '../traces.js';
 import { contractHeaders } from '../capture.js';
-import { runSuite } from '../suites-cli.js';
+import { runSuite, suitesCli } from '../suites-cli.js';
 import type { TraceRecord } from '../trace-sink.js';
-import { namedTracePattern } from '../traces-cli.js';
+import { namedTracePattern, tracesCli } from '../traces-cli.js';
 import { STARTUP_SEARCH_STATUS, traceGroup } from '../trace-unstable.js';
 import type { Json } from '../wildcard.js';
+
+test('records and compares both remote lanes without falling back to Local', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-trace-lanes-'));
+  const suite = 'integration-tests/tests/server/lane-recording.test.ts';
+  const group = traceGroup(null, 'lane-probe');
+  const name = 'captures selected lane';
+  const selected = join(root, 'selected');
+  try {
+    await mkdir(join(root, 'integration-tests/tests/server'), { recursive: true });
+    await mkdir(join(root, 'rust/parity'), { recursive: true });
+    await mkdir(join(root, '.github/workflows'), { recursive: true });
+    await writeFile(join(root, PIN), `bun-version: ${Bun.version}\n`);
+    await writeFile(join(root, 'rust/parity/known-differences.json'), '[]');
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), '[]');
+    await writeFile(join(root, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
+    await writeFile(join(root, suite), `
+import { expect, test } from 'bun:test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+test(${JSON.stringify(name)}, async () => {
+  const { GARCON_TEST_CONTROLLER: controller, GARCON_TEST_WORKER: worker, GARCON_TEST_RUST_CLI_BINARY: cli,
+    GARCON_TEST_EXECUTION_BACKEND: lane, GARCON_TEST_TRACE_DIR: traces, GARCON_TEST_SUITE_LAUNCH_LOG: launches } = process.env;
+  expect(worker).toBe(controller);
+  expect(Boolean(cli)).toBe(controller === 'rust');
+  await writeFile(${JSON.stringify(selected)}, lane!);
+  await writeFile(launches!, 'controller:' + controller + '\\nworker:' + worker + '\\n');
+  const trace = join(traces!, ${JSON.stringify(suite + '.jsonl')});
+  await mkdir(dirname(trace), { recursive: true });
+  await writeFile(trace, JSON.stringify({ test: ${JSON.stringify(name)}, order: 0, stream: 'broadcasts',
+    socket: 1, group: ${JSON.stringify(group)}, value: { type: 'lane-probe', lane } }) + '\\n');
+});`);
+    for (const [lane, backend] of [['controller-dials', 'remote-controller-dials'], ['worker-dials', 'remote-executor-dials']]) {
+      const out = join(root, 'rust/parity/suite-traces', lane);
+      expect(await tracesCli(['record', '--lane', lane, '--broadcasts-only', '--suite', suite, '--out', out], root)).toBe(0);
+      const traces = await readTraces(out, 'json');
+      expect(traces.get(suite)?.[name]).toMatchObject({ broadcasts: { [group]: { 1: [{ lane: backend }] } } });
+      expect(await tracesCli(['replay', '--lane', lane, '--stack', 'rust,rust,rust', '--suite', suite, '--test', name], root)).toBe(0);
+    }
+
+    const comparison = ['--left', 'original,original,original', '--right', 'original,original,original', '--require-traces', suite];
+    await rm(selected);
+    expect(await suitesCli(['--lanes', 'controller-dials,local', ...comparison], root)).toBe(2);
+    expect(await Bun.file(selected).exists()).toBe(false);
+    const report = join(root, 'outcomes.md');
+    expect(await suitesCli(['--lanes', 'controller-dials,worker-dials', '--report', report, ...comparison], root)).toBe(0);
+    expect(await readFile(report, 'utf8')).toContain(`STACK EVIDENCE worker-dials ${suite}: paired=controller,worker`);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('records contract response headers without incidental headers', () => {
   expect(contractHeaders(new Headers({

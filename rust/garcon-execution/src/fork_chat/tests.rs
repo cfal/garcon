@@ -514,6 +514,14 @@ async fn tlv5_fork_02_and_04_require_handoff_fork_consent_and_discard_on_cancell
                     }
                     (ForkMode::Unmaterialized, true, Ok(fork)) => {
                         assert!(fork.agent_session_id.is_none());
+                        let child = service.registry.get_chat(TARGET).unwrap();
+                        assert!(child.agent_session_id.is_none());
+                        assert!(child.native_session.is_none());
+                        assert!(child.native_seed_receipt.is_none());
+                        assert_eq!(
+                            *sessions.calls.borrow(),
+                            [json!({"fork":null,"providerMeta":null})]
+                        );
                         assert_eq!(service.ledger.high_watermark(TARGET).unwrap().ordinal, 2);
                     }
                     (ForkMode::CancelAfterFork, false, Err(error)) => {

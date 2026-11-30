@@ -21,13 +21,13 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub(crate) fn encode(value: impl Serialize) -> ExecutorResult<Opaque> {
-    Ok(from_slice(&serde_json::to_vec(&value)?)?)
+    Ok(from_slice(&garcon_js::json::to_vec(&value)?)?)
 }
 
 pub(crate) fn decode<T: DeserializeOwned>(value: Option<&Opaque>) -> ExecutorResult<T> {
     match value {
         // Integral JavaScript numbers in Opaque serialize without a decimal point.
-        Some(value) => Ok(from_slice(&serde_json::to_vec(value)?)?),
+        Some(value) => Ok(from_slice(&garcon_js::json::to_vec(value)?)?),
         None => Ok(T::deserialize(Value::Null)?),
     }
 }
@@ -85,7 +85,7 @@ pub(crate) fn decode_rows(value: &Value) -> ExecutorResult<Vec<AgentImportedTran
             let message = decode_message(&row["message"])?;
             let provider_meta = match row.get("providerMeta") {
                 None | Some(Value::Null) => None,
-                Some(value) if value.is_object() => Some(Opaque::from_value(value.clone())),
+                Some(value) if value.is_object() => Some(Opaque::from_ref(value)),
                 Some(_) => return Err("providerMeta must be an object".into()),
             };
             Ok(AgentImportedTranscriptRow {
