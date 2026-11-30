@@ -202,15 +202,22 @@ fn cts_provider_evidence<'a>(
                                 })
                     })
             } else {
-                source.lines().any(|line| {
-                    let line = line.trim_start();
-                    ["test(", "it(", "test.each(", "it.each("]
+                let has_title = |line: &str| {
+                    ['\'', '"', '`']
                         .iter()
-                        .any(|start| line.starts_with(start))
-                        && ['\'', '"', '`']
+                        .any(|quote| line.contains(&format!("{quote}{name}{quote}")))
+                };
+                source
+                    .lines()
+                    .zip(source.lines().skip(1).chain(std::iter::once("")))
+                    .any(|(declaration, next)| {
+                        let declaration = declaration.trim();
+                        ["test(", "it(", "test.each(", "it.each("]
                             .iter()
-                            .any(|quote| line.contains(&format!("{quote}{name}{quote}")))
-                })
+                            .any(|start| declaration.starts_with(start))
+                            && (has_title(declaration)
+                                || declaration.ends_with('(') && has_title(next))
+                    })
             };
             assert!(exists, "missing provider test {name} in {path}");
         }
