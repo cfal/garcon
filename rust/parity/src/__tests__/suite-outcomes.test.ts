@@ -190,6 +190,28 @@ test('applies the lane and stack independently of inherited fixture selectors', 
   expect(() => parseStack('rust,original,original,extra')).toThrow('Invalid stack');
 });
 
+test('launches suites with pinned workspace binaries ahead of the inherited PATH', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'garcon-suite-path-'));
+  const file = 'tests/e2e/path.test.ts';
+  const inherited = join(cwd, 'inherited-bin');
+  try {
+    await mkdir(join(cwd, 'tests/e2e'), { recursive: true });
+    await writeFile(join(cwd, file), `
+import { expect, test } from 'bun:test';
+import { delimiter, join } from 'node:path';
+test('receives the same PATH as a Bun package script', () => {
+  expect(process.env.PATH?.split(delimiter)).toEqual([
+    join(process.cwd(), 'node_modules', '.bin'), ${JSON.stringify(inherited)},
+  ]);
+});`);
+    const run = await runSuite(cwd, file, join(cwd, 'suite.xml'), { PATH: inherited });
+    expect(run.error).toBeUndefined();
+    expect([...run.outcomes.values()]).toEqual([['pass']]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test('spawns a server suite on both stacks with the prepared lane environment', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'garcon-suite-lane-'));
   const file = 'tests/server/websocket-backpressure.test.ts';
