@@ -7,17 +7,185 @@ use std::{
 
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
 use garcon_interface::producer::{AgentProducedRow, AgentProducerEvent};
-use rusqlite::ffi;
+use rusqlite::{
+    Connection, ffi,
+    hooks::{AuthAction, AuthContext, Authorization},
+};
 use tokio::task::LocalSet;
 
-use super::{InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions};
+use super::{
+    InitializeViewInput, StageViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions,
+};
 use crate::{
-    contracts::{LedgerRowData, transcript_view_id},
+    contracts::{LedgerRowData, LedgerRowDraft, TranscriptViewId, transcript_view_id},
     errors::LedgerError,
     service::{TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService},
 };
 
 const AT: &str = "2026-01-01T00:00:00.000Z";
+
+async fn staged_replacement(
+    root: &std::path::Path,
+) -> (
+    Rc<TranscriptLedgerService>,
+    TranscriptViewId,
+    TranscriptViewId,
+) {
+    let store = Rc::new(
+        TranscriptLedgerStore::new(
+            root.to_str().unwrap(),
+            TranscriptLedgerStoreOptions::default(),
+        )
+        .unwrap(),
+    );
+    let old = transcript_view_id("current").unwrap();
+    let replacement = transcript_view_id("replacement").unwrap();
+    store
+        .initialize_current_view(
+            "chat",
+            InitializeViewInput {
+                view_id: Some(old.clone()),
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .unwrap();
+    store
+        .stage_view(
+            "chat",
+            StageViewInput {
+                view_id: replacement.clone(),
+                content_start_ordinal: 1,
+                rows: &[LedgerRowDraft {
+                    at: AT.into(),
+                    provider_meta: None,
+                    data: LedgerRowData::ProviderRow {
+                        message: ChatMessage::Assistant(AssistantMessage {
+                            timestamp: AT.into(),
+                            content: "Synthetic staged result".into(),
+                            questions: None,
+                        }),
+                    },
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    (
+        Rc::new(TranscriptLedgerService::new(store, Default::default())),
+        old,
+        replacement,
+    )
+}
+
+#[tokio::test]
+async fn reconciles_an_ambiguously_committed_cutover_without_reopening_writes() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let commits = Cell::new(0usize);
+            let (ledger, old, replacement) = staged_replacement(root.path()).await;
+            let previous_lease = ledger.open_producer("chat", "test").unwrap();
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let _subscription = ledger.subscribe(Rc::new({
+                let events = events.clone();
+                move |event| {
+                    events.borrow_mut().push(event);
+                    TranscriptCommitWork::Complete(Ok(()))
+                }
+            }));
+            ledger
+                .store()
+                .read("chat", |entry| {
+                    // SAFETY: the callback is registered on this thread and the connection closes before the Cell drops.
+                    unsafe {
+                        ffi::sqlite3_wal_hook(
+                            entry.db.handle(),
+                            Some(fail_after_wal_commit),
+                            ptr::from_ref(&commits).cast_mut().cast(),
+                        )
+                    };
+                    Ok(())
+                })
+                .unwrap();
+            let current = ledger
+                .replace_current_view("chat", &old, &replacement)
+                .unwrap();
+            assert_eq!(commits.get(), 1);
+            assert_eq!(current.view_id, replacement);
+            assert_eq!(
+                ledger.store().current_view("chat").unwrap().unwrap(),
+                current
+            );
+            assert!(previous_lease.closed());
+            let replacement_lease = ledger.open_producer("chat", "test").unwrap();
+            assert!(!replacement_lease.closed());
+            let failure = replacement_lease
+                .sink()
+                .publish(AgentProducerEvent::Rows {
+                    rows: vec![AgentProducedRow {
+                        message: ChatMessage::Assistant(AssistantMessage {
+                            timestamp: AT.into(),
+                            content: "Synthetic fenced result".into(),
+                            questions: None,
+                        }),
+                        provider_meta: None,
+                    }],
+                })
+                .unwrap_err();
+            assert!(matches!(
+                failure.downcast_ref::<LedgerError>(),
+                Some(LedgerError::Fenced { .. })
+            ));
+            ledger.drain_commit_notifications().await;
+            let events = events.borrow();
+            assert!(matches!(events.as_slice(), [event] if matches!(&**event,
+            TranscriptCommitEvent::ViewReplaced { chat_id, previous_view_id, view }
+            if chat_id == "chat" && previous_view_id == &old && view == &current)));
+            ledger.close().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_staging_ordinal_query_failure_keeps_the_durable_view_and_publishes_no_cutover() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let (ledger, old, replacement) = staged_replacement(root.path()).await;
+        let effects = Rc::new(Cell::new(0));
+        let _subscription = ledger.subscribe(Rc::new({
+            let effects = effects.clone();
+            move |event| {
+                if matches!(&*event, TranscriptCommitEvent::ViewReplaced { .. }) {
+                    effects.set(effects.get() + 1);
+                }
+                TranscriptCommitWork::Complete(Ok(()))
+            }
+        }));
+        ledger.store().read("chat", |entry| {
+            entry.db.authorizer(Some(|context: AuthContext<'_>| {
+                if matches!(context.action, AuthAction::Function { function_name } if function_name == "max") {
+                    Authorization::Deny
+                } else {
+                    Authorization::Allow
+                }
+            }))?;
+            Ok(())
+        }).unwrap();
+        let failure = ledger.replace_current_view("chat", &old, &replacement).unwrap_err();
+        assert!(matches!(failure.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })));
+        let read = ledger.store().current_view("chat").unwrap_err();
+        assert!(matches!(read.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })));
+        ledger.drain_commit_notifications().await;
+        assert_eq!(effects.get(), 0);
+        let disk = Connection::open(root.path().join("chat/ledger.sqlite")).unwrap();
+        let current: String = disk.query_row(
+            "SELECT view_id FROM transcript_views WHERE status = 'current'", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(current, old.as_str());
+        ledger.close().unwrap();
+    }).await;
+}
 
 unsafe extern "C" fn fail_after_wal_commit(
     context: *mut c_void,
