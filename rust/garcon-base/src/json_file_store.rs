@@ -241,13 +241,17 @@ async fn write_candidate(
     file.sync_all().await?;
     drop(file);
 
-    fs::rename(temporary_path, file_path)
-        .await
-        .map_err(|cause| AtomicJsonWriteError {
-            renamed: false,
-            message: format!("Atomic write of {base} failed before rename: {cause}"),
-            cause,
-        })?;
+    async {
+        #[cfg(feature = "test-support")]
+        testing::before_rename(Path::new(file_path)).await?;
+        fs::rename(temporary_path, file_path).await
+    }
+    .await
+    .map_err(|cause| AtomicJsonWriteError {
+        renamed: false,
+        message: format!("Atomic write of {base} failed before rename: {cause}"),
+        cause,
+    })?;
     sync_directory(dir).await.map_err(|cause| AtomicJsonWriteError {
         renamed: true,
         message: format!("Atomic write of {base} renamed the candidate but could not confirm directory durability: {cause}"),
@@ -276,16 +280,83 @@ mod tests;
 #[cfg(feature = "test-support")]
 pub mod testing {
     use std::{
-        cell::RefCell,
-        collections::HashSet,
+        cell::{Cell, RefCell},
+        collections::{HashMap, HashSet},
         io,
         path::{Path, PathBuf},
     };
+
+    use tokio::sync::oneshot;
 
     use crate::subscription::Subscription;
 
     thread_local! {
         static FAILED_SYNCS: RefCell<HashSet<PathBuf>> = RefCell::default();
+        static RENAME_GATES: RefCell<HashMap<PathBuf, PendingRename>> = RefCell::default();
+        static RENAME_GATE_ID: Cell<u64> = const { Cell::new(0) };
+    }
+
+    struct PendingRename {
+        id: u64,
+        skip: usize,
+        entered: oneshot::Sender<()>,
+        released: oneshot::Receiver<io::Result<()>>,
+    }
+
+    pub struct RenameGate {
+        pub entered: oneshot::Receiver<()>,
+        pub release: oneshot::Sender<io::Result<()>>,
+        _scope: Subscription,
+    }
+
+    /// Holds one matching rename until the test supplies its result.
+    pub fn hold_rename(file: &Path, skip: usize) -> RenameGate {
+        let (entered, reached) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        let path = file.to_owned();
+        let id = RENAME_GATE_ID.with(|id| id.replace(id.get() + 1));
+        RENAME_GATES.with_borrow_mut(|gates| {
+            assert!(!gates.contains_key(&path), "rename is already held");
+            gates.insert(
+                path.clone(),
+                PendingRename {
+                    id,
+                    skip,
+                    entered,
+                    released,
+                },
+            );
+        });
+        RenameGate {
+            entered: reached,
+            release,
+            _scope: Subscription::new(move || {
+                RENAME_GATES.with_borrow_mut(|gates| {
+                    if gates.get(&path).is_some_and(|gate| gate.id == id) {
+                        gates.remove(&path);
+                    }
+                });
+            }),
+        }
+    }
+
+    pub(super) async fn before_rename(file: &Path) -> io::Result<()> {
+        let gate = RENAME_GATES.with_borrow_mut(|gates| {
+            let gate = gates.get_mut(file)?;
+            if gate.skip != 0 {
+                gate.skip -= 1;
+                return None;
+            }
+            gates.remove(file)
+        });
+        if let Some(gate) = gate {
+            let _ = gate.entered.send(());
+            return gate
+                .released
+                .await
+                .unwrap_or_else(|_| Err(io::Error::other("Synthetic rename was not released")));
+        }
+        Ok(())
     }
 
     /// Fails directory syncs at this path on the current test runtime until dropped.

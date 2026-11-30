@@ -214,14 +214,19 @@ fn keeps_discovery_inter_agent_and_cli_audit_rows_out_of_search() {
         at: AT.into(), provider_meta: None,
         data: LedgerRowData::Notice { message: "Synthetic audit row".into(), detail: LedgerNoticeDetail::Other(detail.into()) },
     }));
-    drafts.extend(["info", "notice", "error"].map(|style| LedgerRowDraft {
+    drafts.extend([
+        ("info", json!({"style":"info"})),
+        ("notice", json!({"style":"notice"})),
+        ("error", json!({"style":"error"})),
+        ("custom", json!({"style":"custom", "customStyle":{"lightAccent":"#123456", "darkAccent":"#abcdef"}})),
+    ].map(|(style, presentation)| LedgerRowDraft {
         at: AT.into(),
         provider_meta: None,
         data: LedgerRowData::Notice {
             message: "Synthetic CLI row".into(),
             detail: LedgerNoticeDetail::CliRow(LedgerCliRowNoticeDetail {
                 client_message_id: format!("synthetic-{style}"),
-                presentation: json!({"style":style}).into(),
+                presentation: presentation.into(),
                 format: CliRowFormat::Plain,
                 disclosure: CliBodyDisclosure::Expanded,
                 title: Some("Synthetic CLI title".into()),
@@ -249,7 +254,7 @@ fn keeps_discovery_inter_agent_and_cli_audit_rows_out_of_search() {
             .collect::<Vec<_>>(),
         [
             (1, "Synthetic repeated answer"),
-            (12, "Synthetic repeated answer")
+            (13, "Synthetic repeated answer")
         ]
     );
 }

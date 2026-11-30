@@ -140,6 +140,8 @@ async fn worktree_token(
         return Ok(None);
     }
     assert_git_working_path(&native::dirname(&resolved)).await?;
+    #[cfg(all(test, unix))]
+    super::tests::record_metadata_entry(&resolved);
     Ok(lstat(&resolved).await.ok())
 }
 

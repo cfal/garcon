@@ -1,6 +1,10 @@
 //! Processing heartbeat and reconnect control snapshots from `ws/chat.ts`.
 
-use std::{convert::Infallible, rc::Rc};
+use std::{
+    convert::Infallible,
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -74,8 +78,19 @@ impl ChatSessionStateHandler {
 #[async_trait(?Send)]
 impl ChatSessionState for ChatSessionStateHandler {
     fn processing_snapshot(&self) -> ChatProcessingSnapshotResult {
-        ChatProcessingSnapshotResult::Snapshot {
-            chats: self.processing.snapshot(),
+        // A projection that panics is contained, as the original contains a thrown exception.
+        match catch_unwind(AssertUnwindSafe(|| self.processing.snapshot())) {
+            Ok(chats) => ChatProcessingSnapshotResult::Snapshot { chats },
+            Err(panic) => {
+                let message = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("Unknown error");
+                create_logger("ws:chat")
+                    .warn(&format!("processing snapshot unavailable: {message}"));
+                ChatProcessingSnapshotResult::Unavailable
+            }
         }
     }
 
@@ -162,6 +177,18 @@ mod tests {
         }
     }
 
+    struct BrokenProjection;
+
+    impl RunningChatSource for BrokenProjection {
+        fn is_chat_running(&self, _: &str) -> bool {
+            unreachable!("the projection fails before it asks for a phase")
+        }
+
+        fn get_running_chat_ids_snapshot(&self) -> Vec<String> {
+            panic!("mapping incomplete")
+        }
+    }
+
     struct NoReservations;
 
     impl TurnReservationSource for NoReservations {
@@ -242,7 +269,7 @@ mod tests {
         workspace: &Path,
         ids: &[String],
         control: ControlReads,
-        running: Rc<Running>,
+        running: Rc<dyn RunningChatSource>,
     ) -> ChatSessionStateHandler {
         let entry = json!({
             "agentId":"shell","agentOwnershipEpoch":"fixture-epoch","agentSettingsById":{},
@@ -280,7 +307,7 @@ mod tests {
                 gates: None,
                 paused: false,
             },
-            Rc::default(),
+            Rc::new(Running::default()),
         )
         .await;
         let request = ReconnectStateQueryRequest::new(
@@ -307,6 +334,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn preserves_queue_outcomes_when_the_processing_projection_is_unavailable() {
+        let directory = tempfile::tempdir().unwrap();
+        let handler = fixture(
+            directory.path(),
+            &[SNAPSHOT.into(), UNAVAILABLE.into()],
+            ControlReads {
+                gates: None,
+                paused: false,
+            },
+            Rc::new(BrokenProjection),
+        )
+        .await;
+        let request = ReconnectStateQueryRequest::new(
+            Some("request".into()),
+            vec![SNAPSHOT.into(), MISSING.into(), UNAVAILABLE.into()],
+        );
+        let reply = handler.reconnect(&request, INSTANCE).await.unwrap();
+        let reply: Value = garcon_js::json::from_slice(&reply).unwrap();
+        assert_eq!(reply["processing"], json!({"outcome":"unavailable"}));
+        assert_eq!(
+            reply["controlResults"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|control| {
+                    (
+                        control["chatId"].as_str().unwrap(),
+                        control["outcome"].as_str().unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            [
+                (SNAPSHOT, "snapshot"),
+                (MISSING, "not-found"),
+                (UNAVAILABLE, "unavailable")
+            ]
+        );
+        assert_eq!(reply["clientRequestId"], "request");
+    }
+
+    #[tokio::test]
     async fn omits_the_server_only_pause_stack_from_reconnect_execution_control_snapshots() {
         let directory = tempfile::tempdir().unwrap();
         let handler = fixture(
@@ -316,7 +384,7 @@ mod tests {
                 gates: None,
                 paused: true,
             },
-            Rc::default(),
+            Rc::new(Running::default()),
         )
         .await;
         let request =

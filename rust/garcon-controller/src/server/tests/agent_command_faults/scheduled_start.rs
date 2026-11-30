@@ -66,7 +66,7 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
                     clock: Some(clock.clone()),
                     ..Default::default()
                 },
-                Rc::new(create_logger("server")),
+                Rc::new(garcon_base::log::create_logger("server")),
                 async move |config, runtime, logger| {
                     // The first tick completes a provider run while startup is still before bind.
                     clock.set(fire_at);

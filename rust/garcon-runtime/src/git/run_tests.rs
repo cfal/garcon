@@ -124,7 +124,7 @@ thread_local! {
     };
 }
 
-fn next_event(event: RunnerEvent) -> oneshot::Receiver<()> {
+pub(super) fn next_event(event: RunnerEvent) -> oneshot::Receiver<()> {
     let (sender, receiver) = oneshot::channel();
     assert!(EXPECTED_EVENT.replace(Some((event, sender))).is_none());
     receiver

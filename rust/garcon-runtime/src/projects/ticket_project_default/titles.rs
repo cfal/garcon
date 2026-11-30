@@ -5,7 +5,10 @@ use std::{
     rc::Rc,
 };
 
-use garcon_base::path_boundary::assert_real_within_base;
+use garcon_base::{
+    errors::{ErrorMetadata, SharedDiagnosticError, error_metadata},
+    path_boundary::assert_real_within_base,
+};
 use garcon_interface::execution_runtime::{ExecutionProjectService, TicketProjectDefaultRequest};
 use tokio::{fs, process::Command};
 
@@ -472,10 +475,15 @@ async fn falls_back_when_the_discovered_primary_checkout_is_inaccessible() {
 
 #[tokio::test]
 async fn honors_cancellation_before_and_during_a_probe() {
-    for before in [true, false] {
-        let signal = CancellationToken::new();
+    for (before, message) in [
+        (true, "Synthetic abort"),
+        (false, "Synthetic mid-probe abort"),
+    ] {
+        let signal = AbortSignal::new();
+        let cause = Rc::new(std::io::Error::other(message));
+        let reason = SharedDiagnosticError::new(cause.clone(), ErrorMetadata::named("Error"));
         if before {
-            signal.cancel();
+            signal.abort(reason.clone());
         }
         let inspections = Cell::new(0);
         let probes = Cell::new(0);
@@ -490,7 +498,7 @@ async fn honors_cancellation_before_and_during_a_probe() {
                 probes.set(probes.get() + 1);
                 let probe = options.signal.unwrap();
                 assert!(!probe.is_cancelled());
-                signal.cancel();
+                signal.abort(reason.clone());
                 assert!(probe.is_cancelled());
                 Ok(GitCommandResult {
                     stdout: "/context\n".into(),
@@ -500,10 +508,50 @@ async fn honors_cancellation_before_and_during_a_probe() {
         )
         .await
         .unwrap_err();
-        assert!(crate::git::operation_context::is_git_cancellation(
-            error.as_ref()
-        ));
+        assert_eq!(error.to_string(), message);
+        assert_eq!(error_metadata(error.as_ref()).name, "Error");
+        let returned = error
+            .source()
+            .unwrap()
+            .downcast_ref::<std::io::Error>()
+            .unwrap();
+        assert!(std::ptr::eq(returned, cause.as_ref()));
         assert_eq!(inspections.get(), usize::from(!before));
         assert_eq!(probes.get(), usize::from(!before));
     }
+}
+
+#[tokio::test]
+async fn project_service_keeps_the_caller_reason_before_checking_availability() {
+    use garcon_interface::resources::ExecutorCallOptions;
+
+    let service = ProjectService::new(
+        "/context",
+        Rc::new(|options| check_cancelled(options.and_then(|options| options.signal.as_ref()))),
+    )
+    .unwrap();
+    let signal = AbortSignal::new();
+    let cause = Rc::new(std::io::Error::other("Synthetic service abort"));
+    signal.abort(SharedDiagnosticError::new(
+        cause.clone(),
+        ErrorMetadata::named("Error"),
+    ));
+    let error = service
+        .ticket_project_default(
+            TicketProjectDefaultRequest {
+                project_path: "/context".into(),
+            },
+            Some(ExecutorCallOptions {
+                signal: Some(signal),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap_err();
+    let returned = error
+        .source()
+        .unwrap()
+        .downcast_ref::<std::io::Error>()
+        .unwrap();
+    assert!(std::ptr::eq(returned, cause.as_ref()));
 }

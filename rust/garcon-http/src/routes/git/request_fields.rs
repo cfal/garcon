@@ -36,6 +36,7 @@ pub(super) enum GitInputError {
     Validation(&'static str),
     Message(String),
     Failure(Box<dyn Error>),
+    BodyRead(Box<dyn Error>),
 }
 
 impl From<GitServiceError> for GitInputError {
@@ -47,9 +48,10 @@ impl From<GitServiceError> for GitInputError {
 impl GitInputError {
     pub(super) fn response(self) -> RouteResult {
         let message = match self {
-            Self::Failure(error) if error.is::<MalformedJsonError>() => {
+            Self::BodyRead(error) if error.is::<MalformedJsonError>() => {
                 return Ok(malformed_json_response());
             }
+            Self::BodyRead(error) => return Err(error),
             Self::Failure(error) => return git_route_failure(error.as_ref()),
             Self::Validation(message) => message.to_owned(),
             Self::Message(message) => message,
@@ -78,7 +80,7 @@ pub(super) async fn read_input(
     } else {
         let body = read_json_body(request)
             .await
-            .map_err(GitInputError::Failure)?;
+            .map_err(GitInputError::BodyRead)?;
         if url.query().is_some_and(|query| !query.is_empty()) {
             return Err(invalid(
                 "Git body-routed requests do not accept query parameters",

@@ -16,6 +16,7 @@ use garcon_contract::{
     tickets::TicketProjectDefault,
 };
 use garcon_interface::{
+    abort_signal::AbortSignal,
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution_runtime::{
         ApiProviderDiscoveryRequest, ExecutionProjectInspectRequest,
@@ -845,11 +846,24 @@ impl ExecutionProjectService for RemoteProjects {
     async fn ticket_project_default(
         &self,
         request: TicketProjectDefaultRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<ExecutorCallOptions<AbortSignal>>,
     ) -> ExecutorResult<TicketProjectDefault> {
+        let signal = options.as_ref().and_then(|options| options.signal.as_ref());
+        if let Some(signal) = signal {
+            signal.throw_if_aborted()?;
+        }
         let reply = self
-            .call("projects.ticketProjectDefault", request, options)
-            .await?;
+            .call(
+                "projects.ticketProjectDefault",
+                request,
+                options.as_ref().map(ExecutorCallOptions::token_options),
+            )
+            .await
+            .map_err(|error| {
+                signal
+                    .and_then(AbortSignal::reason)
+                    .map_or(error, Into::into)
+            })?;
         Ok(parse_ticket_project_default(
             reply.as_deref().unwrap_or(&Value::Null),
         )?)

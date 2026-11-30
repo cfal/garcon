@@ -49,5 +49,6 @@ ruzstd = "0.8"
 serde_json.workspace = true
 syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
 tokio-util.workspace = true
 tower-service = "0.3"

@@ -1020,7 +1020,28 @@ async fn socket_abort_cancels_rpc_and_link_loss_never_replays_mutations() {
         disconnected.assert_error(503, "CLI_CONTROLLER_UNAVAILABLE");
         assert_eq!(disconnected.body["retryable"], true);
         assert!(calls.try_recv().is_err());
+
+        let replayed = Rc::new(Cell::new(0));
+        let respond = fixture_handler();
+        let handler: RpcHandler = Rc::new({
+            let replayed = replayed.clone();
+            move |call, signal, guard, undelivered| {
+                if call.request["http"]["operation"] == RUN {
+                    replayed.update(|count| count + 1);
+                }
+                respond(call, signal, guard, undelivered)
+            }
+        });
+        let (worker, controller, current, _reverse) = pair(handler).await;
+        f.current_connection.replace(Some(current));
+        let resumed = f.request("GET /api/v1/chats", &valid, b"").await;
+        assert_eq!(resumed.status, 201);
+        assert_eq!(resumed.body["http"]["operation"], "GET /api/v1/chats");
+        assert_eq!(replayed.get(), 0);
+
         f.close().await;
+        controller.dispose().await;
+        worker.dispose().await;
     })
     .await;
 }

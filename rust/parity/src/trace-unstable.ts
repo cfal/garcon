@@ -22,8 +22,22 @@ export const STARTUP_SEARCH_STATUS = {
   ],
 } as const;
 
+export const RESTART_METADATA_REFRESH = {
+  group: traceGroup(null, 'chat-list-refresh-requested'),
+  reason: 'startup metadata repair versus replacement socket attach',
+  pinnedBy: [
+    'rust/garcon-controller/src/server/tests/agent_command_faults/http_runs.rs: handoff_details_expose_ledger_metadata_only_after_startup_repair',
+    'rust/garcon-controller/src/server/tests/agent_command_faults/transcript_publication.rs: invalidates_the_browser_list_once_after_paced_startup_metadata_repair_completes',
+  ],
+} as const;
+
+export function isUnstableOriginal(entry: TraceExclusion): entry is TraceExclusion & { test: string; path: '$.broadcasts' } {
+  return 'test' in entry && entry.path === '$.broadcasts';
+}
+
 export function broadcastExclusions(entries: readonly TraceExclusion[]): TraceExclusion[] {
-  return entries.filter(entry => !('test' in entry) || entry.path !== undefined && /^\$\.broadcast(?:s|Order)(?:\.|\[)/.test(entry.path));
+  return entries.filter(entry => !('test' in entry) || isUnstableOriginal(entry)
+    || entry.path !== undefined && /^\$\.broadcast(?:s|Order)(?:\.|\[)/.test(entry.path));
 }
 
 export async function readTraceExclusions(repoRoot: string, lane: Lane): Promise<TraceExclusion[]> {
@@ -37,6 +51,9 @@ export async function readTraceExclusions(repoRoot: string, lane: Lane): Promise
       if (typeof entry.test === 'string' && entry.test && !Object.hasOwn(entry, 'type') && !Object.hasOwn(entry, 'chat')) {
         if (!Object.hasOwn(entry, 'path')) return { suite, reason, test: entry.test, scope };
         if (typeof entry.path === 'string' && parseJsonPath(entry.path).length > 0) {
+          if (entry.path === '$.broadcasts' && entry.lane === undefined) {
+            throw new Error(`Unstable original trace requires an explicit lane at index ${index}`);
+          }
           return { suite, reason, test: entry.test, path: entry.path, scope };
         }
       }

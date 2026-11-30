@@ -1,5 +1,5 @@
 use garcon_base::errors::abort_error;
-use garcon_chats::store::NewChatRegistryEntry;
+use garcon_chats::store::{ChatRegistryPatch, NewChatRegistryEntry};
 use garcon_contract::{chat_id::ChatId, preambles::ChatPreambleSelection};
 use http::Request;
 use tokio::task::LocalSet;
@@ -80,6 +80,48 @@ async fn cancels_command_project_inspection_for_s() {
                 assert!(matches!(response.body(), RouteBody::Buffered(None)));
                 assert!(signal.is_cancelled());
             }
+            registry.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_inspection_crossing_a_same_path_executor_handoff() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let registry = registry(workspace.path(), None).await;
+            let inspecting = registry.clone();
+            let routes = commands_routes(
+                registry.clone(),
+                async move |path, executor, _| {
+                    assert_eq!(path, PROJECT);
+                    assert_eq!(executor, "local");
+                    inspecting
+                        .install_agent_ownership(
+                            CHAT,
+                            Some(REMOTE.into()),
+                            path,
+                            ChatRegistryPatch::default(),
+                        )
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    Ok(ProjectResolution::Available {
+                        effective_project_key: "/canonical/project".into(),
+                    })
+                },
+                async |_, _, _| Ok(Vec::new()),
+            );
+            let response =
+                request(&routes, &format!("chatId={CHAT}"), CancellationToken::new()).await;
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            let RouteBody::Buffered(Some(body)) = response.body() else {
+                panic!("expected JSON");
+            };
+            let body: serde_json::Value = garcon_js::json::from_slice(body).unwrap();
+            assert_eq!(body["errorCode"], "PROJECT_PATH_CHANGED");
+            assert_eq!(body["retryable"], true);
             registry.drain().await;
         })
         .await;

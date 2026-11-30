@@ -31,6 +31,8 @@ mod assignment_store;
 mod profile_store;
 #[path = "tests/reference_publication.rs"]
 mod reference_publication;
+#[path = "tests/service.rs"]
+mod service;
 
 const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
 
