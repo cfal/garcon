@@ -48,6 +48,100 @@ async function installStaleDerivedIndex(workspaceDir: string, version: 7 | 8): P
 }
 
 describe('transcript search v9 availability', () => {
+  test('[TLV5-SEARCH.05-SERVER-01] a current view with no searchable rows is pending, failed, and indexed only at its own acknowledgement', async () => {
+    await withIntegrationFixture('transcript-search-empty-view-health', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const marker = 'syntheticemptyviewpredecessor';
+      const query = { query: marker, chatIds: [chatId] };
+      const { client } = fixture;
+      const start = await client.startChat({
+        chatId, agentId: 'shell', model: 'sh', projectPath: fixture.executionDirs.project,
+        permissionMode: 'default', thinkingMode: 'none', origin: 'interactive',
+        agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} },
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        command: `printf %s ${marker}`,
+      });
+      expect((await client.waitForTurnTerminal(chatId, start.turnId)).type).toBe('agent-run-finished');
+      await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      await client.waitForChatSearch(query, ({ index, results }) => index.indexedChatCount === 1 && results.length === 1);
+      const old = await client.getMessages(chatId);
+      expect(old.lastOrdinal).toBeGreaterThan(0);
+
+      const db = new Database(indexPath(fixture));
+      const state = () => db.query<{
+        view: string; status: string; indexed: number; target: number;
+      }, [string]>(`
+        SELECT transcript_view_id AS view, status, indexed_through AS indexed, target_through AS target
+        FROM search_chat_state WHERE chat_id = ?
+      `).get(chatId);
+      const count = (view: string) => db.query<{ n: number }, [string, string]>(`
+        SELECT COUNT(*) AS n FROM search_chunks WHERE chat_id = ? AND transcript_view_id = ?
+      `).get(chatId, view)!.n;
+      let current: Awaited<ReturnType<typeof client.getMessages>>;
+      try {
+        // The old acknowledgement stays readable while the new view's writer is held.
+        db.exec('PRAGMA busy_timeout = 3000; BEGIN IMMEDIATE');
+        expect(state()).toEqual({ view: old.transcriptViewId, status: 'indexed', indexed: old.lastOrdinal, target: old.lastOrdinal });
+        expect(count(old.transcriptViewId)).toBeGreaterThan(0);
+        await client.post('/api/v1/chats/clear', {
+          chatId, transcriptViewId: old.transcriptViewId, lastOrdinal: old.lastOrdinal, target: { kind: 'all' },
+        } satisfies ClearChatRequest);
+        current = await client.getMessages(chatId);
+        expect(current.transcriptViewId).not.toBe(old.transcriptViewId);
+        expect(current.messages).toEqual([]);
+        expect(current.lastOrdinal).toBe(1); // Clear retains the non-searchable session row.
+        const pending = await client.searchChats(query);
+        expect(pending.results).toEqual([]);
+        expect(pending.index).toMatchObject({
+          indexedChatCount: 0, pendingChatCount: 1, failedChatCount: 0, unindexedChatCount: 0, failedChats: [],
+        });
+
+        const quotedView = db.query<{ literal: string }, [string]>('SELECT quote(?) AS literal').get(current.transcriptViewId)!.literal;
+        // Reject completion, but not the worker's durable failure write for that view.
+        db.exec(`CREATE TRIGGER reject_empty_view_finish BEFORE UPDATE OF status ON search_chat_state
+          WHEN NEW.transcript_view_id = ${quotedView} AND NEW.status = 'indexed'
+          BEGIN SELECT RAISE(ABORT, 'synthetic empty view completion failure'); END;
+          COMMIT`);
+        const deadline = Date.now() + 10_000;
+        while (state()?.status !== 'failed' && Date.now() < deadline) await Bun.sleep(25);
+        expect(state()).toEqual({
+          view: current.transcriptViewId, status: 'failed', indexed: current.lastOrdinal, target: current.lastOrdinal,
+        });
+        expect(count(current.transcriptViewId)).toBe(0);
+        // Remove the fault before a search reader can reopen and reject the extra trigger.
+        db.exec('DROP TRIGGER reject_empty_view_finish');
+        const failed = await client.waitForChatSearch(query, ({ index }) => index.failedChatCount === 1);
+        expect(failed.results).toEqual([]);
+        expect(failed.index).toMatchObject({
+          indexedChatCount: 0, pendingChatCount: 0, failedChatCount: 1, unindexedChatCount: 0,
+          failedChats: [{
+            chatId, transcriptViewId: current.transcriptViewId, stage: 'indexing',
+            indexedThroughOrdinal: current.lastOrdinal, targetThroughOrdinal: current.lastOrdinal,
+          }],
+        });
+      } finally {
+        db.close();
+      }
+
+      await fixture.restartGarcon();
+      const repaired = await fixture.client.waitForChatSearch(query, ({ index }) => index.indexedChatCount === 1);
+      expect(repaired.results).toEqual([]);
+      expect(repaired.index).toMatchObject({
+        indexedChatCount: 1, pendingChatCount: 0, failedChatCount: 0, unindexedChatCount: 0, failedChats: [],
+      });
+      expect(await fixture.client.getMessages(chatId)).toMatchObject({
+        transcriptViewId: current.transcriptViewId, lastOrdinal: current.lastOrdinal, messages: [],
+      });
+      expect(readIndexedState(indexPath(fixture))).toMatchObject({
+        states: [{
+          chat_id: chatId, transcript_view_id: current.transcriptViewId, status: 'indexed',
+          indexed_through: current.lastOrdinal, target_through: current.lastOrdinal, last_error_code: null,
+        }],
+        chunks: [],
+      });
+    });
+  }, 60_000);
+
   test('[TLV5-SEARCH.03-SERVER-02] rejects matches from the replaced view while old index rows still exist', async () => {
     await withIntegrationFixture('transcript-search-replacement-fence', async (fixture) => {
       const { client } = fixture;
