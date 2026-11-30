@@ -173,6 +173,7 @@ impl AcceptedInputControls for HandlerFake {
         &self,
         _chat: &str,
         content: &str,
+        _raw_content: Option<&str>,
         _command: &QueueCommandIdentity,
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
@@ -620,6 +621,7 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
                 .enqueue_steer(AcceptedQueueSteerCreate {
                     command: queue_command(),
                     content: "new work".into(),
+                    raw_content: None,
                     client_message_id: "message".into(),
                     transcript_view_id: "view".into(),
                     settlement: fake.clone(),

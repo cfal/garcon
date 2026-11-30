@@ -9,6 +9,50 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 
 describe('inter-agent messaging', () => {
+  test('broadcasts the triggering assistant row before the immediate self-send outcome', async () => {
+    await withIntegrationFixture('inter-agent-message-self-send-order', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const prompt = 'Test the ordering of a message to this chat.';
+      const text = 'Sending the message now.';
+      const turn = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
+      const cursor = fixture.client.markEvents();
+      const started = await fixture.client.startDirectChat({
+        chatId,
+        content: prompt,
+        projectPath: fixture.dirs.project,
+        agent: fixture.directAgents.openAi,
+      });
+      await turn.received;
+      turn.releaseText(`${text}\n\n<garcon-send-message to="${chatId}" hide-sender="false">\nTest message.\n</garcon-send-message>`);
+
+      await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages'
+          && event.chatId === chatId
+          && event.messages.some(({ message }) => message.type === 'transcript-notice'
+            && message.detail?.type === 'inter-agent-message-outcome'),
+        'self-send outcome',
+        { afterIndex: cursor },
+      );
+      const rows = fixture.client.eventsSince(cursor).flatMap((event) => (
+        event.type === 'chat-messages' && event.chatId === chatId ? event.messages : []
+      ));
+      const trigger = rows.findIndex(({ message }) => message.type === 'assistant-message' && message.content === text);
+      const outcome = rows.findIndex(({ message }) => message.type === 'transcript-notice'
+        && message.detail?.type === 'inter-agent-message-outcome');
+      expect(trigger).toBeGreaterThanOrEqual(0);
+      expect(outcome).toBeGreaterThan(trigger);
+      expect(rows[outcome]!.ordinal).toBeGreaterThan(rows[trigger]!.ordinal);
+      expect(rows[outcome]!.message).toMatchObject({
+        detail: {
+          type: 'inter-agent-message-outcome',
+          results: [{ chatId, status: 'failed', reason: 'self-send' }],
+        },
+      });
+      expect((await fixture.client.waitForTurnTerminal(chatId, started.turnId, { afterIndex: cursor })).type)
+        .toBe('agent-run-finished');
+    });
+  }, 120_000);
+
   test('routes an assistant command through a hidden target turn with durable audit notices', async () => {
     await withIntegrationFixture('inter-agent-message-hidden-turn', async (fixture) => {
       const targetChatId = fixture.newChatId();
