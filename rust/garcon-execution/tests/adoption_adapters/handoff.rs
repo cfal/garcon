@@ -53,7 +53,7 @@ use garcon_execution::{
     types::{DirectInputPreparationContext, ExecutionOperationResult},
 };
 use garcon_interface::{
-    producer::AgentProducerEvent,
+    producer::{AgentProducedRow, AgentProducerEvent},
     services::{AgentEndpoints, AgentLiteralExecution},
 };
 use garcon_js::OptionalNullable;
@@ -911,6 +911,117 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
             );
             assert_eq!(*events.borrow(), ["check-admission", "plan", "before-decision", "check-admission", "decided", "registry"]);
             assert_eq!(*f.runtime.effects.borrow(), ["reopen", "commit"]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_handoff_01_a_blocked_checkpoint_cannot_reach_the_decision_and_retry_checks_admission()
+{
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = Fixture::new(root.path(), "compacted").await;
+            let producer = f.ledger.open_producer(CHAT, "test").unwrap();
+            let first_checkpoint = f.store.checkpoint_for_handoff(CHAT).unwrap();
+            let database = root.path().join("ledger").join(CHAT).join("ledger.sqlite");
+            let reader = rusqlite::Connection::open(&database).unwrap();
+            reader.execute_batch("BEGIN").unwrap();
+            let read_count = || {
+                let count = reader
+                    .query_row("SELECT count(*) FROM transcript_rows", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .unwrap();
+                u64::try_from(count).unwrap()
+            };
+            assert_eq!(read_count(), first_checkpoint.ordinal);
+            producer
+                .sink()
+                .publish(AgentProducerEvent::Rows {
+                    rows: vec![AgentProducedRow {
+                        message: ChatMessage::Assistant(AssistantMessage {
+                            timestamp: AT.into(),
+                            content: "Synthetic row after the WAL reader began".into(),
+                            questions: None,
+                        }),
+                        provider_meta: None,
+                    }],
+                })
+                .unwrap();
+            let held_rows = f.store.current_rows(CHAT).unwrap();
+            let expected_ordinal = first_checkpoint.ordinal + 1;
+            assert_eq!(held_rows.len() as u64, expected_ordinal);
+            assert_eq!(read_count(), first_checkpoint.ordinal);
+
+            let decision_checks = Rc::new(Cell::new(0));
+            let guard = Rc::new(InspectDecision {
+                before: Box::new({
+                    let checks = decision_checks.clone();
+                    move || checks.set(checks.get() + 1)
+                }),
+                after: Box::new(move |intent| {
+                    assert_eq!(intent.watermark.view_id, VIEW);
+                    assert_eq!(intent.watermark.ordinal, expected_ordinal);
+                }),
+            });
+            let admission_checks = Cell::new(0);
+            let blocked = f
+                .prepare_with_guard(
+                    REMOTE,
+                    "checkpoint",
+                    Some("continue"),
+                    Some(guard.clone()),
+                    &|| {
+                        assert!(!producer.closed());
+                        admission_checks.set(admission_checks.get() + 1);
+                        Ok(())
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    blocked.downcast_ref::<LedgerError>(),
+                    Some(LedgerError::IncompleteCheckpoint { .. })
+                ),
+                "{blocked}"
+            );
+            assert!(producer.closed());
+            assert_eq!(admission_checks.get(), 1);
+            assert_eq!(decision_checks.get(), 0);
+            assert!(f.planner.calls.borrow().is_empty());
+            assert!(f.ownership.pending_handoffs().is_empty());
+            assert_eq!(
+                f.chats.get_chat(CHAT).unwrap().agent_ownership_epoch,
+                "source"
+            );
+            assert_eq!(f.store.current_rows(CHAT).unwrap(), held_rows);
+            assert_eq!(f.runtime.effects.borrow().as_slice(), ["reopen"]);
+
+            reader.execute_batch("ROLLBACK").unwrap();
+            let retry_producer = f.ledger.open_producer(CHAT, "test").unwrap();
+            f.prepare_with_guard(REMOTE, "checkpoint", Some("continue"), Some(guard), &|| {
+                assert_eq!(retry_producer.closed(), admission_checks.get() > 1);
+                admission_checks.set(admission_checks.get() + 1);
+                Ok(())
+            })
+            .await
+            .unwrap();
+            assert_eq!(admission_checks.get(), 3);
+            assert_eq!(decision_checks.get(), 1);
+            assert_eq!(f.planner.calls.borrow().len(), 1);
+            assert!(f.ownership.pending_handoffs().is_empty());
+            assert_ne!(
+                f.chats.get_chat(CHAT).unwrap().agent_ownership_epoch,
+                "source"
+            );
+            let rows = f.store.current_rows(CHAT).unwrap();
+            assert_eq!(&rows[..held_rows.len()], &held_rows);
+            assert!(matches!(
+                rows[held_rows.len()].data,
+                LedgerRowData::AgentSwitch { .. }
+            ));
         })
         .await;
 }
