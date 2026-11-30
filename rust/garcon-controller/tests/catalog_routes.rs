@@ -8,7 +8,7 @@ use garcon_contract::{
     ws_events::{ServerWsMessage, parse_server_ws_message},
 };
 use garcon_controller::{
-    config::{ConfigEnvironment, parse_server_config},
+    config::{ConfigEnvironment, ServerConfig, parse_server_config},
     server::{Controller, UnavailableLocalExecutor},
 };
 use garcon_ledger::{
@@ -30,6 +30,8 @@ mod chat_command_boundaries;
 mod chat_deletion;
 #[path = "catalog_routes/providers.rs"]
 mod providers;
+#[path = "catalog_routes/tickets.rs"]
+mod tickets;
 #[path = "catalog_routes/workspace.rs"]
 mod workspace;
 
@@ -97,13 +99,19 @@ async fn start_controller(
     root: &Path,
     local: Rc<dyn garcon_interface::execution_runtime::ExecutionRuntimeApi>,
 ) -> Controller {
+    let mut config = catalog_config(root);
+    config.auth_disabled = true;
+    Controller::start(config, local).await.unwrap()
+}
+
+fn catalog_config(root: &Path) -> ServerConfig {
     let arguments = [
         "--port=0".into(),
         "--bind-address=0.0.0.0".into(),
         format!("--config-dir={}", root.join("config").display()),
         format!("--workspace-dir={}", root.join("workspace").display()),
     ];
-    let mut config = parse_server_config(
+    parse_server_config(
         &arguments,
         &ConfigEnvironment {
             variables: &BTreeMap::new(),
@@ -111,9 +119,7 @@ async fn start_controller(
             process_home: "/fixture/home",
         },
     )
-    .unwrap();
-    config.auth_disabled = true;
-    Controller::start(config, local).await.unwrap()
+    .unwrap()
 }
 
 fn client_addr(controller: &Controller) -> SocketAddr {

@@ -29,6 +29,8 @@ use super::{Result, SnapshotWriter, UncertainWrite};
 mod assignment_store;
 #[path = "tests/profile_store.rs"]
 mod profile_store;
+#[path = "tests/reference_publication.rs"]
+mod reference_publication;
 
 const REMOTE: &str = "11111111-1111-4111-8111-111111111111";
 
