@@ -2,23 +2,7 @@
   "note": "Open native regressions, not approved differences. Match entries by suite and test; first divergences are diagnostic and may move. Do not add traces. Remove an entry once its trace matches.",
   "lanes": {
     "local": [],
-    "controller-dials": [
-      {
-        "suite": "integration-tests/tests/server/api-provider-assignments.test.ts",
-        "test": "provider grants survive restart and fence every new admission (remote-controller-dials)",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][4].resendCandidates",
-        "expected": "0 items",
-        "actual": "1 items: [{\"ordinal\":5,\"content\":\"Synthetic blocked resume\",\"attachmentNames\":[]}]"
-      }
-    ],
-    "worker-dials": [
-      {
-        "suite": "integration-tests/tests/server/api-provider-assignments.test.ts",
-        "test": "provider grants survive restart and fence every new admission (remote-executor-dials)",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][4].resendCandidates",
-        "expected": "0 items",
-        "actual": "1 items: [{\"ordinal\":5,\"content\":\"Synthetic blocked resume\",\"attachmentNames\":[]}]"
-      }
-    ]
+    "controller-dials": [],
+    "worker-dials": []
   }
 }
