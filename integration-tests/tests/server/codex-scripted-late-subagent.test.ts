@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseChatMessage } from '../../../common/chat-types.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
+import { codexLedgerPath, codexRowValue, readCodexLedger } from '../../support/codex-ledger-probe.js';
 import {
   codexAssistantMessage,
   codexCollaborationCall,
@@ -73,6 +75,10 @@ describe('scripted Codex late subagent lifecycle', () => {
 
       const beforeRelease = await fixture.client.getMessages(chatId);
       expect(completedActivities(beforeRelease.messages)).toEqual([]);
+      const ledger = codexLedgerPath(fixture.dirs.workspace, chatId);
+      const beforeRows = readCodexLedger(ledger);
+      const terminals = beforeRows.filter(row => row.kind === 'run-ended');
+      expect(terminals).toHaveLength(1);
       const terminalIndex = fixture.client.eventsSince(cursor).findIndex((event) => (
         event.type === 'agent-run-finished'
         && event.chatId === chatId
@@ -105,6 +111,16 @@ describe('scripted Codex late subagent lifecycle', () => {
       expect(completed[0]?.details.agentStates).toEqual({
         '/root/worker': { status: 'completed' },
       });
+      const afterRows = readCodexLedger(ledger);
+      expect(afterRows.slice(0, beforeRows.length)).toEqual(beforeRows);
+      const completedRows = afterRows.slice(beforeRows.length).filter(row => {
+        if (row.kind !== 'provider-row') return false;
+        const message = parseChatMessage(codexRowValue(row));
+        return message !== null && isCompletedActivity(message);
+      });
+      expect(completedRows).toHaveLength(1);
+      expect(completedRows[0]!.ordinal).toBeGreaterThan(terminals[0]!.ordinal);
+      expect(afterRows.filter(row => row.kind === 'run-ended')).toEqual(terminals);
       await Bun.sleep(1_000);
       expect(testEnvironment.model.requests()).toHaveLength(3);
       const settledEvents = fixture.client.eventsSince(cursor);
@@ -138,8 +154,11 @@ describe('scripted Codex late subagent lifecycle', () => {
 function completedActivities(
   messages: Parameters<typeof messagesOfType>[0],
 ) {
-  return messagesOfType(messages, 'codex-subagent-tool-use').filter((message) => (
-    message.action === 'agent_status'
-    && message.details.agentStates?.[message.details.target ?? '']?.status === 'completed'
-  ));
+  return messagesOfType(messages, 'codex-subagent-tool-use').filter(isCompletedActivity);
+}
+
+function isCompletedActivity(message: NonNullable<ReturnType<typeof parseChatMessage>>): boolean {
+  return message.type === 'codex-subagent-tool-use'
+    && message.action === 'agent_status'
+    && message.details.agentStates?.[message.details.target ?? '']?.status === 'completed';
 }
