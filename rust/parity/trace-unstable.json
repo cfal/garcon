@@ -1,5 +1,26 @@
 [
   {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-search.test.ts",
+    "test": "Shell search omits routine completion but retains command evidence (in-process)",
+    "path": "$.broadcasts",
+    "reason": "Two receive orders in three Bun samples (runs 1 vs 2/3). All have 87 frames on socket 1; search ready and rebuilding interleave differently with the failed turn's rows."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-search.test.ts",
+    "test": "Shell search omits routine completion but retains command evidence (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Three receive orders in three Bun samples. Socket 1 has 97, 101, and 100 frames; search rebuilding/ready counts change between samples, with an attach-time bulk-ready frame in run 3."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-search.test.ts",
+    "test": "Shell search omits routine completion but retains command evidence (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Three receive orders in three Bun samples. Socket 1 has 101, 97, and 98 frames; search rebuilding/ready counts change between samples, with an attach-time bulk-ready frame in run 3."
+  },
+  {
     "lane": "controller-dials",
     "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
     "test": "scripted OpenCode permissions > answers the question tool through the permission channel in bypass mode",
