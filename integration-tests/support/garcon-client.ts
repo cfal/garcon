@@ -971,11 +971,11 @@ export class GarconTestClient {
     };
   }
 
-  async ping(): Promise<WsPongMessage> {
+  async ping(options: { trace?: 'omit' } = {}): Promise<WsPongMessage> {
     const clientRequestId = crypto.randomUUID();
     const sentAt = Date.now();
     const afterIndex = this.markEvents();
-    this.sendWs(new WsPingRequest(clientRequestId, sentAt));
+    this.sendWs(new WsPingRequest(clientRequestId, sentAt), options);
     return await this.waitForEvent(
       (message): message is WsPongMessage =>
         message.type === 'ws-pong' && message.clientRequestId === clientRequestId,
@@ -1253,11 +1253,11 @@ export class GarconTestClient {
     this.#socket.send(JSON.stringify(message));
   }
 
-  private sendWs(message: ClientWsMessage): void {
+  private sendWs(message: ClientWsMessage, options?: { trace?: 'omit' }): void {
     if (!this.#socket || this.#socket.readyState !== WEB_SOCKET_OPEN) {
       throw new Error('Garcon WebSocket is not connected');
     }
-    this.#trace?.send(message);
+    if (options?.trace !== 'omit') this.#trace?.send(message);
     this.#socket.send(JSON.stringify(message));
   }
 
