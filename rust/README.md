@@ -841,6 +841,12 @@ also leaves out the first list refresh if it is the workspace-wide
 attaches after repair has no stale list to refresh. Other list refreshes
 stay compared. Reports count the omissions and cite the publication tests.
 
+For terminal attachments, the broadcast projection joins ordinary replay and
+live output into a byte stream per socket, terminal and attachment. Sequence
+breaks stay visible; status watermarks reference byte offsets instead of
+chunk counts. Other terminal status fields and fragmented delivery stay
+compared frame by frame.
+
 A missing trace or different broadcast fails the suite comparison, except for
 traces in [the open trace regression list](parity/suite-trace-regressions.json).
 These are not approved differences or passing parity. A moved divergence is

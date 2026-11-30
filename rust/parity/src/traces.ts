@@ -2,6 +2,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import type { Lane } from './suite-lanes.js';
+import { projectTerminalStreams } from './terminal-trace.js';
 import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
@@ -83,7 +84,8 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
     searchSockets.set(test, sockets);
     return sockets;
   };
-  for (const { test, stream, group, socket, afterControllerRestart, value } of records.sort((a, b) => a.order - b.order)) {
+  records.sort((a, b) => a.order - b.order);
+  for (const { test, stream, group, socket, afterControllerRestart, value } of broadcastsOnly ? projectTerminalStreams(records) : records) {
     const streams = tests.get(test) ?? (broadcastsOnly ? { broadcasts: {}, broadcastOrder: {} } : { http: [], replies: [], broadcasts: {} });
     tests.set(test, streams);
     const socketId = String(socket ?? 1);
