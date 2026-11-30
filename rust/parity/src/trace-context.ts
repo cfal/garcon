@@ -10,6 +10,7 @@ export interface TraceTest {
   ids: Map<string, string>;
   sockets: Map<symbol, number>;
   fixtureAliases: Map<string, FixtureTraceAlias>;
+  readlineMarkers: Set<string>;
   pending: Promise<void>[];
   writes: Array<() => void>;
   finished: boolean;
@@ -109,7 +110,7 @@ function wrapTest(original: Call, onFinished: (hook: () => Promise<unknown>) => 
         const name = parameterized ? parameterizedName(label, index++, args) : label;
         const test: TraceTest = {
           suite, name: [...prefix, name].join(' > '), next: 0, ids: new Map(), sockets: new Map(), fixtureAliases: new Map(),
-          pending: [], writes: [], finished: false,
+          readlineMarkers: new Set(), pending: [], writes: [], finished: false,
         };
         onFinished(async () => {
           try {
@@ -123,6 +124,7 @@ function wrapTest(original: Call, onFinished: (hook: () => Promise<unknown>) => 
             test.ids.clear();
             test.sockets.clear();
             test.fixtureAliases.clear();
+            test.readlineMarkers.clear();
           }
         });
         return tests.run(test, () => callback.apply(this, args));
