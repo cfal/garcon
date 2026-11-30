@@ -67,7 +67,8 @@ const REQUEST: &str = "request-1";
 struct IdleExecution {
     abort_commits_terminal: Option<(Rc<AgentRegistry>, Rc<TranscriptLedgerService>)>,
     abort_return: RefCell<Option<oneshot::Receiver<()>>>,
-    rejected_launch: Option<Rc<TranscriptLedgerService>>,
+    rejected_launch: Option<(Rc<TranscriptLedgerService>, Rc<Notify>)>,
+    launch_rejected: Cell<bool>,
 }
 
 impl ExecutionIntegrationDirectory for IdleExecution {
@@ -120,7 +121,7 @@ impl AgentTurnRunnerPort for IdleExecution {
         _: &str,
         options: RunAgentTurnOptions,
     ) -> ExecutorResult<()> {
-        if let Some(ledger) = &self.rejected_launch {
+        if let Some((ledger, _)) = &self.rejected_launch {
             let run = ledger.begin_run(chat, options.turn_id.as_deref())?;
             let detail = AgentRunFailureDetail {
                 code: "SESSION_BUSY".into(),
@@ -128,6 +129,7 @@ impl AgentTurnRunnerPort for IdleExecution {
             };
             let error = detail.message.clone().unwrap();
             ledger.fail_run(chat, &run, Some(detail))?;
+            self.launch_rejected.set(true);
             return Err(error.into());
         }
         panic!("an idle chat has no queued turn to run");
@@ -171,8 +173,13 @@ impl AgentTurnRunnerPort for IdleExecution {
 #[async_trait(?Send)]
 impl ChatExecutionCoordinatorHost for IdleExecution {
     async fn wait_for_transcript_commit_dispatch(&self, chat: &str) {
-        if let Some(ledger) = &self.rejected_launch {
+        if let Some((ledger, activity)) = &self.rejected_launch {
             ledger.capture_after_commit_dispatch(chat, || ()).await;
+            // Makes the old failure-path wait cover the interleaving where
+            // terminal activity runs before the coordinator is polled again.
+            if self.launch_rejected.get() {
+                activity.notified().await;
+            }
         }
     }
 
@@ -220,10 +227,35 @@ impl AcceptedInputTranscriptPort for IdleExecution {
     }
     async fn admit_input(
         &self,
-        _: &str,
-        _: UserMessage,
-        _: IdentifiedUserInput<'_>,
+        chat: &str,
+        message: UserMessage,
+        input: IdentifiedUserInput<'_>,
     ) -> ExecutorResult<AcceptedInputTranscriptResult> {
+        if let Some((ledger, _)) = &self.rejected_launch {
+            let view = garcon_ledger::contracts::transcript_view_id(
+                input.options.transcript_view_id.as_deref().unwrap(),
+            )?;
+            let composition = ledger.append_input_and_compose(
+                chat,
+                garcon_ledger::service::AppendInput {
+                    view_id: &view,
+                    detail: &garcon_ledger::contracts::LedgerUserInputDetail {
+                        client_message_id: input.options.client_message_id.clone(),
+                        message,
+                        attachments: vec![],
+                        steer: false,
+                        preamble_boundary: None,
+                        preamble_prefix_receipt: None,
+                    },
+                    excluded_ordinals: None,
+                    preamble_boundary: None,
+                    preambles: &[],
+                },
+            )?;
+            return Ok(AcceptedInputTranscriptResult {
+                inserted: composition.inserted,
+            });
+        }
         panic!("terminal fanout does not admit input");
     }
     fn admit_queued_input(
@@ -250,7 +282,10 @@ fn coordinator(
             .abort_commits_terminal
             .then(|| (agents.clone(), ledger.clone())),
         abort_return: RefCell::new(ports.abort_return),
-        rejected_launch: ports.reject_launch.then(|| ledger.clone()),
+        rejected_launch: ports
+            .reject_launch
+            .map(|activity| (ledger.clone(), activity)),
+        launch_rejected: Cell::new(false),
     });
     let next_id = Cell::new(0);
     ChatExecutionCoordinator::new(
@@ -373,7 +408,7 @@ struct Fixture {
 struct FixturePorts {
     abort_commits_terminal: bool,
     abort_return: Option<oneshot::Receiver<()>>,
-    reject_launch: bool,
+    reject_launch: Option<Rc<Notify>>,
     working_directory_settlement:
         Option<Rc<dyn garcon_execution::turn_terminal_settlement::WorkingDirectorySettlementPort>>,
     input_transcript: Option<Rc<dyn AcceptedInputTranscriptPort>>,
@@ -455,6 +490,7 @@ impl Fixture {
         let reconnecting_chat = ports.reconnecting_chat.take();
         let command_clock = ports.command_clock.take();
         let resend_candidates = ports.resend_candidates.take();
+        let launch_rejection_activity = ports.reject_launch.clone();
         let coordinator = coordinator(clock.clone(), ports, &agents, &ledger);
         let processing = Rc::new(Processing::default());
         let reservations = reservations(&coordinator, &processing);
@@ -511,7 +547,15 @@ impl Fixture {
             publish: {
                 let events = events.clone();
                 Rc::new(move |event| {
-                    events.borrow_mut().push(event);
+                    let mut events = events.borrow_mut();
+                    if let Some(ready) = &launch_rejection_activity
+                        && matches!(&event, ServerWsMessage::ChatActivityUpdated(_))
+                        && matches!(events.last(), Some(ServerWsMessage::ChatMessages(messages))
+                            if messages.turn_id.as_deref() == Some(TURN))
+                    {
+                        ready.notify_one();
+                    }
+                    events.push(event);
                     Ok(())
                 })
             },
