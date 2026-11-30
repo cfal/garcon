@@ -4,6 +4,7 @@ import type { ChatMessagesMessage, ChatOperationalNoticeMessage } from '../../..
 import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../server/controller/ledger/native-activity.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
+import { withTimeout } from '../../support/deferred.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS, reloadFromNativeHistory, waitForVisibleResponse } from '../../support/live-agent.js';
@@ -48,6 +49,7 @@ async function withLedgerFixture(
   run: (fixture: IntegrationFixture, environment: ScriptedOpenCodeTestEnvironment) => Promise<void>,
 ): Promise<void> {
   const environment = startScriptedOpenCodeTestEnvironment({ proxy: true });
+  let scenarioFailed = false;
   try {
     await withIntegrationFixture(name, (fixture) => run(fixture, environment), {
       resolveServerEnvironment: environment.resolveServerEnvironment,
@@ -55,8 +57,16 @@ async function withLedgerFixture(
       afterGarconStop: environment.afterGarconStop,
       extraDiagnostics: environment.extraDiagnostics,
     });
+  } catch (error) {
+    scenarioFailed = true;
+    throw error;
   } finally {
-    environment.dispose();
+    try {
+      environment.dispose();
+    } catch (disposeError) {
+      if (!scenarioFailed) throw disposeError;
+      console.error(disposeError);
+    }
   }
 }
 
@@ -441,6 +451,86 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       expect(client.eventsSince(firstCheck).filter((event) =>
         event.type === 'chat-operational-notice' && event.chatId === chatId)).toHaveLength(2);
       expect(model.requests()).toHaveLength(2);
+    });
+  }, 120_000);
+
+  test('[TLV5-L11.03-OPENCODE-SCRIPTED-01] settles a peer OpenCode turn while a separate handoff compaction is held and fails', async () => {
+    await withLedgerFixture('opencode-peer-during-failed-handoff', async (fixture, { model }) => {
+      const { client } = fixture;
+      const source = fixture.directAgents.openAi;
+      const target = fixture.directAgents.anthropic;
+      const sourceId = fixture.newChatId();
+      const payload = '\u754c'.repeat(8_000);
+      for (let index = 0; index < 8; index += 1) {
+        const input = { chatId: sourceId, agent: source, content: `Synthetic handoff input ${index}: ${payload}` };
+        const turn = index === 0
+          ? await client.startDirectChat({ ...input, projectPath: fixture.executionDirs.project })
+          : await client.runDirectChat(input);
+        expect((await client.waitForTurnTerminal(sourceId, turn.turnId)).type).toBe('agent-run-finished');
+      }
+      const { chat: sourceChat } = await client.getChatSnapshot(sourceId, 0);
+      const sourceLedger = transcriptLedgerPath(fixture.dirs.workspace, sourceId);
+      const sourceRows = probeTranscriptLedger(sourceLedger);
+      await client.updateSettings({ ui: { agentSwitchCompaction: {
+        executorId: client.executorId, enabled: true, contextWindowTokens: 200_000,
+        agentId: source.agentId, model: source.provider.model, apiProviderId: source.provider.providerId,
+        modelEndpointId: source.provider.endpointId, modelProtocol: source.provider.protocol, thinkingMode: 'none',
+      } } });
+
+      const peerId = fixture.newChatId();
+      const baseline = 'Synthetic OpenCode peer baseline reply';
+      model.scriptTurn([chatCompletionsText(baseline)]);
+      const peerStartCursor = client.markEvents();
+      const peerStart = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId: peerId, projectPath: fixture.executionDirs.project, command: 'Synthetic OpenCode peer baseline input',
+      }));
+      await waitForVisibleResponse({ fixture, chatId: peerId, turnId: peerStart.turnId, marker: baseline, afterIndex: peerStartCursor });
+      const native = await openCodeNativeSession(fixture, peerId);
+      const peerBefore = await client.getMessages(peerId);
+      const peerLedger = transcriptLedgerPath(fixture.dirs.workspace, peerId);
+      const peerPrefix = probeTranscriptLedger(peerLedger);
+      const direct = fixture.fakeProviders.openAi;
+      const directCount = direct.requests().length;
+      const targetCount = fixture.fakeProviders.anthropic.requests().length;
+      const held = direct.holdNext({ model: source.provider.model });
+      direct.failNextHttp({ model: source.provider.model }, 503, 'Synthetic second handoff compaction failure');
+      const handoffInput = 'Synthetic handoff input that must not enter either ledger';
+      const handoff = client.handoffDirectChat({
+        chatId: sourceId, content: handoffInput, agent: target, expectedAgentOwnershipEpoch: sourceChat.agentOwnershipEpoch,
+      }).then(() => null, (error: unknown) => error);
+
+      let committedPeer;
+      try {
+        expect((await held.received).lastUserText).toContain(handoffInput);
+        const reply = 'Synthetic OpenCode peer reply while handoff is held';
+        model.scriptTurn([chatCompletionsText(reply)]);
+        const cursor = client.markEvents();
+        const peerRun = scriptedOpenCodeRunRequest({ chatId: peerId, command: 'Synthetic OpenCode peer work during handoff' });
+        const peer = await withTimeout(client.runChat(peerRun), 10_000, () => 'Peer admission waited behind the held handoff');
+        await waitForVisibleResponse({ fixture, chatId: peerId, turnId: peer.turnId, marker: reply, afterIndex: cursor });
+        committedPeer = probeTranscriptLedger(peerLedger);
+        expect(committedPeer.slice(0, peerPrefix.length)).toEqual(peerPrefix);
+        expect(committedPeer.slice(peerPrefix.length)).toMatchObject([
+          { kind: 'user-input', clientMessageId: peerRun.clientMessageId },
+          { kind: 'provider-row', value: { type: 'assistant-message', content: reply } },
+          { kind: 'run-ended', value: { outcome: 'finished' } },
+        ]);
+        expect(probeTranscriptLedger(sourceLedger)).toEqual(sourceRows);
+        expect(direct.requests()).toHaveLength(directCount + 1);
+      } finally {
+        expect(held.releaseStreamError('Synthetic first handoff compaction failure')).toBe(true);
+      }
+
+      expect(await handoff).toMatchObject({ status: 502, body: { errorCode: 'CARRYOVER_COMPACTION_FAILED' } });
+      expect(direct.requests()).toHaveLength(directCount + 2);
+      expect(fixture.fakeProviders.anthropic.requests()).toHaveLength(targetCount);
+      const { chat: restored } = await client.getChatSnapshot(sourceId, 0);
+      expect(restored).toMatchObject({ agentId: source.agentId, agentOwnershipEpoch: sourceChat.agentOwnershipEpoch });
+      expect(probeTranscriptLedger(sourceLedger)).toEqual(sourceRows);
+      expect(probeTranscriptLedger(peerLedger)).toEqual(committedPeer);
+      expect((await client.getMessages(peerId)).transcriptViewId).toBe(peerBefore.transcriptViewId);
+      expect(model.requests().map(({ sessionIdHeader }) => sessionIdHeader)).toEqual([native.agentSessionId, native.agentSessionId]);
+      model.assertSettled();
     });
   }, 120_000);
 });

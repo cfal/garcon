@@ -994,13 +994,29 @@ async fn logs_and_drops_output_without_an_operation_identity() {
                     "event-orphan",
                     json!({"sessionID": "session-1", "part": {
                         "id": "part-orphan", "messageID": "message-orphan", "type": "text",
-                        "text": "orphan output",
+                        "text": "synthetic assistant text that must stay out of diagnostics",
                     }}),
                 ))
                 .await;
             wait_for(|| fixture.diagnostics.any_level(UNROUTED)).await;
 
             assert_eq!(events.len(), 0);
+            assert_eq!(
+                fixture.diagnostics.warnings(),
+                [(
+                    UNROUTED.to_owned(),
+                    json!({
+                        "eventId": "event-orphan",
+                        "eventType": "message.part.updated",
+                        "sessionId": "session-1",
+                        "partId": "part-orphan",
+                        "messageId": "message-orphan",
+                        "parentId": null,
+                        "infoId": null,
+                        "toolMessageId": null,
+                    })
+                )]
+            );
             fixture.runtime.shutdown().await;
         })
         .await;
@@ -1090,12 +1106,17 @@ async fn logs_and_drops_a_permission_without_an_operation_identity() {
             assert_eq!(events.len(), 0);
             let warnings = fixture.diagnostics.warnings();
             assert_eq!(warnings[0].0, UNROUTED);
-            assert_matches(
-                &warnings[0].1,
-                &json!({
+            assert_eq!(
+                warnings[0].1,
+                json!({
                     "eventId": "unowned-permission-event",
                     "eventType": "permission.asked",
                     "sessionId": "session-1",
+                    "partId": null,
+                    "messageId": null,
+                    "parentId": null,
+                    "infoId": null,
+                    "toolMessageId": "unowned-provider-message",
                 }),
             );
             let logged = fixture.diagnostics.json("warn");
@@ -1141,12 +1162,17 @@ async fn logs_and_drops_a_question_without_an_operation_identity() {
             assert_eq!(events.len(), 0);
             let warnings = fixture.diagnostics.warnings();
             assert_eq!(warnings[0].0, UNROUTED);
-            assert_matches(
-                &warnings[0].1,
-                &json!({
+            assert_eq!(
+                warnings[0].1,
+                json!({
                     "eventId": "unowned-question-event",
                     "eventType": "question.asked",
                     "sessionId": "session-1",
+                    "partId": null,
+                    "messageId": null,
+                    "parentId": null,
+                    "infoId": null,
+                    "toolMessageId": "unowned-provider-message",
                 }),
             );
             let logged = fixture.diagnostics.json("warn");
