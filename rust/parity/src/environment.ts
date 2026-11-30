@@ -20,7 +20,7 @@ const SYSTEM_PATH = '/usr/bin:/bin';
 const FIXTURE_COMMIT_DATE = '2026-01-03T12:00:00Z';
 export const PROJECT_FIXTURES = ['git', 'gh', 'git-empty', 'git-remote'] as const;
 export type ProjectFixture = typeof PROJECT_FIXTURES[number];
-export const MODEL_FIXTURES = ['openai-sse', 'openai-sse-git', 'openai-sse-ledger'] as const;
+export const MODEL_FIXTURES = ['openai-sse', 'openai-sse-git', 'openai-sse-ledger', 'openai-sse-terminal-order'] as const;
 export type ModelFixture = typeof MODEL_FIXTURES[number];
 
 export interface ParityDirectories {
@@ -259,6 +259,10 @@ async function seedModelFixture(dirs: ParityDirectories, model: FakeChatCompleti
     for (const reply of ['Successor reply', 'Default selection reply', 'Empty selection reply', 'Continuation reply']) {
       turns.push(model.scriptHeldTurn([chatCompletionsText(reply)]));
     }
+  }
+  if (fixture === 'openai-sse-terminal-order') {
+    turns.push(model.scriptHeldTurn([chatCompletionsText('Synthetic resumed reply')]));
+    model.scriptFault({ kind: 'http-error', status: 400, code: 'invalid_request_error', message: 'Synthetic model refusal.' });
   }
   const provider = 'parity_openai';
   const endpoint = 'parity_openai_endpoint';
