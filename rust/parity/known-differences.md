@@ -26,6 +26,13 @@ separately in [coverage-gaps.md](coverage-gaps.md).
 | Stale producer-event warnings use JSON fields rather than Bun's inspected objects. | Operators or text scrapers reading the worker log need to parse JSON. The warning count and content-free fields are unchanged. | Rust does not use Bun's object formatter. | Manager accepted both formats in the OpenCode and Codex fixtures (`7a4a46271`, `6f9d36a58`); no general log-format promise. |
 | Event-loop stall logs report resident memory where the original reports JavaScript heap usage. | Operators reading `heapUsedMb` in a Rust worker stall notice see RSS on Linux, or zero when it cannot be read (including non-Linux builds). | Rust has no JavaScript heap; RSS is a process-level measure. | Documented [in the monitor](../garcon-base/src/event_loop_stalls.rs); no individual user acceptance recorded. |
 
+The [self-handoff legacy counters case](../../integration-tests/tests/server/self-handoff.test.ts#L93)
+also exercises ADR-014. Both stacks reach the restart after checking current-format
+fork and handoff naming, duplicate command replay, nested names, and gap reuse.
+The original then migrates the seeded v7 workspace; Rust refuses it and directs
+the operator to Garcon 0.4.2. The post-restart assertions do not run on Rust.
+The case remains visible in the suite evidence because it also tests current-format behavior.
+
 ## JSON boundary behavior
 
 | Difference | Who can observe it, and how | Why | Acceptance |
