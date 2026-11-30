@@ -70,6 +70,25 @@ test('a strict golden wildcards a value the original varies between runs, but no
   expect(traceOf(unstable.golden)).not.toHaveProperty('chatOrder');
 });
 
+test('a re-publication count that differs between runs does not make a title unstable', () => {
+  const activity = (status: string) => ({ type: 'chat-activity-updated', chatId: chat, activityStatus: status });
+  const group = JSON.stringify([chat, 'chat-activity-updated']);
+  const runs = [capture(created, activity('working'), activity('working'), activity('working'), rows, end),
+    capture(created, activity('working'), activity('working'), rows, end), capture(created, activity('working'), rows, end)];
+  const legacy = mergeTraces(runs as [Traces, Traces, Traces]);
+  expect(legacy.unstableBroadcasts.map(entry => entry.difference.path)).toEqual([`$.broadcasts[${JSON.stringify(group)}]["1"].length`]);
+  const recorded = strictGolden(runs, legacy.golden);
+  expect(recorded.unstable).toEqual([]);
+  const golden = traceOf(recorded.golden);
+  expect(golden.chatOrder).toMatchObject({ 'chat-activity-updated': { 1: { [chat]: [{ type: 'chat-activity-updated', chat, detail: 'working' }] } } });
+  expect(golden.broadcasts).toMatchObject({ [group]: { 1: [activity('working')] } });
+  expect(golden).not.toHaveProperty('unstableBroadcasts');
+  expect(compareTraces(recorded.golden, capture(created, activity('working'), activity('working'), rows, end)))
+    .toMatchObject({ total: 1, problems: [], stale: [] });
+  expect(compareTraces(recorded.golden, capture(created, activity('idle'), rows, end)).problems[0]?.difference.path)
+    .toBe('$.chatOrder["chat-activity-updated"]["1"]["{{chatId1}}"][0].detail');
+});
+
 test('a golden recorded by an older projection is re-recorded instead of compared', async () => {
   const native = capture(rows, end);
   const unstamped = capture(rows, end);
