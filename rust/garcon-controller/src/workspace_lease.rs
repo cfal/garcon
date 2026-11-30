@@ -117,6 +117,7 @@ mod tests {
                     .await
                     .unwrap();
                 assert_in_use(acquire_workspace_lease(&worker_dir, without_retries()).await);
+                // The alias check needs unprivileged symlink creation.
                 #[cfg(unix)]
                 {
                     let alias = root.path().join("alias");
@@ -219,6 +220,7 @@ mod tests {
                 let executor = root.path().join("executor");
                 fs::create_dir(&executor).await.unwrap();
                 let workspaces = vec![executor.clone(), executor.join("nested")];
+                // Keep the real-path checks on Windows without requiring symlink privileges.
                 #[cfg(unix)]
                 let workspaces = {
                     let mut workspaces = workspaces;
