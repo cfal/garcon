@@ -683,5 +683,33 @@
     "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 40: chat-activity-updated for chat 1 (null) vs (end) (changed span [40,41) vs [40,40); 41/40 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > [TLV5-L11.05-SERVER-01] keeps durable history readable after a write failure",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,24) vs [17,24); 32/32 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > releases execution after a provider-row write fails during a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 36: settings-changed vs chat-messages for chat 2 (3,3) (changed span [36,37) vs [36,36); 43/42 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > releases execution after a run-ended write fails during a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 37: chat-messages for chat 2 (3,3) vs settings-changed (changed span [37,37) vs [37,38); 43/44 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > [TLV5-L11.05-SERVER-01] keeps durable history readable after a write failure",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,24) vs [17,24); 32/32 total)."
   }
 ]

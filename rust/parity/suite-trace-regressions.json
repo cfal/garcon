@@ -138,6 +138,20 @@
         "path": "$.receiveOrder[\"1\"][47][1]",
         "expected": "\"chat-reload-progress\"",
         "actual": "\"chat-activity-updated\""
+      },
+      {
+        "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+        "test": "transcript write-fence isolation > releases execution after a provider-row write fails during a turn",
+        "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":..."
+      },
+      {
+        "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+        "test": "transcript write-fence isolation > releases execution after a run-ended write fails during a turn",
+        "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":..."
       }
     ]
   }
