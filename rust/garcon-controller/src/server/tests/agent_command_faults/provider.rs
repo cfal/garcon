@@ -78,6 +78,7 @@ pub(super) struct Local {
     integrations: Vec<Rc<AgentIntegration>>,
     base: String,
     project_delay: Rc<Cell<std::time::Duration>>,
+    files: Option<Rc<dyn ExecutionFilesService>>,
 }
 
 impl Local {
@@ -90,12 +91,18 @@ impl Local {
             integrations: vec![Self::integration_for(provider, agent)],
             base,
             project_delay: provider.project_delay.clone(),
+            files: None,
         }
     }
 
     pub(super) fn with_agent(mut self, provider: &Rc<Provider>, agent: &str) -> Self {
         self.integrations
             .push(Self::integration_for(provider, agent));
+        self
+    }
+
+    pub(super) fn with_files(mut self, files: Rc<dyn ExecutionFilesService>) -> Self {
+        self.files = Some(files);
         self
     }
 
@@ -117,7 +124,7 @@ impl Local {
                     ThinkingMode::Medium,
                     ThinkingMode::Ultra,
                 ],
-                supports_images: false,
+                supports_images: provider.supports_images.get(),
                 supports_project_path_update: provider.project_path_updates.get(),
                 requires_native_path_for_project_path_update: false,
                 supported_endpoint_protocols: if provider.endpoint_fixture.get() {
@@ -200,7 +207,7 @@ impl ExecutionRuntimeApi for Local {
                 .map(|agent| agent.descriptor.id.clone())
                 .collect(),
             services: ExecutorServices {
-                files: false,
+                files: self.files.is_some(),
                 git: false,
                 gh: false,
                 terminals: false,
@@ -241,7 +248,9 @@ impl ExecutionRuntimeApi for Local {
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
-        Err("No fixture Files service".into())
+        self.files
+            .clone()
+            .ok_or_else(|| "No fixture Files service".into())
     }
     async fn get_git_service(
         &self,
@@ -308,8 +317,9 @@ impl ExecutionProjectService for Project {
 
 #[derive(Default)]
 pub(super) struct Provider {
+    pub(super) supports_images: Cell<bool>,
     pub(super) endpoint_fixture: Cell<bool>,
-    pub(super) validated_endpoints: RefCell<Vec<AgentEndpointSelection>>,
+    pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
     agent_id: OnceCell<String>,
     pub(super) project_delay: Rc<Cell<std::time::Duration>>,
     pub(super) request_permission: Cell<bool>,
@@ -632,8 +642,9 @@ impl AgentEndpoints for Provider {
         selection: AgentEndpointSelection,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        assert!(options.unwrap().dispatch_deadline.is_some());
-        self.validated_endpoints.borrow_mut().push(selection);
+        self.validated_endpoints
+            .borrow_mut()
+            .push((selection, options.unwrap().dispatch_deadline));
         Ok(())
     }
 }

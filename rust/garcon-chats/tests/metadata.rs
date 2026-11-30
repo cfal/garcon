@@ -31,7 +31,9 @@ use garcon_contract::{
 };
 use garcon_js::{OptionalNullable, clock::ManualClock, date_parse::date_parse, json::Opaque};
 use garcon_ledger::{
-    contracts::{LedgerRowData, LedgerRowDraft, TranscriptViewId, transcript_view_id},
+    contracts::{
+        LedgerRowData, LedgerRowDraft, RunOrigin, RunOutcome, TranscriptViewId, transcript_view_id,
+    },
     store::{InitializeViewInput, StageViewInput, TranscriptLedgerStore},
 };
 use serde_json::json;
@@ -140,11 +142,13 @@ async fn registry(workspace: &Path) -> Rc<ChatRegistry> {
 struct Transcript {
     unavailable: Cell<bool>,
     replaced: Cell<bool>,
+    view_reads: Cell<usize>,
     previews: RefCell<Vec<ChatId>>,
 }
 
 impl MetadataTranscriptSource for Transcript {
     fn existing_view_id(&self, chat_id: &ChatId) -> Result<Option<String>, BoxError> {
+        self.view_reads.set(self.view_reads.get() + 1);
         if self.unavailable.get() {
             return Err(io::Error::other("unavailable view").into());
         }
@@ -573,6 +577,212 @@ impl MetadataOutcomeReader for OutcomeGate {
         }
         Ok(Some(ChatRunOutcome::Finished))
     }
+}
+
+fn commit_run_outcome(index: &MetadataIndex, chat: &ChatId, run: &str, outcome: ChatRunOutcome) {
+    index.begin_run_attempt(chat, run);
+    let attempt = index.capture_committed_outcome(chat, &view(chat.as_str()), run);
+    assert!(index.record_committed_outcome(attempt.as_ref(), outcome));
+}
+
+#[tokio::test]
+async fn serves_run_outcomes_from_memory_through_transcript_unavailability() {
+    LocalSet::new()
+        .run_until(async {
+            let root = workspace();
+            let registry = registry(root.path()).await;
+            let source = Rc::new(Transcript::default());
+            let index = MetadataIndex::open(registry, source.clone(), Default::default()).await;
+            let chat = id(LOCAL);
+            let before = source.view_reads.get();
+            assert_eq!(index.get_run_outcome(&chat), None);
+            assert_eq!(source.view_reads.get(), before);
+
+            commit_run_outcome(&index, &chat, "committed", ChatRunOutcome::Finished);
+            let reads = source.view_reads.get();
+            source.unavailable.set(true);
+            assert_eq!(index.get_run_outcome(&chat), Some(ChatRunOutcome::Finished));
+            index.invalidate_transcript_view(&chat);
+            assert_eq!(index.get_run_outcome(&chat), None);
+            assert_eq!(source.view_reads.get(), reads);
+            index.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retains_a_completed_result_through_output_until_new_input_is_accepted() {
+    LocalSet::new()
+        .run_until(async {
+            let root = workspace();
+            let registry = registry(root.path()).await;
+            let index =
+                MetadataIndex::open(registry, Rc::new(Transcript::default()), Default::default())
+                    .await;
+            let chat = id(LOCAL);
+            commit_run_outcome(&index, &chat, "committed", ChatRunOutcome::Finished);
+            index
+                .update_from_appended_messages(
+                    &chat,
+                    &view(LOCAL),
+                    &[assistant("Synthetic late output", LATE)],
+                    None,
+                )
+                .unwrap();
+            assert_eq!(index.get_run_outcome(&chat), Some(ChatRunOutcome::Finished));
+
+            index.clear_run_outcome(&chat, None);
+            assert_eq!(index.get_run_outcome(&chat), None);
+            let stale = index.capture_committed_outcome(&chat, "old-view", "committed");
+            assert!(!index.record_committed_outcome(stale.as_ref(), ChatRunOutcome::Failed));
+            assert_eq!(index.get_run_outcome(&chat), None);
+            index.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retains_a_pre_run_failure_before_startup_repair_validates_a_cold_preview() {
+    LocalSet::new()
+        .run_until(async {
+            let root = workspace();
+            let registry = registry(root.path()).await;
+            let path = root.path().join("chat-metadata.json");
+            let source = Rc::new(Transcript::default());
+            let open_options = || MetadataIndexOptions {
+                path: Some(path.clone()),
+                outcome_reader: Some(Rc::new(OutcomeGate {
+                    channels: RefCell::default(),
+                })),
+                ..Default::default()
+            };
+            let chat = id(REMOTE);
+            let before =
+                MetadataIndex::open(registry.clone(), source.clone(), open_options()).await;
+            before
+                .add_new_chat_metadata(&chat, "Synthetic cold input")
+                .unwrap();
+            before.flush().await.unwrap();
+            before.close().await;
+
+            let index = MetadataIndex::open(registry, source, open_options()).await;
+            assert!(index.get_chat_metadata(&chat).is_none());
+            assert!(
+                index.record_failed_attempt(
+                    index
+                        .capture_failure_attempt(&chat, Some("pre-run"))
+                        .as_ref()
+                )
+            );
+            assert_eq!(index.get_run_outcome(&chat), Some(ChatRunOutcome::Failed));
+            index.repair().await;
+            assert!(index.get_chat_metadata(&chat).is_some());
+            assert_eq!(index.get_run_outcome(&chat), Some(ChatRunOutcome::Failed));
+
+            index.clear_run_outcome(&chat, None);
+            index.repair().await;
+            assert_eq!(index.get_run_outcome(&chat), None);
+            index.close().await;
+            index.flush().await.unwrap();
+        })
+        .await;
+}
+
+struct LedgerOutcomeReader(Rc<TranscriptLedgerStore>);
+
+#[async_trait(?Send)]
+impl MetadataOutcomeReader for LedgerOutcomeReader {
+    async fn read_run_outcome(
+        &self,
+        chat: &ChatId,
+        view: &str,
+    ) -> Result<Option<ChatRunOutcome>, BoxError> {
+        self.0
+            .last_run_outcome(chat, &transcript_view_id(view)?)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn reconstructs_run_outcomes_from_the_ledger_not_the_persisted_preview() {
+    LocalSet::new()
+        .run_until(async {
+            for later_attempt in [false, true] {
+                let root = workspace();
+                let fixture = ClearPreviewFixture::new(root.path()).await;
+                let chat = id(LOCAL);
+                let index = fixture.open_index().await;
+                fixture.append(
+                    &index,
+                    &fixture.previous,
+                    user("Synthetic accepted input", EARLY),
+                );
+                fixture
+                    .ledger
+                    .append(
+                        &chat,
+                        &fixture.previous,
+                        &[LedgerRowDraft {
+                            at: LATE.into(),
+                            provider_meta: None,
+                            data: LedgerRowData::RunEnded {
+                                outcome: RunOutcome::Finished,
+                                origin: RunOrigin::Provider,
+                                error: None,
+                            },
+                        }],
+                    )
+                    .unwrap();
+                commit_run_outcome(&index, &chat, "committed-run", ChatRunOutcome::Finished);
+                assert!(
+                    !index.record_failed_attempt(
+                        index
+                            .capture_failure_attempt(&chat, Some("committed-run"))
+                            .as_ref()
+                    )
+                );
+                assert_eq!(index.get_run_outcome(&chat), Some(ChatRunOutcome::Finished));
+                if later_attempt {
+                    index.begin_run_attempt(&chat, "later-attempt");
+                    assert!(
+                        index.record_failed_attempt(
+                            index
+                                .capture_failure_attempt(&chat, Some("later-attempt"))
+                                .as_ref()
+                        )
+                    );
+                    assert_eq!(index.get_run_outcome(&chat), Some(ChatRunOutcome::Failed));
+                }
+
+                index.flush().await.unwrap();
+                index.close().await;
+                let bytes = tokio::fs::read(&fixture.path).await.unwrap();
+                let snapshot: serde_json::Value = garcon_js::json::from_slice(&bytes).unwrap();
+                let cached = snapshot["chats"][LOCAL].as_object().unwrap();
+                assert!(cached.contains_key("firstMessage"));
+                assert!(!cached.contains_key("lastRunOutcome"));
+
+                let reopened = MetadataIndex::open(
+                    fixture.registry.clone(),
+                    fixture.source.clone(),
+                    MetadataIndexOptions {
+                        path: Some(fixture.path.clone()),
+                        outcome_reader: Some(Rc::new(LedgerOutcomeReader(fixture.ledger.clone()))),
+                        ..Default::default()
+                    },
+                )
+                .await;
+                assert_eq!(reopened.get_run_outcome(&chat), None);
+                reopened.repair().await;
+                assert_eq!(
+                    reopened.get_run_outcome(&chat),
+                    Some(ChatRunOutcome::Finished)
+                );
+                reopened.close().await;
+                reopened.flush().await.unwrap();
+            }
+        })
+        .await;
 }
 
 #[tokio::test]

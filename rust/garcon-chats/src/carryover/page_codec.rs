@@ -104,7 +104,7 @@ fn encode_pages(
     let mut count = 0;
     for (index, message) in messages.into_iter().enumerate() {
         check_signal(signal)?;
-        let serialized = serde_json::to_vec(&message)?;
+        let serialized = garcon_js::json::to_vec(&message)?;
         if index != 0 {
             canonical_digest.update(b",");
         }

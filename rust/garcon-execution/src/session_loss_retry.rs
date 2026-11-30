@@ -40,3 +40,104 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::future::ready;
+
+    use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn repeats_a_step_only_after_its_executor_session_was_lost_at_most_three_times() {
+        let mut calls = 0;
+        let result = retry_after_session_loss(
+            || {
+                calls += 1;
+                ready(match calls {
+                    1 => Err(ExecutorSessionLostError::new(
+                        AgentDeliveryOutcome::Unknown,
+                        "Synthetic loss before the reply",
+                    )
+                    .into()),
+                    2 => Err(ExecutorSessionLostError::new(
+                        AgentDeliveryOutcome::NotDispatched,
+                        "Synthetic loss before sending",
+                    )
+                    .into()),
+                    _ => Ok("resolved"),
+                })
+            },
+            None,
+        )
+        .await;
+        assert_eq!(result.unwrap(), "resolved");
+        assert_eq!(calls, 3);
+
+        calls = 0;
+        let error = retry_after_session_loss::<(), _, _>(
+            || {
+                calls += 1;
+                ready(Err(ExecutorSessionLostError::new(
+                    AgentDeliveryOutcome::Unknown,
+                    format!("loss {calls}"),
+                )
+                .into()))
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.is::<ExecutorSessionLostError>());
+        assert_eq!(error.to_string(), "loss 3");
+        assert_eq!(calls, 3);
+    }
+
+    #[tokio::test]
+    async fn does_not_repeat_other_failures_or_a_cancelled_step() {
+        let mut calls = 0;
+        let error = retry_after_session_loss::<(), _, _>(
+            || {
+                calls += 1;
+                ready(Err(AgentCallError::new(
+                    AgentDeliveryOutcome::Unknown,
+                    "Synthetic unknown outcome on a live session",
+                )
+                .into()))
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.is::<AgentCallError>());
+        assert_eq!(
+            error.to_string(),
+            "Synthetic unknown outcome on a live session"
+        );
+        assert_eq!(calls, 1);
+
+        calls = 0;
+        let token = CancellationToken::new();
+        let signal = SessionLossRetrySignal {
+            token: &token,
+            reason: &|| "Synthetic stop".into(),
+        };
+        let error = retry_after_session_loss::<(), _, _>(
+            || {
+                calls += 1;
+                token.cancel();
+                ready(Err(ExecutorSessionLostError::new(
+                    AgentDeliveryOutcome::Unknown,
+                    "Synthetic loss after Stop",
+                )
+                .into()))
+            },
+            Some(signal),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Synthetic stop");
+        assert_eq!(calls, 1);
+    }
+}

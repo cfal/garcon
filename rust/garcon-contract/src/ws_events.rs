@@ -1,5 +1,8 @@
 //! Ports `common/ws-events.ts`.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashSet;
 
 use garcon_js::{Number, is_integer, json::Opaque};

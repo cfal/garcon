@@ -5,7 +5,8 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    errors::NamedError,
+    abort_signal::AbortSignal,
+    errors::{NamedError, SharedDiagnosticError, error_metadata},
     keyed_lock::LockAborted,
     log::{LogLevel, LogMethod, ScopedLogger, Sink},
 };
@@ -34,9 +35,12 @@ use garcon_execution::{
     title_generator::{RecentTitleIconSource, TitleGenerationSettings, TitleGenerator},
     types::ExecutionOperationResult,
 };
-use garcon_interface::errors::{
-    AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
-    agent_unsupported_single_query_thinking_mode,
+use garcon_interface::{
+    diagnostics::abort_error_with_message,
+    errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+        agent_unsupported_single_query_thinking_mode,
+    },
 };
 use garcon_js::json::Opaque;
 use serde_json::{Value, json};
@@ -612,7 +616,10 @@ async fn propagates_caller_cancellation_and_logs_metadata_only() {
             let fixture = refinement(json!({"customPrompt": "private template {{USER_PROMPT}}"}));
             fixture.holds_until_cancelled.set(true);
             let services = fixture.services();
-            let caller = tokio_util::sync::CancellationToken::new();
+            let caller = AbortSignal::new();
+            let reason = SharedDiagnosticError::from_diagnostic(abort_error_with_message(
+                "private cancellation detail",
+            ));
             let request = json!({"draft":"private draft sentinel","target":"prompt"});
             let logs = RefinementLogs::default();
             let logger = ScopedLogger::with_sink("prompt-refinement", LogLevel::Debug, &logs);
@@ -621,15 +628,16 @@ async fn propagates_caller_cancellation_and_logs_metadata_only() {
             assert!(futures::poll!(running.as_mut()).is_pending());
             assert!(fixture.prompt.borrow().is_some());
 
-            caller.cancel();
+            caller.abort(reason.clone());
 
             let error = running.await.unwrap_err();
-            assert_eq!(
-                garcon_base::errors::error_metadata(error.as_ref()).name,
-                "AbortError"
-            );
+            assert_eq!(error_metadata(error.as_ref()).name, "AbortError");
+            assert_eq!(error.to_string(), "private cancellation detail");
+            assert!(std::ptr::eq(
+                error.source().unwrap(),
+                std::error::Error::source(&reason).unwrap()
+            ));
             assert!(logs.0.borrow().is_empty(), "{:?}", logs.0.borrow());
-
             fixture.holds_until_cancelled.set(false);
             fixture.error.replace(Some(Box::new(std::io::Error::other(
                 "private provider detail",

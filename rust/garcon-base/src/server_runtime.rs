@@ -254,13 +254,21 @@ mod tests {
     use std::cell::RefCell;
 
     #[test]
-    fn advertises_a_contactable_address_but_logs_the_actual_bind_address() {
+    fn advertises_wildcard_listeners_through_loopback() {
         for address in ["0.0.0.0", "::", "[::]"] {
             assert_eq!(
                 advertised_server_url(address, 8123.0),
                 "http://127.0.0.1:8123"
             );
         }
+    }
+
+    #[test]
+    fn reports_the_actual_listener_address() {
+        assert_eq!(
+            listening_server_url("0.0.0.0", 8123.0),
+            "http://0.0.0.0:8123"
+        );
         assert_eq!(listening_server_url("::", 8123.0), "http://[::]:8123");
         assert_eq!(
             listening_server_url("localhost", 8123.0),
@@ -269,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_listener_readiness_and_warns_only_when_auth_is_disabled_outside_localhost() {
+    fn reports_readiness_and_warns_only_for_unauthenticated_non_localhost_listeners() {
         #[derive(Default)]
         struct Log(RefCell<Vec<(bool, String)>>);
         impl Logger for Log {
@@ -317,7 +325,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn publishes_private_runtime_state_and_only_the_owner_removes_it() {
+    async fn publishes_an_owner_only_descriptor_and_removes_its_own_instance() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().to_str().unwrap();
         let state =
@@ -329,6 +337,8 @@ mod tests {
         let bytes = fs::read(&result.file_path).await.unwrap();
         assert_eq!(bytes.last(), Some(&b'\n'));
         let json = json::from_slice::<Value>(&bytes).unwrap();
+        assert_eq!(json["instanceId"], state.identity.instance_id);
+        assert_eq!(json["localCapability"], state.local_capability);
         let keys: Vec<_> = json
             .as_object()
             .unwrap()
@@ -366,5 +376,58 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn does_not_remove_a_descriptor_replaced_by_another_instance() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().to_str().unwrap();
+        let clock = ManualClock::new(0);
+        let original = runtime_state_with_identity(path, &clock, Uuid::nil(), [0; 32]).unwrap();
+        let replacement =
+            runtime_state_with_identity(path, &clock, Uuid::from_u128(1), [1; 32]).unwrap();
+        let first = publish_server_runtime(&original, "http://127.0.0.1:4321", path)
+            .await
+            .unwrap();
+        publish_server_runtime(&replacement, "http://127.0.0.1:4321", path)
+            .await
+            .unwrap();
+        assert!(
+            !remove_server_runtime(&first.file_path, &original.identity.instance_id)
+                .await
+                .unwrap()
+        );
+        let bytes = fs::read(&first.file_path).await.unwrap();
+        assert_eq!(
+            json::from_slice::<Value>(&bytes).unwrap()["instanceId"],
+            replacement.identity.instance_id
+        );
+    }
+
+    #[tokio::test]
+    async fn publishes_at_the_config_root_independently_of_the_workspace_path() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = realpath(root.path()).await.unwrap();
+        let config = workspace.join("config");
+        fs::create_dir(&config).await.unwrap();
+        let workspace_text = workspace.to_str().unwrap();
+        let state =
+            runtime_state_with_identity(workspace_text, &ManualClock::new(0), Uuid::nil(), [0; 32])
+                .unwrap();
+        let result =
+            publish_server_runtime(&state, "http://127.0.0.1:4321", config.to_str().unwrap())
+                .await
+                .unwrap();
+        assert_eq!(
+            std::path::Path::new(&result.file_path),
+            config.join("runtime.json")
+        );
+        assert_eq!(result.descriptor.workspace_dir, workspace_text);
+        let bytes = fs::read(&result.file_path).await.unwrap();
+        assert_eq!(
+            json::from_slice::<Value>(&bytes).unwrap()["workspaceDir"],
+            workspace_text
+        );
+        assert!(!workspace.join("runtime.json").exists());
     }
 }

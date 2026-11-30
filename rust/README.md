@@ -775,10 +775,32 @@ bun rust/parity/cli.ts traces compare "$HOME/tmp/golden" "$HOME/tmp/run"
 
 The suite runner checks committed broadcast goldens under
 `rust/parity/suite-traces/<lane>/` for each selected file and stack. Record
-these with `traces record --broadcasts-only` and the matching execution lane;
-the projection retains each socket's broadcast payloads and its per-chat
-order of row, processing, and terminal events, without HTTP bodies or direct
-replies. Frames arriving on different sockets may interleave freely.
+these on the corresponding `--lane` with `traces record --broadcasts-only`.
+The record command defaults to Local and always uses the original stack.
+Remote recording requires an observed original worker launch. For the
+eight traced suites, record and compare the two remote lanes separately
+from their Local goldens:
+
+```bash
+suites=(
+  tests/server/chat-boards.test.ts tests/server/chat-lifecycle.test.ts
+  tests/server/claude-scripted-permissions.test.ts tests/server/claude-scripted-steer.test.ts
+  tests/server/fork-run.test.ts tests/server/queue-lifecycle.test.ts
+  tests/server/reconnect-transcript.test.ts tests/server/tickets.test.ts
+)
+for lane in controller-dials worker-dials; do
+  bun rust/parity/cli.ts traces record --lane "$lane" --broadcasts-only \
+    --out "rust/parity/suite-traces/$lane" --suite "${suites[@]}"
+done
+bun rust/parity/cli.ts suites --lanes controller-dials,worker-dials --require-traces \
+  --left original,original,original --right rust,rust,original "${suites[@]}"
+```
+
+`--require-traces` checks every selected lane and file for a golden before
+starting tests. The projection retains each socket's broadcast payloads and
+its per-chat order of row, processing, and terminal events, without HTTP
+bodies or direct replies. Frames arriving on different sockets may
+interleave freely.
 
 The projection leaves out the startup search status frame: the first
 `transcript-search-status` a socket receives, when it carries the empty v1
@@ -798,25 +820,30 @@ explicitly marked intermittent is still reported when it matches and does not
 count as equal. Exclusions
 and open regressions are counted separately in the same outcome report.
 
-To replay one trace on the Rust controller and see adjacent events on both
-sides of the first divergence:
+To replay one trace and see adjacent events on both sides of the first
+divergence:
 
 ```bash
-bun rust/parity/cli.ts traces replay --suite tests/server/chat-lifecycle.test.ts \
+bun rust/parity/cli.ts traces replay --lane worker-dials --stack rust,rust,original \
+  --suite tests/server/chat-lifecycle.test.ts \
   --test 'chat lifecycle > preserves provider context across direct turns'
 ```
 
 `--test` is the trace name: the describe path and the test joined by ` > `,
 with a parameterized title formatted as Bun's runner formats it, `$property`
 included. The replay applies the suite's known differences and exclusions,
-and selects exactly that test.
+and selects exactly that test. Without options it replays on the Rust
+controller and original worker and CLI on Local. For standalone
+`traces compare`, pass the lane of the recordings with `--lane` to select
+the matching exclusions.
 
 Recordings use two sequential runs with the pinned Bun and the original
 controller and worker; use `--runs <N>` to sample more. Review every printed
 wildcard. `rust/parity/trace-unstable.json` declares original nondeterminism by
-suite and either full test name or normalized chat ID (or `null`) and event
-type. A test declaration with a `path` excludes only that JSON path, not the
-whole test. Declarations include a reason and are counted separately. HTTP and
+lane, suite and either full test name or normalized chat ID (or `null`) and
+event type. A declaration without `lane` applies only to Local. A test
+declaration with a `path` excludes only that JSON path, not the whole test.
+Declarations include a reason and are counted separately. HTTP and
 reply structure and order otherwise block recording on change. Broadcast
 groups that disagree across recording runs are also reported and saved as
 exclusions in the golden, not replaced with wildcards. Comparison reports the

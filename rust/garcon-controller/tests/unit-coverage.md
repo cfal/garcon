@@ -2,7 +2,7 @@
 
 One row per original unit test file owned by `garcon-controller`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is
-`tests`, `recording`, `suite`, `partial`, `not applicable` or `unreviewed`; see
+`tests`, `recording`, `suite`, `not applicable` or `unreviewed`; see
 `rust/README.md`, "Unit coverage dispositions". Rust paths are relative to this
 crate unless they name another crate. A Rust test that ports an original title
 carries that title in snake case, with a parameterized title's placeholder

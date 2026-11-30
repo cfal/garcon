@@ -30,7 +30,61 @@ fn options() -> WorkspaceLeaseOptions {
 }
 
 #[tokio::test]
-async fn the_original_lease_excludes_rust_until_released() {
+async fn allows_distinct_workspaces_concurrently() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let left = root.path().join("left");
+            let right = root.path().join("right");
+            let left_lease = acquire_workspace_lease(&left, options()).await.unwrap();
+            let right_lease = acquire_workspace_lease(&right, options()).await.unwrap();
+            assert!(left.join(WORKSPACE_LOCK_NAME).is_dir());
+            assert!(right.join(WORKSPACE_LOCK_NAME).is_dir());
+            right_lease.release().await.unwrap();
+            assert!(left.join(WORKSPACE_LOCK_NAME).is_dir());
+            left_lease.release().await.unwrap();
+            assert!(!left.join(WORKSPACE_LOCK_NAME).exists());
+            assert!(!right.join(WORKSPACE_LOCK_NAME).exists());
+        })
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn recovers_a_stale_lease_after_the_owning_process_is_killed() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let workspace = root.path().join("workspace");
+            let mut child = original("hold", &workspace)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdout = BufReader::new(child.stdout.take().unwrap());
+            let mut ready = String::new();
+            stdout.read_line(&mut ready).await.unwrap();
+            assert_eq!(ready.trim_end(), "acquired");
+
+            child.kill().await.unwrap();
+            let lock = workspace.join(WORKSPACE_LOCK_NAME);
+            assert!(lock.is_dir());
+            // Ages the abandoned directory without waiting for a wall-clock timeout.
+            std::fs::File::open(&lock)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH)
+                .unwrap();
+            let lease = acquire_workspace_lease(&workspace, options())
+                .await
+                .unwrap();
+            lease.release().await.unwrap();
+            assert!(!lock.exists());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_a_second_owner_and_allows_acquisition_after_release() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -79,7 +133,7 @@ async fn the_original_lease_excludes_rust_until_released() {
 }
 
 #[tokio::test]
-async fn the_rust_lease_excludes_the_original_until_released_even_through_an_alias() {
+async fn canonicalizes_symlinked_workspace_paths() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -96,6 +150,10 @@ async fn the_rust_lease_excludes_the_original_until_released_even_through_an_ali
             #[cfg(not(unix))]
             let alias = workspace.clone();
             assert!(workspace.join(WORKSPACE_LOCK_NAME).is_dir());
+            assert!(matches!(
+                acquire_workspace_lease(&alias, options()).await,
+                Err(AcquireWorkspaceLeaseError::InUse(_))
+            ));
             let output = original("try", &alias).output().await.unwrap();
             assert!(
                 output.status.success(),

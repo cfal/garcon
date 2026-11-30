@@ -67,3 +67,8 @@ fn preview_preserves_the_original_field_order() {
         assert_eq!(serde_json::to_string(&result).unwrap(), fixture.expected);
     }
 }
+
+#[test]
+fn advertises_the_request_body_limit_used_by_the_routes() {
+    assert_eq!(CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES, 32 * 1024);
+}

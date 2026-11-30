@@ -147,3 +147,28 @@ pub fn normalize_stored_ticket_result(value: &Value) -> Result<Opaque, TicketVal
         Ok(())
     })
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ticket_commands::parse_ticket_mutation_payload;
+
+    #[test]
+    fn owner_keys_are_lossless_and_current_commands_reject_historical_or_mixed_owners() {
+        let username = " owner:original ";
+        let legacy = json!({"kind": "user", "username": username});
+        let current = json!({"kind": "user", "ownerKey": username});
+        assert_eq!(
+            json!(normalize_stored_ticket_owner(&legacy).unwrap()),
+            current
+        );
+        assert_eq!(
+            json!(parse_ticket_assignee_query(&format!("user:{username}")).unwrap()),
+            current
+        );
+        assert!(ticket_owner(&legacy).is_err());
+        let mut mixed = legacy.clone();
+        mixed["ownerKey"] = json!("other");
+        assert!(normalize_stored_ticket_owner(&mixed).is_err());
+        assert!(parse_ticket_mutation_payload(&json!({"action": "create", "input": {"title": "Synthetic", "project": "Project", "assignee": legacy}})).is_err());
+    }
+}

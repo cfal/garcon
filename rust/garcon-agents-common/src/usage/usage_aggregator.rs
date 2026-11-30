@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use garcon_base::event_loop::EventLoopSteps;
+use garcon_base::{abort_signal::AbortSignal, event_loop::EventLoopSteps};
 use garcon_contract::usage::{
     EMPTY_USAGE_CATEGORY_COST, MAX_USAGE_MODEL_NAME_LENGTH, UsageBucket, UsageCategoryCost,
     UsageDayFormatter, UsageReadRequest, UsageTokenTotals, usage_day_formatter,
@@ -13,7 +13,6 @@ use garcon_js::{
     Number, collation::Collation, date_parse::InvalidTimeZone, is_safe_integer, math_round, utf16,
 };
 use indexmap::IndexMap;
-use tokio_util::sync::CancellationToken;
 
 use super::{
     transcript_usage_scanner::check_abort,
@@ -133,7 +132,7 @@ impl UsageAggregator {
     pub async fn finish(
         &mut self,
         steps: &mut EventLoopSteps,
-        signal: Option<&CancellationToken>,
+        signal: Option<&AbortSignal>,
     ) -> ExecutorResult<UsageAggregation> {
         let mut buckets = IndexMap::<(String, String), MutableBucket>::new();
         let mut sessions = HashSet::new();

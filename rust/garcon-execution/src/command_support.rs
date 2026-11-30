@@ -2,6 +2,7 @@
 
 use std::{future::Future, rc::Rc};
 
+use futures::FutureExt;
 use garcon_base::{interactive_deadline::interactive_deadline_at, keyed_lock::KeyedLock};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
@@ -15,7 +16,9 @@ use garcon_contract::{
 };
 use garcon_js::trim;
 use garcon_ledger::{
-    contracts::LedgerRowData, store::TranscriptLedgerStore, view_reader::TranscriptViewAdoption,
+    contracts::{LedgerRow, LedgerRowData, TranscriptView, TranscriptViewId},
+    store::TranscriptLedgerStore,
+    view_reader::TranscriptViewAdoption,
 };
 use tokio_util::task::TaskTracker;
 
@@ -93,13 +96,16 @@ impl CommandSupport {
         let deadline = interactive_deadline_at((self.now)());
         let lock = self.chat_mutation_lock.clone();
         let keys: Vec<_> = chat_ids.iter().map(|id| format!("chat:{id}")).collect();
+        let mut operation = Box::pin(self.tasks.track_future(async move {
+            let keys: Vec<_> = keys.iter().map(String::as_str).collect();
+            lock.run_exclusive_many(&keys, || work(deadline)).await
+        }));
+        // Enter the FIFO lock on this turn, as KeyedPromiseLock does.
+        if let Some(result) = operation.as_mut().now_or_never() {
+            return result;
+        }
         // The operation keeps the lock through settlement after a request drops.
-        self.tasks
-            .spawn_local(async move {
-                let keys: Vec<_> = keys.iter().map(String::as_str).collect();
-                lock.run_exclusive_many(&keys, || work(deadline)).await
-            })
-            .await?
+        tokio::task::spawn_local(operation).await?
     }
 
     pub fn throw_recorded_execution_failure(
@@ -160,6 +166,30 @@ pub(crate) fn assert_question_reply(
     transcripts: &TranscriptLedgerStore,
     input: QuestionReplyInput<'_>,
 ) -> ExecutionOperationResult<()> {
+    assert_question_reply_with(
+        chats,
+        input,
+        |chat| transcripts.current_view(chat),
+        |chat| Ok(transcripts.high_watermark(chat)?.ordinal),
+        |chat, view, after, through, limit| {
+            transcripts.replay_rows(chat, view, after, through, limit)
+        },
+    )
+}
+
+fn assert_question_reply_with(
+    chats: &ChatRegistry,
+    input: QuestionReplyInput<'_>,
+    current_view: impl FnOnce(&str) -> ExecutionOperationResult<Option<TranscriptView>>,
+    high_watermark: impl FnOnce(&str) -> ExecutionOperationResult<u64>,
+    replay_rows: impl FnOnce(
+        &str,
+        &TranscriptViewId,
+        u64,
+        u64,
+        u64,
+    ) -> ExecutionOperationResult<Vec<LedgerRow>>,
+) -> ExecutionOperationResult<()> {
     let Some(reply) = input.reply else {
         return Ok(());
     };
@@ -182,7 +212,7 @@ pub(crate) fn assert_question_reply(
             400,
         )
     };
-    let view = transcripts.current_view(chat_id)?;
+    let view = current_view(chat_id)?;
     let (Some(source), Some(view)) = (reply.source.as_ref(), view) else {
         return Err(invalid_source().into());
     };
@@ -190,12 +220,12 @@ pub(crate) fn assert_question_reply(
         || source.transcript_view_id != input.transcript_view_id
         || view.view_id.as_str() != source.transcript_view_id
         || source.ordinal < view.content_start_ordinal
-        || source.ordinal > transcripts.high_watermark(chat_id)?.ordinal
+        || source.ordinal > high_watermark(chat_id)?
         || input.content != async_question_reply_text(reply)
     {
         return Err(invalid_source().into());
     }
-    let rows = transcripts.replay_rows(
+    let rows = replay_rows(
         chat_id,
         &view.view_id,
         source.ordinal.saturating_sub(1),
@@ -221,6 +251,9 @@ pub(crate) fn assert_question_reply(
     )
     .into())
 }
+
+#[cfg(test)]
+mod question_reply_tests;
 
 pub(crate) fn require_request_id(value: &str) -> Result<&str, CommandValidationError> {
     require_bounded_id(value, "clientRequestId", COMMAND_CORRELATION_ID_MAX_BYTES)
