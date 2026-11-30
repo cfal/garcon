@@ -398,6 +398,9 @@ async fn a_start_in_flight_when_the_link_drops_keeps_running_and_stop_reaches_it
 async fn stop_after_lost_reply(during_gap: bool) {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
+        let mut starts = fixture
+            .from_controller
+            .observe("request", "execution.start");
         let mut setup = fixture.from_worker.hold("result", "executor.describe");
         let mut lost = fixture
             .from_worker
@@ -405,6 +408,7 @@ async fn stop_after_lost_reply(during_gap: bool) {
         let mut aborted = fixture.from_worker.observe("result", "execution.abort");
         turns.start(start_options()).await.unwrap();
         let old = lost.recv().await.unwrap();
+        assert_eq!(starts.recv().await.unwrap().session.id, old.session.id);
         let description = setup.recv().await.unwrap();
         drop(setup);
         assert!(turns.running());
@@ -421,6 +425,10 @@ async fn stop_after_lost_reply(during_gap: bool) {
         }
         aborted.recv().await.unwrap();
         fixture.round_trip().await;
+        assert!(
+            starts.try_recv().is_err(),
+            "a worker that had started the turn received a second launch"
+        );
         assert_eq!(fixture.provider.launches.get(), 1);
         assert_eq!(fixture.provider.aborts.get(), 1);
         assert_interrupted(&turns);
@@ -483,16 +491,29 @@ async fn a_start_lost_as_it_is_sent_runs_once_after_the_executor_reconnects_and_
             .from_controller
             .disconnect_once("request", "execution.start");
         let mut setup = fixture.from_worker.hold("result", "executor.describe");
+        let mut resuming = fixture.from_worker.hold("result", "producers.resume");
         let mut abort = fixture.from_worker.observe("result", "execution.abort");
         turns.start(start_options()).await.unwrap();
         let old = lost.recv().await.unwrap();
         let description = setup.recv().await.unwrap();
         drop(setup);
+        let run = turns.run_id();
+        let first = sent.recv().await.unwrap();
+        assert_eq!(first.session.id, old.session.id);
+        assert_eq!(first.body["request"]["runId"], run);
         assert!(turns.running());
         assert_eq!(fixture.provider.launches.get(), 0);
         description.release();
+        let report = resuming.recv().await.unwrap();
+        let binding = &first.body["request"]["producerBinding"]["id"];
+        let state = report.body["value"]["resumed"].as_array().unwrap().iter()
+            .find(|state| &state["bindingId"] == binding).expect("resume report for the original binding");
+        assert!(state["launch"].is_null());
+        assert!(!state["receivedRunIds"].as_array().unwrap().contains(&json!(run)));
+        assert!(sent.try_recv().is_err(), "the new session resent a launch before nonreceipt was proved");
+        assert_eq!(fixture.provider.launches.get(), 0);
+        report.release();
         fixture.ready_after(Some(&old.session.id)).await;
-        let first = sent.recv().await.unwrap();
         let second = sent.recv().await.unwrap();
         assert_eq!(first.body["request"], second.body["request"]);
         assert_ne!(first.session.id, second.session.id);
