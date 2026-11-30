@@ -12,6 +12,7 @@ use garcon_contract::chat_search::{
     compile_chat_search_query,
 };
 use garcon_js::{Number, clock::ManualClock};
+use serde_json::json;
 use tokio::{
     sync::{mpsc, oneshot},
     task::LocalSet,
@@ -40,25 +41,22 @@ const OTHER: &str = "0000000000000002";
 const VIEW: &str = "synthetic-view";
 
 #[derive(Default)]
-pub(super) struct Logs(RefCell<Vec<String>>, RefCell<Option<[f64; 3]>>);
+pub(super) struct Logs(
+    RefCell<Vec<String>>,
+    RefCell<Vec<(String, IndexMap<String, Opaque>)>>,
+);
 
 impl AgentLogger for Logs {
     fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
     fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
     fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-    fn warn(&self, _: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        if let Some(code) = fields
-            .and_then(|fields| fields.get("code"))
-            .and_then(|code| code.as_str())
+    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        if let Some(fields) = fields
+            && let Some(code) = fields.get("code").and_then(|code| code.as_str())
         {
             self.0.borrow_mut().push(code.into());
-            if code == "SEARCH_TIMEOUT"
-                && let Some(fields) = fields
-            {
-                self.1.replace(Some(
-                    ["clauseCount", "phraseClauseCount", "literalClauseCount"]
-                        .map(|key| fields[key].as_f64().unwrap()),
-                ));
+            if code == "SEARCH_TIMEOUT" {
+                self.1.borrow_mut().push((message.into(), fields.clone()));
             }
         }
     }
@@ -1104,7 +1102,9 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
             scope.complete().unwrap();
             eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
             let mut request = search_request(CHAT, 20, &signal);
-            request.search.query = compile_chat_search_query("\"marker\" #731", None);
+            let private_query = "syntheticquerysentinel phrase";
+            request.search.query =
+                compile_chat_search_query(&format!("\"{private_query}\" #731"), None);
             tokio::time::pause();
             let mut stalled = std::pin::pin!(service.search(request));
             tokio::select! { biased;
@@ -1115,7 +1115,31 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
             assert_eq!(stalled.await.unwrap_err().to_string(), "SEARCH_TIMEOUT");
             tokio::time::resume();
             assert_eq!(service.query_stats().timed_out, 1);
-            assert_eq!(*logs.1.borrow(), Some([2.0, 1.0, 1.0]));
+            {
+                let warnings = logs.1.borrow();
+                let [(message, fields)] = warnings.as_slice() else {
+                    panic!("expected one timeout diagnostic, got {warnings:?}");
+                };
+                assert_eq!(message, "Transcript search query timeout");
+                let mut fields = fields.clone();
+                for key in ["admissionMs", "framingMs", "executeMs"] {
+                    assert!(
+                        fields
+                            .shift_remove(key)
+                            .and_then(|value| value.as_f64())
+                            .is_some_and(|ms| ms.is_finite() && ms >= 0.0),
+                        "{key}"
+                    );
+                }
+                assert_eq!(
+                    serde_json::to_value(fields).unwrap(),
+                    json!({
+                        "code":"SEARCH_TIMEOUT", "allowedChatCount":1, "clauseCount":2,
+                        "phraseClauseCount":1, "literalClauseCount":1,
+                        "order":"relevance", "offset":0, "limit":20,
+                    })
+                );
+            }
             let [first, peer] = &service.readers.slots;
             assert!(first.worker.worker().is_none());
             assert_eq!(peer.worker.worker().unwrap().epoch(), 1);

@@ -77,6 +77,7 @@ fn queue_mutation() -> QueueEntryMutationResult {
 
 fn queue_entry() -> StoredQueueEntry {
     StoredQueueEntry {
+        raw_content: None,
         id: ENTRY.into(),
         content: "queued guidance".into(),
         kind: QueueEntryKind::Steer,
@@ -562,6 +563,7 @@ pub async fn trace(spec: &Value) -> Value {
         "enqueue" => outcome(
             handler
                 .enqueue(AcceptedQueueCreate {
+                    raw_content: None,
                     command: queue_command(),
                     content: "new work".into(),
                     images: Vec::new(),
@@ -577,6 +579,7 @@ pub async fn trace(spec: &Value) -> Value {
         "replace" => outcome(
             handler
                 .replace(AcceptedQueueReplace {
+                    raw_content: None,
                     command: queue_command(),
                     content: "new work".into(),
                     expected_revision: 2,

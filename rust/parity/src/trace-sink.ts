@@ -4,7 +4,10 @@ import { parseTerminalStreamServerMessage, terminalIdForMessage } from '../../..
 import { contractHeaders, decodeBody, textOrBytes, type CapturedBody } from './capture.js';
 import { normalizeBody, normalizeValue, type Normalization } from './normalize.js';
 import { currentTraceTest, type TraceTest } from './trace-context.js';
-import type { FixtureAliasKind, FixtureTraceAlias } from './trace-literals.js';
+import {
+  aliasCodexReadlineEchoes, aliasOpenCodePermissionIds, CODEX_READLINE_MARKER, OPENCODE_PERMISSIONS_SUITE, traceId,
+  type FixtureAliasKind, type FixtureTraceAlias,
+} from './trace-literals.js';
 import { traceGroup } from './trace-unstable.js';
 import { isObject, type Json } from './wildcard.js';
 
@@ -31,48 +34,46 @@ const FIXTURE_PATH = /(?:\/[^/\s"'\\?&=#]+)*\/garcon-[\w-]+-[a-zA-Z0-9]{6}\b/g;
 const LOOPBACK = /\b(https?|wss?):\/\/(?:127\.0\.0\.1|localhost):(\d+)\b/g;
 const CHAT_ID = /\b\d{16}\b/g;
 const FIXTURE_PROVIDER = /\bintegration_fake_[a-z0-9_]+_[0-9a-f]{6}\b/g;
-const SCRIPTED_MARKER = /(SCRIPTED_(?:CLAUDE|CODEX|OPENCODE_(?:COMPACTION|PERMISSION)|PI_(?:INTERRUPT|STEER_STOP))_[A-Z_]+)_[0-9a-f]{32}\b/g;
+const SCRIPTED_MARKER = /(SCRIPTED_(?:CODEX|OPENCODE_PERMISSION|PI_(?:INTERRUPT|STEER_STOP))_[A-Z_]+)_[0-9a-f]{32}\b/g;
+const LEGACY_SCRIPTED_MARKER = /(SCRIPTED_(?:CLAUDE|OPENCODE_COMPACTION)_[A-Z_]+)_[0-9a-f]{32}\b/g;
 const REPLY_TYPES = new Set([
   'chat-subscribed', 'chat-reload-progress', 'chat-reloaded', 'client-request-error', 'reconnect-state', 'ws-pong',
 ]);
 
-function dynamicValue(test: TraceTest, kind: string, id: string): string {
-  const key = `${kind}:${id}`;
-  const known = test.ids.get(key);
-  if (known) return known;
-  const placeholder = `{{${kind}${[...test.ids.keys()].filter((entry) => entry.startsWith(`${kind}:`)).length + 1}}}`;
-  test.ids.set(key, placeholder);
-  return placeholder;
-}
-
 export function aliasTraceFixture(kind: FixtureAliasKind, literal: string, ...otherForms: string[]): void {
   const test = currentTraceTest();
   if (!test || !literal) return;
-  const replacement = dynamicValue(test, kind, literal);
   for (const form of [literal, ...otherForms]) {
-    test.fixtureAliases.set(form, { kind, literal: form, replacement });
+    test.fixtureAliases.set(form, { kind, literal: form, replacement: traceId(test.ids, kind, form) });
   }
 }
 
-function traceNormalization(test: TraceTest, value: Json, origin: string, token: string | null, now: Date): Normalization {
+export function registerCodexReadlineMarker(marker: string): void {
+  if (CODEX_READLINE_MARKER.test(marker)) currentTraceTest()?.readlineMarkers.add(marker);
+}
+
+function traceNormalization(test: TraceTest, value: Json, origin: string, token: string | null, now: Date, fixtureDay?: string): Normalization {
   const text = JSON.stringify(value);
   const carried = new Map<string, string>([[origin, '{{origin}}']]);
   if (token) carried.set(token, '{{token}}');
   for (const [path] of text.matchAll(FIXTURE_PATH)) {
-    const name = dynamicValue(test, 'fixture', path);
+    const name = traceId(test.ids, 'fixture', path);
     carried.set(path, name);
     carried.set(encodeURIComponent(path), name);
   }
   for (const [url, protocol, port] of text.matchAll(LOOPBACK)) {
-    if (url !== origin) carried.set(url, `${protocol}://{{loopback}}:${dynamicValue(test, 'port', port)}`);
+    if (url !== origin) carried.set(url, `${protocol}://{{loopback}}:${traceId(test.ids, 'port', port)}`);
   }
   for (const [id] of text.matchAll(CHAT_ID)) {
-    if (Math.abs(Number(id) / 1000 - now.getTime()) < 3_600_000) carried.set(id, dynamicValue(test, 'chatId', id));
+    if (Math.abs(Number(id) / 1000 - now.getTime()) < 3_600_000) carried.set(id, traceId(test.ids, 'chatId', id));
   }
-  for (const [id] of text.matchAll(FIXTURE_PROVIDER)) carried.set(id, dynamicValue(test, 'providerId', id));
-  for (const [marker, label] of text.matchAll(SCRIPTED_MARKER)) carried.set(marker, `${label}_{{marker}}`);
+  for (const [id] of text.matchAll(FIXTURE_PROVIDER)) carried.set(id, traceId(test.ids, 'providerId', id));
+  for (const [marker, label] of text.matchAll(SCRIPTED_MARKER)) carried.set(marker, `${label}_${traceId(test.ids, 'marker', marker)}`);
+  for (const [marker, label] of text.matchAll(LEGACY_SCRIPTED_MARKER)) carried.set(marker, `${label}_{{marker}}`);
   const localDay = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
-  const days = [...new Set([now.toISOString().slice(0, 10), localDay])].map((day) => [day, '{{today}}'] as const);
+  const observedDays = new Set([now.toISOString().slice(0, 10), localDay]);
+  if (fixtureDay) observedDays.add(fixtureDay);
+  const days = [...observedDays].map((day) => [day, '{{today}}'] as const);
   return { carried: [...carried].sort(([left], [right]) => right.length - left.length), days, fixtureAliases: [...test.fixtureAliases.values()] };
 }
 
@@ -86,9 +87,9 @@ function normalizeTerminalBroadcast(test: TraceTest, raw: Json, normalized: Json
   const terminalId = terminalIdForMessage(frame);
   if (terminalId) {
     const owner = isObject(normalized.terminal) ? normalized.terminal : normalized;
-    owner.terminalId = dynamicValue(test, 'terminalId', terminalId);
+    owner.terminalId = traceId(test.ids, 'terminalId', terminalId);
   }
-  if (frame.attachmentId) normalized.attachmentId = dynamicValue(test, 'attachmentId', frame.attachmentId);
+  if (frame.attachmentId) normalized.attachmentId = traceId(test.ids, 'attachmentId', frame.attachmentId);
   if (frame.type === 'terminal-output') normalized.data = frame.data;
   if (frame.type === 'terminal-attached' && Array.isArray(normalized.replay)) {
     for (const [index, chunk] of normalized.replay.entries()) {
@@ -99,6 +100,7 @@ function normalizeTerminalBroadcast(test: TraceTest, raw: Json, normalized: Json
 
 export class ClientTrace {
   readonly #requestTests = new Map<string, TraceTest>();
+  readonly #fixtureDate?: Intl.DateTimeFormat;
   #socketTest: TraceTest | undefined;
   #socket = Symbol();
   #afterControllerRestart = false;
@@ -108,7 +110,14 @@ export class ClientTrace {
     private readonly origin: string,
     private readonly token: string | null,
     private readonly redact: (value: Json) => Json,
-  ) {}
+    fixtureTimeZone?: string,
+  ) {
+    if (fixtureTimeZone) {
+      this.#fixtureDate = new Intl.DateTimeFormat('en-CA', {
+        timeZone: fixtureTimeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      });
+    }
+  }
 
   async http(url: URL, init: RequestInit, headers: Headers, send: (init: RequestInit) => Promise<Response>): Promise<Response> {
     const test = currentTraceTest();
@@ -137,7 +146,8 @@ export class ClientTrace {
         headers: contractHeaders(result.headers),
       };
       test.writes[order] = () => {
-        const extra = traceNormalization(test, { ...payload, requestBody, body, query: [...url.searchParams.values()] }, this.origin, this.token, now);
+        const extra = traceNormalization(test, { ...payload, requestBody, body, query: [...url.searchParams.values()] },
+          this.origin, this.token, now, this.#fixtureDate?.format(now));
         write(this.directory, test, {
           order,
           stream: 'http',
@@ -185,8 +195,10 @@ export class ClientTrace {
     const socket = this.#socketId(test);
     const afterControllerRestart = this.#afterControllerRestart;
     test.writes[order] = () => {
-      const extra = traceNormalization(test, raw, this.origin, this.token, now);
+      const extra = traceNormalization(test, raw, this.origin, this.token, now, this.#fixtureDate?.format(now));
       const value = normalizeValue(raw, extra);
+      if (!replyTest && test.suite === OPENCODE_PERMISSIONS_SUITE) aliasOpenCodePermissionIds(value, test.ids);
+      if (!replyTest && test.readlineMarkers.size) aliasCodexReadlineEchoes(value, test.readlineMarkers, test.ids);
       if (!replyTest && type.startsWith('terminal-')) normalizeTerminalBroadcast(test, raw, value);
       const normalizedChat = chatId === null ? null : normalizeValue(chatId, extra) as string;
       write(this.directory, test, replyTest

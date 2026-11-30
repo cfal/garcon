@@ -43,7 +43,6 @@ describe('scripted Codex interrupt lifecycle', () => {
   test('stops an active command and preserves later delivery', async () => {
     if (!environment) throw new Error('Scripted Codex environment was not initialized.');
     const testEnvironment = environment;
-    const stoppedReply = marker('SHOULD_NOT_COMPLETE');
     const recoveryReply = marker('RECOVERY_REPLY');
     const stoppedPrompt = marker('STOPPED_PROMPT');
     const recoveryPrompt = marker('RECOVERY_PROMPT');
@@ -63,8 +62,9 @@ describe('scripted Codex interrupt lifecycle', () => {
       if (!active.turnId) throw new Error('Codex start response omitted its turn id.');
       await waitForFile(join(fixture.dirs.project, startedFile));
       const nativePath = await waitForNativeSessionPath(fixture.dirs, chatId);
-      await appendNativeOnlyTool(nativePath, nativeOnlyTool);
-      expect(JSON.stringify((await fixture.client.getMessages(chatId)).messages)).not.toContain(nativeOnlyTool);
+      const beforeNativeWrite = await fixture.client.getMessages(chatId);
+      const nativeOnlyCallId = await appendNativeOnlyTool(nativePath, nativeOnlyTool);
+      expect(await fixture.client.getMessages(chatId)).toEqual(beforeNativeWrite);
       const ledger = codexLedgerPath(fixture.dirs.workspace, chatId);
       expect(readCodexLedger(ledger).filter(row => row.kind === 'run-ended')).toEqual([]);
 
@@ -94,8 +94,11 @@ describe('scripted Codex interrupt lifecycle', () => {
       expect(codexRowValue(stoppedRows[0]!)).toMatchObject({ outcome: 'interrupted', origin: 'core' });
       expect((await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() })).outcome).toBe('already-idle');
       expect(readCodexLedger(ledger).filter(row => row.kind === 'run-ended')).toEqual(stoppedRows);
-      expect(assistantContents((await fixture.client.getMessages(chatId)).messages).join('\n'))
-        .not.toContain(stoppedReply);
+      const afterStop = await fixture.client.getMessages(chatId);
+      expect(afterStop.chatId).toBe(chatId);
+      expect(afterStop.transcriptViewId).toBe(beforeNativeWrite.transcriptViewId);
+      expect(afterStop.messages.filter(row => row.message.type === 'assistant-message').map(row => row.ordinal))
+        .toEqual([]);
 
       const recoveryCommandMarker = marker('RECOVERY_COMMAND');
       const recoveryCommand = `printf ${JSON.stringify(recoveryCommandMarker)}`;
@@ -105,46 +108,77 @@ describe('scripted Codex interrupt lifecycle', () => {
       )]);
       testEnvironment.model.scriptTurn([codexAssistantMessage(recoveryReply)]);
       const recoveryCursor = fixture.client.markEvents();
-      const recovery = await fixture.client.runChat(liveCodexRunRequest({
+      const recoveryRequest = liveCodexRunRequest({
         chatId,
         command: recoveryPrompt,
         permissionMode: 'bypassPermissions',
-      }));
-      await waitForVisibleResponse({
-        fixture,
-        chatId,
-        turnId: recovery.turnId,
-        marker: recoveryReply,
-        afterIndex: recoveryCursor,
       });
-      const liveMessages = fixture.client.eventsSince(recoveryCursor).flatMap((event) =>
-        event.type === 'chat-messages'
-          && event.chatId === chatId
-          ? event.messages
-          : []);
-      expect(assistantContents(liveMessages).filter((content) => content === recoveryReply))
-        .toEqual([recoveryReply]);
-      const liveRecoveryCommands = messagesOfType(liveMessages, 'bash-tool-use')
-        .filter((message) => message.command.includes(recoveryCommandMarker));
-      expect(liveRecoveryCommands).toHaveLength(1);
-      expect(
-        messagesOfType(liveMessages, 'tool-result')
-          .filter((message) => message.toolId === liveRecoveryCommands[0]?.toolId),
-      ).toHaveLength(1);
+      const recovery = await fixture.client.runChat(recoveryRequest);
+      expect((await fixture.client.waitForTurnTerminal(chatId, recovery.turnId, {
+        afterIndex: recoveryCursor,
+        timeoutMs: LIVE_TURN_TIMEOUT_MS,
+      })).type).toBe('agent-run-finished');
+      const committed = readCodexLedger(ledger);
+      const recoveryInputs = committed.filter(row => row.clientMessageId === recoveryRequest.clientMessageId);
+      expect(recoveryInputs).toHaveLength(1);
+      const inputOrdinal = recoveryInputs[0]!.ordinal;
+      const output = committed.filter(row => row.kind === 'provider-row' && row.ordinal > inputOrdinal);
+      const recoveryTools = output.map(codexRowValue).filter(message =>
+        message.type === 'bash-tool-use' && message.toolId !== 'call_stopped',
+      );
+      expect(recoveryTools).toHaveLength(1);
+      const tool = recoveryTools[0]!;
+      expect(typeof tool.toolId).toBe('string');
+      expect(tool.command).toEqual(expect.stringContaining(recoveryCommandMarker));
+      const belongsToRecovery = (type: unknown, toolId: unknown) =>
+        type === 'assistant-message'
+        || (type === 'bash-tool-use' && toolId !== 'call_stopped')
+        || (type === 'tool-result' && toolId === tool.toolId);
+      const recoveryRows = output.filter(row => {
+        const { type, toolId } = codexRowValue(row);
+        return belongsToRecovery(type, toolId);
+      });
+      expect(recoveryRows.map(row => codexRowValue(row).type))
+        .toEqual(['bash-tool-use', 'tool-result', 'assistant-message']);
+      expect(codexRowValue(recoveryRows[2]!).content).toBe(recoveryReply);
 
-      const messages = (await fixture.client.getMessages(chatId)).messages;
-      expect(JSON.stringify(fixture.client.eventsSince(stopCursor))).not.toContain(nativeOnlyTool);
-      expect(JSON.stringify(messages)).not.toContain(nativeOnlyTool);
-      expect(assistantContents(messages).filter((content) => content === recoveryReply))
-        .toEqual([recoveryReply]);
-      const recoveryCommands = messagesOfType(messages, 'bash-tool-use')
-        .filter((message) => message.command.includes(recoveryCommandMarker));
-      expect(recoveryCommands).toHaveLength(1);
-      expect(
-        messagesOfType(messages, 'tool-result')
-          .filter((message) => message.toolId === recoveryCommands[0]?.toolId),
-      ).toHaveLength(1);
-      const finalTerminals = readCodexLedger(ledger).filter(row => row.kind === 'run-ended');
+      const page = await fixture.client.getMessages(chatId);
+      const address = (viewId: string, ordinal: number) => ({ chatId, viewId, ordinal });
+      const expected = recoveryRows.map(row => address(page.transcriptViewId, row.ordinal));
+      const addressedRows = (viewId: string, rows: Readonly<typeof page.messages>) =>
+        rows.filter(({ ordinal, message }) => ordinal > inputOrdinal
+          && belongsToRecovery(message.type, 'toolId' in message ? message.toolId : undefined))
+          .map(({ ordinal, message }) => ({ address: address(viewId, ordinal), message }));
+      const served = addressedRows(page.transcriptViewId, page.messages);
+      expect(served.map(row => row.address)).toEqual(expected);
+      expect(served.map(row => row.message)).toMatchObject([
+        { type: 'bash-tool-use', toolId: tool.toolId, command: tool.command },
+        { type: 'tool-result', toolId: tool.toolId },
+        { type: 'assistant-message', content: recoveryReply },
+      ]);
+      expect(fixture.client.eventsSince(recoveryCursor).flatMap(event =>
+        event.type === 'chat-messages' && event.chatId === chatId
+          ? addressedRows(event.transcriptViewId, event.messages)
+          : [],
+      )).toEqual(served);
+      expect(page.transcriptViewId).toBe(beforeNativeWrite.transcriptViewId);
+      const storedTools = committed.flatMap(row => {
+        if (row.kind !== 'provider-row') return [];
+        const { type, toolId } = codexRowValue(row);
+        return typeof toolId === 'string' && typeof type === 'string'
+          ? [{ address: address(page.transcriptViewId, row.ordinal), type, toolId }] : [];
+      });
+      expect(storedTools.filter(row => row.toolId === nativeOnlyCallId)).toEqual([]);
+      const toolRows = (view: string, rows: Readonly<typeof page.messages>): typeof storedTools => rows.flatMap(({ ordinal, message }) =>
+        'toolId' in message ? [{ address: address(view, ordinal), type: message.type, toolId: message.toolId }] : [],
+      );
+      expect(toolRows(page.transcriptViewId, page.messages)).toEqual(storedTools);
+      const liveTools = fixture.client.eventsSince(stopCursor).flatMap(event =>
+        event.type === 'chat-messages' && event.chatId === chatId
+          ? toolRows(event.transcriptViewId, event.messages) : [],
+      );
+      expect(liveTools).toEqual(storedTools.filter(row => row.address.ordinal > beforeNativeWrite.lastOrdinal));
+      const finalTerminals = committed.filter(row => row.kind === 'run-ended');
       expect(finalTerminals).toHaveLength(2);
       expect(finalTerminals[0]).toEqual(stoppedRows[0]);
       testEnvironment.model.assertSettled();
@@ -265,7 +299,7 @@ async function waitForNativeSessionPath(
   });
 }
 
-async function appendNativeOnlyTool(nativePath: string, markerText: string): Promise<void> {
+async function appendNativeOnlyTool(nativePath: string, markerText: string): Promise<string> {
   const timestamp = new Date().toISOString();
   const callId = `native-only-${crypto.randomUUID()}`;
   await appendFile(nativePath, [
@@ -286,6 +320,7 @@ async function appendNativeOnlyTool(nativePath: string, markerText: string): Pro
     }),
     '',
   ].join('\n'));
+  return callId;
 }
 
 async function rewriteHistoryModeAsLegacy(nativePath: string): Promise<void> {

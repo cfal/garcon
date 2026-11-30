@@ -446,6 +446,7 @@ pub struct AcceptedDirectOperation {
 pub struct AcceptedQueueCreate {
     pub command: AcceptedExecutionCommand<String>,
     pub content: String,
+    pub raw_content: Option<String>,
     pub images: Vec<AgentCommandImage>,
     pub client_message_id: String,
     pub transcript_view_id: String,
@@ -457,6 +458,7 @@ pub struct AcceptedQueueCreate {
 pub struct AcceptedQueueReplace {
     pub command: AcceptedExecutionCommand<String>,
     pub content: String,
+    pub raw_content: Option<String>,
     pub expected_revision: u64,
     pub settlement: Rc<dyn CommandSettlementPort>,
 }

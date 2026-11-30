@@ -3,6 +3,27 @@
   "lanes": {
     "local": [
       {
+        "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
+        "test": "refuses an ill-formed Shell queue create before execution",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][12].type",
+        "expected": "\"agent-run-failed\"",
+        "actual": "\"chat-processing-updated\""
+      },
+      {
+        "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
+        "test": "refuses an ill-formed Shell queue edit before execution",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][12].type",
+        "expected": "\"agent-run-failed\"",
+        "actual": "\"chat-processing-updated\""
+      },
+      {
+        "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
+        "test": "refuses persisted ill-formed Shell schedules after controller restart",
+        "path": "$.broadcastOrder[\"2\"][\"{{chatId2}}\"][12].type",
+        "expected": "\"agent-run-failed\"",
+        "actual": "\"chat-processing-updated\""
+      },
+      {
         "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
         "test": "transcript search v9 availability > [TLV5-SEARCH.06-SERVER-01] startup prunes only absent registry chats without rewriting live frontiers",
         "path": "$.broadcasts[\"[null,\\\"transcript-search-status\\\"]\"][\"2\"]",
@@ -10,37 +31,7 @@
         "actual": "[{\"status\":{\"version\":1,\"phase\":\"ready\",\"chats\":{\"total\":2,\"indexed\":2,\"pending\":0,\"failed\":0,\"unindexed\":0},\"queuedJ..."
       }
     ],
-    "controller-dials": [
-      {
-        "suite": "integration-tests/tests/server/api-provider-assignments.test.ts",
-        "test": "provider grants survive restart and fence every new admission (remote-controller-dials)",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][4].resendCandidates",
-        "expected": "0 items",
-        "actual": "1 items: [{\"ordinal\":5,\"content\":\"Synthetic blocked resume\",\"attachmentNames\":[]}]"
-      },
-      {
-        "suite": "integration-tests/tests/server/executor-restart.test.ts",
-        "test": "controller restart keeps native work alive without replay or overlapping turns (remote-controller-dials)",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-activity-updated\\\"]\"][\"2\"][2].activityStatus",
-        "expected": "\"error\"",
-        "actual": "\"working\""
-      }
-    ],
-    "worker-dials": [
-      {
-        "suite": "integration-tests/tests/server/api-provider-assignments.test.ts",
-        "test": "provider grants survive restart and fence every new admission (remote-executor-dials)",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][4].resendCandidates",
-        "expected": "0 items",
-        "actual": "1 items: [{\"ordinal\":5,\"content\":\"Synthetic blocked resume\",\"attachmentNames\":[]}]"
-      },
-      {
-        "suite": "integration-tests/tests/server/executor-restart.test.ts",
-        "test": "controller restart keeps native work alive without replay or overlapping turns (remote-executor-dials)",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-activity-updated\\\"]\"][\"2\"][2].activityStatus",
-        "expected": "\"error\"",
-        "actual": "\"working\""
-      }
-    ]
+    "controller-dials": [],
+    "worker-dials": []
   }
 }

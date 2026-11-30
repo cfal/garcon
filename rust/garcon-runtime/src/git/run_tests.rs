@@ -320,6 +320,55 @@ async fn distinguishes_preabort_spawn_errors_and_signal_exit_codes() {
     .await;
 }
 
+#[tokio::test]
+async fn missing_and_non_executable_git_match_bun() {
+    locally(async {
+        let directory = tempfile::tempdir().unwrap();
+        let cwd = directory.path().to_str().unwrap();
+        for non_executable in [false, true] {
+            if non_executable {
+                std::fs::write(directory.path().join("git"), "not executable").unwrap();
+            }
+            let original = tokio::process::Command::new("bun")
+                .args([
+                    "-e",
+                    r#"
+const cwd = Bun.argv.at(-1);
+try {
+  const child = Bun.spawn(['git', '--version'], { cwd, env: { PATH: cwd }, stdout: 'ignore' });
+  await child.exited;
+} catch (error) {
+  console.log(JSON.stringify({ code: error.code, message: error.message }));
+}
+"#,
+                    cwd,
+                ])
+                .output()
+                .await
+                .unwrap();
+            assert!(original.status.success(), "{:?}", original.stderr);
+            let expected: serde_json::Value =
+                garcon_js::json::from_slice(&original.stdout).unwrap();
+            let error = run_git(
+                cwd,
+                args("--version"),
+                GitCommandOptions {
+                    base_environment: Some(vec![("PATH".into(), cwd.into())].into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                json!({ "code": diagnostic_error_code(ErrorInput::Error(error.as_ref())),
+                    "message": error.to_string() }),
+                expected
+            );
+        }
+    })
+    .await;
+}
+
 const LOCK_FAILURE: &str =
     "echo attempt >> attempts; echo 'fatal: index.lock exists' >&2; exit 128";
 

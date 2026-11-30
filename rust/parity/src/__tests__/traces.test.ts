@@ -441,7 +441,7 @@ test('the opt-in client writes one named trace with HTTP, replies and attributed
   try {
     const run = Bun.spawn([process.execPath, 'test', `./${suite}`], {
       cwd: repoRoot,
-      env: { ...process.env, GARCON_TEST_TRACE_DIR: directory },
+      env: { ...process.env, TZ: 'UTC', GARCON_TEST_TRACE_DIR: directory },
       stdout: 'inherit',
       stderr: 'inherit',
     });
@@ -468,25 +468,35 @@ test('the opt-in client writes one named trace with HTTP, replies and attributed
       ],
       broadcasts: { '["{{chatId2}}","changed"]': [{ type: 'changed', chatId: '{{chatId2}}' }] },
     });
-    expect(traces.get(suite)?.['normalizes only the random suffix of scripted model markers']).toMatchObject({
-      broadcasts: { '[null,"scripted-markers"]': [{
-        markers: [
-          'SCRIPTED_OPENCODE_COMPACTION_PROMPT_{{marker}}',
-          'SCRIPTED_OPENCODE_COMPACTION_SUMMARY_{{marker}}',
-          'SCRIPTED_CLAUDE_ANSWER_{{marker}}',
-          `SCRIPTED_OPENCODE_COMPACTION_PROMPT_${'d'.repeat(31)}`,
-          'SCRIPTED_CODEX_ESCALATE_FIRST_{{marker}}',
-          'SCRIPTED_OPENCODE_PERMISSION_QUESTION_{{marker}}',
-          'SCRIPTED_PI_INTERRUPT_PROMPT_{{marker}}',
-          'SCRIPTED_PI_STEER_STOP_INPUT_{{marker}}',
-        ],
-      }] },
+    expect(traces.get(suite)).toMatchObject({
+      'normalizes only the random suffix of scripted model markers': {
+        broadcasts: { '[null,"scripted-markers"]': [{
+          markers: [
+            'SCRIPTED_OPENCODE_COMPACTION_PROMPT_{{marker}}',
+            'SCRIPTED_OPENCODE_COMPACTION_SUMMARY_{{marker}}',
+            'SCRIPTED_CLAUDE_ANSWER_{{marker}}',
+            `SCRIPTED_OPENCODE_COMPACTION_PROMPT_${'d'.repeat(31)}`,
+            'SCRIPTED_CODEX_ESCALATE_FIRST_{{marker1}}',
+            'SCRIPTED_OPENCODE_PERMISSION_QUESTION_{{marker2}}',
+            'SCRIPTED_PI_INTERRUPT_PROMPT_{{marker3}}',
+            'SCRIPTED_PI_STEER_STOP_INPUT_{{marker4}}',
+            'SCRIPTED_PI_INTERRUPT_PROMPT_{{marker5}}',
+            'SCRIPTED_PI_INTERRUPT_PROMPT_{{marker3}}',
+          ],
+        }] },
+      },
+      'aliases only the fixture literals registered for this trace': {
+        broadcasts: { '[null,"fixture-literals"]': [{
+          tool: { command: '{{cliExecutable1}} --config {{fixtureRoot1}}/config --watch {{terminalFence1}}' },
+          forms: ['{{cliExecutable1}}', '{{cliExecutable2}}', '{{cliExecutable3}}', "'{{cliExecutable3}}'"],
+          nearMisses: ['/test/fixture-root-other/config', 'synthetic-fence-other', "'/project/cli.ts-helper' list"],
+        }] },
+      },
     });
-    expect(traces.get(suite)?.['aliases only the fixture literals registered for this trace']).toMatchObject({
-      broadcasts: { '[null,"fixture-literals"]': [{
-        tool: { command: '{{cliExecutable1}} --config {{fixtureRoot1}}/config --watch {{terminalFence1}}' },
-        nearMisses: ['/test/fixture-root-other/config', 'synthetic-fence-other', "'/project/cli.ts-helper' list"],
-      }] },
+    const dates = { utc: '{{today}}', fixtureLocal: '{{today}}', other: '2026-12-02' };
+    expect(traces.get(suite)?.['normalizes dates in the fixture server zone']).toMatchObject({
+      http: [{ body: { value: dates } }],
+      broadcasts: { '[null,"fixture-dates"]': [{ type: 'fixture-dates', ...dates }] },
     });
   } finally {
     await rm(directory, { recursive: true, force: true });

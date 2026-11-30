@@ -2,20 +2,27 @@
 
 Build: `native`
 
-Passed: 13238/13238 cases
-Matched natively: 13238/13238 cases
-Matched via fallback: 0/13238 cases
-Unported: 0/13238 cases
-Blocked by an unported step: 0/13238 cases
-After an unported write: 0/13238 cases
-Mismatching: 0/13238 cases
-Disk snapshots matched: 111/111 scenarios
+Passed: 13365/13365 cases
+Matched natively: 13365/13365 cases
+Matched via fallback: 0/13365 cases
+Unported: 0/13365 cases
+Blocked by an unported step: 0/13365 cases
+After an unported write: 0/13365 cases
+Mismatching: 0/13365 cases
+Disk snapshots matched: 125/125 scenarios
 
 ## Scenarios
 
 | scenario | passed | matched natively | unported | blocked | after an unported write | mismatching |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | agent-cli-updates | 52/52 | 52/52 | 0 | 0 | 0 | 0 |
+| agent-start-cli-exits-amp-factory | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
+| agent-start-cli-exits-antigravity-cursor | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
+| agent-start-cli-exits-codex-opencode | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
+| agent-start-cli-exits-pi | 3/3 | 3/3 | 0 | 0 | 0 | 0 |
+| agent-start-missing-cli-amp-factory | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
+| agent-start-missing-cli-antigravity-cursor | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
+| agent-start-missing-cli-codex-opencode-pi | 7/7 | 7/7 | 0 | 0 | 0 | 0 |
 | agents | 352/352 | 352/352 | 0 | 0 | 0 | 0 |
 | api-provider-deletion-references | 7/7 | 7/7 | 0 | 0 | 0 | 0 |
 | api-provider-probes | 4/4 | 4/4 | 0 | 0 | 0 | 0 |
@@ -48,14 +55,18 @@ Disk snapshots matched: 111/111 scenarios
 | chat-controls-seeded | 27/27 | 27/27 | 0 | 0 | 0 | 0 |
 | chat-fork-run | 16/16 | 16/16 | 0 | 0 | 0 | 0 |
 | chat-ledger-handoff | 39/39 | 39/39 | 0 | 0 | 0 | 0 |
+| chat-ledger-held-addresses | 16/16 | 16/16 | 0 | 0 | 0 | 0 |
 | chat-ledger-native-drift | 13/13 | 13/13 | 0 | 0 | 0 | 0 |
+| chat-ledger-reload-frozen-prefix | 16/16 | 16/16 | 0 | 0 | 0 | 0 |
+| chat-ledger-replay-continuation | 8/8 | 8/8 | 0 | 0 | 0 | 0 |
+| chat-ledger-terminal-order | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
 | chat-order | 33/33 | 33/33 | 0 | 0 | 0 | 0 |
 | chat-parent | 9/9 | 9/9 | 0 | 0 | 0 | 0 |
 | chat-permission-decision | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
 | chat-queue-entries | 44/44 | 44/44 | 0 | 0 | 0 | 0 |
 | chat-queue-seeded | 28/28 | 28/28 | 0 | 0 | 0 | 0 |
 | chat-read-seeded | 22/22 | 22/22 | 0 | 0 | 0 | 0 |
-| chat-run-reload-seeded | 18/18 | 18/18 | 0 | 0 | 0 | 0 |
+| chat-run-reload-seeded | 20/20 | 20/20 | 0 | 0 | 0 | 0 |
 | chat-settings-patches | 29/29 | 29/29 | 0 | 0 | 0 | 0 |
 | chat-start-seeded | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | chat-tags | 549/549 | 549/549 | 0 | 0 | 0 | 0 |
@@ -106,6 +117,9 @@ Disk snapshots matched: 111/111 scenarios
 | shared-representations | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
 | shares-export | 33/33 | 33/33 | 0 | 0 | 0 | 0 |
 | shell-command-surrogate | 4/4 | 4/4 | 0 | 0 | 0 | 0 |
+| shell-queue-surrogates | 18/18 | 18/18 | 0 | 0 | 0 | 0 |
+| shell-reload-frozen-prefix | 15/15 | 15/15 | 0 | 0 | 0 | 0 |
+| shell-scheduled-surrogates | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | snippets-count-limit | 50/50 | 50/50 | 0 | 0 | 0 | 0 |
 | snippets-seeded | 216/216 | 216/216 | 0 | 0 | 0 | 0 |
 | snippets-size-limits | 31/31 | 31/31 | 0 | 0 | 0 | 0 |

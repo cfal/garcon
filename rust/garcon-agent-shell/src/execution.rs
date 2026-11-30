@@ -556,19 +556,20 @@ impl State {
                 cwd,
             }
         });
-        let emit_result = |outcome| {
-            let message = CommandResultMessage::new(self.timestamp()?, command_id.clone(), outcome);
-            let content = message.content.clone();
-            let message = ChatMessage::CommandResult(message);
-            log.append(&command_id, &message, None)?;
-            self.publish_row(invocation, message);
-            Ok::<_, Box<dyn std::error::Error>>(content)
+        let result_message = |outcome| {
+            self.timestamp()
+                .map(|timestamp| CommandResultMessage::new(timestamp, command_id.clone(), outcome))
         };
         let combined = match outcome {
             // If output persistence fails after the command ends, record an
             // incomplete result without retrying any of the output rows.
-            Ok(outcome) => publish_output()
-                .and_then(|()| emit_result(outcome.clone()).map(|text| (outcome, text))),
+            Ok(outcome) => publish_output().and_then(|()| {
+                let message = result_message(outcome.clone())?;
+                log.append_process_result(&message)?;
+                let text = message.content.clone();
+                self.publish_row(invocation, ChatMessage::CommandResult(message));
+                Ok((outcome, text))
+            }),
             Err(error) => {
                 publish_output()?;
                 Err(error)
@@ -592,7 +593,14 @@ impl State {
                         reason: utf16::truncate(&error.to_string(), 1024).to_owned(),
                     },
                 };
-                match emit_result(partial) {
+                let recorded = result_message(partial).and_then(|message| {
+                    let text = message.content.clone();
+                    let message = ChatMessage::CommandResult(message);
+                    log.append(&command_id, &message, None)?;
+                    self.publish_row(invocation, message);
+                    Ok(text)
+                });
+                match recorded {
                     Ok(text) => failure.message = Some(text),
                     Err(error) => self.logger.error(
                         "Shell native history is incomplete",

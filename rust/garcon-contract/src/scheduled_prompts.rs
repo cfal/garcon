@@ -144,6 +144,8 @@ pub struct ScheduledPrompt {
     pub schedule: ScheduledPromptSchedule,
     pub target: ScheduledPromptTarget,
     pub prompt: String,
+    #[serde(skip)]
+    pub raw_prompt: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     // The original builds a definition's prompt with its name after the
@@ -160,6 +162,7 @@ impl PartialEq for ScheduledPrompt {
             && self.schedule == other.schedule
             && self.target == other.target
             && self.prompt == other.prompt
+            && self.raw_prompt == other.raw_prompt
             && self.created_at == other.created_at
             && self.updated_at == other.updated_at
     }
@@ -182,7 +185,13 @@ impl Serialize for ScheduledPrompt {
         {
             map.serialize_entry("name", name)?;
         }
-        map.serialize_entry("prompt", &self.prompt)?;
+        if let Some(raw_prompt) = &self.raw_prompt {
+            let raw = serde_json::value::RawValue::from_string(raw_prompt.clone())
+                .map_err(serde::ser::Error::custom)?;
+            map.serialize_entry("prompt", &raw)?;
+        } else {
+            map.serialize_entry("prompt", &self.prompt)?;
+        }
         map.serialize_entry("createdAt", &self.created_at)?;
         map.serialize_entry("updatedAt", &self.updated_at)?;
         map.end()
@@ -254,6 +263,8 @@ pub struct ScheduledPromptDefinitionInput {
     pub schedule: ScheduledPromptScheduleInput,
     pub target: ScheduledPromptTarget,
     pub prompt: String,
+    #[serde(skip)]
+    pub raw_prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 }
@@ -669,6 +680,7 @@ pub fn normalize_scheduled_prompt(value: &Value) -> Option<ScheduledPrompt> {
         schedule,
         target,
         prompt: prompt.to_owned(),
+        raw_prompt: None,
         created_at,
         updated_at,
         from_definition: false,
@@ -712,6 +724,7 @@ pub fn normalize_scheduled_prompt_definition_input(
         schedule,
         target,
         prompt: prompt.to_owned(),
+        raw_prompt: None,
         name: name.as_option().cloned(),
     })
 }

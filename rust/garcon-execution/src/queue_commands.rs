@@ -71,6 +71,7 @@ impl QueueCommands {
     pub async fn create(
         self: &Rc<Self>,
         input: QueueEntryCreateCommandRequest,
+        raw_content: Option<String>,
     ) -> ExecutionOperationResult<QueueEntryResponse> {
         self.support.require_chat(input.chat_id.as_str())?;
         assert_content(&input.content, input.images.as_deref())?;
@@ -84,7 +85,7 @@ impl QueueCommands {
                         &input.transcript_view_id,
                     )
                     .await?;
-                owner.create_locked(input, deadline).await
+                owner.create_locked(input, raw_content, deadline).await
             })
             .await
     }
@@ -93,6 +94,7 @@ impl QueueCommands {
     pub async fn create_locked(
         &self,
         input: QueueEntryCreateCommandRequest,
+        raw_content: Option<String>,
         deadline: f64,
     ) -> ExecutionOperationResult<QueueEntryResponse> {
         let prepared_id = (self.new_id)();
@@ -102,6 +104,9 @@ impl QueueCommands {
             "expectedAgentId": input.expected_agent_id, "expectedAgentOwnershipEpoch": input.expected_agent_ownership_epoch});
         if let Some(fields) = payload.as_object_mut() {
             fields.retain(|_, value| !value.is_null());
+            if let Some(raw) = &raw_content {
+                fields.insert("rawContent".into(), json!(raw));
+            }
         }
         let acceptance = accept_input(
             "queue-entry-create",
@@ -144,6 +149,7 @@ impl QueueCommands {
             .enqueue_accepted(AcceptedQueueCreate {
                 command: accepted_command(&record, &input.chat_id, entry_id),
                 content: input.content,
+                raw_content,
                 images: input.images.unwrap_or_default(),
                 client_message_id: input.client_message_id,
                 transcript_view_id: input.transcript_view_id,
@@ -166,6 +172,7 @@ impl QueueCommands {
     pub async fn replace(
         self: &Rc<Self>,
         input: QueueEntryReplaceCommandRequest,
+        raw_content: Option<String>,
     ) -> ExecutionOperationResult<QueueEntryResponse> {
         self.support.require_chat(input.chat_id.as_str())?;
         let entry = require_queue_entry_id(&input.entry_id, "entryId")?.to_owned();
@@ -183,6 +190,7 @@ impl QueueCommands {
             entry,
             Edit::Replace {
                 content: input.content,
+                raw_content,
                 expected_revision: input.expected_revision,
             },
         )
@@ -314,6 +322,7 @@ impl QueueCommands {
                 let (applied, control) = match edit {
                     Edit::Replace {
                         content,
+                        raw_content,
                         expected_revision,
                     } => {
                         let result = owner
@@ -321,6 +330,7 @@ impl QueueCommands {
                             .replace_accepted(AcceptedQueueReplace {
                                 command,
                                 content,
+                                raw_content,
                                 expected_revision,
                                 settlement,
                             })
@@ -424,6 +434,7 @@ impl QueueCommands {
 enum Edit {
     Replace {
         content: String,
+        raw_content: Option<String>,
         expected_revision: u64,
     },
     Delete,
@@ -441,11 +452,15 @@ impl Edit {
         match self {
             Self::Replace {
                 content,
+                raw_content,
                 expected_revision,
-            } => (
-                "queue-entry-replace",
-                json!({"chatId":chat,"entryId":entry,"content":content,"expectedRevision":expected_revision}),
-            ),
+            } => {
+                let mut payload = json!({"chatId":chat,"entryId":entry,"content":content,"expectedRevision":expected_revision});
+                if let Some(raw) = raw_content {
+                    payload["rawContent"] = json!(raw);
+                }
+                ("queue-entry-replace", payload)
+            }
             Self::Delete => ("queue-entry-delete", json!({"chatId":chat,"entryId":entry})),
             Self::Move {
                 target,

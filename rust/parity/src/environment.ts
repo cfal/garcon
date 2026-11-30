@@ -7,7 +7,7 @@ import { FakeChatCompletionsModel, chatCompletionsText, type HeldChatCompletions
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../integration-tests/support/fixture-auth.js';
 import { frontDoorEnvironment, isolatedEnvironment, pumpLines } from '../../../integration-tests/support/garcon-process.js';
 import { runFixtureGit, runFixtureGitAt } from '../../../integration-tests/support/git-fixture.js';
-import { seedClaudeDrift } from './ledger-fixture.js';
+import { seedClaudeDrift, seedReplayPages } from './ledger-fixture.js';
 
 const READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
 const STARTUP_TIMEOUT_MS = 60_000;
@@ -83,7 +83,7 @@ export interface ServerOptions {
   basePath?: string;
   files?: Record<string, string>;
   transcriptViews?: Record<string, string>;
-  transcriptFixture?: 'claude-drift';
+  transcriptFixture?: 'claude-drift' | 'replay-pages';
   projectFixture?: ProjectFixture;
   terminalFixture?: 'quiet-shell';
   agentCliFixture?: 'fail-start';
@@ -348,6 +348,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     await seedFiles(dirs, options.files ?? {});
     if (options.transcriptViews) await seedTranscriptViews(dirs, options.transcriptViews);
     if (options.transcriptFixture === 'claude-drift') await seedClaudeDrift(dirs);
+    if (options.transcriptFixture === 'replay-pages') await seedReplayPages(dirs);
     if (options.modelFixture) {
       model = FakeChatCompletionsModel.start();
       heldTurns = await seedModelFixture(dirs, model, options.modelFixture);

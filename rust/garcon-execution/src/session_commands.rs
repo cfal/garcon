@@ -183,6 +183,7 @@ impl SessionCommands {
     pub async fn submit_http_run_locked(
         &self,
         input: &AgentRunCommandRequest,
+        raw_command: Option<String>,
         admission_deadline: Option<f64>,
     ) -> ExecutionOperationResult<AgentTurnAcknowledgement> {
         if input.handoff.is_some() {
@@ -194,7 +195,7 @@ impl SessionCommands {
         let accepted = self.accept_http_run(input, request, payload).await?;
         self.schedule_accepted_http_run_locked(
             accepted,
-            direct_http_run(input, message, None, admission_deadline),
+            direct_http_run(input, message, raw_command, admission_deadline),
         )
         .await
     }

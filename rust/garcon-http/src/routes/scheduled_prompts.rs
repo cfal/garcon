@@ -113,15 +113,16 @@ enum ScheduledPromptRoute {
     ScheduleIn,
 }
 
-fn parse_schedule_edit_body(text: &str) -> Result<Value, MalformedJsonError> {
+fn parse_schedule_edit_body(text: &str) -> Result<(Value, Option<String>), MalformedJsonError> {
     if text.is_empty() {
-        return Ok(Value::Object(Default::default()));
+        return Ok((Value::Object(Default::default()), None));
     }
-    let (mut body, [name, title]) = parse_with_unpaired_surrogate_sources(
+    let (mut body, [name, title, prompt]) = parse_with_unpaired_surrogate_sources(
         text,
         [
             &["scheduledPrompt", "name"],
             &["scheduledPrompt", "target", "chatTitleTemplate"],
+            &["scheduledPrompt", "prompt"],
         ],
     )
     .map_err(|_| MalformedJsonError)?;
@@ -131,7 +132,16 @@ fn parse_schedule_edit_body(text: &str) -> Result<Value, MalformedJsonError> {
     if title.is_some() {
         body["scheduledPrompt"]["target"]["chatTitleTemplate"] = Value::Bool(false);
     }
-    Ok(body)
+    Ok((body, prompt.map(str::to_owned)))
+}
+
+fn parse_schedule_in_body(text: &str) -> Result<(Value, Option<String>), MalformedJsonError> {
+    if text.is_empty() {
+        return Ok((Value::Object(Default::default()), None));
+    }
+    let (body, [prompt]) = parse_with_unpaired_surrogate_sources(text, [&["prompt"]])
+        .map_err(|_| MalformedJsonError)?;
+    Ok((body, prompt.map(str::to_owned)))
 }
 
 pub fn create_scheduled_prompt_routes(
@@ -180,17 +190,20 @@ pub fn create_scheduled_prompt_routes(
         let route = Route::new(Default::default(), move |request, _, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
-                let body = match action {
+                let (body, raw_prompt) = match action {
                     ScheduledPromptRoute::Create | ScheduledPromptRoute::Update => {
                         read_json_body_with(request, parse_schedule_edit_body).await?
                     }
-                    _ => read_json_body(request).await?,
+                    ScheduledPromptRoute::ScheduleIn => {
+                        read_json_body_with(request, parse_schedule_in_body).await?
+                    }
+                    _ => (read_json_body(request).await?, None),
                 };
                 // The original lets an admitted write settle after a client disconnects.
                 let writing = Rc::clone(&scheduler);
                 scheduler
                     .spawn_tracked(async move {
-                        mutate(&writing, action, &body)
+                        mutate(&writing, action, &body, raw_prompt)
                             .await
                             .or_else(|error| scheduled_prompt_error(error.as_ref()))
                     })
@@ -206,6 +219,7 @@ async fn mutate(
     scheduler: &Rc<ScheduledPromptScheduler>,
     action: ScheduledPromptRoute,
     body: &Value,
+    raw_prompt: Option<String>,
 ) -> RouteResult {
     let revision = expected_revision(&body["expectedRevision"]);
     let id = body["id"].as_str().map(trim).filter(|id| !id.is_empty());
@@ -215,20 +229,30 @@ async fn mutate(
             let Some(revision) = revision.filter(|_| is_truthy(definition)) else {
                 return validation_failed("expectedRevision and scheduledPrompt are required");
             };
-            return created(scheduler.create(revision, definition).await?);
+            return created(
+                scheduler
+                    .create_with_raw_prompt(revision, definition, raw_prompt)
+                    .await?,
+            );
         }
         ScheduledPromptRoute::ScheduleIn => {
             if !body.is_object() && !body.is_array() {
                 return validation_failed("chatId, duration, and prompt are required");
             }
-            return created(scheduler.schedule_in(body, None).await?);
+            return created(
+                scheduler
+                    .schedule_in_with_raw_prompt(body, None, raw_prompt)
+                    .await?,
+            );
         }
         ScheduledPromptRoute::Update => {
             let (Some(revision), Some(id)) = (revision.filter(|_| is_truthy(definition)), id)
             else {
                 return validation_failed("expectedRevision, id, and scheduledPrompt are required");
             };
-            scheduler.update(id, revision, definition).await?
+            scheduler
+                .update_with_raw_prompt(id, revision, definition, raw_prompt)
+                .await?
         }
         ScheduledPromptRoute::Enable => {
             let (Some(expected_revision), Some(id), Some(enabled)) =
@@ -531,7 +555,8 @@ mod tests {
                     "prompt":"Continue the work"
                 }},"unrelated":"\ud800"}}"#,
             );
-            let body = parse_schedule_edit_body(&text).unwrap();
+            let (body, raw_prompt) = parse_schedule_edit_body(&text).unwrap();
+            assert!(raw_prompt.is_none());
             normalize_scheduled_prompt_definition_input(&body["scheduledPrompt"])
         };
         for (name, title) in [
@@ -552,6 +577,31 @@ mod tests {
         assert_eq!(
             target.chat_title_template.as_deref(),
             Some("Title \u{fffd}")
+        );
+    }
+
+    #[test]
+    fn scheduled_surrogate_source_is_retained_only_for_the_effective_prompt() {
+        let (body, raw) = parse_schedule_edit_body(
+            r#"{"scheduledPrompt":{"prompt":"before","pr\u006fmpt":"after \ud800"}}"#,
+        )
+        .unwrap();
+        assert_eq!(body["scheduledPrompt"]["prompt"], "after \u{fffd}");
+        assert_eq!(raw.as_deref(), Some(r#""after \ud800""#));
+        assert_eq!(
+            parse_schedule_in_body(r#"{"prompt":"after \ud800"}"#)
+                .unwrap()
+                .1
+                .as_deref(),
+            raw.as_deref()
+        );
+        assert!(
+            parse_schedule_edit_body(
+                r#"{"scheduledPrompt":{"prompt":"\ufffd"},"ignored":"\ud800"}"#
+            )
+            .unwrap()
+            .1
+            .is_none()
         );
     }
 

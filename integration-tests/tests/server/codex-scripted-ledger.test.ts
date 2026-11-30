@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { CommandAcceptedResponse, CompactCommandRequest } from '../../../common/chat-command-contracts.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
 import {
-  type CodexLedgerObservation, type CodexStoredRow, codexLedgerPath, codexRowValue as value, readCodexLedger,
+  type CodexLedgerObservation, type CodexStoredRow, codexLedgerPath, codexRowValue as value, readCodexLedger, readCodexLedgerViewId,
 } from '../../support/codex-ledger-probe.js';
 import { withTimeout } from '../../support/deferred.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
@@ -66,13 +66,14 @@ function probe(environment: ScriptedCodexTestEnvironment) {
   };
 }
 
-function assertCommittedInput(rows: CodexStoredRow[], id: string, content: string, steer: boolean): void {
+function assertCommittedInput(rows: CodexStoredRow[], id: string, content: string, steer: boolean): CodexStoredRow {
   const matches = rows.filter(row => row.clientMessageId === id);
   expect(matches).toHaveLength(1);
   expect(matches[0]!.kind).toBe('user-input');
   expect(value(matches[0]!)).toMatchObject({
     clientMessageId: id, message: { type: 'user-message', content }, steer,
   });
+  return matches[0]!;
 }
 
 test('[TLV5-L04.01-CODEX-SCRIPTED-01] [TLV5-L05.01-CODEX-SCRIPTED-01] [TLV5-L06.02-CODEX-SCRIPTED-01] commits Codex input before dispatch and orders session, tool, reply, and terminal rows', async () => {
@@ -348,9 +349,24 @@ test('[TLV5-L04.02-CODEX-SCRIPTED-01] commits exact steer input before deliverin
           afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         })).type);
         const final = readCodexLedger(path);
-        assertCommittedInput(final, request.clientMessageId, STEER_INPUT, true);
+        const input = assertCommittedInput(final, request.clientMessageId, STEER_INPUT, true);
         expect(final.filter(row => row.kind === 'run-ended')).toHaveLength(1);
-        expect(final.filter(row => row.kind === 'provider-row').map(row => value(row).content)).toContain(STEER_REPLY);
+        const responses = final.filter(row => row.ordinal > input.ordinal && row.kind === 'provider-row'
+          && value(row).type === 'assistant-message');
+        expect(responses).toHaveLength(1);
+        const page = await fixture.client.getMessages(chatId);
+        const address = { chatId, transcriptViewId: readCodexLedgerViewId(path), ordinal: responses[0]!.ordinal };
+        expect(page.chatId).toBe(address.chatId);
+        expect(page.transcriptViewId).toBe(address.transcriptViewId);
+        const served = page.messages.filter(row => row.ordinal === address.ordinal);
+        expect(served).toMatchObject([{ message: { type: 'assistant-message', content: STEER_REPLY } }]);
+        expect(value(responses[0]!)).toMatchObject({ type: 'assistant-message', content: STEER_REPLY });
+        expect(fixture.client.eventsSince(cursor).flatMap(event =>
+          event.type === 'chat-messages' && event.chatId === address.chatId
+            ? event.messages.filter(row => row.ordinal > input.ordinal && row.message.type === 'assistant-message')
+              .map(row => ({ chatId: event.chatId, transcriptViewId: event.transcriptViewId, ...row }))
+            : [],
+        )).toEqual([{ ...address, message: served[0]!.message }]);
         environment.model.assertSettled();
       } finally {
         firstHeld.release();
@@ -497,12 +513,12 @@ test('[TLV5-L07.07-CODEX-SCRIPTED-01] keeps the established Codex source when an
   }
 }, 120_000);
 
-test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PERM.06-CODEX-SCRIPTED-01] fences distinct permission occurrences from real Codex clients', async () => {
+test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.02-CODEX-SCRIPTED-01] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PERM.06-CODEX-SCRIPTED-01] fences distinct permission occurrences from real Codex clients', async () => {
   const environment = await startScriptedCodexTestEnvironment();
   const serverEnvironment = { ...environment.serverEnvironment };
   const protocol = createLiveCodexProtocolProbe(serverEnvironment);
   try {
-    for (const label of ['first', 'second', 'stopped']) {
+    for (const label of ['first', 'second', 'stopped', 'skipped']) {
       const prompt = `Synthetic ${label} Codex approval`;
       environment.model.scriptTurnMatching(`${label} native approval`, request => request.lastUserText === prompt, [{
         type: 'function_call', name: 'request_user_input', call_id: `cts_${label}_approval`,
@@ -518,14 +534,16 @@ test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PE
       environment.model.scriptTurnMatching(`${label} approval response`, request => request.lastUserText === prompt, request => {
         expect(request.functionCallOutputs).toContainEqual({
           callId: `cts_${label}_approval`,
-          output: JSON.stringify({ answers: { mode: { answers: [label === 'first' ? 'Fast' : 'Careful'] } } }),
+          output: JSON.stringify({
+            answers: label === 'skipped' ? {} : { mode: { answers: [label === 'first' ? 'Fast' : 'Careful'] } },
+          }),
         });
         return [codexAssistantMessage(`Synthetic ${label} approval settled`)];
       });
     }
 
     await withIntegrationFixture('codex-ledger-approvals', async (fixture) => {
-      async function openApproval(label: 'first' | 'second' | 'stopped') {
+      async function openApproval(label: 'first' | 'second' | 'stopped' | 'skipped') {
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
         const turn = await fixture.client.startChat(liveCodexStartRequest({
@@ -598,11 +616,45 @@ test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PE
         afterIndex: second.cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
 
+      const skipped = await openApproval('skipped');
+      const skippedResponse = { type: 'ask-user-question-response', outcome: 'skipped' } as const;
+      expect(await fixture.client.sendPermissionDecision({
+        clientRequestId: crypto.randomUUID(),
+        chatId: skipped.chatId,
+        permissionOccurrenceId: skipped.permission.permissionOccurrenceId,
+        control: skipped.control,
+        allow: false,
+        alwaysAllow: false,
+        response: skippedResponse,
+      })).toMatchObject({ status: 'accepted' });
+      expectFinished((await fixture.client.waitForTurnTerminal(skipped.chatId, skipped.turn.turnId!, {
+        afterIndex: skipped.cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+      })).type);
+      expect((await fixture.client.getChatSnapshot(skipped.chatId, 0)).transientFeed.rows).toEqual([]);
+      const skippedPage = await fixture.client.getMessages(skipped.chatId);
+      const skippedLifecycle = skippedPage.messages.filter(({ message }) => message.type.startsWith('permission-'));
+      expect(skippedLifecycle).toHaveLength(2);
+      expect(skippedLifecycle.map(row => row.message)).toMatchObject([
+        { type: 'permission-request', permissionOccurrenceId: skipped.permission.permissionOccurrenceId },
+        {
+          type: 'permission-resolved', permissionOccurrenceId: skipped.permission.permissionOccurrenceId,
+          allowed: false, questionResponse: skippedResponse,
+        },
+      ]);
+      const skippedLive = fixture.client.eventsSince(skipped.cursor).flatMap(event =>
+        event.type === 'chat-messages' && event.chatId === skipped.chatId
+          ? event.messages.filter(({ message }) => message.type === 'permission-resolved').map(({ ordinal }) =>
+            ({ view: event.transcriptViewId, ordinal }))
+          : [],
+      );
+      expect(skippedLive).toEqual([{ view: skippedPage.transcriptViewId, ordinal: skippedLifecycle[1]!.ordinal }]);
+
       const approvals = await protocol.readApprovalRequestDetails();
       expect(approvals.map(entry => entry.method)).toEqual([
         'item/tool/requestUserInput', 'item/tool/requestUserInput', 'item/tool/requestUserInput',
+        'item/tool/requestUserInput',
       ]);
-      expect(new Set(approvals.map(entry => entry.appServerPid)).size).toBe(3);
+      expect(new Set(approvals.map(entry => entry.appServerPid)).size).toBe(4);
       expect(new Set(approvals.map(entry => entry.requestIdDigest)).size).toBe(1);
       for (const entry of [first, second]) {
         const rows = (await fixture.client.getMessages(entry.chatId)).messages.map(item => item.message);

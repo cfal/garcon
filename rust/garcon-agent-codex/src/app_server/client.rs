@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     error::Error,
+    ffi::OsStr,
     io,
     process::{ExitStatus, Stdio},
     rc::Rc,
@@ -16,6 +17,7 @@ use garcon_agents_common::lifecycle::process_control::{
 };
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::{signal_group, signal_process};
+use garcon_agents_common::spawn_failure::spawn_failure_in;
 use garcon_base::{
     errors::{SharedDiagnosticError, error_metadata},
     listener_set::ListenerSet,
@@ -654,7 +656,11 @@ impl CodexAppServerClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = spawn_in_own_session(&mut command)?;
+        let env = &self.0.options.env;
+        let mut child = spawn_in_own_session(&mut command).map_err(|error| {
+            let path = env.get("PATH").or_else(|| env.get("Path")).map(OsStr::new);
+            spawn_failure_in(executable, path, error)
+        })?;
         #[cfg(unix)]
         let pid = child
             .id()

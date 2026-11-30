@@ -848,8 +848,9 @@ impl TerminalManager {
                             }
                         }
                     };
+                    // The original chains queued operations on promises, which never yield to
+                    // the event loop between them, so neither does this loop.
                     manager.run_operation(&session, operation).await;
-                    tokio::task::yield_now().await;
                 }
             });
         }

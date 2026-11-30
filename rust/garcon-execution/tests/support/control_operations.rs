@@ -2,6 +2,8 @@ use std::{
     cell::RefCell,
     error::Error,
     future::{self, Future},
+    io::Write,
+    net::TcpStream,
     rc::Rc,
     task::{Context, Waker},
     time::Duration,
@@ -17,7 +19,8 @@ use garcon_contract::{error_codes::ErrorCode, project_resolution::ProjectUnavail
 use garcon_execution::{
     chat_execution_control_operations::*,
     chat_execution_control_repository::{
-        ChatExecutionControlRepository, InMemoryChatExecutionControlRepository,
+        ChatExecutionControlRepository, ForeignExecutionControl,
+        InMemoryChatExecutionControlRepository,
     },
     types::{
         ExecutionOperationResult, ProjectAdmissionPort, QueueEntryMutationError,
@@ -34,12 +37,35 @@ struct TestPorts {
     project_available: Cell<bool>,
     attachment_supported: Cell<bool>,
     publish_works: Cell<bool>,
+    wake_after_load: RefCell<Option<TcpStream>>,
     effects: RefCell<Vec<Value>>,
 }
 
 impl TestPorts {
     fn record(&self, effect: Value) {
         self.effects.borrow_mut().push(effect);
+    }
+}
+
+impl ChatExecutionControlRepository for TestPorts {
+    fn load(&self, chat: &str) -> StoredChatExecutionControlState {
+        let loaded = self.repository.load(chat);
+        if let Some(mut peer) = self.wake_after_load.borrow_mut().take() {
+            peer.write_all(b"x").unwrap();
+        }
+        loaded
+    }
+
+    fn save(
+        &self,
+        chat: &str,
+        control: &StoredChatExecutionControlState,
+    ) -> Result<StoredChatExecutionControlState, ForeignExecutionControl> {
+        self.repository.save(chat, control)
+    }
+
+    fn delete(&self, chat: &str) {
+        self.repository.delete(chat);
     }
 }
 
@@ -125,18 +151,19 @@ impl Harness {
     fn new() -> Self {
         let repository = Rc::new(InMemoryChatExecutionControlRepository::new("server".into()));
         let ports = Rc::new(TestPorts {
-            repository: Rc::clone(&repository),
+            repository,
             exists: Cell::new(true),
             project_available: Cell::new(true),
             attachment_supported: Cell::new(true),
             publish_works: Cell::new(true),
+            wake_after_load: RefCell::new(None),
             effects: RefCell::new(Vec::new()),
         });
         let id_calls = Rc::new(Cell::new(0));
         let next_id = Rc::clone(&id_calls);
         let lock = Rc::new(KeyedLock::new());
         let operations = ChatExecutionControlOperations::new(
-            repository,
+            ports.clone(),
             Rc::clone(&lock),
             ports.clone(),
             ports.clone(),
@@ -220,6 +247,7 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.create(
                     chat,
                     &QueueEntryInput {
+                        raw_content: None,
                         content: typed(&arg["content"])?,
                         images: images(&arg["images"])?,
                         command: typed(&arg["command"])?,
@@ -262,6 +290,7 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.replace(
                     chat,
                     &ReplaceQueueEntryInput {
+                        raw_content: None,
                         entry_id: typed(arg)?,
                         content: typed(&step[3])?,
                         expected_revision: typed(&step[4])?,
@@ -373,6 +402,7 @@ fn control_operations_recordings() {
 
 fn create_input(entry: &str, images: Vec<AgentCommandImage>) -> QueueEntryInput {
     QueueEntryInput {
+        raw_content: None,
         content: "queued work".into(),
         images,
         submission: None,
@@ -428,6 +458,68 @@ async fn control_operations_share_the_controller_chat_lock_without_serializing_o
             .borrow()
             .contains(&json!(["project", "held", 99.5]))
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn queue_mutation_validates_and_commits_before_later_chat_deletion_io() {
+    use tokio::{io::AsyncReadExt, net::TcpListener, sync::oneshot, task::LocalSet};
+
+    LocalSet::new()
+        .run_until(async {
+            let Harness {
+                operations,
+                ports,
+                lock,
+                ..
+            } = Harness::new();
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (armed, waiting) = oneshot::channel();
+            let deletion = tokio::task::spawn_local({
+                let ports = ports.clone();
+                async move {
+                    let mut byte = [0];
+                    let mut read = std::pin::pin!(socket.read_exact(&mut byte));
+                    assert!(futures::poll!(&mut read).is_pending());
+                    armed.send(()).unwrap();
+                    read.await.unwrap();
+                    let version_at_deletion = ports.repository.load("chat").version;
+                    ports.exists.set(false);
+                    version_at_deletion
+                }
+            });
+            waiting.await.unwrap();
+            ports.wake_after_load.replace(Some(peer));
+
+            let mut holder = Box::pin(lock.run_exclusive("chat:chat", future::pending::<()>, None));
+            assert!(futures::poll!(&mut holder).is_pending());
+            let (queued, entered) = oneshot::channel();
+            let mutation = tokio::task::spawn_local(async move {
+                let input = create_input("entry", vec![]);
+                let mut operation = std::pin::pin!(operations.create("chat", &input, None));
+                assert!(futures::poll!(&mut operation).is_pending());
+                queued.send(()).unwrap();
+                operation.await
+            });
+            entered.await.unwrap();
+            assert!(ports.wake_after_load.borrow().is_some());
+            drop(holder);
+
+            let result = mutation.await.unwrap();
+            assert_eq!(deletion.await.unwrap(), 1, "queue mutation: {result:?}");
+            let committed = result.unwrap();
+            assert_eq!(committed.value.entry_id, "entry");
+            assert_eq!(committed.control.version, 1);
+            assert!(
+                ports
+                    .effects
+                    .borrow()
+                    .contains(&json!(["publish", "chat", 1, 1])),
+                "queued entry must be published from the committed version",
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -604,6 +696,7 @@ async fn control_operations_rejections_keep_concrete_error_types_after_erasure()
         .replace(
             "chat",
             &ReplaceQueueEntryInput {
+                raw_content: None,
                 entry_id: "entry".into(),
                 content: String::new(),
                 expected_revision: 1,
@@ -622,6 +715,7 @@ async fn control_operations_rejections_keep_concrete_error_types_after_erasure()
         .replace(
             "chat",
             &ReplaceQueueEntryInput {
+                raw_content: None,
                 entry_id: "entry".into(),
                 content: "stale".into(),
                 expected_revision: 9,

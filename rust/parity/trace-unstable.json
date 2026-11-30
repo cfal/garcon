@@ -1,5 +1,54 @@
 [
   {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > answers the question tool through the permission channel in bypass mode",
+    "path": "$.broadcasts",
+    "reason": "Both original recordings captured nine chat-activity-updated frames on socket 1. All three original held-socket samples emitted the tenth frame (activityStatus null) after the normal close point, matching Rust."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > answers the question tool through the permission channel in bypass mode",
+    "path": "$.broadcasts",
+    "reason": "Both original recordings captured nine chat-activity-updated frames on socket 1. All three original held-socket samples emitted the tenth frame (activityStatus null) after the normal close point, matching Rust."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/pi-scripted-interrupt.test.ts",
+    "test": "scripted Pi interrupt lifecycle > stops an active tool turn and preserves the stopped transcript shape",
+    "path": "$.broadcasts",
+    "reason": "Of seven original samples on this lane, three captured 14 chat-activity-updated frames on socket 1 and four captured 15, including an extra activityStatus null at index 9 before the next turn. Rust captured 15."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > [TLV5-A01-CLAUDE-SCRIPTED-01] reconciles persisted Claude output withheld at a controller crash only on Reload",
+    "path": "$.broadcasts",
+    "reason": "Two original recordings differed on the replacement socket: chat 1 delivered two versus one chat-activity-updated frames after the controller crash and Reload."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > interrupts an active command and sends its queued successor exactly once",
+    "path": "$.broadcasts",
+    "reason": "Independent original recordings differed at socket 1, chat 1 order index 12: chat-processing-updated in one and chat-messages in the other."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > answers the question tool through the permission channel in bypass mode",
+    "path": "$.broadcasts",
+    "reason": "When the original socket stayed open past the test's close point, all three samples delivered the same tenth chat-activity-updated frame (activityStatus null) that arrived before close on Rust."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/pi-scripted-interrupt.test.ts",
+    "test": "scripted Pi interrupt lifecycle > stops an active tool turn and preserves the stopped transcript shape",
+    "path": "$.broadcasts",
+    "reason": "The recorded original sent 15 chat-activity-updated broadcasts on socket 1, but the independent original comparison sent 14."
+  },
+  {
     "lane": "worker-dials",
     "suite": "integration-tests/tests/server/executor-delete-cleanup.test.ts",
     "test": "offline native deletion retries after restart (remote-executor-dials)",

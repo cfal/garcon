@@ -404,6 +404,22 @@ async fn times_out_bounded_sends_and_drops_the_late_response() {
 }
 
 #[tokio::test]
+async fn reports_the_original_error_when_the_child_has_closed_stdin() {
+    LocalSet::new()
+        .run_until(async {
+            let io = Harness::new(1024);
+            drop(io.inbound);
+            let pending = io.client.send_unbounded(command("set_steering_mode"), None);
+
+            let error = pending.await.unwrap_err();
+            let error = error.downcast_ref::<PiRpcTransportError>().unwrap();
+            assert!(error.write_attempted);
+            assert_eq!(error.to_string(), "EPIPE: broken pipe, write");
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn rejects_all_pending_requests_when_the_process_exits() {
     LocalSet::new()
         .run_until(async {

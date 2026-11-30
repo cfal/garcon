@@ -834,6 +834,7 @@ impl ChatExecutionCoordinator {
             .create(
                 chat_id,
                 &QueueEntryInput {
+                    raw_content: None,
                     content,
                     images: Vec::new(),
                     command,
@@ -997,6 +998,13 @@ impl ChatExecutionCoordinator {
             .register(chat_id, content, options)
             .await?;
         if inserted {
+            // The original's promise-based admission lets the commit observers
+            // see the input before dispatch begins. A wait in the failure path
+            // would also hold the reservation while observing a run terminal.
+            self.options
+                .host
+                .wait_for_transcript_commit_dispatch(chat_id)
+                .await;
             self.emit(CoordinatorEvent::InputAccepted(
                 chat_id,
                 options.turn_id.as_deref(),
@@ -1311,12 +1319,6 @@ impl ChatExecutionCoordinator {
                         ),
                     };
                 }
-                // An accepted input's commit observers clear the previous outcome.
-                // They must see that input before this attempt publishes its failure.
-                self.options
-                    .host
-                    .wait_for_transcript_commit_dispatch(chat)
-                    .await;
                 let publish = if reservation.execution_admission.signal().is_cancelled() {
                     Ok(())
                 } else {
@@ -1912,19 +1914,26 @@ impl QueueDispatchCallbacks for CoordinatorPorts {
             .emit(CoordinatorEvent::ProjectUnavailable(chat, error))
     }
 
-    async fn publish_turn_failed(
+    async fn wait_for_transcript_commit_dispatch(
+        &self,
+        chat: &str,
+    ) -> ExecutionOperationResult<()> {
+        self.owner()?
+            .options
+            .host
+            .wait_for_transcript_commit_dispatch(chat)
+            .await;
+        Ok(())
+    }
+
+    fn publish_turn_failed(
         &self,
         chat: &str,
         message: &str,
         options: &RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
-        let owner = self.owner()?;
-        owner
-            .options
-            .host
-            .wait_for_transcript_commit_dispatch(chat)
-            .await;
-        owner.emit(CoordinatorEvent::TurnFailed(chat, message, options))
+        self.owner()?
+            .emit(CoordinatorEvent::TurnFailed(chat, message, options))
     }
 
     fn publish_turn_started(&self, chat: &str, run_id: &str) -> ExecutionOperationResult<()> {

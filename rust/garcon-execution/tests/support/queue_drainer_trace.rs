@@ -278,7 +278,11 @@ impl QueueDispatchCallbacks for Fake {
         Ok(())
     }
 
-    async fn publish_turn_failed(
+    async fn wait_for_transcript_commit_dispatch(&self, _: &str) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
+
+    fn publish_turn_failed(
         &self,
         _: &str,
         message: &str,
@@ -437,6 +441,7 @@ async fn trace_observed(
             .create(
                 CHAT,
                 &QueueEntryInput {
+                    raw_content: None,
                     content: if spec["slash"] == true {
                         "/blocked"
                     } else {
@@ -461,6 +466,7 @@ async fn trace_observed(
                 .create(
                     CHAT,
                     &QueueEntryInput {
+                        raw_content: None,
                         content: "later".into(),
                         images: Vec::new(),
                         submission: None,

@@ -62,7 +62,8 @@ use garcon_contract::{
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::host::AgentLogger;
 use garcon_interface::producer::{
-    AgentFinalResponse, AgentProviderPermissionLifecycle, AgentTerminalPermission,
+    AgentFinalResponse, AgentProviderPermissionLifecycle, AgentRequestedPermission,
+    AgentTerminalPermission,
 };
 use garcon_interface::services::{AgentSteerRejectionReason, AgentSteerResult};
 use garcon_js::clock::ManualClock;
@@ -89,87 +90,141 @@ struct Fixture {
 }
 
 #[tokio::test]
+async fn missing_app_server_executable_uses_bun_spawn_diagnostic() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let binary = directory.path().join("missing-codex");
+            let command = binary.to_str().unwrap().to_owned();
+            let client =
+                CodexAppServerClient::new(CodexAppServerClientOptions::new(Rc::new(move |_| {
+                    let command = command.clone();
+                    async move {
+                        Ok(ResolvedCodexCli {
+                            command,
+                            source: CodexCommandSource::Env,
+                        })
+                    }
+                    .boxed_local()
+                })));
+            let error = client.connect().await.unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "ENOENT: no such file or directory, posix_spawn '{}'",
+                    binary.display()
+                )
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn native_approval_expires_only_for_the_owning_thread_and_reused_ids_are_fenced() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new(FIXTURE);
             let client = CodexAppServerClient::new(fixture.options("approval-events"));
+            let peer_fixture = Fixture::new(FIXTURE);
+            let peer = CodexAppServerClient::new(peer_fixture.options("approval-events"));
             let next_id = Cell::new(0);
             let approvals = Rc::new(CodexApprovalEvents::new(
                 Rc::new(NoopLogger),
                 Rc::new(ManualClock::new(0)),
                 Rc::new(move || {
                     next_id.set(next_id.get() + 1);
-                    format!("occurrence-{}", next_id.get())
+                    format!("c0de0000-0000-4000-8000-{:012}", next_id.get())
                 }),
             ));
             let publications = Rc::new(RefCell::new(Vec::new()));
-            let operation = codex_operation("chat", "run", Rc::new({
-                let publications = publications.clone();
-                move |event| publications.borrow_mut().push(event)
-            }));
-            let events = CodexClientEvents::buffer(
-                &client,
-                Rc::new(NoopLogger),
-                move |client, event| match event {
-                    BufferedClientEvent::ServerRequest(request) => approvals.request(
-                        client,
-                        &request,
-                        |thread, turn| (thread == "thread" && turn == "turn").then(|| CodexApprovalRoute {
-                            operation: operation.clone(),
-                            permission_mode: PermissionMode::Default,
-                            active: true,
-                        }),
-                    ),
-                    BufferedClientEvent::Notification(note) if note.method == "serverRequest/resolved" => {
-                        approvals.resolved(client, note.params.as_deref().unwrap())
-                    }
-                    _ => Ok(()),
-                },
-                |_, _| Ok(()),
-            );
-            events.release().unwrap();
-            let send = |method: &'static str, params| {
+            let attach = |client: &CodexAppServerClient, chat: &str, run: &str| {
+                let operation = codex_operation(chat, run, Rc::new({
+                    let publications = publications.clone();
+                    move |event| publications.borrow_mut().push(event)
+                }));
+                let approvals = approvals.clone();
+                let events = CodexClientEvents::buffer(
+                    client,
+                    Rc::new(NoopLogger),
+                    move |client, event| match event {
+                        BufferedClientEvent::ServerRequest(request) => approvals.request(
+                            client,
+                            &request,
+                            |thread, turn| (thread == "thread" && turn == "turn").then(|| CodexApprovalRoute {
+                                operation: operation.clone(),
+                                permission_mode: PermissionMode::Default,
+                                active: true,
+                            }),
+                        ),
+                        BufferedClientEvent::Notification(note) if note.method == "serverRequest/resolved" => {
+                            approvals.resolved(client, note.params.as_deref().unwrap())
+                        }
+                        _ => Ok(()),
+                    },
+                    |_, _| Ok(()),
+                );
+                events.release().unwrap();
+                events
+            };
+            let _events = attach(&client, "chat", "run");
+            let _peer_events = attach(&peer, "peer-chat", "peer-run");
+            let send = |client: &CodexAppServerClient, method: &'static str, params| {
                 let client = client.clone();
                 async move {
                     client.request(method, Some(&params), Some(Duration::from_secs(3))).await.unwrap();
                 }
             };
-            send("send-approval", json!({"requestId":101,"threadId":"thread","turnId":"wrong"})).await;
-            send("send-approval", json!({"requestId":102,"threadId":"thread","turnId":"turn"})).await;
-            let decision = |index| {
+            let request = json!({"requestId":102,"threadId":"thread","turnId":"turn"});
+            let resolution = json!({"requestId":102,"threadId":"thread"});
+            send(&client, "send-approval", json!({"requestId":101,"threadId":"thread","turnId":"wrong"})).await;
+            send(&client, "send-approval", request.clone()).await;
+            send(&peer, "send-approval", request.clone()).await;
+            let decision = |index, expected_run| {
                 let publications = publications.borrow();
                 match publications.get(index) {
-                    Some(AgentRuntimeEvent::Permission { decision: Some(decision), run_id, .. }) => {
-                        assert_eq!(run_id, "run");
+                    Some(AgentRuntimeEvent::Permission {
+                        lifecycle: AgentProviderPermissionLifecycle::Requested(AgentRequestedPermission::Requested {
+                            permission_occurrence_id, ..
+                        }),
+                        decision: Some(decision), run_id,
+                    }) => {
+                        assert_eq!(run_id, expected_run);
+                        assert_eq!(permission_occurrence_id, decision.permission_occurrence_id());
                         decision.clone()
                     }
                     _ => panic!("expected captured approval capability"),
                 }
             };
-            let original = decision(0);
-            send("resolve-approval", json!({"requestId":102,"threadId":"other"})).await;
-            assert_eq!(publications.borrow().len(), 1);
-            send("resolve-approval", json!({"requestId":102,"threadId":"thread"})).await;
+            let original = decision(0, "run");
+            let peer_decision = decision(1, "peer-run");
+            assert_ne!(original.permission_occurrence_id(), peer_decision.permission_occurrence_id());
+            send(&client, "resolve-approval", json!({"requestId":102,"threadId":"other"})).await;
+            assert_eq!(publications.borrow().len(), 2);
+            send(&client, "resolve-approval", resolution.clone()).await;
+            send(&client, "resolve-approval", resolution.clone()).await;
+            assert_eq!(publications.borrow().len(), 3);
             assert!(matches!(
-                &publications.borrow()[1],
+                &publications.borrow()[2],
                 AgentRuntimeEvent::Permission {
+                    run_id,
                     lifecycle: AgentProviderPermissionLifecycle::Terminal(AgentTerminalPermission::Expired {
                         permission_occurrence_id,
                     }),
                     decision: None,
                     ..
-                } if permission_occurrence_id == original.permission_occurrence_id()
+                } if run_id == "run" && permission_occurrence_id == original.permission_occurrence_id()
             ));
-            send("send-approval", json!({"requestId":102,"threadId":"thread","turnId":"turn"})).await;
-            let replacement = decision(2);
+            send(&client, "send-approval", request).await;
+            let replacement = decision(3, "run");
             assert_ne!(original.permission_occurrence_id(), replacement.permission_occurrence_id());
             let allow = PermissionDecisionPayload { allow: true, always_allow: Some(false), response: None };
             assert_eq!(original.respond(allow.clone()).await.unwrap_err().to_string(), "Codex permission occurrence is no longer pending");
+            peer_decision.respond(allow.clone()).await.unwrap();
             replacement.respond(allow.clone()).await.unwrap();
             assert!(replacement.respond(allow).await.is_err());
-            send("resolve-approval", json!({"requestId":102,"threadId":"thread"})).await;
-            assert_eq!(publications.borrow().len(), 3);
+            send(&client, "resolve-approval", resolution.clone()).await;
+            send(&peer, "resolve-approval", resolution).await;
+            assert_eq!(publications.borrow().len(), 4);
             let frames: Vec<_> = fixture.frames().into_iter().filter(|frame| {
                 frame.get("method").is_none() && matches!(frame["id"].as_i64(), Some(101 | 102))
             }).collect();
@@ -177,6 +232,11 @@ async fn native_approval_expires_only_for_the_owning_thread_and_reused_ids_are_f
                 json!({"id":101,"result":{"decision":"decline"}}),
                 json!({"id":102,"result":{"decision":"accept"}}),
             ]);
+            let peer_responses: Vec<_> = peer_fixture.frames().into_iter().filter(|frame| {
+                frame.get("method").is_none() && frame["id"].as_i64() == Some(102)
+            }).collect();
+            assert_eq!(peer_responses, [json!({"id":102,"result":{"decision":"accept"}})]);
+            peer.shutdown().await.unwrap();
             client.shutdown().await.unwrap();
         })
         .await;
