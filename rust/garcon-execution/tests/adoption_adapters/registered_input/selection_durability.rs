@@ -1,4 +1,4 @@
-use std::{path::Path, pin::pin, time::Duration};
+use std::{future::ready, path::Path, pin::pin, time::Duration};
 
 use async_trait::async_trait;
 use futures::FutureExt;
@@ -27,6 +27,7 @@ use garcon_execution::{
         ChatPreambleSelectionServiceDeps,
     },
     preamble_selection::StoredPreambleSelection,
+    queue_drainer::QueueSelectionAdmission,
 };
 use garcon_js::{ManualClock, date_parse::date_parse};
 use garcon_stores::preambles::store::PreambleStore;
@@ -88,13 +89,30 @@ async fn tlv5_preamble_10_a_partial_or_unknown_save_serializes_the_next_direct_a
     LocalSet::new()
         .run_until(async {
             for uncertain in [false, true] {
-                check_interleaving(uncertain).await;
+                check_interleaving(uncertain, AdmissionKind::Direct).await;
             }
         })
         .await;
 }
 
-async fn check_interleaving(uncertain: bool) {
+#[tokio::test]
+async fn tlv5_preamble_10_a_partial_or_unknown_save_serializes_the_next_queued_admission() {
+    LocalSet::new()
+        .run_until(async {
+            for uncertain in [false, true] {
+                check_interleaving(uncertain, AdmissionKind::Queued).await;
+            }
+        })
+        .await;
+}
+
+#[derive(Clone, Copy, Debug)]
+enum AdmissionKind {
+    Direct,
+    Queued,
+}
+
+async fn check_interleaving(uncertain: bool, kind: AdmissionKind) {
     let writer = Rc::new(HeldSave {
         barrier: RefCell::default(),
         uncertain,
@@ -216,18 +234,37 @@ async fn check_interleaving(uncertain: bool) {
         metadata: None,
         presentation: None,
     };
-    let mut admission = pin!(adapter.admit_input(
-        CHAT,
-        message,
-        IdentifiedUserInput {
+    let mut admission = pin!(async {
+        let identified = IdentifiedUserInput {
             client_request_id: "synthetic-opening-request",
             options: &options,
+        };
+        match kind {
+            AdmissionKind::Direct => adapter
+                .admit_input(CHAT, message, identified)
+                .await
+                .map(|_| ()),
+            AdmissionKind::Queued => adapter
+                .selection_admission_lock
+                .run_selection_admission_exclusive(
+                    CHAT,
+                    Box::new(|| {
+                        Box::pin(ready(
+                            adapter
+                                .admit_queued_input(CHAT, message, identified)
+                                .map(|_| None),
+                        ))
+                    }),
+                )
+                .await
+                .map(|_| ()),
         }
-    ));
+    });
     assert!(
         admission.as_mut().now_or_never().is_none(),
-        "direct input crossed a held Save"
+        "{kind:?} input crossed a held Save"
     );
+    assert!(adapter.store.current_rows(CHAT).unwrap().is_empty());
     settle.send(()).unwrap();
     let failure = timeout(WAIT, save)
         .await
