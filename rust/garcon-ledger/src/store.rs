@@ -83,6 +83,8 @@ pub struct TranscriptLedgerStore {
     activity_reads: activity::ActivityReads,
     create_view_id: Rc<dyn Fn() -> LedgerResult<TranscriptViewId>>,
     now: Rc<dyn Fn() -> LedgerResult<String>>,
+    #[cfg(feature = "test-support")]
+    replayed_rows: Cell<u64>,
 }
 
 struct StoreState {
@@ -132,6 +134,8 @@ impl TranscriptLedgerStore {
             now: options
                 .now
                 .unwrap_or_else(|| Rc::new(|| Ok(to_iso_string(SystemClock.now_ms())?))),
+            #[cfg(feature = "test-support")]
+            replayed_rows: Cell::new(0),
         })
     }
 
