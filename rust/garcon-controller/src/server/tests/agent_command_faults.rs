@@ -1,3 +1,4 @@
+mod http_continuation;
 mod http_control;
 mod http_files;
 mod http_fork;
@@ -9,6 +10,7 @@ mod http_start;
 mod http_steer;
 mod project_path_publication;
 mod provider;
+mod scheduled_start;
 mod transcript_publication;
 
 use std::{

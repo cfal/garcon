@@ -7,6 +7,7 @@ use garcon_agents_common::shared::{
     single_query_input::capture_single_query_input_failure,
 };
 use garcon_agents_common::spawn_failure::spawn_failure;
+use garcon_base::abort_signal::AbortSignal;
 use garcon_contract::chat_modes::{
     DEFAULT_THINKING_MODE, PermissionMode, ThinkingMode, normalize_thinking_mode,
 };
@@ -16,7 +17,6 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
-use tokio_util::sync::CancellationToken;
 
 use crate::config::PiConfig;
 use crate::pi_process_lifecycle::exit_code;
@@ -209,7 +209,7 @@ async fn run_pi_command(
 pub async fn run_single_query(
     prompt: &str,
     options: &Value,
-    signal: Option<CancellationToken>,
+    signal: Option<AbortSignal>,
     config: &PiConfig,
 ) -> ExecutorResult<String> {
     let model = require_explicit_pi_model(&options["model"])?;

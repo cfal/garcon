@@ -56,6 +56,7 @@ export interface Scenario {
   server?: {
     basePath?: string;
     files?: Record<string, string>;
+    transcriptViews?: Record<string, string>;
     projectFixture?: ProjectFixture;
     terminalFixture?: 'quiet-shell';
     modelFixture?: ModelFixture;
@@ -81,6 +82,11 @@ export function assertScenario(value: unknown, file: string): asserts value is S
   }
   if (scenario.server?.auth !== undefined && scenario.server.auth !== 'enabled' && scenario.server.auth !== 'disabled') {
     throw new Error(`${file}: server.auth is "enabled" or "disabled"`);
+  }
+  const views = scenario.server?.transcriptViews;
+  if (views !== undefined && (!views || typeof views !== 'object' || Array.isArray(views)
+    || Object.values(views).some((view) => typeof view !== 'string' || view.length === 0))) {
+    throw new Error(`${file}: server.transcriptViews must map chat IDs to non-empty view IDs`);
   }
   const fixture = scenario.server?.projectFixture;
   if (fixture !== undefined && !PROJECT_FIXTURES.includes(fixture)) {

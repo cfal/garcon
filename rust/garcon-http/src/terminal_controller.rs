@@ -422,7 +422,7 @@ fn operation_error(error: Box<dyn std::error::Error>) -> TerminalError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::{Cell, RefCell};
 
     use async_trait::async_trait;
@@ -478,11 +478,11 @@ mod tests {
 
     /// One executor's terminals. A terminal belongs to the principal that
     /// created it and to the attachment that attached to it last.
-    struct Terminals {
+    pub(crate) struct Terminals {
         runtime_id: String,
         entries: RefCell<IndexMap<String, (String, String)>>,
         attaches: Cell<usize>,
-        control_calls: RefCell<Vec<serde_json::Value>>,
+        pub(crate) control_calls: RefCell<Vec<serde_json::Value>>,
         create_limit: Cell<bool>,
     }
 
@@ -598,10 +598,17 @@ mod tests {
 
         async fn attach(
             &self,
-            _: TerminalAuthority,
+            authority: TerminalAuthority,
             peer: Rc<dyn TerminalPeer>,
             request: TerminalAttachRequest,
         ) -> ExecutorResult<()> {
+            self.require_owner(&authority, &request.terminal_id)?;
+            self.control_calls.borrow_mut().push(serde_json::json!([
+                "attach",
+                authority,
+                peer.connection_id(),
+                request.terminal_id,
+            ]));
             self.attaches.set(self.attaches.get() + 1);
             self.entries
                 .borrow_mut()
@@ -621,11 +628,19 @@ mod tests {
 
         async fn input(
             &self,
-            _: TerminalAuthority,
+            authority: TerminalAuthority,
             peer: Rc<dyn TerminalPeer>,
             terminal_id: String,
             data: String,
         ) -> ExecutorResult<()> {
+            self.require_owner(&authority, &terminal_id)?;
+            self.control_calls.borrow_mut().push(serde_json::json!([
+                "input",
+                authority,
+                peer.connection_id(),
+                terminal_id,
+                data,
+            ]));
             peer.send_terminal_message(TerminalStreamServerMessage {
                 payload: TerminalStreamServerPayload::TerminalOutput {
                     terminal_id,
@@ -639,16 +654,30 @@ mod tests {
 
         async fn resize(
             &self,
-            _: TerminalAuthority,
-            _: Rc<dyn TerminalPeer>,
-            _: String,
-            _: Number,
-            _: Number,
+            authority: TerminalAuthority,
+            peer: Rc<dyn TerminalPeer>,
+            terminal_id: String,
+            cols: Number,
+            rows: Number,
         ) -> ExecutorResult<()> {
-            unreachable!("the controller titles do not resize")
+            self.require_owner(&authority, &terminal_id)?;
+            self.control_calls.borrow_mut().push(serde_json::json!([
+                "resize",
+                authority,
+                peer.connection_id(),
+                terminal_id,
+                cols,
+                rows,
+            ]));
+            Ok(())
         }
 
-        fn detach_peer(&self, _: TerminalAuthority, peer: Rc<dyn TerminalPeer>) {
+        fn detach_peer(&self, authority: TerminalAuthority, peer: Rc<dyn TerminalPeer>) {
+            self.control_calls.borrow_mut().push(serde_json::json!([
+                "detach",
+                authority,
+                peer.connection_id(),
+            ]));
             for (_, attachment) in self.entries.borrow_mut().values_mut() {
                 if *attachment == peer.connection_id() {
                     attachment.clear();
@@ -800,6 +829,17 @@ mod tests {
         .await
         .unwrap();
         (root, TerminalController::new(executors))
+    }
+
+    pub(crate) async fn stream_fixture()
+    -> (tempfile::TempDir, Rc<TerminalController>, Rc<Terminals>) {
+        let service = terminals();
+        let (root, controller) = controller(Rc::new(Runtime {
+            service: service.clone(),
+            held: RefCell::default(),
+        }))
+        .await;
+        (root, controller, service)
     }
 
     fn local() -> TerminalAuthority {

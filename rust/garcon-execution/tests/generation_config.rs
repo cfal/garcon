@@ -115,7 +115,9 @@ struct Discovery {
     ready: bool,
     authenticated: bool,
     failed: bool,
+    catalog_failed: bool,
     auth_gate: RefCell<Option<oneshot::Receiver<()>>>,
+    catalog_gate: RefCell<Option<oneshot::Receiver<()>>>,
     auth_start: RefCell<Option<oneshot::Sender<()>>>,
     readiness_start: RefCell<Option<oneshot::Sender<()>>>,
     calls: Cell<[usize; 3]>,
@@ -189,7 +191,11 @@ impl GenerationDiscoveryAgents for Discovery {
 
     async fn get_agent_catalog_entries(&self) -> ExecutionOperationResult<Vec<AgentCatalogEntry>> {
         self.call(2);
-        if self.failed {
+        let gate = self.catalog_gate.borrow_mut().take();
+        if let Some(gate) = gate {
+            gate.await?;
+        }
+        if self.failed || self.catalog_failed {
             return Err("synthetic catalog failure".into());
         }
         if self.ready {
@@ -282,11 +288,94 @@ async fn preaborts_before_discovery_and_skips_probes_for_a_saved_target() {
     let external = CancellationToken::new();
     external.cancel();
     let signal = create_generation_request_signal(Some(&external), GENERATION_PROVIDER_TIMEOUT_MS);
-    let error = resolve_generation_context_for_selection(discovery.clone(), &saved, Some(&signal))
-        .await
-        .unwrap_err();
-    assert_eq!(error_metadata(error.as_ref()).name, "AbortError");
+    for selection in [&saved, &Value::Null] {
+        let error =
+            resolve_generation_context_for_selection(discovery.clone(), selection, Some(&signal))
+                .await
+                .unwrap_err();
+        assert_eq!(error_metadata(error.as_ref()).name, "AbortError");
+    }
     assert_eq!(discovery.calls.get(), [0, 0, 0]);
+}
+
+#[tokio::test]
+async fn isolates_an_immediate_catalog_failure_without_skipping_auth_or_readiness() {
+    let discovery = Discovery {
+        ready: true,
+        authenticated: true,
+        catalog_failed: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve_generation_context(&discovery).await,
+        GenerationContext {
+            auth_by_agent: [("synthetic".into(), true)].into(),
+            readiness_by_agent: [("synthetic".into(), true)].into(),
+            ..Default::default()
+        }
+    );
+    assert_eq!(discovery.calls.get(), [1, 1, 1]);
+}
+
+#[tokio::test]
+async fn reuses_the_auth_result_when_resolving_readiness() {
+    let discovery = Discovery {
+        ready: true,
+        authenticated: true,
+        ..Default::default()
+    };
+    let catalog: Vec<AgentCatalogEntry> =
+        json::from_str(include_str!("fixtures/generation-discovery-catalog.json")).unwrap();
+    let entry = catalog.into_iter().next().unwrap();
+    assert_eq!(
+        resolve_generation_context(&discovery).await,
+        GenerationContext {
+            auth_by_agent: [(entry.id.clone(), true)].into(),
+            readiness_by_agent: [(entry.id.clone(), true)].into(),
+            models_by_agent: [(entry.id.clone(), entry.models)].into(),
+            generation_by_agent: [(entry.id, entry.generation.unwrap())].into(),
+        }
+    );
+    assert_eq!(discovery.calls.get(), [1, 1, 1]);
+}
+
+#[tokio::test]
+async fn stops_waiting_for_automatic_discovery_when_the_request_is_aborted() {
+    LocalSet::new()
+        .run_until(async {
+            let (_release_auth, auth_gate) = oneshot::channel();
+            let (_release_catalog, catalog_gate) = oneshot::channel();
+            let (auth_start, auth_started) = oneshot::channel();
+            let discovery = Rc::new(Discovery {
+                auth_gate: RefCell::new(Some(auth_gate)),
+                catalog_gate: RefCell::new(Some(catalog_gate)),
+                auth_start: RefCell::new(Some(auth_start)),
+                ..Default::default()
+            });
+            let external = CancellationToken::new();
+            let signal =
+                create_generation_request_signal(Some(&external), GENERATION_PROVIDER_TIMEOUT_MS);
+            let result = resolve_generation_context_for_selection(
+                discovery.clone(),
+                &Value::Null,
+                Some(&signal),
+            );
+            tokio::pin!(result);
+            assert!(futures::poll!(result.as_mut()).is_pending());
+            tokio::time::timeout(Duration::from_secs(3), auth_started)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(discovery.calls.get(), [1, 0, 1]);
+            external.cancel();
+            let error = tokio::time::timeout(Duration::from_secs(3), result)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(error_metadata(error.as_ref()).name, "AbortError");
+            assert_eq!(discovery.calls.get(), [1, 0, 1]);
+        })
+        .await;
 }
 
 #[tokio::test]

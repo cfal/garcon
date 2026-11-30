@@ -274,19 +274,12 @@ impl DirectInputPreparation for ContinuationPreparation {
     }
 
     async fn compensate(&self) -> ExecutionOperationResult<()> {
-        if self.registered.replace(false)
-            && self
-                .best_effort("deleteChat", self.ownership.delete(&self.chat))
-                .await
-        {
-            self.best_effort(
-                "removeFromOrderLists",
-                self.settings.remove_from_all_order_lists(&self.chat),
-            )
-            .await;
-            self.best_effort(
-                "removeSessionName",
-                self.settings.remove_session_name(&self.chat),
+        if self.registered.replace(false) {
+            compensate_continuation(
+                &self.chat,
+                self.ownership.delete(&self.chat),
+                async || self.settings.remove_from_all_order_lists(&self.chat).await,
+                async || self.settings.remove_session_name(&self.chat).await,
             )
             .await;
         }
@@ -321,21 +314,30 @@ fn continuation_entry(
     entry
 }
 
-impl ContinuationPreparation {
-    async fn best_effort<T>(
-        &self,
-        step: &str,
-        work: impl Future<Output = ExecutionOperationResult<T>>,
-    ) -> bool {
-        match work.await {
-            Ok(_) => true,
-            Err(error) => {
-                create_logger("commands:self-handoff").warn(&format!(
-                    "Failed to roll back continuation chat {} at {step}: {error}",
-                    self.chat
-                ));
-                false
-            }
+async fn compensate_continuation(
+    chat: &str,
+    delete: impl Future<Output = ExecutionOperationResult<()>>,
+    remove_placement: impl AsyncFnOnce() -> ExecutionOperationResult<()>,
+    remove_name: impl AsyncFnOnce() -> ExecutionOperationResult<()>,
+) {
+    if best_effort(chat, "deleteChat", delete).await {
+        best_effort(chat, "removeFromOrderLists", remove_placement()).await;
+        best_effort(chat, "removeSessionName", remove_name()).await;
+    }
+}
+
+async fn best_effort(
+    chat: &str,
+    step: &str,
+    work: impl Future<Output = ExecutionOperationResult<()>>,
+) -> bool {
+    match work.await {
+        Ok(()) => true,
+        Err(error) => {
+            create_logger("commands:self-handoff").warn(&format!(
+                "Failed to roll back continuation chat {chat} at {step}: {error}",
+            ));
+            false
         }
     }
 }
@@ -346,6 +348,31 @@ mod tests {
     use garcon_ledger::contracts::transcript_view_id;
 
     use super::*;
+
+    #[tokio::test]
+    async fn finishes_clearing_the_name_after_the_placement_removal_fails() {
+        let effects = std::cell::RefCell::new(Vec::new());
+        compensate_continuation(
+            "1111111111111112",
+            async {
+                effects.borrow_mut().push("delete");
+                Ok(())
+            },
+            async || {
+                effects.borrow_mut().push("remove placement");
+                Err("Synthetic order list write failure".into())
+            },
+            async || {
+                effects.borrow_mut().push("remove name");
+                Ok(())
+            },
+        )
+        .await;
+        assert_eq!(
+            effects.into_inner(),
+            ["delete", "remove placement", "remove name"]
+        );
+    }
 
     #[test]
     fn continuation_does_not_inherit_source_read_timestamp() {

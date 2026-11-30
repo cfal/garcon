@@ -649,7 +649,7 @@ impl AgentSingleQuery for RemoteFacetClient {
             return Err(not_dispatched("Single-query timeout is invalid").into());
         }
         let options = Some(ExecutorCallOptions {
-            signal: Some(request.signal.clone()),
+            signal: Some(request.signal.token().clone()),
             timeout_ms: Some(timeout + SINGLE_QUERY_RPC_GRACE_MS),
             dispatch_deadline: None,
         });
@@ -786,13 +786,20 @@ impl AgentProjectPathUpdates for RemoteFacetClient {
 #[async_trait(?Send)]
 impl AgentUsageHistory for RemoteFacetClient {
     async fn read(&self, request: AgentUsageReadRequest) -> ExecutorResult<AgentUsageReport> {
+        let signal = request.signal.clone();
         let options = Some(ExecutorCallOptions {
-            signal: request.signal.clone(),
+            signal: signal.as_ref().map(|signal| signal.token().clone()),
             ..Default::default()
         });
         let reply = self
             .call_raw("usageHistory.read", request, options.into())
-            .await?;
+            .await
+            .map_err(|error| {
+                signal
+                    .as_ref()
+                    .and_then(|signal| signal.reason())
+                    .map_or(error, Into::into)
+            })?;
         parse_agent_usage_report(reply.as_deref().unwrap_or(&Value::Null))
             .ok_or_else(|| provider_failure("Executor returned an invalid usage report").into())
     }

@@ -220,8 +220,11 @@ the user corrects how a port behaves, the correction is added under
 - A contract that the original expresses as an interface with async methods
   and that is used through a reference to the interface is a trait with
   `#[async_trait(?Send)]`, held as `Rc<dyn Trait>`.
-- `AbortSignal` is a `CancellationToken` passed explicitly;
-  `signal.throwIfAborted()` is a check that returns the same error.
+- An abort that can surface its caller's reason uses
+  `garcon_interface::abort_signal::AbortSignal` (also re-exported by
+  `garcon-base`). `signal.throw_if_aborted()` returns that reason; a
+  `CancellationToken` alone carries no reason. Do not put a reason on the
+  wire where the original transports only cancellation.
 - `KeyedPromiseLock` is `garcon_base::KeyedLock`: first in, first out per key.
 - Listener sets are called synchronously in registration order, and a
   listener that fails is handled as the original handles it.

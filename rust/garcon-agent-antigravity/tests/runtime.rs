@@ -153,7 +153,7 @@ impl Peer {
             model: None,
             thinking_mode: ThinkingMode::None,
             timeout_ms,
-            signal: CancellationToken::new(),
+            signal: Default::default(),
             create_transport: None,
         }
     }
@@ -710,7 +710,7 @@ async fn integration_queries_remove_their_isolated_directory_after_success_and_f
             thinking_mode: ThinkingMode::None,
             timeout_ms: None,
             endpoint: None,
-            signal: CancellationToken::new(),
+            signal: Default::default(),
             settings: AgentSettingsEnvelope {
                 owner_id: "antigravity".into(),
                 schema_version: 1,

@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use garcon_base::keyed_lock::LockAborted;
+use garcon_base::{abort_signal::AbortSignal, keyed_lock::LockAborted};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope, chat_modes::ThinkingMode,
     execution_defaults::normalize_supported_thinking_mode,
@@ -115,7 +115,7 @@ impl SingleQueryService {
                     Some(selection) => to_agent_endpoint_selection(&self.endpoints, selection)?,
                     None => None,
                 },
-                signal: options.signal.cloned().unwrap_or_default(),
+                signal: AbortSignal::from_token(options.signal.cloned().unwrap_or_default()),
             })
             .await
     }

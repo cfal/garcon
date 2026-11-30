@@ -32,6 +32,8 @@ use tokio::{
 };
 use url::Url;
 
+mod provider_conformance;
+
 const FIRST: &str = "22222222-2222-4222-8222-222222222222";
 const SECOND: &str = "33333333-3333-4333-8333-333333333333";
 const LIMIT: Duration = Duration::from_secs(30);
