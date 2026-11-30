@@ -25,6 +25,8 @@ use super::service::{ApiProviderService, PreparedDiscovery};
 use super::store::{ApiProviderStore, UpdateApiProviderInput};
 use super::{Result, SnapshotWriter, UncertainWrite};
 
+#[path = "tests/assignment_store.rs"]
+mod assignment_store;
 #[path = "tests/profile_store.rs"]
 mod profile_store;
 
@@ -339,11 +341,13 @@ async fn metadata_revision_assignment_and_provider_identity_are_checked_at_crede
 struct FaultWriter {
     disk: JsonFileStore,
     fail: Cell<Option<bool>>,
+    writes: Cell<usize>,
 }
 
 #[async_trait::async_trait(?Send)]
 impl<T: Serialize> SnapshotWriter<T> for FaultWriter {
     async fn write(&self, path: &str, value: &T) -> Result<()> {
+        self.writes.set(self.writes.get() + 1);
         if let Some(renamed) = self.fail.take() {
             let source = "synthetic provider disk failure".into();
             return if renamed {

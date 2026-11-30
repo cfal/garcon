@@ -9,6 +9,9 @@ use tokio::{sync::Notify, task::LocalSet};
 use super::super::SettingsFeaturePatch;
 use super::*;
 
+#[path = "tests/chat_order.rs"]
+mod chat_order;
+
 #[tokio::test]
 async fn a_cancelled_catalog_waiter_does_not_cancel_the_settings_write() {
     #[derive(Default)]

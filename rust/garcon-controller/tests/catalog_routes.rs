@@ -30,12 +30,67 @@ mod chat_command_boundaries;
 mod chat_deletion;
 #[path = "catalog_routes/providers.rs"]
 mod providers;
+#[path = "catalog_routes/workspace.rs"]
+mod workspace;
 
 const CHAT: &str = "1000000000000001";
 const PREAMBLE: &str = "11111111-1111-4111-8111-111111111111";
 
 async fn controller(root: &Path) -> Controller {
     start_controller(root, Rc::new(UnavailableLocalExecutor)).await
+}
+
+#[tokio::test]
+async fn serves_assets_from_garcon_web_build_dir_when_it_is_set() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let build = root.path().join("custom-build");
+            fs::create_dir_all(build.join("_app")).await.unwrap();
+            fs::write(
+                build.join("_app/version.json"),
+                "{\"version\":\"override\"}\n",
+            )
+            .await
+            .unwrap();
+            let mut config = parse_server_config(
+                &[
+                    "--port=0".into(),
+                    "--bind-address=0.0.0.0".into(),
+                    format!("--config-dir={}", root.path().join("config").display()),
+                    format!(
+                        "--workspace-dir={}",
+                        root.path().join("workspace").display()
+                    ),
+                ],
+                &ConfigEnvironment {
+                    variables: &BTreeMap::from([(
+                        "GARCON_WEB_BUILD_DIR".into(),
+                        build.to_str().unwrap().into(),
+                    )]),
+                    server_root: "/fixture",
+                    process_home: "/fixture/home",
+                },
+            )
+            .unwrap();
+            config.auth_disabled = true;
+            let server = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                .await
+                .unwrap();
+            let response = timeout(
+                Duration::from_secs(4),
+                request(
+                    client_addr(&server),
+                    "GET",
+                    "/_app/version.json",
+                    Value::Null,
+                ),
+            )
+            .await;
+            server.shutdown().await.unwrap();
+            assert_eq!(response.unwrap(), (200, json!({"version":"override"})));
+        })
+        .await;
 }
 
 async fn start_controller(

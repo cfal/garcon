@@ -353,6 +353,85 @@ pub(crate) async fn serve_path(
 mod tests {
     use super::*;
 
+    const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+    const NO_CACHE: &str = "no-cache, no-store, must-revalidate";
+
+    #[test]
+    fn returns_no_cache_headers_for_html() {
+        assert_eq!(cache_control("/index.html"), Some(NO_CACHE));
+    }
+
+    #[test]
+    fn returns_immutable_cache_headers_for_static_assets() {
+        assert_eq!(cache_control("/_app/immutable/chunk.js"), Some(IMMUTABLE));
+    }
+
+    #[test]
+    fn marks_checksum_addressed_icon_assets_immutable() {
+        assert_eq!(
+            cache_control("/icons/icon.fb8a0695ab5d.svg"),
+            Some(IMMUTABLE)
+        );
+    }
+
+    #[test]
+    fn returns_empty_headers_for_unknown_extension() {
+        assert_eq!(cache_control("/api/health"), None);
+        assert_eq!(cache_control("/api/value.unknown"), None);
+    }
+
+    fn assert_static_headers(path: &str, length: u64, policy: &str) {
+        let headers = file_headers(
+            path,
+            content_type_for(path).unwrap_or("application/manifest+json"),
+            length,
+        );
+        assert_eq!(headers[CACHE_CONTROL], policy);
+        assert_eq!(headers[CONTENT_LENGTH], length.to_string());
+    }
+
+    #[test]
+    fn adds_content_length_to_html_no_cache_headers() {
+        assert_static_headers("/index.html", 2048, NO_CACHE);
+    }
+
+    #[test]
+    fn adds_content_length_to_immutable_asset_headers() {
+        assert_static_headers("/_app/immutable/chunk.js", 4096, IMMUTABLE);
+    }
+
+    #[test]
+    fn adds_content_length_to_dynamic_manifest_headers() {
+        assert_static_headers("/site.webmanifest", 256, NO_CACHE);
+    }
+
+    #[test]
+    fn adds_content_length_to_service_worker_no_cache_headers() {
+        assert_static_headers("/service-worker.js", 512, NO_CACHE);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn rejects_symlinks_whose_targets_escape_the_build_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let build = root.path().join("build");
+        std::fs::create_dir(&build).unwrap();
+        let outside = root.path().join("secret.txt");
+        std::fs::write(&outside, "synthetic private file\n").unwrap();
+        std::os::unix::fs::symlink(outside, build.join("asset.txt")).unwrap();
+        assert!(resolve(&build, "/asset.txt").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn resolves_regular_files_inside_the_build_directory() {
+        let build = tempfile::tempdir().unwrap();
+        let path = build.path().join("asset.txt");
+        std::fs::write(&path, "asset\n").unwrap();
+        let (resolved, metadata) = resolve(build.path(), "/asset.txt").await.unwrap();
+        assert_eq!(resolved, std::fs::canonicalize(path).unwrap());
+        assert!(metadata.is_file());
+    }
+
     #[test]
     fn claims_its_routes_for_known_extensions() {
         let claimed = |path| claim(&Method::GET, path).is_some();
