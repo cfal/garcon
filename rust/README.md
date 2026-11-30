@@ -120,10 +120,6 @@ loopback model with a fixed SSE response. A receipt step with
 for up to ten seconds so later steps see committed output.
 `server.modelFixture: "openai-sse-git"` uses the same loopback server with
 fixed commit-message and Git-name replies.
-`server.modelFixture: "openai-sse-ledger"` adds fixed replies for later
-turns in the ownership and preamble lifecycle scenario. The
-`server.transcriptFixture: "claude-drift"` seed gives a chat a committed
-ledger row and a newer synthetic row that exists only in Claude native history.
 
 ```bash
 bun run parity:record        # run the original twice per scenario, write golden/
@@ -181,9 +177,8 @@ What is compared, per case:
   not expose. A refused upgrade has no close record: the code and reason a
   client reports for one are the client's own (Bun 1.4.3 says 1002, 1.4.5 says
   1006), not the server's. Unsolicited broadcasts are not recorded, because
-  their timing is outside the step's control. A WebSocket step with
-  `activateChat` opens the socket before issuing the activation GET, then
-  captures the HTTP response and the operational notice for that chat.
+  their timing is outside the step's control; they need scenarios with a
+  deterministic trigger.
 - Values that belong to one server start (temporary paths, port, session
   token) become placeholders such as `{{projectDir}}`. Timestamps, UUIDs, and
   JWTs become `{{timestamp}}`, `{{uuid}}`, and `{{jwt}}`, so their presence and
