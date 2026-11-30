@@ -26,6 +26,8 @@ thread_local! {
 /// Models one JavaScript microtask hop, such as awaiting a settled promise.
 /// Self-waking queues the continuation on the current LocalSet instead of
 /// deferring it behind a driver poll as `tokio::task::yield_now` does.
+/// A chain of hops is not atomic under backlog.
+/// Wakes from other threads and runtime-owned timers can also overtake a hop.
 pub async fn microtask_hop() {
     let mut hopped = false;
     poll_fn(|cx| {
