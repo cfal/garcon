@@ -13,7 +13,8 @@ import { prepareEvidenceAttempt, retainSuiteEvidence, writeSuiteReport } from '.
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { compareSuite, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, originalOnlyTraceStatus, trackTraceRegressions } from './suite-trace-check.js';
-import { formatReceiveOrderObservation, readTraces, type ExcludedFrames } from './traces.js';
+import { PROJECTION_VERSION } from './chat-order.js';
+import { formatReceiveOrderObservation, retainRawCapture, readTraces, type ExcludedFrames } from './traces.js';
 import { RESTART_METADATA_REFRESH } from './trace-unstable.js';
 
 type Implementation = 'original' | 'rust';
@@ -219,8 +220,8 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
         const traces = laneTraces.get(lane);
         const counters = {
           equal: 0, differing: 0, 'partial-stack': 0, 'original-only': 0, 'failed-in-both': 0, 'skipped-in-both': 0, 'in-process': 0,
-          originalOnlyTests: 0, failedBoth: 0, skippedBoth: 0, traced: 0, traceDifferences: 0, openTraces: 0, 'trace-regression': 0,
-          'unstable-original': 0, unstableOriginalTraces: 0,
+          originalOnlyTests: 0, failedBoth: 0, skippedBoth: 0, traced: 0, traceDifferences: 0, openTraces: 0, staleGoldens: 0,
+          'trace-regression': 0, 'unstable-original': 0, unstableOriginalTraces: 0, 'stale-golden': 0,
         };
         const leftEnv = suiteEnvironment(repoRoot, lane, left);
         const rightEnv = suiteEnvironment(repoRoot, lane, right);
@@ -232,6 +233,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           const location = `${lane} ${suite}`;
           const tests = originalOnly.get(file);
           let traceFailed = false;
+        let outdated = false;
           let traceRegression = false;
           const restartRefreshFrames = { left: 0, right: 0 };
           const unstableOriginal = new Map<string, string>();
@@ -240,6 +242,8 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             const traceDir = join(directory, 'trace');
             await rm(traceDir, { recursive: true, force: true });
             const result = await runSuite(cwd, file, xml[side], { ...env, GARCON_TEST_TRACE_DIR: traceDir });
+            const kept = await retainRawCapture(lane, suite, stack, `compare-${side}`, traceDir, xml[side]);
+            if (kept) details.push(`TRACE CAPTURE KEPT ${location} (${side}): ${kept}`);
             const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
             const actual = await readTraces(traceDir, 'jsonl', true, excluded);
             restartRefreshFrames[side] = excluded.restartMetadataRefresh;
@@ -256,11 +260,16 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             for (const count of comparison.republications) {
               details.push(`TRACE RE-PUBLICATION ${lane} ${count.suite} :: ${count.test} (${side}): ${count.path}, expected ${count.expected}, got ${count.actual}`);
             }
+            for (const entry of comparison.stale) {
+              details.push(`TRACE STALE GOLDEN ${lane} ${entry.suite} :: ${entry.test} (${side}): golden recorded with projection ${entry.found ?? 'none'}, re-record with ${PROJECTION_VERSION}`);
+            }
             for (const entry of comparison.unstableOriginal) unstableOriginal.set(entry.test, entry.reason);
             const tracked = trackTraceRegressions(comparison, suite, traces, stack[0]);
             counters.traced += comparison.total;
             counters.traceDifferences += tracked.unexpected.length + tracked.stale.length;
             counters.openTraces += tracked.open.length + tracked.intermittentMatches.length;
+            counters.staleGoldens += comparison.stale.length;
+            outdated ||= comparison.stale.length > 0;
             traceFailed ||= tracked.unexpected.length > 0 || tracked.stale.length > 0;
             traceRegression ||= tracked.open.length > 0 || tracked.intermittentMatches.length > 0;
             const open = new Set(tracked.open);
@@ -293,7 +302,8 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined,
             coverage);
           details.push(`STACK EVIDENCE ${location}: paired=${paired.join(',') || 'none'}; missing changed=${missing.join(',') || 'none'}; required changed=${required.join(',') || 'none'}; left=${exercised.left.join(',') || 'none'}; right=${exercised.right.join(',') || 'none'}`);
-          const status = traceFailed ? 'differing' : result.status !== 'equal' ? result.status
+          // A stale golden is neither a match nor a difference: the file is listed for re-recording.
+          const status = outdated ? 'stale-golden' : traceFailed ? 'differing' : result.status !== 'equal' ? result.status
             : traceRegression ? 'trace-regression' : unstableOriginal.size ? 'unstable-original' : 'equal';
           counters[status]++;
           counters.originalOnlyTests += result.originalOnly.length;
@@ -326,16 +336,16 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             if (!counterpart) different = true;
           }
         }
-        different ||= counters.differing > 0 || counters.failedBoth > 0 || counters['partial-stack'] > 0;
-        rows.push(`| ${lane} | ${counters.equal} | ${counters.differing} | ${counters['failed-in-both']} | ${counters['skipped-in-both']} | ${counters['partial-stack']} | ${counters['in-process']} | ${counters['original-only']} | ${counters.originalOnlyTests} | ${counters.failedBoth} | ${counters.skippedBoth} | ${counters.traced} | ${counters['trace-regression']} | ${counters.openTraces} | ${counters.traceDifferences} | ${counters['unstable-original']} | ${counters.unstableOriginalTraces} |`);
+        different ||= counters.differing > 0 || counters.failedBoth > 0 || counters['partial-stack'] > 0 || counters['stale-golden'] > 0;
+        rows.push(`| ${lane} | ${counters.equal} | ${counters.differing} | ${counters['failed-in-both']} | ${counters['skipped-in-both']} | ${counters['partial-stack']} | ${counters['in-process']} | ${counters['original-only']} | ${counters.originalOnlyTests} | ${counters.failedBoth} | ${counters.skippedBoth} | ${counters.traced} | ${counters['trace-regression']} | ${counters.openTraces} | ${counters.traceDifferences} | ${counters['unstable-original']} | ${counters.unstableOriginalTraces} | ${counters['stale-golden']} | ${counters.staleGoldens} |`);
       }
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
     const report = [`Stacks (controller, worker, CLI): left=${left.join(',')}; right=${right.join(',')}. Bun ${Bun.version}.`,
       '',
-      '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | Partial stack files | Files with no compared launch | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both | Traced tests | Files with open trace regressions | Open trace regressions | New or stale trace regressions | Files classified unstable-original | Unstable original trace titles |',
-      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
+      '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | Partial stack files | Files with no compared launch | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both | Traced tests | Files with open trace regressions | Open trace regressions | New or stale trace regressions | Files classified unstable-original | Unstable original trace titles | Files with stale goldens | Stale golden titles |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
     await writeSuiteReport(repoRoot, report, selectors, values.report, evidence);
     console.log(report.trimEnd());
     return different ? 1 : 0;

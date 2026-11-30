@@ -6,6 +6,7 @@ import { parseKnownDifferences } from '../known-differences.js';
 import { compareNamedTrace, compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, originalOnlyTraceTitles, traceContext, trackTraceRegressions } from '../suite-trace-check.js';
 import type { TraceRecord } from '../trace-sink.js';
 import { broadcastExclusions, readTraceExclusions, traceGroup } from '../trace-unstable.js';
+import { PROJECTION_VERSION } from '../chat-order.js';
 import { groupTrace, mergeTraces, writeTraces, type Traces } from '../traces.js';
 import { isObject } from '../wildcard.js';
 
@@ -77,7 +78,7 @@ test.each(['local', 'controller-dials'] as const)('classifies whole original tra
       const result = compareSuiteTrace(suite, fixtures!, after, role);
       expect(result).toEqual({
         total: 1, problems: [], excludedBroadcasts: 0, excludedTests: 0, excludedPaths: 1,
-        unstableOriginal: [excluded], notCompared: [], receiveOrder: [], freeFrameCounts: [], republications: [],
+        unstableOriginal: [excluded], notCompared: [], receiveOrder: [], freeFrameCounts: [], republications: [], stale: [],
       });
       expect(trackTraceRegressions(result, suite, fixtures!, role).open).toEqual([]);
     }
@@ -203,7 +204,7 @@ test('loads exclusions and exact known differences for receive-order paths', asy
   const omitted = '$.receiveOrder["1"][0][2]';
   const approved = '$.receiveOrder["1"][1][2]';
   const sample = (first: string, second: string): Traces => new Map([[suite, { [testName]: {
-    broadcasts: {},
+    projection: PROJECTION_VERSION, broadcasts: {},
     receiveOrder: { 1: [['chat', 'chat-processing-updated', first], ['chat', 'chat-activity-updated', second]] },
   } }]]);
   try {
