@@ -3,8 +3,10 @@ import { createHash } from 'node:crypto';
 import { copyFile, lstat, mkdtemp, readdir, readFile, readlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { stableJsonStringify } from '../../../common/json.js';
 import type { ParityDirectories } from './environment.js';
-import type { Json } from './wildcard.js';
+import type { DiskNormalizer } from './normalize.js';
+import { isObject, type Json } from './wildcard.js';
 
 // What config/ and workspace/ hold once the server has stopped. A response
 // only shows what a route answers; this shows what it wrote. Every value
@@ -12,6 +14,7 @@ import type { Json } from './wildcard.js';
 // shows, not by an identifier that differs from one run to the next.
 
 type Normalize = (value: Json) => Json;
+type SnapshotDirectories = Pick<ParityDirectories, 'root' | 'configDir' | 'workspaceDir'>;
 
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'latin1');
 // The write-ahead log and its shared-memory index beside a database file.
@@ -96,28 +99,115 @@ async function entriesUnder(directory: string, root: string, entries: Map<string
   }
 }
 
+type CapturedEntry = { directoryMode: string } | { file: Json };
+
+async function captureEntry(target: string, path: string, copy: string, entries: ReadonlyMap<string, 'directory' | 'leaf'>,
+  normalize: Normalize,
+): Promise<CapturedEntry> {
+  const info = await lstat(target);
+  const mode = (info.mode & 0o777).toString(8).padStart(4, '0');
+  if (info.isDirectory()) return { directoryMode: mode };
+  if (info.isSymbolicLink()) return { file: { kind: 'symlink', target: normalize(await readlink(target)) } };
+  if (!info.isFile()) return { file: { kind: 'other' } };
+  const sideCars = SQLITE_SIDE_CARS.filter((suffix) => entries.get(`${path}${suffix}`) === 'leaf');
+  return { file: await readFileEntry({ path, target, mode, copy, sideCars, normalize }) };
+}
+
+function normalizedPath(path: string, name: Json): string {
+  if (typeof name !== 'string') throw new Error(`Normalized snapshot path is not a string: ${path}`);
+  return name;
+}
+
+function findPathUuids(paths: string[], normalize: DiskNormalizer) {
+  const byName = new Map<string, Set<string>>();
+  const ambiguous = new Set<string>();
+  const candidates = paths.map(path => {
+    const ids = new Set<string>();
+    const name = normalizedPath(path, normalize(path, id => { ids.add(id); return undefined; }));
+    const prior = byName.get(name);
+    if (prior) {
+      for (const id of ids) ambiguous.add(id);
+      for (const id of prior) ambiguous.add(id);
+    } else {
+      byName.set(name, ids);
+    }
+    return { path, name, ids };
+  });
+  return { ambiguous, candidates };
+}
+
+async function boundSessionIds(workspaceDir: string, normalize: Normalize): Promise<string[]> {
+  const path = join(workspaceDir, 'chats.json');
+  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (!info?.isFile()) return [];
+  const text = await readFile(path, 'utf8');
+  let registry: Json;
+  try { registry = JSON.parse(text) as Json; } catch { return []; }
+  if (!isObject(registry) || !isObject(registry.sessions)) return [];
+  const { sessions } = registry;
+  return Object.keys(sessions).map(key => [String(normalize(key)), key] as const).sort()
+    .flatMap(([, key]) => {
+      const chat = sessions[key];
+      return isObject(chat) && typeof chat.agentSessionId === 'string' ? [chat.agentSessionId] : [];
+    });
+}
+
+async function pathAliases(dirs: SnapshotDirectories, paths: string[], normalize: DiskNormalizer,
+  capture: (path: string, index: number) => Promise<CapturedEntry>,
+): Promise<ReadonlyMap<string, string>> {
+  const { ambiguous, candidates } = findPathUuids(paths, normalize);
+  const aliases = new Map<string, string>();
+  if (!ambiguous.size) return aliases;
+  const number = (id: string) => aliases.set(id, `{{uuid${aliases.size + 1}}}`);
+  // Compare bound sessions by stable chat identity, not by a random filename.
+  for (const id of await boundSessionIds(dirs.workspaceDir, normalize)) {
+    if (ambiguous.delete(id)) number(id);
+  }
+  if (ambiguous.size > 1) {
+    // Unbound files have no response or registry identity. Sort their normalized contents.
+    const fingerprints = new Map([...ambiguous].map(id => [id, [] as string[]]));
+    for (const [index, { path, name, ids }] of candidates.entries()) {
+      const unbound = [...ids].filter(id => ambiguous.has(id));
+      if (!unbound.length) continue;
+      const fingerprint = createHash('sha256').update(stableJsonStringify([name, await capture(path, index)])).digest('hex');
+      for (const id of unbound) fingerprints.get(id)!.push(fingerprint);
+    }
+    for (const [, id] of [...fingerprints].map(([id, parts]) => [parts.sort().join(''), id] as const).sort()) number(id);
+  } else {
+    for (const id of ambiguous) number(id);
+  }
+  return aliases;
+}
+
 // Every file and directory under config/ and workspace/, by path from the parity root.
-export async function diskSnapshot(dirs: Pick<ParityDirectories, 'root' | 'configDir' | 'workspaceDir'>, normalize: Normalize): Promise<Json> {
+export async function diskSnapshot(dirs: SnapshotDirectories, normalize: DiskNormalizer): Promise<Json> {
   const entries = new Map<string, 'directory' | 'leaf'>();
   await entriesUnder(dirs.configDir, dirs.root, entries);
   await entriesUnder(dirs.workspaceDir, dirs.root, entries);
   const files: Record<string, Json> = {};
   const directories: Record<string, string> = {};
+  const paths = [...entries.keys()].sort();
   const scratch = await mkdtemp(join(tmpdir(), 'garcon-parity-sqlite-'));
   try {
-    for (const [index, path] of [...entries.keys()].sort().entries()) {
-      const target = join(dirs.root, path);
-      const info = await lstat(target);
-      const name = normalize(path) as string;
-      const mode = (info.mode & 0o777).toString(8).padStart(4, '0');
-      if (info.isDirectory()) directories[name] = mode;
-      else if (info.isSymbolicLink()) files[name] = { kind: 'symlink', target: normalize(await readlink(target)) };
-      else if (info.isFile()) {
-        files[name] = await readFileEntry({
-          path, target, mode, copy: join(scratch, String(index)),
-          sideCars: SQLITE_SIDE_CARS.filter((suffix) => entries.get(`${path}${suffix}`) === 'leaf'), normalize,
-        });
-      } else files[name] = { kind: 'other' };
+    const aliases = await pathAliases(dirs, paths, normalize, (path, index) =>
+      captureEntry(join(dirs.root, path), path, join(scratch, `identity-${index}`), entries, normalize));
+    const aliasOf = (id: string) => aliases.get(id);
+    const normalized: Normalize = aliases.size ? value => normalize(value, aliasOf) : normalize;
+    const names = new Map<string, string>();
+    for (const path of paths) {
+      const name = normalizedPath(path, normalized(path));
+      const previous = names.get(name);
+      if (previous !== undefined) {
+        throw new Error(`Disk snapshot paths ${JSON.stringify(previous)} and ${JSON.stringify(path)} normalize to ${JSON.stringify(name)}`);
+      }
+      names.set(name, path);
+    }
+    for (const [index, [name, path]] of [...names].entries()) {
+      const captured = await captureEntry(join(dirs.root, path), path, join(scratch, String(index)), entries, normalized);
+      if ('directoryMode' in captured) directories[name] = captured.directoryMode;
+      else files[name] = captured.file;
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });

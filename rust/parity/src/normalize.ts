@@ -21,9 +21,13 @@ export interface Normalization {
   clock?: Date;
 }
 
+type ReplaceUuid = (value: string) => string | undefined;
+export type DiskNormalizer = (value: Json, replaceUuid?: ReplaceUuid) => Json;
+
 interface Context {
   pairs: ReadonlyArray<readonly [string, string]>;
   replaceFixtureAliases?: (text: string) => string;
+  replaceUuid?: ReplaceUuid;
   days: ReadonlyArray<readonly [RegExp, string]>;
   // Matches any fixed text, which is set aside while the rest is normalized.
   shield?: RegExp;
@@ -62,13 +66,14 @@ function replacements(server: ServerValues, carried: Normalization['carried']): 
 // Values whose format is part of the contract but whose content changes with
 // the clock or a random source, like rust-anything's built-in normalizers.
 // Keeping a placeholder still checks that a value of that kind is present.
+const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const VOLATILE_FORMATS: Array<[RegExp, string]> = [
   [/\beyJ[\w-]+\.eyJ[\w-]+\.[\w-]+/g, '{{jwt}}'],
   [/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g, '{{timestamp}}'],
   // A backup the server writes before it migrates a store is named by the
   // time and a random suffix.
   [/\b\d{8}T\d{9}Z-[0-9a-f]{8}\b/g, '{{timestamp}}-{{random}}'],
-  [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '{{uuid}}'],
+  [UUID_PATTERN, '{{uuid}}'],
 ];
 
 // The values of a volatile format that a text holds.
@@ -97,7 +102,7 @@ function contextOf(extra: Normalization): Context {
   };
 }
 
-function normalizeString(value: string, { pairs, days, shield, replaceFixtureAliases }: Context): string {
+function normalizeString(value: string, { pairs, days, shield, replaceFixtureAliases, replaceUuid }: Context): string {
   const setAside: string[] = [];
   const text = shield ? value.replace(shield, (fixed) => {
     setAside.push(fixed);
@@ -107,7 +112,9 @@ function normalizeString(value: string, { pairs, days, shield, replaceFixtureAli
     (current, [from, to]) => (current.includes(from) ? current.replaceAll(from, to) : current),
     replaceFixtureAliases?.(text) ?? text,
   );
-  const volatile = VOLATILE_FORMATS.reduce((current, [pattern, placeholder]) => current.replace(pattern, placeholder), replaced);
+  const volatile = VOLATILE_FORMATS.reduce((current, [pattern, placeholder]) => pattern === UUID_PATTERN && replaceUuid
+    ? current.replace(pattern, (id) => replaceUuid(id) ?? placeholder)
+    : current.replace(pattern, placeholder), replaced);
   // Days come last, so the date of an ISO timestamp is already a placeholder.
   const normalized = days.reduce((current, [pattern, placeholder]) => current.replace(pattern, placeholder), volatile);
   return setAside.length > 0 ? normalized.replace(SET_ASIDE, (_slot, index: string) => setAside[Number(index)]!) : normalized;
@@ -161,7 +168,7 @@ export function normalizeValue(value: Json, extra: Normalization = {}): Json {
 // Normalizes what the server wrote to disk, under the same values of the start
 // as its responses: a path it was given, and every identifier a step named or
 // a response made. Built once for a directory, which holds many values.
-export function diskNormalizer(server: ServerValues, extra: Normalization = {}): (value: Json) => Json {
+export function diskNormalizer(server: ServerValues, extra: Normalization = {}): DiskNormalizer {
   const context = contextOf({ ...extra, carried: replacements(server, extra.carried) });
-  return (value) => normalizeJson(value, context);
+  return (value, replaceUuid) => normalizeJson(value, replaceUuid ? { ...context, replaceUuid } : context);
 }
