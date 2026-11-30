@@ -89,6 +89,36 @@ struct Fixture {
 }
 
 #[tokio::test]
+async fn missing_app_server_executable_uses_bun_spawn_diagnostic() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempdir().unwrap();
+            let binary = directory.path().join("missing-codex");
+            let command = binary.to_str().unwrap().to_owned();
+            let client =
+                CodexAppServerClient::new(CodexAppServerClientOptions::new(Rc::new(move |_| {
+                    let command = command.clone();
+                    async move {
+                        Ok(ResolvedCodexCli {
+                            command,
+                            source: CodexCommandSource::Env,
+                        })
+                    }
+                    .boxed_local()
+                })));
+            let error = client.connect().await.unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "ENOENT: no such file or directory, posix_spawn '{}'",
+                    binary.display()
+                )
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn native_approval_expires_only_for_the_owning_thread_and_reused_ids_are_fenced() {
     LocalSet::new()
         .run_until(async {
