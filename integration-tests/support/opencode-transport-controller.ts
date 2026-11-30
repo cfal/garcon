@@ -12,12 +12,13 @@ import { readJsonFile, writeJsonAtomic, type OpenCodeRequestObservation } from '
 interface TransportDirective {
   seq: number;
   action: 'hold' | 'hold-through-markers' | 'release' | 'reset'
-    | 'hold-response' | 'release-response';
+    | 'hold-response' | 'release-response' | 'refuse-session-creation';
   connectionId?: number;
   responseId?: number;
   path?: string;
   startMarker?: string;
   endMarker?: string;
+  refusal?: string;
 }
 
 interface TransportDirectives {
@@ -170,6 +171,23 @@ export class OpenCodeTransportController {
     await this.#waitForObservation(
       (observations) => observations.appliedSeq >= seq ? observations.appliedSeq : null,
       `response hold directive ${seq} was never applied`,
+      DEFAULT_TIMEOUT_MS,
+    );
+  }
+
+  async refuseNextSessionCreation(refusal: string): Promise<void> {
+    const seq = await this.#append({ action: 'refuse-session-creation', refusal });
+    await this.#waitForObservation(
+      (observations) => observations.appliedSeq >= seq ? observations.appliedSeq : null,
+      `session refusal directive ${seq} was never applied`,
+      DEFAULT_TIMEOUT_MS,
+    );
+  }
+
+  async waitForRefusedSessionCreation(): Promise<OpenCodeRequestObservation> {
+    return this.#waitForObservation(
+      (observations) => observations.requests.find(request => request.refused),
+      'no session creation was refused',
       DEFAULT_TIMEOUT_MS,
     );
   }
