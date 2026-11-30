@@ -9,6 +9,7 @@ References in the table:
 
 - [Lifecycle](../src/server_event_wiring/lifecycle/tests.rs) and its
   [ordering](../src/server_event_wiring/lifecycle/tests/ordering.rs),
+  [original titles](../src/server_event_wiring/lifecycle/tests/original_titles.rs),
   [wiring contract](../src/server_event_wiring/lifecycle/tests/wiring_contract.rs), and
   [activity recovery](../src/server_event_wiring/lifecycle/tests/activity_recovery.rs) modules.
 - [Availability](../../garcon-execution/tests/executor_manager/availability.rs),
@@ -42,19 +43,19 @@ References in the table:
 | notifies on %s failure with executor ready=%p without dispatching a paused queue tail | Missing. |
 | notifies on direct failure while an unpaused follow-up waits for its offline executor | Missing. |
 | preserves a committed completion when the launch reply subsequently fails | Activity recovery: `a_delayed_launch_rejection_cannot_restore_status_after_completed_run_queue_acceptance`. |
-| settles ${method} during pre-run failure settlement and fences its successor | Missing. |
-| preserves a committed %s receipt when ${method} precedes terminal publication | Missing: coordinator `terminal` trace pins stop ownership after a committed terminal, not browser/receipt settlement for all variants. |
-| settles Stop before a run exists and fences delayed startup from its successor | Missing: coordinator interruption traces cover ownership separately, not this browser disposition. |
+| settles ${method} during pre-run failure settlement and fences its successor | Original titles: `settles_stop_and_interrupt_during_pre_run_failure_settlement_and_fences_its_successor`, both methods while failure settlement is held. |
+| preserves a committed %s receipt when ${method} precedes terminal publication | Original titles: `preserves_a_committed_receipt_when_stop_or_interrupt_precedes_terminal_publication`, both methods crossed with finished with output, finished without output, and failed. |
+| settles Stop before a run exists and fences delayed startup from its successor | Original titles: `settles_stop_before_a_run_exists_and_fences_delayed_startup_from_its_successor`. |
 | broadcasts revisioned Chat Board invalidations without catalog content | `garcon-controller/tests/chat_boards.rs::broadcasts_board_revision_after_persisting_the_catalog`. |
 | broadcasts preamble catalog invalidations without catalog content | Missing. |
 | [TLV5-SEARCH.09-WS-03] broadcasts workspace transcript search status | Missing: the search controller tests index state, not the browser publication. |
 | broadcasts the selection-change notice before its per-chat invalidation | Lifecycle: `preamble_invalidation_waits_for_chat_messages_and_skips_deleted_chats`. |
 | [TLV5-L03.02-CORE-UNIT-01] broadcasts committed rows before terminal-driven lifecycle state | Lifecycle: `committed_message_fanout_precedes_terminal_processing_and_finished_event`. |
-| publishes working, actionable permission, resumed work and settled results in the queued fanout | Missing: permission service and final fanout have separate tests, not this sequence. |
+| publishes working, actionable permission, resumed work and settled results in the queued fanout | Original titles: `publishes_working_actionable_permission_resumed_work_and_settled_results_in_the_queued_fanout`. |
 | fails a successful process receipt when cwd settlement fails without publishing success | Ordering: `publishes_working_directory_notice_and_idle_phase_before_reporting_failure`. |
-| removes a validated permission through the production registry listener chain without a terminal fact | Missing: runtime router tests claim settlement; browser mutation without a terminal is not pinned. |
+| removes a validated permission through the production registry listener chain without a terminal fact | Original titles: `removes_a_validated_permission_through_the_production_registry_listener_chain_without_a_terminal_fact` pins the browser mutation, order, and lack of a terminal. Missing: the controller's permission attention callback. |
 | preserves interrupted completion outcomes in the browser contract | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, interrupted variant. Ordering: `provider_interruption_retires_running_before_publishing` and `terminal_during_stop_retires_stopping_before_abort_returns`. |
-| captures only the committed final response before terminal settlement | Lifecycle: `committed_message_fanout_precedes_terminal_processing_and_finished_event` asserts the committed response. Missing: rejection of an uncommitted response. |
+| captures only the committed final response before terminal settlement | Original titles: `captures_only_the_committed_final_response_before_terminal_settlement`. |
 | broadcasts committed output before a failed run transition | Wiring contract: `broadcasts_committed_output_before_failed_and_interrupted_terminals`, failed variant. |
 | publishes a dispatch failure once when %s reports first | Lifecycle: `deduplicates_agent_and_queue_failure_by_turn_and_settles_the_command` (queue first); wiring contract: `publishes_a_dispatch_failure_once_when_the_agent_reports_first`. |
 | does not deduplicate failures without a turn or request identity | Wiring contract: `does_not_deduplicate_failures_without_a_turn_or_request_identity`. |
@@ -64,8 +65,8 @@ References in the table:
 | clears the previous failure when input is accepted while processing stays idle | Wiring contract: `clears_the_previous_failure_when_input_is_accepted_while_processing_stays_idle`. |
 | records a %s failure for a run that executed while later input was queued | Wiring contract: `records_a_failure_for_a_run_that_executed_while_later_input_was_queued`, agent and queue. |
 | rejects a %s failure for a run superseded by a later start | Wiring contract: `rejects_a_failure_for_a_run_superseded_by_a_later_start`, agent and queue. |
-| fences queued %s terminal publication after newer input acceptance | Missing. |
-| preserves a successful ledger terminal when working-directory settlement fails | Missing. |
+| fences queued %s terminal publication after newer input acceptance | Original titles: `fences_queued_finished_and_failed_terminal_publication_after_newer_input_acceptance`, both outcomes. |
+| preserves a successful ledger terminal when working-directory settlement fails | Original titles: `preserves_a_successful_ledger_terminal_when_working_directory_settlement_fails`. |
 | offers queued steers to a run once it can take steering input | Missing: execution delivery has steerable-target tests, but not the run-steerable event bridge. |
 | invalidates the browser list once after paced startup metadata repair completes | Transcript socket publication: `invalidates_the_browser_list_once_after_paced_startup_metadata_repair_completes` holds the startup repair until the socket is attached and checks the list preview before and after the broadcast. |
 | updates preview without scheduling a duplicate search rebuild for transcript commits | Missing. |
