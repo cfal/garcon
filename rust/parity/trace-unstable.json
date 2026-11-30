@@ -683,5 +683,12 @@
     "test": "ledger clear removes Shell history from search",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 29: chat-messages for chat 1 (4,4) vs transcript-search-status (rebuilding) (changed span [29,43) vs [29,43); 51/51 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "ledger clear removes Shell history from search",
+    "path": "$.broadcasts",
+    "reason": "Eight of nine passing original samples emit 10 search-status frames on socket 1; one emits 16 as the seed turn's ingest queue drains between ledger commits. Six extra original samples and three native release samples have the same initial rebuilding resync payload (0/0 chats and no queued jobs or active chat); every native status payload occurs in the original."
   }
 ]

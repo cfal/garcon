@@ -59,13 +59,6 @@
         "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
         "expected": "18 items",
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update..."
-      },
-      {
-        "suite": "integration-tests/tests/server/chat-clear.test.ts",
-        "test": "ledger clear removes Shell history from search",
-        "path": "$.broadcasts[\"[null,\\\"transcript-search-status\\\"]\"][\"1\"]",
-        "expected": "10 items",
-        "actual": "12 items: [{\"status\":{\"version\":1,\"phase\":\"opening\",\"chats\":{\"total\":0,\"indexed\":0,\"pending\":0,\"failed\":0,\"unindexed\":0},\"queue..."
       }
     ],
     "controller-dials": [
