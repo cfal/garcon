@@ -6,6 +6,7 @@ use bytes::Bytes;
 use garcon_base::{
     domain_error::as_domain_error,
     errors::{DiagnosticError, ErrorMetadata},
+    event_loop::microtask_hop,
 };
 use garcon_chats::{
     chat_message_reader::ResendCandidates, chat_processing_activity::ChatProcessingActivity,
@@ -69,6 +70,8 @@ impl ChatSubscriptions for ChatSubscribeHandler {
         }
         let result = async {
             let view = transcript_view_id(&request.transcript_view_id)?;
+            // Bun suspends at view adoption even when the current view already exists.
+            microtask_hop().await;
             let replay = self
                 .reader
                 .replay(
