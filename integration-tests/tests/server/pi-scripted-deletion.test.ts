@@ -11,62 +11,83 @@ import {
   startScriptedPiTestEnvironment,
 } from '../../support/scripted-pi.js';
 
+const RETIREMENTS = 4;
+
 describe.skipIf(process.platform === 'win32')('scripted Pi deletion', () => {
   for (const status of ['idle', 'active'] as const) {
-    test(`deleting an ${status} chat exits its Pi process and preserves the sibling`, async () => {
+    test(`repeatedly deleting ${status} chats exits their Pi processes and preserves the sibling`, async () => {
       const environment = startScriptedPiTestEnvironment();
       const binary = environment.serverEnvironment.GARCON_PI_BINARY!;
       let pidLog = '';
       try {
-        environment.model.scriptTurn([chatCompletionsText('target reply')]);
-        environment.model.scriptTurn([chatCompletionsText('sibling reply')]);
-        const held = status === 'active'
-          ? environment.model.scriptHeldTurn([chatCompletionsText('deleted reply')])
-          : null;
-        environment.model.scriptTurn([chatCompletionsText('sibling continuation')]);
-
         await withIntegrationFixture(`pi-delete-${status}`, async (fixture) => {
-          const chatId = fixture.newChatId();
           const siblingId = fixture.newChatId();
-          for (const [id, reply] of [[chatId, 'target reply'], [siblingId, 'sibling reply']] as const) {
+          const startAndSettle = async (chatId: string, reply: string) => {
+            environment.model.scriptTurn([chatCompletionsText(reply)]);
             const cursor = fixture.client.markEvents();
             const turn = await fixture.client.startChat(scriptedPiStartRequest({
-              chatId: id, projectPath: fixture.dirs.project, command: `produce ${reply}`,
+              chatId, projectPath: fixture.dirs.project, command: `produce ${reply}`,
             }));
-            await waitForVisibleResponse({ fixture, chatId: id, turnId: turn.turnId, marker: reply, afterIndex: cursor });
-          }
-          const native = await piNativeSession(fixture, chatId);
-          const nativeBefore = await readFile(native.path, 'utf8');
-          const processes = await recordedPids(pidLog);
-          expect(processes).toHaveLength(2);
-          const [targetPid, siblingPid] = processes as [number, number];
-          expect(processAlive(targetPid)).toBe(true);
+            await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+          };
+          await startAndSettle(siblingId, 'sibling reply');
+          const siblingNative = await piNativeSession(fixture, siblingId);
+          const peerProcesses = await recordedPids(pidLog);
+          expect(peerProcesses).toHaveLength(1);
+          const [siblingPid] = peerProcesses as [number];
           expect(processAlive(siblingPid)).toBe(true);
-          if (held) {
-            await fixture.client.runChat(scriptedPiRunRequest({ chatId, command: 'hold until deleted' }));
-            await held.requested;
-          }
 
-          expect(await fixture.client.deleteChat(chatId)).toEqual({ success: true });
-          await waitForProcessExit(targetPid);
-          held?.release();
-          expect(processAlive(siblingPid)).toBe(true);
-          expect((await fixture.client.listChats()).sessions.some((chat) => chat.id === chatId)).toBe(false);
-          expect(await readFile(native.path, 'utf8')).toContain(nativeBefore);
+          for (let round = 1; round <= RETIREMENTS; round += 1) {
+            const chatId = fixture.newChatId();
+            await startAndSettle(chatId, `target reply ${round}`);
+            const native = await piNativeSession(fixture, chatId);
+            const nativeBefore = await readFile(native.path, 'utf8');
+            const processes = await recordedPids(pidLog);
+            expect(processes).toHaveLength(round + 1);
+            const targetPid = processes.at(-1)!;
+            expect(processes.filter(processAlive)).toEqual([siblingPid, targetPid]);
 
-          const cursor = fixture.client.markEvents();
-          const continuation = await fixture.client.runChat(scriptedPiRunRequest({
-            chatId: siblingId, command: 'continue the surviving chat',
-          }));
-          await waitForVisibleResponse({
-            fixture, chatId: siblingId, turnId: continuation.turnId,
-            marker: 'sibling continuation', afterIndex: cursor,
-          });
-          expect(await recordedPids(pidLog)).toEqual(processes);
-          expect(processAlive(siblingPid)).toBe(true);
+            const held = status === 'active'
+              ? environment.model.scriptHeldTurn([chatCompletionsText(`retired reply ${round}`)])
+              : null;
+            let afterDelete: number;
+            try {
+              if (held) {
+                await fixture.client.runChat(scriptedPiRunRequest({ chatId, command: 'hold until deleted' }));
+                await held.requested;
+              }
+              expect(await fixture.client.deleteChat(chatId)).toEqual({ success: true });
+              afterDelete = fixture.client.markEvents();
+              await waitForProcessExit(targetPid);
+            } finally {
+              held?.release();
+            }
+            expect(processes.filter(processAlive)).toEqual([siblingPid]);
+            expect((await fixture.client.listChats()).sessions.map(({ id }) => id)).toEqual([siblingId]);
+            expect(await readFile(native.path, 'utf8')).toContain(nativeBefore);
+            await expect(fixture.client.reloadChat(chatId)).rejects.toMatchObject({
+              response: { code: 'SESSION_NOT_FOUND' },
+            });
+
+            const reply = `sibling continuation ${round}`;
+            environment.model.scriptTurn([chatCompletionsText(reply)]);
+            const cursor = fixture.client.markEvents();
+            const continuation = await fixture.client.runChat(scriptedPiRunRequest({
+              chatId: siblingId, command: 'continue the surviving chat',
+            }));
+            await waitForVisibleResponse({
+              fixture, chatId: siblingId, turnId: continuation.turnId,
+              marker: reply, afterIndex: cursor,
+            });
+            expect(fixture.client.eventsSince(afterDelete).some((event) =>
+              event.type === 'chat-messages' && event.chatId === chatId)).toBe(false);
+            expect(await recordedPids(pidLog)).toEqual(processes);
+            expect(processAlive(siblingPid)).toBe(true);
+            environment.model.assertSettled();
+          }
+          expect(await piNativeSession(fixture, siblingId)).toEqual(siblingNative);
           await fixture.client.deleteChat(siblingId);
           await waitForProcessExit(siblingPid);
-          environment.model.assertSettled();
         }, {
           serverEnvironment: environment.serverEnvironment,
           async prepareWorkspace(directories) {
