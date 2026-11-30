@@ -669,5 +669,26 @@
     "test": "persistence lifecycle > [TLV5-L04.04-SERVER-RESTART-01] deduplicates committed submissions after a crash restart",
     "path": "$.broadcasts",
     "reason": "Across six passing original samples after the fixture barriers, five report complete activity at socket 2 indices 4 and 9 and one reports null at both. Processing and transcript ordinals are unchanged."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/transcript-search-lazy-adoption.test.ts",
+    "test": "transcript search maintenance adoption > [TLV5-L01.02-SEARCH-LAZY-ADOPTION-SERVER-01][TLV5-SEARCH.11-SERVER-01] adopts and indexes without opening the chat",
+    "path": "$.broadcasts",
+    "reason": "Three passing original samples have three orders. Socket 1 captures 38, 36, and 36 frames as ready/rebuilding pulses overlap the seed turn. Socket 2 captures the startup ready before its pong in one of three runs."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-search-lazy-adoption.test.ts",
+    "test": "transcript search maintenance adoption > [TLV5-L01.02-SEARCH-LAZY-ADOPTION-SERVER-01][TLV5-SEARCH.11-SERVER-01] adopts and indexes without opening the chat",
+    "path": "$.broadcasts",
+    "reason": "Three passing original samples have three orders. Socket 1 captures 36, 38, and 36 frames; rebuilding/ready cadence differs during the seed turn, and samples 1 and 3 swap ready and settings at indices 26-27."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-search-lazy-adoption.test.ts",
+    "test": "transcript search maintenance adoption > [TLV5-L01.02-SEARCH-LAZY-ADOPTION-SERVER-01][TLV5-SEARCH.11-SERVER-01] adopts and indexes without opening the chat",
+    "path": "$.broadcasts",
+    "reason": "Three passing original samples have three orders. Socket 1 captures 36, 38, and 36 frames: search rebuilding/ready pulses move relative to seed rows, with one additional pair in run 2."
   }
 ]
