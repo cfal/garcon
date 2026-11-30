@@ -11,6 +11,7 @@ use std::{borrow::Cow, rc::Rc};
 use garcon_base::{
     domain_error::as_domain_error,
     errors::{ErrorInput, js_string},
+    event_loop::spawn_started,
 };
 use garcon_chats::{metadata_store::MetadataIndex, store::ChatRegistry};
 use garcon_contract::{
@@ -110,13 +111,12 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
             let body = read_json_body(request).await?;
             // The capture slot and store locks outlive a disconnected caller's wait.
             let writes = deps.writes.clone();
-            writes
-                .spawn_local(async move {
-                    post_share(&deps, &body, &signal)
-                        .await
-                        .or_else(|error| unknown_error_response(error.as_ref()))
-                })
-                .await?
+            spawn_started(writes.track_future(async move {
+                post_share(&deps, &body, &signal)
+                    .await
+                    .or_else(|error| unknown_error_response(error.as_ref()))
+            }))
+            .await?
         }
     });
     let share = Rc::clone(deps);
@@ -124,13 +124,12 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
         let deps = Rc::clone(&share);
         async move {
             let writes = deps.writes.clone();
-            writes
-                .spawn_local(async move {
-                    delete_share(&deps, &url)
-                        .await
-                        .or_else(|error| unknown_error_response(error.as_ref()))
-                })
-                .await?
+            spawn_started(writes.track_future(async move {
+                delete_share(&deps, &url)
+                    .await
+                    .or_else(|error| unknown_error_response(error.as_ref()))
+            }))
+            .await?
         }
     });
     let share = Rc::clone(deps);
