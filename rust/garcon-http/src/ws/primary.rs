@@ -403,6 +403,16 @@ mod tests {
     use garcon_js::ManualClock;
     use serde_json::json;
 
+    #[test]
+    fn uses_bounded_replay_pages_without_the_temporary_slow_replay_watchdog() {
+        for source in [include_str!("chat_subscribe.rs"), include_str!("primary.rs")] {
+            let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+            assert!(!production.contains("SLOW_REPLAY_WARNING_MS"));
+            assert!(!production.contains("watch_slow_replay"));
+            assert!(!production.contains("chat-subscribe replay is still pending"));
+        }
+    }
+
     async fn reply(request: &str) -> Option<Value> {
         let handler = PrimaryHandler::new(
             "controller-instance".into(),
