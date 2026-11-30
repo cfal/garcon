@@ -16,6 +16,7 @@ mod git_prefetch_cancellation;
 mod history_cancellation;
 mod launch_cancellation;
 mod launch_reconnect;
+mod lazy_native_compaction;
 mod ledger_continuity;
 mod permission_reconnect;
 mod permission_timeout;

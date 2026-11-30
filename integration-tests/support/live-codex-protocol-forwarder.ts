@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 
 const realBinary = requiredEnvironment('GARCON_LIVE_CODEX_REAL_BINARY');
@@ -24,6 +25,7 @@ function isApprovalMethod(value: unknown): value is string {
     'item/commandExecution/requestApproval',
     'item/fileChange/requestApproval',
     'item/permissions/requestApproval',
+    'item/tool/requestUserInput',
     'execCommandApproval',
     'applyPatchApproval',
   ].includes(value);
@@ -83,6 +85,8 @@ function observe(line: string): void {
     `${JSON.stringify({
       type: 'approval-request',
       method: message.method,
+      requestIdDigest: createHash('sha256').update(JSON.stringify(message.id)).digest('hex'),
+      appServerPid: child.pid,
       approvalId: typeof params.approvalId === 'string' ? params.approvalId : null,
       itemId: typeof params.itemId === 'string' ? params.itemId : null,
       kind: typeof params.kind === 'string' ? params.kind : null,
