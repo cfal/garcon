@@ -1236,7 +1236,7 @@ mod tests {
                 let listener = WebSocketLink::new(listener).unwrap();
                 let worker = Worker::new(Rc::clone(&listener), root.to_owned(), root.to_owned(), Vec::new().into());
                 let _unsubscribe = worker.on_session().unwrap();
-                let address = listener.listen(0, "0.0.0.0", None).await.unwrap();
+                let address = listener.listen(0, "127.0.0.1", None).await.unwrap();
 
                 let executor_id = "22222222-2222-4222-8222-222222222222";
                 let mut controller = WebSocketLinkOptions::new(LinkRole::Controller, secret);

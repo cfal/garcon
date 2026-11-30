@@ -141,6 +141,10 @@ impl Drop for ReapChild {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("PTY spawn failed")]
+struct PtySpawnError(#[source] Box<dyn std::error::Error + Send + Sync>);
+
 fn launch(command: PtyCommand) -> io::Result<(NativePty, mpsc::Receiver<PtyEvent>)> {
     let pair = native_pty_system()
         .openpty(size(command.cols, command.rows))
@@ -161,7 +165,7 @@ fn launch(command: PtyCommand) -> io::Result<(NativePty, mpsc::Receiver<PtyEvent
     let child = ReapChild(
         pair.slave
             .spawn_command(builder)
-            .map_err(io::Error::other)?,
+            .map_err(|error| io::Error::other(PtySpawnError(error.into())))?,
     );
     drop(pair.slave);
     let handles = Arc::new(Handles {
@@ -377,6 +381,16 @@ mod tests {
         timeout(Duration::from_secs(5), pty.events.recv())
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn reports_bun_pty_diagnostic_when_the_shell_cannot_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("missing-shell");
+        let Err(error) = spawn(shell(missing.to_str().unwrap(), "true")).await else {
+            panic!("the missing PTY shell must not start");
+        };
+        assert_eq!(error.to_string(), "PTY spawn failed");
     }
 
     #[tokio::test]

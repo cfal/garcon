@@ -29,6 +29,7 @@ use tokio::task::JoinHandle;
 
 use crate::executor_rpc_server::{reply, shared_error};
 
+// The pressure fixtures drive a POSIX shell and a FIFO through the PTY.
 #[cfg(all(test, unix))]
 #[path = "terminal_rpc_server/terminal_pressure.rs"]
 mod terminal_pressure;

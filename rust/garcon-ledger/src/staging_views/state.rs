@@ -354,6 +354,8 @@ impl StagingViews {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use rusqlite::Connection;
     use serde_json::json;
 
@@ -361,6 +363,7 @@ mod tests {
     use crate::{
         contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
         store::{InitializeViewInput, StageViewInput, TranscriptLedgerStoreOptions},
+        write_timings::LedgerWriteTimings,
     };
 
     #[test]
@@ -387,6 +390,42 @@ mod tests {
         assert_eq!(report["firstOrdinal"], 501);
         assert_eq!(report["rows"], 2);
         assert_eq!(report["payloadCodeUnits"], 2 * overhead + 3);
+    }
+
+    #[test]
+    fn a_slow_staging_warning_contains_the_address_and_counts_but_no_row_content() {
+        let view_id = transcript_view_id("staging").unwrap();
+        let mut context = StagingWriteContext {
+            chat_id: "synthetic",
+            view_id: &view_id,
+            first_ordinal: 501,
+            rows: 0,
+            payload_code_units: 0,
+        };
+        let draft = notice("synthetic private content".into());
+        let row = encode_draft(&draft, &mut HashSet::new()).unwrap();
+        context.record_encoded_row(&row.encoded.payload_json);
+        let wall = Cell::new(0.0);
+        let wall_ms = || wall.get();
+        let timings = LedgerWriteTimings::new("ledger staging batch", None, &wall_ms, &|| 0);
+        wall.set(50.0);
+        let mut report = None;
+        timings.finish(&context, |line| {
+            report = Some(garcon_js::json::from_str::<serde_json::Value>(line).unwrap());
+        });
+        assert_eq!(
+            report.unwrap(),
+            json!({
+                "operation": "ledger staging batch",
+                "chatId": "synthetic",
+                "viewId": "staging",
+                "firstOrdinal": 501,
+                "rows": 1,
+                "payloadCodeUnits": utf16::len(&row.encoded.payload_json),
+                "wallMs": 50,
+                "phases": { "prepare": { "wallMs": 50, "processCpuMs": 0 } },
+            })
+        );
     }
 
     fn notice(message: String) -> LedgerRowDraft {
