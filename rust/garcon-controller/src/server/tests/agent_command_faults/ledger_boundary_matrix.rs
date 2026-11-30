@@ -343,3 +343,116 @@ async fn tlv5_l09_03_startup_snapshot_replay_and_native_resume_do_not_probe_an_e
         })
         .await;
 }
+
+#[tokio::test]
+async fn tlv5_l11_03_a_corrupt_replay_does_not_block_a_peer_provider_or_its_socket_replay() {
+    const DAMAGED: &str = "2222222222222222";
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            timeout(WAIT, async {
+                let registry = f.controller.chats().registry();
+                let source = registry.get_chat(CHAT).unwrap();
+                assert!(
+                    registry
+                        .add_chat(NewChatRegistryEntry::new(
+                            ChatId::parse_str(DAMAGED).unwrap(),
+                            AGENT.into(),
+                            MODEL.into(),
+                            source.project_path,
+                            source.preamble_selection,
+                        ))
+                        .unwrap()
+                );
+                let view = f
+                    .store
+                    .initialize_current_view(
+                        DAMAGED,
+                        InitializeViewInput {
+                            view_id: None,
+                            content_start_ordinal: 1,
+                            rows: &[LedgerRowDraft {
+                                at: AT.into(),
+                                provider_meta: None,
+                                data: LedgerRowData::ProviderRow {
+                                    message: message(
+                                        "assistant-message",
+                                        AT,
+                                        "Synthetic row to damage",
+                                    ),
+                                },
+                            }],
+                        },
+                    )
+                    .unwrap();
+                let db = rusqlite::Connection::open(
+                    f.db.parent()
+                        .unwrap()
+                        .parent()
+                        .unwrap()
+                        .join(DAMAGED)
+                        .join("ledger.sqlite"),
+                )
+                .unwrap();
+                db.execute_batch(
+                    "UPDATE transcript_rows SET payload_json = 'invalid' WHERE ordinal = 1",
+                )
+                .unwrap();
+                db.close().unwrap();
+
+                let mut browser = Browser::connect(&f.controller).await;
+                let (turn, release) = super::http_queue::start_held_run(&f).await;
+                assert!(f.ledger.is_run_active(CHAT, Some(&turn)));
+                browser.send(json!({
+                "type":"chat-subscribe", "chatId":DAMAGED, "clientRequestId":"damaged-replay",
+                "transcriptViewId":view.view_id.as_str(), "afterOrdinal":0,
+            })).await;
+                let failed = browser
+                    .next_matching(&[
+                        "client-request-error",
+                        "chat-subscribed",
+                        "agent-run-finished",
+                    ])
+                    .await;
+                assert_eq!(failed["type"], "client-request-error", "{failed}");
+                assert_eq!(failed["clientRequestId"], "damaged-replay");
+                assert_eq!(failed["chatId"], DAMAGED);
+                assert_eq!(failed["code"], "HISTORY_LOAD_FAILED");
+                assert!(f.store.current_view(DAMAGED).is_err());
+                assert!(f.ledger.is_run_active(CHAT, Some(&turn)));
+
+                release.send(()).unwrap();
+                let finished = browser
+                    .next_matching(&["agent-run-finished", "agent-run-failed"])
+                    .await;
+                assert_eq!(finished["type"], "agent-run-finished", "{finished}");
+                assert_eq!(finished["chatId"], CHAT);
+                assert_eq!(finished["turnId"], turn);
+                browser
+                    .send(json!({
+                        "type":"chat-subscribe", "chatId":CHAT, "clientRequestId":"healthy-replay",
+                        "transcriptViewId":f.view.as_str(), "afterOrdinal":0,
+                    }))
+                    .await;
+                let reply = browser
+                    .next_matching(&["chat-subscribed", "client-request-error"])
+                    .await;
+                assert_eq!(reply["type"], "chat-subscribed", "{reply}");
+                assert_eq!(reply["clientRequestId"], "healthy-replay");
+                assert_eq!(reply["chatId"], CHAT);
+                assert_eq!(reply["transcriptViewId"], f.view.as_str());
+                assert_eq!(
+                    reply["messages"][0]["message"]["content"],
+                    "Synthetic setup prompt"
+                );
+                assert_eq!(
+                    reply["throughOrdinal"],
+                    f.store.high_watermark(CHAT).unwrap().ordinal
+                );
+            })
+            .await
+            .unwrap();
+            f.close().await;
+        })
+        .await;
+}
