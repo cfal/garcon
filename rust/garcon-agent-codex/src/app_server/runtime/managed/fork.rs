@@ -1,3 +1,4 @@
+use garcon_base::event_loop::spawn_started;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::json;
@@ -22,7 +23,7 @@ impl CodexAppServerRuntime {
             return Ok(None);
         }
         let runtime = self.clone();
-        tokio::task::spawn_local(async move {
+        spawn_started(async move {
             let (client, events) =
                 runtime.new_client(env.as_ref(), source.codex_config.as_ref())?;
             let forked = async {

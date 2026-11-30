@@ -166,7 +166,10 @@ async fn collect(
     let mut leading = true;
     let mut buffer = [0; 8192];
     loop {
-        let count = stream.read(&mut buffer).await?;
+        let count = stream.read(&mut buffer).await;
+        // A buffered chunk must not publish progress in the launcher's stack.
+        garcon_base::event_loop::microtask_hop().await;
+        let count = count?;
         if count == 0 {
             break;
         }

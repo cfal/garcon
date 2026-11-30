@@ -12,6 +12,7 @@ use garcon_agents_common::{
         purge_idle_sessions,
     },
 };
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_contract::chat_types::{ChatMessage, ErrorMessage};
 use garcon_interface::{
     execution::AgentRunningSession,
@@ -370,7 +371,7 @@ impl CodexAppServerRuntime {
             self.cleanup_retired(&retired);
             let runtime = self.clone();
             let client = retired.client.clone();
-            tokio::task::spawn_local(async move { runtime.shutdown_client(&client).await });
+            spawn_started(async move { runtime.shutdown_client(&client).await });
         }
         Ok(source)
     }
@@ -785,8 +786,9 @@ impl CodexAppServerRuntime {
     }
 
     fn clean_attachments(&self, source: &CodexSessionSource) {
-        if let Some(cleanup) = source.cleanup_attachments.borrow_mut().take() {
-            tokio::task::spawn_local(cleanup);
+        let cleanup = source.cleanup_attachments.borrow_mut().take();
+        if let Some(cleanup) = cleanup {
+            spawn_started(cleanup);
         }
     }
 
@@ -1044,7 +1046,7 @@ impl CodexAppServerRuntime {
             |_, source| {
                 self.retire_source(&source);
                 let runtime = self.clone();
-                tokio::task::spawn_local(async move {
+                spawn_started(async move {
                     runtime.shutdown_client(&source.client).await;
                 });
             },
@@ -1067,7 +1069,9 @@ impl CodexAppServerRuntime {
     }
 
     async fn shutdown_client(&self, client: &CodexAppServerClient) {
-        if let Err(error) = client.shutdown().await {
+        let result = client.shutdown().await;
+        microtask_hop().await;
+        if let Err(error) = result {
             self.log_error("Codex app-server shutdown failed", error.as_ref());
         }
         self.0.clients.borrow_mut().shift_remove(&client.identity());
