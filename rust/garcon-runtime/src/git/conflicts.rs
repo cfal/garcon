@@ -1,5 +1,8 @@
 //! Ports `server/runtime/git/conflicts.ts`.
 
+#[cfg(test)]
+mod tests;
+
 use garcon_base::path_boundary::realpath;
 use garcon_contract::git::{
     ConflictAcceptOptions, ConflictDetailsOptions, FileOptions, GitConflictContent,
@@ -16,9 +19,7 @@ use tokio_util::sync::CancellationToken;
 use crate::files::file_revision::{FileStat, close_file, stat_handle, stat_path};
 
 use super::git_domain_error::GitDomainError;
-use super::operation_context::{
-    assert_git_working_path, check_git_cancelled, git_operation_signal,
-};
+use super::operation_context::{assert_git_working_path, check_git_operation_cancelled};
 use super::pathspecs::literal_git_pathspec;
 use super::porcelain_status::parse_porcelain_v1_z;
 use super::run::{
@@ -95,11 +96,19 @@ fn options(signal: Option<&CancellationToken>) -> GitCommandOptions {
     }
 }
 
-fn check_cancelled(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
-    if let Some(signal) = signal {
-        check_git_cancelled(signal)?;
-    }
-    Ok(())
+async fn read_conflict_chunk(
+    handle: &mut File,
+    buffer: &mut [u8],
+    signal: Option<&CancellationToken>,
+) -> ExecutorResult<usize> {
+    check_git_operation_cancelled(signal)?;
+    #[cfg(test)]
+    tests::notify_read(tests::ReadPhase::Before);
+    let count = handle.read(buffer).await?;
+    #[cfg(test)]
+    tests::notify_read(tests::ReadPhase::After);
+    check_git_operation_cancelled(signal)?;
+    Ok(count)
 }
 
 async fn read_stage_blob(
@@ -136,7 +145,7 @@ async fn open_working_conflict_file(
     file: &str,
     signal: Option<&CancellationToken>,
 ) -> ExecutorResult<(File, FileStat)> {
-    check_cancelled(signal)?;
+    check_git_operation_cancelled(signal)?;
     let working = resolve_path_within_project(project, file)?;
     assert_git_working_path(&working).await?;
     let real = realpath(&working).await?.to_string_lossy().into_owned();
@@ -166,7 +175,7 @@ async fn open_working_conflict_file(
             )
             .into());
         }
-        check_cancelled(signal)?;
+        check_git_operation_cancelled(signal)?;
         Ok::<_, Box<dyn std::error::Error>>(stats)
     }
     .await;
@@ -192,10 +201,9 @@ async fn read_working_conflict_content(
                 let mut buffer = vec![0; MAX_CONFLICT_CONTENT_BYTES + 1];
                 let mut size = 0;
                 while size < buffer.len() {
-                    check_cancelled(signal)?;
                     let end = (size + READ_CHUNK_BYTES).min(buffer.len());
-                    let count = handle.read(&mut buffer[size..end]).await?;
-                    check_cancelled(signal)?;
+                    let count =
+                        read_conflict_chunk(&mut handle, &mut buffer[size..end], signal).await?;
                     if count == 0 {
                         break;
                     }
@@ -219,7 +227,7 @@ async fn read_working_conflict_content(
     match result {
         Ok(content) => Ok(content),
         Err(_) => {
-            check_cancelled(signal)?;
+            check_git_operation_cancelled(signal)?;
             Ok(empty_conflict_content())
         }
     }
@@ -283,12 +291,11 @@ pub async fn get_conflict_details(
     let project = &request.project_path;
     let file = &request.file;
     assert_git_repository(project, None).await?;
-    let operation_signal = git_operation_signal();
     let (base, ours, theirs, working) = tokio::join!(biased;
         read_stage_blob(project, 1, file, signal),
         read_stage_blob(project, 2, file, signal),
         read_stage_blob(project, 3, file, signal),
-        read_working_conflict_content(project, file, operation_signal.as_ref().or(signal)),
+        read_working_conflict_content(project, file, signal),
     );
     let working = working?;
     Ok(GitConflictDetails {
@@ -380,11 +387,8 @@ async fn assert_no_conflict_markers(
     buffer[0] = b'\n';
     let mut tail = 1;
     loop {
-        check_cancelled(signal)?;
-        let count = handle
-            .read(&mut buffer[tail..tail + READ_CHUNK_BYTES])
-            .await?;
-        check_cancelled(signal)?;
+        let count =
+            read_conflict_chunk(handle, &mut buffer[tail..tail + READ_CHUNK_BYTES], signal).await?;
         let end = tail + count;
         if has_conflict_marker(&buffer[..end]) {
             return Err(GitDomainError::new(
@@ -408,13 +412,11 @@ pub async fn mark_conflict_resolved(
     let project = &request.project_path;
     let file = &request.file;
     assert_git_repository(project, None).await?;
-    let operation_signal = git_operation_signal();
-    let read_signal = operation_signal.as_ref().or(signal);
-    let (mut handle, _) = open_working_conflict_file(project, file, read_signal).await?;
-    let result = assert_no_conflict_markers(&mut handle, read_signal).await;
+    let (mut handle, _) = open_working_conflict_file(project, file, signal).await?;
+    let result = assert_no_conflict_markers(&mut handle, signal).await;
     close_file(handle).await?;
     result?;
-    check_cancelled(read_signal)?;
+    check_git_operation_cancelled(signal)?;
     stage_conflict_file(project, file, signal).await?;
     Ok(successful_mutation())
 }

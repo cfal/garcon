@@ -241,12 +241,13 @@ async fn write_candidate(
     file.sync_all().await?;
     drop(file);
 
-    let rename = async {
+    async {
         #[cfg(feature = "test-support")]
         testing::before_rename(Path::new(file_path)).await?;
         fs::rename(temporary_path, file_path).await
-    };
-    rename.await.map_err(|cause| AtomicJsonWriteError {
+    }
+    .await
+    .map_err(|cause| AtomicJsonWriteError {
         renamed: false,
         message: format!("Atomic write of {base} failed before rename: {cause}"),
         cause,
@@ -279,71 +280,81 @@ mod tests;
 #[cfg(feature = "test-support")]
 pub mod testing {
     use std::{
-        cell::RefCell,
+        cell::{Cell, RefCell},
         collections::{HashMap, HashSet},
         io,
         path::{Path, PathBuf},
-        rc::Rc,
     };
 
-    use crate::subscription::Subscription;
     use tokio::sync::oneshot;
 
+    use crate::subscription::Subscription;
+
+    thread_local! {
+        static FAILED_SYNCS: RefCell<HashSet<PathBuf>> = RefCell::default();
+        static RENAME_GATES: RefCell<HashMap<PathBuf, PendingRename>> = RefCell::default();
+        static RENAME_GATE_ID: Cell<u64> = const { Cell::new(0) };
+    }
+
     struct PendingRename {
-        identity: Rc<()>,
+        id: u64,
+        skip: usize,
         entered: oneshot::Sender<()>,
-        release: oneshot::Receiver<io::Result<()>>,
+        released: oneshot::Receiver<io::Result<()>>,
     }
 
     pub struct RenameGate {
         pub entered: oneshot::Receiver<()>,
         pub release: oneshot::Sender<io::Result<()>>,
-        _remove: Subscription,
+        _scope: Subscription,
     }
 
-    thread_local! {
-        static FAILED_SYNCS: RefCell<HashSet<PathBuf>> = RefCell::default();
-        static HELD_RENAMES: RefCell<HashMap<PathBuf, PendingRename>> = RefCell::default();
-    }
-
-    /// Pauses the next atomic replacement of this file after its candidate is synced.
-    pub fn hold_next_rename(path: &Path) -> RenameGate {
-        let path = path.to_owned();
-        let identity = Rc::new(());
-        let (entered, wait) = oneshot::channel();
-        let (resume, release) = oneshot::channel();
-        HELD_RENAMES.with_borrow_mut(|paths| {
-            assert!(!paths.contains_key(&path));
-            paths.insert(
+    /// Holds one matching rename until the test supplies its result.
+    pub fn hold_rename(file: &Path, skip: usize) -> RenameGate {
+        let (entered, reached) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        let path = file.to_owned();
+        let id = RENAME_GATE_ID.with(|id| id.replace(id.get() + 1));
+        RENAME_GATES.with_borrow_mut(|gates| {
+            assert!(!gates.contains_key(&path), "rename is already held");
+            gates.insert(
                 path.clone(),
                 PendingRename {
-                    identity: identity.clone(),
+                    id,
+                    skip,
                     entered,
-                    release,
+                    released,
                 },
             );
         });
         RenameGate {
-            entered: wait,
-            release: resume,
-            _remove: Subscription::new(move || {
-                HELD_RENAMES.with_borrow_mut(|paths| {
-                    if paths
-                        .get(&path)
-                        .is_some_and(|pending| Rc::ptr_eq(&pending.identity, &identity))
-                    {
-                        paths.remove(&path);
+            entered: reached,
+            release,
+            _scope: Subscription::new(move || {
+                RENAME_GATES.with_borrow_mut(|gates| {
+                    if gates.get(&path).is_some_and(|gate| gate.id == id) {
+                        gates.remove(&path);
                     }
                 });
             }),
         }
     }
 
-    pub(super) async fn before_rename(path: &Path) -> io::Result<()> {
-        let pending = HELD_RENAMES.with_borrow_mut(|paths| paths.remove(path));
-        if let Some(pending) = pending {
-            let _ = pending.entered.send(());
-            return pending.release.await.unwrap_or(Ok(()));
+    pub(super) async fn before_rename(file: &Path) -> io::Result<()> {
+        let gate = RENAME_GATES.with_borrow_mut(|gates| {
+            let gate = gates.get_mut(file)?;
+            if gate.skip != 0 {
+                gate.skip -= 1;
+                return None;
+            }
+            gates.remove(file)
+        });
+        if let Some(gate) = gate {
+            let _ = gate.entered.send(());
+            return gate
+                .released
+                .await
+                .unwrap_or_else(|_| Err(io::Error::other("Synthetic rename was not released")));
         }
         Ok(())
     }

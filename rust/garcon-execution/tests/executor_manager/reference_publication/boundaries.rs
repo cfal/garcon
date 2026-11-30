@@ -1,6 +1,6 @@
 use std::io;
 
-use garcon_base::json_file_store::testing::{fail_directory_sync, hold_next_rename};
+use garcon_base::json_file_store::testing::{fail_directory_sync, hold_rename};
 use garcon_chats::{
     agent_ownership_journal::{
         AgentOwnershipJournal, DecideHandoff, OwnershipAgent, OwnershipAgentDirectory,
@@ -177,7 +177,7 @@ async fn deletion_without_provider_references_retains_the_source_during_registry
             chats.flush().await.unwrap();
             let ownership = journal(root.path(), &manager, chats.clone()).await;
             guards(&manager, chats.clone(), ownership.clone(), Rc::default());
-            let mut gate = hold_next_rename(&root.path().join("chats.json"));
+            let mut gate = hold_rename(&root.path().join("chats.json"), 0);
             let deleting = tokio::task::spawn_local({
                 let ownership = ownership.clone();
                 async move { ownership.delete(CHAT).await }
@@ -273,7 +273,7 @@ async fn a_rejected_handoff_save_releases_its_reference_reservation() {
             chats.flush().await.unwrap();
             let ownership = journal(root.path(), &manager, chats.clone()).await;
             guards(&manager, chats.clone(), ownership.clone(), Rc::default());
-            let mut gate = hold_next_rename(&root.path().join(OWNERSHIP_FILE));
+            let mut gate = hold_rename(&root.path().join(OWNERSHIP_FILE), 0);
             let decision = handoff(root.path(), &chats, ID);
             let publishing = tokio::task::spawn_local({
                 let ownership = ownership.clone();
@@ -313,7 +313,7 @@ async fn an_uncertain_ownership_decision_fences_executor_removal_during_its_dura
             chats.flush().await.unwrap();
             let ownership = journal(root.path(), &manager, chats.clone()).await;
             guards(&manager, chats.clone(), ownership.clone(), Rc::default());
-            let mut first = hold_next_rename(&root.path().join(OWNERSHIP_FILE));
+            let mut first = hold_rename(&root.path().join(OWNERSHIP_FILE), 0);
             let decision = handoff(root.path(), &chats, ID);
             let publishing = tokio::task::spawn_local({
                 let ownership = ownership.clone();
@@ -321,7 +321,7 @@ async fn an_uncertain_ownership_decision_fences_executor_removal_during_its_dura
             });
             (&mut first.entered).await.unwrap();
             assert_removal_blocked(&manager).await;
-            let mut retry = hold_next_rename(&root.path().join(OWNERSHIP_FILE));
+            let mut retry = hold_rename(&root.path().join(OWNERSHIP_FILE), 0);
             let failure = fail_directory_sync(root.path());
             first.release.send(Ok(())).unwrap();
             (&mut retry.entered).await.unwrap();
@@ -458,7 +458,7 @@ async fn catalog_publication_retains_the_executor_only_until_the_write_settles()
             }) {
                 let (root, manager, _) = fixture().await;
                 let path = root.path().join(catalog.filename());
-                let mut gate = hold_next_rename(&path);
+                let mut gate = hold_rename(&path, 0);
                 let writing = tokio::task::spawn_local({
                     let manager = manager.clone();
                     let root = root.path().to_owned();
@@ -508,7 +508,7 @@ async fn publication_cannot_start_once_removal_owns_the_executor() {
             chats.flush().await.unwrap();
             let ownership = journal(root.path(), &manager, chats.clone()).await;
             guards(&manager, chats.clone(), ownership.clone(), Rc::default());
-            let mut gate = hold_next_rename(&root.path().join("executors.json"));
+            let mut gate = hold_rename(&root.path().join("executors.json"), 0);
             let deleting = manager.remove(ID.into(), None);
             (&mut gate.entered).await.unwrap();
             let assert_refused = async |expected| {

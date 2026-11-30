@@ -1,7 +1,49 @@
+use garcon_base::domain_error::as_domain_error;
+use garcon_contract::error_codes::ErrorCode;
+use garcon_execution::types::AgentTurnRunnerPort;
+
 use super::{
     http_queue::{control, enqueue, start_held_run},
     *,
 };
+
+#[tokio::test]
+async fn captures_no_steering_target_before_the_chat_has_a_native_session() {
+    LocalSet::new()
+        .run_until(async {
+            let provider = Rc::new(Provider::default());
+            provider.steering_enabled.set(true);
+            provider.steer_available.set(true);
+            let f = Fixture::open_using(false, provider).await;
+            f.ledger.open_producer(CHAT, AGENT).unwrap();
+            f.ledger.begin_run(CHAT, Some("synthetic-turn")).unwrap();
+            let runner = &f.controller.chats().execution.runtime.turn_runner;
+            assert!(
+                runner
+                    .capture_steer_target(CHAT, None)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_an_agent_without_steering_when_capturing_a_target() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            let runner = &f.controller.chats().execution.runtime.turn_runner;
+            let error = runner.capture_steer_target(CHAT, None).await.unwrap_err();
+            let error = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(error.code, ErrorCode::OPERATION_UNSUPPORTED);
+            assert_eq!(error.status, 422);
+            f.close().await;
+        })
+        .await;
+}
 
 async fn with_active_turn(ready: bool, check: impl AsyncFnOnce(&Fixture, &str)) {
     LocalSet::new()

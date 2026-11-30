@@ -1,42 +1,62 @@
-use std::{cell::Cell, path::Path};
+use std::{cell::Cell, collections::HashSet, path::Path, time::Duration};
 
 use garcon_base::{
-    domain_error::as_domain_error, interactive_deadline::interactive_deadline,
+    domain_error::as_domain_error,
+    interactive_deadline::{
+        INTERACTIVE_EXECUTOR_WAIT_MS, SENT_READ_GRACE_MS, interactive_deadline,
+    },
+    json_file_store::JsonFileStore,
     keyed_lock::LockAborted,
 };
 use garcon_chats::{
     agent_ownership_journal::{
-        AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipJournalOptions,
-        OwnershipLedger,
+        AgentOwnershipJournal, DecideHandoff, OwnershipAgent, OwnershipAgentDirectory,
+        OwnershipJournalOptions, OwnershipLedger,
     },
-    agent_ownership_journal_format::ResolvedAgentHandoffTarget,
+    agent_ownership_journal_format::{
+        AgentHandoffIntent, HandoffSource, ResolvedAgentHandoffTarget, TranscriptWatermark,
+    },
     carryover::{
         compaction::{CarryOverCompaction, CarryOverCompactionInput, CarryOverCompactionOperation},
         outcome::CarryOverOutcome,
         prepared_store::{PreparedCarryoverStore, TakePreparedCarryover},
     },
+    registry_contracts::ChatRegistrySnapshot,
+    store::{ChatRegistryOptions, RegistryWriteFailure, RegistryWriter},
 };
 use garcon_contract::{
+    agent_execution::AgentEndpointSelection,
+    api_providers::ApiProtocol,
     chat_command_contracts::{AgentHandoffRequest, parse_agent_handoff_command_request},
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::{AssistantMessage, ChatMessage},
     error_codes::ErrorCode,
-    preambles::ChatPreambleSelection,
+    preambles::{ChatPreambleSelection, PendingPreambleBoundary},
     project_resolution::ProjectResolution,
+    transcript_seed::CarriedContext,
 };
 use garcon_execution::{
+    agent_handoff_command::assert_agent_handoff_idle,
     agent_handoff_service::{
-        AgentHandoffOptions, AgentHandoffService, HandoffPreparationInput, HandoffRuntimePorts,
+        AgentHandoffOptions, AgentHandoffService, DecideHandoffWork, HandoffDecisionGuard,
+        HandoffPreparationInput, HandoffRuntimePorts,
     },
     agent_handoff_target::{AgentHandoffTargetResolver, ResolveHandoffTarget},
     catalog_service::AgentCatalogService,
+    chat_execution_control_repository::{
+        ChatExecutionControlRepository, InMemoryChatExecutionControlRepository,
+    },
+    chat_execution_control_transitions::{TransitionContext, enqueue_control_input},
     command_project_path::StartProjectUnavailableError,
+    control_state::StoredControlInput,
+    session_commands::CommandExecutionControlError,
     types::{DirectInputPreparationContext, ExecutionOperationResult},
 };
-use garcon_interface::services::AgentLiteralExecution;
+use garcon_interface::services::{AgentEndpoints, AgentLiteralExecution};
 use garcon_js::OptionalNullable;
 use garcon_ledger::{
     contracts::{LedgerRowData, LedgerRowDraft, transcript_view_id},
+    errors::LedgerError,
     service::TranscriptLedgerService,
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
@@ -85,12 +105,56 @@ struct Catalog;
 #[async_trait(?Send)]
 impl AgentCatalog for Catalog {
     async fn snapshot(&self, _: AgentCatalogRequest) -> ExecutorResult<AgentCatalogSnapshot> {
-        Ok(AgentCatalogSnapshot {
-            models: vec![],
-            default_model: "target-model".into(),
-            generation: None,
-            requires_strict_model_discovery: false,
-        })
+        Ok(catalog_snapshot())
+    }
+}
+
+fn catalog_snapshot() -> AgentCatalogSnapshot {
+    AgentCatalogSnapshot {
+        models: vec![],
+        default_model: "target-model".into(),
+        generation: None,
+        requires_strict_model_discovery: false,
+    }
+}
+
+#[derive(Default)]
+struct Budget {
+    reads: RefCell<Vec<(&'static str, ExecutorCallOptions)>>,
+}
+
+impl Budget {
+    async fn check(&self, operation: &'static str, options: ExecutorCallOptions) {
+        self.reads.borrow_mut().push((operation, options));
+        tokio::time::advance(Duration::from_secs(5)).await;
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentCatalog for Budget {
+    async fn snapshot(&self, request: AgentCatalogRequest) -> ExecutorResult<AgentCatalogSnapshot> {
+        self.check(
+            "catalog",
+            ExecutorCallOptions {
+                signal: Some(request.signal),
+                dispatch_deadline: request.dispatch_deadline,
+                timeout_ms: request.timeout_ms,
+            },
+        )
+        .await;
+        Ok(catalog_snapshot())
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentEndpoints for Budget {
+    async fn validate(
+        &self,
+        _: AgentEndpointSelection,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        self.check("validate", options.unwrap()).await;
+        Ok(())
     }
 }
 
@@ -133,6 +197,7 @@ struct Planner {
     target: Rc<Target>,
     calls: RefCell<Vec<(String, String, String)>>,
     started: Notify,
+    before_plan: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 #[async_trait(?Send)]
@@ -150,6 +215,13 @@ impl CarryOverCompaction for Planner {
         ));
         let signal = input.signal.unwrap();
         assert!(!signal.is_cancelled());
+        if let Some(check) = self.before_plan.borrow().as_ref() {
+            check();
+            assert!(input.messages.iter().any(|message| matches!(
+                message,
+                ChatMessage::Assistant(message) if message.content == "Fixture result"
+            )));
+        }
         self.started.notify_one();
         match self.mode {
             "fail" => Err("compaction failed".into()),
@@ -163,6 +235,13 @@ impl CarryOverCompaction for Planner {
                     .replace(Target::integration(true, false));
                 Ok(CarryOverOutcome::NoHistory)
             }
+            "compacted" => Ok(CarryOverOutcome::Compacted {
+                context: CarriedContext {
+                    prefix: "Prepared context".into(),
+                    summary_truncated: None,
+                },
+                summary: "Prepared summary".into(),
+            }),
             _ => Ok(CarryOverOutcome::NoHistory),
         }
     }
@@ -171,16 +250,48 @@ impl CarryOverCompaction for Planner {
 #[derive(Default)]
 struct Runtime {
     effects: RefCell<Vec<&'static str>>,
+    inspect: RefCell<Option<RuntimeProbe>>,
+}
+
+type RuntimeProbe = Box<dyn Fn(&str)>;
+
+#[derive(Default)]
+struct RegistryProbe {
+    disk: JsonFileStore,
+    before_write: RefCell<Option<Box<dyn Fn()>>>,
+}
+
+#[async_trait(?Send)]
+impl RegistryWriter for RegistryProbe {
+    async fn write(
+        &self,
+        path: &Path,
+        snapshot: &ChatRegistrySnapshot,
+    ) -> Result<(), RegistryWriteFailure> {
+        if let Some(check) = self.before_write.borrow_mut().take() {
+            check();
+        }
+        RegistryWriter::write(&self.disk, path, snapshot).await
+    }
+}
+
+impl Runtime {
+    fn publish(&self, effect: &'static str) {
+        self.effects.borrow_mut().push(effect);
+        if let Some(inspect) = self.inspect.borrow().as_ref() {
+            inspect(effect);
+        }
+    }
 }
 
 #[async_trait(?Send)]
 impl HandoffRuntimePorts for Runtime {
     async fn reopen_producer(&self, _: &str) -> ExecutionOperationResult<()> {
-        self.effects.borrow_mut().push("reopen");
+        self.publish("reopen");
         Ok(())
     }
     async fn on_committed(&self, _: &str) -> ExecutionOperationResult<()> {
-        self.effects.borrow_mut().push("commit");
+        self.publish("commit");
         Ok(())
     }
 }
@@ -196,13 +307,24 @@ struct Fixture {
     prepared: Rc<PreparedCarryoverStore>,
     service: Rc<AgentHandoffService>,
     inspected: Rc<RefCell<Vec<ProjectInspection>>>,
+    budget: Option<Rc<Budget>>,
+    registry_write: Rc<RegistryProbe>,
 }
 
 type ProjectInspection = (String, String, Option<f64>);
 
 impl Fixture {
     async fn new(root: &Path, compaction: &'static str) -> Self {
-        let chats = ChatRegistry::open(root).await.unwrap();
+        let registry_write = Rc::new(RegistryProbe::default());
+        let chats = ChatRegistry::open_with_options(
+            root,
+            ChatRegistryOptions {
+                writer: registry_write.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
         let mut source = NewChatRegistryEntry::new(
             parse_chat_id(&json!(CHAT)).unwrap(),
             "test".into(),
@@ -260,9 +382,29 @@ impl Fixture {
         )
         .await
         .unwrap();
-        ApiProviderAssignmentStore::initialize_fresh_workspace(root)
-            .await
+        let budget = (compaction == "budget").then(|| Rc::new(Budget::default()));
+        if let Some(budget) = &budget {
+            let mut integration = Rc::into_inner(Target::integration(false, false)).unwrap();
+            integration.endpoints = Some(budget.clone());
+            integration.catalog = budget.clone();
+            target.integration.replace(Rc::new(integration));
+            std::fs::write(
+                root.join("api-providers.json"),
+                include_bytes!(
+                    "../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json"
+                ),
+            )
             .unwrap();
+            std::fs::write(
+                root.join("api-provider-assignments.json"),
+                json!({"version":1, "revision":0, "assignments":{(REMOTE):["acme"]}}).to_string(),
+            )
+            .unwrap();
+        } else {
+            ApiProviderAssignmentStore::initialize_fresh_workspace(root)
+                .await
+                .unwrap();
+        }
         let path = root.to_str().unwrap();
         let endpoints = Rc::new(ApiProviderEndpointResolver::new(
             ApiProviderAccess::new(
@@ -272,7 +414,7 @@ impl Fixture {
                 ApiProviderAssignmentStore::open(path).await.unwrap(),
                 Rc::new(|_| true),
             ),
-            Rc::new(|_, _| vec![]),
+            Rc::new(|_, _| vec![ApiProtocol::OpenAiCompatible]),
         ));
         let integrations = Rc::new(AgentDirectory::new(target.clone()));
         let catalog = Rc::new(AgentCatalogService::new(
@@ -285,6 +427,7 @@ impl Fixture {
             Rc::new({
                 let target = target.clone();
                 let inspected = inspected.clone();
+                let budget = budget.clone();
                 move |path, executor, options| {
                     inspected
                         .borrow_mut()
@@ -294,7 +437,11 @@ impl Fixture {
                     } else {
                         json!({"kind":"unavailable","reason":"not-found"})
                     };
+                    let budget = budget.clone();
                     Box::pin(async move {
+                        if let Some(budget) = budget {
+                            budget.check("inspect", options).await;
+                        }
                         Ok(serde_json::from_value::<ProjectResolution>(reply).unwrap())
                     })
                 }
@@ -307,6 +454,7 @@ impl Fixture {
             target: target.clone(),
             calls: RefCell::default(),
             started: Notify::new(),
+            before_plan: RefCell::default(),
         });
         let runtime = Rc::new(Runtime::default());
         let prepared = Rc::new(PreparedCarryoverStore::default());
@@ -332,6 +480,8 @@ impl Fixture {
             prepared,
             service,
             inspected,
+            budget,
+            registry_write,
         }
     }
 
@@ -362,6 +512,18 @@ impl Fixture {
         id: &str,
         command: Option<&str>,
     ) -> ExecutionOperationResult<()> {
+        self.prepare_with_guard(executor, id, command, None, &|| Ok(()))
+            .await
+    }
+
+    async fn prepare_with_guard(
+        &self,
+        executor: &str,
+        id: &str,
+        command: Option<&str>,
+        guard_decision: Option<Rc<dyn HandoffDecisionGuard>>,
+        assert_admission_active: &dyn Fn() -> ExecutionOperationResult<()>,
+    ) -> ExecutionOperationResult<()> {
         let source = self.chats.get_chat(CHAT).unwrap();
         let handoff = self.handoff("test", executor, None);
         let target = ResolvedAgentHandoffTarget {
@@ -391,11 +553,11 @@ impl Fixture {
                 source,
                 target,
                 command: command.map(str::to_owned),
-                guard_decision: None,
+                guard_decision,
             })?
             .prepare(DirectInputPreparationContext {
                 signal: &signal,
-                assert_admission_active: &|| Ok(()),
+                assert_admission_active,
             })
             .await
     }
@@ -424,6 +586,340 @@ impl Fixture {
         assert!(self.ownership.pending_handoffs().is_empty());
         assert_eq!(self.store.current_rows(CHAT).unwrap().len(), 1);
     }
+}
+
+struct InspectDecision {
+    before: Box<dyn Fn()>,
+    after: Box<dyn Fn(&AgentHandoffIntent)>,
+}
+
+struct WaitForControl {
+    repository: InMemoryChatExecutionControlRepository,
+    reached: Notify,
+    proceed: Notify,
+}
+
+#[async_trait(?Send)]
+impl HandoffDecisionGuard for WaitForControl {
+    async fn decide(
+        &self,
+        work: DecideHandoffWork<'_>,
+    ) -> ExecutionOperationResult<AgentHandoffIntent> {
+        self.reached.notify_one();
+        self.proceed.notified().await;
+        assert_agent_handoff_idle(&self.repository.load(CHAT), false)?;
+        work().await
+    }
+}
+
+#[tokio::test]
+async fn preserves_delayed_control_input_on_the_source_when_it_arrives_before_a_promptless_decision()
+ {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = Fixture::new(root.path(), "fail").await;
+            let producer = f.ledger.open_producer(CHAT, "test").unwrap();
+            let guard = Rc::new(WaitForControl {
+                repository: InMemoryChatExecutionControlRepository::new("server".into()),
+                reached: Notify::new(),
+                proceed: Notify::new(),
+            });
+            let input = StoredControlInput {
+                content: "Synthetic delayed result".into(),
+                transcript_view_id: VIEW.into(),
+                created_at: AT.into(),
+                receipt: None,
+            };
+            let check = || Ok(());
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(
+                    f.prepare_with_guard(REMOTE, "fixture", None, Some(guard.clone()), &check),
+                    async {
+                        guard.reached.notified().await;
+                        assert!(producer.closed());
+                        f.check_not_decided();
+                        let next = enqueue_control_input(
+                            &guard.repository.load(CHAT),
+                            &input,
+                            &TransitionContext {
+                                now: AT,
+                                new_id: &|| "delayed-control".into(),
+                                unsettled_queue_receipt_keys: &HashSet::new,
+                            },
+                        );
+                        assert!(next.changed);
+                        guard.repository.save(CHAT, &next.next).unwrap();
+                        guard.proceed.notify_one();
+                    }
+                )
+            })
+            .await
+            .unwrap();
+            let error = result.unwrap_err();
+            assert_eq!(
+                error
+                    .downcast_ref::<CommandExecutionControlError>()
+                    .unwrap()
+                    .validation
+                    .code,
+                ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE
+            );
+            f.check_not_decided();
+            assert!(f.planner.calls.borrow().is_empty());
+            assert_eq!(*f.runtime.effects.borrow(), ["reopen"]);
+            let pending = guard.repository.load(CHAT).control_entries;
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].input, input);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn bounds_its_executor_checks_by_one_interactive_deadline() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = Fixture::new(root.path(), "budget").await;
+            let mut request = f.handoff("test", REMOTE, None);
+            request.target.model = "acme-code".into();
+            request.target.api_provider_id = OptionalNullable::some("acme".into());
+            request.target.model_endpoint_id = OptionalNullable::some("acme_openai".into());
+            let deadline = interactive_deadline();
+            let token = CancellationToken::new();
+            let target = f
+                .service
+                .resolve_target(ResolveHandoffTarget {
+                    chat: &f.chats.get_chat(CHAT).unwrap(),
+                    handoff: &request,
+                    require_explicit_bypass: false,
+                    deadline,
+                    signal: Some(&token),
+                })
+                .await
+                .unwrap();
+            assert_eq!(target.model, "acme-code");
+            let reads = f.budget.as_ref().unwrap().reads.borrow();
+            assert_eq!(reads.len(), 3);
+            for ((operation, options), (expected, elapsed)) in reads.iter().zip([
+                ("inspect", 0.0),
+                ("catalog", 5_000.0),
+                ("validate", 10_000.0),
+            ]) {
+                assert_eq!(*operation, expected);
+                assert_eq!(options.dispatch_deadline, Some(deadline));
+                assert_eq!(
+                    options.timeout_ms,
+                    Some(INTERACTIVE_EXECUTOR_WAIT_MS - elapsed + SENT_READ_GRACE_MS)
+                );
+                assert!(
+                    options
+                        .signal
+                        .as_ref()
+                        .is_some_and(|signal| !signal.is_cancelled())
+                );
+            }
+            f.check_not_decided();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn recovers_durable_handoffs_even_when_the_destination_now_requires_literal_execution() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = Fixture::new(root.path(), "fail").await;
+            let target = f
+                .resolve(
+                    &f.handoff("test", REMOTE, None),
+                    false,
+                    interactive_deadline(),
+                )
+                .await
+                .unwrap();
+            f.ownership
+                .decide_handoff(DecideHandoff {
+                    operation_id: "fixture-decision".into(),
+                    client_request_id: "fixture".into(),
+                    submitted_target_hash: "a".repeat(64),
+                    chat_id: CHAT.into(),
+                    source: HandoffSource {
+                        executor_id: OptionalNullable::ABSENT,
+                        agent_id: "test".into(),
+                        agent_ownership_epoch: "source".into(),
+                    },
+                    target,
+                    target_agent_ownership_epoch: "target".into(),
+                    watermark: TranscriptWatermark {
+                        view_id: VIEW.into(),
+                        ordinal: 1,
+                    },
+                })
+                .await
+                .unwrap();
+            f.target.lookups.borrow_mut().clear();
+            f.target
+                .integration
+                .replace(Target::integration(true, false));
+            f.service.recover_pending_handoffs().await;
+            assert!(f.target.lookups.borrow().is_empty());
+            assert!(f.ownership.pending_handoffs().is_empty());
+            let current = f.chats.get_chat(CHAT).unwrap();
+            assert_eq!(current.executor_id.as_deref(), Some(REMOTE));
+            assert_eq!(current.agent_ownership_epoch, "target");
+            assert_eq!(*f.runtime.effects.borrow(), ["reopen", "commit"]);
+            assert!(matches!(
+                f.store.current_rows(CHAT).unwrap()[1].data,
+                LedgerRowData::AgentSwitch { .. }
+            ));
+        })
+        .await;
+}
+
+#[async_trait(?Send)]
+impl HandoffDecisionGuard for InspectDecision {
+    async fn decide(
+        &self,
+        work: DecideHandoffWork<'_>,
+    ) -> ExecutionOperationResult<AgentHandoffIntent> {
+        (self.before)();
+        let intent = work().await?;
+        (self.after)(&intent);
+        Ok(intent)
+    }
+}
+
+#[tokio::test]
+async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = Fixture::new(root.path(), "compacted").await;
+            let producer = f.ledger.open_producer(CHAT, "test").unwrap();
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let database = root.path().join("ledger").join(CHAT).join("ledger.sqlite");
+            let immutable = format!("{}?immutable=1", url::Url::from_file_path(database).unwrap());
+            let durable_rows = move || {
+                rusqlite::Connection::open_with_flags(
+                    &immutable,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+                )
+                .and_then(|db| db.query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get::<_, u32>(0)))
+                .ok()
+            };
+            assert_ne!(durable_rows(), Some(1), "fixture row is already checkpointed");
+            f.planner.before_plan.replace(Some(Box::new({
+                let events = events.clone();
+                move || {
+                    assert!(producer.closed());
+                    assert_eq!(durable_rows(), Some(1));
+                    events.borrow_mut().push("plan");
+                }
+            })));
+            let guard = Rc::new(InspectDecision {
+                before: Box::new({
+                    let (events, ownership) = (events.clone(), f.ownership.clone());
+                    move || {
+                        assert!(ownership.pending_handoffs().is_empty());
+                        events.borrow_mut().push("before-decision");
+                    }
+                }),
+                after: Box::new({
+                    let (events, ownership, registry, store) = (
+                        events.clone(), f.ownership.clone(), f.chats.clone(), f.store.clone()
+                    );
+                    move |intent| {
+                        assert_eq!(intent.watermark.view_id, VIEW);
+                        assert_eq!(intent.watermark.ordinal, 1);
+                        assert_eq!(ownership.pending_handoffs()[0].operation_id, intent.operation_id);
+                        assert_eq!(registry.get_chat(CHAT).unwrap().agent_ownership_epoch, "source");
+                        assert_eq!(store.current_rows(CHAT).unwrap().len(), 1);
+                        events.borrow_mut().push("decided");
+                    }
+                }),
+            });
+            f.registry_write.before_write.replace(Some(Box::new({
+                let (events, ownership, store) = (
+                    events.clone(), f.ownership.clone(), f.store.clone()
+                );
+                move || {
+                    assert!(ownership.has_pending(CHAT));
+                    assert!(matches!(store.current_rows(CHAT).unwrap()[1].data, LedgerRowData::AgentSwitch { .. }));
+                    assert_eq!(store.current_view(CHAT).unwrap().unwrap().content_start_ordinal, 3);
+                    events.borrow_mut().push("registry");
+                }
+            })));
+            f.runtime.inspect.replace(Some(Box::new({
+                let (ownership, registry, store, prepared) = (
+                    f.ownership.clone(), f.chats.clone(), f.store.clone(), f.prepared.clone()
+                );
+                move |phase| {
+                    let current = registry.get_chat(CHAT).unwrap();
+                    let epoch = &current.agent_ownership_epoch;
+                    assert_ne!(epoch, "source");
+                    assert!(current.agent_session_id.is_none());
+                    assert!(matches!(current.pending_preamble_boundary, Some(PendingPreambleBoundary::AgentSwitch { ownership_epoch, .. }) if ownership_epoch == *epoch));
+                    assert!(!ownership.has_pending(CHAT));
+                    assert!(matches!(store.current_rows(CHAT).unwrap()[1].data, LedgerRowData::AgentSwitch { .. }));
+                    assert_eq!(store.current_view(CHAT).unwrap().unwrap().content_start_ordinal, 3);
+                    let prepared = prepared.take(TakePreparedCarryover {
+                        chat_id: CHAT,
+                        transcript_view_id: VIEW,
+                        target_agent_id: "test",
+                        target_executor_id: Some(REMOTE),
+                        target_ownership_epoch: Some(epoch),
+                        client_request_id: Some("fixture"),
+                    });
+                    if phase == "reopen" {
+                        assert!(prepared.is_none());
+                    } else {
+                        assert!(matches!(prepared, Some(CarryOverOutcome::Compacted { summary, .. }) if summary == "Prepared summary"));
+                    }
+                }
+            })));
+            let check = || {
+                events.borrow_mut().push("check-admission");
+                Ok(())
+            };
+
+            f.prepare_with_guard(REMOTE, "fixture", Some("continue"), Some(guard), &check).await.unwrap();
+            assert_eq!(*events.borrow(), ["check-admission", "plan", "before-decision", "check-admission", "decided", "registry"]);
+            assert_eq!(*f.runtime.effects.borrow(), ["reopen", "commit"]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_persist_an_ownership_decision_when_the_ledger_is_write_fenced() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let f = Fixture::new(root.path(), "fail").await;
+            let producer = f.ledger.open_producer(CHAT, "test").unwrap();
+            let db = rusqlite::Connection::open(root.path().join("ledger").join(CHAT).join("ledger.sqlite")).unwrap();
+            db.execute_batch("CREATE TRIGGER fail_append BEFORE INSERT ON transcript_rows BEGIN SELECT RAISE(FAIL, 'fixture write failed'); END;").unwrap();
+            let rows = [LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::ProviderRow {
+                    message: ChatMessage::Assistant(AssistantMessage {
+                        timestamp: AT.into(), content: "Rejected row".into(), questions: None,
+                    }),
+                },
+            }];
+            let err = f.store.append(CHAT, &transcript_view_id(VIEW).unwrap(), &rows).unwrap_err();
+            assert!(matches!(err.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })));
+            assert_eq!(f.store.high_watermark(CHAT).unwrap().ordinal, 1);
+
+            let err = f.prepare(REMOTE, "fixture", Some("continue")).await.unwrap_err();
+            assert!(matches!(err.downcast_ref::<LedgerError>(), Some(LedgerError::Fenced { .. })));
+            assert!(producer.closed());
+            assert_eq!(*f.runtime.effects.borrow(), ["reopen"]);
+            assert!(f.planner.calls.borrow().is_empty());
+            f.check_not_decided();
+        })
+        .await;
 }
 
 #[tokio::test]

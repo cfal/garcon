@@ -484,6 +484,7 @@ pub(crate) mod tests {
         attaches: Cell<usize>,
         pub(crate) control_calls: RefCell<Vec<serde_json::Value>>,
         create_limit: Cell<bool>,
+        pub(crate) fail_detach: Cell<bool>,
     }
 
     fn metadata(id: &str, attachment: &str) -> TerminalMetadata {
@@ -673,6 +674,9 @@ pub(crate) mod tests {
         }
 
         fn detach_peer(&self, authority: TerminalAuthority, peer: Rc<dyn TerminalPeer>) {
+            if self.fail_detach.get() {
+                panic!("terminal cleanup failed");
+            }
             self.control_calls.borrow_mut().push(serde_json::json!([
                 "detach",
                 authority,
@@ -811,6 +815,7 @@ pub(crate) mod tests {
             attaches: Cell::new(0),
             control_calls: RefCell::default(),
             create_limit: Cell::new(false),
+            fail_detach: Cell::new(false),
         })
     }
 

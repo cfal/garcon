@@ -117,44 +117,44 @@ where control dispatch or queue ownership is tested at its own boundary.
 | leaves a resumed queue unowned and untouched until its executor is ready | `leaves_a_resumed_queue_unowned_and_untouched_until_its_executor_is_ready`. |
 | [TLV5-L04.03-CORE-UNIT-01] keeps future-turn inputs out of the transcript until dequeue | `leaves_a_resumed_queue_unowned_and_untouched_until_its_executor_is_ready` asserts no admission at enqueue and then transcript admission before launching. |
 | removes a committed duplicate without dispatching it again | `queueDrainerTrace#17`. |
-| admits queued schedules under the current execution policy | Missing at the coordinator's policy boundary. |
+| admits queued schedules under the current execution policy | `tests/support/coordinator_control_queue.rs::admits_queued_schedules_under_the_current_execution_policy`. |
 | does not restore a committed queue input when provider dispatch fails | `queueDrainerTrace#18`. |
 | pauses the remaining queue before releasing a failed queued turn | `pauses_the_remaining_queue_before_releasing_a_failed_queued_turn` holds the provider waiter while terminal settlement clears its processing reservation. |
 | holds direct ownership until the matching run-ended signal | `holds_direct_ownership_until_the_matching_run_ended_signal` tests both unrelated and matching terminals. |
 | preserves a direct-turn failure when the follow-on drain also fails | `follow_on_drain_failure_neither_masks_a_direct_failure_nor_holds_ownership`, provider failure variant. |
 | releases direct ownership when the follow-on drain fails | `follow_on_drain_failure_neither_masks_a_direct_failure_nor_holds_ownership`, explicit release variant. |
-| delivers control steering without admitting or cleaning up user input | `execution_delivery.rs::uses_the_captured_emitting_turn_steer_exactly_once` and `controlDeliveryTrace`; missing coordinator-level input-admission counters. |
-| falls back once when the emitting turn settles during asynchronous target capture | Missing: the control-delivery fallback tests wait for the captured attempt, but do not retire it mid-capture. |
-| queues server control input instead of steering a successor after target capture | Missing: delivery's mismatched-successor refusal does not observe the queued control entry. |
+| delivers control steering without admitting or cleaning up user input | `tests/support/coordinator_control_delivery.rs::delivers_control_steering_without_admitting_or_cleaning_up_user_input`. |
+| falls back once when the emitting turn settles during asynchronous target capture | `tests/support/coordinator_control_delivery.rs::falls_back_once_when_the_emitting_turn_settles_during_asynchronous_target_capture`. |
+| queues server control input instead of steering a successor after target capture | `tests/support/coordinator_control_delivery.rs::queues_server_control_input_instead_of_steering_a_successor_after_target_capture`. |
 | offers server control input and returns a running turn it did not reach without waiting for it | `coordinatorTrace#11` (`fallback`) checks the offer contains the exact emitting attempt before release. |
-| captures and steers server control input within one interactive deadline | `coordinatorTrace#11` supplies a deadline; missing separate assertions on capture and delivery. |
-| steers background server control input without an interactive deadline | `coordinatorTrace#12` (`ambiguous`) takes a background steer path; missing deadline propagation assertions. |
-| queues server control after unavailable ${failureAt} and exact-attempt settlement | `coordinatorTrace#11` records queueing after definitive rejection and exact-attempt settlement. Missing unavailable target capture and delivery variants. |
-| schedules control input only after unavailable ${failureAt} and emitting-attempt settlement | Missing: both unavailable edges followed by direct scheduling. |
-| keeps user target capture fail-fast when the node is unavailable | Missing at coordinator entry. |
-| cancels control fallback while waiting after failed target capture | `execution_delivery.rs::aborts_while_waiting_for_the_emitting_attempt_to_settle` covers cancellation during fallback. Missing failed capture as its trigger. |
+| captures and steers server control input within one interactive deadline | `tests/support/coordinator_control_delivery.rs::captures_and_steers_server_control_input_within_one_interactive_deadline`. |
+| steers background server control input without an interactive deadline | `tests/support/coordinator_control_delivery.rs::steers_background_server_control_input_without_an_interactive_deadline`. |
+| queues server control after unavailable ${failureAt} and exact-attempt settlement | `tests/support/coordinator_control_delivery.rs::queues_server_control_after_unavailable_failure_at_and_exact_attempt_settlement` covers both capture and dispatch failures. |
+| schedules control input only after unavailable ${failureAt} and emitting-attempt settlement | `tests/support/coordinator_control_delivery.rs::schedules_control_input_only_after_unavailable_failure_at_and_emitting_attempt_settlement` covers both capture and dispatch failures. |
+| keeps user target capture fail-fast when the node is unavailable | `tests/support/coordinator_control_delivery.rs::keeps_user_target_capture_fail_fast_when_the_node_is_unavailable`. |
+| cancels control fallback while waiting after failed target capture | `tests/support/coordinator_control_delivery.rs::cancels_control_fallback_while_waiting_after_failed_target_capture`. |
 | does not fall back after steering accepts without preparing delivery | `execution_delivery.rs::an_acceptance_without_the_pre_send_checkpoint_is_uncertain` and `coordinatorTrace#12`. |
-| queues ticket %s even when the active turn would acknowledge but not sample a steer | Missing: the ticket-targeting policy for both report variants. |
-| steers inter-agent control input to the active target before queue admission | `execution_delivery.rs::uses_the_captured_emitting_turn_steer_exactly_once`; missing coordinator's prohibition on creating an entry. |
+| queues ticket %s even when the active turn would acknowledge but not sample a steer | `garcon-controller/src/server/tests/agent_command_faults/tickets.rs::queues_ticket_rejection_even_when_the_active_turn_would_acknowledge_but_not_sample_a_steer` and `garcon-controller/src/server/tests/agent_command_faults/tickets.rs::queues_ticket_result_even_when_the_active_turn_would_acknowledge_but_not_sample_a_steer` exercise both production producers through the coordinator. |
+| steers inter-agent control input to the active target before queue admission | `tests/support/coordinator_control_delivery.rs::steers_inter_agent_control_input_to_the_active_target_before_queue_admission`. |
 | queues inter-agent control input after a definitively rejected attempt settles | `coordinatorTrace#11` (`fallback`). |
 | drains queued inter-agent control input with a receipt and no user admission | `coordinatorTrace#8` (`receipt`). |
-| queues inter-agent control input behind a shared pause without steering | Missing. |
-| serializes a handoff decision against control enqueue without locking other chats | Missing: the competing control enqueue and independent chat. |
-| drains preserved control input after the public queue is cleared | Control transition cases retain the control lane. Missing: subsequent coordinator receipt and dispatch. |
+| queues inter-agent control input behind a shared pause without steering | `tests/support/coordinator_control_queue.rs::queues_inter_agent_control_input_behind_a_shared_pause_without_steering`. |
+| serializes a handoff decision against control enqueue without locking other chats | `tests/support/coordinator_control_terminal.rs::serializes_a_handoff_decision_against_control_enqueue_without_locking_other_chats`. |
+| drains preserved control input after the public queue is cleared | `tests/support/coordinator_control_queue.rs::drains_preserved_control_input_after_the_public_queue_is_cleared`. |
 | retains queued control input when receipt admission fails | `coordinatorTrace#9` (`receipt-failure`). |
 | drops stale-view controls before receipt admission (${receipt === null ? 'null' : 'received'} receipt) | `coordinatorTrace#10` (`stale`) and `drops_a_stale_view_control_without_a_receipt_before_dispatch`. |
-| preserves a control entry when view validation fails with a storage error | Missing: error is distinct from a false validation result. |
-| continues the control lane after dispatch failure without pausing the user queue | Missing. |
+| preserves a control entry when view validation fails with a storage error | `tests/support/coordinator_control_queue.rs::preserves_a_control_entry_when_view_validation_fails_with_a_storage_error`. |
+| continues the control lane after dispatch failure without pausing the user queue | `tests/support/coordinator_control_queue.rs::continues_the_control_lane_after_dispatch_failure_without_pausing_the_user_queue`. |
 | [TLV5-CHAT-ID-DISCOVERY.04-CORE-HIDDEN-RUN-UNIT-01] schedules a control turn without admitting user input | `coordinatorTrace#5` (`hidden`); `hidden_control_run_uses_a_client_message_identity_without_admitting_user_input` also pins transcript identity. |
 | rejects a hidden control run when the project is unavailable and releases ownership | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, project case. |
 | releases hidden control ownership when run options cannot be resolved | `releases_hidden_control_ownership_when_project_or_run_options_are_unavailable`, run options case. |
 | blocks hidden control delivery when pause state exists without entries | `coordinatorTrace#6` (`hidden-paused`). |
 | blocks hidden control delivery while chat deletion is suppressing execution | `blocks_hidden_control_delivery_while_chat_deletion_is_suppressing_execution`. |
 | blocks hidden control delivery after the chat leaves the registry | `coordinatorTrace#7` (`hidden-missing`). |
-| reports pending queue work after unsupported steering and releases ownership | Missing at coordinator entry. |
-| runs a queued steer as the next turn when no turn is running | Missing: queue scheduling/receipt must distinguish steer from normal queued turn. |
+| reports pending queue work after unsupported steering and releases ownership | `tests/support/coordinator_control_terminal.rs::reports_pending_queue_work_after_unsupported_steering_and_releases_ownership`. |
+| runs a queued steer as the next turn when no turn is running | `tests/support/coordinator_control_queue.rs::runs_a_queued_steer_as_the_next_turn_when_no_turn_is_running`. |
 | steers a queued steer into the active turn once its run reports that it can take it | `steers_a_queued_steer_into_the_active_turn_once_it_can_take_it` exercises the coordinator's retry and admission. |
-| treats an accepted queued steer without preparation as an unknown outcome | Missing: the inline checkpoint test does not pin queue consumption or pause. |
+| treats an accepted queued steer without preparation as an unknown outcome | `tests/support/coordinator_control_terminal.rs::treats_an_accepted_queued_steer_without_preparation_as_an_unknown_outcome` checks queue consumption, the dispatch marker, and the terminal command outcome. |
 | retires an interrupted run immediately and starts its queued successor | `retires_an_interrupted_run_and_starts_its_successor_before_the_old_reply`. |
 | ignores a late provider rejection after interruption | `retires_an_interrupted_run_and_starts_its_successor_before_the_old_reply`, late rejection variant. |
 | pauses queued work for a plain Stop instead of draining it | `coordinatorTrace#13` (`plain-stop`). |

@@ -1,6 +1,8 @@
 //! Share publication, status, revocation and the public JSON snapshot.
 
 mod page;
+#[cfg(test)]
+mod route_tests;
 
 pub use page::{SharedPageOptions, create_shared_page_routes};
 

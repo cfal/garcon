@@ -74,6 +74,39 @@ async fn unsupported_directory_creation_wins_before_validating_the_request() {
     assert_eq!(error.status, 501);
 }
 
+#[tokio::test]
+async fn reports_creation_as_unsupported_where_it_cannot_be_made_safe_without_touching_the_filesystem()
+ {
+    let fixture = Fixture::new().await;
+    let root = &fixture.target.project_path;
+    let unusable = format!("{root}/nonexistent-descriptor-paths");
+    for descriptor_paths in [None, Some(unusable)] {
+        let service = fixture.service(FilesServiceOptions {
+            descriptor_paths: Some(descriptor_paths),
+            ..Default::default()
+        });
+        let result = service
+            .create_directory(
+                ExecutionDirectoryCreation {
+                    parent_path: root.clone(),
+                    name: "child".into(),
+                },
+                None,
+            )
+            .await
+            .unwrap_err();
+        let error = as_domain_error(result.as_ref()).unwrap();
+        assert_eq!(error.status, 501);
+        assert_eq!(error.code, ErrorCode::OPERATION_UNSUPPORTED);
+        let mut entries = tokio::fs::read_dir(root).await.unwrap();
+        assert_eq!(
+            entries.next_entry().await.unwrap().unwrap().file_name(),
+            "file.txt"
+        );
+        assert!(entries.next_entry().await.unwrap().is_none());
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn accepts_the_longest_directory_name() {
@@ -177,7 +210,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn two_hard_links_share_one_save_revision_check() {
+async fn serializes_checked_saves_through_hard_link_aliases() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new().await;

@@ -7,7 +7,7 @@ use garcon_base::{
     executor_connection_url::executor_connection_url,
     json_file_store::{
         WriteFileError,
-        testing::{fail_directory_sync, hold_next_rename},
+        testing::{fail_directory_sync, hold_rename},
     },
     log::Logger,
 };
@@ -510,7 +510,7 @@ async fn retained_connections_publish_ready_after_a_disruptive_update_fails_to_p
                     }
                 }
             }));
-            let mut gate = hold_next_rename(&live.root.path().join("executors.json"));
+            let mut gate = hold_rename(&live.root.path().join("executors.json"), 0);
             let update = manager.update(live.id.clone(), json!({"enabled":false}), None);
             (&mut gate.entered).await.unwrap();
             assert!(!manager.is_ready(&live.id));
