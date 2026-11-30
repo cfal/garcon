@@ -39,6 +39,32 @@ const NAME: &str = "/api/v1/git/generate-name";
 mod commit_settings;
 mod name;
 
+pub(super) async fn failed_body_read_for_test() -> Box<dyn Error> {
+    let f = Fixture::new(Rc::new(Discovery::default())).await;
+    let mut failures = Vec::new();
+    for path in [COMMIT, NAME] {
+        let url = Url::parse(&format!("http://localhost{path}")).unwrap();
+        let result = invoke_raw_route(
+            &f.routes[path][&Method::POST],
+            Request::post(url.as_str())
+                .header(http::header::CONTENT_TYPE, "application/json")
+                .body(RequestBody::failed(std::io::Error::other("Stream aborted")))
+                .unwrap(),
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await;
+        let Err(failure) = result else {
+            panic!("{path} swallowed a failed stream");
+        };
+        assert!(failure.is::<std::io::Error>());
+        failures.push(failure);
+    }
+    f.executors.dispose().await.unwrap();
+    assert_eq!(failures[0].to_string(), failures[1].to_string());
+    failures.pop().unwrap()
+}
+
 #[derive(Default)]
 struct Discovery {
     hold: bool,

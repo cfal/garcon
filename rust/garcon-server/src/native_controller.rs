@@ -53,6 +53,7 @@ mod tests {
     mod files_identity;
     #[cfg(unix)]
     mod git_routing;
+    mod git_workbench;
     mod validate_start;
 
     use std::{collections::BTreeMap, net::SocketAddr, path::Path, time::Duration};
