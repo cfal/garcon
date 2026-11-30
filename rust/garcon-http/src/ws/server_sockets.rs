@@ -4,11 +4,13 @@ use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::future::poll_fn;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::rc::Rc;
-use std::task::Poll;
+use std::task::{Context, Waker};
 use std::time::Duration;
 
 use bytes::Bytes;
+use garcon_base::event_loop::{microtask_hop, yield_to_event_loop};
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::subscription::Subscription;
@@ -27,7 +29,7 @@ use crate::websocket_capacity::{Reservation, WebSocketAdmissionController};
 
 use super::primary_delivery::{PrimaryPeer, PrimarySocketDelivery};
 use super::terminal_stream::TerminalStreams;
-use super::transport::{BrowserTransport, PrimaryTransport};
+use super::transport::{BrowserRead, BrowserTransport, PrimaryTransport};
 use super::{
     BroadcastTopic, CHAT_TOPIC, chat_session_state::BrowserChatServices, primary::PrimaryHandler,
 };
@@ -333,8 +335,13 @@ impl BrowserSockets {
                     frame
                 }) => frame,
             };
-            let Ok(Some(frame)) = frame else {
-                break;
+            let frame = match frame {
+                Ok(BrowserRead::Frame(frame)) => frame,
+                Ok(BrowserRead::NextBatch) => {
+                    yield_to_event_loop().await;
+                    continue;
+                }
+                Ok(BrowserRead::Closed) | Err(_) => break,
             };
             match frame.opcode() {
                 OpCode::Close => return BrowserCloseDiagnostic::received(frame.payload()),
@@ -347,7 +354,10 @@ impl BrowserSockets {
                         peer.close(MESSAGE_TOO_LARGE);
                         break;
                     }
-                    self.dispatch_message(peer, frame.into_payload()).await;
+                    self.dispatch_message(peer, frame.into_payload());
+                    // Bun checkpoints after each message callback, even within a read.
+                    // One local hop lets queued work run, but cannot drain arbitrary chains.
+                    microtask_hop().await;
                 }
                 _ => {}
             }
@@ -355,12 +365,17 @@ impl BrowserSockets {
         BrowserCloseDiagnostic::ended(transport.local_close(), 1006)
     }
 
-    async fn dispatch_message(&self, peer: &Rc<PrimaryPeer>, payload: Bytes) {
+    fn dispatch_message(&self, peer: &Rc<PrimaryPeer>, payload: Bytes) {
         let primary = Rc::clone(&self.primary);
         let peer = Rc::clone(peer);
         let mut handler = Box::pin(async move { primary.message(&peer, payload).await });
-        // Starts in wire order without making the socket wait for asynchronous completion.
-        let pending = poll_fn(|cx| Poll::Ready(handler.as_mut().poll(cx).is_pending())).await;
+        // Runs through ready awaits without blocking the socket on unsettled work.
+        let pending = {
+            let mut start = tokio::task::unconstrained(handler.as_mut());
+            Pin::new(&mut start)
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        };
         if pending {
             self.tasks.spawn_local(handler);
         }
@@ -455,6 +470,8 @@ impl IdleTimer {
 
 #[cfg(test)]
 mod tests {
+    mod buffered_messages;
+
     use super::*;
     use crate::compose_routes::RouteMap;
     use crate::http_request::HttpAuthentication;
@@ -473,8 +490,7 @@ mod tests {
     use garcon_stores::auth::token::{AuthTokens, VerifiedAuthClaims};
     use serde_json::Value;
     use std::net::SocketAddr;
-    use std::pin::Pin;
-    use std::task::{Context, Waker};
+    use std::task::Poll;
     use tokio::task::{JoinHandle, LocalSet};
     use uuid::Uuid;
 
@@ -1484,7 +1500,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn starts_both_buffered_frames_before_returning_to_the_poller() {
+    async fn starts_the_second_buffered_frame_while_the_first_is_pending() {
         use tokio::io::AsyncWriteExt;
 
         LocalSet::new()
@@ -1507,20 +1523,101 @@ mod tests {
                 let burst = [client_frame(1, b"first"), client_frame(1, b"second")].concat();
                 client.write_all(&burst).await.unwrap();
                 let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+                let sockets = fixture.sockets.clone();
+                let driver = tokio::task::spawn_local(async move {
+                    sockets
+                        .open_transport(transport, reservation, BrowserPrincipal::Local)
+                        .await;
+                });
+                let second =
+                    tokio::time::timeout(Duration::from_secs(2), server_frame(&mut client))
+                        .await
+                        .expect("the pending first message stalled the second buffered message");
+                assert_eq!(second, (0x81, b"second".to_vec()));
+                assert_eq!(
+                    &*handler.starts.borrow(),
+                    &[Bytes::from_static(b"first"), Bytes::from_static(b"second")],
+                );
+                handler.released.notify_one();
+                drop(client);
+                driver.await.unwrap();
+                fixture.stop().await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn services_another_socket_between_ready_read_batches() {
+        struct ReadyReads {
+            chunks: std::vec::IntoIter<Vec<u8>>,
+            poller: Option<tokio::sync::oneshot::Sender<()>>,
+        }
+
+        impl tokio::io::AsyncRead for ReadyReads {
+            fn poll_read(
+                mut self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+                buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                if let Some(poller) = self.poller.take() {
+                    // Only the outer runtime, not a local hop, can release the other socket.
+                    tokio::spawn(async move { poller.send(()).unwrap() });
+                }
+                if let Some(bytes) = self.chunks.next() {
+                    buf.put_slice(&bytes);
+                }
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                let handler = Rc::new(BarrierHandler::default());
+                let fixture = Fixture::with_primary(
+                    true,
+                    "",
+                    2,
+                    Rc::new(JsonFileStore::default()),
+                    handler.clone(),
+                )
+                .await;
+                let open = |chunks: Vec<Vec<u8>>, poller| {
+                    let sockets = fixture.sockets.clone();
+                    let reservation = sockets.admission.try_reserve(Uuid::new_v4()).unwrap();
+                    let reads = ReadyReads {
+                        chunks: chunks.into_iter(),
+                        poller,
+                    };
+                    let socket = tokio::io::join(reads, tokio::io::sink());
+                    let transport = BrowserTransport::new(socket, None, 1024, 1024).unwrap();
+                    async move {
+                        sockets
+                            .open_transport(transport, reservation, BrowserPrincipal::Local)
+                            .await;
+                    }
+                };
+                let (poller, ready) = tokio::sync::oneshot::channel();
+                let other = open(vec![client_frame(1, b"other")], None);
+                let other = tokio::task::spawn_local(async move {
+                    ready.await.unwrap();
+                    other.await;
+                });
+                let chunk = [client_frame(1, b"burst"), client_frame(1, b"burst")].concat();
+                let burst = tokio::task::spawn_local(open(vec![chunk; 32], Some(poller)));
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    burst.await.unwrap();
+                    other.await.unwrap();
+                })
+                .await
+                .expect("ready read batches did not drain");
                 {
-                    let mut driver = std::pin::pin!(fixture.sockets.open_transport(
-                        transport,
-                        reservation,
-                        BrowserPrincipal::Local,
-                    ));
-                    assert!(futures::poll!(driver.as_mut()).is_pending());
-                    assert_eq!(
-                        &*handler.starts.borrow(),
-                        &[Bytes::from_static(b"first"), Bytes::from_static(b"second")],
-                    );
-                    handler.released.notify_one();
-                    drop(client);
-                    driver.await;
+                    let starts = handler.starts.borrow();
+                    assert_eq!(starts.len(), 65);
+                    let other = starts
+                        .iter()
+                        .position(|payload| payload == "other")
+                        .unwrap();
+                    assert!((2..8).contains(&other), "other socket started at {other}");
                 }
                 fixture.stop().await;
             })

@@ -13,8 +13,8 @@ import { prepareEvidenceAttempt, retainSuiteEvidence, writeSuiteReport } from '.
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { compareSuite, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, originalOnlyTraceStatus, trackTraceRegressions } from './suite-trace-check.js';
-import { STARTUP_EXECUTOR_BULK_READY, formatReceiveOrderObservation, readTraces, type ExcludedFrames } from './traces.js';
-import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS } from './trace-unstable.js';
+import { formatReceiveOrderObservation, readTraces, type ExcludedFrames } from './traces.js';
+import { RESTART_METADATA_REFRESH } from './trace-unstable.js';
 
 type Implementation = 'original' | 'rust';
 type Stack = [controller: Implementation, worker: Implementation, cli: Implementation];
@@ -214,7 +214,6 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     const rows = [];
     const details = [];
     let different = false;
-    let startupExcluded = false;
     try {
       for (const lane of selectedLanes) {
         const traces = laneTraces.get(lane);
@@ -234,8 +233,6 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           const tests = originalOnly.get(file);
           let traceFailed = false;
           let traceRegression = false;
-          const startupFrames = { left: 0, right: 0 };
-          const startupBulkFrames = { left: 0, right: 0 };
           const restartRefreshFrames = { left: 0, right: 0 };
           const unstableOriginal = new Map<string, string>();
           const run = async (side: 'left' | 'right', stack: Stack, env: NodeJS.ProcessEnv): Promise<SuiteRun> => {
@@ -243,11 +240,9 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             const traceDir = join(directory, 'trace');
             await rm(traceDir, { recursive: true, force: true });
             const result = await runSuite(cwd, file, xml[side], { ...env, GARCON_TEST_TRACE_DIR: traceDir });
-            const excluded: ExcludedFrames = { startupSearchStatus: 0 };
-            const actual = await readTraces(traceDir, 'jsonl', true, excluded, lane);
-            startupFrames[side] = excluded.startupSearchStatus;
-            startupBulkFrames[side] = excluded.startupExecutorBulkReady ?? 0;
-            restartRefreshFrames[side] = excluded.restartMetadataRefresh ?? 0;
+            const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
+            const actual = await readTraces(traceDir, 'jsonl', true, excluded);
+            restartRefreshFrames[side] = excluded.restartMetadataRefresh;
             const comparison = compareSuiteTrace(suite, traces, actual, stack[0], tests);
             for (const { test, nativeCounterpart } of comparison.notCompared) {
               details.push(`TRACE NOT COMPARED ${location} :: ${test} (${side}): ${originalOnlyTraceStatus(nativeCounterpart)}`);
@@ -286,17 +281,8 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           };
           const before = await run('left', left, leftEnv);
           const after = await run('right', right, rightEnv);
-          if (hasSuiteTrace(traces, suite)) {
-            startupExcluded ||= startupFrames.left + startupFrames.right > 0;
-            if (startupFrames.left || startupFrames.right) {
-              details.push(`TRACE EXCLUSION ${location}: startup search status frames left out, left ${startupFrames.left}, right ${startupFrames.right}.`);
-            }
-            if (startupBulkFrames.left || startupBulkFrames.right) {
-              details.push(`TRACE EXCLUSION ${location}: initial worker bulk-ready frames left out, left ${startupBulkFrames.left}, right ${startupBulkFrames.right}. Pinned by ${STARTUP_EXECUTOR_BULK_READY.pinnedBy}.`);
-            }
-            if (restartRefreshFrames.left || restartRefreshFrames.right) {
-              details.push(`TRACE EXCLUSION ${location}: startup metadata refresh frames left out, left ${restartRefreshFrames.left}, right ${restartRefreshFrames.right}. Pinned by ${RESTART_METADATA_REFRESH.pinnedBy.join(' and ')}.`);
-            }
+          if (restartRefreshFrames.left || restartRefreshFrames.right) {
+            details.push(`TRACE EXCLUSION ${location}: restart metadata refresh, left ${restartRefreshFrames.left}, right ${restartRefreshFrames.right}; ${RESTART_METADATA_REFRESH.reason} (not gating).`);
           }
           counters.unstableOriginalTraces += unstableOriginal.size;
           for (const [test, reason] of unstableOriginal) details.push(`UNSTABLE ORIGINAL ${location} :: ${test}: ${reason}`);
@@ -344,7 +330,6 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
       await rm(directory, { recursive: true, force: true });
     }
     const report = [`Stacks (controller, worker, CLI): left=${left.join(',')}; right=${right.join(',')}. Bun ${Bun.version}.`,
-      ...(startupExcluded ? [`The projection leaves out the startup search status frame (${STARTUP_SEARCH_STATUS.reason}); its publication is pinned by ${STARTUP_SEARCH_STATUS.pinnedBy.join(' and ')}.`] : []),
       '',
       '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | Partial stack files | Files with no compared launch | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both | Traced tests | Files with open trace regressions | Open trace regressions | New or stale trace regressions | Files classified unstable-original | Unstable original trace titles |',
       '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';

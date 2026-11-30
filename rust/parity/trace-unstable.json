@@ -1,5 +1,26 @@
 [
   {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-search.test.ts",
+    "test": "Shell search omits routine completion but retains command evidence (in-process)",
+    "path": "$.broadcasts",
+    "reason": "Two receive orders in three Bun samples (runs 1 vs 2/3). All have 87 frames on socket 1; search ready and rebuilding interleave differently with the failed turn's rows."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-search.test.ts",
+    "test": "Shell search omits routine completion but retains command evidence (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Three receive orders in three Bun samples. Socket 1 has 97, 101, and 100 frames; search rebuilding/ready counts change between samples, with an attach-time bulk-ready frame in run 3."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-search.test.ts",
+    "test": "Shell search omits routine completion but retains command evidence (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Three receive orders in three Bun samples. Socket 1 has 101, 97, and 98 frames; search rebuilding/ready counts change between samples, with an attach-time bulk-ready frame in run 3."
+  },
+  {
     "lane": "controller-dials",
     "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
     "test": "scripted OpenCode permissions > answers the question tool through the permission channel in bypass mode",
@@ -91,13 +112,6 @@
     "reason": "Two original recordings received executors-changed on replacement socket 3, but the independent original comparison did not."
   },
   {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
-    "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-executor-dials)",
-    "path": "$.broadcasts",
-    "reason": "The original emits the same second idle chat-activity-updated after the test's usual capture boundary when socket 1 is held open for 1.8 seconds."
-  },
-  {
     "lane": "controller-dials",
     "suite": "integration-tests/tests/server/executor-cli.test.ts",
     "test": "CLI gateway preserves targeting, executor authority and a retained shell across restart (remote-controller-dials)",
@@ -131,13 +145,6 @@
     "test": "offline native deletion retries on reconnect (remote-executor-dials)",
     "path": "$.broadcasts",
     "reason": "The two original recordings produced one versus two settings-changed broadcasts on socket 1."
-  },
-  {
-    "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
-    "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-controller-dials)",
-    "path": "$.broadcasts",
-    "reason": "The original recordings produced 17 versus 16 chat-activity-updated broadcasts on socket 1."
   },
   {
     "lane": "worker-dials",
@@ -383,12 +390,6 @@
     "test": "garcon-cli > looks up the exact current native session through the authenticated server",
     "path": "$.broadcasts",
     "reason": "Original recordings lacked a socket-2 executors-changed after restart that the reference comparison observed with bulk ready."
-  },
-  {
-    "suite": "integration-tests/tests/server/chat-boards.test.ts",
-    "chat": null,
-    "type": "chat-list-refresh-requested",
-    "reason": "The metadata-repaired refresh from server-event-wiring.ts races socket attachment because server.ts starts repairChatMetadata without awaiting it."
   },
   {
     "suite": "integration-tests/tests/server/chat-boards.test.ts",
@@ -711,5 +712,180 @@
     "test": "pages and time-sorts transcript matches across HTTP",
     "path": "$.broadcasts",
     "reason": "Three passing original samples have 1697, 1700, and 1698 frames on socket 1. After the search settings frame they receive four, seven, and five rebuilding snapshots respectively; all end in ready and return the same 105 matches."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
+    "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Two of three original samples capture the second idle chat-activity-updated at socket 1 index 68 after Reload (69 frames), and one ends at index 67 (68 frames). Earlier held-socket sampling showed that second idle update arriving after the ordinary capture boundary."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
+    "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Five of six original samples receive api-providers-invalidated before settings-changed at socket 1 indices 43 and 44 after executor deletion; one receives those independent broadcasts in the opposite order. All six have 68 frames."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "Clear removes inherited fork history and Reload restores only the bound native session",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 30: chat-processing-updated for chat 2 (running) vs chat-activity-updated for chat 2 (null) (changed span [30,30) vs [30,31); 97/98 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "cold Clear previews never substitute a later input when bounded reconstruction is unavailable",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 28: chat-activity-updated for chat 1 (null) vs chat-processing-updated for chat 1 (running) (changed span [28,29) vs [28,28); 45/44 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "Clear removes inherited fork history and Reload restores only the bound native session",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 30: chat-processing-updated for chat 2 (running) vs chat-activity-updated for chat 2 (null) (changed span [30,30) vs [30,31); 97/98 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "ledger clear removes Shell history from search",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 22: settings-changed vs transcript-search-status (ready) (changed span [22,50) vs [22,49); 51/50 total). Run 1 vs 3, socket 1 index 22: settings-changed vs transcript-search-status (ready) (changed span [22,30) vs [22,28); 51/49 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "Clear before a note keeps its suffix and native Reload restores all notes",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 2 index 7: (end) vs chat-activity-updated for chat 1 (null) (changed span [7,7) vs [7,8); 7/8 total). Run 1 vs 3, socket 1 index 54: chat-activity-updated for chat 1 (complete) vs (end) (changed span [54,55) vs [54,54); 55/54 total); socket 2 index 7: (end) vs chat-activity-updated for chat 1 (null) (changed span [7,7) vs [7,8); 7/8 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "Clear removes inherited fork history and Reload restores only the bound native session",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 30: chat-activity-updated for chat 2 (null) vs chat-processing-updated for chat 2 (running) (changed span [30,31) vs [30,30); 98/97 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "ledger clear removes Shell history from search",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 29: chat-messages for chat 1 (4,4) vs transcript-search-status (rebuilding) (changed span [29,43) vs [29,43); 51/51 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "ledger clear removes Shell history from search",
+    "path": "$.broadcasts",
+    "reason": "Eight of nine passing original samples emit 10 search-status frames on socket 1; one emits 16 as the seed turn's ingest queue drains between ledger commits. Six extra original samples and three native release samples have the same initial rebuilding resync payload (0/0 chats and no queued jobs or active chat); every native status payload occurs in the original."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 43: chat-list-refresh-requested for chat 4 (chat-added) vs chat-title-updated for chat 3 (changed span [43,45) vs [43,45); 59/59 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 43: chat-title-updated for chat 3 vs chat-list-refresh-requested for chat 4 (chat-added) (changed span [43,45) vs [43,45); 59/59 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 43: chat-title-updated for chat 3 vs chat-list-refresh-requested for chat 4 (chat-added) (changed span [43,45) vs [43,45); 59/59 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-schedules.test.ts",
+    "test": "literal schedules preserve selection across edits and restart (in-process)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 2 index 25: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 4 (running) (changed span [25,57) vs [25,57); 71/71 total). Run 1 vs 3, socket 2 index 25: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [25,57) vs [25,57); 71/71 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-schedules.test.ts",
+    "test": "literal schedules preserve selection across edits and restart (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 51: settings-changed vs chat-messages for chat 3 (2,2) (changed span [51,59) vs [51,59); 94/94 total); socket 2 index 24: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [24,43) vs [24,43); 71/71 total). Run 1 vs 3, socket 2 index 26: chat-processing-updated for chat 3 (running) vs chat-processing-updated for chat 4 (running) (changed span [26,58) vs [26,58); 71/71 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-schedules.test.ts",
+    "test": "literal schedules preserve selection across edits and restart (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 2 index 24: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [24,58) vs [24,58); 71/71 total). Run 1 vs 3, socket 2 index 24: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [24,63) vs [24,63); 71/71 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/executor-terminals.test.ts",
+    "test": "real PTYs preserve identity and jobs through browser/controller replacement (in-process)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 11: terminal-output ({{terminalId1}},3) vs terminal-attached ({{terminalId1}},running,attached) (changed span [11,14) vs [11,13); 16/15 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search addresses load old rows across restart and reject replacement views",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 139: chat-messages for chat 1 (114,114) vs transcript-search-status (rebuilding) (changed span [139,139) vs [139,140); 140/141 total). Run 1 vs 3, socket 1 index 131: chat-messages for chat 1 (106,106) vs transcript-search-status (rebuilding) (changed span [131,131) vs [131,132); 140/141 total); socket 2 index 14: transcript-search-status (ready) vs chat-session-deleted for chat 1 (changed span [14,17) vs [14,15); 18/16 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search keeps new response addresses visible after indexing is already enabled",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 142: transcript-search-status (rebuilding) vs transcript-search-status (degraded) (changed span [142,148) vs [142,149); 276/277 total). Run 1 vs 3, socket 1 index 138: chat-messages for chat 1 (113,113) vs transcript-search-status (rebuilding) (changed span [138,196) vs [138,198); 276/278 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search addresses load old rows across restart and reject replacement views",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 67: chat-messages for chat 1 (42,42) vs transcript-search-status (ready) (changed span [67,141) vs [67,143); 141/143 total); socket 2 index 14: chat-session-deleted for chat 1 vs transcript-search-status (ready) (changed span [14,15) vs [14,17); 16/18 total). Run 1 vs 3, socket 1 index 133: transcript-search-status (rebuilding) vs chat-messages for chat 1 (108,108) (changed span [133,138) vs [133,138); 141/141 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search keeps new response addresses visible after indexing is already enabled",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 112: transcript-search-status (ready) vs chat-messages for chat 1 (87,87) (changed span [112,167) vs [112,168); 276/277 total). Run 1 vs 3, socket 1 index 112: transcript-search-status (ready) vs chat-messages for chat 1 (87,87) (changed span [112,166) vs [112,167); 276/277 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search addresses load old rows across restart and reject replacement views",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 127: chat-messages for chat 1 (102,102) vs transcript-search-status (rebuilding) (changed span [127,127) vs [127,128); 140/141 total). Run 1 vs 3, socket 1 index 140: (end) vs transcript-search-status (ready) (changed span [140,140) vs [140,141); 140/141 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search keeps new response addresses visible after indexing is already enabled",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 129: transcript-search-status (rebuilding) vs chat-messages for chat 1 (104,104) (changed span [129,149) vs [129,146); 276/273 total). Run 1 vs 3, socket 1 index 129: transcript-search-status (rebuilding) vs chat-messages for chat 1 (104,104) (changed span [129,149) vs [129,145); 276/272 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-restart.test.ts",
+    "test": "controller restart keeps native work alive without replay or overlapping turns (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 2 index 20: chat-reload-progress for chat 1 (saving) vs client-request-error for chat 1 (chat-reload,HISTORY_LOAD_FAILED) (changed span [20,20) vs [20,23); 37/40 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-restart.test.ts",
+    "test": "controller restart keeps native work alive without replay or overlapping turns (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 2 index 4: chat-messages for chat 1 (3,3) vs executors-changed (changed span [4,4) vs [4,5); 40/41 total)."
   }
 ]
