@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use garcon_base::domain_error::DomainError;
+use garcon_base::{abort_signal::AbortSignal, domain_error::DomainError};
 use garcon_contract::{
     executors::LOCAL_EXECUTOR_ID,
     usage::{is_usage_window_in_range, parse_usage_read_request},
@@ -35,7 +35,7 @@ pub fn create_usage_routes(usage: Rc<UsageService>, read_timeout_ms: u64) -> Rou
                     .read_summary(
                         executor.as_deref().unwrap_or(LOCAL_EXECUTOR_ID),
                         window,
-                        Some(signal),
+                        Some(&AbortSignal::from_token(signal.clone())),
                         read_timeout_ms,
                     )
                     .await?;
@@ -117,7 +117,7 @@ mod tests {
     impl AgentUsageHistory for History {
         async fn read(&self, request: AgentUsageReadRequest) -> ExecutorResult<AgentUsageReport> {
             self.0.borrow_mut().push(request.request);
-            request.signal.unwrap().cancelled().await;
+            request.signal.unwrap().token().cancelled().await;
             Err("usage read cancelled".into())
         }
     }
