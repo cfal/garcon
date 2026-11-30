@@ -1,6 +1,6 @@
-use std::path::Path;
+use std::{error::Error, path::Path};
 
-use garcon_base::domain_error::as_domain_error;
+use garcon_base::{domain_error::as_domain_error, json_file_store::ReadJsonStateError};
 use garcon_contract::error_codes::ErrorCode;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
@@ -266,6 +266,68 @@ async fn validates_url_expansion_transport_policy_and_canonical_credentials() {
         let policy_only = json!({"connection":{"direction":"controller-connects","noTls":false}});
         assert!(reopened.update(first.id, policy_only, None).await.err().unwrap().to_string().contains("require TLS"));
     }).await;
+}
+
+#[tokio::test]
+async fn normalized_connection_addresses_remain_usable_within_request_and_response_limits() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = ExecutorConfigStore::open(root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            let created = store.create(create("Worker"), None).await.unwrap();
+            let path = root.path().join("executors.json");
+            let before = tokio::fs::read(&path).await.unwrap();
+            let connection_url = format!("wss://worker.test/{}/#secret={}", " ".repeat(1500), "A".repeat(43));
+            let errors = [
+                store.create(json!({
+                    "direction":"controller-connects", "label":"Oversized", "connectionUrl":connection_url
+                }), None).await.err().unwrap(),
+                store.update(created.id, json!({
+                    "connection":{"direction":"controller-connects", "connectionUrl":connection_url, "noTls":false}
+                }), None).await.err().unwrap(),
+            ];
+            for error in errors {
+                assert!(error.to_string().contains("exceeds 4096"), "{error}");
+            }
+            assert_eq!(tokio::fs::read(&path).await.unwrap(), before);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn malformed_stored_connections_retain_their_validation_failure() {
+    LocalSet::new()
+        .run_until(async {
+            for connection in [
+                json!({"kind":"executor-connects"}),
+                json!({"kind":"executor-connects","advertisedUrl":1}),
+                json!({"kind":"controller-connects"}),
+                json!({"kind":"controller-connects","targetUrl":null}),
+                json!({"kind":"controller-connects","targetUrl":1}),
+                json!({"kind":"unknown","targetUrl":"wss://worker.test/executor"}),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().to_str().unwrap();
+                let path = root.path().join("executors.json");
+                let store = ExecutorConfigStore::open(workspace).await.unwrap();
+                store.create(create("Worker"), None).await.unwrap();
+                let raw = tokio::fs::read_to_string(&path).await.unwrap();
+                let mut stored = garcon_js::json::parse(&raw).unwrap();
+                stored["executors"][0]["connection"] = connection;
+                tokio::fs::write(&path, stored.to_string()).await.unwrap();
+                let error = ExecutorConfigStore::open(workspace).await.err().unwrap();
+                let Some(ReadJsonStateError::Corrupt(cause)) = error.downcast_ref() else {
+                    panic!("expected a corrupt state file, got {error}");
+                };
+                assert_eq!(
+                    cause.source().unwrap().to_string(),
+                    "Invalid executor connection configuration"
+                );
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
