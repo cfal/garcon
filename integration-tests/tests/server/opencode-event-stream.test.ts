@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ChatMessagesMessage } from '../../../common/ws-events.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
+import type { ChatMessagesPage } from '../../support/garcon-client.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   withIntegrationFixture,
@@ -182,7 +183,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
     }, withScriptedOpenCode());
   }, 120_000);
 
-  test('[TLV5-L05.03-OPENCODE-SCRIPTED-01] [TLV5-L07.06-OPENCODE-SCRIPTED-01] commits buffered native output after the Garcon interrupt terminal', async () => {
+  test('[TLV5-L05.03-OPENCODE-SCRIPTED-01] [TLV5-L07.06-OPENCODE-SCRIPTED-01] [TLV5-TEST.03-OPENCODE-SCRIPTED-01] commits buffered native output after the Garcon interrupt terminal', async () => {
     const testEnvironment = requireEnvironment();
     const lateReply = marker('LATE_OPEN_SINK_REPLY');
     const peerReply = marker('LATE_OPEN_SINK_PEER_REPLY');
@@ -212,6 +213,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
         expect.objectContaining({ value: expect.objectContaining({ outcome: 'interrupted', origin: 'core' }) }),
       ]);
       expect(JSON.stringify(before)).not.toContain(lateReply);
+      const beforePage = await fixture.client.getMessages(chatId);
+      const lateOrdinal = before.at(-1)!.ordinal + 1;
 
       testEnvironment.model.scriptTurn([chatCompletionsText(peerReply)]);
       const peerId = fixture.newChatId();
@@ -223,7 +226,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
       await transport.releaseGlobalConnection(connection);
       await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
-          && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === lateReply),
+          && event.transcriptViewId === beforePage.transcriptViewId
+          && event.messages.some(({ ordinal }) => ordinal === lateOrdinal),
         'OpenCode late row on the interrupted chat',
         { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
@@ -231,18 +235,29 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
 
       const after = probeTranscriptLedger(ledger);
       expect(after.slice(0, before.length)).toEqual(before);
-      expect(after.filter(({ kind }) => kind === 'run-ended')).toHaveLength(1);
-      const lateRows = after.slice(before.length).filter(({ value }) => value.content === lateReply);
-      expect(lateRows).toEqual([
-        expect.objectContaining({ kind: 'provider-row', value: expect.objectContaining({ type: 'assistant-message' }) }),
+      expect(after.slice(before.length)).toEqual([
+        expect.objectContaining({
+          ordinal: lateOrdinal, kind: 'provider-row',
+          value: expect.objectContaining({ type: 'assistant-message', content: lateReply }),
+        }),
       ]);
-      expect(lateRows[0]!.ordinal).toBeGreaterThan(before.at(-1)!.ordinal);
-      expect(JSON.stringify(after)).not.toContain(peerReply);
-      expect(JSON.stringify((await fixture.client.getMessages(peerId)).messages)).not.toContain(lateReply);
+      const latePage = await fixture.client.getMessages(chatId);
+      expect(latePage.transcriptViewId).toBe(beforePage.transcriptViewId);
+      expect(assertSingleLiveAssistant(fixture, latePage, stopCursor, lateReply).ordinal).toBe(lateOrdinal);
+      const peerPage = await fixture.client.getMessages(peerId);
+      const peerRow = assertSingleLiveAssistant(fixture, peerPage, peerCursor, peerReply);
+      expect(peerPage.transcriptViewId).not.toBe(latePage.transcriptViewId);
+      expect(probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, peerId))
+        .filter(({ kind }) => kind === 'provider-row')).toEqual([
+        expect.objectContaining({
+          ordinal: peerRow.ordinal,
+          value: expect.objectContaining({ type: 'assistant-message', content: peerReply }),
+        }),
+      ]);
     }, withScriptedOpenCode());
   }, 120_000);
 
-  test('[TLV5-L07.08-OPENCODE-CROSS-CHAT-SCRIPTED-01] absorbs a stale publish without failing another chat', async () => {
+  test('[TLV5-L07.08-OPENCODE-CROSS-CHAT-SCRIPTED-01] [TLV5-TEST.03-OPENCODE-SCRIPTED-02] absorbs a stale publish without failing another chat', async () => {
     const testEnvironment = requireEnvironment();
     const staleReply = marker('CROSS_CHAT_STALE_REPLY');
     const liveReply = marker('CROSS_CHAT_LIVE_REPLY');
@@ -300,6 +315,9 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
         marker: handoffReply,
         afterIndex: handoffCursor,
       });
+      const staleLedger = transcriptLedgerPath(fixture.dirs.workspace, staleChatId);
+      const stalePage = await fixture.client.getMessages(staleChatId);
+      const staleRows = probeTranscriptLedger(staleLedger);
 
       testEnvironment.model.scriptTurn([chatCompletionsText(liveReply)]);
       const liveChatId = fixture.newChatId();
@@ -336,11 +354,18 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
       ))).toHaveLength(1);
       expect(dropLogs).not.toContain(staleReply);
 
-      expect(JSON.stringify((await fixture.client.getMessages(staleChatId)).messages))
-        .not.toContain(staleReply);
-      const liveMessages = JSON.stringify((await fixture.client.getMessages(liveChatId)).messages);
-      expect(liveMessages).not.toContain(staleReply);
-      expect(liveMessages.match(new RegExp(liveReply, 'g'))).toHaveLength(1);
+      expect(await fixture.client.getMessages(staleChatId)).toEqual(stalePage);
+      expect(probeTranscriptLedger(staleLedger)).toEqual(staleRows);
+      const livePage = await fixture.client.getMessages(liveChatId);
+      const liveRow = assertSingleLiveAssistant(fixture, livePage, liveCursor, liveReply);
+      expect(livePage.transcriptViewId).not.toBe(stalePage.transcriptViewId);
+      expect(probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, liveChatId))
+        .filter(({ kind }) => kind === 'provider-row')).toEqual([
+        expect.objectContaining({
+          ordinal: liveRow.ordinal,
+          value: expect.objectContaining({ type: 'assistant-message', content: liveReply }),
+        }),
+      ]);
       expect((await controller.connections())).toEqual([
         expect.objectContaining({
           id: sharedConnection,
@@ -441,6 +466,24 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
     }, withScriptedOpenCode());
   }, 120_000);
 });
+
+function assertSingleLiveAssistant(
+  fixture: IntegrationFixture,
+  page: ChatMessagesPage,
+  cursor: number,
+  content: string,
+) {
+  const replies = page.messages.filter(({ message }) => message.type === 'assistant-message');
+  expect(replies).toEqual([expect.objectContaining({ message: expect.objectContaining({ content }) })]);
+  const row = replies[0]!;
+  const live = fixture.client.eventsSince(cursor).flatMap(event => {
+    if (event.type !== 'chat-messages' || event.chatId !== page.chatId) return [];
+    return event.messages.filter(({ message }) => message.type === 'assistant-message')
+      .map(reply => ({ chatId: event.chatId, transcriptViewId: event.transcriptViewId, ...reply }));
+  });
+  expect(live).toEqual([{ chatId: page.chatId, transcriptViewId: page.transcriptViewId, ...row }]);
+  return row;
+}
 
 function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
   if (!environment) throw new Error('Scripted OpenCode environment was not initialized.');
