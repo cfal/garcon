@@ -322,7 +322,7 @@ pub fn map_json_string_chunks(
     });
     for at in escapes.chain(std::iter::once(end)) {
         let range = copied..at;
-        let chunk: String = serde_json::from_str(&format!("\"{}\"", &token[range.clone()]))?;
+        let chunk: String = from_str(&format!("\"{}\"", &token[range.clone()]))?;
         let rendered = serde_json::to_string(&map(&chunk, range)?)?;
         output.push_str(&rendered[1..rendered.len() - 1]);
         if at != end {
