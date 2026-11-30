@@ -7,10 +7,12 @@ import { assistantContents, userContents } from '../../support/chat-assertions.j
 import { withTimeout } from '../../support/deferred.js';
 import type { ExecutionBackend } from '../../support/execution-backend.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
+import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS, reloadFromNativeHistory, waitForVisibleResponse } from '../../support/live-agent.js';
 import type { OpenCodeRequestObservation } from '../../support/opencode-process-supervisor.js';
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   openCodeNativeSession,
   readExecutionSupervisorStates,
@@ -151,6 +153,61 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
         } finally {
           heldA.release();
           heldB.release();
+        }
+      }, backend);
+    }, 120_000);
+
+    test(`[TLV5-L07.07-OPENCODE-SCRIPTED-01] preserves an established worker source after a second create is refused (${backend})`, async () => {
+      await withLedgerFixture(`opencode-refused-create-${backend}`, async (fixture, { model }) => {
+        const { client } = fixture;
+        const transport = OpenCodeTransportController.forFixture(fixture);
+        const chatId = fixture.newChatId();
+        const refusedChat = fixture.newChatId();
+        const request = (id: string, command: string) => scriptedOpenCodeStartRequest({
+          chatId: id, projectPath: fixture.executionDirs.project, command,
+        });
+        const prompt = 'Synthetic established input';
+        const reply = 'Synthetic established reply';
+        const followup = 'Synthetic resumed reply';
+        const refusal = 'Synthetic OpenCode session creation refusal';
+        const held = model.scriptHeldTurn([chatCompletionsText(reply)]);
+        try {
+          const eventCursor = client.markEvents();
+          const established = await client.startChat(request(chatId, prompt));
+          expect((await held.requested).lastUserText).toBe(prompt);
+          const native = await openCodeNativeSession(fixture, chatId);
+          const stream = await transport.activeGlobalConnectionId();
+          const running = async () => (await readExecutionSupervisorStates(fixture)).filter(state => state.status === 'running');
+          const processes = await running();
+          expect(processes).toHaveLength(1);
+          const processGeneration = processes[0]!.generationId;
+          const before = await client.getMessages(chatId);
+
+          await transport.refuseNextSessionCreation(refusal);
+          const failed = await rejectionOf(client.startChat(request(refusedChat, 'Synthetic refused input')));
+          expect(failed).toBeInstanceOf(GarconApiError);
+          expect(failed).toMatchObject({ status: 500, body: { errorCode: 'INTERNAL_ERROR' } });
+          expect(await transport.waitForRefusedSessionCreation()).toMatchObject({ method: 'POST', path: '/session' });
+          expect((await client.reconnectState([])).processing).toEqual({ outcome: 'snapshot', chats: [{ chatId, phase: 'running' }] });
+          expect(await client.getMessages(chatId)).toEqual(before);
+          expect(model.requests()).toHaveLength(1);
+
+          held.release();
+          await waitForVisibleResponse({ fixture, chatId, turnId: established.turnId, marker: reply, afterIndex: eventCursor });
+          model.scriptTurn([chatCompletionsText(followup)]);
+          const resumeCursor = client.markEvents();
+          const resumed = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: 'Synthetic resumed input' }));
+          await waitForVisibleResponse({ fixture, chatId, turnId: resumed.turnId, marker: followup, afterIndex: resumeCursor });
+
+          expect((await running()).map(state => state.generationId)).toEqual([processGeneration]);
+          expect(await transport.activeGlobalConnectionId()).toBe(stream);
+          expect((await openCodeNativeSession(fixture, chatId)).agentSessionId).toBe(native.agentSessionId);
+          expect((await transport.requests()).filter(r => r.method === 'POST' && r.path === '/session').map(r => r.refused ?? false))
+            .toEqual([false, true]);
+          expect(assistantContents((await client.getMessages(chatId)).messages)).toEqual([reply, followup]);
+          model.assertSettled();
+        } finally {
+          held.release();
         }
       }, backend);
     }, 120_000);
