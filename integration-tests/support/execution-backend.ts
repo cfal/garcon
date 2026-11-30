@@ -9,6 +9,7 @@ import { parseExecutors, type ExecutorConnection } from '../../common/executors.
 import { recordSuiteLaunch } from './suite-launch-evidence.js';
 
 export type ExecutionBackend = 'in-process' | 'remote-controller-dials' | 'remote-executor-dials';
+export type ExecutorReadiness = 'primary' | 'primary-and-bulk';
 
 export function executionBackend(value = process.env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process'): ExecutionBackend {
   if (value !== 'in-process' && value !== 'remote-controller-dials' && value !== 'remote-executor-dials') {
@@ -203,7 +204,7 @@ export class ExecutionBackendFixture {
   get logs(): readonly string[] { return [...this.#completedLogs, ...(this.#worker?.logs ?? [])]; }
   get executorId(): string { return this.#executorId ?? 'local'; }
 
-  async start(options: GarconProcessOptions): Promise<GarconProcess> {
+  async start(options: GarconProcessOptions, readiness: ExecutorReadiness = 'primary'): Promise<GarconProcess> {
     // A stopped worker still owns its port for the next launch.
     const workerConnection = this.#workerLaunch?.connection;
     const reservedPorts = workerConnection?.kind === 'listen' ? [workerConnection.port] : [];
@@ -270,7 +271,7 @@ export class ExecutionBackendFixture {
       }
       if (!this.#worker) throw new Error('Remote lane did not launch a worker');
       await this.#worker.connected();
-      await this.#waitReady();
+      await this.#waitReady(readiness);
       if (this.#worker.child.pid === controller.pid) throw new Error('Remote lane reused the controller process');
       return controller;
     } catch (error) {
@@ -308,17 +309,18 @@ export class ExecutionBackendFixture {
     return response.json() as Promise<T>;
   }
 
-  async #waitReady(): Promise<void> {
+  async #waitReady(readiness: ExecutorReadiness = 'primary'): Promise<void> {
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
       this.#worker?.assertNoUnexpectedExit();
       const result = await this.#request<{ executors: unknown }>('/api/v1/executors');
       const executors = parseExecutors(result.executors);
       if (!executors) throw new Error('Invalid executor snapshot');
-      if (executors.some((executor) => executor.id === this.#executorId && executor.availability === 'ready')) return;
+      if (executors.some((executor) => executor.id === this.#executorId && executor.availability === 'ready'
+        && (readiness === 'primary' || executor.bulk?.availability === 'ready'))) return;
       await Bun.sleep(50);
     }
-    throw new Error(`Controller did not initialize execution worker\n${this.logs.join('\n')}`);
+    throw new Error(`Controller did not initialize execution worker (${readiness})\n${this.logs.join('\n')}`);
   }
 
   async stop(): Promise<void> {
