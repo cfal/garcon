@@ -342,6 +342,54 @@ async fn selected_commit_fixture() -> GitFixture {
 }
 
 #[tokio::test]
+async fn stages_and_unstages_multiple_pathspecs_in_one_service_call() {
+    LocalSet::new()
+        .run_until(async {
+            let repo = GitFixture::with_commit().await;
+            let root = repo.path();
+            tokio::fs::write(root.join("remove.txt"), "delete me\n")
+                .await
+                .unwrap();
+            repo.run(&["add", "remove.txt"]).await;
+            repo.run(&["commit", "-m", "add removable file"]).await;
+            tokio::fs::write(root.join("a.txt"), "changed\n")
+                .await
+                .unwrap();
+            tokio::fs::remove_file(root.join("remove.txt"))
+                .await
+                .unwrap();
+            tokio::fs::write(root.join("new.txt"), "new file\n")
+                .await
+                .unwrap();
+            let mut request = StagePathsOptions {
+                project_path: root.to_str().unwrap().into(),
+                paths: ["a.txt", "remove.txt", "new.txt"].map(str::to_owned).into(),
+                mode: GitStageMode::Stage,
+            };
+            assert!(stage_paths(&request).await.unwrap().success);
+            let staged = repo.run(&["diff", "--cached", "--name-status"]).await;
+            let mut entries: Vec<_> = staged.lines().collect();
+            entries.sort();
+            assert_eq!(entries, ["A\tnew.txt", "D\tremove.txt", "M\ta.txt"]);
+
+            request.mode = GitStageMode::Unstage;
+            assert!(stage_paths(&request).await.unwrap().success);
+            assert!(
+                repo.run(&["diff", "--cached", "--name-only"])
+                    .await
+                    .is_empty()
+            );
+            assert_eq!(
+                tokio::fs::read_to_string(root.join("a.txt")).await.unwrap(),
+                "changed\n"
+            );
+            assert!(root.join("new.txt").is_file());
+            assert!(!root.join("remove.txt").exists());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn staging_and_unstaging_a_literal_path_matches_the_original() {
     LocalSet::new()
         .run_until(async {
