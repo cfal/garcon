@@ -7,6 +7,7 @@ use garcon_contract::pull_request_reviews::{
     DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, PullRequestReviewRunState, PullRequestReviewScan,
     PullRequestReviewScanStatus,
 };
+use garcon_contract::queue_state::QueuePauseKind;
 use garcon_execution::command_ledger::{InterruptionReason, LedgerAcceptInput};
 use garcon_execution::turn_identity::TurnIdentity;
 use garcon_ledger::{contracts::transcript_view_id, store::StageViewInput};
@@ -30,7 +31,9 @@ use crate::{
     attention_tracker::original_event_wiring::StartupAttentionProbe,
     telegram::original_event_wiring::RecordingTelegram,
 };
-use garcon_interface::producer::{AgentFinalResponse, AgentProducerControlEvent, AgentRunOutcome};
+use garcon_interface::producer::{
+    AgentFinalResponse, AgentProducerControlEvent, AgentRunFailureDetail, AgentRunOutcome,
+};
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 
 use super::{
@@ -55,7 +58,7 @@ impl ExecutionProjectService for ProjectFaults {
     async fn ticket_project_default(
         &self,
         _: TicketProjectDefaultRequest,
-        _: Option<ExecutorCallOptions>,
+        _: Option<ExecutorCallOptions<garcon_base::abort_signal::AbortSignal>>,
     ) -> ExecutorResult<TicketProjectDefault> {
         Err("Fixture does not infer ticket projects".into())
     }
@@ -929,6 +932,99 @@ fn finish_with_response(fixture: &Fixture, context: &AgentExecutionContextV5, te
         }),
     )
     .unwrap();
+}
+
+fn fail_provider(provider: &Provider, context: &AgentExecutionContextV5, message: &str) {
+    publish(
+        &provider.listeners,
+        context,
+        AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
+            run_id: context.run_id.clone(),
+            outcome: AgentRunOutcome::Failed {
+                error: Some(AgentRunFailureDetail {
+                    code: "INTERNAL_ERROR".into(),
+                    message: Some(message.into()),
+                }),
+            },
+            working_directory: None,
+        }),
+    )
+    .unwrap();
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FailurePoint {
+    BeforeRun,
+    DuringDrain,
+    AfterDrain,
+}
+
+#[tokio::test]
+async fn notifies_on_failure_without_dispatching_a_paused_queue_tail() {
+    LocalSet::new().run_until(async {
+        for (point, ready) in [
+            (FailurePoint::BeforeRun, true), (FailurePoint::BeforeRun, false),
+            (FailurePoint::DuringDrain, true), (FailurePoint::DuringDrain, false),
+            (FailurePoint::AfterDrain, true),
+        ] {
+            let script = RecordingTelegram::install();
+            let (fixture, project) = project_fault_fixture().await;
+            timeout(WAIT, async {
+                configure_telegram(&fixture, &script).await;
+                let execution = fixture.execution();
+                let guard = execution.reserve_direct_turn(CHAT, &TurnIdentity {
+                    turn_id: Some("hold-dispatch".into()), client_request_id: Some("guard-request".into()),
+                }).unwrap();
+                let failed = enqueue(&fixture, "failed input").await;
+                let retained = enqueue(&fixture, "retained input").await;
+                let error = "Synthetic source unavailable";
+                let mut after_launch = None;
+                match point {
+                    FailurePoint::BeforeRun => project.failure.set(Some((error, !ready))),
+                    FailurePoint::DuringDrain => {
+                        let provider = Rc::downgrade(&fixture.provider);
+                        let project = project.clone();
+                        fixture.provider.before_start.set(Some(Box::new(move |request| {
+                            let provider = provider.upgrade().unwrap();
+                            provider.started(&request.context).unwrap();
+                            project.offline.set(!ready);
+                            fail_provider(&provider, &request.context, error);
+                            Ok(())
+                        })));
+                    }
+                    FailurePoint::AfterDrain => {
+                        let (capture, context) = oneshot::channel();
+                        fixture.provider.before_start.set(Some(Box::new(move |request| {
+                            capture.send(request.context.clone()).unwrap();
+                            Ok(())
+                        })));
+                        after_launch = Some(context);
+                    }
+                }
+                execution.release_direct_turn(&guard).await.unwrap();
+                execution.trigger_drain(CHAT).await.unwrap();
+                if let Some(context) = after_launch {
+                    let context = context.await.unwrap();
+                    execution.wait_for_dispatches().await.unwrap();
+                    assert!(fixture.ledger.is_run_active(CHAT, Some(&context.run_id)));
+                    fail_provider(&fixture.provider, &context, error);
+                }
+                assert_first_failure(&script, "Synthetic failed input", error).await;
+                execution.wait_for_execution_owners().await;
+                execution.trigger_drain(CHAT).await.unwrap();
+                execution.wait_for_dispatches().await.unwrap();
+                let state = execution.read_chat_execution_control(CHAT).await.unwrap();
+                assert!(matches!(state.pause.map(|pause| pause.kind),
+                    Some(QueuePauseKind::QueuedTurnFailed { entry_id, .. }) if entry_id == failed
+                ), "{point:?}, ready={ready}");
+                assert!(matches!(state.entries.as_slice(), [entry] if entry.id == retained && entry.content == "Synthetic retained input"));
+                assert_eq!(fixture.provider.start_count.get(), usize::from(point != FailurePoint::BeforeRun));
+                assert!(fixture.provider.resumed.borrow().is_empty());
+            }).await.unwrap_or_else(|_| panic!("{point:?}, ready={ready}: failure did not settle"));
+            fixture.close().await;
+            assert_eq!(script.count(), 1, "{point:?}, ready={ready}");
+        }
+    }).await;
 }
 
 #[tokio::test]
