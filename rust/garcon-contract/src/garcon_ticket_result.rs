@@ -1,7 +1,7 @@
 //! Ports `common/garcon-ticket-result.ts`.
 
 use garcon_js::{
-    json::{self, Opaque, from_str},
+    json::{self, Opaque, parse_with_unpaired_surrogate_fields},
     trim,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -465,7 +465,11 @@ pub fn parse_garcon_ticket_result(content: &str) -> Option<GarconTicketResult> {
         }
         let ordinal = positive_decimal(raw["requestOrdinal"].as_str()?)?;
         raw["requestOrdinal"] = json!(ordinal);
-        let body = from_str::<Value>(&envelope.body).ok()?;
+        let (body, [message_unpaired]) =
+            parse_with_unpaired_surrogate_fields(&envelope.body, ["message"]).ok()?;
+        if message_unpaired {
+            return None;
+        }
         let keys: &[&str] = if raw["status"] == "error" {
             &["errorCode", "message", "context"]
         } else {

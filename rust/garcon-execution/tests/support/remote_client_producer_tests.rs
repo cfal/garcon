@@ -149,7 +149,8 @@ async fn a_resumed_launch_is_resent_once_only_after_the_reported_replay_position
             }));
             producers.bind(AgentProducerBindRequest { binding: binding.clone(), chat_id: "1783725900000000".into() }, None).await.unwrap();
             let input = Opaque::from_value(json!({"runId":"run","producerBinding": binding}));
-            let mut launch = Box::pin(producers.launch("execution.start", &binding, "run", input, None));
+            let mut launch =
+                Box::pin(producers.launch("execution.start", &binding, "run", input, None, None));
             assert!(poll!(&mut launch).is_pending());
             tokio::time::timeout(Duration::from_secs(2), launched).await.unwrap().unwrap();
             old.transport.close(None);
