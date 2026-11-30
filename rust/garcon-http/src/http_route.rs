@@ -55,13 +55,18 @@ pub enum RouteInventoryError {
 }
 
 pub struct HttpRouter {
-    table: RouteTable<Route>,
+    table: RouteTable<MountedRoute>,
     options: HttpRouteOptions,
     auth: Rc<dyn AuthenticateHttpRequest>,
-    activities: Option<Rc<ActivityTracker>>,
     browser_sockets: Option<Rc<BrowserSockets>>,
     executor_sockets: Option<Rc<ExecutorSockets>>,
+    activities: Option<Rc<ActivityTracker>>,
     logger: ScopedLogger,
+}
+
+struct MountedRoute {
+    activity: String,
+    route: Route,
 }
 
 impl HttpRouter {
@@ -85,23 +90,28 @@ impl HttpRouter {
     ) -> Self {
         let mounted = routes
             .into_iter()
-            .map(|(path, methods)| (format!("{}{path}", options.base_path), methods))
+            .map(|(path, methods)| {
+                let mounted_path = format!("{}{path}", options.base_path);
+                // URLs can contain share tokens; only the registered pattern is logged.
+                let methods = methods
+                    .into_iter()
+                    .map(|(method, route)| {
+                        let activity = format!("{method} {path}");
+                        (method, MountedRoute { activity, route })
+                    })
+                    .collect();
+                (mounted_path, methods)
+            })
             .collect();
         Self {
             table: RouteTable::new(mounted),
             options,
             auth,
-            activities: None,
             browser_sockets: None,
             executor_sockets: None,
+            activities: None,
             logger: create_logger("lib:http-route"),
         }
-    }
-
-    /// Names each served route in the tracker's stall reports.
-    pub fn with_activity_tracker(mut self, activities: Rc<ActivityTracker>) -> Self {
-        self.activities = Some(activities);
-        self
     }
 
     pub fn with_browser_sockets(mut self, sockets: Rc<BrowserSockets>) -> Self {
@@ -111,6 +121,12 @@ impl HttpRouter {
 
     pub fn with_executor_sockets(mut self, sockets: Rc<ExecutorSockets>) -> Self {
         self.executor_sockets = Some(sockets);
+        self
+    }
+
+    /// Names each dispatched route in the stall reports of this tracker.
+    pub fn with_activity_tracker(mut self, activities: Rc<ActivityTracker>) -> Self {
+        self.activities = Some(activities);
         self
     }
 
@@ -126,7 +142,7 @@ impl HttpRouter {
                     .unwrap_or_else(|error| self.unhandled(&*error)),
             );
         }
-        let Some((pattern, registered, route)) = self.table.lookup(method, pathname) else {
+        let Some((_, mounted)) = self.table.lookup(method, pathname) else {
             if self.options.shutting_down.get() {
                 return into_http(shutting_down());
             }
@@ -165,18 +181,11 @@ impl HttpRouter {
             }
             return into_http(not_found(method));
         };
-        let metadata = match route {
+        let metadata = match &mounted.route {
             Route::Ported { metadata, .. } | Route::Unported(metadata) => metadata,
         };
-        // The activity names the route pattern, never the URL, which can carry share tokens.
-        let activity = format!(
-            "{registered} {}",
-            pattern
-                .strip_prefix(&self.options.base_path)
-                .unwrap_or(pattern)
-        );
         let mut response = self
-            .wrap_route(route, metadata, &activity, request, peer)
+            .wrap_route(mounted, metadata, request, peer)
             .await
             .unwrap_or_else(|error| into_http(self.unhandled(&*error)));
         for (name, value) in &metadata.response_headers {
@@ -207,9 +216,8 @@ impl HttpRouter {
 
     async fn wrap_route(
         &self,
-        route: &Route,
+        mounted: &MountedRoute,
         metadata: &RouteMetadata,
-        activity: &str,
         request: HttpRequest,
         peer: SocketAddr,
     ) -> Result<HttpResponse, Box<dyn Error>> {
@@ -251,28 +259,20 @@ impl HttpRouter {
         {
             return Ok(into_http(mismatch));
         }
-        let context = HttpRouteContext::new(principal, peer);
-        match &self.activities {
-            Some(tracker) => {
-                tracker
-                    .with_activity(activity, self.invoke_route(route, request, context))
-                    .await
-            }
-            None => self.invoke_route(route, request, context).await,
+        let dispatch = self.dispatch(&mounted.route, request, peer, principal);
+        if let Some(activities) = &self.activities {
+            activities.with_activity(&mounted.activity, dispatch).await
+        } else {
+            dispatch.await
         }
     }
 
-    fn unhandled(&self, error: &dyn Error) -> RouteResponse {
-        unhandled_route_error(&self.logger, error)
-    }
-
-    /// Serves a route the admission checks have accepted. A path outside the
-    /// mount is not found.
-    async fn invoke_route(
+    async fn dispatch(
         &self,
         route: &Route,
         request: HttpRequest,
-        context: HttpRouteContext,
+        peer: SocketAddr,
+        principal: Option<ServerPrincipal>,
     ) -> Result<HttpResponse, Box<dyn Error>> {
         let mut url = request_url(&request)?;
         let Some(pathname) = strip_base_path(url.path(), &self.options.base_path) else {
@@ -291,6 +291,7 @@ impl HttpRouter {
         let method = request.method().clone();
         let headers = request.headers().clone();
         let uri = request.uri().clone();
+        let context = HttpRouteContext::new(principal, peer);
         let reply = match invoke_raw_route(route, request, url, context).await {
             Ok(reply) => reply,
             Err(error) if error.is::<UnportedRequest>() => mark_unported(
@@ -323,6 +324,10 @@ impl HttpRouter {
             )
             .await?),
         }
+    }
+
+    fn unhandled(&self, error: &dyn Error) -> RouteResponse {
+        unhandled_route_error(&self.logger, error)
     }
 }
 
@@ -496,3 +501,90 @@ fn unported_route_map() -> Result<RouteMap<Route>, RouteInventoryError> {
 
 #[cfg(test)]
 mod wrapper_tests;
+
+#[cfg(test)]
+mod tests {
+    use garcon_base::event_loop_stalls::EventLoopStallOptions;
+    use http::Request;
+    use tokio::sync::oneshot;
+    use tokio_util::sync::CancellationToken;
+
+    use super::*;
+    use crate::{http_route_types::RouteFuture, listener::RequestBody};
+
+    struct NoAuthentication;
+
+    impl AuthenticateHttpRequest for NoAuthentication {
+        fn authenticate<'a>(
+            &'a self,
+            _: &'a HttpRequest,
+        ) -> RouteFuture<'a, Result<ServerPrincipal, Box<RouteResponse>>> {
+            panic!("a public route must not authenticate")
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn names_the_route_pattern_not_the_url_when_its_handler_holds_the_event_loop() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let now = Rc::new(Cell::new(0.0));
+                let clock = now.clone();
+                let tracker = Rc::new(ActivityTracker::new(move || clock.get()));
+                let (report, reported) = oneshot::channel();
+                let report = Cell::new(Some(report));
+                let stop = tracker.monitor_event_loop_stalls(
+                    move |stall| {
+                        if let Some(report) = report.take() {
+                            report.send(stall).unwrap();
+                        }
+                    },
+                    EventLoopStallOptions::default(),
+                );
+                let route = Route::new(
+                    RouteMetadata {
+                        no_auth: true,
+                        ..Default::default()
+                    },
+                    move |_, _, _| {
+                        let now = now.clone();
+                        async move {
+                            now.set(400.0);
+                            Ok(Response::new(Some(Bytes::from_static(b"ok"))))
+                        }
+                    },
+                );
+                let router = HttpRouter::from_routes(
+                    [("/shared/:token".into(), [(Method::GET, route)].into())].into(),
+                    HttpRouteOptions {
+                        base_path: "/mounted".into(),
+                        auth_disabled: false,
+                        compression_enabled: false,
+                        server_instance_id: None,
+                        shutting_down: Rc::default(),
+                        unported_log: None,
+                    },
+                    Rc::new(NoAuthentication),
+                )
+                .with_activity_tracker(tracker);
+                let request = Request::builder()
+                    .method(Method::HEAD)
+                    .uri("/mounted/shared/synthetic-token?q=synthetic-secret")
+                    .header("host", "localhost")
+                    .body(RequestBody::buffered(
+                        Bytes::new(),
+                        CancellationToken::new(),
+                    ))
+                    .unwrap();
+
+                let reply = router.handle(request, ([127, 0, 0, 1], 1).into()).await;
+                assert_eq!(reply.status(), StatusCode::OK);
+                let stall = tokio::time::timeout(std::time::Duration::from_secs(1), reported)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                stop();
+                assert_eq!(stall.activities, ["GET /shared/:token"]);
+            })
+            .await;
+    }
+}

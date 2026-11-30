@@ -16,12 +16,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
+use garcon_base::event_loop::report_slow_steps;
+use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::executor_path::to_executor_path;
-use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::log::{Logger, create_logger};
 use garcon_base::server_runtime::{
     ServerListener, ServerRuntimeState, advertised_server_url, create_server_runtime_state,
     log_server_ready, publish_server_runtime, remove_server_runtime,
 };
+use garcon_base::subscription::Subscription;
 use garcon_chats::chat_id_allocator::ChatIdAllocator;
 use garcon_contract::cli_runtime_paths::{RuntimeKind, cli_runtime_file};
 use garcon_contract::git_execution::GH_DETAIL_TIMEOUT_MS;
@@ -106,7 +109,7 @@ pub struct Controller {
     resources: ControllerResources,
     lease_lost: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
-    logger: ScopedLogger,
+    logger: Rc<dyn Logger>,
 }
 
 /// Runs the native controller in the calling process.
@@ -210,6 +213,7 @@ impl Controller {
             config,
             start_local,
             ControllerResources::default(),
+            Rc::new(create_logger("server")),
             bind_listener,
         )
         .await
@@ -221,7 +225,8 @@ impl Controller {
             LocalExecutorContext<'_>,
         ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
         mut resources: ControllerResources,
-        bind: impl AsyncFnOnce(&ServerConfig, &ServerRuntimeState, &ScopedLogger) -> ListenerBinding,
+        logger: Rc<dyn Logger>,
+        bind: impl AsyncFnOnce(&ServerConfig, &ServerRuntimeState, &dyn Logger) -> ListenerBinding,
     ) -> Result<Self, Box<dyn Error>> {
         if std::env::var_os("GARCON_AGENT_EXECUTOR_CONFIG").is_some_and(|value| !value.is_empty()) {
             return Err("GARCON_AGENT_EXECUTOR_CONFIG is no longer supported. Add executors in the app and use a fresh workspace for experimental remote-only chats.".into());
@@ -229,7 +234,6 @@ impl Controller {
         if config.rollback_carry_over_migration {
             return Err("--rollback-carryover-migration is not supported by the Rust controller; use Garcon 0.4.2".into());
         }
-        let logger = create_logger("server");
         let lease_lost = CancellationToken::new();
         let lost = lease_lost.clone();
         let lease_logger = create_logger("server");
@@ -243,6 +247,7 @@ impl Controller {
         )
         .await?;
         let shutting_down = Rc::new(Cell::new(false));
+        let activities = resources.activities.clone();
         let result = bind_controller(
             &config,
             &lease,
@@ -264,7 +269,7 @@ impl Controller {
             Ok(values) => values,
             Err(error) => {
                 shutting_down.set(true);
-                if let Err(cleanup) = resources.close(None, &logger).await {
+                if let Err(cleanup) = resources.close(None, logger.as_ref()).await {
                     logger.warn(&format!("Failed to clean up controller startup: {cleanup}"));
                 }
                 if let Err(release) = lease.release().await {
@@ -273,6 +278,7 @@ impl Controller {
                 return Err(error);
             }
         };
+        resources.event_loop_reporting = Some(observe_event_loop(&activities, logger.clone()));
         let listener_shutdown = CancellationToken::new();
         let router = Rc::new(router);
         let listener = tokio::task::spawn_local(listener.serve(
@@ -283,7 +289,7 @@ impl Controller {
             listener_shutdown.clone(),
         ));
         log_server_ready(
-            &logger,
+            &logger.as_ref(),
             ServerListener {
                 bind_address: &config.bind_address,
                 port: f64::from(address.port()),
@@ -342,7 +348,7 @@ impl Controller {
         self.shutting_down.set(true);
         let cleanup = self
             .resources
-            .close(Some(self.listener), &self.logger)
+            .close(Some(self.listener), self.logger.as_ref())
             .await;
         let runtime = remove_server_runtime(self.runtime_file, &self.instance_id).await;
         let lease = self.lease.release().await;
@@ -364,17 +370,43 @@ struct BoundController {
 
 type ListenerBinding = Result<(Listener, SocketAddr, String), Box<dyn Error>>;
 
+fn observe_event_loop(activities: &Rc<ActivityTracker>, logger: Rc<dyn Logger>) -> Subscription {
+    let stop_stalls = activities.monitor_event_loop_stalls(
+        {
+            let logger = logger.clone();
+            move |stall| {
+                logger.warn(&format!(
+                    "Event loop stalled, stallMs: {}, heapUsedMb: {}, activities: {:?}",
+                    stall.stall_ms, stall.heap_used_mb, stall.activities,
+                ));
+            }
+        },
+        EventLoopStallOptions::default(),
+    );
+    let stop_slow_steps = report_slow_steps(Rc::new(move |operation, step_ms| {
+        logger.warn(&format!(
+            "Slow step, operation: {operation}, stepMs: {}",
+            garcon_js::math_round(step_ms),
+        ));
+    }));
+    Subscription::new(move || {
+        stop_stalls();
+        stop_slow_steps();
+    })
+}
+
 async fn bind_controller(
     config: &ServerConfig,
     lease: &ControllerLease,
     shutting_down: Rc<Cell<bool>>,
-    logger: &ScopedLogger,
+    logger: &Rc<dyn Logger>,
     start_local: impl AsyncFnOnce(
         LocalExecutorContext<'_>,
     ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
     resources: &mut ControllerResources,
-    bind: impl AsyncFnOnce(&ServerConfig, &ServerRuntimeState, &ScopedLogger) -> ListenerBinding,
+    bind: impl AsyncFnOnce(&ServerConfig, &ServerRuntimeState, &dyn Logger) -> ListenerBinding,
 ) -> Result<BoundController, Box<dyn Error>> {
+    let activities = &resources.activities;
     let path = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
     match fs::remove_file(path).await {
         Ok(()) => {}
@@ -457,10 +489,12 @@ async fn bind_controller(
             preambles: catalogs.stores.preambles.clone(),
             max_sessions: config.max_sessions.0,
             providers,
-            logger: Rc::new(logger.clone()),
+            logger: logger.clone(),
+            activities: activities.clone(),
             clock: clock.clone(),
             bind_browser: Box::new({
                 let instance_id = runtime.identity.instance_id.clone();
+                let activities = activities.clone();
                 let (auth, clock, unported_log) =
                     (auth.clone(), clock.clone(), unported_log.clone());
                 move |chat, terminals| {
@@ -472,6 +506,7 @@ async fn bind_controller(
                         unported_log,
                         chat,
                         terminals,
+                        activities,
                     )
                 }
             }),
@@ -552,7 +587,7 @@ async fn bind_controller(
         provider_catalog_routes::create_model_catalog_cache(
             &chats.execution.runtime.manager,
             clock.clone(),
-            Rc::new(logger.clone()),
+            logger.clone(),
         );
     resources.model_catalog_subscriptions = Some(model_catalog_subscriptions);
     let provider_routes = providers.routes(
@@ -690,9 +725,9 @@ async fn bind_controller(
             runtime.local_capability.clone(),
         )),
     )?
+    .with_activity_tracker(activities.clone())
     .with_browser_sockets(browser_sockets.clone())
-    .with_executor_sockets(executor_sockets.clone())
-    .with_activity_tracker(chats.activities.clone());
+    .with_executor_sockets(executor_sockets.clone());
     // Installed before the listener binds, as in the original: remote executors are already
     // dialing and must not find the controller CLI still initializing.
     chats
@@ -704,10 +739,10 @@ async fn bind_controller(
             runtime.identity.instance_id.clone(),
             config.workspace_name.clone(),
             Rc::new(move || shutting_down.get()),
-            chats.activities.clone(),
+            activities.clone(),
         )));
     features.start()?;
-    let (listener, address, runtime_file) = bind(config, &runtime, logger).await?;
+    let (listener, address, runtime_file) = bind(config, &runtime, logger.as_ref()).await?;
     resources.executor_changes = Some(executor_routes::ExecutorChanges::observe(
         &chats.execution.runtime.manager,
         &browser_sockets,
@@ -728,7 +763,7 @@ async fn bind_controller(
 async fn bind_listener(
     config: &ServerConfig,
     runtime: &ServerRuntimeState,
-    logger: &ScopedLogger,
+    logger: &dyn Logger,
 ) -> ListenerBinding {
     let listener = Listener::bind(
         &config.bind_address,
@@ -754,7 +789,7 @@ async fn bind_listener(
 #[cfg(test)]
 mod tests {
     mod agent_command_faults;
-    mod route_activity;
+    mod event_loop_monitor;
     mod search_status;
     mod share_shutdown;
     mod shutdown_bounds;
@@ -872,6 +907,7 @@ mod tests {
                         Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>)
                     },
                     ControllerResources::default(),
+                    Rc::new(create_logger("server")),
                     async |_, _, _| panic!("listener bound after scheduler startup failed"),
                 )
                 .await;
@@ -941,6 +977,7 @@ mod tests {
                     config,
                     async |_| Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>),
                     resources,
+                    Rc::new(create_logger("server")),
                     bind_listener,
                 )
                 .await
@@ -991,6 +1028,7 @@ mod tests {
                     config,
                     async |_| Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>),
                     resources,
+                    Rc::new(create_logger("server")),
                     bind_listener,
                 )
                 .await
