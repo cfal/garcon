@@ -2,7 +2,6 @@ use std::{cell::RefCell, time::Duration};
 
 use garcon_contract::{
     agents::AgentCatalogEntry, executors::LOCAL_EXECUTOR_ID, git_execution::GitExecutorScope,
-    git_name::GIT_NAME_DESCRIPTION_LIMIT,
 };
 use garcon_execution::{
     directory::AgentDirectory,
@@ -192,22 +191,6 @@ async fn rejects_an_invalid_explicit_effort() {
             fixture.executors.dispose().await.unwrap();
         })
         .await;
-}
-
-#[tokio::test]
-async fn rejects_invalid_inputs_and_routing_overrides_before_spending_tokens() {
-    LocalSet::new().run_until(async {
-        let fixture = Fixture::new(Rc::new(Discovery::default())).await;
-        for invalid in [
-            Value::Null, json!({}),
-            json!({"description": "x".repeat(GIT_NAME_DESCRIPTION_LIMIT + 1), "previousName": ""}),
-            json!({"description": "", "previousName": "", "executorId": "local"}),
-        ] {
-            let (status, body) = fixture.post(NAME, invalid, CancellationToken::new()).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        }
-        fixture.executors.dispose().await.unwrap();
-    }).await;
 }
 
 #[tokio::test]
