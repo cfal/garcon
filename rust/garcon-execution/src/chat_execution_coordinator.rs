@@ -86,7 +86,7 @@ pub trait ChatExecutionCoordinatorHost {
     fn chat_exists(&self, chat_id: &str) -> bool;
     fn can_dispatch(&self, chat_id: &str) -> bool;
     async fn wait_for_transcript_commit_dispatch(&self, _chat_id: &str) {}
-    async fn wait_for_interrupted_terminal_enqueue(&self, _chat_id: &str, _run_id: &str) {}
+    async fn wait_for_terminal_enqueue(&self, _chat_id: &str, _run_id: &str) {}
     fn is_control_input_view_current(
         &self,
         chat_id: &str,
@@ -1484,7 +1484,7 @@ impl ChatExecutionCoordinator {
                 owner
                     .options
                     .host
-                    .wait_for_interrupted_terminal_enqueue(&chat, run)
+                    .wait_for_terminal_enqueue(&chat, run)
                     .await;
             }
             owner
@@ -1922,6 +1922,19 @@ impl QueueDispatchCallbacks for CoordinatorPorts {
             .options
             .host
             .wait_for_transcript_commit_dispatch(chat)
+            .await;
+        Ok(())
+    }
+
+    async fn wait_for_terminal_enqueue(
+        &self,
+        chat: &str,
+        run: &str,
+    ) -> ExecutionOperationResult<()> {
+        self.owner()?
+            .options
+            .host
+            .wait_for_terminal_enqueue(chat, run)
             .await;
         Ok(())
     }
