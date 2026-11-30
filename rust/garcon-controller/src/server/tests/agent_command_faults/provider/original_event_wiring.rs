@@ -55,7 +55,7 @@ impl ExecutionProjectService for ProjectFaults {
     async fn ticket_project_default(
         &self,
         _: TicketProjectDefaultRequest,
-        _: Option<ExecutorCallOptions>,
+        _: Option<ExecutorCallOptions<garcon_base::abort_signal::AbortSignal>>,
     ) -> ExecutorResult<TicketProjectDefault> {
         Err("Fixture does not infer ticket projects".into())
     }
