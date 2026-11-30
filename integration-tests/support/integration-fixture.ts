@@ -418,10 +418,13 @@ export class IntegrationFixture {
     }
   }
 
-  async restartGarcon(options: { beforeStart?: () => Promise<void> } = {}): Promise<void> {
+  async restartGarcon(options: {
+    beforeStart?: () => Promise<void>;
+    preserveExecutorWorker?: boolean;
+  } = {}): Promise<void> {
     await this.#closeClients();
     await this.garcon.stop();
-    await this.#backend.stop();
+    if (!options.preserveExecutorWorker) await this.#backend.stop();
     this.#archiveCurrentRun();
     this.#clients.clear();
     await options.beforeStart?.();

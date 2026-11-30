@@ -12,6 +12,7 @@ import {
   type ChatCompletionsFault,
   type HeldChatCompletionsTurn,
 } from '../../support/fake-chat-completions-model.js';
+import type { ChatMessagesPage } from '../../support/garcon-client.js';
 import {
   withIntegrationFixture,
   type IntegrationFixture,
@@ -104,6 +105,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
       expect(messagesOfType(live.messages, 'compaction')).toEqual([
         expect.objectContaining({ trigger: 'auto' }),
       ]);
+      expectLiveCompactionBoundary(fixture, eventCursor, live, answer);
       expectCompactionInternalsHidden(live.messages, [summary]);
       expectTurnTerminalCount(fixture, eventCursor, chatId, turn.turnId, 'agent-run-finished');
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(3);
@@ -212,6 +214,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
       expect(messagesOfType(transcript.messages, 'compaction')).toEqual([
         expect.objectContaining({ trigger: 'auto' }),
       ]);
+      expectLiveCompactionBoundary(fixture, secondCursor, transcript, secondAnswer);
       expectCompactionInternalsHidden(transcript.messages, [overflow, summary]);
       expectTurnTerminalCount(
         fixture,
@@ -555,6 +558,7 @@ async function exerciseFirstTurnOverflow(
     expect(messagesOfType(transcript.messages, 'compaction')).toEqual([
       expect.objectContaining({ trigger: 'auto', summary: '' }),
     ]);
+    expectLiveCompactionBoundary(fixture, eventCursor, transcript, answer);
     expect(messagesOfType(transcript.messages, 'error')).toEqual([]);
     expectCompactionInternalsHidden(transcript.messages, [fault.message, summary]);
     expectTurnTerminalCount(fixture, eventCursor, chatId, turn.turnId, 'agent-run-finished');
@@ -742,6 +746,24 @@ function expectCompactionInternalsHidden(
   for (const value of [...markers, AUTOCONTINUE_TEXT]) {
     expect(rendered).not.toContain(value);
   }
+}
+
+function expectLiveCompactionBoundary(
+  fixture: IntegrationFixture,
+  eventCursor: number,
+  page: ChatMessagesPage,
+  continuedAnswer: string,
+): void {
+  const belongsToContinuation = ({ message }: TranscriptMessage) => message.type === 'compaction'
+    || (message.type === 'assistant-message' && message.content === continuedAnswer);
+  const live = fixture.client.eventsSince(eventCursor).flatMap((event) => {
+    if (event.type !== 'chat-messages' || event.chatId !== page.chatId) return [];
+    const rows = event.messages.filter(belongsToContinuation);
+    if (rows.length > 0) expect(event.transcriptViewId).toBe(page.transcriptViewId);
+    return rows;
+  });
+  expect(live.map(({ message }) => message.type)).toEqual(['compaction', 'assistant-message']);
+  expect(live).toEqual(page.messages.filter(belongsToContinuation));
 }
 
 function expectTurnTerminalCount(

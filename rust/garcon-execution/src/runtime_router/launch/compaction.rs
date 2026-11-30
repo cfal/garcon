@@ -75,6 +75,7 @@ impl RegisteredTurnRunner {
                 native_session: entry.native_session,
                 prompt,
                 prompt_had_unpaired_surrogate: false,
+                raw_prompt: None,
                 attachments: vec![],
             };
             Self::assert_admission(&run_options)?;

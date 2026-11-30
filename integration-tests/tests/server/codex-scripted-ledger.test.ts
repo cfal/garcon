@@ -169,7 +169,8 @@ test('[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread withou
   try {
     await withIntegrationFixture('codex-ledger-frozen-prefix', async (fixture) => {
       const chatId = fixture.newChatId();
-      await tap.setLedger(codexLedgerPath(fixture.dirs.workspace, chatId));
+      const ledger = codexLedgerPath(fixture.dirs.workspace, chatId);
+      await tap.setLedger(ledger);
       const sourceCursor = fixture.client.markEvents();
       const source = await fixture.client.startDirectChat({
         chatId, projectPath: fixture.dirs.project, content: 'Synthetic frozen prefix input', agent: fixture.directAgents.openAi,
@@ -200,6 +201,13 @@ test('[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread withou
       })).type);
       const native = await waitForPersistedNativeSession({ directories: fixture.dirs, chatId, agentId: 'codex' });
       const before = await fixture.client.getMessages(chatId);
+      const committed = readCodexLedger(ledger);
+      const boundary = committed.findIndex(row => row.kind === 'agent-switch');
+      expect(boundary).toBeGreaterThan(0);
+      const frozenFacts = committed.slice(0, boundary + 1)
+        .filter(row => row.kind === 'user-input' || row.kind === 'provider-row' || row.kind === 'agent-switch')
+        .map(({ kind, payloadJson }) => ({ kind, payloadJson }));
+      expect(frozenFacts.map(row => row.kind)).toEqual(['user-input', 'provider-row', 'agent-switch']);
       const observedBefore = (await tap.observed()).length;
       await reloadUntilNativeContains(fixture, chatId, FIRST_REPLY);
       await reloadFromNativeHistory(fixture, chatId);
@@ -211,6 +219,12 @@ test('[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread withou
         { type: 'agent-switch' }, { type: 'user-message', content: FIRST_INPUT },
         { type: 'assistant-message', content: FIRST_REPLY },
       ]);
+      const replaced = readCodexLedger(ledger);
+      expect(replaced.slice(0, frozenFacts.length).map(({ kind, payloadJson }) => ({ kind, payloadJson })))
+        .toEqual(frozenFacts);
+      expect(replaced.map(({ ordinal }) => ordinal)).toEqual(replaced.map((_, index) => index + 1));
+      expect(replaced.filter(row => row.kind === 'session').map(row => value(row).agentSessionId))
+        .toEqual([native.agentSessionId]);
       const imports = (await tap.observed()).slice(observedBefore).filter(entry => entry.method === 'thread/turns/list');
       expect(imports.length).toBeGreaterThan(0);
       expect(new Set(imports.map(entry => entry.threadId))).toEqual(new Set([native.agentSessionId]));

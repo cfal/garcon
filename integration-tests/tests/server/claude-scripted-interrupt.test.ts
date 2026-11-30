@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite';
+import { isRecord } from '../../../common/json.js';
 import type { ChatMessagesMessage, ChatOperationalNoticeMessage, ServerWsMessage } from '../../../common/ws-events.js';
 import { access, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -257,16 +258,33 @@ describe('scripted Claude interrupt lifecycle', () => {
         expect(restored.transcriptViewId).toBe(committed.transcriptViewId);
         expect(restored.lastOrdinal).toBe(committed.lastOrdinal);
         expect(restored.messages).toEqual(committed.messages);
-        const afterIndex = fixture.client.markEvents();
-        const activation = await fixture.client.getMessages(chatId, { purpose: 'activation' });
-        expect(activation.messages).toEqual(committed.messages);
-        await fixture.client.waitForEvent(
-          (event): event is ChatOperationalNoticeMessage => event.type === 'chat-operational-notice' && event.chatId === chatId
-            && event.noticeType === 'warning' && event.detail?.type === 'native-transcript-drift',
-          'native drift warning following the interrupted publication',
-          { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS },
-        );
-        expect((await fixture.client.getMessages(chatId)).messages).toEqual(committed.messages);
+        for (const activationNumber of [1, 2]) {
+          const afterIndex = fixture.client.markEvents();
+          const rawStart = fixture.client.rawEvents().length;
+          const activation = await fixture.client.getMessages(chatId, { purpose: 'activation' });
+          expect(activation.transcriptViewId).toBe(committed.transcriptViewId);
+          expect(activation.lastOrdinal).toBe(committed.lastOrdinal);
+          expect(activation.messages).toEqual(committed.messages);
+          await fixture.client.waitForEvent(
+            (event): event is ChatOperationalNoticeMessage => event.type === 'chat-operational-notice' && event.chatId === chatId
+              && event.noticeType === 'warning' && event.detail?.type === 'native-transcript-drift',
+            `native drift warning after activation ${activationNumber}`,
+            { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+          );
+          expect(fixture.client.rawEvents().slice(rawStart).filter((raw) =>
+            isRecord(raw) && raw.type === 'chat-operational-notice' && raw.chatId === chatId,
+          )).toEqual([{
+            type: 'chat-operational-notice',
+            chatId,
+            noticeType: 'warning',
+            content: 'The transcript may have changed outside Garcon. Consider reloading from native history.',
+            timestamp: expect.any(String),
+            detail: { type: 'native-transcript-drift' },
+          }]);
+        }
+        const notReconciled = await fixture.client.getMessages(chatId);
+        expect(notReconciled.lastOrdinal).toBe(committed.lastOrdinal);
+        expect(notReconciled.messages).toEqual(committed.messages);
 
         await fixture.client.reloadChat(chatId);
         const reloaded = await fixture.client.getMessages(chatId);

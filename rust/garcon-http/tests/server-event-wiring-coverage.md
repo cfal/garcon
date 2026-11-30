@@ -1,9 +1,8 @@
 # Server event wiring test disposition
 
 Source: [server-event-wiring.test.js](../../../server/controller/__tests__/server-event-wiring.test.js).
-One row per source declaration: 63 titles, expanded to 97 Bun tests.
-Parameterized titles are shown as written; their Rust counterpart must
-cover each variant to count as complete.
+All 63 source declarations have Rust counterparts, covering the 97 Bun test
+variants. Parameterized titles are shown as written.
 
 References in the table:
 
@@ -22,7 +21,7 @@ References in the table:
 - [Transcript socket publication](../../garcon-controller/src/server/tests/agent_command_faults/transcript_publication.rs).
 - [Controller composition](../../garcon-controller/src/server/tests/agent_command_faults/provider/original_event_wiring.rs).
 
-| Original title | Rust counterpart or missing assertion |
+| Original title | Rust counterpart |
 | --- | --- |
 | isolates executor loss and queue wake-up, and publishes complete executor snapshots | Availability: `settles_executor_loss_and_drains_only_when_ready` (three chat owners); executor routes: `executor_mutations_and_broadcast_share_the_managers_wire_snapshot` (complete snapshot); search controller: `readiness_retries_failed_adoption_after_the_outstanding_attempt_settles` (owner-qualified search wake). |
 | keeps runs through a reconnect and resumes deferred work when ready | Availability: `settles_executor_loss_and_drains_only_when_ready` (no retirement on reconnect; resume and drain on ready). |
@@ -40,7 +39,7 @@ References in the table:
 | retains %s cwd failure after ${outcome} and publishes its notice before terminal UI | Original titles: `retains_each_cwd_failure_after_finished_and_failed_and_publishes_its_notice_before_terminal_ui`, all six variants through the real directory settler and durable reopen. |
 | startup does not drain empty queues or read transcripts for Telegram: enabled=%p | Availability: `settles_executor_loss_and_drains_only_when_ready` covers no startup queue wake. Controller composition: `startup_does_not_drain_empty_queues_or_read_transcripts_for_telegram` covers both enabled states and a genuine empty drain. The notification subscriber has no raw transcript reader; the probe checks its preview input and notification ports. |
 | notifies once after a direct turn and its queued follow-up using committed live context | Controller composition: `notifies_once_after_a_direct_turn_and_its_queued_follow_up_using_committed_live_context`. |
-| notifies after a %s dispatch fails before a ledger run begins | Missing: ready direct failure is visible to Rust observers before the admitted input commit and loses its Telegram delivery. The native-failing regression is held for the ordering fix. |
+| notifies after a %s dispatch fails before a ledger run begins | Controller composition: `notifies_after_a_direct_queued_or_offline_dispatch_fails_before_a_ledger_run_begins` verifies accepted input precedes failure and Telegram delivery for ready direct, ready queued and offline dispatch, with fresh and resumed runs. |
 | notifies on %s failure with executor ready=%p without dispatching a paused queue tail | Controller composition: `notifies_on_failure_without_dispatching_a_paused_queue_tail` checks all five combinations of failure timing and executor readiness, one Telegram delivery, and an unchanged queue tail on another drain. |
 | notifies on direct failure while an unpaused follow-up waits for its offline executor | Controller composition: `notifies_on_direct_failure_while_an_unpaused_follow_up_waits_for_its_offline_executor`. |
 | preserves a committed completion when the launch reply subsequently fails | Activity recovery: `a_delayed_launch_rejection_cannot_restore_status_after_completed_run_queue_acceptance`. |
@@ -61,7 +60,7 @@ References in the table:
 | publishes a dispatch failure once when %s reports first | Lifecycle: `deduplicates_agent_and_queue_failure_by_turn_and_settles_the_command` (queue first); wiring contract: `publishes_a_dispatch_failure_once_when_the_agent_reports_first`. |
 | does not deduplicate failures without a turn or request identity | Wiring contract: `does_not_deduplicate_failures_without_a_turn_or_request_identity`. |
 | shows a %s startup failure without requiring validated metadata or a ledger terminal | Wiring contract: `shows_a_startup_failure_without_validated_metadata_or_a_ledger_terminal`, agent and queue variants. |
-| publishes a %s pre-run failure through list, snapshot and WebSocket while startup repair is held | Missing: the queue projection loses Error activity when the direct dispatch failure arrives before the admitted input commit. The native-failing regression is held for the ordering fix. |
+| publishes a %s pre-run failure through list, snapshot and WebSocket while startup repair is held | Controller composition: `publishes_pre_run_failures_through_list_snapshot_and_websocket_while_startup_repair_is_held` covers agent and queue failures without a ledger terminal and checks that repair does not overwrite Error activity. |
 | fences a late %s failure against %s after command settlement waits | Original titles: `fences_a_late_agent_or_queue_failure_after_command_settlement_waits`. The Rust in-memory settlement does not yield, so the publication queue holds the captured failure before settlement and projection, testing both failure sources and all four invalidations. |
 | clears the previous failure when input is accepted while processing stays idle | Wiring contract: `clears_the_previous_failure_when_input_is_accepted_while_processing_stays_idle`. |
 | records a %s failure for a run that executed while later input was queued | Wiring contract: `records_a_failure_for_a_run_that_executed_while_later_input_was_queued`, agent and queue. |
