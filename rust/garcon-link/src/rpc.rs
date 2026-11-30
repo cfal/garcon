@@ -97,6 +97,8 @@ pub struct RpcCallOptions {
     pub on_late_result_lost: Option<Rc<dyn Fn()>>,
 }
 
+const CANCELLED_AFTER_SEND: &str = "The request was cancelled after it was sent to the executor.";
+
 #[derive(Default)]
 pub struct ExecutorRpcContinuity {
     pub parked: Option<Rc<ParkedRpcCalls>>,
@@ -416,7 +418,7 @@ impl OutgoingCall {
                         Some(signal) => signal.cancelled().await,
                         None => std::future::pending().await,
                     }
-                } => "The request was cancelled after it was sent to the executor.",
+                } => CANCELLED_AFTER_SEND,
             };
             if let Some(call) = call.upgrade() {
                 call.cancel(message);
@@ -1319,27 +1321,23 @@ impl ExecutorRpc {
         bytes: usize,
     ) -> Result<(), SessionError> {
         let call = self.state.borrow().pending.get(id).cloned();
-        let Some(call) = call else {
-            let late = self.state.borrow_mut().late_results.shift_remove(id);
-            if let Some(late) = late {
-                late.release();
-                if kind == "result" {
-                    let result = frame.get("value").map(Opaque::from_ref);
-                    let rpc = Rc::clone(self);
-                    spawn_local(async move {
-                        if rpc.retired() {
-                            if let Some(lost) = late.lost {
-                                lost();
-                            }
-                        } else if let Err(error) = (late.receive)(result).await {
-                            rpc.log.warn(&format!(
-                                "Failed to clean up a cancelled executor call: {}",
-                                failure_reason(ReportFailure::Error(error.as_ref()))
-                            ));
-                        }
-                    });
-                }
+        // The original's abort listener settles a call as its signal aborts, so a reply that was
+        // already waiting on the socket never wins over a cancellation that came first.
+        let call = match call {
+            Some(call)
+                if call
+                    .options
+                    .signal
+                    .as_ref()
+                    .is_some_and(CancellationToken::is_cancelled) =>
+            {
+                call.cancel(CANCELLED_AFTER_SEND);
+                None
             }
+            call => call,
+        };
+        let Some(call) = call else {
+            self.receive_late_reply(id, kind, frame);
             return Ok(());
         };
         let failure = if kind == "error" {
@@ -1362,6 +1360,30 @@ impl ExecutorRpc {
             None => call.settle(Ok(frame.get("value").map(Opaque::from_ref))),
         }
         Ok(())
+    }
+
+    /// Hands a reply that no longer has a waiting call to its retained late-result handler.
+    fn receive_late_reply(self: &Rc<Self>, id: &str, kind: &str, frame: &Value) {
+        let late = self.state.borrow_mut().late_results.shift_remove(id);
+        if let Some(late) = late {
+            late.release();
+            if kind == "result" {
+                let result = frame.get("value").map(Opaque::from_ref);
+                let rpc = Rc::clone(self);
+                spawn_local(async move {
+                    if rpc.retired() {
+                        if let Some(lost) = late.lost {
+                            lost();
+                        }
+                    } else if let Err(error) = (late.receive)(result).await {
+                        rpc.log.warn(&format!(
+                            "Failed to clean up a cancelled executor call: {}",
+                            failure_reason(ReportFailure::Error(error.as_ref()))
+                        ));
+                    }
+                });
+            }
+        }
     }
 
     fn receive_request(
