@@ -48,7 +48,8 @@ test('resumes a legacy active goal without native goal tools or autonomous turns
       await waitForVisibleResponse({
         fixture, chatId, turnId: resumed.turnId, marker: 'SCRIPTED_GOAL_RESUMED', afterIndex: resumedCursor,
       });
-      // The native idle continuation is asynchronous after turn/completed.
+      // Bounded absence only: 0.171.0 sends TurnComplete before running the idle hooks and scheduler.
+      // https://github.com/openai/codex/blob/ccf9be8cc458bd6b8336fe84d68d8893f2691a5e/codex-rs/core/src/tasks/mod.rs#L1083-L1115
       await Bun.sleep(1_000);
       const requests = environment.model.requests();
       expect(requests.map((request) => request.lastUserText)).toEqual([
