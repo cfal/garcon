@@ -4,7 +4,8 @@ use garcon_base::{domain_error::as_domain_error, executor_disconnect::as_agent_i
 use garcon_chats::store::NewChatRegistryEntry;
 use garcon_contract::preambles::ChatPreambleSelection;
 use garcon_execution::{
-    fork_chat::{ForkSessionPoint, ForkSessionRequest},
+    fork_chat::{ForkSessionPoint, ForkSessionRequest, ForkSessions},
+    fork_native_history_reader::ForkNativeHistoryInput,
     runtime_router::ScopedForkSessions,
     session_types::ForkedAgentSessionOutcome,
     types::ExecutionOperationResult,
@@ -28,6 +29,7 @@ const TARGET: &str = "1783725900000201";
 
 struct ForkPeer {
     mode: String,
+    executor: &'static str,
     scope_reads: Cell<usize>,
     replaced: Cell<bool>,
     effects: RefCell<Vec<Value>>,
@@ -42,7 +44,7 @@ impl AgentProducers for ForkPeer {
             self.replaced.set(true);
         }
         Ok(AgentResourceScope {
-            executor_id: REMOTE.into(),
+            executor_id: self.executor.into(),
             integration_id: "test".into(),
             instance_id: if self.replaced.get() {
                 "replacement"
@@ -113,7 +115,7 @@ impl AgentNativeFork for ForkPeer {
                 retryable: true,
                 details: Some(Opaque::from_value(json!({"nativeForkReason": self.mode}))),
             },
-            "discard" | "stale-discard" => {
+            "discard" | "stale-discard" | "local-seed" => {
                 return Ok(AgentNativeForkOutcome::Materialized {
                     session: AgentEstablishedSession {
                         agent_session_id: "forked".into(),
@@ -142,6 +144,47 @@ impl AgentNativeFork for ForkPeer {
     }
 }
 
+impl AgentHistoryImport for ForkPeer {
+    fn load(
+        &self,
+        request: AgentHistoryImportRequest,
+        options: Option<AgentInstanceCallOptions>,
+    ) -> AgentHistoryStream<'_> {
+        self.effects.borrow_mut().push(json!([
+            "history",
+            request.chat.chat_id,
+            request.chat.agent_session_id,
+            options.unwrap().expected_scope,
+        ]));
+        Box::pin(futures::stream::iter([Ok(vec![])]))
+    }
+}
+
+struct ForkDirectory(&'static str, Rc<AgentIntegration>);
+
+impl ExecutionIntegrationDirectory for ForkDirectory {
+    fn require_integration(
+        &self,
+        target: &AgentExecutionTarget,
+    ) -> ExecutorResult<Rc<AgentIntegration>> {
+        assert_eq!(target.executor_id, self.0);
+        assert_eq!(target.agent_id, "test");
+        Ok(self.1.clone())
+    }
+
+    fn known_integration(&self, _: &AgentExecutionTarget) -> Option<Rc<AgentIntegration>> {
+        None
+    }
+
+    fn integrations_for(&self, _: &str) -> ExecutorResult<Vec<Rc<AgentIntegration>>> {
+        unused()
+    }
+
+    fn is_ready(&self, executor: &str) -> bool {
+        executor == self.0
+    }
+}
+
 fn failure(error: &(dyn Error + 'static)) -> Value {
     let domain = as_domain_error(error);
     let integration = as_agent_integration_error(error);
@@ -158,8 +201,14 @@ fn failure(error: &(dyn Error + 'static)) -> Value {
 async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
     let root = tempfile::tempdir()?;
     let clock = Rc::new(ManualClock::new(60_123));
+    let executor = if mode == "local-seed" {
+        "local"
+    } else {
+        REMOTE
+    };
     let peer = Rc::new(ForkPeer {
         mode: mode.into(),
+        executor,
         scope_reads: Cell::default(),
         replaced: Cell::default(),
         effects: RefCell::default(),
@@ -169,16 +218,20 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
     if mode != "no-facet" {
         integration.forking = Some(peer.clone());
     }
-    let directory = Rc::new(AgentDirectory::new(Rc::new(DirectoryFixture(Rc::new(
-        integration,
-    )))));
+    if mode == "local-seed" {
+        integration.native_history_import = Some(peer.clone());
+    }
+    let directory = Rc::new(AgentDirectory::new(Rc::new(ForkDirectory(
+        executor,
+        Rc::new(integration),
+    ))));
     ApiProviderAssignmentStore::initialize_fresh_workspace(root.path()).await?;
     let path = root.path().to_str().unwrap();
     let endpoints = Rc::new(ApiProviderEndpointResolver::new(
         ApiProviderAccess::new(
             ApiProviderStore::open(path, clock.clone()).await?,
             ApiProviderAssignmentStore::open(path).await?,
-            Rc::new(|id| id == REMOTE),
+            Rc::new(move |id| id == executor),
         ),
         Rc::new(|_, _| vec![]),
     ));
@@ -200,7 +253,7 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
         },
     )
     .entry;
-    row.executor_id = OptionalNullable::some(REMOTE.into());
+    row.executor_id = OptionalNullable::some(executor.into());
     row.agent_session_id = Some("source".into());
     row.agent_ownership_epoch = "owner".into();
     let provider_meta = Opaque::from_value(json!({"entryId": "point"}));
@@ -210,7 +263,7 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
             source: &row,
             source_chat_id: &source,
             target_chat_id: &target,
-            point: (mode != "whole").then_some(ForkSessionPoint {
+            point: (!matches!(mode, "whole" | "local-seed")).then_some(ForkSessionPoint {
                 ordinal: u64::from(mode != "bad-ordinal"),
                 provider_meta: (mode == "point").then_some(&provider_meta),
             }),
@@ -230,6 +283,40 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
         None => Value::Null,
         Some(ForkedAgentSessionOutcome::Unmaterialized) => json!({"kind": "unmaterialized"}),
         Some(ForkedAgentSessionOutcome::Materialized { session, cleanup }) => {
+            if mode == "local-seed" {
+                let scope = peer.scope()?;
+                assert_eq!(cleanup.scope, scope);
+                let read = || {
+                    service.read_history(ForkNativeHistoryInput {
+                        target_chat_id: TARGET,
+                        source_session: &row,
+                        fork: &cleanup,
+                        signal: TranscriptReadSignal::new(&signal),
+                        preamble_evidence: &[],
+                    })
+                };
+                assert!(read().await?.unwrap().is_empty());
+                service.discard_forked_agent_session(&cleanup).await?;
+                peer.replaced.set(true);
+                for error in [
+                    read().await.unwrap_err(),
+                    service
+                        .discard_forked_agent_session(&cleanup)
+                        .await
+                        .unwrap_err(),
+                ] {
+                    assert_eq!(failure(error.as_ref())["code"], "STALE_RESOURCE");
+                }
+                assert_eq!(
+                    *peer.effects.borrow(),
+                    [
+                        json!(["fork", TARGET, CHAT, null, scope]),
+                        json!(["history", TARGET, "forked", scope]),
+                        json!(["discard", "forked", scope]),
+                    ]
+                );
+                return Ok(json!(true));
+            }
             if mode == "stale-discard" {
                 peer.replaced.set(true);
             }
@@ -244,6 +331,17 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
     Ok(
         json!({ "result": result, "cleanupError": cleanup_error, "effects": &*peer.effects.borrow() }),
     )
+}
+
+#[tokio::test]
+async fn carries_the_captured_local_instance_through_native_seed_and_rollback() {
+    assert_eq!(
+        LocalSet::new()
+            .run_until(trace("local-seed"))
+            .await
+            .unwrap(),
+        true
+    );
 }
 
 #[test]

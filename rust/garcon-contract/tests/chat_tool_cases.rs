@@ -111,6 +111,126 @@ fn async_user_question_cases_match() {
     });
 }
 
+mod async_question_titles {
+    use super::*;
+    use async_user_questions::{async_question_reply_text, parse_async_question_reply};
+    use chat_types::parse_chat_message;
+    use garcon_contract::{
+        chat_command_contracts::*, garcon_commands::extract_garcon_commands,
+        self_handoff_contracts::parse_self_handoff_run_command_request,
+    };
+
+    fn question() -> Value {
+        json!({"id": "question-1", "prompt": "Which environment?", "options": [{"id": "option-0", "label": "Staging"}], "allowFreeText": true})
+    }
+
+    fn questions() -> Value {
+        json!({"id": "message-1", "questions": [question()]})
+    }
+
+    fn reply() -> Value {
+        json!({"questionId": "question-1", "question": "Which environment?", "answer": "  Staging\nOnly tests.  ",
+            "source": {"chatId": "1000000000000001", "transcriptViewId": "view-1", "ordinal": 3}})
+    }
+
+    #[test]
+    fn does_not_execute_in_band_commands_quoted_in_a_structured_question() {
+        let input = json!({"type": "assistant-message", "timestamp": "now", "content": "<garcon-get-chat-id />", "questions": questions()});
+        let parsed = parse_chat_message(&input).unwrap().unwrap();
+        assert_eq!(json!(parsed)["questions"], questions());
+        assert!(extract_garcon_commands(&parsed).is_none());
+    }
+
+    #[test]
+    fn round_trips_assistant_questions_and_readable_user_replies_without_permission_data() {
+        let at = "2026-01-01T00:00:00Z";
+        let assistant = json!({"type": "assistant-message", "timestamp": at, "content": "Fallback text", "questions": questions()});
+        assert_eq!(json!(parse_chat_message(&assistant).unwrap()), assistant);
+        let reply = reply();
+        let content =
+            async_question_reply_text(&parse_async_question_reply(Some(&reply)).unwrap().unwrap());
+        assert_eq!(content, "> Which environment?\n\n  Staging\nOnly tests.  ");
+        let user = json!({"type": "user-message", "timestamp": at, "content": content, "metadata": {"questionReply": reply}});
+        assert_eq!(json!(parse_chat_message(&user).unwrap()), user);
+    }
+
+    #[test]
+    fn degrades_malformed_optional_question_data_to_assistant_text() {
+        let single = question();
+        let mut private = single.clone();
+        private["isSecret"] = json!(true);
+        let mut oversized = single.clone();
+        oversized["prompt"] = json!("x".repeat(16385));
+        let mut repeated_option = single.clone();
+        let option = &single["options"][0];
+        repeated_option["options"] = json!([option, option]);
+        let assistant =
+            json!({"type": "assistant-message", "timestamp": "now", "content": "Keep this"});
+        for questions in [
+            json!({}),
+            json!({"id": "message-1", "questions": []}),
+            json!({"id": "message-1", "questions": [single, single]}),
+            json!({"id": "message-1", "questions": [private]}),
+            json!({"id": "message-1", "questions": [oversized]}),
+            json!({"id": "message-1", "questions": [repeated_option]}),
+        ] {
+            let mut input = assistant.clone();
+            input["questions"] = questions;
+            assert_eq!(json!(parse_chat_message(&input).unwrap()), assistant);
+        }
+    }
+
+    #[test]
+    fn preserves_typed_correlation_only_on_ownership_fenced_direct_run_and_steer() {
+        let reply = reply();
+        let command =
+            async_question_reply_text(&parse_async_question_reply(Some(&reply)).unwrap().unwrap());
+        let req = json!({"chatId": "1000000000000001", "transcriptViewId": "view-1", "ordinal": 3,
+            "clientRequestId": "request-1", "clientMessageId": "message-1", "expectedAgentId": "codex",
+            "expectedAgentOwnershipEpoch": "owner-1", "questionReply": reply});
+        let mut run = req.clone();
+        run["command"] = json!(command);
+        assert_eq!(
+            json!(parse_agent_run_command_request(&run).unwrap())["questionReply"],
+            reply
+        );
+        run["command"] = json!("Different text");
+        assert!(parse_agent_run_command_request(&run).is_err());
+        let mut steer = req;
+        steer["content"] = json!(command);
+        let parsed = json!(parse_steer_command_request(&steer).unwrap());
+        assert_eq!(parsed["questionReply"], reply);
+        assert_eq!(parsed["expectedAgentOwnershipEpoch"], "owner-1");
+        for key in ["expectedAgentId", "expectedAgentOwnershipEpoch"] {
+            let mut invalid = steer.clone();
+            invalid.as_object_mut().unwrap().remove(key);
+            assert!(parse_steer_command_request(&invalid).is_err());
+        }
+        let mut invalid = steer.clone();
+        invalid["questionReply"]["source"]["chatId"] = json!("1000000000000002");
+        assert!(parse_steer_command_request(&invalid).is_err());
+        let mut invalid = steer.clone();
+        invalid["whenTurnUnavailable"] = json!("queue");
+        assert!(parse_steer_command_request(&invalid).is_err());
+
+        let mut other = steer;
+        other["command"] = json!(command);
+        other["entryId"] = json!("entry-1");
+        other["expectedRevision"] = json!(1);
+        other["expectedReorderRevision"] = json!(0);
+        for failure in [
+            parse_queue_entry_create_command_request(&other).err(),
+            parse_queue_entry_replace_command_request(&other).err(),
+            parse_queue_entry_steer_command_request(&other).err(),
+            parse_start_chat_command_request(&other).err(),
+            parse_fork_run_command_request(&other).err(),
+            parse_self_handoff_run_command_request(&other).err(),
+        ] {
+            assert!(failure.unwrap().message.contains("direct run or steer"));
+        }
+    }
+}
+
 #[test]
 fn ask_user_question_response_cases_match() {
     use ask_user_question_response::*;

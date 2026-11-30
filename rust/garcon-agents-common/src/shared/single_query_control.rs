@@ -6,8 +6,11 @@ use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use garcon_base::errors::{ErrorInput, abort_error};
 use garcon_base::executor_disconnect::as_agent_integration_error;
+use garcon_base::{
+    abort_signal::AbortSignal,
+    errors::{ErrorInput, share_error},
+};
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::AgentSingleQueryRequest;
@@ -16,27 +19,25 @@ use garcon_js::{math_round, number_to_string, timer_delay};
 use indexmap::IndexMap;
 use serde_json::Value;
 use tokio::time::sleep;
-use tokio_util::sync::CancellationToken;
 
 use crate::auth::cli_login_controller::CliLoginSessionError;
 use crate::errors::error_message;
-use crate::execution::admission::check_signal;
 
 pub async fn with_single_query_directory<T, F, Fut>(
-    signal: &CancellationToken,
+    signal: &AbortSignal,
     operation: F,
 ) -> ExecutorResult<T>
 where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = ExecutorResult<T>>,
 {
-    check_signal(Some(signal))?;
+    signal.throw_if_aborted()?;
     let mut builder = tempfile::Builder::new();
     builder.prefix("garcon-single-query-");
     #[cfg(unix)]
     builder.permissions(std::fs::Permissions::from_mode(0o700));
     let directory = builder.tempdir_in(std::env::temp_dir())?;
-    let result = match check_signal(Some(signal)) {
+    let result = match signal.throw_if_aborted() {
         Ok(()) => operation(directory.path().to_string_lossy().into_owned()).await,
         Err(error) => Err(error),
     };
@@ -63,7 +64,7 @@ where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = ExecutorResult<T>>,
 {
-    check_signal(Some(&request.signal))?;
+    request.signal.throw_if_aborted()?;
     with_single_query_directory(&request.signal, operation)
         .await
         .map_err(|error| {
@@ -87,7 +88,7 @@ fn is_agent_integration_error(error: &(dyn Error + 'static)) -> bool {
 #[derive(Debug, Clone)]
 pub struct SingleQueryRuntimeOptions {
     pub values: IndexMap<String, Opaque>,
-    pub signal: CancellationToken,
+    pub signal: AbortSignal,
 }
 
 pub fn single_query_runtime_options(
@@ -117,7 +118,7 @@ pub fn single_query_runtime_options(
 
 #[derive(Debug, Default)]
 pub struct SingleQueryControlOptions<'a> {
-    pub signal: Option<CancellationToken>,
+    pub signal: Option<AbortSignal>,
     /// `timeoutMs` as the caller passed it: anything but a positive finite number means no timeout.
     pub timeout_ms: Option<&'a Value>,
 }
@@ -127,19 +128,22 @@ pub async fn with_single_query_control<T, F, Fut>(
     operation: F,
 ) -> ExecutorResult<T>
 where
-    F: FnOnce(CancellationToken) -> Fut,
+    F: FnOnce(AbortSignal) -> Fut,
     Fut: Future<Output = ExecutorResult<T>>,
 {
-    let controller = CancellationToken::new();
+    let controller = AbortSignal::new();
     let caller = options.signal;
     let timeout_ms = normalized_timeout_ms(options.timeout_ms);
-    if caller.as_ref().is_some_and(CancellationToken::is_cancelled) {
-        return Err(abort_error());
+    if let Some(caller) = &caller {
+        caller.throw_if_aborted()?;
     }
 
     let caller_cancelled = async {
         match &caller {
-            Some(signal) => signal.cancelled().await,
+            Some(signal) => {
+                signal.token().cancelled().await;
+                signal.abort_reason()
+            }
             None => std::future::pending().await,
         }
     };
@@ -156,20 +160,20 @@ where
     // as the abort listener registered first does in the original.
     tokio::select! {
         biased;
-        _ = &mut caller_cancelled => {
-            controller.cancel();
-            Err(abort_error())
+        reason = &mut caller_cancelled => {
+            controller.abort(reason.clone());
+            Err(reason.into())
         }
         _ = &mut timeout => {
-            controller.cancel();
             let timeout_ms = timeout_ms.unwrap_or_default();
-            Err(AgentIntegrationError::new(
+            let error = AgentIntegrationError::new(
                 AgentIntegrationErrorCode::TIMEOUT,
                 format!("Single query timed out after {}ms.", number_to_string(timeout_ms)),
                 true,
                 None,
-            )
-            .into())
+            );
+            controller.abort(share_error(error.clone().into()));
+            Err(error.into())
         }
         result = &mut operation => result,
     }
@@ -185,7 +189,7 @@ mod tests {
     use std::cell::RefCell;
     use std::path::PathBuf;
 
-    use garcon_base::errors::NamedError;
+    use garcon_base::errors::{SharedDiagnosticError, abort_error_with_message, error_metadata};
     use garcon_base::executor_disconnect::{ExecutorSessionLostError, as_agent_call_error};
     use garcon_contract::agent_integration::AgentSettingsEnvelope;
     use garcon_contract::chat_modes::ThinkingMode;
@@ -197,9 +201,8 @@ mod tests {
     use super::*;
 
     fn is_aborted(error: &(dyn Error + 'static)) -> bool {
-        error.downcast_ref::<NamedError>().is_some_and(|error| {
-            error.name == "AbortError" && error.message == "The operation was aborted."
-        })
+        error_metadata(error).name == "AbortError"
+            && error.to_string() == "The operation was aborted."
     }
 
     fn request() -> AgentSingleQueryRequest {
@@ -216,7 +219,7 @@ mod tests {
                 ),
             },
             endpoint: None,
-            signal: CancellationToken::new(),
+            signal: AbortSignal::new(),
         }
     }
 
@@ -229,7 +232,7 @@ mod tests {
     }
 
     async fn cleans_the_provider_owned_temporary_directory_after(outcome: Outcome) {
-        let controller = CancellationToken::new();
+        let controller = AbortSignal::new();
         let cancellation = controller.clone();
         let directory = RefCell::new(String::new());
         let timeout_ms = json!(1);
@@ -246,8 +249,8 @@ mod tests {
                 fs::write(created.join("synthetic-output"), "synthetic data").await?;
                 match outcome {
                     Outcome::Cancelled => {
-                        cancellation.cancel();
-                        check_signal(Some(&cancellation))?;
+                        cancellation.token().cancel();
+                        cancellation.throw_if_aborted()?;
                     }
                     Outcome::Failure => return Err("provider failed".into()),
                     Outcome::Timeout => {
@@ -312,8 +315,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_aborted_signal_creates_no_directory() {
-        let controller = CancellationToken::new();
-        controller.cancel();
+        let controller = AbortSignal::new();
+        controller.token().cancel();
         let error =
             with_single_query_directory(&controller, |_| async { Ok::<_, Box<dyn Error>>(()) })
                 .await
@@ -331,31 +334,43 @@ mod tests {
             serde_json::to_string(&options.values).unwrap(),
             r#"{"providerOption":true,"thinkingMode":"high","timeoutMs":42000}"#
         );
-        options.signal.cancel();
-        assert!(request.signal.is_cancelled());
+        options.signal.token().cancel();
+        assert!(request.signal.aborted());
     }
 
     #[tokio::test(start_paused = true)]
     async fn propagates_caller_cancellation_to_the_running_operation() {
-        let caller = CancellationToken::new();
+        let caller = AbortSignal::new();
+        let operation_signal = RefCell::new(None);
         let running = with_single_query_control(
             SingleQueryControlOptions {
                 signal: Some(caller.clone()),
                 timeout_ms: None,
             },
-            |signal| async move {
-                signal.cancelled().await;
-                check_signal(Some(&signal))?;
-                Ok("unreachable")
+            |signal| {
+                operation_signal.replace(Some(signal));
+                std::future::pending::<ExecutorResult<()>>()
             },
         );
         tokio::pin!(running);
         assert!(futures::poll!(running.as_mut()).is_pending());
 
-        caller.cancel();
+        caller.abort(SharedDiagnosticError::from_diagnostic(
+            abort_error_with_message("Stopped"),
+        ));
 
         let error = running.await.unwrap_err();
-        assert!(is_aborted(error.as_ref()));
+        assert_eq!(error_metadata(error.as_ref()).name, "AbortError");
+        assert_eq!(error.to_string(), "Stopped");
+        assert_eq!(
+            operation_signal
+                .borrow_mut()
+                .take()
+                .unwrap()
+                .abort_reason()
+                .to_string(),
+            "Stopped"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -392,7 +407,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(operation_signal.into_inner().unwrap().is_cancelled());
+        assert!(operation_signal.into_inner().unwrap().aborted());
         assert_eq!(
             error
                 .downcast_ref::<AgentIntegrationError>()
@@ -454,7 +469,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_aborted_request_stops_before_a_directory_is_created() {
         let request = request();
-        request.signal.cancel();
+        request.signal.token().cancel();
         let error = run_isolated_single_query(&request, |_| async { Ok::<_, Box<dyn Error>>(()) })
             .await
             .unwrap_err();

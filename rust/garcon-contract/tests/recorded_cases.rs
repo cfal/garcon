@@ -254,6 +254,32 @@ fn chat_stop_cases_match() {
 }
 
 #[test]
+fn classifies_every_stop_outcome_by_command_satisfaction_and_provider_acknowledgement() {
+    use chat_stop::{
+        CHAT_STOP_OUTCOMES, ChatStopOutcome, is_abort_acknowledged, is_stop_satisfied,
+    };
+
+    let outcomes: Vec<_> = CHAT_STOP_OUTCOMES
+        .iter()
+        .map(|&outcome| {
+            (
+                outcome,
+                is_stop_satisfied(outcome),
+                is_abort_acknowledged(outcome),
+            )
+        })
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            (ChatStopOutcome::InterruptRequested, true, true),
+            (ChatStopOutcome::AlreadyIdle, true, false),
+            (ChatStopOutcome::Failed, false, false),
+        ]
+    );
+}
+
+#[test]
 fn cli_presentation_cases_match() {
     let stats = replay(
         concat!(

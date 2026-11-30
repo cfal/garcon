@@ -24,10 +24,13 @@ use super::direct_chat_runtime_base::{
 };
 use super::response_media_type::is_json_response;
 use super::runtime_types::DirectMessageRole;
-use super::single_query_options::{DirectSingleQueryOptions, direct_single_query_timeout};
+use super::single_query_options::{DirectSingleQueryOptions, until_single_query_done};
 use super::strip_think_blocks::strip_think_blocks;
 
 const STREAM_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -208,9 +211,8 @@ pub async fn run_open_ai_compatible_single_query(
         role: DirectMessageRole::User,
         content: OpenAiCompatibleContent::Text(prompt),
     }];
-    until_done(
-        &options.signal,
-        direct_single_query_timeout(options.timeout_ms),
+    until_single_query_done(
+        &options,
         protocol.request(model, &messages, options.thinking_mode),
     )
     .await

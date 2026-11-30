@@ -55,6 +55,36 @@ fn recorded_git_result_cases_match() {
 }
 
 #[test]
+fn reconciliation_responses_preserve_viewer_and_comment_author_identities() {
+    let scope = GitExecutorScope {
+        executor_id: "local".into(),
+        instance_id: "instance".into(),
+    };
+    let actor = json!({"id": "actor-a", "login": "viewer"});
+    let target = json!({"executorId": "local", "instanceId": "instance", "number": 7, "state": "open",
+        "repository": {"host": "github.example.invalid", "nameWithOwner": "acme/app"},
+        "viewer": actor, "headRefOid": "a".repeat(40),
+        "markedComments": [{"id": "comment", "url": "", "marker": "marker", "isMinimized": false, "author": actor}]});
+    let method = GhMethod::GetPullRequestReviewTarget;
+    assert!(validate_gh_result(method, &target, &scope).is_ok());
+    let mut invalid = target.clone();
+    invalid["viewer"] = json!({"login": "viewer"});
+    assert!(validate_gh_result(method, &invalid, &scope).is_err());
+    let mut invalid = target.clone();
+    invalid["repository"]
+        .as_object_mut()
+        .unwrap()
+        .remove("host");
+    assert!(validate_gh_result(method, &invalid, &scope).is_err());
+    let mut invalid = target;
+    invalid["markedComments"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("author");
+    assert!(validate_gh_result(method, &invalid, &scope).is_err());
+}
+
+#[test]
 fn enforces_the_json_byte_limit_before_validating_scope() {
     let scope = GitExecutorScope {
         executor_id: "local".into(),

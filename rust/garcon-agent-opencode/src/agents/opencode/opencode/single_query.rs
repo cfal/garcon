@@ -56,7 +56,7 @@ impl OpenCodeRuntime {
                         permission_mode,
                         thinking_mode: request.thinking_mode,
                         timeout_ms: timeout_ms.and_then(garcon_js::json::as_number),
-                        signal: AbortSignal::from_token(signal),
+                        signal,
                     };
                     // The shared control can stop waiting before the provider
                     // unwinds. Keep native session deletion alive in that case.

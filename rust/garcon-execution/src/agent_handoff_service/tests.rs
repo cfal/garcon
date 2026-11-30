@@ -9,14 +9,16 @@ use garcon_chats::{
 };
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
+    chat_command_contracts::parse_agent_handoff_command_request,
     chat_id::parse_chat_id,
     chat_modes::{PermissionMode, ThinkingMode},
+    chat_types::{AssistantMessage, ChatMessage, UserMessage},
     preambles::ChatPreambleSelection,
 };
 use garcon_interface::integration::AgentIntegration;
 use garcon_js::clock::ManualClock;
 use garcon_ledger::{
-    contracts::{LedgerNoticeDetail, LedgerRowDraft},
+    contracts::{LedgerNoticeDetail, LedgerRowDraft, LedgerUserInputDetail},
     service::TranscriptLedgerServiceOptions,
     store::TranscriptLedgerStoreOptions,
 };
@@ -424,6 +426,175 @@ async fn tlv5_handoff_06_adopts_one_existing_marker_after_unrelated_rows_but_fen
         .await;
 }
 
+#[tokio::test]
+async fn copies_a_frozen_conversational_prefix_into_a_target_ledger() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, _) = service(dir.path()).await;
+            let target = "1795810498301001";
+            let input = LedgerRowData::UserInput {
+                detail: LedgerUserInputDetail {
+                    client_message_id: None,
+                    message: UserMessage {
+                        timestamp: AT.into(),
+                        content: "Synthetic question".into(),
+                        images: None,
+                        metadata: None,
+                        presentation: None,
+                    },
+                    attachments: Vec::new(),
+                    steer: false,
+                    preamble_boundary: None,
+                    preamble_prefix_receipt: None,
+                },
+            };
+            let response = LedgerRowData::ProviderRow {
+                message: ChatMessage::Assistant(AssistantMessage {
+                    timestamp: AT.into(),
+                    content: "Synthetic answer".into(),
+                    questions: None,
+                }),
+            };
+            service
+                .deps
+                .store
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: Some(transcript_view_id(VIEW).unwrap()),
+                        content_start_ordinal: 1,
+                        rows: &[
+                            LedgerRowDraft {
+                                at: AT.into(),
+                                provider_meta: None,
+                                data: input.clone(),
+                            },
+                            notice(),
+                            LedgerRowDraft {
+                                at: AT.into(),
+                                provider_meta: Some(json!({"id": "private"}).into()),
+                                data: response.clone(),
+                            },
+                        ],
+                    },
+                )
+                .unwrap();
+            let watermark = service
+                .seed_continuation_ledger(CHAT, target)
+                .await
+                .unwrap();
+            assert_eq!(watermark.view_id.as_str(), VIEW);
+            assert_eq!(watermark.ordinal, 3);
+            let view = service.deps.store.current_view(target).unwrap().unwrap();
+            assert_eq!(view.content_start_ordinal, 3);
+            let rows = service
+                .deps
+                .store
+                .rows_after(target, &view.view_id, 0, None)
+                .unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].data, input);
+            assert_eq!(rows[1].data, response);
+            assert!(rows.iter().all(|row| row.provider_meta.is_none()));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn fences_a_persisted_switch_marker_that_conflicts_with_the_handoff_decision() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let view_id = transcript_view_id(VIEW).unwrap();
+            service
+                .deps
+                .ledger
+                .append_agent_switch(
+                    CHAT,
+                    &view_id,
+                    LedgerAgentSwitchDetail {
+                        from_executor_id: Some("local".into()),
+                        to_executor_id: Some(EXECUTOR.into()),
+                        from_agent_id: "codex".into(),
+                        to_agent_id: "codex".into(),
+                        from_model: Some("source-model".into()),
+                        to_model: Some("unrelated-model".into()),
+                    },
+                )
+                .unwrap();
+
+            service.recover_pending_handoffs().await;
+            let chat = service.deps.registry.get_chat(CHAT).unwrap();
+            assert_eq!(chat.agent_ownership_epoch, "source-epoch");
+            assert_eq!(chat.agent_session_id.as_deref(), Some("source-native"));
+            assert!(service.deps.ownership.has_pending(CHAT));
+            assert_eq!(runtime.reopen_attempts.get(), 0);
+            assert_eq!(
+                service
+                    .deps
+                    .store
+                    .current_view(CHAT)
+                    .unwrap()
+                    .unwrap()
+                    .content_start_ordinal,
+                1
+            );
+            assert_eq!(
+                service
+                    .deps
+                    .store
+                    .rows_after(CHAT, &view_id, 1, Some("agent-switch"))
+                    .unwrap()
+                    .len(),
+                1
+            );
+            assert!(
+                service.recoveries.borrow()[&intent.operation_id].step.get()
+                    == RecoveryStep::Fenced
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_a_resumed_request_whose_target_differs_from_the_durable_decision() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let request = parse_agent_handoff_command_request(&json!({
+                "chatId": CHAT,
+                "clientRequestId": "fixture",
+                "handoff": {
+                    "target": {"agentId": "codex", "executorId": EXECUTOR, "projectPath": "/target", "model": "another-model"},
+                    "expectedAgentOwnershipEpoch": "source-epoch"
+                }
+            })).unwrap();
+            let mut target = intent.target.execution;
+            target.model = "another-model".into();
+            let preparation = service.create_preparation(HandoffPreparationInput {
+                chat_id: CHAT.into(), client_request_id: "fixture".into(), handoff: request.handoff,
+                source: service.deps.registry.get_chat(CHAT).unwrap(), target,
+                command: Some("Continue".into()), guard_decision: None,
+            }).unwrap();
+
+            let error = preparation.prepare(DirectInputPreparationContext {
+                signal: &CancellationToken::new(), assert_admission_active: &|| Ok(()),
+            }).await.unwrap_err();
+            let error = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(error.code, ErrorCode::IDEMPOTENCY_CONFLICT);
+            assert_eq!(error.status, 409);
+            assert_eq!(runtime.reopen_attempts.get(), 0);
+            assert!(service.deps.ownership.has_pending(CHAT));
+            assert_eq!(service.deps.registry.get_chat(CHAT).unwrap().agent_ownership_epoch, "source-epoch");
+        })
+        .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn resumes_background_recovery_at_producer_reopen_after_the_journal_is_discharged() {
     LocalSet::new()
@@ -472,6 +643,84 @@ async fn replacement_recovery_waits_for_the_disowned_attempt_to_settle() {
             run.await.unwrap();
             runtime.reopen_started.notified().await;
             assert_eq!(runtime.reopen_attempts.get(), 2);
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancels_scheduled_recovery_retries_during_shutdown() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            runtime.reopen_failures.set(1);
+            service.recover_pending_handoffs().await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert!(
+                service.recoveries.borrow()[&intent.operation_id]
+                    .scheduled
+                    .get()
+            );
+
+            service.shutdown();
+            service.drain().await;
+            tokio::time::advance(retry_delay(0)).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert!(service.recoveries.borrow().is_empty());
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn does_not_schedule_a_retry_when_an_active_recovery_fails_after_shutdown() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            runtime.reopen_failures.set(1);
+            let (release, hold) = tokio::sync::oneshot::channel();
+            runtime.hold_reopen.replace(Some(hold));
+            let recovery = service.ensure_recovery(intent, RecoveryStep::LedgerBoundary);
+
+            tokio::join!(service.recover(recovery.clone(), 0), async {
+                runtime.reopen_started.notified().await;
+                service.shutdown();
+                release.send(()).unwrap();
+            });
+            assert!(!recovery.scheduled.get());
+            service.drain().await;
+            tokio::time::advance(retry_delay(0)).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stops_decided_handoff_roll_forward_retries_during_shutdown() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            runtime.reopen_failures.set(REQUEST_ATTEMPTS);
+
+            let (outcome, ()) = tokio::join!(service.roll_forward(intent), async {
+                runtime.reopen_started.notified().await;
+                assert_eq!(runtime.reopen_attempts.get(), 1);
+                service.shutdown();
+            });
+            assert_eq!(
+                outcome.unwrap_err().to_string(),
+                "Agent handoff service shut down"
+            );
+            service.drain().await;
+            tokio::time::advance(retry_delay(0)).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
             assert_recovered(&service, 2);
         })
         .await;

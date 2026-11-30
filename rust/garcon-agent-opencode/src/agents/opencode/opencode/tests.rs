@@ -742,7 +742,7 @@ async fn one_shot_timeout_keeps_native_session_cleanup_alive() {
                                 values: json!({}).into(),
                             },
                             endpoint: None,
-                            signal: CancellationToken::new(),
+                            signal: Default::default(),
                         })
                         .await
                 }

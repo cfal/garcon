@@ -455,7 +455,7 @@ async fn oversized_replies_and_publications_leave_other_execution_available() {
                     thinking_mode: ctx.thinking_mode,
                     settings: ctx.settings,
                     endpoint: None,
-                    signal: CancellationToken::new(),
+                    signal: Default::default(),
                     timeout_ms: None,
                 })
                 .await

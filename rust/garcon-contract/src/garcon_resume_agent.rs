@@ -50,3 +50,29 @@ pub fn parse_garcon_resume_agent(content: &str) -> Option<GarconResumeAgentComma
         prompt: envelope.body,
     })
 }
+#[cfg(test)]
+mod tests {
+    use crate::{
+        chat_types::{AssistantMessage, ChatMessage},
+        garcon_commands::extract_garcon_commands,
+    };
+
+    #[test]
+    fn keeps_repeated_refs_as_independent_leading_and_trailing_commands() {
+        let command = r#"<garcon-resume-agent chat-id="1111111111111111" ref="r1">Continue.</garcon-resume-agent>"#;
+        for (content, count) in [
+            (format!("{command}\n{command}"), 2),
+            (format!("Visible text.\n{command}"), 1),
+        ] {
+            let input = ChatMessage::Assistant(AssistantMessage {
+                timestamp: "2030-01-01T00:00:00.000Z".into(),
+                content,
+                questions: None,
+            });
+            assert_eq!(
+                extract_garcon_commands(&input).unwrap().commands.len(),
+                count
+            );
+        }
+    }
+}

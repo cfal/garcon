@@ -168,3 +168,32 @@ fn parse_issue(value: &Value) -> Option<GarconCommandIssue> {
         edge,
     })
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        chat_types::{AssistantMessage, ChatMessage},
+        garcon_commands::extract_garcon_commands,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn round_trips_actionable_guidance_without_inventing_a_mutation_identity_or_command() {
+        let guidance = garcon_command_rejection_guidance(["ticket-create"]);
+        let body = json!({"sourceViewId": "11111111-1111-4111-8111-111111111111", "sourceOrdinal": 2,
+            "issues": [{"command": "ticket-create", "reason": "malformed", "edge": "leading"}], "message": guidance});
+        let content = garcon_command_rejection_content(&body);
+        assert_eq!(json!(parse_garcon_command_rejection(&content)), body);
+        let message = ChatMessage::Assistant(AssistantMessage {
+            timestamp: "2026-01-01T00:00:00.000Z".into(),
+            content: content.clone(),
+            questions: None,
+        });
+        assert!(extract_garcon_commands(&message).is_none());
+        assert!(!content.contains("<T>"));
+        assert!(!content.contains("ref="));
+        assert!(guidance.contains("serialize the JSON first"));
+        assert!(guidance.contains("independently valid commands may already have executed"));
+        assert!(guidance.contains("&& becomes &amp;&amp;"));
+    }
+}
