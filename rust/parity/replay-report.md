@@ -2,14 +2,14 @@
 
 Build: `garcon-server`
 
-Passed: 13385/13385 cases
-Matched natively: 123/13385 cases
-Matched via fallback: 13262/13385 cases
-Unported: 0/13385 cases
-Blocked by an unported step: 0/13385 cases
-After an unported write: 0/13385 cases
-Mismatching: 0/13385 cases
-Disk snapshots matched: 127/127 scenarios
+Passed: 13413/13413 cases
+Matched natively: 123/13413 cases
+Matched via fallback: 13290/13413 cases
+Unported: 0/13413 cases
+Blocked by an unported step: 0/13413 cases
+After an unported write: 0/13413 cases
+Mismatching: 0/13413 cases
+Disk snapshots matched: 129/129 scenarios
 
 ## Scenarios
 
@@ -54,6 +54,7 @@ Disk snapshots matched: 127/127 scenarios
 | chat-clear-seeded | 9/9 | 0/9 | 0 | 0 | 0 | 0 |
 | chat-controls-seeded | 27/27 | 0/27 | 0 | 0 | 0 | 0 |
 | chat-fork-run | 16/16 | 0/16 | 0 | 0 | 0 | 0 |
+| chat-handoff-launch-failure | 8/8 | 0/8 | 0 | 0 | 0 | 0 |
 | chat-ledger-handoff | 39/39 | 0/39 | 0 | 0 | 0 | 0 |
 | chat-ledger-held-addresses | 16/16 | 0/16 | 0 | 0 | 0 | 0 |
 | chat-ledger-native-drift | 13/13 | 0/13 | 0 | 0 | 0 | 0 |
@@ -117,10 +118,11 @@ Disk snapshots matched: 127/127 scenarios
 | shared-representations | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
 | shares-export | 33/33 | 0/33 | 0 | 0 | 0 | 0 |
 | shell-command-surrogate | 4/4 | 0/4 | 0 | 0 | 0 | 0 |
-| shell-fork-run-surrogate | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
-| shell-handoff-surrogate | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
+| shell-fork-run-surrogate | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
+| shell-handoff-surrogate | 11/11 | 0/11 | 0 | 0 | 0 | 0 |
 | shell-queue-surrogates | 18/18 | 0/18 | 0 | 0 | 0 | 0 |
 | shell-reload-frozen-prefix | 15/15 | 0/15 | 0 | 0 | 0 | 0 |
+| shell-run-surrogate-retries | 18/18 | 0/18 | 0 | 0 | 0 | 0 |
 | shell-scheduled-surrogates | 5/5 | 0/5 | 0 | 0 | 0 | 0 |
 | snippets-count-limit | 50/50 | 0/50 | 0 | 0 | 0 | 0 |
 | snippets-seeded | 216/216 | 0/216 | 0 | 0 | 0 | 0 |
