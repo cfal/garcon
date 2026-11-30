@@ -457,6 +457,9 @@ the user corrects how a port behaves, the correction is added under
 
 ## Corrections
 
+- Pi RPC formats an actual broken stdin pipe as `EPIPE: broken pipe, write`.
+  A successful write followed by the child's exit still reports the exit code;
+  the original's failed-start fixture can produce either outcome.
 - Shell native SQLite records keep the field order written by the original
   provider, not the normalized chat message order. A process result writes
   `cwd` before `capture`; fallback and reconciliation write `capture` first.
