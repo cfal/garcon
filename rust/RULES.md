@@ -341,14 +341,17 @@ the user corrects how a port behaves, the correction is added under
   covered and every cited Rust test, case directory and suite file exists.
   A row that still names an open title is `partial`. A title that cannot be
   covered is exempted one clause at a time, in exactly this form, and only for
-  one of three reasons:
+  one of four reasons:
   ``Not applicable: KIND `TITLE` [reason: EVIDENCE]`` with KIND
   `injection-only` (the original test injects a failure no production path
   produces; the evidence is the probe of both stacks), `no production caller`
   (the original unit has no caller on a reachable path; the evidence names the
   search and the boundary that replaced it), or `unit stays JavaScript` (a
   shipped asset that is not ported; the evidence is the asset path and the
-  original test that keeps covering it, and both must survive the lift).
+  original test that keeps covering it, and both must survive the lift), or
+  `input not representable` (the Rust type or signature excludes the input;
+  the evidence names that type and the test at the entry point where the
+  untyped value arrives, if there is one).
   A title reachable in production is never exempted: it is ported, or the
   difference goes to the user as a known difference.
 - One session owns a disposition table at a time. A second session asked to
