@@ -74,16 +74,17 @@ pub(super) const AGENT: &str = "test";
 pub(super) const MODEL: &str = "synthetic-model";
 const INSTANCE: &str = "command-fixture";
 
-pub(super) struct Local {
+pub(in crate::server::tests) struct Local {
     integrations: Vec<Rc<AgentIntegration>>,
     base: String,
     project_delay: Rc<Cell<std::time::Duration>>,
     files: Option<Rc<dyn ExecutionFilesService>>,
     ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
+    project_inspect: Option<Rc<dyn Fn()>>,
 }
 
 impl Local {
-    pub(super) fn new(base: String, provider: &Rc<Provider>) -> Self {
+    pub(in crate::server::tests) fn new(base: String, provider: &Rc<Provider>) -> Self {
         Self::for_agent(base, provider, AGENT)
     }
 
@@ -94,6 +95,7 @@ impl Local {
             project_delay: provider.project_delay.clone(),
             files: None,
             ticket_default: provider.ticket_default.clone(),
+            project_inspect: None,
         }
     }
 
@@ -186,6 +188,11 @@ impl Local {
         };
         Rc::new(integration)
     }
+
+    pub(in crate::server::tests) fn with_project_inspect(mut self, inspect: Rc<dyn Fn()>) -> Self {
+        self.project_inspect = Some(inspect);
+        self
+    }
 }
 
 #[async_trait(?Send)]
@@ -238,6 +245,7 @@ impl ExecutionRuntimeApi for Local {
         Ok(Rc::new(Project {
             delay: self.project_delay.take(),
             ticket_default: self.ticket_default.borrow().clone(),
+            before_inspect: self.project_inspect.clone(),
         }))
     }
 
@@ -292,6 +300,7 @@ type TicketDefault =
 struct Project {
     delay: std::time::Duration,
     ticket_default: Option<Rc<TicketDefault>>,
+    before_inspect: Option<Rc<dyn Fn()>>,
 }
 
 #[async_trait(?Send)]
@@ -315,6 +324,9 @@ impl ExecutionProjectService for Project {
         if !self.delay.is_zero() {
             tokio::time::sleep(self.delay).await;
         }
+        if let Some(before_inspect) = &self.before_inspect {
+            before_inspect();
+        }
         Ok(ExecutionProjectInspectResponse {
             resolution: ProjectResolution::Available {
                 effective_project_key: request.project_path,
@@ -333,7 +345,7 @@ impl ExecutionProjectService for Project {
 }
 
 #[derive(Default)]
-pub(super) struct Provider {
+pub(in crate::server::tests) struct Provider {
     pub(super) supports_images: Cell<bool>,
     pub(super) endpoint_fixture: Cell<bool>,
     pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,

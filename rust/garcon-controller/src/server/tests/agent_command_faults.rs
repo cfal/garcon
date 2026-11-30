@@ -9,7 +9,7 @@ mod http_settings;
 mod http_start;
 mod http_steer;
 mod project_path_publication;
-mod provider;
+pub(super) mod provider;
 mod scheduled_start;
 mod tickets;
 mod transcript_publication;
