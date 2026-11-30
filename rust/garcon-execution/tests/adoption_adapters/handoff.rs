@@ -52,11 +52,14 @@ use garcon_execution::{
     session_commands::CommandExecutionControlError,
     types::{DirectInputPreparationContext, ExecutionOperationResult},
 };
-use garcon_interface::services::{AgentEndpoints, AgentLiteralExecution};
+use garcon_interface::{
+    producer::AgentProducerEvent,
+    services::{AgentEndpoints, AgentLiteralExecution},
+};
 use garcon_js::OptionalNullable;
 use garcon_ledger::{
     contracts::{LedgerRowData, LedgerRowDraft, transcript_view_id},
-    errors::LedgerError,
+    errors::{LedgerError, TranscriptSinkClosedError},
     service::TranscriptLedgerService,
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
@@ -797,6 +800,7 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
             let root = tempfile::tempdir().unwrap();
             let f = Fixture::new(root.path(), "compacted").await;
             let producer = f.ledger.open_producer(CHAT, "test").unwrap();
+            let old_sink = producer.sink();
             let events = Rc::new(RefCell::new(Vec::new()));
             let database = root.path().join("ledger").join(CHAT).join("ledger.sqlite");
             let immutable = format!("{}?immutable=1", url::Url::from_file_path(database).unwrap());
@@ -811,8 +815,19 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
             assert_ne!(durable_rows(), Some(1), "fixture row is already checkpointed");
             f.planner.before_plan.replace(Some(Box::new({
                 let events = events.clone();
+                let old_sink = old_sink.clone();
                 move || {
                     assert!(producer.closed());
+                    assert!(
+                        old_sink
+                            .publish(AgentProducerEvent::Notice {
+                                run_id: "old-run".into(),
+                                content: "Late source notice".into(),
+                                title: None,
+                            })
+                            .unwrap_err()
+                            .is::<TranscriptSinkClosedError>()
+                    );
                     assert_eq!(durable_rows(), Some(1));
                     events.borrow_mut().push("plan");
                 }
@@ -884,6 +899,16 @@ async fn closes_checkpoints_decides_and_rolls_ownership_forward_in_order() {
             };
 
             f.prepare_with_guard(REMOTE, "fixture", Some("continue"), Some(guard), &check).await.unwrap();
+            assert!(
+                old_sink
+                    .publish(AgentProducerEvent::Notice {
+                        run_id: "old-run".into(),
+                        content: "Late source notice after cutover".into(),
+                        title: None,
+                    })
+                    .unwrap_err()
+                    .is::<TranscriptSinkClosedError>()
+            );
             assert_eq!(*events.borrow(), ["check-admission", "plan", "before-decision", "check-admission", "decided", "registry"]);
             assert_eq!(*f.runtime.effects.borrow(), ["reopen", "commit"]);
         })

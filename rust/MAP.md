@@ -338,10 +338,15 @@ Use the [shared suite runner](README.md#harness-modes) on the build machine
 with Bun 1.4.3, comparing `original,original,original` against
 `rust,rust,rust` (controller, worker, CLI). Run Lightpanda E2E and Chromium
 on Local, and the restart and crash suites on Local and both dial directions.
-Run each file and stack serially. Pass `--evidence <full SHA>` and commit
+Run each file and stack serially. Start with the server dial lanes and pull
+each completed phase as a checkpoint. Pass `--evidence <full SHA>` and commit
 the Markdown reports under `parity/evidence/<SHA>/`; keep raw JUnit and
-failure logs untracked. Shared failures, skips, partial stack launch
-evidence, and TypeScript-only counterparts are not full-stack matches.
+failure logs untracked. The first report and JUnit are retained unchanged.
+Rerun with the same report name, `--rerun-test <test name>` and
+`--rerun-cause <cause>`; `flakes.md` lists the test, SHA, cause, and the separate
+report with its own raw artifacts. A passing retry does not erase the first
+failure. Shared failures, skips, partial stack launch evidence, and
+TypeScript-only counterparts are not full-stack matches.
 
 Restart/crash pilot at `9390533ae`: 14 of 17 file/lane comparisons had
 matching test outcomes (not a claim of per-role coverage). The only

@@ -26,6 +26,8 @@ pub mod log;
 pub mod path_boundary;
 pub mod portable_path;
 pub mod private_file;
+#[cfg(all(unix, feature = "test-support"))]
+pub mod process_test_gate;
 pub mod provider_discovery;
 pub mod reference_retention;
 pub mod runtime_proof;

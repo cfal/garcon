@@ -252,6 +252,8 @@ async fn write_candidate(
         message: format!("Atomic write of {base} failed before rename: {cause}"),
         cause,
     })?;
+    #[cfg(all(unix, feature = "test-support"))]
+    crate::process_test_gate::hold_at(Path::new(file_path), "after-rename");
     sync_directory(dir).await.map_err(|cause| AtomicJsonWriteError {
         renamed: true,
         message: format!("Atomic write of {base} renamed the candidate but could not confirm directory durability: {cause}"),
@@ -341,6 +343,8 @@ pub mod testing {
     }
 
     pub(super) async fn before_rename(file: &Path) -> io::Result<()> {
+        #[cfg(unix)]
+        crate::process_test_gate::hold_at(file, "before-rename");
         let gate = RENAME_GATES.with_borrow_mut(|gates| {
             let gate = gates.get_mut(file)?;
             if gate.skip != 0 {

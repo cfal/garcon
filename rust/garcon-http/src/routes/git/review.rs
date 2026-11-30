@@ -259,18 +259,9 @@ fn trace_response_with_logger(
             .sum()
     });
     let elapsed = serialize.duration_since(started).as_secs_f64() * 1000.0;
-    trace.log(
-        logger,
-        diagnostics.as_ref(),
-        body.len(),
-        TraceTimings {
-            total: duration,
-            git: git_duration,
-            call: elapsed,
-            serialize: rendered,
-        },
-    );
-    let mut phases = diagnostics.map_or_else(Vec::new, |diagnostics| diagnostics.metrics.phases);
+    let mut phases = trace
+        .metrics(diagnostics.as_ref())
+        .map_or_else(Vec::new, |metrics| metrics.phases.clone());
     if trace.measures_summary() {
         if let Some(existing) = phases
             .iter_mut()
@@ -284,14 +275,27 @@ fn trace_response_with_logger(
             });
         }
     }
+    phases.push(GitReviewRoutePhase {
+        name: GitReviewRoutePhaseName::Serialize,
+        duration_ms: Number(rendered),
+    });
+    trace.log(
+        logger,
+        diagnostics.as_ref(),
+        body.len(),
+        TraceTimings {
+            total: duration,
+            git: git_duration,
+        },
+        &phases,
+    );
     let mut timing = format!("total;dur={duration:.1}, git;dur={git_duration:.1}");
-    for phase in phases {
+    for phase in &phases {
         let phase_name = serde_json::to_value(phase.name)?;
         if let Some(name) = phase_name.as_str() {
             timing.push_str(&format!(", {name};dur={:.1}", phase.duration_ms.0));
         }
     }
-    timing.push_str(&format!(", serialize;dur={rendered:.1}"));
     Ok(Response::builder()
         .header(CONTENT_TYPE, "application/json")
         .header("server-timing", timing)
@@ -300,7 +304,7 @@ fn trace_response_with_logger(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::{cell::RefCell, process::Command, time::Duration};
 
     use garcon_base::log::{LogLevel, LogMethod, Sink};
     use garcon_contract::{
@@ -311,6 +315,7 @@ mod tests {
             GitWorkingTreeFingerprintResponse,
         },
         git_diagnostics::{GitCommandDiagnostics, GitReviewRouteMetrics},
+        git_execution::{ExecutionGitResult, GitExecutorScope},
     };
 
     use super::*;
@@ -396,10 +401,17 @@ mod tests {
             })
             .collect(),
             metrics: GitReviewRouteMetrics {
-                phases: vec![GitReviewRoutePhase {
-                    name: GitReviewRoutePhaseName::Resolve,
-                    duration_ms: Number(2.5),
-                }],
+                phases: [
+                    (GitReviewRoutePhaseName::Resolve, 2.5),
+                    (GitReviewRoutePhaseName::SummaryGit, 37.0),
+                    (GitReviewRoutePhaseName::DocumentRegister, 1.75),
+                ]
+                .into_iter()
+                .map(|(name, ms)| GitReviewRoutePhase {
+                    name,
+                    duration_ms: Number(ms),
+                })
+                .collect(),
                 file_count: Some(Number(999.0)),
                 row_count: Some(Number(999.0)),
                 cache_hits: Some(Number(2.0)),
@@ -407,20 +419,40 @@ mod tests {
                 bisection_count: Some(Number(0.0)),
             },
         };
-        let response = trace_response_with_logger(
+        let scoped = ExecutionGitResult {
             result,
+            scope: GitExecutorScope {
+                executor_id: "local".into(),
+                instance_id: "fixture".into(),
+            },
+            diagnostics: None,
+            output_truncated: None,
+        };
+        let mut oracle_diagnostics = diagnostics.clone();
+        for (command, verb) in
+            oracle_diagnostics
+                .commands
+                .iter_mut()
+                .zip(["status", "diff", "rev-parse"])
+        {
+            command.command = verb.into();
+        }
+        let oracle = original_route_trace(route, &scoped, oracle_diagnostics);
+        let trace = GitRouteTrace::from(result);
+        let measured_summary = trace.measures_summary();
+        let response = trace_response_with_logger(
+            &scoped,
             Some(diagnostics),
-            Instant::now(),
-            GitRouteTrace::from(result),
+            Instant::now() - Duration::from_millis(7),
+            trace,
             &logger,
         )
         .unwrap();
         assert_eq!(response.status(), http::StatusCode::OK);
         let timing = response.headers()["server-timing"].to_str().unwrap();
-        assert!(timing.contains("git;dur=10.2, resolve;dur=2.5"), "{timing}");
         assert_eq!(
-            timing.contains("summary-git;dur="),
-            expected_phases.contains(&"summary-git")
+            oracle["body"],
+            garcon_js::json::from_slice::<Value>(response.body().as_ref().unwrap()).unwrap()
         );
         let records = logs.0.borrow();
         assert_eq!(records.len(), 1);
@@ -435,6 +467,30 @@ mod tests {
                 && !record.contains("private-ref")
         );
         let fields: Value = garcon_js::json::from_str(record).unwrap();
+        assert_eq!(oracle["scope"], "[routes:git]");
+        assert_eq!(oracle["label"], "git workbench route");
+        assert_eq!(
+            static_record(&fields, measured_summary),
+            static_record(&oracle["record"], measured_summary)
+        );
+        let actual_timing = check_record_timing(&fields, timing);
+        let original_timing =
+            check_record_timing(&oracle["record"], oracle["timing"].as_str().unwrap());
+        assert_eq!(actual_timing.len(), original_timing.len());
+        for ((name, rust), (original_name, bun)) in actual_timing.into_iter().zip(original_timing) {
+            assert_eq!(name, original_name);
+            match name {
+                "total" | "serialize" => {}
+                "summary-git" if measured_summary => {
+                    assert_eq!(bun, 44.0);
+                    assert!(
+                        rust >= bun,
+                        "{route}: lost the executor or controller summary timing"
+                    );
+                }
+                _ => assert_eq!(rust, bun, "{route}: {name}"),
+            }
+        }
         assert_eq!(fields["route"], route);
         assert_eq!(fields["status"], status);
         assert!(fields["durationMs"].is_u64());
@@ -469,6 +525,72 @@ mod tests {
         for &(key, value) in expected_counts {
             assert_eq!(fields[key], value, "{route}: {key}");
         }
+    }
+
+    fn original_route_trace(
+        route: &str,
+        result: &impl Serialize,
+        diagnostics: GitOperationDiagnostics,
+    ) -> Value {
+        let output = Command::new("bun")
+            .env("GARCON_LOG_LEVEL", "debug")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/oracles/git-route-trace.ts"
+            ))
+            .arg(route)
+            .arg(
+                serde_json::to_string(&json!({"result": result, "diagnostics": diagnostics}))
+                    .unwrap(),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{route}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        garcon_js::json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn static_record(record: &Value, measured_summary: bool) -> Value {
+        let mut value = record.clone();
+        value["durationMs"] = Value::Null;
+        for phase in value["phases"].as_array_mut().unwrap() {
+            if phase["name"] == "serialize" || (measured_summary && phase["name"] == "summary-git")
+            {
+                phase["durationMs"] = Value::Null;
+            }
+        }
+        value
+    }
+
+    fn check_record_timing<'a>(record: &Value, timing: &'a str) -> Vec<(&'a str, f64)> {
+        let header: Vec<_> = timing
+            .split(", ")
+            .map(|part| {
+                let (name, value) = part.split_once(";dur=").unwrap();
+                (name, value.parse::<f64>().unwrap())
+            })
+            .collect();
+        let phases = record["phases"].as_array().unwrap();
+        assert_eq!(header.len(), phases.len() + 2, "{timing}: {record}");
+        assert_eq!(header[0].0, "total");
+        assert_eq!(header[1].0, "git");
+        let rounded_together = |logged: &Value, header: f64| {
+            // These are the same duration quantized independently to 1 ms and 0.1 ms.
+            assert!(
+                (logged.as_f64().unwrap() - header).abs() <= 0.550_001,
+                "{timing}: {record}"
+            );
+        };
+        rounded_together(&record["durationMs"], header[0].1);
+        rounded_together(&record["gitDurationMs"], header[1].1);
+        for ((name, duration), phase) in header[2..].iter().zip(phases) {
+            assert_eq!(phase["name"], *name, "{timing}: {record}");
+            rounded_together(&phase["durationMs"], *duration);
+        }
+        header
     }
 
     const TRACE_FIELDS: &[&str] = &[
@@ -517,7 +639,7 @@ mod tests {
             &result,
             "workbench-snapshot",
             "ready",
-            &["resolve", "summary-git", "serialize"],
+            &["resolve", "summary-git", "document-register", "serialize"],
             &summary_counts(1, 7),
         );
     }
@@ -563,7 +685,7 @@ mod tests {
             &result,
             "history-commit-snapshot",
             "ready",
-            &["resolve", "summary-git", "serialize"],
+            &["resolve", "summary-git", "document-register", "serialize"],
             &summary_counts(2, 6),
         );
     }
@@ -580,7 +702,7 @@ mod tests {
             &result,
             "comparison-snapshot",
             "ready",
-            &["resolve", "summary-git", "serialize"],
+            &["resolve", "summary-git", "document-register", "serialize"],
             &summary_counts(1, 9),
         );
     }
@@ -628,7 +750,7 @@ mod tests {
             &result,
             "review-document-files",
             "stale",
-            &["resolve", "serialize"],
+            &["resolve", "summary-git", "document-register", "serialize"],
             &summary_counts(999, 999),
         );
     }

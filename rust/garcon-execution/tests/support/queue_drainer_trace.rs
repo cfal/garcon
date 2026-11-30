@@ -201,6 +201,7 @@ fn selected(options: &RunAgentTurnOptions) -> Value {
     ])
 }
 
+#[async_trait(?Send)]
 impl QueueDispatchCallbacks for Fake {
     fn can_dispatch(&self, _: &str) -> bool {
         self.available.get()
@@ -277,7 +278,7 @@ impl QueueDispatchCallbacks for Fake {
         Ok(())
     }
 
-    fn publish_turn_failed(
+    async fn publish_turn_failed(
         &self,
         _: &str,
         message: &str,

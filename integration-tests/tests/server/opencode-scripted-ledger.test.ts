@@ -1,4 +1,7 @@
+import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
+import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import { expectedCarriedInput } from '../../support/carried-context.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
@@ -186,6 +189,89 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       expect((await fixture.client.listChats()).sessions.find(({ id }) => id === chatId)?.isProcessing).toBe(false);
       expect((await fixture.client.getExecutionControl(chatId)).queue.entries).toEqual([]);
       expect(model.requests()).toHaveLength(2);
+    });
+  }, 120_000);
+
+  test('[TLV5-L01.01-OPENCODE-SCRIPTED-01] [TLV5-L02.04-OPENCODE-SCRIPTED-01] keeps live addresses and carryover ledger-only across a handoff with native drift', async () => {
+    await withLedgerFixture('opencode-live-views-during-native-drift', async (fixture, { model }) => {
+      const chatId = fixture.newChatId();
+      const sourceInput = 'Synthetic live-view source input';
+      const sourceReply = 'Synthetic committed live-view reply';
+      const nativeOnly = 'SYNTHETIC_EXTERNAL_OPENCODE_REPLACEMENT';
+      model.scriptTurn([chatCompletionsText(sourceReply)]);
+      const cursor = fixture.client.markEvents();
+      const first = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: sourceInput,
+      }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: sourceReply, afterIndex: cursor });
+      const native = await openCodeNativeSession(fixture, chatId);
+      const before = await fixture.client.getMessages(chatId);
+      const view = before.transcriptViewId;
+      const newest = await fixture.client.getMessages(chatId, { limit: 1 });
+      expect(newest.transcriptViewId).toBe(view);
+      if (newest.nextBeforeOrdinal === null) throw new Error('Source did not produce a usable page cursor.');
+      const oldCursor = { transcriptViewId: view, beforeOrdinal: newest.nextBeforeOrdinal };
+      const older = await fixture.client.getMessages(chatId, oldCursor);
+      const observer = await fixture.connectObserver('native-drift-live');
+      expect((await observer.subscribe(chatId, view, 0)).messages).toEqual(before.messages);
+      const liveCursor = observer.markEvents();
+
+      const oldPart = readOpenCodeSessionRows(native).parts.find(({ data }) => data.text === sourceReply);
+      if (!oldPart) throw new Error('Source reply was not persisted by OpenCode.');
+      const nativeDb = new Database(native.databasePath);
+      try {
+        const { changes } = nativeDb.query('UPDATE part SET data = ? WHERE id = ? AND session_id = ?')
+          .run(JSON.stringify({ ...oldPart.data, text: nativeOnly }), oldPart.id, native.agentSessionId);
+        expect(changes).toBe(1);
+      } finally {
+        nativeDb.close();
+      }
+      expect(readOpenCodeSessionRows(native).parts.find(({ id }) => id === oldPart.id)?.data.text).toBe(nativeOnly);
+
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      const historyPath = `/session/${native.agentSessionId}/message`;
+      await transport.holdNextResponse(historyPath);
+      const historyCalls = async () => (await transport.requests()).filter(({ method, path }) => (
+        method === 'GET' && path === historyPath
+      )).length;
+      const historyCount = await historyCalls();
+      expect(await fixture.client.getMessages(chatId)).toEqual(before);
+      expect((await fixture.client.getChatSnapshot(chatId, 20)).transcript).toMatchObject({
+        availability: 'available', transcriptViewId: view, messages: before.messages, lastOrdinal: before.lastOrdinal,
+      });
+      const replay = await fixture.connectObserver('native-drift-replay');
+      expect((await replay.subscribe(chatId, view, 0, before.lastOrdinal)).messages).toEqual(before.messages);
+      await transport.holdNextResponse(historyPath);
+      expect(await historyCalls()).toBe(historyCount);
+
+      const successor = fixture.directAgents.anthropic;
+      const targetInput = 'Synthetic successor input on an open socket';
+      const targetReply = 'Synthetic successor output on an open socket';
+      const held = fixture.fakeProviders.anthropic.holdNext({ model: successor.provider.model });
+      let handoff;
+      try {
+        handoff = await fixture.client.handoffDirectChat({ chatId, content: targetInput, agent: successor });
+        expect((await held.received).lastUserText).toBe(expectedCarriedInput([sourceInput, sourceReply], targetInput));
+      } finally {
+        expect(held.releaseText(targetReply)).toBe(true);
+      }
+      await observer.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+          && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === targetReply),
+        'successor rows on the original live subscription',
+        { afterIndex: liveCursor },
+      );
+      expect((await observer.waitForTurnTerminal(chatId, handoff.turnId, { afterIndex: liveCursor })).type)
+        .toBe('agent-run-finished');
+      const live = observer.eventsSince(liveCursor).filter((event): event is ChatMessagesMessage =>
+        event.type === 'chat-messages' && event.chatId === chatId);
+      expect(new Set(live.map(({ transcriptViewId }) => transcriptViewId))).toEqual(new Set([view]));
+      const after = await fixture.client.getMessages(chatId);
+      expect(after.transcriptViewId).toBe(view);
+      expect(after.messages.slice(0, before.messages.length)).toEqual(before.messages);
+      expect(live.flatMap(({ messages }) => messages)).toEqual(after.messages.slice(before.messages.length));
+      expect(JSON.stringify(after)).not.toContain(nativeOnly);
+      expect((await fixture.client.getMessages(chatId, oldCursor)).messages).toEqual(older.messages);
     });
   }, 120_000);
 });

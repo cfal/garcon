@@ -15,6 +15,7 @@ mod project_path_publication;
 pub(super) mod provider;
 mod read_fold_matrix;
 mod registry_session_cache;
+mod resend_restart;
 mod scheduled_start;
 mod tickets;
 mod transcript_publication;

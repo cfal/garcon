@@ -460,6 +460,12 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
         self.chats.has_chat(chat_id)
     }
 
+    async fn wait_for_transcript_commit_dispatch(&self, chat_id: &str) {
+        self.transcript
+            .capture_after_commit_dispatch(chat_id, || ())
+            .await;
+    }
+
     async fn wait_for_interrupted_terminal_enqueue(&self, chat_id: &str, run_id: &str) {
         self.agents
             .wait_for_interrupted_terminal_enqueue(&self.transcript, chat_id, run_id)

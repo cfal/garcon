@@ -4,6 +4,114 @@ use super::{
 };
 
 #[tokio::test]
+async fn tlv5_l06_04_idle_interrupt_does_not_commit_and_a_delayed_terminal_cannot_stop_the_successor()
+ {
+    use garcon_base::subscription::Subscription;
+    use garcon_interface::producer::{AgentProducerNotificationEvent, AgentProducers};
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            timeout(WAIT, async {
+                let idle_rows = f.store.current_rows(CHAT).unwrap();
+                let (status, _, idle) = f
+                    .http(
+                        "POST",
+                        "interrupt-and-send",
+                        json!({"chatId":CHAT,"clientRequestId":"idle"}),
+                    )
+                    .await;
+                assert_eq!(status, 200, "{idle}");
+                assert_eq!(idle["outcome"], "already-idle");
+                assert_eq!(f.store.current_rows(CHAT).unwrap(), idle_rows);
+                assert_eq!(f.provider.abort_count.get(), 0);
+
+                let (prior, release_prior) = start_held_run(&f).await;
+                let before_interrupt = f.store.current_rows(CHAT).unwrap().len();
+                let (status, _, interrupted) = f
+                    .http(
+                        "POST",
+                        "interrupt-and-send",
+                        json!({"chatId":CHAT,"clientRequestId":"interrupt"}),
+                    )
+                    .await;
+                assert_eq!(status, 200, "{interrupted}");
+                assert_eq!(interrupted["outcome"], "interrupt-requested");
+                assert_eq!(f.provider.abort_count.get(), 1);
+                let interrupted_rows = f.store.current_rows(CHAT).unwrap();
+                assert_eq!(interrupted_rows.len(), before_interrupt + 1);
+                assert!(matches!(
+                    &interrupted_rows.last().unwrap().data,
+                    LedgerRowData::RunEnded {
+                        outcome: RunOutcome::Interrupted,
+                        ..
+                    }
+                ));
+
+                let (entered, successor_active) = oneshot::channel();
+                let (release_successor, held) = oneshot::channel();
+                f.provider.resume_barrier.set(Some((entered, held)));
+                let (status, _, successor) = f
+                    .http(
+                        "POST",
+                        "run",
+                        json!({
+                            "chatId":CHAT,"transcriptViewId":f.view.as_str(),
+                            "clientRequestId":"successor-run","clientMessageId":"successor-input",
+                            "command":"Synthetic successor prompt",
+                        }),
+                    )
+                    .await;
+                assert_eq!(status, 202, "{successor}");
+                let successor = successor["turnId"].as_str().unwrap();
+                successor_active.await.unwrap();
+                assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some(successor));
+                let before_late = f.store.current_rows(CHAT).unwrap();
+                let (seen, late_delivered) = oneshot::channel();
+                let seen = Cell::new(Some(seen));
+                let _observed =
+                    Subscription::new(f.provider.subscribe(Rc::new(move |notification| {
+                        let AgentProducerNotificationEvent::Provider(
+                            AgentProducerEvent::RunEnded { run_id, .. },
+                        ) = notification.event
+                        else {
+                            return Ok(());
+                        };
+                        if run_id == prior
+                            && let Some(seen) = seen.take()
+                        {
+                            seen.send(()).unwrap();
+                        }
+                        Ok(())
+                    })));
+                release_prior.send(()).unwrap();
+                late_delivered.await.unwrap();
+                assert_eq!(f.store.current_rows(CHAT).unwrap(), before_late);
+                assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some(successor));
+                assert!(f.execution().owns_execution(CHAT));
+
+                let (idle, settled) = oneshot::channel();
+                let _idle = idle_once(f.execution(), idle);
+                release_successor.send(()).unwrap();
+                settled.await.unwrap();
+                let rows = f.store.current_rows(CHAT).unwrap();
+                assert!(matches!(
+                    rows.last().unwrap().data,
+                    LedgerRowData::RunEnded {
+                        outcome: RunOutcome::Finished,
+                        ..
+                    }
+                ));
+                assert_eq!(rows.len(), before_late.len() + 1);
+            })
+            .await
+            .unwrap();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn post_stop_deduplicates_pause_and_stop_requests() {
     LocalSet::new()
         .run_until(async {

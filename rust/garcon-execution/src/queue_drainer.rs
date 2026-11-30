@@ -115,6 +115,7 @@ impl QueueDispatchControls for ChatExecutionControlOperations {
     }
 }
 
+#[async_trait(?Send)]
 pub trait QueueDispatchCallbacks {
     fn can_dispatch(&self, _chat_id: &str) -> bool {
         true
@@ -147,7 +148,7 @@ pub trait QueueDispatchCallbacks {
         chat_id: &str,
         error: &DomainError,
     ) -> ExecutionOperationResult<()>;
-    fn publish_turn_failed(
+    async fn publish_turn_failed(
         &self,
         chat_id: &str,
         message: &str,
@@ -303,7 +304,9 @@ impl QueueDrainer {
                                 &FailurePauseCause::QueuedTurnFailed { entry_id },
                             )
                             .await?;
-                        callbacks.publish_turn_failed(chat_id, &message, options)?;
+                        callbacks
+                            .publish_turn_failed(chat_id, &message, options)
+                            .await?;
                         return Ok(());
                     }
                     if admission.input_inserted {
@@ -333,7 +336,9 @@ impl QueueDrainer {
                     "queue: queued turn rejected before admission: {chat_id}/{}: {code}",
                     entry_id(&result.input)
                 ));
-                callbacks.publish_turn_failed(chat_id, &failure.to_string(), &options)?;
+                callbacks
+                    .publish_turn_failed(chat_id, &failure.to_string(), &options)
+                    .await?;
                 continue;
             }
             if !result.inserted {
@@ -491,7 +496,8 @@ impl QueueDrainer {
         }
         self.deps
             .callbacks
-            .publish_turn_failed(chat_id, &message, &options)?;
+            .publish_turn_failed(chat_id, &message, &options)
+            .await?;
         // Original QueueDrainer retirement rule; the execution API contract keeps it private.
         if !attempt.is_settled() && !self.deps.turn_runner.is_chat_running(chat_id) {
             self.deps.callbacks.retire_attempt(chat_id, attempt)?;

@@ -63,12 +63,12 @@ test('does not credit a worker-only quadrant for starting a controller', () => {
   const controllerOnly = { ...run(), launches: new Set(['controller:original']) };
   const originalBoth = { ...run(), launches: new Set(['controller:original', 'worker:original']) };
   const rustBoth = { ...run(), launches: new Set(['controller:original', 'worker:rust']) };
-  expect(stackEvidence(controllerOnly, controllerOnly, original, worker)).toEqual({
-    paired: ['controller'], missing: ['worker'], coverage: 'none',
+  expect(stackEvidence(controllerOnly, controllerOnly, original, worker)).toMatchObject({
+    required: [], paired: ['controller'], missing: [], coverage: 'none',
   });
   expect(stackEvidence(originalBoth, rustBoth, original, worker).coverage).toBe('complete');
   expect(stackEvidence(rustBoth, originalBoth, worker, original).coverage).toBe('complete');
-  expect(stackEvidence(originalBoth, originalBoth, original, worker).coverage).toBe('none');
+  expect(stackEvidence(originalBoth, originalBoth, original, worker).coverage).toBe('partial');
 });
 
 test('does not let a shared skip hide passing tests with partial stack coverage', () => {
@@ -79,24 +79,44 @@ test('does not let a shared skip hide passing tests with partial stack coverage'
   expect(compareSuite(outcomes, outcomes, undefined, 'complete').status).toBe('skipped-in-both');
 });
 
-test('requires a paired launch of the expected implementation for every changed role', () => {
+test('requires a paired launch of every changed role that the baseline exercised', () => {
   const original = parseStack('original,original,original');
   const rust = parseStack('rust,rust,rust');
   const left = { ...run(), launches: new Set(['controller:original', 'worker:original', 'cli:original']) };
   const right = { ...run(), launches: new Set(['controller:rust', 'worker:original']) };
-  expect(stackEvidence(left, right, original, rust)).toEqual({
+  expect(stackEvidence(left, right, original, rust)).toMatchObject({
+    required: ['controller', 'worker', 'cli'],
     paired: ['controller'], missing: ['worker', 'cli'], coverage: 'partial',
   });
   right.launches.add('worker:rust');
-  expect(stackEvidence(left, right, original, rust)).toEqual({
+  expect(stackEvidence(left, right, original, rust)).toMatchObject({
     paired: ['controller', 'worker'], missing: ['cli'], coverage: 'partial',
   });
   right.launches.add('cli:rust');
-  expect(stackEvidence(left, right, original, rust)).toEqual({
+  expect(stackEvidence(left, right, original, rust)).toMatchObject({
     paired: ['controller', 'worker', 'cli'], missing: [], coverage: 'complete',
   });
   expect(stackEvidence(left, left, original, original).coverage).toBe('complete');
   expect(stackEvidence(run(), run(), original, original).coverage).toBe('none');
+});
+
+test('does not require unused roles and reports the actual launches on both sides', () => {
+  const original = parseStack('original,original,original');
+  const rust = parseStack('rust,rust,rust');
+  const passed = run(caseXml('controller behavior'));
+  const left = { ...passed, launches: new Set(['controller:original']) };
+  const right = { ...passed, launches: new Set(['controller:rust']) };
+  const observed = stackEvidence(left, right, original, rust);
+  expect(observed).toEqual({
+    exercised: { left: ['controller:original'], right: ['controller:rust'] },
+    required: ['controller'], paired: ['controller'], missing: [], coverage: 'complete',
+  });
+  expect(compareSuite(left, right, undefined, observed.coverage).status).toBe('equal');
+  for (const candidate of [passed, left]) {
+    const missing = stackEvidence(left, candidate, original, rust);
+    expect(missing).toMatchObject({ required: ['controller'], paired: [], missing: ['controller'], coverage: 'partial' });
+    expect(compareSuite(left, candidate, undefined, missing.coverage).status).toBe('partial-stack');
+  }
 });
 
 test('counts direct CLI spawns, not command construction, as suite launch evidence', async () => {

@@ -22,15 +22,17 @@ type StackCoverage = 'complete' | 'partial' | 'none';
 
 export function stackEvidence(left: SuiteRun, right: SuiteRun, leftStack: readonly string[], rightStack: readonly string[]) {
   const changed = roles.filter((_, index) => leftStack[index] !== rightStack[index]);
+  const exercised = { left: [...(left.launches ?? [])].sort(), right: [...(right.launches ?? [])].sort() };
+  const required = changed.filter(role => exercised.left.some(launch => launch.startsWith(`${role}:`)));
   const paired = roles.filter((role, index) => {
     return left.launches?.has(`${role}:${leftStack[index]}`) && right.launches?.has(`${role}:${rightStack[index]}`);
   });
-  const missing = changed.filter(role => !paired.includes(role));
+  const missing = required.filter(role => !paired.includes(role));
   const coverage: StackCoverage = changed.length === 0 ? (paired.length > 0 ? 'complete' : 'none')
-    : missing.length === 0 ? 'complete'
-    : missing.length === changed.length ? 'none'
-    : 'partial';
-  return { paired, missing, coverage };
+    : missing.length > 0 ? 'partial'
+    : required.length > 0 ? 'complete'
+    : 'none';
+  return { exercised, required, paired, missing, coverage };
 }
 
 export function originalOnlyKey(test: OriginalOnlyTest): string {
