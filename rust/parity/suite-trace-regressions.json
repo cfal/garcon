@@ -4,24 +4,10 @@
     "local": [
       {
         "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
-        "test": "refuses an ill-formed Shell queue create before execution",
-        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][12].type",
-        "expected": "\"agent-run-failed\"",
-        "actual": "\"chat-processing-updated\""
-      },
-      {
-        "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
-        "test": "refuses an ill-formed Shell queue edit before execution",
-        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][12].type",
-        "expected": "\"agent-run-failed\"",
-        "actual": "\"chat-processing-updated\""
-      },
-      {
-        "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
         "test": "refuses persisted ill-formed Shell schedules after controller restart",
-        "path": "$.broadcastOrder[\"2\"][\"{{chatId2}}\"][12].type",
-        "expected": "\"agent-run-failed\"",
-        "actual": "\"chat-processing-updated\""
+        "path": "$.broadcasts[\"[\\\"{{chatId3}}\\\",\\\"chat-activity-updated\\\"]\"][\"2\"]",
+        "expected": "2 working frames",
+        "actual": "3 working frames"
       }
     ],
     "controller-dials": [],
