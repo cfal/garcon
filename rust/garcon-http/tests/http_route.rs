@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -6,18 +6,22 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::http_body::get_token_from_request;
 use garcon_base::http_error::json_error;
 use garcon_base::server_runtime::ServerRuntimeState;
 use garcon_contract::server_runtime::{CLI_SERVER_INSTANCE_HEADER, ServerRuntimeIdentity};
 use garcon_http::compose_routes;
+use garcon_http::compression::Encoding;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter, cli_instance_mismatch};
 use garcon_http::http_route_types::{
     AuthenticateHttpRequest, Route, RouteFuture, RouteMetadata, RouteResponse, ServerPrincipal,
 };
+use garcon_http::json_route::json_response;
 use garcon_http::listener::{HttpRequest, Listener};
 use garcon_http::{app_title, routes};
-use http::{HeaderValue, Method, Request, Response};
+use http::{HeaderValue, Method, Request, Response, StatusCode};
+use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::LocalSet;
@@ -50,7 +54,24 @@ impl AuthenticateHttpRequest for FixtureAuth {
     }
 }
 
+/// The fixture authentication, counting the requests it is asked to authenticate.
+struct CountingAuth(Rc<Cell<u32>>);
+
+impl AuthenticateHttpRequest for CountingAuth {
+    fn authenticate<'a>(
+        &'a self,
+        request: &'a HttpRequest,
+    ) -> RouteFuture<'a, Result<ServerPrincipal, Box<RouteResponse>>> {
+        self.0.set(self.0.get() + 1);
+        FixtureAuth.authenticate(request)
+    }
+}
+
 async fn exchange(addr: SocketAddr, method: &str, path: &str, headers: &str) -> String {
+    String::from_utf8(exchange_bytes(addr, method, path, headers).await).unwrap()
+}
+
+async fn exchange_bytes(addr: SocketAddr, method: &str, path: &str, headers: &str) -> Vec<u8> {
     let mut socket = TcpStream::connect(addr).await.unwrap();
     socket
         .write_all(
@@ -58,12 +79,95 @@ async fn exchange(addr: SocketAddr, method: &str, path: &str, headers: &str) -> 
         )
         .await
         .unwrap();
-    let mut response = String::new();
-    tokio::time::timeout(Duration::from_secs(3), socket.read_to_string(&mut response))
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(3), socket.read_to_end(&mut response))
         .await
         .unwrap()
         .unwrap();
     response
+}
+
+/// One reply from the listener, with its header names in lower case.
+struct Reply {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(header, _)| header == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn json(&self) -> serde_json::Value {
+        json(&self.body)
+    }
+}
+
+fn json(bytes: &[u8]) -> serde_json::Value {
+    garcon_js::json::from_slice(bytes).unwrap()
+}
+
+/// Sends a request without a body and reads the listener's reply.
+async fn request(addr: SocketAddr, method: &str, path: &str, headers: &str) -> Reply {
+    let raw = exchange_bytes(addr, method, path, headers).await;
+    let end = raw
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .unwrap();
+    let (head, body) = (&raw[..end], &raw[end + 4..]);
+    let mut lines = std::str::from_utf8(head).unwrap().split("\r\n");
+    let status = lines
+        .next()
+        .unwrap()
+        .split_ascii_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let headers: Vec<(String, String)> = lines
+        .map(|line| line.split_once(": ").unwrap())
+        .map(|(name, value)| (name.to_ascii_lowercase(), value.to_owned()))
+        .collect();
+    // A compressed reply has no length and arrives in chunks.
+    let body = if headers.iter().any(|(name, _)| name == "transfer-encoding") {
+        dechunk(body)
+    } else {
+        body.to_vec()
+    };
+    Reply {
+        status,
+        headers,
+        body,
+    }
+}
+
+/// Removes chunk framing, which a compressed reply uses instead of a length.
+fn dechunk(mut body: &[u8]) -> Vec<u8> {
+    let mut plain = Vec::new();
+    while let Some(end) = body.iter().position(|&byte| byte == b'\n') {
+        let size =
+            usize::from_str_radix(std::str::from_utf8(&body[..end]).unwrap().trim(), 16).unwrap();
+        plain.extend_from_slice(&body[end + 1..end + 1 + size]);
+        body = &body[end + size + 3..];
+    }
+    plain
+}
+
+/// One method of one path.
+fn one_route(path: &str, method: Method, route: Route) -> compose_routes::RouteMap<Route> {
+    [(path.into(), [(method, route)].into())].into()
+}
+
+/// A route that answers `{"ok":true}` and counts its runs.
+fn ok_route(metadata: RouteMetadata, runs: Rc<Cell<u32>>) -> Route {
+    Route::new(metadata, move |_, _, _| {
+        runs.set(runs.get() + 1);
+        async { Ok(json_response(StatusCode::OK, &json!({"ok": true}))?) }
+    })
 }
 
 fn options(shutting_down: Rc<Cell<bool>>, auth_disabled: bool) -> HttpRouteOptions {
@@ -454,6 +558,453 @@ async fn disabled_auth_uses_the_local_principal_and_still_checks_cli_identity() 
             .await;
             assert!(result.starts_with("HTTP/1.1 409 "), "{result}");
             shutdown.cancel();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn fences_cli_requests_before_handler_dispatch_with_auth_disabled() {
+    LocalSet::new()
+        .run_until(async {
+            for disabled in [false, true] {
+                let runs = Rc::new(Cell::new(0));
+                let config = HttpRouteOptions {
+                    server_instance_id: Some("current".into()),
+                    ..options(Rc::default(), disabled)
+                };
+                let router = HttpRouter::new(
+                    one_route(
+                        "/api/private",
+                        Method::POST,
+                        ok_route(RouteMetadata::default(), runs.clone()),
+                    ),
+                    config,
+                    Rc::new(FixtureAuth),
+                )
+                .unwrap();
+                let (addr, shutdown) = start(router).await;
+                let fenced = request(
+                    addr,
+                    "POST",
+                    "/tools/api/private",
+                    &format!("{AUTHORIZED}{CLI_SERVER_INSTANCE_HEADER}: old\r\n"),
+                )
+                .await;
+                assert_eq!(fenced.status, 409, "auth disabled={disabled}");
+                assert_eq!(fenced.json()["errorCode"], "CLI_CONTROLLER_CHANGED");
+                assert_eq!(fenced.json()["retryable"], false);
+                assert_eq!(runs.get(), 0, "a stale instance reaches no handler");
+                let accepted = request(
+                    addr,
+                    "POST",
+                    "/tools/api/private",
+                    &format!("{AUTHORIZED}{CLI_SERVER_INSTANCE_HEADER}: current\r\n"),
+                )
+                .await;
+                shutdown.cancel();
+                assert_eq!(accepted.status, 200, "auth disabled={disabled}");
+                assert_eq!(runs.get(), 1);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_routes_once_shutdown_begins() {
+    LocalSet::new()
+        .run_until(async {
+            for (mode, disabled, headers) in [
+                ("authenticated", false, AUTHORIZED),
+                ("disabled", true, HOST),
+                ("public", false, HOST),
+            ] {
+                let runs = Rc::new(Cell::new(0));
+                let auth = Rc::new(CountingAuth(Rc::default()));
+                let metadata = RouteMetadata {
+                    no_auth: mode == "public",
+                    ..Default::default()
+                };
+                let router = HttpRouter::new(
+                    one_route(
+                        "/api/private",
+                        Method::POST,
+                        ok_route(metadata, runs.clone()),
+                    ),
+                    options(Rc::new(Cell::new(true)), disabled),
+                    auth.clone(),
+                )
+                .unwrap();
+                let (addr, shutdown) = start(router).await;
+                let reply = request(addr, "POST", "/tools/api/private", headers).await;
+                shutdown.cancel();
+                assert_eq!(reply.status, 503, "{mode}");
+                assert_eq!(reply.json()["errorCode"], "SERVER_SHUTTING_DOWN", "{mode}");
+                assert_eq!(reply.json()["retryable"], true, "{mode}");
+                assert_eq!(runs.get(), 0, "{mode}");
+                assert_eq!(auth.0.get(), 0, "{mode}");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn preserves_the_no_store_route_policy_on_authentication_rejection_before_handler_admission()
+{
+    LocalSet::new()
+        .run_until(async {
+            let runs = Rc::new(Cell::new(0));
+            let metadata = RouteMetadata {
+                no_store: true,
+                ..Default::default()
+            };
+            let router = HttpRouter::new(
+                one_route(
+                    "/api/v1/tickets",
+                    Method::GET,
+                    ok_route(metadata, runs.clone()),
+                ),
+                options(Rc::default(), false),
+                Rc::new(FixtureAuth),
+            )
+            .unwrap();
+            let (addr, shutdown) = start(router).await;
+            for authorization in [HOST, "Host: localhost\r\nAuthorization: Bearer invalid\r\n"] {
+                let reply = request(addr, "GET", "/tools/api/v1/tickets", authorization).await;
+                assert_eq!(reply.status, 401, "{authorization}");
+                assert_eq!(
+                    reply.header("cache-control"),
+                    Some("no-store"),
+                    "{authorization}"
+                );
+            }
+            shutdown.cancel();
+            assert_eq!(runs.get(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn adds_marked_response_headers_to_success_unhandled_error_and_shutdown_responses() {
+    LocalSet::new()
+        .run_until(async {
+            for (mode, disabled, headers) in [
+                ("authenticated", false, AUTHORIZED),
+                ("disabled", true, AUTHORIZED),
+                ("public", false, HOST),
+            ] {
+                let failing = Rc::new(Cell::new(false));
+                let closing = Rc::new(Cell::new(false));
+                let mut metadata = RouteMetadata {
+                    no_auth: mode == "public",
+                    ..Default::default()
+                };
+                metadata
+                    .response_headers
+                    .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+                let route = Route::new(metadata, {
+                    let failing = Rc::clone(&failing);
+                    move |_, _, _| {
+                        let failing = failing.get();
+                        async move {
+                            if failing {
+                                Err("synthetic route failure".into())
+                            } else {
+                                Ok(json_response(StatusCode::OK, &json!({"ok": true}))?)
+                            }
+                        }
+                    }
+                });
+                let router = HttpRouter::new(
+                    one_route("/shared/:token", Method::GET, route),
+                    options(closing.clone(), disabled),
+                    Rc::new(FixtureAuth),
+                )
+                .unwrap();
+                let (addr, shutdown) = start(router).await;
+                let mut replies = vec![request(addr, "GET", "/tools/shared/token", headers).await];
+                failing.set(true);
+                replies.push(request(addr, "GET", "/tools/shared/token", headers).await);
+                closing.set(true);
+                replies.push(request(addr, "GET", "/tools/shared/token", headers).await);
+                shutdown.cancel();
+
+                let statuses: Vec<_> = replies.iter().map(|reply| reply.status).collect();
+                assert_eq!(statuses, [200, 500, 503], "{mode}");
+                for reply in &replies {
+                    assert_eq!(reply.header("x-robots-tag"), Some("noindex"), "{mode}");
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn names_the_route_pattern_not_the_url_when_its_handler_holds_the_event_loop() {
+    LocalSet::new()
+        .run_until(async {
+            let tracker = Rc::new(ActivityTracker::default());
+            let stalls = Rc::new(RefCell::new(Vec::new()));
+            let stop = tracker.monitor_event_loop_stalls(
+                {
+                    let stalls = Rc::clone(&stalls);
+                    move |stall| stalls.borrow_mut().push(stall)
+                },
+                EventLoopStallOptions {
+                    interval_ms: Some(20.0),
+                    threshold_ms: Some(150.0),
+                },
+            );
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            let route = Route::new(
+                RouteMetadata {
+                    no_auth: true,
+                    ..Default::default()
+                },
+                |_, _, _| async {
+                    let until = std::time::Instant::now() + Duration::from_millis(300);
+                    while std::time::Instant::now() < until {
+                        std::hint::spin_loop();
+                    }
+                    Ok(Response::new(Some(Bytes::from_static(b"ok"))))
+                },
+            );
+            let router = HttpRouter::new(
+                one_route("/shared/:token", Method::GET, route),
+                HttpRouteOptions {
+                    base_path: String::new(),
+                    ..options(Rc::default(), false)
+                },
+                Rc::new(FixtureAuth),
+            )
+            .unwrap()
+            .with_activity_tracker(Rc::clone(&tracker));
+            let (addr, shutdown) = start(router).await;
+            let reply = exchange(addr, "GET", "/shared/synthetic-token", HOST).await;
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            stop();
+            shutdown.cancel();
+
+            assert!(reply.starts_with("HTTP/1.1 200 "), "{reply}");
+            let stalls = stalls.borrow();
+            assert_eq!(stalls.len(), 1, "{stalls:?}");
+            assert!(
+                stalls[0]
+                    .activities
+                    .contains(&"GET /shared/:token".to_owned()),
+                "{stalls:?}"
+            );
+            assert!(
+                !stalls[0].activities.join(" ").contains("synthetic-token"),
+                "{stalls:?}"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn requires_auth_for_unmarked_handlers() {
+    LocalSet::new()
+        .run_until(async {
+            let auth = Rc::new(CountingAuth(Rc::default()));
+            let router = HttpRouter::new(
+                one_route(
+                    "/api/private",
+                    Method::GET,
+                    ok_route(RouteMetadata::default(), Rc::default()),
+                ),
+                options(Rc::default(), false),
+                auth.clone(),
+            )
+            .unwrap();
+            let (addr, shutdown) = start(router).await;
+            let reply = request(addr, "GET", "/tools/api/private", AUTHORIZED).await;
+            shutdown.cancel();
+            assert_eq!(auth.0.get(), 1);
+            assert_eq!(reply.json()["ok"], true);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn bypasses_auth_for_marked_handlers() {
+    LocalSet::new()
+        .run_until(async {
+            let auth = Rc::new(CountingAuth(Rc::default()));
+            let metadata = RouteMetadata {
+                no_auth: true,
+                ..Default::default()
+            };
+            let route = Route::new(metadata, |_, _, context| async move {
+                Ok(json_response(
+                    StatusCode::OK,
+                    &json!({"ok": true, "anonymous": context.principal.is_none()}),
+                )?)
+            });
+            let router = HttpRouter::new(
+                one_route("/api/public", Method::GET, route),
+                options(Rc::default(), false),
+                auth.clone(),
+            )
+            .unwrap();
+            let (addr, shutdown) = start(router).await;
+            let reply = request(addr, "GET", "/tools/api/public", HOST).await;
+            shutdown.cancel();
+            assert_eq!(auth.0.get(), 0);
+            assert_eq!(reply.json(), json!({"ok": true, "anonymous": true}));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn redirects_the_bare_mount_without_auth_and_honors_subsequent_shutdown() {
+    LocalSet::new()
+        .run_until(async {
+            let closing = Rc::new(Cell::new(false));
+            let auth = Rc::new(CountingAuth(Rc::default()));
+            let config = HttpRouteOptions {
+                base_path: "/tools/garcon".into(),
+                ..options(closing.clone(), false)
+            };
+            let router =
+                HttpRouter::new(compose_routes::RouteMap::new(), config, auth.clone()).unwrap();
+            let (addr, shutdown) = start(router).await;
+            // The mount registers GET alone, so another method is not found.
+            assert_eq!(
+                request(addr, "POST", "/tools/garcon", HOST).await.status,
+                404
+            );
+            let redirect = request(addr, "GET", "/tools/garcon", HOST).await;
+            assert_eq!(redirect.status, 308);
+            assert_eq!(redirect.header("location"), Some("/tools/garcon/"));
+            closing.set(true);
+            let rejected = request(addr, "GET", "/tools/garcon", HOST).await;
+            shutdown.cancel();
+            assert_eq!(rejected.status, 503);
+            assert_eq!(rejected.json()["errorCode"], "SERVER_SHUTTING_DOWN");
+            assert_eq!(auth.0.get(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn bypasses_auth_for_all_handlers_when_auth_is_globally_disabled() {
+    LocalSet::new()
+        .run_until(async {
+            let auth = Rc::new(CountingAuth(Rc::default()));
+            let local = Rc::new(Cell::new(false));
+            let route = Route::new(RouteMetadata::default(), {
+                let local = Rc::clone(&local);
+                move |_, _, context| {
+                    local.set(context.principal == Some(ServerPrincipal::Local));
+                    async { Ok(json_response(StatusCode::OK, &json!({"ok": true}))?) }
+                }
+            });
+            let router = HttpRouter::new(
+                one_route("/api/private", Method::GET, route),
+                options(Rc::default(), true),
+                auth.clone(),
+            )
+            .unwrap();
+            let (addr, shutdown) = start(router).await;
+            let reply = request(addr, "GET", "/tools/api/private", HOST).await;
+            shutdown.cancel();
+            assert_eq!(auth.0.get(), 0);
+            assert_eq!(reply.json(), json!({"ok": true}));
+            assert!(local.get(), "the handler receives the local principal");
+        })
+        .await;
+}
+
+/// Requests a public JSON route that accepts `accept_encoding`.
+async fn wrapped_route_reply(config: HttpRouteOptions, accept_encoding: &str) -> Reply {
+    let router = HttpRouter::new(
+        one_route(
+            "/api/public",
+            Method::GET,
+            ok_route(
+                RouteMetadata {
+                    no_auth: true,
+                    ..Default::default()
+                },
+                Rc::default(),
+            ),
+        ),
+        config,
+        Rc::new(FixtureAuth),
+    )
+    .unwrap();
+    let (addr, shutdown) = start(router).await;
+    let reply = request(
+        addr,
+        "GET",
+        "/tools/api/public",
+        &format!("{HOST}Accept-Encoding: {accept_encoding}\r\n"),
+    )
+    .await;
+    shutdown.cancel();
+    reply
+}
+
+#[tokio::test]
+async fn compresses_wrapped_route_responses_with_accept_encoding_gzip() {
+    LocalSet::new()
+        .run_until(async {
+            let reply = wrapped_route_reply(options(Rc::default(), false), "gzip").await;
+            assert_eq!(reply.header("content-encoding"), Some("gzip"));
+            assert_eq!(reply.header("vary"), Some("Accept-Encoding"));
+            let decoded = Encoding::Gzip.decode(&reply.body).unwrap();
+            assert_eq!(json(&decoded)["ok"], true);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn compresses_wrapped_route_responses_with_accept_encoding_zstd() {
+    LocalSet::new()
+        .run_until(async {
+            let reply = wrapped_route_reply(options(Rc::default(), false), "zstd").await;
+            assert_eq!(reply.header("content-encoding"), Some("zstd"));
+            let decoded = Encoding::Zstd.decode(&reply.body).unwrap();
+            assert_eq!(json(&decoded)["ok"], true);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn compresses_wrapped_route_responses_with_accept_encoding_deflate() {
+    LocalSet::new()
+        .run_until(async {
+            let reply = wrapped_route_reply(options(Rc::default(), false), "deflate").await;
+            assert_eq!(reply.header("content-encoding"), Some("deflate"));
+            let decoded = Encoding::Deflate.decode(&reply.body).unwrap();
+            assert_eq!(json(&decoded)["ok"], true);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_compress_wrapped_route_responses_with_accept_encoding_br() {
+    LocalSet::new()
+        .run_until(async {
+            let reply = wrapped_route_reply(options(Rc::default(), false), "br").await;
+            assert_eq!(reply.header("content-encoding"), None);
+            assert_eq!(reply.header("vary"), Some("Accept-Encoding"));
+            assert_eq!(reply.json()["ok"], true);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_compress_when_http_compression_is_disabled_by_config() {
+    LocalSet::new()
+        .run_until(async {
+            let config = HttpRouteOptions {
+                compression_enabled: false,
+                ..options(Rc::default(), false)
+            };
+            let reply = wrapped_route_reply(config, "gzip").await;
+            assert_eq!(reply.header("content-encoding"), None);
+            assert_eq!(reply.header("vary"), None);
         })
         .await;
 }
