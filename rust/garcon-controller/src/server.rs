@@ -709,7 +709,10 @@ async fn bind_controller(
         &create_canvas_routes(canvases),
         features.routes(),
     ])?;
-    let cli_routes = Rc::new(HttpControllerCliRoutes::new(&routes, unported_log.clone()));
+    let cli_routes = Rc::new(
+        HttpControllerCliRoutes::new(&routes, unported_log.clone())
+            .with_workspace_writes(chats.http_workspace_writes.clone()),
+    );
     let router = HttpRouter::new(
         routes,
         HttpRouteOptions {
@@ -726,6 +729,7 @@ async fn bind_controller(
         )),
     )?
     .with_activity_tracker(activities.clone())
+    .with_workspace_writes(chats.http_workspace_writes.clone())
     .with_browser_sockets(browser_sockets.clone())
     .with_executor_sockets(executor_sockets.clone());
     // Installed before the listener binds, as in the original: remote executors are already
@@ -796,6 +800,7 @@ mod tests {
     mod stalled_handoff;
     mod storage_startup;
     mod telegram_shutdown;
+    mod workspace_write_shutdown;
 
     use std::collections::BTreeMap;
     use std::time::Duration;
@@ -1442,7 +1447,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_bounds_archive_toggles_waiting_for_a_chat_mutation() {
         use tokio::sync::oneshot;
-        use tokio::time::timeout;
+        use tokio::time::{advance, pause, resume, timeout};
 
         LocalSet::new()
             .run_until(async {
@@ -1454,6 +1459,9 @@ mod tests {
                 let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
                     .await
                     .unwrap();
+                add_chat(&controller.chats().registry(), CHAT);
+                let settings = controller.chats().settings.clone();
+                let closed = controller.resources.closed.clone();
                 let lock = controller
                     .chats()
                     .execution
@@ -1494,13 +1502,38 @@ mod tests {
                 .await
                 .unwrap();
 
-                let shutdown = timeout(Duration::from_secs(5), controller.shutdown()).await;
+                let mut shutdown = Box::pin(controller.shutdown());
+                tokio::select! {
+                    biased;
+                    _ = &mut shutdown => panic!("shutdown skipped the queued archive toggle"),
+                    () = async {
+                        while !pending.is_closed() {
+                            tokio::task::yield_now().await;
+                        }
+                    } => {}
+                }
+                pause();
+                advance(SHUTDOWN_TIMEOUT).await;
+                resume();
+                let shutdown = tokio::select! {
+                    biased;
+                    result = &mut shutdown => result,
+                    () = async {
+                        while !closed.borrow().contains(&"chats") {
+                            tokio::task::yield_now().await;
+                        }
+                        tokio::task::yield_now().await;
+                    } => {
+                        assert!(pending.is_empty(), "the archive request still waits for the chat lock");
+                        shutdown.await
+                    }
+                };
                 release.send(()).unwrap();
                 holder.await.unwrap();
-                pending.wait().await;
-                let error = shutdown.expect("archive toggle blocked shutdown").unwrap_err();
+                let error = shutdown.unwrap_err();
                 assert!(!workspace_lock.exists());
-                assert!(pending.is_closed());
+                assert!(pending.is_empty());
+                assert!(!settings.is_archived(CHAT));
                 assert_eq!(error.to_string(), "server: shutdown background phases timed out");
             })
             .await;
