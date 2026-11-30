@@ -123,7 +123,7 @@
             "messages": [
               {
                 "message": {
-                  "command": "printf %s SCRIPTED_CODEX_ESCALATE_FIRST_{{marker}} > '/work/garcon/agent-pi/src/integration-tests/.scripted-codex-{{uuid}}' && cat '/work/garcon/agent-pi/src/integration-tests/.scripted-codex-{{uuid}}'",
+                  "command": "printf %s SCRIPTED_CODEX_ESCALATE_FIRST_{{marker}} > '{{fixtureRoot1}}' && cat '{{fixtureRoot1}}'",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_escalated",
                   "type": "bash-tool-use"
@@ -1135,7 +1135,7 @@
             "messages": [
               {
                 "message": {
-                  "command": "printf %s SCRIPTED_CODEX_SANDBOX_RETRY_{{marker}} > '/home/build/.scripted-codex-{{uuid}}' && cat '/home/build/.scripted-codex-{{uuid}}'",
+                  "command": "printf %s SCRIPTED_CODEX_SANDBOX_RETRY_{{marker}} > '{{fixtureRoot1}}' && cat '{{fixtureRoot1}}'",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_escalated_retry",
                   "type": "bash-tool-use"
