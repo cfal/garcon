@@ -5,6 +5,7 @@ use std::io::{self, ErrorKind};
 use std::rc::Rc;
 
 use async_trait::async_trait;
+use garcon_base::abort_signal::AbortSignal;
 use garcon_base::errors::ErrorInput;
 use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::log::{Logger, create_logger};
@@ -510,10 +511,11 @@ impl GitRuntimeState {
     ) -> ExecutorResult<R> {
         let mut options = options.unwrap_or_default();
         let caller = options.signal.take();
-        options.signal = Some(signal.clone());
+        let scope_signal = AbortSignal::from_token(signal.clone());
         let pending = with_git_operation_with_environment(
             &self.boundary.base,
-            Some(options.clone()),
+            Some(&scope_signal),
+            options.timeout_ms,
             mutation,
             self.configuration.child_environment.clone(),
             |operation_signal| {
