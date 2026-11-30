@@ -9,7 +9,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | --- | ---: | --- | --- |
 | server/controller/agents/__tests__/agent-handoff-service.test.js | 35 | unreviewed |  |
 | server/controller/agents/__tests__/agent-start-selection-service.test.js | 11 | tests | `tests/agent_start_selection.rs` replays selection tuples and inherited canonical model rejection, with direct tests for executor/agent overrides, omitted and invalid route fields, removed providers, untouched input, and owner-bound settings and reasoning fallback. |
-| server/controller/agents/__tests__/agents-run-single-query.test.js | 6 | unreviewed |  |
+| server/controller/agents/__tests__/agents-run-single-query.test.js | 6 | tests | All six titles in `tests/adoption_adapters/single_query.rs`, including incomplete routing refusal, scoped endpoint validation without credentials, owner-bound settings, and cancellation without filesystem context. |
 | server/controller/agents/__tests__/architecture-boundaries.test.js | 11 | unreviewed |  |
 | server/controller/agents/__tests__/catalog-service.test.js | 1 | recording | `tests/cases/agent-model-catalog`, `catalogServiceTrace#0`: projected capabilities, modes, settings descriptors and defaults, model discovery, and generation metadata. |
 | server/controller/agents/__tests__/event-bus.test.js | 9 | tests | `tests/agent_registry_leaves.rs::agent_registry_leaves_recordings` replays conflict/snapshot isolation, stale terminals, and session publication without a turn despite a failed listener. The three direct tests in `tests/agent_registry_leaves.rs` pin one-shot unpersisted failure, steerable fan-out, successful terminal delivery and clearance, and failed delivery after scheduler settlement despite a failed listener. |
