@@ -89,6 +89,33 @@ async fn caught_up_replay_returns_an_empty_append_at_the_same_cursor() {
 }
 
 #[tokio::test]
+async fn replay_rejects_a_missing_page_below_the_committed_watermark() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    initialize(&store, CHAT_ID, VIEW, &[notice("first"), notice("second")]);
+    let view = transcript_view_id(VIEW).unwrap();
+    let db = Connection::open(root.path().join(CHAT_ID).join("ledger.sqlite")).unwrap();
+    assert_eq!(
+        db.execute(
+            "DELETE FROM transcript_rows WHERE view_id = ? AND ordinal = 2",
+            [VIEW],
+        )
+        .unwrap(),
+        1,
+    );
+    assert_eq!(store.high_watermark(CHAT_ID).unwrap().ordinal, 2);
+
+    let error = reader(&store)
+        .replay(CHAT_ID, &view, Number(1.0), Some(Number(2.0)), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Transcript replay page did not advance its cursor"
+    );
+}
+
+#[tokio::test]
 async fn replay_rejects_invalid_cursors_and_watermarks_before_reading_rows() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());

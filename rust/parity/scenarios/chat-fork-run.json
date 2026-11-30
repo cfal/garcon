@@ -159,6 +159,7 @@
       "http": {
         "method": "POST",
         "path": "/api/v1/chats/fork-run",
+        "waitForModelRequest": true,
         "json": {
           "sourceChatId": "1000000000000001",
           "chatId": "1000000000000003",

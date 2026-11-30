@@ -255,7 +255,7 @@ async fn assert_http_permission_matrix(f: &Fixture) {
     }
 }
 
-async fn enable_search_and_wait_for_the_index(f: &Fixture, browser: &mut Browser) {
+pub(super) async fn enable_search_and_wait_for_the_index(f: &Fixture, browser: &mut Browser) {
     let (status, _, body) = request_response_at(
         &f.controller,
         "PUT",

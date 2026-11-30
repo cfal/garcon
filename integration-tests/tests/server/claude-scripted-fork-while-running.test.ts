@@ -1,12 +1,13 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { writeFile } from 'node:fs/promises';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { messagesOfType, userContents } from '../../support/chat-assertions.js';
+import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import {
   claudeText,
   claudeToolUse,
 } from '../../support/fake-claude-model.js';
 import {
+  expectTranscriptNotYetPersisted,
   forkAtMessageWhenPersisted,
   forkWhenTranscriptPersists,
 } from '../../support/fork-test-support.js';
@@ -21,6 +22,8 @@ import {
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
+import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   startScriptedClaudeTestEnvironment,
   type ScriptedClaudeTestEnvironment,
@@ -37,12 +40,73 @@ describe('scripted Claude fork while running', () => {
     environment?.dispose();
   });
 
+  afterEach(() => {
+    environment?.model.reset();
+  });
+
+  test('[TLV5-FORK.01-CLAUDE-SCRIPTED-01] refuses a missing exact native anchor without falling back to an older row', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    const prompt = 'SCRIPTED_CLAUDE_FORK_EXACT_ANCHOR_PROMPT';
+    const reply = 'SCRIPTED_CLAUDE_FORK_EXACT_ANCHOR_REPLY';
+    const modelCursor = model.markRequests();
+    model.scriptTurn([claudeText(reply)]);
+
+    await withIntegrationFixture('claude-scripted-exact-fork-anchor', async (fixture) => {
+      const { client, dirs, executionDirs } = fixture;
+      const sourceChatId = fixture.newChatId();
+      const cursor = client.markEvents();
+      const turn = await client.startChat(liveClaudeStartRequest({
+        chatId: sourceChatId, projectPath: executionDirs.project, command: prompt,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({ fixture, chatId: sourceChatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+      const source = await client.getMessages(sourceChatId);
+      const anchor = source.messages.find(({ message }) =>
+        message.type === 'assistant-message' && message.content === reply);
+      if (!anchor) throw new Error('The pinned Claude reply was not committed.');
+      const binding = await waitForPersistedNativeSession({ directories: dirs, chatId: sourceChatId, agentId: 'claude' });
+      const path = binding.nativeSession?.value.path;
+      if (typeof path !== 'string') throw new Error('Claude did not establish a native history file.');
+
+      let complete = '';
+      await fixture.restartGarcon({ beforeStart: async () => {
+        complete = await readFile(path, 'utf8');
+        const lines = complete.split('\n');
+        const replyLine = lines.findIndex((line) => line.includes(reply));
+        expect(replyLine).toBeGreaterThan(0);
+        const prefix = lines.slice(0, replyLine).join('\n') + '\n';
+        expect(prefix).toContain(prompt);
+        await writeFile(path, prefix, 'utf8');
+      } });
+
+      const chatId = fixture.newChatId();
+      const request = { sourceChatId, chatId, transcriptViewId: source.transcriptViewId, upToOrdinal: anchor.ordinal };
+      try {
+        await expectTranscriptNotYetPersisted(fixture.client.forkChat(request));
+        expect(await rejectionOf(fixture.client.getMessages(chatId))).toMatchObject({ status: 404 });
+        const unchanged = await fixture.client.getMessages(sourceChatId);
+        expect(unchanged.transcriptViewId).toBe(source.transcriptViewId);
+        expect(unchanged.messages).toEqual(source.messages);
+      } finally {
+        await writeFile(path, complete, 'utf8');
+      }
+      await fixture.client.forkChat(request);
+      const child = await fixture.client.getMessages(chatId);
+      expect(userContents(child.messages)).toEqual([prompt]);
+      expect(assistantContents(child.messages)).toEqual([reply]);
+      expect(model.requestsSince(modelCursor)).toHaveLength(1);
+      model.assertSettled();
+    }, { serverEnvironment });
+  }, 60_000);
+
   test('forks streamed ledger points during a gated turn and after settlement', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
     const testEnvironment = environment;
     const prompt = `SCRIPTED_CLAUDE_FORK_PROMPT_${crypto.randomUUID().replaceAll('-', '')}`;
     const reply = `SCRIPTED_CLAUDE_FORK_REPLY_${crypto.randomUUID().replaceAll('-', '')}`;
     const command = 'while [ ! -f fork-release ]; do sleep 0.05; done';
+    const modelCursor = testEnvironment.model.markRequests();
     testEnvironment.model.scriptTurn([
       claudeToolUse('toolu_scripted_sleep', 'Bash', { command }),
     ]);
@@ -62,7 +126,7 @@ describe('scripted Claude fork while running', () => {
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
       const streamedBash = await waitForBash(fixture, sourceChatId, command);
-      expect(testEnvironment.model.requests()).toHaveLength(1);
+      expect(testEnvironment.model.requestsSince(modelCursor)).toHaveLength(1);
 
       const wholeForkId = fixture.newChatId();
       const streamedForkId = fixture.newChatId();
@@ -80,7 +144,7 @@ describe('scripted Claude fork while running', () => {
           .some((message) => message.command === command)).toBe(true);
         expect(messagesOfType(streamedFork.messages, 'assistant-message')
           .some((message) => message.content.includes(reply))).toBe(false);
-        expect(testEnvironment.model.requests()).toHaveLength(1);
+        expect(testEnvironment.model.requestsSince(modelCursor)).toHaveLength(1);
       } finally {
         await writeFile(join(fixture.dirs.project, 'fork-release'), 'release', 'utf8');
       }
