@@ -177,7 +177,8 @@ impl Local {
                 .then(|| provider.clone() as Rc<dyn AgentEndpoints>),
             single_query: None,
             legacy_history_import: Some(provider.clone()),
-            native_history_import: Some(provider.clone()),
+            native_history_import: (!provider.native_history_disabled.get())
+                .then(|| provider.clone() as Rc<dyn AgentHistoryImport>),
             native_activity: Some(provider.clone()),
             native_sessions: None,
             configuration_validation: Some(provider.clone()),
@@ -375,6 +376,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) start_count: Cell<usize>,
     pub(super) resumed: RefCell<Vec<String>>,
     pub(super) history: RefCell<Vec<AgentImportedTranscriptRow>>,
+    pub(super) native_history_disabled: Cell<bool>,
     pub(super) import_failure: Cell<Option<&'static str>>,
     pub(super) import_trailing_failure: Cell<Option<&'static str>>,
     pub(super) import_barrier: Cell<Option<Barrier>>,
