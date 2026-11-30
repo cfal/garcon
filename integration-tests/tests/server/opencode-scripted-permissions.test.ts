@@ -30,10 +30,9 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 // blockers while manualBypass remains automatic only for ordinary tool approval.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
-const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
 const PERMISSION_OCCURRENCE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-describeOnLinux('scripted OpenCode permissions', () => {
+describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', () => {
   beforeEach(() => {
     environment = startScriptedOpenCodeTestEnvironment();
   });

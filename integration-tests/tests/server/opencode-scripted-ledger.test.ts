@@ -1,11 +1,12 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { ChatMessagesMessage, ChatOperationalNoticeMessage } from '../../../common/ws-events.js';
+import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../server/controller/ledger/native-activity.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
-import { reloadFromNativeHistory, waitForVisibleResponse } from '../../support/live-agent.js';
+import { LIVE_TURN_TIMEOUT_MS, reloadFromNativeHistory, waitForVisibleResponse } from '../../support/live-agent.js';
 import type { OpenCodeRequestObservation } from '../../support/opencode-process-supervisor.js';
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import {
@@ -349,6 +350,97 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       expect(userContents(reloaded.messages)).toEqual([first, middle, last]);
       expect(assistantContents(reloaded.messages)).toEqual([firstReply, middleReply, currentEdit]);
       expect((await openCodeNativeSession(fixture, chatId)).agentSessionId).toBe(current.agentSessionId);
+    });
+  }, 120_000);
+
+  test('[TLV5-A01-OPENCODE-SCRIPTED-01] [TLV5-L09.05-OPENCODE-SCRIPTED-01] warns after a crash before publishing a persisted reply and only imports it on Reload', async () => {
+    await withLedgerFixture('opencode-crash-after-native-persist', async (fixture, { model }) => {
+      const chatId = fixture.newChatId();
+      const firstInput = 'Synthetic baseline input before controller crash';
+      const firstReply = 'Synthetic baseline reply before controller crash';
+      const lostInput = 'Synthetic next input before controller crash';
+      const lostReply = 'SYNTHETIC_PERSISTED_BUT_UNPUBLISHED_OPENCODE_REPLY';
+      model.scriptTurn([chatCompletionsText(firstReply)]);
+      const cursor = fixture.client.markEvents();
+      const start = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: firstInput,
+      }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: start.turnId, marker: firstReply, afterIndex: cursor });
+      const baseline = await fixture.client.getMessages(chatId);
+      const baselineReply = baseline.messages.find(({ message }) => message.type === 'assistant-message');
+      if (!baselineReply) throw new Error('No persisted baseline reply.');
+      const native = await openCodeNativeSession(fixture, chatId);
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      const connection = await transport.activeGlobalConnectionId();
+      await transport.holdGlobalStreamThroughMarkers(connection, lostReply, lostReply);
+      model.scriptTurn([chatCompletionsText(lostReply)]);
+      const resume = scriptedOpenCodeRunRequest({ chatId, command: lostInput });
+      await fixture.client.runChat(resume);
+      await transport.waitForStartMarkerHeld(connection);
+
+      const persistedReply = () => {
+        const rows = readOpenCodeSessionRows(native);
+        const part = rows.parts.find(({ data }) => data.text === lostReply);
+        return rows.messages.find(({ id, data }) => id === part?.message_id && data.role === 'assistant');
+      };
+      const until = Date.now() + LIVE_TURN_TIMEOUT_MS;
+      while (!persistedReply() && Date.now() < until) await Bun.sleep(25);
+      expect(persistedReply()?.time_created ?? 0).toBeGreaterThan(Date.parse(baselineReply.message.timestamp));
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      const before = probeTranscriptLedger(ledger);
+      expect(before.at(-1)).toMatchObject({ kind: 'user-input', clientMessageId: resume.clientMessageId });
+      expect(before.filter(({ kind }) => kind === 'run-ended')).toHaveLength(1);
+      expect(JSON.stringify(before)).not.toContain(lostReply);
+      const beforePage = await fixture.client.getMessages(chatId);
+      expect(beforePage.resendCandidates).toEqual([]);
+      const restoredPage = {
+        ...beforePage,
+        resendCandidates: [{ ordinal: before.at(-1)!.ordinal, content: lostInput, attachmentNames: [] }],
+      };
+
+      const supervisors = await readExecutionSupervisorStates(fixture);
+      expect(supervisors).toHaveLength(1);
+      await fixture.crashAndRestartGarcon({ beforeStart: () => waitForSupervisorExit(supervisors) });
+      expect(await openCodeNativeSession(fixture, chatId)).toEqual(native);
+      expect(persistedReply()).toBeDefined();
+      expect(probeTranscriptLedger(ledger)).toEqual(before);
+      const { client } = fixture;
+      expect(await client.getMessages(chatId)).toEqual(restoredPage);
+      const waitForWarning = async (afterIndex: number) => {
+        const { timestamp, ...notice } = await client.waitForEvent(
+          (event): event is ChatOperationalNoticeMessage => event.type === 'chat-operational-notice' && event.chatId === chatId,
+          'fixed native drift warning for withheld OpenCode output', { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+        );
+        expect(Number.isFinite(Date.parse(timestamp))).toBe(true);
+        expect(notice).toEqual({
+          type: 'chat-operational-notice', chatId, noticeType: 'warning', content: NATIVE_TRANSCRIPT_DRIFT_NOTICE,
+          detail: { type: 'native-transcript-drift' },
+        });
+      };
+      const firstCheck = client.markEvents();
+      expect(await client.getMessages(chatId, { purpose: 'activation' })).toEqual(restoredPage);
+      await waitForWarning(firstCheck);
+
+      const restarted = OpenCodeTransportController.forFixture(fixture);
+      const historyPath = `/session/${native.agentSessionId}/message`;
+      await restarted.holdNextResponse(historyPath);
+      const secondCheck = client.markEvents();
+      expect(await client.getMessages(chatId, { purpose: 'activation' })).toEqual(restoredPage);
+      const response = await restarted.waitForResponseHeld(historyPath);
+      expect(probeTranscriptLedger(ledger)).toEqual(before);
+      await restarted.releaseResponse(response);
+      await waitForWarning(secondCheck);
+      expect(probeTranscriptLedger(ledger)).toEqual(before);
+      expect(await client.getMessages(chatId)).toEqual(restoredPage);
+
+      await reloadFromNativeHistory(fixture, chatId);
+      const reloaded = await client.getMessages(chatId);
+      expect(reloaded.transcriptViewId).not.toBe(beforePage.transcriptViewId);
+      expect(userContents(reloaded.messages)).toEqual([firstInput, lostInput]);
+      expect(assistantContents(reloaded.messages)).toEqual([firstReply, lostReply]);
+      expect(client.eventsSince(firstCheck).filter((event) =>
+        event.type === 'chat-operational-notice' && event.chatId === chatId)).toHaveLength(2);
+      expect(model.requests()).toHaveLength(2);
     });
   }, 120_000);
 });
