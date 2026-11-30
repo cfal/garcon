@@ -147,6 +147,9 @@ if (prompt === 'first') {
 } else if (prompt === 'factory resume') {
   send({ type: 'message', role: 'assistant', text: 'hidden reasoning</think>factory reply', timestamp });
   send({ type: 'completion', finalText: 'hidden reasoning</think>Final A.\n\nFinal B.' });
+} else if (prompt === 'factory resume then exit') {
+  send({ type: 'message', role: 'assistant', text: output, timestamp });
+  process.exit(7);
 } else {
   send({ type: 'tool_call', toolName: 'LS', id: 'tool', parameters: { path: '.' } });
   send({ type: 'tool_result', id: 'tool', value: { files: ['fixture'] }, isError: false });
