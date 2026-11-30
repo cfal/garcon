@@ -54,6 +54,7 @@ mod tests {
     #[cfg(unix)]
     mod git_routing;
     mod git_workbench;
+    mod public_shares;
     mod validate_start;
 
     use std::{collections::BTreeMap, net::SocketAddr, path::Path, time::Duration};
