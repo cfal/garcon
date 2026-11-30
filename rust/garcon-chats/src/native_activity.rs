@@ -302,6 +302,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::store::ChatRegistryPatch;
 
     const CHAT: &str = "1000000000000001";
     const AT: &str = "2026-11-28T10:00:00.000Z";
@@ -348,6 +349,7 @@ mod tests {
     struct Fixture {
         _temporary: tempfile::TempDir,
         service: NativeTranscriptActivity,
+        registry: Rc<ChatRegistry>,
         binding: Rc<RefCell<NativeActivityBinding>>,
         owns_execution: Rc<Cell<bool>>,
         probes: mpsc::UnboundedReceiver<ProbeRequest>,
@@ -386,13 +388,13 @@ mod tests {
         let (send, probes) = mpsc::unbounded_channel();
         let probe: Rc<dyn AgentNativeActivityProbe> = Rc::new(Probe(send));
         let service = NativeTranscriptActivity::new(NativeTranscriptActivityOptions {
-            registry,
+            registry: registry.clone(),
             read_binding: {
                 let binding = binding.clone();
                 Rc::new(move |_| Ok(Some(binding.borrow().clone())))
             },
             probe_for: Rc::new(move |agent, executor| {
-                assert_eq!(agent, "shell");
+                assert!(matches!(agent, "shell" | "pi"));
                 assert!(executor.is_none());
                 Some(probe.clone())
             }),
@@ -414,6 +416,7 @@ mod tests {
         Fixture {
             _temporary: directory,
             service,
+            registry,
             binding,
             owns_execution,
             probes,
@@ -448,6 +451,81 @@ mod tests {
         tasks.await;
         assert_eq!(*fixture.notices.borrow(), [NATIVE_TRANSCRIPT_DRIFT_NOTICE]);
         assert!(fixture.service.0.pending.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn tlv5_l09_04_supersedes_and_fences_every_changed_eligibility_dimension() {
+        type Change = (&'static str, fn(&Fixture));
+        let changes: [Change; 6] = [
+            ("view", |f| {
+                f.binding.borrow_mut().view_id = transcript_view_id("replacement-view").unwrap();
+            }),
+            ("agent", |f| {
+                f.registry
+                    .update_chat(
+                        CHAT,
+                        ChatRegistryPatch {
+                            agent_id: Some("pi".into()),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                    .unwrap();
+            }),
+            ("session ordinal", |f| {
+                f.binding.borrow_mut().session_ordinal += 1
+            }),
+            ("native reference", |f| {
+                f.binding.borrow_mut().native_session.value = json!({"id":"replacement"}).into();
+            }),
+            ("provider ordinal at the same timestamp", |f| {
+                f.binding.borrow_mut().provider_ordinal += 1;
+            }),
+            ("provider timestamp at the same ordinal", |f| {
+                f.binding.borrow_mut().provider_at = LATER.into();
+            }),
+        ];
+        const NEWER: &str = "2026-11-28T10:00:00.002Z";
+
+        for (dimension, change) in changes {
+            for supersede in [false, true] {
+                let mut f = fixture().await;
+                let tasks = LocalSet::new();
+                tasks
+                    .run_until(async {
+                        f.service.request_activation_check(CHAT);
+                        let mut stale = f.probes.recv().await.unwrap();
+                        change(&f);
+                        if supersede {
+                            f.service.request_activation_check(CHAT);
+                            assert!(stale.cancellation.is_cancelled(), "{dimension}");
+                            let replacement = f.probes.recv().await.unwrap();
+                            stale.answer.closed().await;
+                            assert!(f.notices.borrow().is_empty(), "{dimension}");
+                            f.service.request_activation_check(CHAT);
+                            assert_eq!(f.service.0.pending.borrow().len(), 1, "{dimension}");
+                            assert!(!replacement.cancellation.is_cancelled(), "{dimension}");
+                            replacement.finish(NEWER);
+                        } else {
+                            assert!(!stale.cancellation.is_cancelled(), "{dimension}");
+                            stale.finish(NEWER);
+                        }
+                        f.registry.flush().await.unwrap();
+                    })
+                    .await;
+                tasks.await;
+                assert!(
+                    f.probes.try_recv().is_err(),
+                    "{dimension}: duplicate attempt"
+                );
+                assert_eq!(
+                    f.notices.borrow().len(),
+                    usize::from(supersede),
+                    "{dimension}"
+                );
+                assert!(f.service.0.pending.borrow().is_empty(), "{dimension}");
+            }
+        }
     }
 
     #[tokio::test]
