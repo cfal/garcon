@@ -24,6 +24,7 @@ use tokio::{
     process::{Child, Command},
     sync::oneshot,
     task::spawn_local,
+    time::{Sleep, sleep},
 };
 use tokio_util::task::TaskTracker;
 
@@ -32,6 +33,8 @@ use super::jsonc::{self, ParseOptions};
 use super::sdk_client::OpenCodeSdkClient;
 use super::session_identity_plugin::resolve_session_identity_plugin_url;
 use crate::js::{AbortSignal, error, is_js_whitespace, shared_error};
+
+const PROCESS_STOP_GRACE: Duration = Duration::from_millis(500);
 
 // The environment a child receives: every variable of the parent. A variable
 // the parent lists without a value is absent there, and one it lists as
@@ -263,9 +266,10 @@ async fn create_open_code_instance_at(
             drop(stdout);
             drop(stderr);
             if matches!(stopping, Ok(None)) {
+                let escalation = sleep(PROCESS_STOP_GRACE);
                 spawn_local(async move {
                     let _lifetime = lifetime;
-                    let _ = wait_after_process_stop(&mut child).await;
+                    let _ = wait_after_process_stop(&mut child, escalation).await;
                 });
             }
             return Err(failure);
@@ -408,7 +412,7 @@ async fn observe_process<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
                 drop(stderr);
                 break match stopping {
                     Ok(Some(exit)) => Ok(exit),
-                    Ok(None) => wait_after_process_stop(&mut child).await,
+                    Ok(None) => wait_after_process_stop(&mut child, sleep(PROCESS_STOP_GRACE)).await,
                     Err(failure) => Err(failure),
                 };
             }
@@ -440,11 +444,11 @@ fn request_process_stop(child: &mut Child) -> io::Result<Option<ExitStatus>> {
     Ok(None)
 }
 
-async fn wait_after_process_stop(child: &mut Child) -> io::Result<ExitStatus> {
+async fn wait_after_process_stop(child: &mut Child, escalation: Sleep) -> io::Result<ExitStatus> {
     tokio::select! {
         biased;
         exit = child.wait() => exit,
-        () = tokio::time::sleep(Duration::from_millis(500)) => {
+        () = escalation => {
             child.start_kill()?;
             child.wait().await
         }

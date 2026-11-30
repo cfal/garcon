@@ -335,7 +335,7 @@ impl OpenCodeRuntime {
         let mut source_retired = false;
         let result: ExecutorResult<()> = async {
             let client = request.client.clone();
-            let result = self.run_turn_request(request).await?;
+            let result = await_promise(self.run_turn_request(request)).await?;
             self.await_event_barrier(
                 client,
                 scope.directory,

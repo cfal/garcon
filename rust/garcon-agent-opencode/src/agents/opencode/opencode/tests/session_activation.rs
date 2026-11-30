@@ -12,7 +12,7 @@ use tokio::{sync::oneshot, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    abort::{HeldReply, Published, called, calls, next_request, wait_for},
+    abort::{HeldReply, Published, called, calls, completion, next_request, response, wait_for},
     *,
 };
 
@@ -131,6 +131,72 @@ async fn activates_after_admission_and_before_prompt_dispatch() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn start_dispatches_a_held_prompt_before_returning_the_session() {
+    LocalSet::new()
+        .run_until(async {
+            let (starting, created) = starting(InstanceFixture::new(true), &Rc::default(), None);
+            let Starting {
+                instance,
+                runtime,
+                request,
+                prompt: _prompt,
+                ..
+            } = starting;
+            created.send(json!({"id": "session-1"})).unwrap();
+
+            assert_eq!(runtime.start_session(request).await.unwrap(), "session-1");
+            assert_eq!(
+                called(&[&instance.client], OpenCodeRequest::SessionPrompt),
+                1
+            );
+            assert!(
+                !runtime.endpoint.idle(),
+                "the held prompt owns the request lease"
+            );
+
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_immediately_answered_prompt_completes_after_the_start_returns() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            instance.client.prompt.replace(Some(response(&completion(
+                "assistant-a",
+                "user-a",
+                None,
+            ))));
+            let runtime = runtime(&[&instance]);
+            let published = Published::default();
+
+            runtime
+                .start_session(published.start("run-a"))
+                .await
+                .unwrap();
+
+            assert_eq!(
+                called(&[&instance.client], OpenCodeRequest::SessionPrompt),
+                1
+            );
+            assert!(
+                !runtime.routes.idle(),
+                "the completion waits at the prompt request await"
+            );
+            assert!(runtime.is_running("new-session"));
+            published.assert_empty();
+
+            wait_for(|| runtime.routes.idle()).await;
+            assert!(!runtime.is_running("new-session"));
+            published.assert_finished_without_final_response("run-a");
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn deletes_the_unannounced_session_when_start_fails_before_activation() {
     LocalSet::new()
         .run_until(async {
@@ -162,6 +228,25 @@ async fn deletes_the_unannounced_session_when_start_fails_before_activation() {
             let deleted = calls(&[client]).remove(1).1;
             assert_eq!(deleted["sessionID"], "session-1");
             runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_does_not_close_the_client_inline_when_native_work_is_empty() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            runtime.get_client().await.unwrap();
+
+            let shutdown = runtime.shutdown();
+            assert_eq!(instance.closed.get(), 0);
+            assert!(runtime.get_client_if_initialized().is_some());
+
+            shutdown.await;
+            assert_eq!(instance.closed.get(), 1);
+            assert!(runtime.get_client_if_initialized().is_none());
         })
         .await;
 }

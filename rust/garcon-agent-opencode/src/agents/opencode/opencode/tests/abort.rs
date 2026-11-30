@@ -487,6 +487,53 @@ async fn does_not_report_the_aborted_first_prompt_as_a_provider_failure() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_abort_refused_by_availability_settles_after_its_pending_entry_is_registered() {
+    LocalSet::new()
+        .run_until(async {
+            let mut instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            let _prompt = HeldReply::install(&instance.client.prompt_reply);
+            let published = Published::default();
+            runtime
+                .start_session(published.start("run-a"))
+                .await
+                .unwrap();
+            next_request(&mut instance, OpenCodeRequest::SessionCreate).await;
+            next_prompt(&mut instance).await;
+            runtime.mark_temporarily_unavailable("request timed out".to_owned(), None);
+
+            let mut stopping = runtime.abort(SESSION);
+            assert!(
+                futures::poll!(&mut stopping).is_pending(),
+                "the refusal continues after the client await"
+            );
+            assert_eq!(
+                runtime.pending_session_aborts.borrow().len(),
+                1,
+                "the pending abort is registered before it settles"
+            );
+
+            assert!(!stopping.await);
+            assert!(
+                runtime.pending_session_aborts.borrow().is_empty(),
+                "a settled abort does not stay registered"
+            );
+            assert_eq!(
+                runtime.session(SESSION).unwrap().borrow().aborting,
+                Some(false)
+            );
+            assert!(runtime.is_running(SESSION));
+            assert_eq!(
+                called(&[&instance.client], OpenCodeRequest::SessionAbort),
+                0
+            );
+            published.assert_no_terminal();
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn does_not_relabel_a_late_aborted_prompt_failure_as_its_successor() {
     LocalSet::new()
         .run_until(async {
