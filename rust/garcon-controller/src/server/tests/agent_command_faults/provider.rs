@@ -376,6 +376,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) resumed: RefCell<Vec<String>>,
     pub(super) history: RefCell<Vec<AgentImportedTranscriptRow>>,
     pub(super) import_failure: Cell<Option<&'static str>>,
+    pub(super) import_trailing_failure: Cell<Option<&'static str>>,
     pub(super) import_barrier: Cell<Option<Barrier>>,
     pub(super) before_resume: Cell<Option<ResumeObserver>>,
     pub(super) before_configuration: Cell<Option<ConfigurationObserver>>,
@@ -384,6 +385,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) resume_barrier: Cell<Option<Barrier>>,
     pub(super) resume_admission_barrier: Cell<Option<Barrier>>,
     pub(super) native_at: Cell<Option<&'static str>>,
+    pub(super) native_probe_result: Cell<Option<ExecutorResult<AgentNativeActivityResult>>>,
     pub(super) probed: Notify,
 }
 
@@ -730,6 +732,7 @@ impl AgentHistoryImport for Provider {
     ) -> AgentHistoryStream<'_> {
         let barrier = self.import_barrier.take();
         let failure = self.import_failure.take();
+        let trailing_failure = self.import_trailing_failure.take();
         let rows = self.history.borrow().clone();
         stream::once(async move {
             if let Some((entered, release)) = barrier {
@@ -741,6 +744,7 @@ impl AgentHistoryImport for Provider {
             }
             Ok(rows)
         })
+        .chain(stream::iter(trailing_failure.map(|error| Err(error.into()))))
         .boxed_local()
     }
 }
@@ -880,6 +884,9 @@ impl AgentNativeActivityProbe for Provider {
         _: CancellationToken,
     ) -> ExecutorResult<AgentNativeActivityResult> {
         self.probed.notify_one();
+        if let Some(result) = self.native_probe_result.take() {
+            return result;
+        }
         Ok(AgentNativeActivityResult::Ready {
             value: AgentNativeActivity {
                 last_entry_at: self.native_at.get().map(str::to_owned),

@@ -39,14 +39,15 @@ impl Browser {
 
     pub(super) async fn send(&mut self, value: Value) {
         let payload = serde_json::to_vec(&value).unwrap();
+        let len = u16::try_from(payload.len()).unwrap();
         let mask = [1, 2, 3, 4];
-        let mut frame = vec![0x81];
-        if payload.len() < 126 {
-            frame.push(0x80 | payload.len() as u8);
+        let mut frame = if len < 126 {
+            vec![0x81, 0x80 | len as u8]
         } else {
-            frame.push(0x80 | 126);
-            frame.extend(u16::try_from(payload.len()).unwrap().to_be_bytes());
-        }
+            let mut header = vec![0x81, 0x80 | 126];
+            header.extend(len.to_be_bytes());
+            header
+        };
         frame.extend(mask);
         frame.extend(
             payload
