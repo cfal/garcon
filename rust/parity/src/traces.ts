@@ -1,9 +1,10 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { ChatOrderProjection, legacyChatOrderTypes, orderFreeFrame, type ChatOrder } from './chat-order.js';
+import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { ChatOrderProjection, PROJECTION_VERSION, legacyChatOrderTypes, orderFreeFrame, type ChatOrder } from './chat-order.js';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import { NoticeRows } from './notice-order.js';
 import { receiveEvent, replyTypes, type ReceiveEvent } from './receive-order.js';
+import type { Lane } from './suite-lanes.js';
 import { terminalStreamProjections } from './terminal-trace.js';
 import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
@@ -13,7 +14,9 @@ type Tests = Record<string, Json>;
 export type Traces = Map<string, Tests>;
 type Streams = { http: Json[]; replies: Json[]; broadcasts: Record<string, Json[]> };
 type Order = Record<string, Array<{ type: string }>>;
+// The projection stamps what it produces, so a golden written from it names the projection that recorded it.
 type BroadcastStreams = {
+  projection: number;
   broadcasts: Record<string, Record<string, Json[]>>;
   broadcastOrder: Record<string, Order>;
   chatOrder: ChatOrder;
@@ -33,7 +36,8 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
   const terminalProjections = broadcastsOnly ? terminalStreamProjections(records) : undefined;
   for (const [index, { test, stream, group, socket, request, contractIds, afterControllerRestart, value }] of records.entries()) {
     const streams = tests.get(test) ?? (broadcastsOnly
-      ? { broadcasts: {}, broadcastOrder: {}, chatOrder: {}, replyPayloads: {}, receiveOrder: {} } : { http: [], replies: [], broadcasts: {} });
+      ? { projection: PROJECTION_VERSION, broadcasts: {}, broadcastOrder: {}, chatOrder: {}, replyPayloads: {}, receiveOrder: {} }
+      : { http: [], replies: [], broadcasts: {} });
     tests.set(test, streams);
     const socketId = String(socket ?? 1);
     const project = (chat: string | null, type: string, request?: string) => {
@@ -301,7 +305,8 @@ export function mergeTraces(runs: [Traces, Traces, ...Traces[]], exclusions: rea
       const paths = declarations.paths.get(test);
       // Recording the legacy streams does not opt a title into either additional projection.
       const samples = sampleTests.map((sample) =>
-        withoutPaths(withoutFields(Object.hasOwn(sample, test) ? sample[test] : undefined, ['receiveOrder', 'chatOrder', 'replyPayloads']), paths));
+        withoutPaths(withoutFields(Object.hasOwn(sample, test) ? sample[test] : undefined,
+          ['receiveOrder', 'chatOrder', 'replyPayloads', 'projection']), paths));
       const streams = stableStreams(samples, declarations.groups, (difference) => unstableBroadcasts.push({ suite, test, difference }));
       const difference = differing(streams.values);
       if (difference) {
@@ -320,12 +325,74 @@ export function mergeTraces(runs: [Traces, Traces, ...Traces[]], exclusions: rea
   return { golden, problems, noise, unstableBroadcasts };
 }
 
+// A strict golden records the client-dependent order, so it names the projection that produced it.
+export function isStrictGolden(trace: Json | undefined): boolean {
+  return isObject(trace) && (Object.hasOwn(trace, 'chatOrder') || Object.hasOwn(trace, 'receiveOrder'));
+}
+
+// A golden recorded by an older projection, or before the stamp existed, lacks tracks a native capture now
+// has. Comparing it would report every such track, so it is re-recorded instead.
+export function staleGolden(trace: Json | undefined): { found: number | null } | undefined {
+  if (!isStrictGolden(trace) || isObject(trace) && trace.projection === PROJECTION_VERSION) return undefined;
+  return { found: isObject(trace) && typeof trace.projection === 'number' ? trace.projection : null };
+}
+
+// Adds the order projections to a merged legacy golden from its first sample. The original's own order
+// differs between samples for a title that stays legacy only, since no one sequence is then its contract.
+export function strictGolden(samples: readonly Traces[], merged: Traces): { golden: Traces; unstable: TraceDifference[] } {
+  const [first, ...rest] = samples;
+  const golden: Traces = new Map();
+  const unstable: TraceDifference[] = [];
+  for (const [suite, tests] of merged) {
+    const recorded: Tests = {};
+    for (const [test, legacy] of Object.entries(tests)) {
+      const sample = first?.get(suite)?.[test];
+      if (!isObject(legacy) || !isObject(sample) || !isObject(sample.chatOrder) || !isObject(sample.receiveOrder)) {
+        recorded[test] = legacy;
+        continue;
+      }
+      const orderOf = (run: Traces): Json | undefined => {
+        const trace = run.get(suite)?.[test];
+        return isObject(trace) ? trace.chatOrder : undefined;
+      };
+      const difference = differing(samples.map(orderOf));
+      if (difference) {
+        unstable.push({ suite, test, difference });
+        recorded[test] = legacy;
+        continue;
+      }
+      recorded[test] = { projection: PROJECTION_VERSION, ...legacy, chatOrder: sample.chatOrder, receiveOrder: sample.receiveOrder,
+        replyPayloads: sample.replyPayloads };
+    }
+    golden.set(suite, recorded);
+  }
+  return { golden, unstable };
+}
+
 export async function writeTraces(directory: string, traces: Traces): Promise<void> {
   for (const [suite, tests] of traces) {
     const file = join(directory, `${suite}.json`);
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
     await writeFile(file, `${JSON.stringify(tests, null, 2)}\n`, { mode: 0o600 });
   }
+}
+
+export const RAW_TRACES_VARIABLE = 'GARCON_PARITY_RAW_TRACES';
+
+// Keeps a sample's raw capture when GARCON_PARITY_RAW_TRACES names a directory. Each capture lands in
+// <directory>/<lane>/<suite>/<stack>-<sample>/ as the trace tree beside its JUnit report, so a golden can
+// be projected again with a later projection without running the suite again.
+export async function retainRawCapture(
+  lane: Lane, suite: string, stack: readonly string[], sample: string, trace: string, junit: string,
+): Promise<string | undefined> {
+  const root = process.env[RAW_TRACES_VARIABLE];
+  if (!root) return undefined;
+  const name = stack.length > 0 && stack.every(part => part === stack[0]) ? stack[0]! : stack.join('-');
+  const directory = join(root, lane, suite, `${name}-${sample}`);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await cp(trace, join(directory, 'trace'), { recursive: true });
+  await cp(junit, join(directory, basename(junit)));
+  return directory;
 }
 
 export function assertNoUnstableOriginalGoldens(goldens: Traces, exclusions: readonly TraceExclusion[]): void {
@@ -466,6 +533,7 @@ function pairing(count: number, peers: number, matches: (index: number, peer: nu
 }
 
 export type RepublicationCount = { suite: string; test: string; path: string; expected: number; actual: number };
+export type StaleGolden = { suite: string; test: string; found: number | null };
 
 // ADR-033, re-publication of an unchanged value: these frame types carry the latest value of their track.
 const latestValueFrames = new Map<string, (frame: Json) => string>([
@@ -475,14 +543,20 @@ const latestValueFrames = new Map<string, (frame: Json) => string>([
 ]);
 const payloadField = (value: Json, key: string): Json => isObject(value) ? value[key] ?? null : null;
 const republished = (type: string): boolean => orderFreeFrame(type) || latestValueFrames.has(type);
+const single = { period: 1, interrupted: true };
+const pulse = { period: 2, interrupted: true };
 
-// A search status is re-published a whole pulse at a time (ADR-033, A3); every other re-publication is one frame.
-function republicationPeriod(path: readonly string[]): number {
-  if (path[0] === 'chatOrder') return path[1] === 'transcript-search-status' ? 2 : 1;
-  if (path[0] !== 'broadcasts' || path.length !== 3) return 1;
+// A search status is re-published a whole pulse at a time (ADR-033, A3); every other re-publication is one
+// frame. Processing and activity frames repeat the last value of their track across the run ends between.
+function republicationRule(path: readonly string[]): RepublicationRule {
+  if (path[0] === 'chatOrder') {
+    if (path[1] === 'transcript-search-status') return pulse;
+    return path[1] === 'processing' || path[1] === 'chat-activity-updated' ? { period: 1, interrupted: false } : single;
+  }
+  if (path[0] !== 'broadcasts' || path.length !== 3) return single;
   let encoded: unknown;
-  try { encoded = JSON.parse(path[1]!); } catch { return 1; }
-  return Array.isArray(encoded) && encoded[1] === 'transcript-search-status' ? 2 : 1;
+  try { encoded = JSON.parse(path[1]!); } catch { return single; }
+  return Array.isArray(encoded) && encoded[1] === 'transcript-search-status' ? pulse : single;
 }
 
 function latestValueKey(value: Json, path: readonly string[]): string | undefined {
@@ -503,37 +577,49 @@ function latestValueKey(value: Json, path: readonly string[]): string | undefine
     ? latestValueFrames.get('chat-reload-progress')!(value) : undefined;
 }
 
-function withoutRepublications<T>(values: readonly T[], keyOf: (value: T) => string | undefined, period = 1) {
+// Drops re-publications from the arrays that share a key path on both sides. A re-publication repeats the
+// frame or pulse before it, so a missing or extra transition stays visible.
+function withoutRepublications<T>(values: readonly T[], keyOf: (value: T) => string | undefined, rule: RepublicationRule) {
   const retained: T[] = [];
   const kept = new Map<number, number>();
+  // The frame or pulse a repeat is measured against. An interrupted track resets it on any other frame, as a
+  // reload reply ends its progress; the processing track holds the client's last value across run ends.
+  const anchors: T[] = [];
   for (let index = 0; index < values.length;) {
-    const repeats = index + period <= values.length && retained.length >= period && values.slice(index, index + period)
-      .every((value, offset) => {
+    const repeats = anchors.length === rule.period && index + rule.period <= values.length
+      && values.slice(index, index + rule.period).every((value, offset) => {
         const key = keyOf(value);
-        return key !== undefined && key === keyOf(retained[retained.length - period + offset]!);
+        return key !== undefined && key === keyOf(anchors[offset]!);
       });
     if (repeats) {
-      index += period;
+      index += rule.period;
       continue;
     }
+    const value = values[index]!;
+    if (rule.period === 1 && !rule.interrupted) {
+      if (keyOf(value) !== undefined) anchors[0] = value;
+    } else {
+      anchors.push(value);
+      if (anchors.length > rule.period) anchors.shift();
+    }
     kept.set(index, retained.length);
-    retained.push(values[index]!);
+    retained.push(value);
     index += 1;
   }
   return { retained, kept, dropped: values.length - retained.length };
 }
 
-// Drops re-publications from the arrays that share a key path on both sides. A re-publication is dropped only
-// next to the frame or pulse it repeats, so a missing or extra transition stays visible.
+type RepublicationRule = { period: number; interrupted: boolean };
+
 function alignLatestValues(
   before: Json | undefined, after: Json | undefined, path: readonly string[],
   changes: { path: string[]; kept: Map<number, number>; expected: number; actual: number }[],
 ): [Json | undefined, Json | undefined] {
   if (Array.isArray(before) || Array.isArray(after)) {
-    const period = republicationPeriod(path);
+    const rule = republicationRule(path);
     const keyOf = (value: Json) => latestValueKey(value, path);
-    const left = Array.isArray(before) ? withoutRepublications(before, keyOf, period) : undefined;
-    const right = Array.isArray(after) ? withoutRepublications(after, keyOf, period) : undefined;
+    const left = Array.isArray(before) ? withoutRepublications(before, keyOf, rule) : undefined;
+    const right = Array.isArray(after) ? withoutRepublications(after, keyOf, rule) : undefined;
     if (!left?.dropped && !right?.dropped) return [before, after];
     changes.push({ path: [...path], kept: left?.kept ?? new Map(), expected: left?.dropped ?? 0, actual: right?.dropped ?? 0 });
     return [left?.retained ?? before, right?.retained ?? after];
@@ -594,7 +680,7 @@ function withoutLatestValues(order: Json | undefined): Json | undefined {
       groups.set(group, [...(groups.get(group) ?? []), event]);
     }
     const collapsed = [...groups].flatMap(([group, series]) => withoutRepublications(series, receiveKey,
-      JSON.parse(group)[1] === 'transcript-search-status' ? 2 : 1).retained);
+      JSON.parse(group)[1] === 'transcript-search-status' ? pulse : single).retained);
     return [socket, [...events.filter(event => receiveKey(event) === undefined), ...collapsed]];
   }));
 }
@@ -605,6 +691,7 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
   receiveOrder: ReceiveOrderObservation[];
   freeFrameCounts: FreeFrameCount[];
   republications: RepublicationCount[];
+  stale: StaleGolden[];
   excludedBroadcasts: number;
   excludedTests: number;
   excludedPaths: number;
@@ -615,6 +702,7 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
   const receiveOrder: ReceiveOrderObservation[] = [];
   const freeFrameCounts: FreeFrameCount[] = [];
   const republications: RepublicationCount[] = [];
+  const stale: StaleGolden[] = [];
   const unstableOriginal: { suite: string; test: string; reason: string }[] = [];
   let total = 0;
   let excludedBroadcasts = 0;
@@ -632,8 +720,14 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
     const names = new Set(keys(before, after));
     for (const test of names) {
       if (declarations.tests.has(test) || declarations.unstableOriginal.has(test)) continue;
+      const recorded = Object.hasOwn(before, test) ? before[test] : undefined;
+      const outdated = staleGolden(recorded);
+      if (outdated) {
+        stale.push({ suite, test, ...outdated });
+        continue;
+      }
       total += 1;
-      let expectedTest = Object.hasOwn(before, test) ? before[test] : undefined;
+      let expectedTest = recorded;
       const groups = new Set(declarations.groups.keys());
       if (isObject(expectedTest) && Array.isArray(expectedTest.unstableBroadcasts)) {
         const { unstableBroadcasts, ...streams } = expectedTest;
@@ -671,7 +765,7 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       let difference = contract && isObject(projectedExpected) && isObject(projectedActual)
         ? compareWithKnown({ chatOrder: projectedExpected.chatOrder! }, contractActual, contractApprovals)
         : null;
-      const omitted = ['receiveOrder', 'chatOrder', ...(contract ? ['broadcastOrder'] : [])];
+      const omitted = ['receiveOrder', 'chatOrder', 'projection', ...(contract ? ['broadcastOrder'] : [])];
       difference ??= compareWithKnown(withoutFields(projectedExpected, omitted),
         withoutFields(projectedActual, replies ? omitted : [...omitted, 'replyPayloads']),
         testApprovals.filter(entry => !omitted.includes(String(entry.parts[0]))));
@@ -704,8 +798,8 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       problems.push({ suite, test: entry.case, difference: missingKnownCase(entry) });
     }
   }
-  return { total, problems, receiveOrder, freeFrameCounts, republications, excludedBroadcasts, excludedTests, excludedPaths,
-    unstableOriginal };
+  return { total, problems, receiveOrder, freeFrameCounts, republications, stale, excludedBroadcasts, excludedTests,
+    excludedPaths, unstableOriginal };
 }
 
 export function formatReceiveOrderObservation({ kind, difference }: ReceiveOrderObservation): string {
