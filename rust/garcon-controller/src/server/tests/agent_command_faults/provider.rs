@@ -79,6 +79,7 @@ pub(super) struct Local {
     base: String,
     project_delay: Rc<Cell<std::time::Duration>>,
     files: Option<Rc<dyn ExecutionFilesService>>,
+    ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
 }
 
 impl Local {
@@ -92,6 +93,7 @@ impl Local {
             base,
             project_delay: provider.project_delay.clone(),
             files: None,
+            ticket_default: provider.ticket_default.clone(),
         }
     }
 
@@ -233,7 +235,10 @@ impl ExecutionRuntimeApi for Local {
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
-        Ok(Rc::new(Project(self.project_delay.take())))
+        Ok(Rc::new(Project {
+            delay: self.project_delay.take(),
+            ticket_default: self.ticket_default.borrow().clone(),
+        }))
     }
 
     async fn discover_api_provider_models(
@@ -278,16 +283,28 @@ impl ExecutionRuntimeApi for Local {
     }
 }
 
-struct Project(std::time::Duration);
+type TicketDefault =
+    dyn Fn(
+        TicketProjectDefaultRequest,
+        Option<ExecutorCallOptions>,
+    ) -> futures::future::LocalBoxFuture<'static, ExecutorResult<TicketProjectDefault>>;
+
+struct Project {
+    delay: std::time::Duration,
+    ticket_default: Option<Rc<TicketDefault>>,
+}
 
 #[async_trait(?Send)]
 impl ExecutionProjectService for Project {
     async fn ticket_project_default(
         &self,
-        _: TicketProjectDefaultRequest,
-        _: Option<ExecutorCallOptions>,
+        request: TicketProjectDefaultRequest,
+        options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<TicketProjectDefault> {
-        Err("Fixture does not infer ticket projects".into())
+        match &self.ticket_default {
+            Some(resolve) => resolve(request, options).await,
+            None => Err("Fixture does not infer ticket projects".into()),
+        }
     }
 
     async fn inspect(
@@ -295,8 +312,8 @@ impl ExecutionProjectService for Project {
         request: ExecutionProjectInspectRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionProjectInspectResponse> {
-        if !self.0.is_zero() {
-            tokio::time::sleep(self.0).await;
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
         }
         Ok(ExecutionProjectInspectResponse {
             resolution: ProjectResolution::Available {
@@ -322,6 +339,7 @@ pub(super) struct Provider {
     pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
     agent_id: OnceCell<String>,
     pub(super) project_delay: Rc<Cell<std::time::Duration>>,
+    pub(super) ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
     pub(super) request_permission: Cell<bool>,
     pub(super) decisions: RefCell<Vec<AgentPermissionRespondRequest>>,
     pub(super) forking_enabled: Cell<bool>,
