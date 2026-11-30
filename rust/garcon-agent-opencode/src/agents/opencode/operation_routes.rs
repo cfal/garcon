@@ -14,6 +14,9 @@ use super::sse_events::SseEvent;
 use super::turn_events::OpenCodeTurnContext;
 use crate::js::{AbortSignal, SharedError, error, log_fields, prop, shared_error, strictly_equal};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug)]
 pub struct OpenCodeOperationRoute {
     pub session_id: String,
