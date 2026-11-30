@@ -14,6 +14,14 @@ import {
 
 const root = resolve(import.meta.dir, '../../../..');
 const header = `| ${COVERAGE_COLUMNS.join(' | ')} |\n| --- | ---: | --- | --- |\n`;
+const row = (file: string, tests: number, status: string, coverage: string) =>
+  `| ${file} | ${tests} | ${status} | ${coverage} |\n`;
+const noPartial = { partialFiles: 0, partialTests: 0 };
+
+function writeFixture(root: string, path: string, content: string) {
+  mkdirSync(join(root, path, '..'), { recursive: true });
+  writeFileSync(join(root, path), content);
+}
 
 test('counts each declaration once and leaves comments and other calls alone', () => {
   const source = [
@@ -125,13 +133,9 @@ test('reads the rows of a disposition table and names each malformed row', () =>
 
 test('fails on a missing, duplicated, stale or miscounted row and summarises each domain', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
-  const write = (path: string, content: string) => {
-    mkdirSync(join(fixture, path, '..'), { recursive: true });
-    writeFileSync(join(fixture, path), content);
-  };
-  const row = (file: string, tests: number, status: string, coverage: string) =>
-    `| ${file} | ${tests} | ${status} | ${coverage} |\n`;
+  const write = (path: string, content: string) => writeFixture(fixture, path, content);
   try {
+    write('rust/garcon-cli/tests/args.rs', '#[test]\nfn a() {}\n#[test]\nfn b() {}\n');
     write('cli/__tests__/args.test.ts', "test('a', () => {});\ntest('b', () => {});\n");
     write('common/__tests__/json.test.js', "test('a', () => {});\n");
     write('common/__tests__/leftover.test.js', "test('a', () => {});\n");
@@ -156,8 +160,8 @@ test('fails on a missing, duplicated, stale or miscounted row and summarises eac
       'no row for server/__tests__/unrowed.test.ts (1 test)',
     ]);
     expect(review.domains).toEqual([
-      { table: 'rust/garcon-cli/tests/unit-coverage.md', files: 2, tests: 3, unreviewed: 0, notApplicable: 0 },
-      { table: 'rust/garcon-contract/tests/unit-coverage.md', files: 0, tests: 0, unreviewed: 0, notApplicable: 0 },
+      { table: 'rust/garcon-cli/tests/unit-coverage.md', files: 2, tests: 3, ...noPartial, unreviewed: 0, notApplicable: 0 },
+      { table: 'rust/garcon-contract/tests/unit-coverage.md', files: 0, tests: 0, ...noPartial, unreviewed: 0, notApplicable: 0 },
     ]);
     expect([review.files, review.tests]).toEqual([4, 5]);
 
@@ -176,8 +180,8 @@ test('fails on a missing, duplicated, stale or miscounted row and summarises eac
     const settled = reviewUnitCoverage(fixture);
     expect(settled.problems).toEqual([]);
     expect(settled.domains).toEqual([
-      { table: 'rust/garcon-cli/tests/unit-coverage.md', files: 3, tests: 4, unreviewed: 1, notApplicable: 1 },
-      { table: 'rust/garcon-contract/tests/unit-coverage.md', files: 1, tests: 1, unreviewed: 0, notApplicable: 0 },
+      { table: 'rust/garcon-cli/tests/unit-coverage.md', files: 3, tests: 4, ...noPartial, unreviewed: 1, notApplicable: 1 },
+      { table: 'rust/garcon-contract/tests/unit-coverage.md', files: 1, tests: 1, ...noPartial, unreviewed: 0, notApplicable: 0 },
     ]);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
@@ -200,7 +204,7 @@ test('fails when a merge leaves a file twice in one table, reviewed or not', () 
       `${table}:7: "cli/__tests__/args.test.ts" already has a row in ${table}`,
     ]);
     expect(reviewUnitCoverage(fixture).domains).toEqual([
-      { table, files: 1, tests: 1, unreviewed: 1, notApplicable: 0 },
+      { table, files: 1, tests: 1, ...noPartial, unreviewed: 1, notApplicable: 0 },
     ]);
     // A merge can also keep the second copy without its header.
     write(header + row('unreviewed', '') + '\n' + row('tests', '`args.rs`: `a`'));
@@ -213,11 +217,81 @@ test('fails when a merge leaves a file twice in one table, reviewed or not', () 
   }
 });
 
+test('requires a partial status for a known coverage gap and tallies partial declarations', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
+  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const file = 'cli/__tests__/args.test.ts';
+  try {
+    writeFixture(fixture, file, "test('a', () => {});\ntest('b', () => {});");
+    for (const coverage of [
+      'Missing: malformed arguments.', 'Has a replay. Partial coverage of writes.',
+      'Not traced to a Rust test: a declined write.', 'The nearest test uses a successful write.',
+    ]) {
+      for (const status of ['tests', 'recording', 'suite']) {
+        expect(parseCoverageTable(header + row(file, 2, status, coverage)).problems).toEqual([
+          `line 3: "${file}" admits a coverage gap; use "partial" instead of "${status}"`,
+        ]);
+      }
+      expect(parseCoverageTable(header + row(file, 2, 'unreviewed', coverage)).problems).toEqual([]);
+    }
+    expect(parseCoverageTable(header + row(file, 2, 'tests', 'Covers partial writes and `Missing: argument`.')).problems).toEqual([]);
+    writeFixture(fixture, table, header + row(file, 2, 'partial', 'Covers valid inputs. Missing: malformed arguments.'));
+    const review = reviewUnitCoverage(fixture);
+    expect(review.problems).toEqual([]);
+    expect(review).toMatchObject({ files: 1, tests: 2, partialFiles: 1, partialTests: 2 });
+    expect(review.domains).toEqual([
+      { table, files: 1, tests: 2, partialFiles: 1, partialTests: 2, unreviewed: 0, notApplicable: 0 },
+    ]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test('resolves every Rust and suite citation, rejecting missing files, non-tests and unregistered drivers', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
+  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const file = 'cli/__tests__/args.test.ts';
+  const write = (path: string, content: string) => writeFixture(fixture, path, content);
+  try {
+    write(file, "test('a', () => {});");
+    write('rust/garcon-cli/src/args.rs', '#[tokio::test(start_paused = true)]\nasync fn test_arguments() {}\nfn helper() {}');
+    write('rust/garcon-server/tests/remote_client/cases.rs', 'remote_fault_test! {\n#[exclusive]\nasync fn remote_call() {}\n}');
+    write('integration-tests/tests/server/valid.test.ts', '');
+    write('integration-tests/tests/sacs/drivers.ts', [
+      "const registered: SacsDriverFactory = { id: 'registered' };",
+      "const notInRoster = directDriver('not-in-roster');",
+      'const allSacsScriptedDriverFactories = [',
+      '  registered,',
+      '];',
+    ].join('\n'));
+    const valid = '`src/args.rs::test_arguments`, `garcon-server/tests/remote_client/cases.rs::remote_call`, '
+      + '`integration-tests/tests/server/valid.test.ts`, `valid*.test.ts` with driver `registered`.';
+    write(table, header + row(file, 1, 'tests', valid));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([]);
+
+    write(table, header + row(file, 1, 'partial', [
+      valid,
+      '`rust/garcon-cli/src/stale.rs`, `src/args.rs::helper`, `src/args.rs::absent`.',
+      '`integration-tests/tests/server/absent.test.ts`, `absent*.test.ts` with driver `not-in-roster`.',
+    ].join(' ')));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([
+      `${table}:3: "${file}" cites a nonexistent Rust file: rust/garcon-cli/src/stale.rs`,
+      `${table}:3: "${file}" cites a nonexistent Rust test: src/args.rs::helper`,
+      `${table}:3: "${file}" cites a nonexistent Rust test: src/args.rs::absent`,
+      `${table}:3: "${file}" cites a nonexistent suite file: integration-tests/tests/server/absent.test.ts`,
+      `${table}:3: "${file}" cites a nonexistent suite file: absent*.test.ts`,
+      `${table}:3: "${file}" cites an unregistered SACS driver: not-in-roster`,
+    ]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
 test('every original unit test file has exactly one disposition row', () => {
   const review = reviewUnitCoverage(root);
   for (const domain of review.domains) {
-    console.log(`${domain.table}: ${domain.files} files, ${domain.tests} tests, ${domain.unreviewed} unreviewed, ${domain.notApplicable} not applicable`);
+    console.log(`${domain.table}: ${domain.files} files, ${domain.tests} tests, ${domain.partialFiles} partial files (${domain.partialTests} tests), ${domain.unreviewed} unreviewed, ${domain.notApplicable} not applicable`);
   }
-  console.log(`${review.files} files, ${review.tests} tests, ${review.domains.length} tables`);
+  console.log(`${review.files} files, ${review.tests} tests, ${review.domains.length} tables; ${review.partialFiles} partial files (${review.partialTests} tests)`);
   expect(review.problems).toEqual([]);
 });

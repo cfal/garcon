@@ -2,22 +2,29 @@ use super::*;
 
 use garcon_cases::{CaseError, replay, text};
 use tokio::io::{AsyncBufReadExt, BufReader, DuplexStream};
-use tokio::task::LocalSet;
+use tokio::{sync::Notify, task::LocalSet};
 
 #[derive(Default)]
 struct Logger(RefCell<Vec<String>>);
+impl Logger {
+    fn record(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.0
+            .borrow_mut()
+            .push(serde_json::to_string(&(message, fields)).unwrap());
+    }
+}
 impl AgentLogger for Logger {
-    fn debug(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
-        self.0.borrow_mut().push(message.to_owned());
+    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
     }
-    fn info(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
-        self.0.borrow_mut().push(message.to_owned());
+    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
     }
-    fn warn(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
-        self.0.borrow_mut().push(message.to_owned());
+    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
     }
-    fn error(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
-        self.0.borrow_mut().push(message.to_owned());
+    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        self.record(message, fields);
     }
 }
 
@@ -281,7 +288,7 @@ async fn owns_one_session_per_controller_and_keeps_stdin_open_while_rejecting_du
 }
 
 #[tokio::test]
-async fn validates_codes_before_writing_and_retires_uncertain_writes() {
+async fn validates_codes_before_writing_and_retains_a_safe_retry_error() {
     LocalSet::new().run_until(async {
         let (mut fixture, process) = fixture();
         let log = Rc::new(Logger::default());
@@ -293,29 +300,114 @@ async fn validates_codes_before_writing_and_retires_uncertain_writes() {
         let err = controller.complete(&id, "synthetic-secret").await.unwrap_err();
         let err = err.downcast_ref::<AgentIntegrationError>().unwrap();
         assert_eq!(err.code, AgentIntegrationErrorCode::AUTH_LOGIN_CODE_INVALID);
+        assert_eq!(err.message, "Full code required.");
         assert!(err.retryable);
+        assert!(futures::poll!(Box::pin(fixture.input.fill_buf())).is_pending());
         assert!(matches!(controller.status(Some(&id)), AgentAuthLoginStatus::Running { completion_pending: false, retryable_error: Some(error), .. } if error == "Full code required."));
         controller.complete(&id, "full#code").await.unwrap();
         let mut written = String::new();
         fixture.input.read_line(&mut written).await.unwrap();
         assert_eq!(written, "full#code\n");
         controller.stop();
-
-        let (fixture2, process) = self::fixture();
-        let controller = fake_controller(process, options(log.clone()));
-        let Fixture { input, mut stdout, kills, .. } = fixture2;
-        stdout.write_all(URL_LINE).await.unwrap();
-        let id = controller.launch().await.unwrap().session_id;
-        drop(input);
-        assert_eq!(controller.complete(&id, "full#code").await.unwrap_err().to_string(), SESSION_FAILED_ERROR);
-        assert!(matches!(controller.status(Some(&id)), AgentAuthLoginStatus::Failed { error, .. } if error == SESSION_FAILED_ERROR));
-        assert_eq!(kills.get(), 1);
-        assert!(!log.0.borrow().iter().any(|line| line.contains("synthetic-secret")));
     }).await;
 }
 
 #[tokio::test]
-async fn drains_real_process_pipes_after_url_and_retries_without_closing_stdin() {
+async fn retires_uncertain_writes_instead_of_reusing_possibly_submitted_input() {
+    use std::{
+        pin::Pin,
+        task::{Context, Poll},
+    };
+    use tokio::io::AsyncWrite;
+    struct UncertainWrite;
+    impl AsyncWrite for UncertainWrite {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            _: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Ready(Err(io::Error::other("synthetic-secret-in-write-error")))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    LocalSet::new().run_until(async {
+        for broken_pipe in [true, false] {
+            let (fixture, mut process) = fixture();
+            let log = Rc::new(Logger::default());
+            if !broken_pipe {
+                process.stdin = Some(Box::pin(UncertainWrite));
+            }
+            let controller = fake_controller(process, options(log.clone()));
+            let Fixture { input, mut stdout, kills, .. } = fixture;
+            stdout.write_all(URL_LINE).await.unwrap();
+            let id = controller.launch().await.unwrap().session_id;
+            drop(input);
+            assert_eq!(controller.complete(&id, "full#code").await.unwrap_err().to_string(), SESSION_FAILED_ERROR);
+            assert!(matches!(controller.status(Some(&id)), AgentAuthLoginStatus::Failed { error, .. } if error == SESSION_FAILED_ERROR));
+            assert_eq!(kills.get(), 1);
+            assert!(!log.0.borrow().iter().any(|line| line.contains("synthetic-secret")));
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn continues_draining_separate_stdout_stderr_and_accepts_a_retry_after_a_chunked_rejection() {
+    LocalSet::new().run_until(tokio::time::timeout(Duration::from_secs(10), async {
+        let (mut fixture, process) = fixture();
+        let mut opts = options(Rc::new(Logger::default()));
+        let rejected = Rc::new(Notify::new());
+        let succeeded = Rc::new(Notify::new());
+        opts.parse_output_error = Some(Rc::new({
+            let rejected = rejected.clone();
+            move |line| (line == "Invalid synthetic code.").then(|| {
+                rejected.notify_one();
+                CliLoginOutputError {
+                    retryable: true,
+                    message: "Copy the full code and try again.".to_owned(),
+                }
+            })
+        }));
+        opts.on_succeeded = Some(Rc::new({
+            let succeeded = succeeded.clone();
+            move || succeeded.notify_one()
+        }));
+        let controller = fake_controller(process, opts);
+        fixture.stdout.write_all(b"Open https://auth.example/").await.unwrap();
+        fixture.stderr.write_all(b"separate output\n").await.unwrap();
+        fixture.stdout.write_all(b"login?complete=url\n").await.unwrap();
+        let launched = controller.launch().await.unwrap();
+        assert_eq!(launched.device_auth.unwrap().url, "https://auth.example/login?complete=url");
+        let id = launched.session_id;
+        controller.complete(&id, "partial").await.unwrap();
+        fixture.stderr.write_all(&vec![b'x'; 100_000]).await.unwrap();
+        fixture.stderr.write_all(b"\nInvalid synthetic ").await.unwrap();
+        fixture.stdout.write_all(b"unrelated stdout\n").await.unwrap();
+        fixture.stderr.write_all(b"code.\n").await.unwrap();
+        rejected.notified().await;
+        assert!(matches!(controller.status(Some(&id)), AgentAuthLoginStatus::Running { completion_pending: false, retryable_error: Some(error), .. } if error == "Copy the full code and try again."));
+        controller.complete(&id, "complete#suffix").await.unwrap();
+        let mut writes = String::new();
+        fixture.input.read_line(&mut writes).await.unwrap();
+        fixture.input.read_line(&mut writes).await.unwrap();
+        assert_eq!(writes, "partial\ncomplete#suffix\n");
+        assert!(futures::poll!(Box::pin(fixture.input.fill_buf())).is_pending());
+        assert!(matches!(controller.status(Some(&id)), AgentAuthLoginStatus::Running { retryable_error: None, .. }));
+        fixture.exit.take().unwrap().send(0).unwrap();
+        fixture.stdout.shutdown().await.unwrap();
+        fixture.stderr.shutdown().await.unwrap();
+        succeeded.notified().await;
+        assert!(matches!(controller.status(Some(&id)), AgentAuthLoginStatus::Succeeded { .. }));
+    })).await.unwrap();
+}
+
+#[tokio::test]
+async fn drains_real_process_pipes_after_the_url_and_retries_without_closing_stdin() {
     LocalSet::new().run_until(async {
         let (rejected, wait_rejected) = oneshot::channel();
         let rejected = RefCell::new(Some(rejected));
@@ -354,7 +446,7 @@ async fn drains_real_process_pipes_after_url_and_retries_without_closing_stdin()
 }
 
 #[tokio::test(start_paused = true)]
-async fn expires_and_kills_pending_process_and_keeps_timeout_despite_its_later_exit() {
+async fn expires_and_kills_a_pending_process_preserving_timeout_despite_its_later_exit() {
     LocalSet::new().run_until(async {
         let (mut fixture, process) = fixture();
         let mut opts = options(Rc::new(Logger::default()));

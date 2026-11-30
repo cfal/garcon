@@ -1,5 +1,8 @@
 //! Ports `server-agents/pi/src/agents/pi/session-projection.ts`.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::{HashMap, HashSet};
 
 use garcon_base::{

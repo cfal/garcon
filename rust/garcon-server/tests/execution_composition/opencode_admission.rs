@@ -1,3 +1,5 @@
+//! Compares stored Local OpenCode cancellation receipts with Bun.
+
 use std::{error::Error, path::Path, process::Command, rc::Rc};
 
 use garcon_agent_opencode::agents::opencode::{

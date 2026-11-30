@@ -17,7 +17,8 @@ use garcon_agents_common::cli_update::{
         CliUpdateService, CliUpdateServiceOptions, CliUpdateTarget, NativeReleaseSource,
     },
     install_resolution::{
-        CliInstallContext, CliInstallDefinition, LatestVersionSource, NativeCliInstaller,
+        CliInstallContext, CliInstallDefinition, HomebrewKeg, LatestVersionSource,
+        NativeCliInstaller, homebrew_keg_from_command_path, npm_global_prefix_from_command_path,
         resolve_cli_installation,
     },
     installer_environment::Environment,
@@ -349,25 +350,42 @@ async fn resolve(
 }
 
 #[tokio::test]
-async fn classifies_real_launchers_by_ownership() {
+async fn reports_a_command_that_is_not_on_path_as_missing() {
     let fixture = Fixture::new();
     let missing = resolve(&fixture, "synthetic-missing-cli", "linux").await;
     assert_eq!(missing.method, Method::Missing);
     assert!(missing.paths.is_none() && missing.update.is_none());
+}
 
+#[tokio::test]
+async fn offers_the_npm_command_for_manual_use_when_npm_is_not_on_path() {
+    let fixture = Fixture::new();
     let manual = resolve(&fixture, pathstr(&fixture.launcher), "linux").await;
     assert_eq!(manual.method, Method::Npm);
     assert!(manual.update.is_none());
     assert_eq!(manual.manual_command, Some(fixture.command()));
+}
 
+#[tokio::test]
+async fn prefers_npm_ownership_over_a_native_looking_launcher() {
+    let fixture = Fixture::new();
     fixture.npm(AFTER, "exit 0");
     let launcher = fixture.at(".local/share/claude/npm-looking-native");
     link(&fixture.real, &launcher);
     let npm = resolve(&fixture, pathstr(&launcher), "linux").await;
     assert_eq!(npm.method, Method::Npm);
+}
+
+#[tokio::test]
+async fn updates_an_npm_global_install_in_its_own_prefix() {
+    let fixture = Fixture::new();
+    fixture.npm(AFTER, "exit 0");
+    let npm = resolve(&fixture, pathstr(&fixture.launcher), "linux").await;
+    assert_eq!(npm.method, Method::Npm);
     let action = npm.update.unwrap();
     assert_eq!(action.command, fixture.command());
     assert_eq!(action.executable, pathstr(&fixture.at("tools/npm")));
+    assert!(action.env.is_empty());
     assert_eq!(
         action.args,
         [
@@ -390,18 +408,31 @@ async fn classifies_real_launchers_by_ownership() {
                 .to_lowercase()
         )
     );
+}
 
+#[tokio::test]
+async fn updates_a_native_install_through_its_own_launcher() {
+    let fixture = Fixture::new();
     let native = fixture.at(".local/share/claude/versions/2.1.238");
     script(&native, "echo 2.1.238");
     let launcher = fixture.at(".local/bin/claude");
     link(&native, &launcher);
     let owned = resolve(&fixture, pathstr(&launcher), "linux").await;
+    assert_eq!(owned.method, Method::Native);
+    let paths = owned.paths.unwrap();
+    assert_eq!(paths.resolved, pathstr(&launcher));
+    assert_eq!(paths.real, pathstr(&native));
     assert_eq!(owned.latest_version, LatestVersionSource::Native);
     let action = owned.update.unwrap();
     assert_eq!(action.executable, pathstr(&launcher));
     assert_eq!(action.env["SYNTHETIC_NATIVE_REAL"], pathstr(&native));
     assert_eq!(action.args, ["update"]);
+    assert_eq!(action.command, format!("{} update", launcher.display()));
+}
 
+#[tokio::test]
+async fn quotes_display_commands_for_the_platform_shell() {
+    let fixture = Fixture::new();
     let spaced = fixture.at(".local/share/claude/it's here/claude");
     script(&spaced, "exit 0");
     assert_eq!(
@@ -420,7 +451,11 @@ async fn classifies_real_launchers_by_ownership() {
             .command,
         format!("& '{}' update", pathstr(&spaced).replace('\'', "''"))
     );
+}
 
+#[tokio::test]
+async fn leaves_mise_installs_and_unrecognized_locations_to_the_user() {
+    let fixture = Fixture::new();
     for path in [
         ".local/share/mise/installs/claude/2.1.238/bin/claude",
         "opt/claude",
@@ -434,7 +469,7 @@ async fn classifies_real_launchers_by_ownership() {
 }
 
 #[tokio::test]
-async fn resolves_bun_pnpm_yarn_and_homebrew_installers() {
+async fn updates_bun_globals_and_approves_pnpm_builds_on_pnpm_10_4_or_newer() {
     let fixture = Fixture::new();
     for (executable, path, method, expected) in [
         ("bun", ".bun/bin/claude", Method::Bun, vec!["i", "-g"]),
@@ -443,12 +478,6 @@ async fn resolves_bun_pnpm_yarn_and_homebrew_installers() {
             ".local/share/pnpm/claude",
             Method::Pnpm,
             vec!["add", "-g", "--allow-build=@anthropic-ai/claude-code"],
-        ),
-        (
-            "yarn",
-            ".config/yarn/global/node_modules/claude",
-            Method::Yarn,
-            vec!["global", "add"],
         ),
     ] {
         script(&fixture.at(&format!("tools/{executable}")), "echo 10.4.1");
@@ -459,12 +488,36 @@ async fn resolves_bun_pnpm_yarn_and_homebrew_installers() {
         let action = installation.update.unwrap();
         assert_eq!(action.args[..action.args.len() - 1], expected);
         assert_eq!(action.args.last().unwrap(), &format!("{PACKAGE}@latest"));
+        assert_eq!(action.lock_key, format!("{executable}-global"));
+        if method == Method::Bun {
+            assert_eq!(action.command, format!("bun i -g {PACKAGE}@latest"));
+        }
     }
+}
+
+#[tokio::test]
+async fn resolves_yarn_global_installers() {
+    let fixture = Fixture::new();
+    script(&fixture.at("tools/yarn"), "exit 0");
+    let program = fixture.at(".config/yarn/global/node_modules/claude");
+    script(&program, "echo 2.1.238");
+    let installation = resolve(&fixture, pathstr(&program), "linux").await;
+    assert_eq!(installation.method, Method::Yarn);
+    assert_eq!(
+        installation.update.unwrap().args,
+        ["global", "add", &format!("{PACKAGE}@latest")]
+    );
+}
+
+#[tokio::test]
+async fn upgrades_a_homebrew_keg_with_the_keg_prefix_brew() {
+    let fixture = Fixture::new();
     let brew = fixture.at("homebrew/bin/brew");
     script(&brew, "exit 0");
     let keg = fixture.at("homebrew/Caskroom/claude-code/2.1.238/claude");
     script(&keg, "echo 2.1.238");
     let installation = resolve(&fixture, pathstr(&keg), "linux").await;
+    assert_eq!(installation.method, Method::Homebrew);
     assert_eq!(
         installation.latest_version,
         LatestVersionSource::Homebrew {
@@ -474,8 +527,45 @@ async fn resolves_bun_pnpm_yarn_and_homebrew_installers() {
         }
     );
     let action = installation.update.unwrap();
+    assert_eq!(action.executable, pathstr(&brew));
     assert_eq!(action.args, ["upgrade", "--cask", "claude-code"]);
     assert_eq!(action.command, "brew upgrade --cask claude-code");
+}
+
+#[test]
+fn proves_npm_prefixes_and_homebrew_kegs_from_real_paths() {
+    for (path, prefix) in [
+        (
+            "/usr/local/lib/node_modules/@openai/codex/bin/codex.js",
+            Some("/usr/local"),
+        ),
+        (
+            "/repo/node_modules/x/lib/node_modules/@openai/codex/bin/codex.js",
+            None,
+        ),
+        (
+            "/home/u/.local/share/mise/installs/codex/1.0.0/lib/node_modules/@openai/codex/bin/codex.js",
+            None,
+        ),
+        (
+            "/home/u/.local/share/mise/installs/node/22.0.0/lib/node_modules/@openai/codex/bin/codex.js",
+            Some("/home/u/.local/share/mise/installs/node/22.0.0"),
+        ),
+    ] {
+        assert_eq!(
+            npm_global_prefix_from_command_path(path, "@openai/codex").as_deref(),
+            prefix
+        );
+    }
+    assert_eq!(
+        homebrew_keg_from_command_path("/opt/homebrew/Cellar/codex/0.169.0/bin/codex"),
+        Some(HomebrewKeg {
+            prefix: "/opt/homebrew".into(),
+            name: "codex".into(),
+            cask: false
+        })
+    );
+    assert_eq!(homebrew_keg_from_command_path("/usr/local/bin/codex"), None);
 }
 
 #[tokio::test]
@@ -574,7 +664,7 @@ async fn stops_a_command_at_its_deadline() {
 }
 
 #[tokio::test]
-async fn reports_outdated_npm_and_caches_the_latest_version_until_refresh() {
+async fn reports_an_outdated_npm_install_with_the_command_that_updates_it() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new();
@@ -591,11 +681,28 @@ async fn reports_outdated_npm_and_caches_the_latest_version_until_refresh() {
             assert!(first.can_update && first.message.is_none());
             assert_eq!(first.checked_at, TIMESTAMP);
             assert_eq!(first.run.state, State::Idle);
-            status(&service, false).await;
+            assert!(first.run.started_at.is_none());
+            assert!(first.run.finished_at.is_none());
+            assert!(first.run.message.is_none());
+            assert!(first.run.output.is_none());
             assert_eq!(
                 fixture.calls(),
                 [format!("view --global --json {PACKAGE}@latest version")]
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn caches_the_latest_version_until_a_refresh() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(AFTER, "exit 0");
+            let service = fixture.service();
+            status(&service, false).await;
+            status(&service, false).await;
+            assert_eq!(fixture.calls().len(), 1);
             status(&service, true).await;
             assert_eq!(fixture.calls().len(), 2);
         })
@@ -603,16 +710,14 @@ async fn reports_outdated_npm_and_caches_the_latest_version_until_refresh() {
 }
 
 #[tokio::test]
-async fn starts_one_run_for_concurrent_requests_and_verifies_the_version() {
+async fn updates_the_cli_and_verifies_the_installed_version() {
     LocalSet::new().run_until(async {
         let fixture = Fixture::new();
         fixture.npm(AFTER, &fixture.install(AFTER));
         let service = fixture.service();
-        let (first, second) = tokio::join!(service.start_update(), service.start_update());
-        for result in [first.unwrap(), second.unwrap()] {
-            assert_eq!(result.run.state, State::Running);
-            assert_eq!(result.run.started_at.as_deref(), Some(TIMESTAMP));
-        }
+        let started = service.start_update().await.unwrap();
+        assert_eq!(started.run.state, State::Running);
+        assert_eq!(started.run.started_at.as_deref(), Some(TIMESTAMP));
         let terminal = settled(&service).await;
         assert_eq!(terminal.run.state, State::Succeeded);
         assert_eq!(terminal.run.message.as_deref(), Some("Updated Synthetic CLI to 2.1.300. Running chats keep the previous version; new sessions use the update."));
@@ -620,58 +725,116 @@ async fn starts_one_run_for_concurrent_requests_and_verifies_the_version() {
         assert_eq!(terminal.current_version.as_deref(), Some(AFTER));
         assert_eq!(terminal.advisory, Advisory::Current);
         assert_eq!(fixture.updated.get(), 1);
-        assert_eq!(fixture.calls().iter().filter(|line| line.starts_with("install")).count(), 1);
         assert!(fixture.calls().contains(&fixture.command()[4..].to_owned()));
     }).await;
 }
 
 #[tokio::test]
-async fn reports_failed_unchanged_and_already_current_runs() {
+async fn starts_one_run_for_concurrent_requests() {
     LocalSet::new()
         .run_until(async {
-            for (latest, installer, state, message) in [
-                (
-                    AFTER,
-                    "echo 'npm error synthetic install failure' >&2; echo 'try again' >&2; exit 3"
-                        .to_owned(),
-                    State::Failed,
-                    "The update command exited with code 3: npm error synthetic install failure",
-                ),
-                (
-                    AFTER,
-                    "exit 0".into(),
-                    State::Unchanged,
-                    "The update command finished, but Synthetic CLI still reports 2.1.238.",
-                ),
-                (
-                    BEFORE,
-                    "exit 42".into(),
-                    State::Succeeded,
-                    "Synthetic CLI 2.1.238 is already the latest version.",
-                ),
-            ] {
-                let fixture = Fixture::new();
-                fixture.npm(latest, &installer);
-                let service = fixture.service();
-                service.start_update().await.unwrap();
-                let terminal = settled(&service).await;
-                assert_eq!(terminal.current_version.as_deref(), Some(BEFORE));
-                assert_eq!(terminal.run.state, state);
-                assert_eq!(terminal.run.message.as_deref(), Some(message));
-                assert_eq!(
-                    fixture
-                        .calls()
-                        .iter()
-                        .any(|line| line.starts_with("install")),
-                    latest != BEFORE
-                );
+            let fixture = Fixture::new();
+            fixture.npm(AFTER, &fixture.install(AFTER));
+            let service = fixture.service();
+            let (first, second) = tokio::join!(service.start_update(), service.start_update());
+            for result in [first.unwrap(), second.unwrap()] {
+                assert_eq!(result.run.state, State::Running);
+                assert_eq!(result.run.started_at.as_deref(), Some(TIMESTAMP));
             }
+            assert_eq!(settled(&service).await.run.state, State::Succeeded);
+            assert_eq!(
+                fixture
+                    .calls()
+                    .iter()
+                    .filter(|line| line.starts_with("install"))
+                    .count(),
+                1
+            );
         })
         .await;
 }
 
 #[tokio::test]
-async fn rejects_unsupported_updates_and_reports_a_missing_cli() {
+async fn reports_a_failed_update_with_the_line_that_names_the_error() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(
+                AFTER,
+                "echo 'npm error synthetic install failure' >&2; echo 'try again' >&2; exit 3",
+            );
+            let service = fixture.service();
+            service.start_update().await.unwrap();
+            let terminal = settled(&service).await;
+            assert_eq!(terminal.current_version.as_deref(), Some(BEFORE));
+            assert_eq!(terminal.run.state, State::Failed);
+            assert_eq!(
+                terminal.run.message.as_deref(),
+                Some("The update command exited with code 3: npm error synthetic install failure")
+            );
+            assert!(
+                fixture
+                    .calls()
+                    .iter()
+                    .any(|line| line.starts_with("install"))
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_an_update_that_left_the_old_version_in_place() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(AFTER, &fixture.install(BEFORE));
+            let service = fixture.service();
+            service.start_update().await.unwrap();
+            let terminal = settled(&service).await;
+            assert_eq!(terminal.current_version.as_deref(), Some(BEFORE));
+            assert_eq!(terminal.run.state, State::Unchanged);
+            assert_eq!(
+                terminal.run.message.as_deref(),
+                Some("The update command finished, but Synthetic CLI still reports 2.1.238.")
+            );
+            assert!(
+                fixture
+                    .calls()
+                    .iter()
+                    .any(|line| line.starts_with("install"))
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn skips_the_installer_when_the_cli_is_already_current() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(BEFORE, "exit 42");
+            let service = fixture.service();
+            service.start_update().await.unwrap();
+            let terminal = settled(&service).await;
+            assert_eq!(terminal.current_version.as_deref(), Some(BEFORE));
+            assert_eq!(terminal.run.state, State::Succeeded);
+            assert_eq!(
+                terminal.run.message.as_deref(),
+                Some("Synthetic CLI 2.1.238 is already the latest version.")
+            );
+            assert!(
+                !fixture
+                    .calls()
+                    .iter()
+                    .any(|line| line.starts_with("install"))
+            );
+            assert_eq!(fixture.updated.get(), 0);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_updates_that_garcon_cannot_run() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new();
@@ -680,15 +843,28 @@ async fn rejects_unsupported_updates_and_reports_a_missing_cli() {
             assert_eq!(first.install_method, Method::Bundled);
             assert!(!first.can_update);
             assert_eq!(first.current_version.as_deref(), Some(BEFORE));
+            let manual = fixture.service();
+            let status = status(&manual, false).await;
+            assert_eq!(status.install_method, Method::Npm);
+            assert!(!status.can_update);
             for (service, expected) in [
                 (bundled, "Garcon runs its bundled Synthetic CLI".to_owned()),
-                (fixture.service(), fixture.command()),
+                (manual, fixture.command()),
             ] {
                 let error = service.start_update().await.unwrap_err();
                 let error = error.downcast_ref::<AgentIntegrationError>().unwrap();
                 assert_eq!(error.code, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED);
                 assert!(error.message.contains(&expected));
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_a_missing_cli() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
             let missing = status(&fixture.service_for("synthetic-missing-cli", false), false).await;
             assert_eq!(missing.install_method, Method::Missing);
             assert_eq!(missing.advisory, Advisory::Unknown);
@@ -702,7 +878,7 @@ async fn rejects_unsupported_updates_and_reports_a_missing_cli() {
 }
 
 #[tokio::test]
-async fn bounds_messages_and_preserves_the_stderr_tail() {
+async fn keeps_the_end_of_long_installer_output_and_names_the_error_it_ends_with() {
     LocalSet::new().run_until(async {
         let fixture = Fixture::new();
         fixture.npm(AFTER, r#"printf 'warn %.0s' $(seq 1 3000) >&2; printf '\nnpm error code EACCES\n' >&2; printf 'progress %.0s' $(seq 1 2000); exit 243"#);
@@ -713,13 +889,37 @@ async fn bounds_messages_and_preserves_the_stderr_tail() {
         assert_eq!(terminal.run.message.as_deref(), Some("The update command exited with code 243: npm error code EACCES"));
         let output = terminal.run.output.unwrap();
         assert!(output.len() <= 10_000 && output.ends_with("npm error code EACCES"));
-        fixture.npm(AFTER, r#"printf 'error: %s\n' "$(printf 'x%.0s' $(seq 1 6000))" >&2; exit 1"#);
-        service.start_update().await.unwrap();
-        let terminal = settled(&service).await;
-        assert_eq!(terminal.run.state, State::Failed);
-        assert_eq!(terminal.run.message.as_ref().unwrap().encode_utf16().count(), 500);
-        assert!(parse_agent_cli_update_status(&serde_json::to_value(terminal).unwrap()).is_some());
     }).await;
+}
+
+#[tokio::test]
+async fn bounds_a_failure_message_drawn_from_one_long_output_line() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(
+                AFTER,
+                r#"printf 'error: %s\n' "$(printf 'x%.0s' $(seq 1 6000))" >&2; exit 1"#,
+            );
+            let service = fixture.service();
+            service.start_update().await.unwrap();
+            let terminal = settled(&service).await;
+            assert_eq!(terminal.run.state, State::Failed);
+            assert_eq!(
+                terminal
+                    .run
+                    .message
+                    .as_ref()
+                    .unwrap()
+                    .encode_utf16()
+                    .count(),
+                500
+            );
+            assert!(
+                parse_agent_cli_update_status(&serde_json::to_value(terminal).unwrap()).is_some()
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -749,7 +949,7 @@ async fn reads_the_binary_again_when_a_run_finishes_during_a_slow_status_read() 
 }
 
 #[tokio::test]
-async fn shares_inspection_and_reports_an_unknown_latest_version_on_spawn_failure() {
+async fn shares_one_inspection_between_concurrent_status_reads() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new();
@@ -762,12 +962,23 @@ async fn shares_inspection_and_reports_an_unknown_latest_version_on_spawn_failur
                     quoted(&fixture.version)
                 ),
             );
-            let npm = fixture.at("tools/npm");
-            write_executable(&npm, [0x7f, b'E', b'L', b'F', 0, 0, 0, 0], 0o755).unwrap();
+            fixture.npm(AFTER, &fixture.install(AFTER));
             let service = fixture.service();
             let (first, second) = tokio::join!(status(&service, false), status(&service, false));
             assert_eq!(fs::read_to_string(calls).unwrap(), "probe\n");
             assert_eq!(first, second);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_an_unknown_latest_version_when_the_lookup_cannot_run() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let npm = fixture.at("tools/npm");
+            write_executable(&npm, [0x7f, b'E', b'L', b'F', 0, 0, 0, 0], 0o755).unwrap();
+            let first = status(&fixture.service(), false).await;
             assert_eq!(first.current_version.as_deref(), Some(BEFORE));
             assert_eq!(first.latest_version, None);
             assert_eq!(first.advisory, Advisory::Unknown);
@@ -776,7 +987,7 @@ async fn shares_inspection_and_reports_an_unknown_latest_version_on_spawn_failur
 }
 
 #[tokio::test]
-async fn reports_snapshot_while_installer_runs_and_serializes_same_prefix() {
+async fn reports_the_snapshot_taken_before_a_run_while_the_installer_runs() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new();

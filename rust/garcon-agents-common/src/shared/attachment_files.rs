@@ -294,7 +294,11 @@ mod tests {
             named(&long, "application/octet-stream"),
             format!("1-{}", "a".repeat(64))
         );
-        assert!(started.elapsed() < std::time::Duration::from_millis(200));
+        // The original's 200 ms describes an optimized build. An unoptimized one
+        // spends longer on the same linear passes, so its bound only has to
+        // fail a super-linear pass over the two megabytes.
+        let bound = if cfg!(debug_assertions) { 5_000 } else { 200 };
+        assert!(started.elapsed() < std::time::Duration::from_millis(bound));
         assert_eq!(
             named("表格.docx", "application/octet-stream"),
             "1-attachment.docx"

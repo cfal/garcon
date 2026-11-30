@@ -325,3 +325,6 @@ pub(crate) fn check_signal(signal: &CancellationToken) -> ExecutorResult<()> {
     }
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+mod tests;

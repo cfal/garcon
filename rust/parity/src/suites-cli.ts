@@ -10,7 +10,7 @@ import nativeCounterparts from '../suite-native-counterparts.json';
 import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
 import { evidencePath, retainSuiteEvidence, writeSuiteReport } from './suite-evidence.js';
-import { compareSuite, hasStackEvidence, originalOnlyKey, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
+import { compareSuite, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, loadSuiteTraces, trackTraceRegressions } from './suite-trace-check.js';
 import { readTraces } from './traces.js';
 import { STARTUP_SEARCH_STATUS } from './trace-unstable.js';
@@ -204,7 +204,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
       for (const lane of selectedLanes) {
         const traces = await loadSuiteTraces(repoRoot, lane);
         const counters = {
-          equal: 0, differing: 0, 'original-only': 0, 'failed-in-both': 0, 'skipped-in-both': 0, 'in-process': 0,
+          equal: 0, differing: 0, 'partial-stack': 0, 'original-only': 0, 'failed-in-both': 0, 'skipped-in-both': 0, 'in-process': 0,
           originalOnlyTests: 0, failedBoth: 0, skippedBoth: 0, traced: 0, traceDifferences: 0, openTraces: 0, 'trace-regression': 0,
         };
         const leftEnv = suiteEnvironment(repoRoot, lane, left);
@@ -261,8 +261,10 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             }
           }
           const tests = originalOnly.get(file);
+          const { paired, missing, coverage } = stackEvidence(before, after, left, right);
           const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined,
-            hasStackEvidence(before, after, left, right));
+            coverage);
+          details.push(`STACK EVIDENCE ${location}: paired=${paired.join(',') || 'none'}; missing changed=${missing.join(',') || 'none'}`);
           counters[traceFailed ? 'differing' : traceRegression && result.status === 'equal' ? 'trace-regression' : result.status]++;
           counters.originalOnlyTests += result.originalOnly.length;
           counters.failedBoth += result.failedBoth.length;
@@ -289,12 +291,13 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           for (const test of result.skippedBoth) details.push(`SKIPPED BOTH ${location} :: ${test}`);
           if (result.inProcess) {
             const counterpart = counterparts[file];
-            details.push(`IN-PROCESS (TypeScript only) ${location}: no paired launch of a compared component. Native: ${counterpart ?? 'none'}`);
+            const classification = before.launches?.size || after.launches?.size ? 'NO PAIRED LAUNCH' : 'IN-PROCESS (TypeScript only)';
+            details.push(`${classification} ${location}: no paired launch of a compared component. Native: ${counterpart ?? 'none'}`);
             if (!counterpart) different = true;
           }
         }
-        different ||= counters.differing > 0 || counters.failedBoth > 0;
-        rows.push(`| ${lane} | ${counters.equal} | ${counters.differing} | ${counters['failed-in-both']} | ${counters['skipped-in-both']} | ${counters['in-process']} | ${counters['original-only']} | ${counters.originalOnlyTests} | ${counters.failedBoth} | ${counters.skippedBoth} | ${counters.traced} | ${counters['trace-regression']} | ${counters.openTraces} | ${counters.traceDifferences} |`);
+        different ||= counters.differing > 0 || counters.failedBoth > 0 || counters['partial-stack'] > 0;
+        rows.push(`| ${lane} | ${counters.equal} | ${counters.differing} | ${counters['failed-in-both']} | ${counters['skipped-in-both']} | ${counters['partial-stack']} | ${counters['in-process']} | ${counters['original-only']} | ${counters.originalOnlyTests} | ${counters.failedBoth} | ${counters.skippedBoth} | ${counters.traced} | ${counters['trace-regression']} | ${counters.openTraces} | ${counters.traceDifferences} |`);
       }
     } finally {
       await rm(directory, { recursive: true, force: true });
@@ -302,8 +305,8 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     const report = [`Stacks (controller, worker, CLI): left=${left.join(',')}; right=${right.join(',')}. Bun ${Bun.version}.`,
       ...(startupExcluded ? [`The projection leaves out the startup search status frame (${STARTUP_SEARCH_STATUS.reason}); its publication is pinned by ${STARTUP_SEARCH_STATUS.pinnedBy.join(' and ')}.`] : []),
       '',
-      '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | In-process (TypeScript only) files | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both | Traced tests | Files with open trace regressions | Open trace regressions | New or stale trace regressions |',
-      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
+      '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | Partial stack files | Files with no compared launch | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both | Traced tests | Files with open trace regressions | Open trace regressions | New or stale trace regressions |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
     await writeSuiteReport(repoRoot, report, selectors, values.report, values.evidence);
     console.log(report.trimEnd());
     return different ? 1 : 0;
