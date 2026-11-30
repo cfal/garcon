@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorMetadata},
+    event_loop::microtask_hop,
     log::{Logger, ScopedLogger, create_logger},
 };
 use garcon_contract::{
@@ -963,6 +964,9 @@ impl AcceptedInputHandler {
             let duplicate =
                 self.coordinator
                     .has_matching_input(chat, &input.content, &admission)?;
+            // The coordinator first-polls admission inline, but the matching
+            // check's settled promise resumes after the caller's prefix.
+            microtask_hop().await;
             self.coordinator.checkpoint(&reservation)?;
             if duplicate {
                 input
@@ -987,6 +991,7 @@ impl AcceptedInputHandler {
                 )
                 .await?;
             } else {
+                microtask_hop().await;
                 self.coordinator.checkpoint(&reservation)?;
             }
             let prepared = (self.performance_now)();
