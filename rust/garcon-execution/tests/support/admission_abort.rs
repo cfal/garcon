@@ -10,8 +10,7 @@ use garcon_js::json::Opaque;
 
 use super::*;
 
-async fn receipt(cause: &str) -> Value {
-    let (execution, _) = fixture("terminal");
+async fn accepted_receipt() -> (AcceptedExecutionCommand, Rc<CommandLedger>) {
     let ledger = Rc::new(
         CommandLedger::new(
             CommandLedgerOptions::default(),
@@ -37,6 +36,12 @@ async fn receipt(cause: &str) -> Value {
         })
         .await
         .unwrap();
+    (command, ledger)
+}
+
+async fn receipt(cause: &str) -> Value {
+    let (execution, _) = fixture("terminal");
+    let (command, ledger) = accepted_receipt().await;
     let starting = Rc::new(Notify::new());
     let run = execution.run_initial_input(AcceptedDirectInput {
         command,
@@ -84,6 +89,50 @@ async fn receipt(cause: &str) -> Value {
     assert_eq!(record.status, CommandLedgerStatus::Failed);
     let record = serde_json::to_value(record).unwrap();
     json!({ "error": record["error"], "errorCode": record["errorCode"] })
+}
+
+#[tokio::test]
+async fn initial_input_does_not_read_control_during_the_coordinators_first_poll() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("terminal");
+            let (command, ledger) = accepted_receipt().await;
+            let mut run = std::pin::pin!(execution.run_initial_input(AcceptedDirectInput {
+                command,
+                content: "synthetic".into(),
+                options: RunAgentTurnOptions {
+                    turn_id: Some("first".into()),
+                    client_request_id: Some("request".into()),
+                    ..Default::default()
+                },
+                settlement: Rc::new(ChatCommandSettlement::new(ledger)),
+                preparation: None,
+                dispatch: Some(Box::new(|_| panic!("the paused chat must not dispatch"))),
+                user_message_presentation: None,
+                admission_deadline: None,
+            }));
+            assert!(futures::poll!(&mut run).is_pending());
+            assert!(execution.owns_execution(CHAT));
+            assert_eq!(ports.project_checks.get(), 0);
+
+            // This update completes without giving up the caller's poll.
+            let mut control = ports.control_repository.load(CHAT);
+            control.pause = Some(QueuePause {
+                id: "pause".into(),
+                kind: QueuePauseKind::Manual {
+                    paused_at: TIME.into(),
+                },
+            });
+            ports.control_repository.save(CHAT, &control).unwrap();
+
+            let error = run.await.unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "Chat execution is blocked by pending control state"
+            );
+            assert_eq!(ports.project_checks.get(), 0);
+        })
+        .await;
 }
 
 #[tokio::test]

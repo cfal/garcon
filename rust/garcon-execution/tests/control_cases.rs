@@ -261,6 +261,7 @@ fn transition_recordings() {
                 &state,
                 &QueuedSteerInput {
                     content: typed(&input["content"])?,
+                    raw_content: None,
                     command: typed(&input["command"])?,
                     submission: optional(&input["submission"], submission)?,
                 },
