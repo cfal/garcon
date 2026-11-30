@@ -352,4 +352,114 @@ mod tests {
         assert!(Rc::ptr_eq(&registry.latest_for_chat("a").unwrap(), &new));
         assert!(Rc::ptr_eq(&registry.active("thread-b").unwrap(), &sibling));
     }
+
+    #[test]
+    fn tlv5_l07_04_l07_10_test_07_retired_sources_release_routes_and_callbacks_without_disturbing_peers()
+     {
+        let mut registry = CodexSourceRegistry::default();
+        let peer = source("peer", "peer-thread", "peer-run");
+        registry.activate(peer.clone());
+
+        for generation in 0..32 {
+            let managed = source("managed", "managed-thread", "initial-run");
+            let retired_source = Rc::downgrade(&managed);
+            assert!(registry.activate(managed.clone()).is_empty());
+
+            let counts = Rc::new(RefCell::new(Vec::new()));
+            let weak_callback_state = Rc::downgrade(&counts);
+            let early = codex_operation(
+                "managed",
+                "early-run",
+                Rc::new({
+                    let counts = counts.clone();
+                    move |_| counts.borrow_mut().push("early")
+                }),
+            );
+            let weak_early = Rc::downgrade(&early);
+            let late = codex_operation(
+                "managed",
+                "late-run",
+                Rc::new({
+                    let counts = counts.clone();
+                    move |_| counts.borrow_mut().push("late")
+                }),
+            );
+            let weak_late = Rc::downgrade(&late);
+            managed.routes.borrow_mut().reactivate(early.clone());
+            assert!(CodexTurnRoutes::adopt_turn(
+                &managed.routes,
+                "collision",
+                early
+            ));
+            assert!(managed.routes.borrow_mut().mark_terminal("collision"));
+            managed.routes.borrow_mut().reactivate(late.clone());
+            assert!(
+                !CodexTurnRoutes::adopt_turn(&managed.routes, "collision", late.clone()),
+                "a duplicate native turn may not replace its writer"
+            );
+            assert!(CodexTurnRoutes::adopt_turn(
+                &managed.routes,
+                "successor",
+                late
+            ));
+
+            assert!(
+                registry
+                    .source_for_client_turn(&peer.client, "managed-thread", "collision")
+                    .is_none()
+            );
+            assert!(
+                registry
+                    .source_for_client_turn(&managed.client, "peer-thread", "turn-1")
+                    .is_none()
+            );
+            assert_eq!(
+                registry
+                    .source_for_client_turn(&managed.client, "managed-thread", "collision")
+                    .unwrap()
+                    .1
+                    .run_id,
+                "early-run",
+                "generation {generation}"
+            );
+            assert_eq!(*counts.borrow(), ["early", "late"]);
+            drop(counts);
+
+            assert!(Rc::ptr_eq(
+                &registry.retire(&managed.client).unwrap(),
+                &managed
+            ));
+            assert!(
+                registry
+                    .source_for_client_turn(&managed.client, "managed-thread", "successor")
+                    .is_none()
+            );
+            assert!(
+                managed
+                    .routes
+                    .borrow()
+                    .operation_for_turn("collision")
+                    .is_none()
+            );
+            assert!(
+                weak_early.upgrade().is_none(),
+                "retained an old turn callback"
+            );
+            drop(managed);
+            assert!(retired_source.upgrade().is_none());
+            assert!(weak_late.upgrade().is_none());
+            assert!(weak_callback_state.upgrade().is_none());
+            assert_eq!(registry.active_sources().count(), 1);
+            assert_eq!(registry.all_sources().count(), 1);
+            assert!(registry.latest_for_chat("managed").is_none());
+            assert_eq!(
+                registry
+                    .source_for_client_turn(&peer.client, "peer-thread", "turn-1")
+                    .unwrap()
+                    .1
+                    .run_id,
+                "peer-run"
+            );
+        }
+    }
 }

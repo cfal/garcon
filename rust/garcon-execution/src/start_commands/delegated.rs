@@ -141,6 +141,7 @@ impl StartCommands {
             thinking_mode: selection.thinking_mode,
             agent_settings: Some(selection.agent_settings),
             command: input.command.into(),
+            raw_command: None,
             images: None,
             tags: vec![],
             user_message_presentation: None,

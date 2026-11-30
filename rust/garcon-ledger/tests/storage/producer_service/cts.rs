@@ -10,7 +10,9 @@ use garcon_interface::producer::{
 };
 use garcon_js::{clock::ManualClock, date_parse::date_parse};
 use garcon_ledger::{
-    contracts::{LedgerNoticeDetail, LedgerRow, LedgerRowData, RunOrigin, RunOutcome},
+    contracts::{
+        LedgerNoticeDetail, LedgerRow, LedgerRowData, RunOrigin, RunOutcome, transcript_view_id,
+    },
     errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::GarconCommandDispatch,
     presentation::ledger_rows_to_messages,
@@ -19,7 +21,7 @@ use garcon_ledger::{
         PermissionActionability, TranscriptCommitEvent, TranscriptCommitWork,
         TranscriptLedgerService, TranscriptLedgerServiceOptions,
     },
-    store::TranscriptLedgerStore,
+    store::{StageViewInput, TranscriptLedgerStore},
 };
 use serde_json::json;
 use tokio::task::LocalSet;
@@ -781,6 +783,64 @@ fn reopen_without_in_memory_state(
 }
 
 #[tokio::test]
+async fn tlv5_test_07_repeated_lease_retirement_releases_permission_claims_and_keeps_history() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.service.close_producer(CHAT).unwrap();
+            let mut previous = None;
+            for generation in 0..32 {
+                let lease = fixture.service.open_producer(CHAT, OWNER).unwrap();
+                let weak_lease = Rc::downgrade(&lease);
+                fixture.begin(RUN);
+                if let Some(old) = previous.take() {
+                    assert!(matches!(
+                        fixture
+                            .service
+                            .claim_permission_resolution(&old)
+                            .unwrap_err()
+                            .downcast_ref(),
+                        Some(LedgerError::PermissionNotActionable)
+                    ));
+                }
+                let occurrence = format!("11111111-1111-4111-8111-{generation:012x}");
+                let action = control(&occurrence);
+                let sink = lease.sink();
+                sink.publish(permission(&occurrence, &occurrence)).unwrap();
+                let claim = fixture
+                    .service
+                    .claim_permission_resolution(&action)
+                    .unwrap();
+                let weak_claim = Rc::downgrade(&claim);
+                drop(claim);
+                assert!(
+                    weak_claim.upgrade().is_some(),
+                    "the active lease keeps its exact claim"
+                );
+
+                lease.close().unwrap();
+                assert!(
+                    weak_claim.upgrade().is_none(),
+                    "closed lease retained a claim"
+                );
+                assert!(
+                    sink.publish(rows("after close"))
+                        .unwrap_err()
+                        .is::<TranscriptSinkClosedError>()
+                );
+                drop((lease, sink));
+                assert!(
+                    weak_lease.upgrade().is_none(),
+                    "closed lease stayed in the service"
+                );
+                previous = Some(action);
+            }
+            fixture.assert_row_kinds(&["permission-requested"; 32]);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn tlv5_l07_02_and_perm_07_closing_chat_or_service_fences_sinks_and_permission_controls() {
     LocalSet::new()
         .run_until(async {
@@ -860,6 +920,170 @@ async fn tlv5_perm_07_core_restart_01_keeps_permission_history_but_restores_no_a
             assert_eq!(reopened.current_rows(CHAT).unwrap(), durable);
         })
         .await;
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PermissionFence {
+    ProducerReplacement,
+    ViewReplacement,
+    ChatDeletion,
+    RunEnded,
+    Cancelled,
+    Expired,
+    LedgerClose,
+}
+
+#[tokio::test]
+async fn tlv5_perm_07_rejects_held_permission_completions_after_every_lifecycle_fence() {
+    LocalSet::new()
+        .run_until(async {
+            for fence in [
+                PermissionFence::ProducerReplacement,
+                PermissionFence::ViewReplacement,
+                PermissionFence::ChatDeletion,
+                PermissionFence::RunEnded,
+                PermissionFence::Cancelled,
+                PermissionFence::Expired,
+                PermissionFence::LedgerClose,
+            ] {
+                assert_permission_fenced(fence).await;
+            }
+        })
+        .await;
+}
+
+async fn assert_permission_fenced(fence: PermissionFence) {
+    let fixture = Fixture::new();
+    fixture.begin(RUN);
+    fixture
+        .sink
+        .publish(permission(OCCURRENCE, OCCURRENCE))
+        .unwrap();
+    let durable = fixture.assert_row_kinds(&["permission-requested"]);
+    let action = control(OCCURRENCE);
+    let claim = fixture
+        .service
+        .claim_permission_resolution(&action)
+        .unwrap();
+    let expected: &[&str] = match fence {
+        PermissionFence::ProducerReplacement => {
+            fixture.service.close_producer(CHAT).unwrap();
+            fixture.service.open_producer(CHAT, OWNER).unwrap();
+            fixture.begin(NEXT_RUN);
+            &["permission-requested"]
+        }
+        PermissionFence::ViewReplacement => {
+            let replacement = transcript_view_id("replacement").unwrap();
+            fixture
+                .store
+                .stage_view(
+                    CHAT,
+                    StageViewInput {
+                        view_id: replacement.clone(),
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .await
+                .unwrap();
+            fixture
+                .service
+                .replace_current_view(CHAT, &transcript_view_id(VIEW).unwrap(), &replacement)
+                .unwrap();
+            &[]
+        }
+        PermissionFence::ChatDeletion => {
+            fixture.service.close_chat(CHAT).unwrap();
+            fixture.store.delete_chat(CHAT).unwrap();
+            &[]
+        }
+        PermissionFence::RunEnded => {
+            fixture.terminal(
+                RUN,
+                AgentRunOutcome::Finished {
+                    final_response: None,
+                },
+            );
+            &["permission-requested", "run-ended"]
+        }
+        PermissionFence::Cancelled | PermissionFence::Expired => {
+            let (lifecycle, expected) = if matches!(fence, PermissionFence::Cancelled) {
+                (
+                    AgentTerminalPermission::Cancelled {
+                        permission_occurrence_id: OCCURRENCE.into(),
+                        reason: None,
+                    },
+                    &["permission-requested", "permission-cancelled"][..],
+                )
+            } else {
+                (
+                    AgentTerminalPermission::Expired {
+                        permission_occurrence_id: OCCURRENCE.into(),
+                    },
+                    &["permission-requested", "permission-expired"][..],
+                )
+            };
+            fixture
+                .sink
+                .publish(AgentProducerEvent::Permission {
+                    run_id: RUN.into(),
+                    permission: AgentProducerPermission::Terminal { lifecycle },
+                })
+                .unwrap();
+            expected
+        }
+        PermissionFence::LedgerClose => {
+            fixture.service.close().unwrap();
+            &["permission-requested"]
+        }
+    };
+    let decision = PermissionDecisionPayload {
+        allow: true,
+        always_allow: None,
+        response: None,
+    };
+    let rejected = fixture
+        .service
+        .complete_permission_resolution(&claim, decision)
+        .unwrap_err();
+    assert!(
+        matches!(
+            rejected.downcast_ref(),
+            Some(LedgerError::PermissionNotActionable)
+        ),
+        "{fence:?}: {rejected}"
+    );
+    fixture
+        .service
+        .abandon_permission_resolution(&claim)
+        .unwrap();
+    assert!(
+        matches!(
+            fixture
+                .service
+                .claim_permission_resolution(&action)
+                .unwrap_err()
+                .downcast_ref(),
+            Some(LedgerError::PermissionNotActionable)
+        ),
+        "{fence:?}"
+    );
+
+    if matches!(fence, PermissionFence::ChatDeletion) {
+        assert!(fixture.store.existing_current_view(CHAT).unwrap().is_none());
+    } else {
+        let rows = fixture.store.current_rows(CHAT).unwrap();
+        assert_eq!(
+            rows.iter().map(|row| row.data.kind()).collect::<Vec<_>>(),
+            expected,
+            "{fence:?}"
+        );
+        if !expected.is_empty() {
+            assert_eq!(rows[0], durable[0], "{fence:?}");
+        }
+    }
+    fixture.service.drain_commit_notifications().await;
+    fixture.service.close().unwrap();
 }
 
 #[tokio::test]

@@ -2,6 +2,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import type { Lane } from './suite-lanes.js';
+import { projectTerminalStreams } from './terminal-trace.js';
 import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
@@ -21,7 +22,7 @@ export interface ExcludedFrames {
 
 export const STARTUP_EXECUTOR_BULK_READY = {
   group: traceGroup(null, 'executors-changed'),
-  reason: 'initial worker bulk readiness versus socket attach',
+  reason: 'first executor state broadcast at controller startup versus socket attach',
   pinnedBy: 'rust/garcon-server/tests/remote_client/bulk_status.rs: broadcasts_executors_changed_when_bulk_becomes_ready_in_both_dial_directions',
 } as const;
 
@@ -74,7 +75,7 @@ function executorMutation(exchange: Json): { cliGrant?: boolean } | undefined {
 }
 
 export function groupTrace(records: TraceRecord[], broadcastsOnly = false, excluded?: ExcludedFrames, lane: Lane = 'local'): Tests {
-  const executorStartup = new Map<string, { seen: Set<string>; closed: Set<string>; cliGrant: boolean }>();
+  const executorStartup = new Map<string, { seen: Set<string>; closed: Set<string>; cliGrant: boolean; sawExecutorState: boolean }>();
   const tests = new Map<string, Streams | BroadcastStreams>();
   const searchSockets = new Map<string, { received: Set<string>; changed: Set<string> }>();
   const restartRefreshSockets = new Map<string, Set<string>>();
@@ -83,7 +84,8 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
     searchSockets.set(test, sockets);
     return sockets;
   };
-  for (const { test, stream, group, socket, afterControllerRestart, value } of records.sort((a, b) => a.order - b.order)) {
+  records.sort((a, b) => a.order - b.order);
+  for (const { test, stream, group, socket, afterControllerRestart, value } of broadcastsOnly ? projectTerminalStreams(records) : records) {
     const streams = tests.get(test) ?? (broadcastsOnly ? { broadcasts: {}, broadcastOrder: {} } : { http: [], replies: [], broadcasts: {} });
     tests.set(test, streams);
     const socketId = String(socket ?? 1);
@@ -110,9 +112,10 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
       }
     }
     if (lane !== 'local') {
-      const state = executorStartup.get(test) ?? { seen: new Set<string>(), closed: new Set<string>(), cliGrant: false };
+      const state = executorStartup.get(test) ?? { seen: new Set<string>(), closed: new Set<string>(), cliGrant: false, sawExecutorState: false };
       executorStartup.set(test, state);
       if (stream !== 'http' || socket !== undefined) state.seen.add(socketId);
+      const executorState = stream === 'broadcasts' && group === STARTUP_EXECUTOR_BULK_READY.group;
       if (stream === 'http') {
         const mutation = executorMutation(value);
         if (mutation) {
@@ -120,12 +123,12 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
           for (const seen of state.seen) state.closed.add(seen);
           if (mutation.cliGrant !== undefined) state.cliGrant = mutation.cliGrant;
         }
-      } else if (stream === 'broadcasts'
-        && (group === STARTUP_EXECUTOR_BULK_READY.group || (isObject(value) && typeof value.chatId === 'string'))) {
-        const startup = !state.closed.has(socketId);
+      } else if (executorState || (stream === 'broadcasts' && isObject(value) && typeof value.chatId === 'string')) {
+        const startup = !state.sawExecutorState && !state.closed.has(socketId);
         state.closed.add(socketId);
-        // The first executor event after chat traffic is not the startup frame.
-        if (startup && group === STARTUP_EXECUTOR_BULK_READY.group && initialBulkReady(value, lane, state.cliGrant)) {
+        if (executorState) state.sawExecutorState = true;
+        // A new socket does not reopen startup after the test has observed an executor change.
+        if (startup && executorState && initialBulkReady(value, lane, state.cliGrant)) {
           if (excluded) excluded.startupExecutorBulkReady = (excluded.startupExecutorBulkReady ?? 0) + 1;
           continue;
         }
@@ -346,6 +349,14 @@ export async function writeTraces(directory: string, traces: Traces): Promise<vo
   }
 }
 
+export function assertNoUnstableOriginalGoldens(goldens: Traces, exclusions: readonly TraceExclusion[]): void {
+  for (const entry of exclusions) {
+    if (isUnstableOriginal(entry) && Object.hasOwn(goldens.get(entry.suite) ?? {}, entry.test)) {
+      throw new Error(`Unstable original trace still has a golden: ${entry.suite} > ${entry.test}`);
+    }
+  }
+}
+
 export function compareTraces(expected: Traces, actual: Traces, known: readonly KnownDifference[] = [], exclusions: readonly TraceExclusion[] = []): {
   total: number;
   problems: TraceDifference[];
@@ -354,6 +365,7 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
   excludedPaths: number;
   unstableOriginal: { suite: string; test: string; reason: string }[];
 } {
+  assertNoUnstableOriginalGoldens(expected, exclusions);
   const problems: TraceDifference[] = [];
   const unstableOriginal: { suite: string; test: string; reason: string }[] = [];
   let total = 0;

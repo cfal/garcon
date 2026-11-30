@@ -9,12 +9,26 @@ use garcon_chats::{
     store::RegistryEvent,
 };
 use garcon_contract::{
+    agent_integration::AgentSettingsEnvelope,
     chat_id::parse_chat_id,
     chat_types::{ChatMessage, parse_chat_message},
+    preamble_prefix::create_preamble_prefix,
+    preambles::PendingPreambleBoundary,
 };
-use garcon_interface::resources::AgentResourceScope;
+use garcon_interface::{
+    native_history::{
+        AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
+        AgentImportedTranscriptRow,
+    },
+    resources::{AgentInstanceCallOptions, AgentResourceScope},
+    transcript::AgentChatReference,
+};
 use garcon_js::clock::ManualClock;
-use garcon_ledger::contracts::transcript_view_id;
+use garcon_ledger::{
+    contracts::{RunOrigin, RunOutcome, transcript_view_id},
+    input_submission::input_detail,
+    native_history_seed::{NativeHistorySeedInput, import_native_history_drafts},
+};
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
@@ -55,7 +69,37 @@ pub(crate) enum ForkMode {
 pub(crate) struct Sessions {
     mode: ForkMode,
     crash_artifact: Option<PathBuf>,
+    native_user_prompts: Cell<Option<Vec<String>>>,
     pub(crate) calls: RefCell<Vec<Value>>,
+}
+
+struct NativePrompts(Vec<String>);
+
+impl AgentHistoryImport for NativePrompts {
+    fn load(
+        &self,
+        request: AgentHistoryImportRequest,
+        _: Option<AgentInstanceCallOptions>,
+    ) -> AgentHistoryStream<'_> {
+        assert_eq!(request.chat.chat_id, TARGET);
+        assert_eq!(
+            request.chat.agent_session_id.as_deref(),
+            Some("forked-session")
+        );
+        let rows = self
+            .0
+            .iter()
+            .map(|text| AgentImportedTranscriptRow {
+                message: parse_chat_message(
+                    &json!({"type":"user-message","timestamp":AT,"content":text}),
+                )
+                .unwrap()
+                .unwrap(),
+                provider_meta: None,
+            })
+            .collect::<Vec<_>>();
+        Box::pin(futures::stream::iter([Ok(rows)]))
+    }
 }
 
 #[async_trait(?Send)]
@@ -111,6 +155,33 @@ impl ForkSessions for Sessions {
         if self.crash_artifact.is_some() {
             // The native artifact exists, but core has not created the target ledger or registry entry.
             std::process::exit(FORK_CRASH_EXIT);
+        }
+        if let Some(prompts) = self.native_user_prompts.take() {
+            let source = input.source_session;
+            return import_native_history_drafts(NativeHistorySeedInput {
+                chat: AgentChatReference {
+                    chat_id: input.target_chat_id.into(),
+                    agent_id: source.agent_id.clone(),
+                    agent_session_id: Some(input.fork.session.agent_session_id.clone()),
+                    project_path: source.project_path.clone(),
+                    model: source.model.clone(),
+                    native_session: input.fork.session.native_session.clone(),
+                    carry_over_revision: "synthetic-revision".into(),
+                    native_seed_receipt: input.fork.session.native_seed_receipt.clone(),
+                    settings: AgentSettingsEnvelope {
+                        owner_id: source.agent_id.clone(),
+                        schema_version: 1,
+                        values: json!({}).into(),
+                    },
+                },
+                importer: &NativePrompts(prompts),
+                signal: input.signal,
+                now: &|| Ok(AT.into()),
+                preamble_evidence: input.preamble_evidence,
+                on_rows_read: None,
+            })
+            .await
+            .map(Some);
         }
         if matches!(self.mode, ForkMode::MissingHistory) {
             return Err(DomainError::new(
@@ -248,6 +319,7 @@ pub(crate) async fn fixture(
         mode,
         crash_artifact: matches!(mode, ForkMode::ExitBeforeRegistration)
             .then(|| root.join(CRASH_ARTIFACT)),
+        native_user_prompts: Cell::default(),
         calls: RefCell::default(),
     });
     let mut source = NewChatRegistryEntry::new(
@@ -304,6 +376,83 @@ pub(crate) async fn fixture(
         sessions,
         source,
     )
+}
+
+#[tokio::test]
+async fn tlv5_preamble_04_native_forks_refuse_unproven_prefixes_and_retry_after_persistence() {
+    LocalSet::new()
+        .run_until(async {
+            let prefix = create_preamble_prefix(&["Synthetic fork preamble"]).unwrap().unwrap();
+            let wrong = create_preamble_prefix(&["Different synthetic preamble"]).unwrap().unwrap();
+            let native_prompt = format!("{}Visible native prompt", prefix.prefix);
+            for (name, prompts, expected_code, status, retryable) in [
+                ("provider persistence lag", vec![], ErrorCode::HISTORY_LOAD_FAILED, 409, true),
+                ("unmatched receipt", vec![format!("{}Visible native prompt", wrong.prefix)], ErrorCode::PREAMBLE_ENVELOPE_MISMATCH, 422, false),
+                ("unsupported framing", vec!["<garcon-preambles version=\"2\">\nVisible native prompt".into()], ErrorCode::PREAMBLE_ENVELOPE_MISMATCH, 422, false),
+                ("excess applications", vec![native_prompt.clone(), native_prompt.clone()], ErrorCode::PREAMBLE_ENVELOPE_MISMATCH, 422, false),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let (service, sessions, source) = fixture(root.path(), ForkMode::Native, true).await;
+                let view = service.ledger.current_view(SOURCE).unwrap().unwrap();
+                let Some(ChatMessage::User(user)) = parse_chat_message(&json!({
+                    "type": "user-message", "timestamp": AT, "content": "Visible source prompt",
+                })).unwrap() else { panic!("expected a user input") };
+                let mut input = input_detail(user, vec![], Some("source-input".into()), false);
+                input.preamble_boundary = Some(PendingPreambleBoundary::NewChat {
+                    ownership_epoch: "source-epoch".into(),
+                });
+                input.preamble_prefix_receipt = Some(prefix.receipt.clone());
+                let drafts = [
+                    LedgerRowData::Notice {
+                        message: "Preambles applied".into(),
+                        detail: LedgerNoticeDetail::Other(json!({
+                            "type": "preamble-application", "preambles": [{
+                                "id": "3502b645-222b-49d2-ac39-1c91f9fb1174", "title": "Synthetic rules",
+                            }]
+                        }).into()),
+                    },
+                    LedgerRowData::UserInput { detail: input },
+                    LedgerRowData::RunEnded { outcome: RunOutcome::Finished, origin: RunOrigin::Provider, error: None },
+                ].map(|data| LedgerRowDraft { at: AT.into(), provider_meta: None, data });
+                service.ledger.append(SOURCE, &view.view_id, &drafts).unwrap();
+                let original = service.ledger.current_rows(SOURCE).unwrap();
+                let target = parse_chat_id(&json!(TARGET)).unwrap();
+                let token = CancellationToken::new();
+                let fork = || service.create(ForkChatInput {
+                    source: &source.entry,
+                    source_chat_id: &source.id,
+                    target_chat_id: &target,
+                    signal: TranscriptReadSignal::new(&token),
+                    up_to_ordinal: None,
+                    allow_handoff_fork: true,
+                });
+
+                sessions.native_user_prompts.set(Some(prompts));
+                let error = fork().await.err().expect("native history must fail before publication");
+                let domain = as_domain_error(error.as_ref()).unwrap();
+                assert_eq!((domain.code, domain.status, domain.retryable), (expected_code, status, retryable), "{name}: {error}");
+                assert!(service.registry.get_chat(TARGET).is_none(), "{name}");
+                assert!(service.ledger.current_view(TARGET).unwrap().is_none(), "{name}");
+                assert_eq!(service.ledger.current_rows(SOURCE).unwrap(), original, "{name}");
+                assert_eq!(sessions.calls.borrow().last().unwrap(), &json!({
+                    "discard": "forked-session", "instance": "fork-fixture",
+                }));
+
+                sessions.native_user_prompts.set(Some(vec![native_prompt.clone()]));
+                let forked = fork().await.unwrap();
+                assert_eq!(forked.agent_session_id.as_deref(), Some("forked-session"), "{name}");
+                let rows = service.ledger.current_rows(TARGET).unwrap();
+                let pair = rows.windows(2).find(|pair| matches!(
+                    pair[0].data, LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(ref detail), .. }
+                        if detail["type"] == "preamble-application"
+                )).expect("the private prefix is reconstructed as an addressed notice and input");
+                assert!(matches!(&pair[1].data, LedgerRowData::UserInput { detail }
+                    if detail.message.content == "Visible native prompt"
+                        && detail.preamble_prefix_receipt.as_ref() == Some(&prefix.receipt)));
+                forked.rollback().await.unwrap();
+            }
+        })
+        .await;
 }
 
 #[tokio::test]

@@ -381,6 +381,36 @@ async fn tlv5_l12_03_an_absent_native_fork_facet_does_not_invoke_the_provider() 
     );
 }
 
+#[test]
+fn tlv5_fork_01_the_core_anchor_and_dispatch_do_not_read_provider_metadata() {
+    let anchor = include_str!("../../src/fork_chat.rs")
+        .split_once("async fn native_fork_anchor")
+        .unwrap()
+        .1
+        .split_once("fn validate_seed_receipt")
+        .unwrap()
+        .0;
+    assert!(
+        !anchor.contains("provider_meta"),
+        "the core anchor must not interpret native position data"
+    );
+    let dispatch = include_str!("../../src/runtime_router/fork.rs");
+    let metadata = dispatch
+        .split_once("provider_meta:")
+        .unwrap()
+        .1
+        .split_once("}),")
+        .unwrap()
+        .0
+        .split_whitespace()
+        .collect::<String>();
+    assert_eq!(
+        metadata,
+        "request.point.map(|point|{point.provider_meta.cloned().unwrap_or_else(||Opaque::from_value(json!({})))",
+        "dispatch must preserve provider-owned metadata and distinguish an uncorrelated point from a tip"
+    );
+}
+
 #[tokio::test]
 async fn an_offline_known_integration_without_native_forking_needs_only_retained_controller_history()
  {

@@ -2,7 +2,9 @@
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::{domain_error::DomainError, http_error::json_error};
+use garcon_base::{
+    domain_error::DomainError, http_body::MalformedJsonError, http_error::json_error,
+};
 use garcon_chats::{chat_list_projector::ProjectedChatListEntry, store::ChatRegistry};
 use garcon_contract::{
     chat_clear::parse_clear_chat_request,
@@ -39,7 +41,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{HttpRouteContext, Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body, read_json_body_with, unknown_error_response},
 };
 
 mod attachments;
@@ -59,6 +61,41 @@ pub use reads::create_chat_command_read_routes;
 pub use settings::create_chat_settings_routes;
 pub use start::create_chat_start_routes;
 pub use steer::create_chat_steer_routes;
+
+fn parse_launch_body(text: &str) -> Result<(Value, Option<String>), MalformedJsonError> {
+    if text.is_empty() {
+        return Ok((Value::Object(Default::default()), None));
+    }
+    let (body, [command]) =
+        garcon_js::json::parse_with_unpaired_surrogate_sources(text, [&["command"]])
+            .map_err(|_| MalformedJsonError)?;
+    Ok((body, command.map(str::to_owned)))
+}
+
+#[cfg(test)]
+#[test]
+fn preserves_only_the_effective_ill_formed_launch_command_token() {
+    let (body, raw) = parse_launch_body(
+        r#"{"command":"first","co\u006dmand":"literal \\ud800; \udC01 \ud83d\ude03 \ufffd"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        body["command"],
+        "literal \\ud800; \u{fffd} \u{1f603} \u{fffd}"
+    );
+    assert_eq!(
+        raw.as_deref(),
+        Some(r#""literal \\ud800; \udC01 \ud83d\ude03 \ufffd""#)
+    );
+    for text in [
+        r#"{"command":"\ud800","command":"\ufffd","ignored":"\udc00"}"#,
+        r#"{"command":"\ufffd","nested":{"command":"\ud800"}}"#,
+        r#"{"command":"\ud83d\ude03 \\ud800"}"#,
+    ] {
+        assert!(parse_launch_body(text).unwrap().1.is_none(), "{text}");
+    }
+    assert!(parse_launch_body(r#"{"command":"\ud800",}"#).is_err());
+}
 
 pub fn create_chat_queue_routes(
     registry: Rc<ChatRegistry>,
@@ -262,14 +299,25 @@ pub fn create_chat_run_routes(
             // Routing stripped the mount prefix, but Location is relative to the browser request.
             url.set_path(request.uri().path());
             let (parts, mut body) = request.into_parts();
-            let value = read_json_body(Request::from_parts(parts, &mut body)).await?;
+            let (value, raw_command) =
+                read_json_body_with(Request::from_parts(parts, &mut body), parse_launch_body)
+                    .await?;
             let result = async {
                 let mut input = parse_agent_run_command_request(&value).map_err(validation)?;
                 validate_attachments(&mut input.images)?;
                 if input.handoff.is_some() {
                     body.disable_idle_timeout();
                 }
-                run_chat(&registry, &commands, &handoffs, &url, input, context).await
+                run_chat(
+                    &registry,
+                    &commands,
+                    &handoffs,
+                    &url,
+                    input,
+                    raw_command,
+                    context,
+                )
+                .await
             }
             .await;
             match result {
@@ -287,12 +335,13 @@ async fn run_chat(
     handoffs: &Rc<HandoffCommands>,
     url: &Url,
     input: AgentRunCommandRequest,
+    raw_command: Option<String>,
     context: HttpRouteContext,
 ) -> RouteResult {
     let chat_id = input.chat_id.clone();
     let result = if input.handoff.is_some() {
         context.assert_current()?;
-        handoffs.submit_run(input).await?
+        handoffs.submit_run(input, raw_command).await?
     } else {
         commands
             .support
@@ -300,7 +349,9 @@ async fn run_chat(
                 let commands = commands.clone();
                 move |deadline| async move {
                     context.assert_current()?;
-                    commands.submit_direct_run_locked(input, deadline).await
+                    commands
+                        .submit_direct_run_locked(input, raw_command, deadline)
+                        .await
                 }
             })
             .await?

@@ -140,6 +140,7 @@ async fn receipt(root: &Path, binary: &Path, provider: &str, cause: &'static str
             "x".repeat(4 * 1024 * 1024)
         },
         prompt_had_unpaired_surrogate: false,
+        raw_prompt: None,
         attachments: Vec::new(),
         carried_context: None,
     };

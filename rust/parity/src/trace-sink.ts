@@ -1,10 +1,11 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { parseTerminalStreamServerMessage, terminalIdForMessage } from '../../../common/terminal.js';
 import { contractHeaders, decodeBody, textOrBytes, type CapturedBody } from './capture.js';
 import { normalizeBody, normalizeValue, type Normalization } from './normalize.js';
 import { currentTraceTest, type TraceTest } from './trace-context.js';
 import { traceGroup } from './trace-unstable.js';
-import type { Json } from './wildcard.js';
+import { isObject, type Json } from './wildcard.js';
 
 export { installTraceTestContext } from './trace-context.js';
 
@@ -66,6 +67,23 @@ function traceNormalization(test: TraceTest, value: Json, origin: string, token:
 
 function sanitize(body: CapturedBody, redact: (value: Json) => Json): CapturedBody {
   return body.kind === 'json' ? { ...body, value: redact(body.value) } : body;
+}
+
+function normalizeTerminalBroadcast(test: TraceTest, raw: Json, normalized: Json): void {
+  const frame = parseTerminalStreamServerMessage(raw);
+  if (!frame || !isObject(normalized)) return;
+  const terminalId = terminalIdForMessage(frame);
+  if (terminalId) {
+    const owner = isObject(normalized.terminal) ? normalized.terminal : normalized;
+    owner.terminalId = dynamicValue(test, 'terminalId', terminalId);
+  }
+  if (frame.attachmentId) normalized.attachmentId = dynamicValue(test, 'attachmentId', frame.attachmentId);
+  if (frame.type === 'terminal-output') normalized.data = frame.data;
+  if (frame.type === 'terminal-attached' && Array.isArray(normalized.replay)) {
+    for (const [index, chunk] of normalized.replay.entries()) {
+      if (isObject(chunk)) chunk.data = frame.replay[index]!.data;
+    }
+  }
 }
 
 export class ClientTrace {
@@ -158,6 +176,7 @@ export class ClientTrace {
     test.writes[order] = () => {
       const extra = traceNormalization(test, raw, this.origin, this.token, now);
       const value = normalizeValue(raw, extra);
+      if (!replyTest && type.startsWith('terminal-')) normalizeTerminalBroadcast(test, raw, value);
       const normalizedChat = chatId === null ? null : normalizeValue(chatId, extra) as string;
       write(this.directory, test, replyTest
         ? { order, stream: 'replies', value }

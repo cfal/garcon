@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { readKnownDifferences, type KnownDifference } from './known-differences.js';
 import type { Lane } from './suite-lanes.js';
 import { broadcastExclusions, isUnstableOriginal, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
-import { compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
+import { assertNoUnstableOriginalGoldens, compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
 import { isObject, parseJsonPath, type Json } from './wildcard.js';
 
 type TraceRegression = Pick<TraceDifference, 'suite' | 'test'> & Pick<TraceDifference['difference'], 'path' | 'expected' | 'actual'> & {
@@ -32,13 +32,8 @@ export async function loadSuiteTraces(repoRoot: string, lane: Lane): Promise<Sui
     keys.add(key);
   }
   const exclusions = broadcastExclusions(await readTraceExclusions(repoRoot, lane));
-  const unstable = exclusions.filter(isUnstableOriginal);
-  for (const { suite, test } of unstable) {
-    if (Object.hasOwn(goldens.get(suite) ?? {}, test)) {
-      throw new Error(`Unstable original trace still has a golden: ${suite} > ${test}`);
-    }
-  }
-  if (!goldens.size && !unstable.length) return;
+  assertNoUnstableOriginalGoldens(goldens, exclusions);
+  if (!goldens.size && !exclusions.some(isUnstableOriginal)) return;
   const known = await readKnownDifferences(repoRoot);
   return { goldens, known: known.filter(entry => entry.path.startsWith('$.broadcast')), exclusions,
     regressions: entries };

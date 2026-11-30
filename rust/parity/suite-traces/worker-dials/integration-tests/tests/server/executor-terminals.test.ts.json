@@ -1,0 +1,657 @@
+{
+  "real PTYs preserve identity and jobs through browser/controller replacement (remote-executor-dials)": {
+    "broadcastOrder": {},
+    "broadcasts": {
+      "[null,\"api-providers-invalidated\"]": {
+        "1": [
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          }
+        ]
+      },
+      "[null,\"executors-changed\"]": {
+        "2": [
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              },
+              {
+                "allowControllerCli": false,
+                "allowExecutorManagement": false,
+                "availability": "ready",
+                "bulk": {
+                  "availability": "reconnecting",
+                  "lastError": {
+                    "code": "EXECUTOR_BULK_UNAVAILABLE",
+                    "message": "Executor connection lost"
+                  }
+                },
+                "direction": "executor-connects",
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "{{uuid}}",
+                "instanceId": "{{uuid}}",
+                "kind": "remote",
+                "label": "Integration worker",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/worker-project"
+              }
+            ],
+            "type": "executors-changed"
+          },
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              },
+              {
+                "allowControllerCli": false,
+                "allowExecutorManagement": false,
+                "availability": "ready",
+                "bulk": {
+                  "availability": "reconnecting",
+                  "lastError": {
+                    "code": "EXECUTOR_BULK_UNAVAILABLE",
+                    "message": "Executor connection lost"
+                  }
+                },
+                "direction": "executor-connects",
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "{{uuid}}",
+                "instanceId": "{{uuid}}",
+                "kind": "remote",
+                "label": "Integration worker",
+                "lastError": {
+                  "code": "EXECUTOR_UNAVAILABLE",
+                  "message": "Executor connection lost: Encrypted connection failed (TRANSPORT_CLOSED)"
+                },
+                "projectBasePath": "{{fixture1}}/worker-project"
+              }
+            ],
+            "type": "executors-changed"
+          },
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              },
+              {
+                "allowControllerCli": false,
+                "allowExecutorManagement": false,
+                "availability": "ready",
+                "bulk": {
+                  "availability": "offline",
+                  "lastError": {
+                    "code": "EXECUTOR_BULK_UNAVAILABLE",
+                    "message": "Executor connection lost"
+                  }
+                },
+                "direction": "executor-connects",
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "{{uuid}}",
+                "instanceId": "{{uuid}}",
+                "kind": "remote",
+                "label": "Integration worker",
+                "lastError": {
+                  "code": "EXECUTOR_UNAVAILABLE",
+                  "message": "Executor connection lost: Encrypted connection failed (TRANSPORT_CLOSED)"
+                },
+                "projectBasePath": "{{fixture1}}/worker-project"
+              }
+            ],
+            "type": "executors-changed"
+          },
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              },
+              {
+                "allowControllerCli": false,
+                "allowExecutorManagement": false,
+                "availability": "reconnecting",
+                "bulk": {
+                  "availability": "offline",
+                  "lastError": {
+                    "code": "EXECUTOR_BULK_UNAVAILABLE",
+                    "message": "Executor connection lost"
+                  }
+                },
+                "direction": "executor-connects",
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "{{uuid}}",
+                "instanceId": "{{uuid}}",
+                "kind": "remote",
+                "label": "Integration worker",
+                "lastError": {
+                  "code": "EXECUTOR_UNAVAILABLE",
+                  "message": "Executor connection lost: Encrypted connection failed (TRANSPORT_CLOSED)"
+                },
+                "projectBasePath": "{{fixture1}}/worker-project"
+              }
+            ],
+            "type": "executors-changed"
+          },
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              },
+              {
+                "allowControllerCli": false,
+                "allowExecutorManagement": false,
+                "availability": "offline",
+                "bulk": {
+                  "availability": "offline",
+                  "lastError": {
+                    "code": "EXECUTOR_BULK_UNAVAILABLE",
+                    "message": "Executor connection lost"
+                  }
+                },
+                "direction": "executor-connects",
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "{{uuid}}",
+                "instanceId": "{{uuid}}",
+                "kind": "remote",
+                "label": "Integration worker",
+                "lastError": {
+                  "code": "EXECUTOR_UNAVAILABLE",
+                  "message": "Executor connection lost: Encrypted connection failed (TRANSPORT_CLOSED)"
+                },
+                "projectBasePath": "{{fixture1}}/worker-project"
+              }
+            ],
+            "type": "executors-changed"
+          },
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              },
+              {
+                "allowControllerCli": false,
+                "allowExecutorManagement": false,
+                "availability": "reconnecting",
+                "bulk": {
+                  "availability": "reconnecting",
+                  "lastError": {
+                    "code": "EXECUTOR_BULK_UNAVAILABLE",
+                    "message": "Executor connection lost"
+                  }
+                },
+                "direction": "executor-connects",
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "{{uuid}}",
+                "instanceId": "{{uuid}}",
+                "kind": "remote",
+                "label": "Integration worker",
+                "lastError": {
+                  "code": "EXECUTOR_UNAVAILABLE",
+                  "message": "Executor connection lost: Encrypted connection failed (TRANSPORT_CLOSED)"
+                },
+                "projectBasePath": "{{fixture1}}/worker-project"
+              }
+            ],
+            "type": "executors-changed"
+          },
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              },
+              {
+                "allowControllerCli": false,
+                "allowExecutorManagement": false,
+                "availability": "ready",
+                "bulk": {
+                  "availability": "reconnecting",
+                  "lastError": {
+                    "code": "EXECUTOR_BULK_UNAVAILABLE",
+                    "message": "Executor connection lost"
+                  }
+                },
+                "direction": "executor-connects",
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "{{uuid}}",
+                "instanceId": "{{uuid}}",
+                "kind": "remote",
+                "label": "Integration worker",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/worker-project"
+              }
+            ],
+            "type": "executors-changed"
+          },
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              },
+              {
+                "allowControllerCli": false,
+                "allowExecutorManagement": false,
+                "availability": "ready",
+                "bulk": {
+                  "availability": "ready",
+                  "lastError": null
+                },
+                "direction": "executor-connects",
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "{{uuid}}",
+                "instanceId": "{{uuid}}",
+                "kind": "remote",
+                "label": "Integration worker",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/worker-project"
+              }
+            ],
+            "type": "executors-changed"
+          }
+        ]
+      },
+      "[null,\"settings-changed\"]": {
+        "1": [
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 1
+            },
+            "type": "settings-changed"
+          }
+        ]
+      },
+      "[null,\"terminal-attached\"]": {
+        "1": [
+          {
+            "attachmentId": "{{attachmentId1}}",
+            "output": {
+              "data": "$ stty -echo; export TERMINAL_TEST_VALUE=survived; printf '\\033[32mready\\033[0m\\n'\r\n\u001b[32mready\u001b[0m\r\n$ 39 117\r\n☃\r\n$ ",
+              "sequenceBreaks": []
+            },
+            "terminal": {
+              "attachmentStatus": "attached",
+              "createdAt": "{{timestamp}}",
+              "displaySequence": 1,
+              "exitCode": null,
+              "initialWorkingDirectory": "{{fixture1}}/worker-project",
+              "processStatus": "running",
+              "terminalId": "{{terminalId1}}",
+              "title": null
+            },
+            "type": "terminal-attached"
+          },
+          {
+            "attachmentId": "{{attachmentId2}}",
+            "output": {
+              "data": "$ stty -echo; export TERMINAL_TEST_VALUE=survived; printf '\\033[32mready\\033[0m\\n'\r\n\u001b[32mready\u001b[0m\r\n$ 39 117\r\n☃\r\n$ ",
+              "sequenceBreaks": []
+            },
+            "terminal": {
+              "attachmentStatus": "attached",
+              "createdAt": "{{timestamp}}",
+              "displaySequence": 1,
+              "exitCode": null,
+              "initialWorkingDirectory": "{{fixture1}}/worker-project",
+              "processStatus": "running",
+              "terminalId": "{{terminalId1}}",
+              "title": null
+            },
+            "type": "terminal-attached"
+          }
+        ],
+        "2": [
+          {
+            "attachmentId": "{{attachmentId3}}",
+            "output": {
+              "data": "$ stty -echo; export TERMINAL_TEST_VALUE=survived; printf '\\033[32mready\\033[0m\\n'\r\n\u001b[32mready\u001b[0m\r\n$ 39 117\r\n☃\r\n$ job-survived\r\n",
+              "sequenceBreaks": []
+            },
+            "terminal": {
+              "attachmentStatus": "attached",
+              "createdAt": "{{timestamp}}",
+              "displaySequence": 1,
+              "exitCode": null,
+              "initialWorkingDirectory": "{{fixture1}}/worker-project",
+              "processStatus": "running",
+              "terminalId": "{{terminalId1}}",
+              "title": null
+            },
+            "type": "terminal-attached"
+          }
+        ]
+      },
+      "[null,\"terminal-status\"]": {
+        "2": [
+          {
+            "attachmentId": "{{attachmentId3}}",
+            "terminal": {
+              "attachmentStatus": "attached",
+              "createdAt": "{{timestamp}}",
+              "displaySequence": 1,
+              "exitCode": 7,
+              "initialWorkingDirectory": "{{fixture1}}/worker-project",
+              "outputByteOffset": 131,
+              "processStatus": "exited",
+              "terminalId": "{{terminalId1}}",
+              "title": null
+            },
+            "type": "terminal-status"
+          }
+        ]
+      },
+      "[null,\"terminal-terminated\"]": {
+        "2": [
+          {
+            "attachmentId": "{{attachmentId3}}",
+            "terminalId": "{{terminalId1}}",
+            "type": "terminal-terminated"
+          }
+        ]
+      }
+    }
+  }
+}

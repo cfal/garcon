@@ -1697,6 +1697,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "tokio-util",
  "tower-service",
  "url",

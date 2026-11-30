@@ -50,5 +50,6 @@ serde_json.workspace = true
 syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = { version = "0.27", default-features = false, features = ["connect"] }
 tokio-util.workspace = true
 tower-service = "0.3"

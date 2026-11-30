@@ -2,7 +2,7 @@
 
 use garcon_js::{
     is_safe_integer,
-    json::{as_number, from_str, stringify},
+    json::{as_number, parse_with_unpaired_surrogate_fields, stringify},
     trim,
 };
 use serde::Serialize;
@@ -106,7 +106,11 @@ pub fn parse_garcon_command_rejection(content: &str) -> Option<GarconCommandReje
     if envelope.self_closing {
         return None;
     }
-    let value: Value = from_str(&envelope.body).ok()?;
+    let (value, [message_unpaired]) =
+        parse_with_unpaired_surrogate_fields(&envelope.body, ["message"]).ok()?;
+    if message_unpaired {
+        return None;
+    }
     let raw = value.as_object()?;
     if raw.keys().any(|key| {
         !matches!(
@@ -176,6 +180,23 @@ mod tests {
         garcon_commands::extract_garcon_commands,
     };
     use serde_json::json;
+
+    #[test]
+    fn rejects_lone_escapes_but_not_a_genuine_replacement_character() {
+        let markup = |message: &str| {
+            format!(
+                r#"<garcon-command-rejected>{{"sourceViewId":"11111111-1111-4111-8111-111111111111",
+                    "sourceOrdinal":2,"issues":[{{"command":"ticket-create","reason":"malformed","edge":"leading"}}],
+                    "message":{message}}}</garcon-command-rejected>"#,
+            )
+        };
+        assert!(parse_garcon_command_rejection(&markup(r#""\ud800""#)).is_none());
+        let valid = markup(r#""\ud800","message":"\ufffd""#);
+        assert_eq!(
+            parse_garcon_command_rejection(&valid).unwrap().message,
+            "\u{fffd}"
+        );
+    }
 
     #[test]
     fn round_trips_actionable_guidance_without_inventing_a_mutation_identity_or_command() {

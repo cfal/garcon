@@ -127,6 +127,7 @@ impl Fixture {
             },
             prompt: "true".to_owned(),
             prompt_had_unpaired_surrogate: false,
+            raw_prompt: None,
             attachments: Vec::new(),
             carried_context: None,
         };
@@ -253,6 +254,7 @@ impl Fixture {
             native_session: chat.native_session,
             prompt: prompt.to_owned(),
             prompt_had_unpaired_surrogate: false,
+            raw_prompt: None,
             attachments: Vec::new(),
         }
     }
@@ -919,6 +921,7 @@ shell_test!(
                 AgentStartRequestV5 {
                     prompt: "printf \u{fffd}".to_owned(),
                     prompt_had_unpaired_surrogate: true,
+                    raw_prompt: None,
                     ..f.request.clone()
                 },
                 None,
