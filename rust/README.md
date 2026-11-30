@@ -830,6 +830,11 @@ records the reason and the tests that pin the publication itself. Every later
 search status frame stays compared in order. Recording, `traces compare` and
 the suite report count the frames left out on each side.
 
+On remote lanes the first observed `executors-changed` in a test may be left
+out if it is the initial worker bulk-ready snapshot and the observing socket
+has not seen chat traffic or an executor mutation. Any executor state broadcast
+closes this window for the whole test, including sockets opened after a flap.
+
 On sockets opened by the fixture after a controller restart, the projection
 also leaves out the first list refresh if it is the workspace-wide
 `chat-list-refresh-requested` with reason `metadata-repaired`. A socket that
