@@ -49,6 +49,7 @@ async fn start_local(
 
 #[cfg(test)]
 mod tests {
+    mod api_provider_service;
     #[cfg(unix)]
     mod files_identity;
     #[cfg(unix)]

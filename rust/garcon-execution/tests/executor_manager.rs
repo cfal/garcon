@@ -64,6 +64,8 @@ type AvailabilityListener = Rc<dyn Fn(ExecutorAvailability)>;
 
 #[path = "executor_manager/availability.rs"]
 mod availability;
+#[path = "executor_manager/provider_discovery.rs"]
+mod provider_discovery;
 #[path = "executor_manager/reference_publication.rs"]
 mod reference_publication;
 #[path = "executor_manager/working_directory.rs"]
@@ -73,6 +75,7 @@ struct Runtime {
     id: String,
     info: RefCell<ExecutorInfo>,
     availability: Cell<ExecutorAvailability>,
+    discovery_requests: RefCell<Option<Vec<ApiProviderDiscoveryRequest>>>,
     listener: RefCell<Option<AvailabilityListener>>,
     hold_info: RefCell<Option<oneshot::Receiver<()>>>,
     rpc: RefCell<Option<Rc<ExecutorRpc>>>,
@@ -98,6 +101,7 @@ impl Runtime {
                 },
             }),
             availability: Cell::new(availability),
+            discovery_requests: RefCell::new(None),
             listener: RefCell::default(),
             hold_info: RefCell::default(),
             rpc: RefCell::default(),
@@ -149,10 +153,20 @@ impl ExecutionRuntimeApi for Runtime {
     }
     async fn discover_api_provider_models(
         &self,
-        _: ApiProviderDiscoveryRequest,
-        _: Option<ExecutorCallOptions>,
+        request: ApiProviderDiscoveryRequest,
+        options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-        Err("unexpected discovery request".into())
+        let mut calls = self.discovery_requests.borrow_mut();
+        let Some(calls) = calls.as_mut() else {
+            return Err("unexpected discovery request".into());
+        };
+        assert!(options.is_none());
+        calls.push(request);
+        Ok(ApiProviderModelDiscoveryResponse {
+            success: true,
+            models: Some(vec![]),
+            error: None,
+        })
     }
     async fn get_files_service(
         &self,
