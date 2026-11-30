@@ -81,7 +81,27 @@ mod tests {
     use tokio::{sync::Notify, task::LocalSet, time};
 
     #[tokio::test]
-    async fn stops_admitting_on_failure_but_does_not_release_started_work() {
+    async fn observes_a_rejection_alongside_a_simultaneous_success_in_both_variants() {
+        let failure = Rc::new("Synthetic failure");
+        let work = |&item: &i32| {
+            let failure = failure.clone();
+            async move { if item == 1 { Err(failure) } else { Ok(item) } }
+        };
+        let rejected = map_with_concurrency(&[0, 1], 2.0, |item| {
+            let run = work(item);
+            async move { run.await.map(drop) }
+        })
+        .await
+        .unwrap_err();
+        assert!(matches!(rejected, ConcurrencyError::Work(error) if Rc::ptr_eq(&error, &failure)));
+        let rejected = map_with_concurrency_result(&[0, 1], 2.0, |item, _| work(item))
+            .await
+            .unwrap_err();
+        assert!(matches!(rejected, ConcurrencyError::Work(error) if Rc::ptr_eq(&error, &failure)));
+    }
+
+    #[tokio::test]
+    async fn stops_admission_after_failure_but_waits_for_every_already_started_sibling() {
         LocalSet::new()
             .run_until(async {
                 let started = Rc::new(RefCell::new(Vec::new()));
@@ -127,7 +147,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn bounds_active_workers_and_orders_results_by_input() {
+    async fn bounds_concurrency_keeps_result_order_and_handles_empty_input() {
         let active = Cell::new(0);
         let maximum = Cell::new(0);
         let result = map_with_concurrency_result(&[3, 2, 1, 0, 4], 2.0, |&value, _| {
@@ -145,6 +165,12 @@ mod tests {
         assert_eq!(maximum.get(), 2);
         assert_eq!(active.get(), 0);
         assert_eq!(result, [6, 4, 2, 0, 8]);
+        let empty = map_with_concurrency_result(&[] as &[i32], 2.0, |_, _| async {
+            Ok::<_, std::io::Error>(1)
+        })
+        .await
+        .unwrap();
+        assert!(empty.is_empty());
         for invalid in [0.0, -1.0, 1.5, f64::NAN, f64::INFINITY] {
             assert!(matches!(
                 map_with_concurrency(&[], invalid, |_: &i32| async {

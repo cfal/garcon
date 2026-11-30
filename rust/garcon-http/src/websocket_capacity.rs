@@ -96,11 +96,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pending_upgrades_count_toward_the_limit_and_release_their_slot_on_drop() {
-        assert!(WebSocketAdmissionController::new(0).is_err());
+    fn admits_primary_sockets_up_to_the_hard_limit() {
+        let capacity = WebSocketAdmissionController::new(2).unwrap();
+        let _first = capacity.try_reserve(Uuid::from_u128(1)).unwrap();
+        let _second = capacity.try_reserve(Uuid::from_u128(2)).unwrap();
+        assert_eq!(
+            capacity.try_reserve(Uuid::from_u128(3)).err(),
+            Some(AdmissionRejection::HardCapacity)
+        );
+    }
+
+    #[test]
+    fn tracks_pending_and_active_reservations_with_exact_release_semantics() {
         let capacity = WebSocketAdmissionController::new(1).unwrap();
         let id = Uuid::from_u128(1);
         let replacement = Uuid::from_u128(2);
+        assert_eq!(
+            capacity.confirm(replacement),
+            Err(AdmissionRejection::UnknownReservation)
+        );
         let first = capacity.try_reserve(id).unwrap();
         assert_eq!(first.id(), id);
         assert_eq!(
@@ -112,11 +126,43 @@ mod tests {
             Some(AdmissionRejection::HardCapacity)
         );
         assert_eq!(first.confirm(), Ok(()));
+        assert_eq!(first.confirm(), Ok(()));
+        assert_eq!(
+            capacity.try_reserve(id).err(),
+            Some(AdmissionRejection::DuplicateConnection)
+        );
+        assert_eq!(capacity.reservations.borrow().len(), 1);
         drop(first);
         assert_eq!(
             capacity.confirm(id),
             Err(AdmissionRejection::UnknownReservation)
         );
+        assert!(capacity.reservations.borrow().is_empty());
         assert!(capacity.try_reserve(replacement).is_ok());
+    }
+
+    #[test]
+    fn releases_failed_upgrades_so_later_reservations_can_proceed() {
+        let capacity = WebSocketAdmissionController::new(1).unwrap();
+        let failed = capacity.try_reserve(Uuid::from_u128(1)).unwrap();
+        drop(failed);
+        let next = Uuid::from_u128(2);
+        let next_reservation = capacity.try_reserve(next).unwrap();
+        assert_eq!(next_reservation.confirm(), Ok(()));
+        drop(next_reservation);
+        assert_eq!(
+            capacity.confirm(next),
+            Err(AdmissionRejection::UnknownReservation)
+        );
+        assert!(capacity.try_reserve(next).is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_capacity_limits() {
+        let error = WebSocketAdmissionController::new(0).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "WebSocket maximum must be a positive integer"
+        );
     }
 }
