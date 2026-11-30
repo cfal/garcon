@@ -773,7 +773,7 @@ async fn workbench_reads_head_only_for_working_deletions_and_preserves_tab_confl
                 project_path: project.into(), mode, context: 3, selected_file: OptionalNullable::ABSENT,
                 body_candidate_count: None,
             };
-            let response = with_git_operation_with_environment(project, None, false, Some(env.clone()), |signal| {
+            let response = with_git_operation_with_environment(project, None, None, false, Some(env.clone()), |signal| {
                 let review = &review;
                 let request = &request;
                 async move {

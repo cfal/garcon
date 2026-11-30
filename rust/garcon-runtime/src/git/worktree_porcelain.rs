@@ -142,8 +142,66 @@ mod tests {
         }
     }
 
+    fn worktree(path: &str, branch: &str, name: &str, is_main: bool) -> WorktreeRecord {
+        WorktreeRecord {
+            path: path.into(),
+            branch: branch.into(),
+            name: name.into(),
+            is_main,
+        }
+    }
+
+    #[test]
+    fn parses_nul_framed_branch_detached_bare_and_ignored_attributes() {
+        let framed = [
+            "worktree /repo",
+            "HEAD 1111111111111111111111111111111111111111",
+            "branch refs/heads/main",
+            "",
+            "worktree /repo/linked",
+            "HEAD 2222222222222222222222222222222222222222",
+            "detached",
+            "locked reason",
+            "",
+            "worktree /repo.git",
+            "bare",
+            "prunable stale",
+            "",
+            "",
+        ]
+        .join("\0");
+        assert_eq!(
+            parse_worktree_porcelain_z(&framed),
+            [
+                worktree("/repo", "main", "main", true),
+                worktree("/repo/linked", "(detached)", "linked", false),
+                worktree("/repo.git", "", "repo.git", true),
+            ],
+        );
+    }
+
+    #[test]
+    fn preserves_newlines_in_nul_framed_paths() {
+        assert_eq!(
+            parse_worktree_porcelain_z(
+                "worktree /repo/line\nbreak\0HEAD 0000000000000000000000000000000000000000\0branch refs/heads/topic\0\0",
+            ),
+            [worktree("/repo/line\nbreak", "topic", "topic", true)],
+        );
+    }
+
+    #[test]
+    fn supports_the_legacy_newline_fallback() {
+        assert_eq!(
+            parse_worktree_porcelain_lines(
+                "worktree /repo\nHEAD 0000000000000000000000000000000000000000\nbranch refs/heads/main\n\n",
+            ),
+            [worktree("/repo", "main", "main", true)],
+        );
+    }
+
     #[tokio::test]
-    async fn uses_nul_framing_when_git_supports_it_for_the_uncaptured_runner_case() {
+    async fn uses_nul_framing_when_git_supports_it() {
         let mut calls = Vec::new();
         let records =
             read_porcelain_worktree_records_with("/repo", None, async |cwd, args, _, options| {
@@ -159,7 +217,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retries_legacy_framing_when_git_rejects_z_for_the_uncaptured_runner_case() {
+    async fn retries_with_legacy_framing_when_git_rejects_z() {
         let mut calls = Vec::new();
         let records =
             read_porcelain_worktree_records_with("/repo", None, async |_, args, _, options| {
@@ -187,27 +245,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn does_not_retry_operational_failures_for_the_uncaptured_runner_case() {
+    async fn does_not_retry_operational_failures() {
         let mut calls = Vec::new();
-        let failure = read_porcelain_worktree_records_with("/repo", None, async |_, args, _, _| {
-            calls.push(args);
-            Err(GitProcessError {
-                message: "timed out".into(),
-                code: None,
-                stderr: String::new(),
-                stdout: String::new(),
-                timed_out: Some(true),
-                aborted: None,
-            }
-            .into())
-        })
-        .await
-        .unwrap_err();
+        let failure = Box::new(GitProcessError {
+            message: "timed out".into(),
+            code: None,
+            stderr: String::new(),
+            stdout: String::new(),
+            timed_out: Some(true),
+            aborted: None,
+        });
+        let identity = std::ptr::from_ref(failure.as_ref());
+        let mut failure = Some(failure);
+        let returned =
+            read_porcelain_worktree_records_with("/repo", None, async |_, args, _, _| {
+                calls.push(args);
+                let failure: Box<dyn std::error::Error> = failure.take().unwrap();
+                Err(failure)
+            })
+            .await
+            .unwrap_err();
         assert_eq!(calls, [NUL_ARGS]);
-        assert_eq!(failure.to_string(), "timed out");
+        assert_eq!(returned.to_string(), "timed out");
         assert_eq!(
-            failure.downcast_ref::<GitProcessError>().unwrap().timed_out,
+            returned
+                .downcast_ref::<GitProcessError>()
+                .unwrap()
+                .timed_out,
             Some(true),
         );
+        assert!(std::ptr::eq(
+            returned.downcast_ref::<GitProcessError>().unwrap(),
+            identity
+        ));
     }
 }
