@@ -337,32 +337,65 @@ export function staleGolden(trace: Json | undefined): { found: number | null } |
   return { found: isObject(trace) && typeof trace.projection === 'number' ? trace.projection : null };
 }
 
-// Adds the order projections to a merged legacy golden. As with the legacy streams, a value the original's
-// own runs disagree on becomes a wildcard. A title keeps only the legacy streams when its frames or their
-// order differ between runs, since no one sequence is then its contract.
-export function strictGolden(samples: readonly Traces[], merged: Traces): { golden: Traces; unstable: TraceDifference[] } {
+// Collapses the re-publications of one trace, so runs that differ only in how often the original repeated a
+// value share one contract.
+function collapseRepublications(value: Json | undefined, path: readonly string[]): Json | undefined {
+  if (Array.isArray(value)) return withoutRepublications(value, item => latestValueKey(item, path), republicationRule(path)).retained;
+  if (!isObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, collapseRepublications(child, [...path, key])])) as Json;
+}
+
+// Merges recordings of the same shape into one expectation, keeping the first recording's key order.
+function mergedAcross(values: readonly Json[]): Json {
+  const [first, ...rest] = values;
+  return rest.reduce((pattern, value) => firstDifference(pattern, value) ? mergeRecordings(pattern, value) : pattern, first!);
+}
+
+// Adds the order projections to a merged legacy golden. Re-publications are collapsed before the runs are
+// compared. As with the legacy streams, a value the runs disagree on becomes a wildcard. A title keeps only
+// the legacy streams when its frames or their order differ between runs, since no one sequence is then its
+// contract.
+export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): { golden: Traces; unstable: TraceDifference[] } {
   const [first] = samples;
   const golden: Traces = new Map();
   const unstable: TraceDifference[] = [];
-  for (const [suite, tests] of merged) {
+  for (const [suite, tests] of legacyTraces) {
     const recorded: Tests = {};
     for (const [test, legacy] of Object.entries(tests)) {
-      const sample = first?.get(suite)?.[test];
-      const traces = samples.map(run => run.get(suite)?.[test]);
-      const complete = isObject(legacy) && traces.every(trace => isObject(trace) && isObject(trace.chatOrder) && isObject(trace.receiveOrder));
-      if (!complete || !isObject(sample)) {
+      const captured = samples.map(run => run.get(suite)?.[test]);
+      const complete = isObject(legacy) && captured.every(trace => isObject(trace) && isObject(trace.chatOrder) && isObject(trace.receiveOrder));
+      if (!complete) {
         recorded[test] = legacy;
         continue;
       }
-      const fieldOf = (field: string): Json[] => traces.map(trace => isObject(trace) ? trace[field] ?? null : null);
-      const difference = differing(fieldOf('chatOrder'));
+      // Every capture passed the checks above, so each is an object with the order projections.
+      const traces = captured as Record<string, Json>[];
+      const sample = traces[0]!;
+      const collapsed = (field: string): Json[] => traces.map(trace => collapseRepublications(trace[field], [field]) ?? null);
+      const orders = collapsed('chatOrder');
+      const difference = differing(orders);
       if (difference) {
         unstable.push({ suite, test, difference });
         recorded[test] = legacy;
         continue;
       }
-      recorded[test] = { projection: PROJECTION_VERSION, ...legacy, chatOrder: mergeSamples(fieldOf('chatOrder')),
-        receiveOrder: sample.receiveOrder, replyPayloads: mergeSamples(fieldOf('replyPayloads')) };
+      const streams: Json = { ...legacy };
+      // A broadcast group that the runs disagree on only by re-publications is compared like the others.
+      const groups = (Array.isArray(legacy.unstableBroadcasts) ? legacy.unstableBroadcasts : []).flatMap(entry =>
+        isObject(entry) && typeof entry.group === 'string' ? [entry.group] : []);
+      const payloadsOf = (group: string): Json[] => traces.map(trace => collapseRepublications(
+        isObject(trace.broadcasts) ? trace.broadcasts[group] : undefined, ['broadcasts', group]) ?? null);
+      const stable = groups.filter(group => !differing(payloadsOf(group)));
+      if (stable.length) {
+        const broadcasts = isObject(legacy.broadcasts) ? { ...legacy.broadcasts } : {};
+        for (const group of stable) broadcasts[group] = mergedAcross(payloadsOf(group));
+        streams.broadcasts = broadcasts;
+        const remaining = (legacy.unstableBroadcasts as Json[]).filter(entry => !isObject(entry) || !stable.includes(entry.group as string));
+        if (remaining.length) streams.unstableBroadcasts = remaining;
+        else delete streams.unstableBroadcasts;
+      }
+      recorded[test] = { projection: PROJECTION_VERSION, ...streams, chatOrder: mergedAcross(orders),
+        receiveOrder: sample.receiveOrder, replyPayloads: mergedAcross(collapsed('replyPayloads')) };
     }
     golden.set(suite, recorded);
   }

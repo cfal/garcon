@@ -831,8 +831,10 @@ comparer refuses a golden whose stamp is missing or older than
 its own `stale-golden` status and lists each title as `TRACE STALE GOLDEN`;
 `traces compare` and `traces replay` report it the same way. That is neither a
 match nor a difference, and the run fails until the golden is recorded again.
-As with the legacy streams, a value the recorded runs disagree on
-becomes a wildcard. A title whose frames or their order differ between the
+Re-publications are collapsed before the recorded runs are
+compared, so a value the original repeated a different number of times
+keeps one contract. As with the legacy streams, a value the runs disagree
+on becomes a wildcard. A title whose frames or their order differ between the
 runs stays legacy only and is reported as `UNSTABLE CONTRACT`. Bump the constant whenever the
 projection changes what a golden holds.
 
