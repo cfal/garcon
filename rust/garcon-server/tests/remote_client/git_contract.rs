@@ -40,6 +40,9 @@ use serde_json::json;
 use tokio::{fs, process::Command, sync::mpsc};
 use tokio_util::sync::CancellationToken;
 
+#[cfg(unix)]
+mod gh;
+
 async fn git(dir: &str, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(dir)
