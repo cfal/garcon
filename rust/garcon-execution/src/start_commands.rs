@@ -45,7 +45,7 @@ use crate::{
     },
     catalog_service::AgentCatalogService,
     chat_command_settlement::ChatCommandSettlement,
-    command_chat_projection::CommandChatProjection,
+    command_chat_projection::{CaptureCommitFanout, CommandChatProjection},
     command_ledger::{
         CommandLedger, CommandLedgerChange, CommandLedgerRecord, CommandLedgerStatus,
         LedgerAcceptInput, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
@@ -487,6 +487,7 @@ impl StartCommands {
         let signal = delegated.as_ref().map(|launch| launch.signal.clone());
         let preparation = Rc::new(StartPreparation {
             chats: self.support.chats.clone(),
+            capture_fanout: self.projector.capture_fanout.clone(),
             settings: self.settings.clone(),
             metadata: self.metadata.clone(),
             transcript_store: self.transcript_store.clone(),
@@ -642,6 +643,7 @@ impl StartCommands {
 
 struct StartPreparation {
     chats: Rc<ChatRegistry>,
+    capture_fanout: Rc<CaptureCommitFanout>,
     settings: Rc<SettingsStore>,
     metadata: Rc<MetadataIndex>,
     transcript_store: Rc<TranscriptLedgerStore>,
@@ -735,6 +737,9 @@ impl DirectInputPreparation for StartPreparation {
     async fn compensate(&self) -> ExecutionOperationResult<()> {
         let id = &self.entry.id;
         if self.registered.get() {
+            // The original delivers a refused launch's committed rows while
+            // the chat is still present. Don't wait for the lifecycle task.
+            (self.capture_fanout)(id).await;
             self.chats
                 .remove_chat(id, ChatRemovalReason::StartCompensation)?;
             self.chats.flush().await?;
