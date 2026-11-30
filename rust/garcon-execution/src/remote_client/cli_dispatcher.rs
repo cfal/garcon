@@ -12,7 +12,7 @@ use garcon_base::{
     event_loop_stalls::ActivityTracker,
 };
 use garcon_contract::{error_codes::ErrorCode, server_runtime::CliContext};
-use garcon_js::json::{Opaque, from_str};
+use garcon_js::json::{Opaque, from_str_in_transcript_envelope, to_vec};
 use garcon_link::{
     cli_admission::{CliAdmission, CliAdmissionLease},
     cli_protocol::{
@@ -326,7 +326,7 @@ async fn encode_response(
         }
         Err(_) => return Err(interrupted(policy).into()),
     };
-    let body = from_str(&text).map_err(|_| interrupted(policy))?;
+    let body = from_str_in_transcript_envelope(&text).map_err(|_| interrupted(policy))?;
     assert_publication()?;
     let reply = CliDispatchReply {
         status: response.status,
@@ -335,7 +335,7 @@ async fn encode_response(
             !value.is_empty() && value.len() <= 5 && value.bytes().all(|byte| byte.is_ascii_digit())
         }),
     };
-    if serde_json::to_vec(&reply)?.len() + CLI_ENVELOPE_BYTES > limit {
+    if to_vec(&reply)?.len() + CLI_ENVELOPE_BYTES > limit {
         return Err(oversized(policy).into());
     }
     Ok(reply)

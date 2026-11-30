@@ -29,7 +29,7 @@ use garcon_interface::{
     execution_runtime::ExecutorAvailability, integration::AgentIntegration,
     resources::AgentResourceScope,
 };
-use garcon_js::json::parse;
+use garcon_js::json::parse_transcript_envelope as parse;
 use garcon_link::{
     link_handshake::LinkRole,
     rpc_lane::RpcLane,

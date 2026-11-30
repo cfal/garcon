@@ -844,41 +844,52 @@ fn operation_id(chat: &str, request: &str) -> String {
 }
 
 fn target_hash(handoff: &AgentHandoffRequest) -> Result<String, Box<dyn Error>> {
-    let target = json::parse(&serde_json::to_string(&handoff.target)?)?;
+    let target = json::to_value(&handoff.target)?;
     let mut text = String::new();
     stable_json(&target, &mut text);
     Ok(format!("{:x}", Sha256::digest(text.as_bytes())))
 }
 
 fn stable_json(value: &Value, text: &mut String) {
-    match value {
-        Value::Object(map) => {
-            let mut fields: Vec<_> = map.iter().collect();
-            fields.sort_unstable_by(|(left, _), (right, _)| {
-                left.encode_utf16().cmp(right.encode_utf16())
-            });
-            text.push('{');
-            for (index, (key, item)) in fields.into_iter().enumerate() {
-                if index != 0 {
-                    text.push(',');
+    enum Part<'a> {
+        Value(&'a Value),
+        Key(&'a str),
+        Delimiter(char),
+    }
+
+    let mut pending = vec![Part::Value(value)];
+    while let Some(part) = pending.pop() {
+        match part {
+            Part::Value(Value::Object(map)) => {
+                let mut fields: Vec<_> = map.iter().collect();
+                fields.sort_unstable_by(|(left, _), (right, _)| {
+                    left.encode_utf16().cmp(right.encode_utf16())
+                });
+                text.push('{');
+                pending.push(Part::Delimiter('}'));
+                for (index, (key, item)) in fields.into_iter().enumerate().rev() {
+                    pending.push(Part::Value(item));
+                    pending.push(Part::Delimiter(':'));
+                    pending.push(Part::Key(key));
+                    if index != 0 {
+                        pending.push(Part::Delimiter(','));
+                    }
                 }
-                text.push_str(&json::stringify(&Value::String(key.clone())));
-                text.push(':');
-                stable_json(item, text);
             }
-            text.push('}');
-        }
-        Value::Array(items) => {
-            text.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index != 0 {
-                    text.push(',');
+            Part::Value(Value::Array(items)) => {
+                text.push('[');
+                pending.push(Part::Delimiter(']'));
+                for (index, item) in items.iter().enumerate().rev() {
+                    pending.push(Part::Value(item));
+                    if index != 0 {
+                        pending.push(Part::Delimiter(','));
+                    }
                 }
-                stable_json(item, text);
             }
-            text.push(']');
+            Part::Value(value) => text.push_str(&json::stringify(value)),
+            Part::Key(key) => text.push_str(&json::stringify(&Value::String(key.into()))),
+            Part::Delimiter(delimiter) => text.push(delimiter),
         }
-        value => text.push_str(&json::stringify(value)),
     }
 }
 

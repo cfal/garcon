@@ -27,8 +27,8 @@ use garcon_interface::errors::{
 use garcon_js::{
     is_safe_integer,
     json::{
-        Opaque, as_number, contains_unpaired_surrogate_escape, parse,
-        parse_replacing_unpaired_surrogate_values,
+        Opaque, as_number, contains_unpaired_surrogate_escape,
+        parse_transcript_envelope_replacing_unpaired_surrogate_values,
     },
 };
 use indexmap::IndexMap;
@@ -889,7 +889,7 @@ impl ExecutorRpc {
         raw_request: Box<RawValue>,
         options: RpcCallOptions,
     ) -> impl Future<Output = RpcResult> + use<> {
-        let request = garcon_js::json::from_str(raw_request.get())
+        let request = garcon_js::json::from_str_in_transcript_envelope(raw_request.get())
             .map_err(|_| Rc::new(crate::cli_protocol::invalid()) as SessionError);
         await_reply(request.and_then(|request| {
             self.start_call(
@@ -1155,7 +1155,8 @@ impl ExecutorRpc {
         if self.retired() {
             return Ok(());
         }
-        let frame = parse(payload).map_err(|_| protocol_error("Malformed executor RPC frame"))?;
+        let frame: Opaque = garcon_js::json::from_str_in_transcript_envelope(payload)
+            .map_err(|_| protocol_error("Malformed executor RPC frame"))?;
         let kind = frame
             .get("type")
             .and_then(Value::as_str)
@@ -1768,7 +1769,8 @@ fn frame_reply(id: &str, result: RpcResult) -> ReplyFrame<'_> {
 
 fn controller_cli_body_token(mut raw: &str) -> Option<&str> {
     for key in ["request", "http", "body"] {
-        let fields: HashMap<String, &RawValue> = garcon_js::json::from_raw_str(raw).ok()?;
+        let fields: HashMap<String, &RawValue> =
+            garcon_js::json::from_raw_str_in_transcript_envelope(raw).ok()?;
         raw = fields.get(key)?.get();
     }
     Some(raw)
@@ -1780,7 +1782,7 @@ fn prompt_had_unpaired_surrogate(method: &str, raw: &str, frame: &Value) -> bool
             .as_str()
             .is_some_and(|prompt| prompt.contains('\u{fffd}'))
         && contains_unpaired_surrogate_escape(raw.as_bytes())
-        && parse_replacing_unpaired_surrogate_values(raw, false)
+        && parse_transcript_envelope_replacing_unpaired_surrogate_values(raw, false)
             .is_ok_and(|marked| marked["request"]["prompt"] == Value::Bool(false))
 }
 
@@ -1863,6 +1865,8 @@ fn reconciled_states(
 
 #[cfg(test)]
 mod tests {
+    use garcon_js::json::parse;
+
     use std::cell::RefCell;
 
     use crate::message_session::{MessageSessionAttachment, SessionSocket};
