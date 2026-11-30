@@ -227,7 +227,15 @@ impl RegisteredTurnRunner {
                 .execution
                 .start_with_admission(request, Some(call), options.execution_admission.clone())
                 .await;
+            let returned_handle = outcome.is_ok();
+            // The original awaits the launch wrapper before retaining the handle.
+            microtask_hop().await;
             self.launch_settled(chat, &entry.agent_id, &run_id, outcome)?;
+            if returned_handle {
+                // Its second await lets a committed session enqueue its publication
+                // before the coordinator releases the start reservation.
+                microtask_hop().await;
+            }
             Self::assert_admission(&options)?;
             let exists = if integration.literal_execution.is_some() { self.options.chats.has_chat(chat) } else {
                 self.options.chats.update_chat(chat, ChatRegistryPatch {
