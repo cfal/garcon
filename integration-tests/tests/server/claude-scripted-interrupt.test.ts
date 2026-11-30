@@ -476,7 +476,11 @@ async function waitForFile(path: string): Promise<void> {
 async function waitForNativeReply(path: string, reply: string): Promise<void> {
   const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
   while (Date.now() < deadline) {
-    if ((await readFile(path, 'utf8')).includes(reply)) return;
+    try {
+      if ((await readFile(path, 'utf8')).includes(reply)) return;
+    } catch (error) {
+      if (!isRecord(error) || error.code !== 'ENOENT') throw error;
+    }
     await Bun.sleep(25);
   }
   throw new Error('Claude never persisted its held reply to native history.');
