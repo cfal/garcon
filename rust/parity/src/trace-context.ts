@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { FixtureTraceAlias } from './trace-literals.js';
 
 export interface TraceTest {
   suite: string;
@@ -8,6 +9,8 @@ export interface TraceTest {
   next: number;
   ids: Map<string, string>;
   sockets: Map<symbol, number>;
+  fixtureAliases: Map<string, FixtureTraceAlias>;
+  readlineMarkers: Set<string>;
   pending: Promise<void>[];
   writes: Array<() => void>;
   finished: boolean;
@@ -106,7 +109,8 @@ function wrapTest(original: Call, onFinished: (hook: () => Promise<unknown>) => 
       const wrapped = function (this: unknown, ...args: unknown[]) {
         const name = parameterized ? parameterizedName(label, index++, args) : label;
         const test: TraceTest = {
-          suite, name: [...prefix, name].join(' > '), next: 0, ids: new Map(), sockets: new Map(), pending: [], writes: [], finished: false,
+          suite, name: [...prefix, name].join(' > '), next: 0, ids: new Map(), sockets: new Map(), fixtureAliases: new Map(),
+          readlineMarkers: new Set(), pending: [], writes: [], finished: false,
         };
         onFinished(async () => {
           try {
@@ -119,6 +123,8 @@ function wrapTest(original: Call, onFinished: (hook: () => Promise<unknown>) => 
             test.pending.length = 0;
             test.ids.clear();
             test.sockets.clear();
+            test.fixtureAliases.clear();
+            test.readlineMarkers.clear();
           }
         });
         return tests.run(test, () => callback.apply(this, args));

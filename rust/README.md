@@ -278,6 +278,8 @@ A request can hold these placeholders, in a path, a query, a header, or a body:
   step's response, for example `{{bootstrap.body.storeId}}` or
   `{{create.body.endpoints[0].id}}`. Brackets also name literal object keys,
   for example `{{review.body.files[example.txt].patchDigest}}`.
+  Use `{{<step>.frames[0].<path>}}` for a value in an earlier WebSocket reply,
+  for example `{{replay-first.frames[0].nextAfterOrdinal}}`.
   Use `{{<step>.headers.<name>}}` for a
   response header, with a lowercase name, for example
   `{{catalog.headers.etag}}`. Both are read from that step's response when
@@ -845,7 +847,8 @@ For terminal attachments, the broadcast projection joins ordinary replay and
 live output into a byte stream per socket, terminal and attachment. Sequence
 breaks stay visible; status watermarks reference byte offsets instead of
 chunk counts. Other terminal status fields and fragmented delivery stay
-compared frame by frame.
+compared frame by frame. Fixture-only aliases for roots, CLI entry points,
+and command delimiters apply to the joined text, not individual chunks.
 
 A missing trace or different broadcast fails the suite comparison, except for
 traces in [the open trace regression list](parity/suite-trace-regressions.json).

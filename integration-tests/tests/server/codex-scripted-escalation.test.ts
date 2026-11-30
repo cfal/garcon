@@ -3,6 +3,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { shellQuote } from '../../../cli/shell-quote.js';
+import { registerCodexReadlineMarker } from '../../../rust/parity/src/trace-sink.js';
 import {
   assistantContents,
   countUserContent,
@@ -193,6 +194,8 @@ describe('scripted Codex escalation', () => {
     const protocolProbe = createLiveCodexProtocolProbe(serverEnvironment);
     const firstMarker = `SCRIPTED_CODEX_STDIN_FIRST_${crypto.randomUUID().replaceAll('-', '')}`;
     const secondMarker = `SCRIPTED_CODEX_STDIN_SECOND_${crypto.randomUUID().replaceAll('-', '')}`;
+    registerCodexReadlineMarker(firstMarker);
+    registerCodexReadlineMarker(secondMarker);
     const reply = `SCRIPTED_CODEX_STDIN_REPLY_${crypto.randomUUID().replaceAll('-', '')}`;
     const terminalCommand = '/bin/bash --noprofile --norc';
     let sessionId = 0;

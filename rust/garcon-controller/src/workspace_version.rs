@@ -271,6 +271,7 @@ mod tests {
         }
     }
 
+    // Creating a Windows symlink would require runner privileges or Developer Mode.
     #[cfg(unix)]
     #[tokio::test]
     async fn refuses_an_assignment_seed_symlink_without_modifying_its_target() {

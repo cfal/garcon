@@ -17,6 +17,7 @@ const WHOLE_VALUE = new RegExp(`^\\{\\{(${NAME})\\}\\}$`);
 // response to the step named `<step>`.
 const RESPONSE_BODY = /^([\w~-]+)\.body\.(\w+(?:\[[\w.-]+\])?(?:\.\w+(?:\[[\w.-]+\])?)*)$/;
 const RESPONSE_HEADER = /^([\w~-]+)\.headers\.([a-z0-9_.-]+)$/;
+const RESPONSE_FRAME = /^([\w~-]+)\.frames(\[\d+\](?:\.\w+(?:\[[\w.-]+\])?)*)$/;
 const PATH_TOKEN = /[^\.[\]]+|\[[\w.-]+\]/g;
 
 const DAY_NAME = /^today(?:Plus(?<plus>\d+)|Minus(?<minus>\d+))?$/;
@@ -109,7 +110,7 @@ export class BlockedPlaceholder extends Error {
 // in later responses.
 const MIN_CARRIED_LENGTH = 8;
 
-function responseValue(step: ScenarioStep, name: string, stepName: string, path: string, captures: ReadonlyMap<string, Capture>, source: 'headers' | 'body'): unknown {
+function responseValue(step: ScenarioStep, name: string, stepName: string, path: string, captures: ReadonlyMap<string, Capture>, source: 'headers' | 'body' | 'frames'): unknown {
   const missing = (what: string) => new Error(`${step.name}: {{${name}}} has no value: ${what}.`);
   const capture = captures.get(stepName);
   if (!capture) throw missing(`no step named "${stepName}" ran before it`);
@@ -118,8 +119,14 @@ function responseValue(step: ScenarioStep, name: string, stepName: string, path:
     if (value == null) throw missing(`the response of "${stepName}" has no header ${path}`);
     return value;
   }
-  if (!('body' in capture) || capture.body.kind !== 'json') throw missing(`the response of "${stepName}" has no JSON body`);
-  let value: unknown = capture.body.value;
+  let value: unknown;
+  if (source === 'frames') {
+    if (!('frames' in capture)) throw missing(`the response of "${stepName}" has no WebSocket frames`);
+    value = capture.frames;
+  } else {
+    if (!('body' in capture) || capture.body.kind !== 'json') throw missing(`the response of "${stepName}" has no JSON body`);
+    value = capture.body.value;
+  }
   for (const token of path.match(PATH_TOKEN) ?? []) {
     const bracketed = token.startsWith('[');
     const key = bracketed ? token.slice(1, -1) : token;
@@ -150,7 +157,8 @@ export function resolvePlaceholders(server: StartedServer, step: ScenarioStep, c
   for (const name of placeholderNames(step)) {
     const day = dayOf(name, now);
     const header = RESPONSE_HEADER.exec(name);
-    const reference = header ?? RESPONSE_BODY.exec(name);
+    const frame = RESPONSE_FRAME.exec(name);
+    const reference = header ?? frame ?? RESPONSE_BODY.exec(name);
     if (day !== null) {
       resolved.values[name] = day;
     } else if (name in seeded) {
@@ -161,7 +169,7 @@ export function resolvePlaceholders(server: StartedServer, step: ScenarioStep, c
         blockedBy ??= stepName;
         continue;
       }
-      const value = responseValue(step, name, stepName, reference[2]!, captures, header ? 'headers' : 'body');
+      const value = responseValue(step, name, stepName, reference[2]!, captures, header ? 'headers' : frame ? 'frames' : 'body');
       if (typeof value !== 'string') resolved.typed[name] = value as Json;
       resolved.values[name] = typeof value === 'string' ? value : JSON.stringify(value);
       if (typeof value === 'string' && value.length >= MIN_CARRIED_LENGTH) resolved.carried.push([value, `{{${name}}}`]);

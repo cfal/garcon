@@ -2,20 +2,24 @@
 
 Build: `native`
 
-Passed: 13225/13225 cases
-Matched natively: 13225/13225 cases
-Matched via fallback: 0/13225 cases
-Unported: 0/13225 cases
-Blocked by an unported step: 0/13225 cases
-After an unported write: 0/13225 cases
-Mismatching: 0/13225 cases
-Disk snapshots matched: 109/109 scenarios
+Passed: 13304/13304 cases
+Matched natively: 13304/13304 cases
+Matched via fallback: 0/13304 cases
+Unported: 0/13304 cases
+Blocked by an unported step: 0/13304 cases
+After an unported write: 0/13304 cases
+Mismatching: 0/13304 cases
+Disk snapshots matched: 118/118 scenarios
 
 ## Scenarios
 
 | scenario | passed | matched natively | unported | blocked | after an unported write | mismatching |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | agent-cli-updates | 52/52 | 52/52 | 0 | 0 | 0 | 0 |
+| agent-start-cli-exits-antigravity-cursor | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
+| agent-start-missing-cli-amp-factory | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
+| agent-start-missing-cli-antigravity-cursor | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
+| agent-start-missing-cli-codex-opencode-pi | 7/7 | 7/7 | 0 | 0 | 0 | 0 |
 | agents | 352/352 | 352/352 | 0 | 0 | 0 | 0 |
 | api-provider-deletion-references | 7/7 | 7/7 | 0 | 0 | 0 | 0 |
 | api-provider-probes | 4/4 | 4/4 | 0 | 0 | 0 | 0 |
@@ -48,7 +52,10 @@ Disk snapshots matched: 109/109 scenarios
 | chat-controls-seeded | 27/27 | 27/27 | 0 | 0 | 0 | 0 |
 | chat-fork-run | 16/16 | 16/16 | 0 | 0 | 0 | 0 |
 | chat-ledger-handoff | 39/39 | 39/39 | 0 | 0 | 0 | 0 |
+| chat-ledger-held-addresses | 16/16 | 16/16 | 0 | 0 | 0 | 0 |
 | chat-ledger-native-drift | 13/13 | 13/13 | 0 | 0 | 0 | 0 |
+| chat-ledger-reload-frozen-prefix | 16/16 | 16/16 | 0 | 0 | 0 | 0 |
+| chat-ledger-terminal-order | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
 | chat-order | 33/33 | 33/33 | 0 | 0 | 0 | 0 |
 | chat-parent | 9/9 | 9/9 | 0 | 0 | 0 | 0 |
 | chat-permission-decision | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
@@ -105,6 +112,7 @@ Disk snapshots matched: 109/109 scenarios
 | settings-shell | 9/9 | 9/9 | 0 | 0 | 0 | 0 |
 | shared-representations | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
 | shares-export | 33/33 | 33/33 | 0 | 0 | 0 | 0 |
+| shell-command-surrogate | 4/4 | 4/4 | 0 | 0 | 0 | 0 |
 | snippets-count-limit | 50/50 | 50/50 | 0 | 0 | 0 | 0 |
 | snippets-seeded | 216/216 | 216/216 | 0 | 0 | 0 | 0 |
 | snippets-size-limits | 31/31 | 31/31 | 0 | 0 | 0 | 0 |
@@ -121,6 +129,7 @@ Disk snapshots matched: 109/109 scenarios
 | tickets-surrogates | 14/14 | 14/14 | 0 | 0 | 0 | 0 |
 | tickets | 980/980 | 980/980 | 0 | 0 | 0 | 0 |
 | usage | 283/283 | 283/283 | 0 | 0 | 0 | 0 |
+| validator-surrogates | 9/9 | 9/9 | 0 | 0 | 0 | 0 |
 | websocket-session | 33/33 | 33/33 | 0 | 0 | 0 | 0 |
 | workspace-seeded | 66/66 | 66/66 | 0 | 0 | 0 | 0 |
 | workspace | 539/539 | 539/539 | 0 | 0 | 0 | 0 |

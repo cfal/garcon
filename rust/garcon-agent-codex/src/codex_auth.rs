@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    ffi::OsStr,
     io,
     process::Stdio,
     time::Duration,
@@ -10,6 +11,7 @@ use base64::{
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
 use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
+use garcon_agents_common::spawn_failure::spawn_failure_in;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     resources::ExecutorResult,
@@ -245,13 +247,15 @@ async fn run_codex_login_status(
     let child = Command::new(&resolved.command)
         .args(["login", "status"])
         .env_clear()
-        .envs(env)
+        .envs(&env)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(cfg!(not(unix)))
         .spawn()
         .map_err(|error| -> Box<dyn std::error::Error> {
+            let path = env.get("PATH").or_else(|| env.get("Path")).map(OsStr::new);
+            let error = spawn_failure_in(&resolved.command, path, error);
             if error.kind() == io::ErrorKind::NotFound {
                 AgentIntegrationError::new(Code::PROVIDER_FAILURE, CODEX_CLI_NOT_FOUND, false, None)
                     .into()

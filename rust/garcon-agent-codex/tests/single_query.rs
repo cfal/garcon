@@ -15,6 +15,31 @@ use tokio::{fs, process::Command, task::LocalSet};
 const ORACLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracles");
 
 #[tokio::test]
+async fn missing_single_query_executable_uses_bun_spawn_diagnostic() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempfile::tempdir().unwrap();
+            let error = run_single_query(
+                "Synthetic input".into(),
+                CodexSingleQueryOptions {
+                    env_overrides: Some(IndexMap::from([
+                        ("GARCON_CODEX_CLI".into(), "synthetic-codex".into()),
+                        ("PATH".into(), directory.path().to_str().unwrap().into()),
+                    ])),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "Executable not found in $PATH: \"synthetic-codex\""
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn isolated_codex_exec_matches_bun_on_arguments_stdin_and_result() {
     LocalSet::new()
         .run_until(async {

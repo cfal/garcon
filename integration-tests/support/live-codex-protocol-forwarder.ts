@@ -103,4 +103,8 @@ for await (const chunk of child.stdout) {
 }
 pending += decoder.decode();
 if (pending) observe(pending);
-process.exitCode = await child.exited;
+const code = await child.exited;
+if (process.argv.includes('app-server')) {
+  appendFileSync(approvalPath, `${JSON.stringify({ type: 'client-exit', pid: child.pid, code })}\n`);
+}
+process.exitCode = code;

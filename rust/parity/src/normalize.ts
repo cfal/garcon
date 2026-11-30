@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import type { CapturedBody, Capture } from './capture.js';
 import type { StartedServer } from './environment.js';
 import { dayPattern, DAY_MS, dayName } from './placeholders.js';
+import { fixtureAliasReplacer, type FixtureTraceAlias } from './trace-literals.js';
 import type { Json } from './wildcard.js';
 
 export interface Normalization {
   // `[value, placeholder]`: values the scenario took from earlier responses,
   // which later responses must show under the same placeholder.
   carried?: ReadonlyArray<readonly [string, string]>;
+  fixtureAliases?: readonly FixtureTraceAlias[];
   // `[day, placeholder]`: the clock-relative days the scenario names.
   days?: ReadonlyArray<readonly [string, string]>;
   // Values the scenario itself fixed, in a seed, a path, or a request body.
@@ -21,6 +23,7 @@ export interface Normalization {
 
 interface Context {
   pairs: ReadonlyArray<readonly [string, string]>;
+  replaceFixtureAliases?: (text: string) => string;
   days: ReadonlyArray<readonly [RegExp, string]>;
   // Matches any fixed text, which is set aside while the rest is normalized.
   shield?: RegExp;
@@ -87,13 +90,14 @@ function contextOf(extra: Normalization): Context {
   const texts = fixed.filter((value): value is string => typeof value === 'string');
   return {
     pairs: extra.carried ?? [],
+    ...(extra.fixtureAliases?.length ? { replaceFixtureAliases: fixtureAliasReplacer(extra.fixtureAliases) } : {}),
     days: (extra.days ?? []).map(([day, placeholder]) => [dayPattern(day), placeholder]),
     ...(texts.length > 0 ? { shield: new RegExp(texts.map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g') } : {}),
     ...(extra.clock ? { epochs: { now: extra.clock.getTime(), fixed: new Set(fixed.filter((value): value is number => typeof value === 'number')) } } : {}),
   };
 }
 
-function normalizeString(value: string, { pairs, days, shield }: Context): string {
+function normalizeString(value: string, { pairs, days, shield, replaceFixtureAliases }: Context): string {
   const setAside: string[] = [];
   const text = shield ? value.replace(shield, (fixed) => {
     setAside.push(fixed);
@@ -101,7 +105,7 @@ function normalizeString(value: string, { pairs, days, shield }: Context): strin
   }) : value;
   const replaced = pairs.reduce(
     (current, [from, to]) => (current.includes(from) ? current.replaceAll(from, to) : current),
-    text,
+    replaceFixtureAliases?.(text) ?? text,
   );
   const volatile = VOLATILE_FORMATS.reduce((current, [pattern, placeholder]) => current.replace(pattern, placeholder), replaced);
   // Days come last, so the date of an ISO timestamp is already a placeholder.

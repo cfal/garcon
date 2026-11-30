@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import type { ReadTextResponse, SaveTextResponse } from '../../../common/file-contracts.js';
 import { BULK_BACKENDS, observePending, waitForBulk, withBulkFixture } from '../../support/executor-bulk-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 
-for (const backend of BULK_BACKENDS) {
+for (const backend of backendsForTrace(BULK_BACKENDS)) {
   test(`bulk mutation recovery preserves native turns and never reapplies a completed save (${backend})`, async () => {
     await withBulkFixture('bulk-reconnect', backend, async (fixture, proxy, primary, initialBulk) => {
       const { client, fakeProviders, directAgents } = fixture;

@@ -1,7 +1,27 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AssistantMessage } from '../../../common/chat-types.js';
+import { CHAT_MESSAGES_MAX_LIMIT } from '../../../common/chat-view.js';
 import type { ParityDirectories } from './environment.js';
+
+export async function seedReplayPages({ workspaceDir }: ParityDirectories): Promise<void> {
+  const { TranscriptLedgerStore } = await import('../../../server/controller/ledger/store.js');
+  const { transcriptViewId } = await import('../../../server/controller/ledger/contracts.js');
+  const chatId = '1000000000000001';
+  const viewId = transcriptViewId('55555555-5555-4555-8555-555555555555');
+  const at = '2026-01-03T12:00:00.000Z';
+  const store = new TranscriptLedgerStore(join(workspaceDir, 'transcript-ledgers'), { now: () => at });
+  try {
+    store.initializeCurrentView(chatId, { viewId, contentStartOrdinal: 1 });
+    store.append(chatId, viewId, Array.from({ length: CHAT_MESSAGES_MAX_LIMIT + 2 }, () => ({
+      kind: 'provider-row',
+      at,
+      message: new AssistantMessage(at, 'Synthetic equal reply.'),
+    })));
+  } finally {
+    store.close();
+  }
+}
 
 export async function seedClaudeDrift({ workspaceDir, projectDir }: ParityDirectories): Promise<void> {
   const { TranscriptLedgerStore } = await import('../../../server/controller/ledger/store.js');

@@ -8,3 +8,5 @@ needs a second rerun stops the push.
 
 | Gated commit | Rerun arguments | Tests that failed under load |
 | --- | --- | --- |
+| 025f1101d | `-p garcon-agents-common --lib` | `acp::transport::tests::accepts_a_final_unterminated_stdout_reply_when_the_child_exits` |
+| 025f1101d | `-p garcon-controller --test catalog_routes` | `broadcasts_each_snippet_and_preamble_catalog_mutation` |
