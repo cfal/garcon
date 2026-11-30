@@ -44,6 +44,11 @@ function observe(line: string): void {
   const item = params.item && typeof params.item === 'object' && !Array.isArray(params.item)
     ? params.item as Record<string, unknown>
     : {};
+  if (message.method === 'turn/started' && typeof params.threadId === 'string') {
+    appendFileSync(approvalPath, `${JSON.stringify({
+      type: 'turn-started', threadId: params.threadId, pid: child.pid,
+    })}\n`);
+  }
   if (
     message.method === 'serverRequest/resolved'
     && (typeof params.requestId === 'string' || typeof params.requestId === 'number')
