@@ -1,6 +1,6 @@
 {
   "name": "agent-start-cli-exits-antigravity-cursor",
-  "description": "Start refusals and durable failure rows for antigravity, cursor when the CLI exits before it becomes ready.",
+  "description": "Start refusals and durable failure rows for Antigravity and Cursor. Their fixture accepts the ACP initialize frame, then closes stdout while keeping stdin open, so the failure cannot race with the first write.",
   "server": {
     "agentCliFixture": "fail-start",
     "files": {

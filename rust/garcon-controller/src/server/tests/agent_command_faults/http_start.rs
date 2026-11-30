@@ -310,6 +310,53 @@ async fn discards_the_attempted_defaults_when_agent_startup_fails() {
 }
 
 #[tokio::test]
+async fn refused_scheduled_start_publishes_the_committed_terminal_row_before_compensation() {
+    with_chat(async |f| {
+        use super::transcript_publication::Browser;
+
+        let mut browser = Browser::connect(&f.controller).await;
+        browser
+            .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
+            .await;
+        browser.next_matching(&["ws-pong"]).await;
+        f.provider
+            .before_start
+            .set(Some(Box::new(|_| Err("synthetic launch refusal".into()))));
+        let commands = &f.controller.chats().execution.start_commands;
+        let mut input: garcon_execution::start_commands::ChatStartInput =
+            garcon_contract::chat_command_contracts::parse_start_chat_command_request(
+                &f.start_input(),
+            )
+            .unwrap()
+            .into();
+        input.origin = garcon_contract::chat_command_contracts::ChatStartOrigin::Scheduled;
+        assert!(commands.submit_start(input).await.is_err());
+        f.assert_child_not_created(CHILD);
+
+        let first = browser
+            .next_matching(&["chat-messages", "chat-session-deleted"])
+            .await;
+        assert_eq!(first["type"], "chat-messages");
+        assert_eq!(first["chatId"], CHILD);
+        assert_eq!(first["firstOrdinal"], 1);
+        let terminal = browser
+            .next_matching(&["chat-messages", "chat-session-deleted"])
+            .await;
+        assert_eq!(terminal["type"], "chat-messages");
+        assert_eq!(terminal["chatId"], CHILD);
+        assert_eq!(terminal["firstOrdinal"], 2);
+        assert_eq!(terminal["messages"], json!([]));
+        assert!(terminal["turnId"].as_str().is_some_and(|id| !id.is_empty()));
+        let deleted = browser
+            .next_matching(&["chat-messages", "chat-session-deleted"])
+            .await;
+        assert_eq!(deleted["type"], "chat-session-deleted");
+        assert_eq!(deleted["chatId"], CHILD);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn normalizes_invalid_universal_modes_without_altering_integration_settings() {
     with_chat(async |f| {
         let mut input = f.start_input();

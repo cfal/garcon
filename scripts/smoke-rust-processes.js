@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BoundedLog } from '../integration-tests/support/bounded-log.js';
@@ -15,7 +15,6 @@ const extension = process.platform === 'win32' ? '.exe' : '';
 const executor = resolve(directory, `garcon-executor${extension}`);
 const controller = resolve(directory, `garcon-controller${extension}`);
 const root = await mkdtemp(join(tmpdir(), 'garcon-rust-smoke-'));
-const project = process.platform === 'win32' ? root.replaceAll('\\', '/') : root;
 const processes = [];
 
 async function start(executable, args, readiness) {
@@ -50,6 +49,10 @@ async function start(executable, args, readiness) {
 
 let failed = false;
 try {
+  const projectDirectory = join(root, 'project with spaces');
+  await mkdir(projectDirectory);
+  const project = await realpath(projectDirectory);
+  const executorPath = process.platform === 'win32' ? project.replaceAll('\\', '/') : project;
   const workerConfig = join(root, 'worker');
   const workerUrl = await start(executor, [
     '--listen', '0', '--bind-address', '0.0.0.0', '--no-tls',
@@ -90,13 +93,19 @@ try {
     assert.ok(performance.now() < deadline, 'The controller did not connect to the worker');
     await Bun.sleep(50);
   }
-  const { terminalRuntimeId } = await api(`terminals?executorId=${id}`);
+  const terminalList = `terminals?executorId=${id}`;
+  const { terminalRuntimeId } = await api(terminalList);
+  assert.ok(terminalRuntimeId);
   const { terminal } = await api('terminals', 'POST', {
     executorId: id, expectedTerminalRuntimeId: terminalRuntimeId, requestId: 'smoke-create',
-    requestedInitialWorkingDirectory: project,
+    requestedInitialWorkingDirectory: executorPath,
   });
   assert.ok(terminal.terminalId);
+  assert.equal(terminal.processStatus, 'running');
+  assert.equal(await realpath(terminal.initialWorkingDirectory), project);
+  assert.ok((await api(terminalList)).terminals.some(item => item.terminalId === terminal.terminalId));
   await api('terminals', 'DELETE', { terminalId: terminal.terminalId, requestId: 'smoke-close' });
+  assert.deepEqual((await api(terminalList)).terminals, []);
   console.log('Controller and executor started, connected, and created and closed an executor PTY.');
 } catch (error) {
   failed = true;
