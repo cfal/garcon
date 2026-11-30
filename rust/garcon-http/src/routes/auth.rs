@@ -3,6 +3,7 @@ use std::future::Future;
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::http_body::get_token_from_request;
 use garcon_base::http_error::json_error;
 use garcon_contract::auth::{
@@ -217,6 +218,10 @@ impl AuthRoutes {
         let _active = ActiveLogout(&self.logout_active);
         let token = get_token_from_request(&request);
         let store = &self.service.store;
+        let healthy = store.assert_healthy();
+        // Bun awaits verification of even a cached snapshot under this guard.
+        microtask_hop().await;
+        healthy?;
         let claims = self
             .service
             .tokens
@@ -286,7 +291,7 @@ where
                 // Dropping the HTTP future signals cancellation, but cannot release a write's
                 // admission or store lock while its filesystem operation is still settling.
                 let result = match writes {
-                    Some(writes) => writes.spawn_local(result).await?,
+                    Some(writes) => spawn_started(writes.track_future(result)).await?,
                     None => result.await,
                 };
                 let mut response = match result {

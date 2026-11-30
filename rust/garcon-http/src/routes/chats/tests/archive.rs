@@ -23,6 +23,10 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) async fn new() -> Self {
+        Self::with_mutation_lock(Rc::new(KeyedLock::default())).await
+    }
+
+    async fn with_mutation_lock(mutation_lock: Rc<KeyedLock>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let settings = seeded_settings(root.path()).await;
         for chat in [A, B, C] {
@@ -39,7 +43,7 @@ impl Fixture {
             registry: list.registry.clone(),
             settings: settings.clone(),
             metadata,
-            chat_mutation_lock: Rc::new(KeyedLock::default()),
+            chat_mutation_lock: mutation_lock,
             pending: Default::default(),
         })
         .routes();
@@ -104,6 +108,49 @@ async fn delegates_to_settings_toggle_pin_and_returns_result() {
                     .snapshot()
                     .normal_chat_ids
                     .contains(&B.to_owned())
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_held_chat_lock_keeps_the_pin_ahead_of_a_later_mutation() {
+    LocalSet::new()
+        .run_until(async {
+            let mutation_lock = Rc::new(KeyedLock::default());
+            let fixture = Fixture::with_mutation_lock(mutation_lock.clone()).await;
+            let key = format!("chat:{B}");
+            let (release, held) = tokio::sync::oneshot::channel();
+            let mut owner = std::pin::pin!(mutation_lock.run_exclusive(
+                &key,
+                || async { held.await.unwrap() },
+                None,
+            ));
+            assert!(futures::poll!(&mut owner).is_pending());
+
+            let mut pin = std::pin::pin!(fixture.call(Method::POST, PIN, json!({"chatId": B})));
+            assert!(futures::poll!(&mut pin).is_pending());
+            let mut later = std::pin::pin!(mutation_lock.run_exclusive(
+                &key,
+                || async {
+                    fixture
+                        .settings
+                        .snapshot()
+                        .pinned_chat_ids
+                        .iter()
+                        .any(|chat| chat == B)
+                },
+                None,
+            ));
+            assert!(futures::poll!(&mut later).is_pending());
+            release.send(()).unwrap();
+            let (unlocked, (status, body), observed_pin) = tokio::join!(owner, pin, later);
+            unlocked.unwrap();
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(body["isPinned"], true);
+            assert!(
+                observed_pin.unwrap(),
+                "the later mutation overtook the pin request"
             );
         })
         .await;

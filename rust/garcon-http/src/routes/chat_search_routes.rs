@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
     errors::{abort_error_with_message, error_metadata},
+    event_loop::spawn_started,
     http_error::json_error,
     log::{Logger, create_logger},
 };
@@ -478,7 +479,7 @@ impl ChatSearchRouteDeps {
         };
         disable_idle_timeout();
         let maintenance = maintenance.clone();
-        match tokio::task::spawn_local(async move { maintenance.rebuild().await }).await? {
+        match spawn_started(async move { maintenance.rebuild().await }).await? {
             Ok(()) => Ok(json_response(
                 StatusCode::OK,
                 &TranscriptSearchRebuildResponse {

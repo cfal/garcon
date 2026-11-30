@@ -10,6 +10,7 @@ use std::{
 
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
+    event_loop::spawn_started,
     json_file_store::{JsonFileStore, WriteFileError},
     keyed_lock::KeyedLock,
     portable_path::is_canonical_executor_path,
@@ -531,7 +532,7 @@ impl PreambleStore {
         change: impl FnOnce(&mut PreamblesFile) -> Result<()> + 'static,
     ) -> Result<()> {
         let store = self.clone();
-        self.tasks.spawn_local(async move {
+        spawn_started(self.tasks.track_future(async move {
             store.lock.run_exclusive(LOCK, || async {
                 if store.unknown_durability.get() {
                     return Err(PreambleDomainError::new(PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
@@ -574,7 +575,7 @@ impl PreambleStore {
                 drop(release);
                 result
             }, None).await?
-        }).await?
+        })).await?
     }
 }
 
