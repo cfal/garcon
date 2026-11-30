@@ -1,4 +1,6 @@
-use garcon_agents_common::execution::runtime_events::{AgentRuntimeOperation, AgentRuntimePublisher};
+use garcon_agents_common::execution::runtime_events::{
+    AgentRuntimeOperation, AgentRuntimePublisher,
+};
 use garcon_js::json::Opaque;
 use serde_json::json;
 
