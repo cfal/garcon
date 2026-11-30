@@ -4,6 +4,7 @@ import { open, readFile, unlink, writeFile, type FileHandle } from 'node:fs/prom
 import { join } from 'node:path';
 import type { AgentAuthStatus } from '../../../common/agent-execution.js';
 import { CATALOG_INSTANCE_HEADER, type ModelCatalogResponse } from '../../../common/model-catalog.js';
+import type { SettingsChangedMessage } from '../../../common/ws-events.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import {
@@ -26,8 +27,10 @@ import {
   scriptedAntigravityRunRequest,
   scriptedAntigravityStartRequest,
   startScriptedAntigravityTestEnvironment,
+  waitForScriptedFixtureSettings,
   type ScriptedAntigravityTestEnvironment,
 } from '../../support/scripted-antigravity.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 const TURN_TIMEOUT_MS = 120_000;
 
@@ -218,7 +221,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
     const hash = marker('HASH');
     const half = Math.floor(hash.length / 2);
     // Leading indentation and Markdown spanning chunk boundaries must both survive.
-    model.scriptTurn([
+    const held = model.scriptHeldTurn([
       geminiThought('Checking the merge.'),
       geminiText('    deploy --dry-run\n\n- **Merged:** at `'),
       geminiThought(' Then the deploy.'),
@@ -231,9 +234,10 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
     await withIntegrationFixture('antigravity-scripted-interleaved-thought', async (fixture) => {
       const chatId = fixture.newChatId();
       const cursor = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(scriptedAntigravityStartRequest({
+      const turn = await startAndObserveStartupPreferences(fixture.client, scriptedAntigravityStartRequest({
         chatId, projectPath: fixture.executionDirs.project, command: 'summarize the release',
       }));
+      held.release();
       await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, afterIndex: cursor });
       const messages = (await fixture.client.getMessages(chatId)).messages;
       expect(assistantContents(messages)).toEqual([`    deploy --dry-run\n\n- **Merged:** at \`${hash}\`.\n- **Deployed:** **Not started**.`]);
@@ -256,7 +260,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
 
   test('refuses a permission change until the first handoff fork prompt binds its session', async () => {
     const env = requireEnvironment();
-    env.model.scriptTurn([geminiText('Source reply')]);
+    const sourceOutput = env.model.scriptHeldTurn([geminiText('Source reply')]);
     const file = 'fork-permission-result.txt';
     const command = `printf approved > ${file} && cat ${file}`;
     const held = env.model.scriptHeldTurn([geminiFunctionCall('fork-command', 'run_command', {
@@ -266,10 +270,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
     await withIntegrationFixture('antigravity-unbound-permission', async (fixture) => {
       const { client } = fixture;
       const sourceChatId = fixture.newChatId();
-      const first = await client.startChat(scriptedAntigravityStartRequest({
+      const first = await startAndObserveStartupPreferences(client, scriptedAntigravityStartRequest({
         chatId: sourceChatId, projectPath: fixture.executionDirs.project,
         command: 'Create a handoff source', permissionMode: 'default',
       }));
+      sourceOutput.release();
       expect((await client.waitForTurnTerminal(sourceChatId, first.turnId)).type).toBe('agent-run-finished');
       const transcript = await client.getMessages(sourceChatId);
       const anchor = transcript.messages.find((row) => row.message.type === 'assistant-message');
@@ -344,6 +349,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
 
     await withIntegrationFixture('antigravity-scripted-command', async (fixture) => {
       const chatId = fixture.newChatId();
+      await waitForScriptedFixtureSettings(fixture.client);
       const cursor = fixture.client.markEvents();
       const first = await fixture.client.startChat(scriptedAntigravityStartRequest({
         chatId, projectPath: fixture.executionDirs.project, command: 'run the scripted command', model: 'default',
@@ -407,7 +413,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
 
     await withIntegrationFixture('antigravity-scripted-queued-image', async (fixture) => {
       const chatId = fixture.newChatId();
-      const first = await fixture.client.startChat(scriptedAntigravityStartRequest({
+      const first = await startAndObserveStartupPreferences(fixture.client, scriptedAntigravityStartRequest({
         chatId, projectPath: fixture.executionDirs.project, command: firstPrompt,
       }));
       await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'agy did not dispatch the first turn');
@@ -447,7 +453,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
 
   test('publishes task and message outcomes without inventing completion for a pending timer', async () => {
     const { model } = requireEnvironment();
-    model.scriptTurn([geminiFunctionCall('list-call', 'manage_task', { Action: 'list' })]);
+    const held = model.scriptHeldTurn([geminiFunctionCall('list-call', 'manage_task', { Action: 'list' })]);
     model.scriptTurn([geminiFunctionCall('status-call', 'manage_task', { Action: 'status', TaskId: 'missing-job' })]);
     model.scriptTurn([geminiFunctionCall('send-call', 'send_message', { Recipient: 'missing-agent', Message: 'Check the result.' })]);
     model.scriptTurn([geminiFunctionCall('timer-call', 'schedule', {
@@ -460,9 +466,10 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
     await withIntegrationFixture('antigravity-background-tasks', async (fixture) => {
       const chatId = fixture.newChatId();
       const cursor = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(scriptedAntigravityStartRequest({
+      const turn = await startAndObserveStartupPreferences(fixture.client, scriptedAntigravityStartRequest({
         chatId, projectPath: fixture.executionDirs.project, command: 'Check background tasks',
       }));
+      held.release();
       const terminal = await fixture.client.waitForTurnTerminal(chatId, turn.turnId, {
         afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
@@ -743,7 +750,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       expect(await antigravityAgentSessionId(fixture, chatId)).toBe(sessionId);
       expect(assistantContents((await fixture.client.getMessages(chatId)).messages)).toEqual([firstReply, secondReply]);
       testEnvironment.model.assertSettled();
-    }, withScriptedAntigravity());
+    }, { ...withScriptedAntigravity(), executorReadiness: 'primary-and-bulk' });
   }, TURN_TIMEOUT_MS);
 
   // agy ignores the cwd passed to session/resume and keeps the directory
@@ -782,7 +789,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       await withIntegrationFixture('antigravity-scripted-title', async (fixture) => {
         // In the remote lanes the chat stays Local and only its title runs on the worker.
         const chatModel = fixture.client.executorId === 'local' ? generationModel : localModel;
-        chatModel.scriptTurn([geminiText(reply)]);
+        const held = chatModel.scriptHeldTurn([geminiText(reply)]);
         const deniedPath = join(fixture.executionDirs.project, 'unexpected-title-command');
         generationModel.scriptTurn([
           geminiText(title),
@@ -790,15 +797,20 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
             CommandLine: `touch "${deniedPath}"`, toolSummary: 'Touch the marker', WaitMsBeforeAsync: 5000,
           }),
         ]);
-        await fixture.client.updateSettings({ ui: { chatTitle: {
+        const settingsCursor = fixture.client.markEvents();
+        const { settings } = await fixture.client.updateSettings({ ui: { chatTitle: {
           executorId: fixture.client.executorId, enabled: false, agentId: 'antigravity', model: 'default',
           apiProviderId: null, modelEndpointId: null, modelProtocol: null, thinkingMode: 'none',
         } } });
+        await fixture.client.waitForEvent((event): event is SettingsChangedMessage =>
+          event.type === 'settings-changed' && event.settings.version === settings.version,
+        'the title fixture settings', { afterIndex: settingsCursor });
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
-        const turn = await fixture.client.startChat({ ...scriptedAntigravityStartRequest({
+        const turn = await startAndObserveStartupPreferences(fixture.client, { ...scriptedAntigravityStartRequest({
           chatId, projectPath: fixture.dirs.project, command: 'Discuss the sample project.',
         }), executorId: 'local' });
+        held.release();
         await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
         const sessionId = await antigravityAgentSessionId(fixture, chatId);
         const before = (await fixture.client.getMessages(chatId)).messages;
