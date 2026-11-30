@@ -249,6 +249,102 @@ async fn bounds_native_path_discovery_and_aborts_the_recursive_lookup_on_timeout
     .await;
 }
 
+fn running_source(
+    runtime: &FactoryCliRuntime,
+    id: &str,
+    operation: AgentRuntimeOperation,
+    started: Option<StartedTracker>,
+) -> (Session, Turn, Rc<FactoryChild>, tokio::process::ChildStdin) {
+    let session = runtime.session(CHAT, id);
+    let turn = runtime.turn(operation, None, started);
+    let mut child = Command::new("cat")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let process = Rc::new(FactoryChild::supervise(child));
+    turn.process.replace(Some(process.clone()));
+    session.active.replace(Some(turn.clone()));
+    session.sources.borrow_mut().push(turn.clone());
+    runtime
+        .0
+        .sessions
+        .borrow_mut()
+        .insert(id.to_owned(), session.clone());
+    (session, turn, process, stdin)
+}
+
+#[tokio::test]
+async fn tlv5_l07_10_factory_retires_sources_and_start_callbacks_without_disturbing_a_peer() {
+    scenario(async {
+        let fixture = Fixture::new(FactoryRuntimeOptions::default());
+        let runtime = &fixture.runtime;
+        let (peer, peer_turn, peer_process, _peer_stdin) = running_source(
+            runtime,
+            "peer",
+            fixture.request("peer").execution.operation,
+            None,
+        );
+        let row = json!({"type":"message","role":"assistant","text":"synthetic row"});
+
+        for round in 1..=8 {
+            let id = format!("retired-{round}");
+            let callback = Rc::new(Cell::new(0));
+            let weak_callback = Rc::downgrade(&callback);
+            let operation = AgentRuntimeOperation {
+                run_id: id.clone(),
+                publish: Rc::new({
+                    let callback = callback.clone();
+                    move |_| callback.set(callback.get() + 1)
+                }),
+            };
+            let (send, started) = oneshot::channel();
+            let tracker = StartedTracker {
+                observed: Cell::new(false),
+                result: RefCell::new(Some(send)),
+                on_activated: None,
+            };
+            let (old, turn, process, stdin) =
+                running_source(runtime, &id, operation, Some(tracker));
+            let weak_process = Rc::downgrade(&process);
+
+            runtime.release_session(CHAT, Some(&id));
+            assert!(runtime.0.exits.assert_clear(&id).is_err());
+            let Err(error) = started.await.unwrap() else {
+                panic!("retired source activated")
+            };
+            assert_eq!(error.to_string(), "Factory session source retired");
+            assert!(turn.started.as_ref().unwrap().result.borrow().is_none());
+            let termination = turn.termination.borrow().clone().unwrap();
+            assert!(termination.await);
+            assert!(process.exited.borrow().is_some());
+            runtime.0.exits.assert_clear(&id).unwrap();
+
+            assert!(!runtime.abort(&id).await.unwrap());
+            runtime.route_event(&old, &turn, &row).await.unwrap();
+            assert_eq!(callback.get(), 0);
+            assert!(old.sources.borrow().is_empty());
+            assert!(turn.process.borrow().is_none());
+            drop((old, turn, process, stdin, callback));
+            assert!(weak_callback.upgrade().is_none());
+            assert!(weak_process.upgrade().is_none());
+
+            assert_eq!(runtime.0.sessions.borrow().len(), 1);
+            assert_eq!(peer.sources.borrow().len(), 1);
+            assert!(peer_process.exited.borrow().is_none());
+            runtime.route_event(&peer, &peer_turn, &row).await.unwrap();
+            assert_eq!(fixture.events.borrow().len(), round);
+        }
+        runtime.release_session(CHAT, Some("peer"));
+        let termination = peer_turn.termination.borrow().clone().unwrap();
+        assert!(termination.await);
+        assert!(peer_process.exited.borrow().is_some());
+    })
+    .await;
+}
+
 #[test]
 fn submits_attachment_removal_before_turn_completion_returns() {
     // One blocking thread runs the removal and the probe in submission order.
