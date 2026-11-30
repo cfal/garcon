@@ -10,7 +10,10 @@ mod http_start;
 mod http_steer;
 mod project_path_publication;
 mod provider;
+mod read_fold_matrix;
+mod registry_session_cache;
 mod scheduled_start;
+mod tickets;
 mod transcript_publication;
 
 use std::{

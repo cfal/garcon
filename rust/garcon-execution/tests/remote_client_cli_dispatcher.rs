@@ -34,6 +34,9 @@ use tokio_util::sync::CancellationToken;
 const ORIGIN: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const TARGET: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
+#[path = "remote_client_cli_dispatcher/paired_rpc.rs"]
+mod paired_rpc;
+
 struct Fixture<F>(F);
 
 #[async_trait(?Send)]
@@ -448,6 +451,139 @@ impl Drop for ObserveDrop {
     fn drop(&mut self) {
         self.0.set(true);
     }
+}
+
+#[tokio::test]
+async fn schedule_snapshot_bounds_preserve_read_and_mutation_outcomes() {
+    LocalSet::new()
+        .run_until(async {
+            let reads = request("GET /api/v1/scheduled-prompts", Value::Null);
+            let deletes = request(
+                "DELETE /api/v1/scheduled-prompts",
+                json!({"expectedRevision":0,"id":"synthetic"}),
+            );
+            let calls = Rc::new(Cell::new(0));
+            let dispatcher = dispatcher(Fixture({
+                let calls = calls.clone();
+                let bytes =
+                    Bytes::from(json!({"prompts":["x".repeat(CLI_REPLY_BYTES)]}).to_string());
+                move |_: CliHttpRequest, _: DelegatedCliContext| {
+                    calls.update(|count| count + 1);
+                    let bytes = bytes.clone();
+                    async move {
+                        Some(CliRouteResponse {
+                            status: 200,
+                            body: Some(stream::iter([Ok(bytes)]).boxed_local()),
+                            retry_after: None,
+                        })
+                    }
+                }
+            }));
+            let bulk = endpoint(RpcLane::Bulk, "bulk");
+            let bulk_access = CliDispatchAccess::from_rpc(
+                &bulk,
+                CancellationToken::new(),
+                Rc::new(|| Ok(())),
+                Rc::new(|| {
+                    Err(DomainError::new(
+                        ErrorCode::CLI_ACCESS_DENIED,
+                        "Management denied",
+                        403,
+                        false,
+                    ))
+                }),
+            );
+            for (input, expected) in [
+                (&reads, ErrorCode::CLI_RESULT_TOO_LARGE),
+                (&deletes, ErrorCode::CLI_OUTCOME_UNKNOWN),
+            ] {
+                let error = dispatcher
+                    .request(input, &bulk_access, &discard_guard())
+                    .await
+                    .unwrap_err();
+                assert_eq!(code(error.as_ref()), expected);
+            }
+            let primary = endpoint(RpcLane::Primary, "parent");
+            let error = dispatcher
+                .request(&reads, &access(&primary), &discard_guard())
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("wrong lane"), "{error}");
+            assert_eq!(calls.get(), 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn revoked_schedule_reply_cannot_undo_a_committed_mutation() {
+    LocalSet::new()
+        .run_until(async {
+            let committed = Rc::new(Notify::new());
+            let release = Rc::new(Notify::new());
+            let enabled = Rc::new(Cell::new(true));
+            let writes = Rc::new(Cell::new(0));
+            let service = dispatcher(Fixture({
+                let committed = committed.clone();
+                let release = release.clone();
+                let enabled = enabled.clone();
+                let writes = writes.clone();
+                move |_: CliHttpRequest, _: DelegatedCliContext| {
+                    enabled.set(false);
+                    writes.update(|count| count + 1);
+                    committed.notify_one();
+                    let release = release.clone();
+                    async move {
+                        release.notified().await;
+                        Some(response(200, "{\"success\":true}", None))
+                    }
+                }
+            }));
+            let revoked = Rc::new(Cell::new(false));
+            let bulk = endpoint(RpcLane::Bulk, "bulk");
+            let access = CliDispatchAccess::from_rpc(
+                &bulk,
+                CancellationToken::new(),
+                Rc::new({
+                    let revoked = revoked.clone();
+                    move || {
+                        if revoked.get() {
+                            Err(DomainError::new(
+                                ErrorCode::CLI_ACCESS_DENIED,
+                                "Revoked",
+                                403,
+                                false,
+                            ))
+                        } else {
+                            Ok(())
+                        }
+                    }
+                }),
+                Rc::new(|| Ok(())),
+            );
+            let input = request(
+                "PUT /api/v1/scheduled-prompts/enabled",
+                json!({"expectedRevision":0,"id":"synthetic","enabled":false}),
+            );
+            let guard = discard_guard();
+            let pending = service.request(&input, &access, &guard);
+            let (outcome, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                tokio::join!(pending, async {
+                    committed.notified().await;
+                    assert!(!enabled.get());
+                    revoked.set(true);
+                    release.notify_one();
+                })
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                code(outcome.unwrap_err().as_ref()),
+                ErrorCode::CLI_OUTCOME_UNKNOWN
+            );
+            assert!(!enabled.get());
+            assert_eq!(writes.get(), 1);
+        })
+        .await;
 }
 
 #[tokio::test]

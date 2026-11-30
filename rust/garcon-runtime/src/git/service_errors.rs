@@ -254,7 +254,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn distinguishes_missing_git_on_the_child_path_from_a_missing_working_directory() {
+    async fn bun_missing_executable_errors_remain_distinct_from_missing_paths() {
         use std::io;
         use std::path::PathBuf;
         use std::process::Stdio;
@@ -360,6 +360,7 @@ mod tests {
                     let error = mapped(error);
                     assert_eq!(error.code.as_str(), expected["serviceCode"]);
                     assert_eq!(error.message, expected["serviceMessage"]);
+                    assert_eq!(error.status, if kind.is_some() { 400 } else { 501 });
                 }
             })
             .await;

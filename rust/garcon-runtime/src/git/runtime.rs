@@ -200,6 +200,9 @@ pub struct GitRuntime {
     state: Rc<GitRuntimeState>,
 }
 
+#[cfg(test)]
+type ObserveProjectMetadata = Box<dyn Fn(&str, &io::Result<std::fs::Metadata>)>;
+
 struct GitRuntimeState {
     configuration: GitRuntimeOptions,
     boundary: Rc<GitPathBoundary>,
@@ -209,6 +212,8 @@ struct GitRuntimeState {
     operations: GitOperations,
     gh: GhOperations,
     unhandled: UnhandledRejectionPolicy,
+    #[cfg(test)]
+    observe_project_metadata: Option<ObserveProjectMetadata>,
 }
 
 impl GitRuntime {
@@ -231,6 +236,8 @@ impl GitRuntime {
                 unhandled: install_unhandled_rejection_policy(Rc::new(create_logger(
                     "git:runtime",
                 ))),
+                #[cfg(test)]
+                observe_project_metadata: None,
             }),
         }
     }
@@ -559,7 +566,12 @@ impl GitRuntimeState {
         };
         #[cfg(test)]
         super::runtime_tests::observe_repository_validation(&project).await;
-        match fs::metadata(&project).await {
+        let metadata = fs::metadata(&project).await;
+        #[cfg(test)]
+        if let Some(observe) = &self.observe_project_metadata {
+            observe(&project, &metadata);
+        }
+        match metadata {
             Ok(meta) if meta.is_dir() => (),
             Ok(_) => return Err(not_repo("Git project must be a directory")),
             Err(error)
@@ -836,3 +848,6 @@ fn portable_result(result: &mut Value) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

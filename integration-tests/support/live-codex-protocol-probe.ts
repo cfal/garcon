@@ -15,6 +15,7 @@ export interface LiveCodexProtocolProbe {
   readResolvedApprovalIndexes(): Promise<number[]>;
   readCommandItemIds(): Promise<string[]>;
   readCompletedCommandItemIds(): Promise<string[]>;
+  readTurnClients(): Promise<Map<string, number>>;
   waitForApprovalRequest(count?: number): Promise<string>;
 }
 
@@ -26,12 +27,14 @@ export interface LiveCodexApprovalRequest {
 }
 
 interface LiveCodexProbeEntry {
-  type: 'approval-request' | 'command-item' | 'completed-command-item' | 'approval-resolved';
+  type: 'approval-request' | 'command-item' | 'completed-command-item' | 'approval-resolved' | 'turn-started';
   approvalIndex?: number;
   method?: string;
   approvalId?: string | null;
   itemId?: string | null;
   kind?: string | null;
+  threadId?: string;
+  pid?: number;
 }
 
 async function readProbeEntries(path: string): Promise<LiveCodexProbeEntry[]> {
@@ -110,6 +113,13 @@ exec "$GARCON_LIVE_CODEX_BUN_BINARY" "$GARCON_LIVE_CODEX_FORWARDER" "$@"
           ? [entry.itemId]
           : []
       ));
+    },
+    async readTurnClients() {
+      return new Map((await readProbeEntries(approvalPath)).flatMap((entry) => (
+        entry.type === 'turn-started' && typeof entry.threadId === 'string' && typeof entry.pid === 'number'
+          ? [[entry.threadId, entry.pid] as const]
+          : []
+      )));
     },
     async waitForApprovalRequest(count = 1) {
       const deadline = Date.now() + PROTOCOL_PROBE_TIMEOUT_MS;

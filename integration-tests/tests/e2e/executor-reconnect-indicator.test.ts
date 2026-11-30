@@ -25,8 +25,12 @@ test('a short executor blip keeps the running turn visible as reconnecting and c
       await app.waitForText('Processing');
 
       const reconnectCursor = client.events().length;
+      proxy!.refuseConnections();
       proxy!.disconnect();
-      await app.waitForText('Reconnecting to executor');
+      await fixture.page.waitForFunction(() => document
+        .querySelector<HTMLElement>('[data-slot="chat-processing-status"]')
+        ?.innerText.includes('Reconnecting to executor'), { timeout: 20_000 });
+      proxy!.acceptConnections();
       await waitForExecutorReconnect(fixture.integration, reconnectCursor);
       await app.clickSidebarChatById(chatId);
       await app.waitForTextAbsent('Reconnecting to executor');
