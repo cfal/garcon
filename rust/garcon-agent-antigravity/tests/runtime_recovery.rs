@@ -390,10 +390,16 @@ async fn fails_clearly_when_agy_exits_after_configuration_but_before_the_prompt(
             agent_session_id: started.agent_session_id.clone(),
             native_path: None,
         }));
-        wait_for_requests(&h.agent, "session/set_config_option", 2).await;
-        sleep(Duration::from_millis(5)).await;
+        entered.await.unwrap();
+        assert_eq!(h.agent.requests("session/set_config_option").len(), 2);
         h.agent.crash(1);
-        sleep(Duration::from_millis(5)).await;
+        wait_for(|| {
+            h.converter
+                .released
+                .borrow()
+                .contains(&started.agent_session_id)
+        })
+        .await;
         marked.resolve(());
 
         let failure = failure(joined(turn).await).unwrap();
@@ -626,8 +632,13 @@ async fn retires_an_idle_session_whose_process_dies() {
         wait_for(|| run_ended(&h.events).len() == 1).await;
 
         h.agent.crash(1);
-        // Lets the transport observe the exit before the next turn looks the session up.
-        sleep(Duration::from_millis(20)).await;
+        wait_for(|| {
+            h.converter
+                .released
+                .borrow()
+                .contains(&started.agent_session_id)
+        })
+        .await;
         h.runtime
             .run_turn(h.resume(&started.agent_session_id))
             .await

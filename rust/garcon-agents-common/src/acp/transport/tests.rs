@@ -3,12 +3,15 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io;
+use std::pin::Pin;
 use std::rc::Rc;
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use garcon_base::errors::{ErrorInput, has_node_error_code};
 use garcon_js::json::{as_number, stringify};
 use serde_json::{Value, json};
+use tokio::io::ReadBuf;
 use tokio::time::{sleep, timeout};
 
 use super::*;
@@ -76,16 +79,20 @@ fn child_transport(
     args: &[&str],
     request_timeout_ms: f64,
 ) -> (AcpTransport, AcpSpawnSpec) {
-    let env = std::env::vars()
-        .map(|(name, value)| (name, Some(value)))
-        .collect();
     (
         AcpTransport::new(AcpTransportOptions {
             spawn: None,
             request_timeout_ms: Some(request_timeout_ms),
         }),
-        spec(command, args, env),
+        child_spec(command, args),
     )
+}
+
+fn child_spec(command: &str, args: &[&str]) -> AcpSpawnSpec {
+    let env = std::env::vars()
+        .map(|(name, value)| (name, Some(value)))
+        .collect();
+    spec(command, args, env)
 }
 
 /// A value as it crosses the wire.
@@ -305,16 +312,8 @@ mod cases {
     const REPLYING_CHILD: &str = r#"while IFS= read -r line; do id=${line#*'"id":'}; id=${id%%,*}; case "$line" in *'"ping"'*) printf '{"id":%s,"result":"alive"}\n' "$id";; *'"finish"'*) printf '{"id":%s,"result":"final reply"}' "$id"; TERMINATE;; esac; done"#;
 
     pub(super) async fn accepts_a_final_unterminated_stdout_reply_when_the_child_closes_stdout() {
-        final_unterminated_reply("exec 1>&-").await;
-    }
-
-    pub(super) async fn accepts_a_final_unterminated_stdout_reply_when_the_child_exits() {
-        final_unterminated_reply("exit 7").await;
-    }
-
-    pub(super) async fn final_unterminated_reply(termination: &str) {
         let (transport, spec) = shell_transport(
-            &REPLYING_CHILD.replacen("TERMINATE", termination, 1),
+            &REPLYING_CHILD.replacen("TERMINATE", "exec 1>&-", 1),
             1500.0,
         );
         transport.connect(&spec).unwrap();
@@ -324,26 +323,123 @@ mod cases {
         let finish = transport.request("finish", None, AcpRequestOptions::default());
         let (unanswered, finish) = tokio::join!(within(unanswered), within(finish));
         assert_eq!(text(&finish.unwrap()), r#""final reply""#);
-        let error = unanswered.unwrap_err().to_string();
-        if termination.starts_with("exec") {
-            assert_eq!(error, "ACP transport stdout closed");
-        } else {
-            assert!(
-                error == "ACP transport stdout closed"
-                    || error == "ACP transport process exited with code 7",
-                "{error}"
-            );
-        }
+        assert_eq!(
+            unanswered.unwrap_err().to_string(),
+            "ACP transport stdout closed"
+        );
         assert!(!transport.is_connected());
-        if termination.starts_with("exit") {
-            let exit = Rc::new(Deferred::<i32>::new());
-            let _exit = transport.on_exit({
-                let exit = Rc::clone(&exit);
-                move |code| exit.resolve(code)
-            });
-            assert_eq!(within(exit.shared()).await.unwrap(), 7);
-        }
         transport.close();
+    }
+
+    pub(super) async fn accepts_a_final_unterminated_stdout_reply_when_the_child_exits() {
+        let (release_stdout, gate) = oneshot::channel();
+        let gate = RefCell::new(Some(gate));
+        let reading = Rc::new(Deferred::new());
+        let observed = Rc::new(Deferred::new());
+        let transport = AcpTransport::new(AcpTransportOptions {
+            spawn: Some(Rc::new({
+                let reading = Rc::clone(&reading);
+                let observed = Rc::clone(&observed);
+                move |spec| {
+                    Ok(Box::new(ChildWithHeldStdout {
+                        process: pipe::spawn(spec)?,
+                        gate: gate.borrow_mut().take(),
+                        reading: Rc::clone(&reading),
+                        observed: Rc::clone(&observed),
+                    }))
+                }
+            })),
+            request_timeout_ms: Some(1500.0),
+        });
+        let script = REPLYING_CHILD.replacen("TERMINATE", "exit 7", 1);
+        transport
+            .connect(&child_spec("sh", &["-c", &script]))
+            .unwrap();
+        within(reading.shared()).await.unwrap();
+        let unanswered = transport.request("unanswered", None, AcpRequestOptions::default());
+        let finish = transport.request("finish", None, AcpRequestOptions::default());
+        assert_eq!(within(observed.shared()).await.unwrap(), 7);
+        release_stdout.send(()).unwrap();
+
+        let (unanswered, finish) = tokio::join!(within(unanswered), within(finish));
+        assert_eq!(text(&finish.unwrap()), r#""final reply""#);
+        assert_eq!(
+            unanswered.unwrap_err().to_string(),
+            "ACP transport stdout closed"
+        );
+        assert!(!transport.is_connected());
+        let exit = Rc::new(Deferred::<i32>::new());
+        let _exit = transport.on_exit({
+            let exit = Rc::clone(&exit);
+            move |code| exit.resolve(code)
+        });
+        assert_eq!(within(exit.shared()).await.unwrap(), 7);
+    }
+
+    struct ChildWithHeldStdout {
+        process: Box<dyn AcpProcess>,
+        gate: Option<oneshot::Receiver<()>>,
+        reading: Rc<Deferred<()>>,
+        observed: Rc<Deferred<i32>>,
+    }
+
+    impl AcpProcess for ChildWithHeldStdout {
+        fn stdin(&self) -> Option<AcpStdinHandle> {
+            self.process.stdin()
+        }
+
+        fn take_stdout(&mut self) -> Option<Box<dyn AsyncRead + Unpin>> {
+            let pipe = self.process.take_stdout()?;
+            Some(Box::new(HeldStdout {
+                pipe,
+                gate: self.gate.take(),
+                reading: Rc::clone(&self.reading),
+            }))
+        }
+
+        fn take_stderr(&mut self) -> Option<Box<dyn AsyncRead + Unpin>> {
+            self.process.take_stderr()
+        }
+
+        fn exited(&self) -> ExitedFuture {
+            let exited = self.process.exited();
+            let observed = Rc::clone(&self.observed);
+            Box::pin(async move {
+                let code = exited.await?;
+                observed.resolve(code);
+                Ok(code)
+            })
+        }
+
+        fn kill(&mut self, signal: AcpSignal) {
+            self.process.kill(signal);
+        }
+    }
+
+    struct HeldStdout {
+        pipe: Box<dyn AsyncRead + Unpin>,
+        gate: Option<oneshot::Receiver<()>>,
+        reading: Rc<Deferred<()>>,
+    }
+
+    impl AsyncRead for HeldStdout {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buffer: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            let Self {
+                pipe,
+                gate,
+                reading,
+            } = self.get_mut();
+            if let Some(wait) = gate.as_mut() {
+                reading.resolve(());
+                ready!(Pin::new(wait).poll(cx)).map_err(io::Error::other)?;
+                *gate = None;
+            }
+            Pin::new(pipe).poll_read(cx, buffer)
+        }
     }
 
     /// Reads the start of the prompt, writes 512 updates to `FD`, reads the rest
@@ -599,12 +695,15 @@ setInterval(() => {}, 10000);
             .connect(&spec("agent", &[], BTreeMap::new()))
             .unwrap();
         let pending = transport.request("slow", None, AcpRequestOptions::default());
+        let before_exit = tokio::time::Instant::now();
         control.exit(7);
         let error = within(pending).await.unwrap_err();
         assert_eq!(
             error.to_string(),
             "ACP transport process exited with code 7"
         );
+        assert_eq!(before_exit.elapsed(), STDOUT_EXIT_DRAIN_LIMIT);
+        assert!(control.kills().is_empty());
     }
 
     pub(super) async fn reconnect_discards_the_previous_processs_partial_line() {
@@ -643,8 +742,14 @@ setInterval(() => {}, 10000);
             let detached = Rc::clone(&detached);
             move |_| detached.set(true)
         }));
+        let initial_exit = Rc::new(Deferred::new());
+        let _initial_exit = transport.on_exit({
+            let initial_exit = Rc::clone(&initial_exit);
+            move |code| initial_exit.resolve(code)
+        });
+        control.close_stdout();
         control.exit(9);
-        settle().await;
+        assert_eq!(within(initial_exit.shared()).await.unwrap(), 9);
         let late = Rc::new(Cell::new(false));
         drop(transport.on_exit({
             let late = Rc::clone(&late);

@@ -13,7 +13,7 @@ use std::error::Error;
 use std::future::Future;
 use std::io;
 use std::rc::{Rc, Weak};
-use std::task::Poll;
+use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
@@ -22,9 +22,9 @@ use garcon_js::json::{Opaque, is_truthy, stringify};
 use garcon_js::{number_to_string, trim};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, spawn_local};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use super::errors::{AcpRpcError, boxed, plain_error, shared, shared_error};
 use super::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
@@ -33,6 +33,7 @@ use super::timers::delay;
 const DEFAULT_REQUEST_TIMEOUT_MS: f64 = 120_000.0;
 const MAX_OUTPUT_DURING_SEND: usize = 4 * 1024 * 1024;
 const READ_CHUNK: usize = 64 * 1024;
+const STDOUT_EXIT_DRAIN_LIMIT: Duration = Duration::from_millis(100);
 
 pub use crate::lifecycle::process_control::TerminationSignal as AcpSignal;
 
@@ -133,17 +134,6 @@ enum Stream {
     Stderr,
 }
 
-/// A read of the process's stdout: issued, waiting for bytes, or answered and
-/// not yet consumed. The exit watcher drains the answered ones, which is what
-/// `Bun.peek.status` tells the original.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StdoutRead {
-    Idle,
-    Issued,
-    Pending,
-    Ready,
-}
-
 struct HeldOutput {
     stream: Stream,
     value: Option<Vec<u8>>,
@@ -169,7 +159,6 @@ struct TransportState {
     held_bytes: usize,
     release_exit: Option<oneshot::Sender<()>>,
     exit_code: Option<i32>,
-    stdout_read: StdoutRead,
     next_timer: u64,
 }
 
@@ -189,7 +178,6 @@ struct TransportInner {
     listeners: Listeners,
     stdout_lines: RefCell<LineBuffer>,
     stderr_lines: RefCell<LineBuffer>,
-    stdout_read_changed: Notify,
 }
 
 /// A JSON-RPC connection to one agent process over its standard streams.
@@ -214,13 +202,11 @@ impl AcpTransport {
                 held_bytes: 0,
                 release_exit: None,
                 exit_code: None,
-                stdout_read: StdoutRead::Idle,
                 next_timer: 0,
             }),
             listeners: Listeners::default(),
             stdout_lines: RefCell::new(LineBuffer::new()),
             stderr_lines: RefCell::new(LineBuffer::new()),
-            stdout_read_changed: Notify::new(),
         });
         // INFALLIBLE: the handle is set once, before anyone else holds the transport.
         assert!(inner.me.set(Rc::downgrade(&inner)).is_ok());
@@ -250,13 +236,12 @@ impl AcpTransport {
             state.process = Some(process);
             state.generation
         };
-        if let Some(reader) = stdout {
-            self.0.spawn_read_lines(Stream::Stdout, reader, generation);
-        }
+        let stdout =
+            stdout.map(|reader| self.0.spawn_read_lines(Stream::Stdout, reader, generation));
         if let Some(reader) = stderr {
-            self.0.spawn_read_lines(Stream::Stderr, reader, generation);
+            drop(self.0.spawn_read_lines(Stream::Stderr, reader, generation));
         }
-        self.0.spawn_watch_exit(exited, generation);
+        self.0.spawn_watch_exit(exited, generation, stdout);
         Ok(())
     }
 
@@ -539,12 +524,7 @@ impl TransportInner {
         }
         drop(self.take_held_output());
         self.reject_all_pending(&error);
-        {
-            let mut state = self.state.borrow_mut();
-            state.process = None;
-            state.stdout_read = StdoutRead::Idle;
-        }
-        self.stdout_read_changed.notify_one();
+        self.state.borrow_mut().process = None;
     }
 
     fn close_with_error(&self, error: Rc<dyn Error>, signal: AcpSignal) {
@@ -569,11 +549,6 @@ impl TransportInner {
             let (_, timer) = state.send_timers.remove(index);
             timer.abort();
         }
-    }
-
-    fn set_stdout_read(&self, read: StdoutRead) {
-        self.state.borrow_mut().stdout_read = read;
-        self.stdout_read_changed.notify_one();
     }
 
     /// `#write`: writes one frame, and confirms a send only once the pipe
@@ -765,7 +740,7 @@ impl TransportInner {
         stream: Stream,
         mut reader: Box<dyn AsyncRead + Unpin>,
         generation: u64,
-    ) {
+    ) -> JoinHandle<()> {
         let transport = self.weak();
         spawn_local(async move {
             let read = read_lines(&transport, stream, reader.as_mut(), generation).await;
@@ -775,19 +750,16 @@ impl TransportInner {
             {
                 inner.close_with_error(Rc::<dyn Error>::from(error), AcpSignal::Sigkill);
             }
-            if stream == Stream::Stdout
-                && let Some(inner) = transport.upgrade()
-                && inner.is_process(generation)
-            {
-                inner.set_stdout_read(StdoutRead::Idle);
-            }
-        });
+        })
     }
 
-    /// `#watchExit`: after the process exits, drains the protocol bytes that
-    /// are already readable, waits for a bounded send to publish or discard
-    /// what it holds, and only then disconnects.
-    fn spawn_watch_exit(&self, exited: ExitedFuture, generation: u64) {
+    /// Drains stdout before rejecting unanswered requests or reporting exit.
+    fn spawn_watch_exit(
+        &self,
+        exited: ExitedFuture,
+        generation: u64,
+        stdout: Option<JoinHandle<()>>,
+    ) {
         let transport = self.weak();
         spawn_local(async move {
             let exit_code = match exited.await {
@@ -803,19 +775,15 @@ impl TransportInner {
                     return;
                 }
             };
-            loop {
-                let Some(inner) = transport.upgrade() else {
-                    return;
-                };
-                let readable = {
-                    let state = inner.state.borrow();
-                    state.generation == generation
-                        && matches!(state.stdout_read, StdoutRead::Issued | StdoutRead::Ready)
-                };
-                if !readable {
-                    break;
-                }
-                inner.stdout_read_changed.notified().await;
+            // Tokio may deliver child exit before waking the reader for
+            // buffered bytes and EOF. A descendant can keep stdout open.
+            let connected = transport
+                .upgrade()
+                .is_some_and(|inner| inner.is_process(generation));
+            if let Some(mut stdout) = stdout
+                && (!connected || timeout(STDOUT_EXIT_DRAIN_LIMIT, &mut stdout).await.is_err())
+            {
+                stdout.abort();
             }
             let Some(inner) = transport.upgrade() else {
                 return;
@@ -865,38 +833,13 @@ async fn read_lines(
             if !inner.is_process(generation) {
                 return Ok(());
             }
-            if stream == Stream::Stdout {
-                inner.set_stdout_read(StdoutRead::Issued);
-            }
         }
-        let read = std::future::poll_fn(|cx| {
-            let mut read = std::pin::pin!(reader.read(&mut chunk));
-            match read.as_mut().poll(cx) {
-                Poll::Ready(result) => Poll::Ready(result),
-                Poll::Pending => {
-                    if stream == Stream::Stdout
-                        && let Some(inner) = transport.upgrade()
-                        && inner.is_process(generation)
-                    {
-                        inner.set_stdout_read(StdoutRead::Pending);
-                    }
-                    Poll::Pending
-                }
-            }
-        })
-        .await;
+        let count = reader.read(&mut chunk).await?;
         let Some(inner) = transport.upgrade() else {
             return Ok(());
         };
-        let count = match read {
-            Ok(count) => count,
-            Err(error) => return Err(Box::new(error)),
-        };
         if !inner.is_process(generation) {
             return Ok(());
-        }
-        if stream == Stream::Stdout {
-            inner.set_stdout_read(StdoutRead::Ready);
         }
         let value = (count > 0).then(|| &chunk[..count]);
         let held = inner.state.borrow().output_holds > 0;
