@@ -575,19 +575,35 @@ async fn post_fork_run_copies_committed_source_rows_while_the_source_is_running(
 #[tokio::test]
 async fn post_fork_run_reply_is_built_before_its_run_publishes_the_session_fact() {
     with_forking(Duration::ZERO, async |f| {
+        let (committed, session) = oneshot::channel();
+        let committed = Cell::new(Some(committed));
+        let _session_commit = f.ledger.subscribe_session_committed(Rc::new(move |event| {
+            if event.chat_id == TARGET
+                && let Some(committed) = committed.take()
+            {
+                let _ = committed.send(());
+            }
+            Ok(())
+        }));
         let mut input = fork_run_body();
         input["allowHandoffFork"] = json!(true);
         let (status, _, accepted) = f.http("POST", "fork-run", input.clone()).await;
         assert_eq!(status, 202, "{accepted}");
         assert_eq!(accepted["status"], "accepted", "{accepted}");
+        let turn = accepted["turnId"].as_str().unwrap();
         assert_eq!(
             accepted["chat"]["canReloadFromNativeHistory"], false,
             "{accepted}"
         );
-        // The duplicate projects the live chat, which holds the session by then.
+        // Reading the HTTP reply does not wait for the detached provider launch.
+        timeout(WAIT, session)
+            .await
+            .expect("fork-run did not commit the target session")
+            .unwrap();
         let (status, _, duplicate) = f.http("POST", "fork-run", input).await;
         assert_eq!(status, 202, "{duplicate}");
         assert_eq!(duplicate["status"], "duplicate", "{duplicate}");
+        assert_eq!(duplicate["turnId"], turn);
         assert_eq!(
             duplicate["chat"]["canReloadFromNativeHistory"], true,
             "{duplicate}"
