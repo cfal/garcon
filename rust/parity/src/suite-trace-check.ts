@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { readKnownDifferences, type KnownDifference } from './known-differences.js';
 import type { Lane } from './suite-lanes.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from './suite-outcomes.js';
-import { broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
+import { broadcastExclusions, isReceiveOrderPath, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
 import { assertNoUnstableOriginalGoldens, compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
 import { isObject, parseJsonPath, type Json } from './wildcard.js';
 
@@ -101,10 +101,10 @@ export function compareSuiteTrace(
 // only its own title.
 export function compareNamedTrace(
   fixtures: SuiteTraces, suite: string, name: string, expected: Json, actual: Json, controller: 'original' | 'rust' = 'rust',
-): TraceDifference | undefined {
+) {
   const known = fixtures.known.filter(entry => entry.case === name);
   return compareSuiteTrace(suite, { ...fixtures, known, goldens: new Map([[suite, { [name]: expected }]]) },
-    new Map([[suite, { [name]: actual }]]), controller).problems[0];
+    new Map([[suite, { [name]: actual }]]), controller);
 }
 
 export function trackTraceRegressions(comparison: ReturnType<typeof compareSuiteTrace>, suite: string,
@@ -115,6 +115,8 @@ export function trackTraceRegressions(comparison: ReturnType<typeof compareSuite
   const open: TraceDifference[] = [];
   const moved: TraceDifference[] = [];
   const unexpected: TraceDifference[] = [];
+  const accepted: TraceRegression[] = [];
+  const unclassified: TraceRegression[] = [];
   for (const problem of comparison.problems) {
     const { test, difference } = problem;
     const entry = problem.suite === suite ? listed.get(test) : undefined;
@@ -126,8 +128,15 @@ export function trackTraceRegressions(comparison: ReturnType<typeof compareSuite
     }
     if (entry) listed.delete(test);
   }
+  for (const observation of comparison.receiveOrder) {
+    if (observation.suite !== suite || observation.kind === 'contract also differs') continue;
+    const entry = listed.get(observation.test);
+    if (!entry || !isReceiveOrderPath(entry.path)) continue;
+    (observation.kind === 'accepted interleaving' ? accepted : unclassified).push(entry);
+    listed.delete(observation.test);
+  }
   const remaining = [...listed.values()];
-  return { open, moved, unexpected, stale: remaining.filter(entry => !entry.intermittent),
+  return { open, moved, unexpected, accepted, unclassified, stale: remaining.filter(entry => !entry.intermittent),
     intermittentMatches: remaining.filter(entry => entry.intermittent) };
 }
 
