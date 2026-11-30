@@ -533,6 +533,38 @@ async fn chat_deletion_publishes_all_receipts_before_later_io_reads_them() {
 }
 
 #[tokio::test]
+async fn cancelled_chat_deletion_suspends_between_ready_receipt_publications() {
+    let ledger = ledger(CommandLedgerOptions::default());
+    ledger.begin_chat_deletion("chat");
+    for turn in ["first", "second"] {
+        accept(&ledger, turn).await;
+        ledger
+            .mark_public_terminal("chat", turn, Some(InterruptionReason::ChatDeleted))
+            .await
+            .unwrap();
+    }
+
+    let mut cancel = std::pin::pin!(ledger.cancel_chat_deletion("chat"));
+    assert!(
+        futures::poll!(cancel.as_mut()).is_pending(),
+        "rollback must suspend between settled terminal publications"
+    );
+    for (turn, published) in [("first", true), ("second", false)] {
+        let receipt = ledger.get_turn_record("chat", turn).await.unwrap();
+        assert_eq!(receipt.public_terminal_at().is_some(), published);
+    }
+    cancel.await.unwrap();
+    assert!(
+        ledger
+            .get_turn_record("chat", "second")
+            .await
+            .unwrap()
+            .public_terminal_at()
+            .is_some()
+    );
+}
+
+#[tokio::test]
 async fn captures_output_before_later_result_retention_pressure_expires_it() {
     let ledger = ledger(CommandLedgerOptions {
         total_turn_result_byte_limit: Some(4.0),
