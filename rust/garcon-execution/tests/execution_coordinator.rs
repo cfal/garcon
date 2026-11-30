@@ -122,7 +122,9 @@ struct Ports {
     effects: RefCell<Vec<Value>>,
     launched: Notify,
     last_turn: RefCell<Option<String>>,
+    last_client_request: RefCell<Option<String>>,
     last_client_message: RefCell<Option<String>>,
+    last_command_type: Cell<Option<garcon_execution::turn_identity::TurnCommandType>>,
     released: Notify,
     successor_released: Notify,
     aborting: Notify,
@@ -153,7 +155,9 @@ impl AgentTurnRunnerPort for Ports {
             options.transcript_view_id
         ]));
         *self.last_turn.borrow_mut() = options.turn_id;
+        *self.last_client_request.borrow_mut() = options.client_request_id;
         *self.last_client_message.borrow_mut() = options.client_message_id;
+        self.last_command_type.set(options.command_type);
         self.launched.notify_one();
         if self.scenario == "cancel-before-provider-run" {
             let admission = options.execution_admission.expect("launch admission");
@@ -488,7 +492,9 @@ fn fixture_with_settlement(
         effects: RefCell::default(),
         launched: Notify::new(),
         last_turn: RefCell::default(),
+        last_client_request: RefCell::default(),
         last_client_message: RefCell::default(),
+        last_command_type: Cell::new(None),
         released: Notify::new(),
         successor_released: Notify::new(),
         aborting: Notify::new(),
@@ -1161,6 +1167,58 @@ async fn leaves_a_resumed_queue_unowned_and_untouched_until_its_executor_is_read
             .await
             .unwrap();
             assert!(!execution.owns_execution(CHAT));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_active_drain_cannot_publish_idle_when_its_provider_waiter_is_held() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("held-drain");
+            execution
+                .create_chat_queue_entry(CHAT, "draining".into(), None)
+                .await
+                .unwrap();
+            let idles = Rc::new(Cell::new(0));
+            let _idle = execution.on_chat_idle({
+                let idles = idles.clone();
+                move |_| {
+                    idles.set(idles.get() + 1);
+                    Ok(())
+                }
+            });
+            let while_draining = async {
+                ports.launched.notified().await;
+                assert!(execution.owns_execution(CHAT));
+                assert!(
+                    execution
+                        .read_chat_execution_control(CHAT)
+                        .await
+                        .unwrap()
+                        .entries
+                        .is_empty()
+                );
+                execution.check_chat_idle(CHAT).await.unwrap();
+                assert_eq!(idles.get(), 0);
+                let run = ports.last_turn.borrow().clone().unwrap();
+                execution
+                    .on_agent_turn_terminal(
+                        CHAT,
+                        Some(&turn(&run)),
+                        AgentTurnSettlementOutcome::Finished,
+                    )
+                    .await
+                    .unwrap();
+                ports.released.notify_one();
+            };
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::join!(execution.trigger_drain(CHAT), while_draining)
+            })
+            .await
+            .unwrap();
+            result.unwrap();
+            assert_eq!(idles.get(), 1);
         })
         .await;
 }
@@ -2013,7 +2071,7 @@ async fn admits_server_control_input_on_literal_targets() {
 }
 
 #[tokio::test]
-async fn hidden_control_run_uses_a_client_message_identity_without_admitting_user_input() {
+async fn hidden_control_run_uses_command_and_submission_identity_without_admitting_user_input() {
     LocalSet::new()
         .run_until(async {
             let (execution, ports) = fixture("hidden");
@@ -2042,6 +2100,17 @@ async fn hidden_control_run_uses_a_client_message_identity_without_admitting_use
                 .unwrap();
             execution.wait_for_dispatches().await.unwrap();
             assert_eq!(*ports.last_turn.borrow(), reserved.into_inner());
+            assert!(
+                ports
+                    .last_client_request
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|id| !id.is_empty())
+            );
+            assert_eq!(
+                ports.last_command_type.get(),
+                Some(garcon_execution::turn_identity::TurnCommandType::AgentRun)
+            );
             assert!(
                 ports
                     .last_client_message
