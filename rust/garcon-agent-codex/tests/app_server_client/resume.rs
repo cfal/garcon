@@ -89,6 +89,69 @@ async fn wait_for_request(fixture: &Fixture, method: &str) {
 }
 
 #[tokio::test]
+async fn tlv5_l07_07_a_refused_same_chat_start_preserves_the_established_codex_writer() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let root = fixture._directory.path();
+            let native_path = root.join("rollout.jsonl");
+            let release = root.join("release-steer");
+            tokio::fs::write(&native_path, "{}\n").await.unwrap();
+            let factory = {
+                let fixture = fixture.clone();
+                let release = release.to_str().unwrap().to_owned();
+                Rc::new(
+                    move |overrides: Option<IndexMap<String, String>>,
+                          _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
+                        let refusal = overrides.is_some_and(|values| values.contains_key("FIXTURE_START_REFUSAL"));
+                        let mut options = fixture.options(if refusal { "start-refusal" } else { "managed-steer-terminal" });
+                        options.env.insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), native_path.to_str().unwrap().into());
+                        options.env.insert("SYNTHETIC_CODEX_STEER_RELEASE".into(), release.clone());
+                        Ok(CodexAppServerClient::new(options))
+                    },
+                )
+            };
+            let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                factory,
+                Rc::new(|| "synthetic-occurrence".into()),
+            ));
+            let (execution, mut original_events) = request(root, "original");
+            runtime.start_session(CodexStartRequest { execution, on_session_activated: None }).await.unwrap();
+            let retained = runtime.capture_steer_target("thread").unwrap();
+
+            let (mut execution, mut attempted_events) = request(root, "attempt");
+            execution.env_overrides = Some(IndexMap::from([("FIXTURE_START_REFUSAL".into(), "1".into())]));
+            let error = runtime.start_session(CodexStartRequest {
+                execution, on_session_activated: None,
+            }).await.expect_err("replacement must fail");
+            assert!(error.to_string().contains("Synthetic thread start refusal"));
+            assert!(matches!(attempted_events.try_recv().unwrap(), AgentRuntimeEvent::RunEnded {
+                ref run_id, outcome: ProviderRunOutcome::Failed { .. }, ..
+            } if run_id == "attempt"));
+            assert!(attempted_events.try_recv().is_err());
+            assert!(runtime.is_running("thread"));
+
+            tokio::fs::write(&release, "").await.unwrap();
+            assert_eq!(runtime.steer(RuntimeSteerRequest {
+                chat_id: "chat".into(),
+                project_path: root.to_str().unwrap().into(),
+                agent_session_id: "thread".into(),
+                native_session: None,
+                target: Some(retained),
+                input: "Synthetic continuation".into(),
+                question_reply: None,
+                client_message_id: "steer-old-source".into(),
+                prepare_delivery: Rc::new(|| async { Ok(()) }.boxed_local()),
+            }).await.unwrap(), AgentSteerResult::Accepted);
+            let rows = completed(&mut original_events, "original").await;
+            assert!(matches!(rows.as_slice(), [ChatMessage::Assistant(message)] if message.content == "Final answer."));
+            assert_eq!(fixture.frames().iter().filter(|frame| frame["method"] == "turn/start").count(), 1);
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn abort_during_native_path_discovery_matches_the_original_receipt() {
     LocalSet::new()
         .run_until(async {

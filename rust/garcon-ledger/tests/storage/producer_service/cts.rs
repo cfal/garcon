@@ -783,6 +783,64 @@ fn reopen_without_in_memory_state(
 }
 
 #[tokio::test]
+async fn tlv5_test_07_repeated_lease_retirement_releases_permission_claims_and_keeps_history() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.service.close_producer(CHAT).unwrap();
+            let mut previous = None;
+            for generation in 0..32 {
+                let lease = fixture.service.open_producer(CHAT, OWNER).unwrap();
+                let weak_lease = Rc::downgrade(&lease);
+                fixture.begin(RUN);
+                if let Some(old) = previous.take() {
+                    assert!(matches!(
+                        fixture
+                            .service
+                            .claim_permission_resolution(&old)
+                            .unwrap_err()
+                            .downcast_ref(),
+                        Some(LedgerError::PermissionNotActionable)
+                    ));
+                }
+                let occurrence = format!("11111111-1111-4111-8111-{generation:012x}");
+                let action = control(&occurrence);
+                let sink = lease.sink();
+                sink.publish(permission(&occurrence, &occurrence)).unwrap();
+                let claim = fixture
+                    .service
+                    .claim_permission_resolution(&action)
+                    .unwrap();
+                let weak_claim = Rc::downgrade(&claim);
+                drop(claim);
+                assert!(
+                    weak_claim.upgrade().is_some(),
+                    "the active lease keeps its exact claim"
+                );
+
+                lease.close().unwrap();
+                assert!(
+                    weak_claim.upgrade().is_none(),
+                    "closed lease retained a claim"
+                );
+                assert!(
+                    sink.publish(rows("after close"))
+                        .unwrap_err()
+                        .is::<TranscriptSinkClosedError>()
+                );
+                drop((lease, sink));
+                assert!(
+                    weak_lease.upgrade().is_none(),
+                    "closed lease stayed in the service"
+                );
+                previous = Some(action);
+            }
+            fixture.assert_row_kinds(&["permission-requested"; 32]);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn tlv5_l07_02_and_perm_07_closing_chat_or_service_fences_sinks_and_permission_controls() {
     LocalSet::new()
         .run_until(async {
