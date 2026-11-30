@@ -65,9 +65,18 @@ pub(super) async fn request_response(
     suffix: &str,
     body: &str,
 ) -> (u16, String, String) {
+    request_response_at(controller, method, &format!("{ROUTES}/{suffix}"), body).await
+}
+
+pub(super) async fn request_response_at(
+    controller: &Controller,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> (u16, String, String) {
     let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
     let wire = format!(
-        "{method} {ROUTES}/{suffix} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len(),
     );
     let response = timeout(WAIT, async {
@@ -580,6 +589,33 @@ async fn post_run_returns_before_agent_completion_and_persists_before_running() 
             fixture.close().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn does_not_duplicate_a_handoff_notice_when_accepted_input_is_replayed() {
+    LocalSet::new().run_until(async {
+        let f = Fixture::open(false).await;
+        f.publish("Synthetic previous work");
+        let (launch, launched) = oneshot::channel();
+        f.provider.start.set(Some(launch));
+        let request = f.direct_input(REQUEST, MESSAGE);
+        let (status, _, accepted) = f.http("POST", "run", request.clone()).await;
+        let turn = check_acknowledgement(status, &accepted);
+        assert_eq!(timeout(WAIT, launched).await.unwrap().unwrap().run, turn);
+        let notices = || f.store.current_rows(CHAT).unwrap().into_iter()
+            .filter(|row| matches!(row.data, LedgerRowData::Notice { .. })).collect::<Vec<_>>();
+        let before = notices();
+        assert!(matches!(&before[..], [row] if matches!(&row.data, LedgerRowData::Notice { message, .. }
+            if message == "Earlier chat history was small enough to carry over as context.")));
+
+        let (status, _, replay) = f.http("POST", "run", request).await;
+        assert_eq!(status, 202, "{replay}");
+        assert_eq!(replay["status"], "duplicate");
+        assert_eq!(replay["turnId"], turn);
+        assert_eq!(notices(), before);
+        assert_eq!(f.provider.start_count.get(), 1);
+        f.close().await;
+    }).await;
 }
 
 #[tokio::test]
