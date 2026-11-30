@@ -3,6 +3,9 @@ use garcon_controller::workspace_version::open_workspace;
 
 use super::*;
 
+#[path = "workspace/executor_preferences.rs"]
+mod executor_preferences;
+
 const SETTINGS: &str = "/api/v1/app/settings";
 
 struct Workspace {
@@ -18,10 +21,34 @@ impl Workspace {
     }
 
     async fn seeded(settings: Value) -> Self {
+        Self::seeded_with_chats(settings, &[]).await
+    }
+
+    async fn seeded_with_chats(settings: Value, chat_ids: &[&str]) -> Self {
         let root = tempfile::tempdir().unwrap();
         let workspace = root.path().join("workspace");
         fs::create_dir_all(&workspace).await.unwrap();
         open_workspace(&workspace).await.unwrap();
+        if !chat_ids.is_empty() {
+            let registry = garcon_chats::store::ChatRegistry::open(&workspace)
+                .await
+                .unwrap();
+            for id in chat_ids {
+                registry
+                    .add_chat(garcon_chats::store::NewChatRegistryEntry::new(
+                        garcon_contract::chat_id::ChatId::parse_str(id).unwrap(),
+                        "codex".into(),
+                        "synthetic-model".into(),
+                        root.path().to_str().unwrap().into(),
+                        garcon_contract::preambles::ChatPreambleSelection {
+                            revision: 0,
+                            ordered_preamble_ids: vec![],
+                        },
+                    ))
+                    .unwrap();
+            }
+            registry.flush().await.unwrap();
+        }
         fs::write(
             workspace.join("project-settings.json"),
             settings.to_string(),
