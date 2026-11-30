@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use futures::StreamExt;
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
 use garcon_interface::execution_v5::AgentExecutionV5;
 use garcon_interface::integration::AgentIntegration;
@@ -156,8 +157,9 @@ impl HistoryRpcServer {
                     signal: Some(signal.clone()),
                     ..Default::default()
                 }))
-                .await
-                .map_err(SessionError::from)?;
+                .await;
+            microtask_hop().await;
+            let running = running.map_err(SessionError::from)?;
             self.assert_open(signal)?;
             if running.iter().any(|session| {
                 Some(&session.agent_session_id) == request.chat.agent_session_id.as_ref()
@@ -181,11 +183,8 @@ impl HistoryRpcServer {
                 AgentIntegrationErrorCode::OPERATION_UNSUPPORTED,
             ))
         })?;
-        let (reader, ready) = Reader::start(source, request, self.closed.clone(), signal.clone());
-        if ready.await.is_err() {
-            reader.stop.cancel();
-            return Err(stale());
-        }
+        self.assert_open(signal)?;
+        let reader = Reader::start(source, request);
         let reference =
             create_agent_resource_ref(table.scope.clone(), KIND, || Uuid::new_v4().to_string());
         let registered = self.assert_open(signal).and_then(|()| {
@@ -300,22 +299,16 @@ impl Reader {
     fn start(
         history: Rc<dyn AgentHistoryImport>,
         mut request: AgentHistoryImportRequest,
-        scope: CancellationToken,
-        opening: CancellationToken,
-    ) -> (Rc<Self>, oneshot::Receiver<()>) {
+    ) -> Rc<Self> {
         let (requests, mut pages_requested) = mpsc::unbounded_channel::<PageResponse>();
-        let (ready, opened) = oneshot::channel();
         let stop = CancellationToken::new();
         let finished = CancellationToken::new();
         request.signal = stop.clone();
-        tokio::task::spawn_local({
+        spawn_started({
             let stop = stop.clone();
             let finished = finished.clone().drop_guard();
             async move {
                 let _finished = finished;
-                if scope.is_cancelled() || opening.is_cancelled() {
-                    return;
-                }
                 // The task owns the provider so a stream may borrow it across page requests.
                 let source = history.load(request, None).then(|result| {
                     let stop = stop.clone();
@@ -327,9 +320,6 @@ impl Reader {
                     }
                 });
                 let mut pages = pin!(history_pages(source).fuse());
-                if ready.send(()).is_err() {
-                    return;
-                }
                 loop {
                     let reply = tokio::select! {
                         biased;
@@ -354,17 +344,14 @@ impl Reader {
                 }
             }
         });
-        (
-            Rc::new(Self {
-                requests,
-                stop,
-                finished,
-                requested: Cell::new(0),
-                deadline: Cell::new(Instant::now() + READER_IDLE),
-                refreshed: Notify::new(),
-            }),
-            opened,
-        )
+        Rc::new(Self {
+            requests,
+            stop,
+            finished,
+            requested: Cell::new(0),
+            deadline: Cell::new(Instant::now() + READER_IDLE),
+            refreshed: Notify::new(),
+        })
     }
 
     fn refresh(&self) {
