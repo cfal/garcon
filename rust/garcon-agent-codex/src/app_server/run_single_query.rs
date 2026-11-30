@@ -1,9 +1,10 @@
-use std::{io, path::Path, process::Stdio};
+use std::{ffi::OsStr, io, path::Path, process::Stdio};
 
 use garcon_agents_common::shared::{
     single_query_control::{SingleQueryControlOptions, with_single_query_control},
     single_query_input::capture_single_query_input_failure,
 };
+use garcon_agents_common::spawn_failure::spawn_failure_in;
 use garcon_base::abort_signal::AbortSignal;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::resources::ExecutorResult;
@@ -174,15 +175,19 @@ async fn run_codex_exec(
     }
     let executable = resolve_codex_cli(env.get("GARCON_CODEX_CLI").map(String::as_str))?;
     check_aborted(signal)?;
-    let mut child = Command::new(executable.command)
+    let mut child = Command::new(&executable.command)
         .args(args)
         .env_clear()
-        .envs(env)
+        .envs(&env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(cfg!(not(unix)))
-        .spawn()?;
+        .spawn()
+        .map_err(|error| {
+            let path = env.get("PATH").or_else(|| env.get("Path")).map(OsStr::new);
+            spawn_failure_in(&executable.command, path, error)
+        })?;
     let mut stdin = child.stdin.take();
     let write = async {
         let _ = capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Codex").await;

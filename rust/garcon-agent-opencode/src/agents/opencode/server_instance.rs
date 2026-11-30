@@ -14,7 +14,7 @@ use futures::{FutureExt, future::pending};
 use garcon_agents_common::lifecycle::process_control::exit_signal_name;
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_process};
-use garcon_base::errors::{ErrorInput, NamedError, diagnostic_error_code};
+use garcon_agents_common::spawn_failure::spawn_failure_in;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
 use indexmap::IndexMap;
@@ -249,7 +249,11 @@ async fn create_open_code_instance_at(
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|failure| spawn_error(executable, failure))?;
+        .map_err(|error| {
+            let get = |key| environment.get(key).and_then(|value| value.as_deref());
+            let path = get("PATH").or_else(|| get("Path")).map(OsStr::new);
+            spawn_failure_in(executable, path, error)
+        })?;
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
     let url = match wait_for_startup(&mut child, &mut stdout, &mut stderr, &signal).await {
@@ -306,16 +310,6 @@ async fn create_open_code_instance_at(
         }),
         close: None,
     }))
-}
-
-fn spawn_error(executable: &OsStr, failure: io::Error) -> Box<dyn Error> {
-    let code = diagnostic_error_code(ErrorInput::Error(&failure));
-    NamedError {
-        name: "Error".to_owned(),
-        message: format!("spawn {} {code}", executable.to_string_lossy()),
-        code: Some(code.to_owned()),
-    }
-    .into()
 }
 
 async fn wait_for_startup<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
@@ -487,6 +481,42 @@ exec /bin/sleep 60\n";
     }
 
     #[tokio::test]
+    async fn start_failure_uses_bun_child_process_diagnostics() {
+        LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let missing = directory.path().join("missing-opencode");
+                let bare = std::path::Path::new("garcon-absent-opencode-55d3fb");
+                for executable in [bare, missing.as_path()] {
+                    let original = Command::new("bun")
+                        .args([
+                            "-e",
+                            r#"
+                      import { spawn } from 'node:child_process';
+                      try {
+                        const child = spawn(Bun.argv.at(-1), ['serve'], { stdio: 'ignore' });
+                        child.once('error', error => console.log(error.message));
+                      } catch (error) { console.log(error.message); }
+                    "#,
+                        ])
+                        .arg(executable)
+                        .output()
+                        .await
+                        .unwrap();
+                    assert!(original.status.success(), "{:?}", original.stderr);
+                    let Err(error) = start_fake_cli(executable).await else {
+                        panic!("the missing OpenCode process must not start")
+                    };
+                    assert_eq!(
+                        error.to_string(),
+                        String::from_utf8(original.stdout).unwrap().trim_end()
+                    );
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn settles_termination_once_with_the_first_outcome_when_exit_and_error_both_arrive() {
         LocalSet::new()
             .run_until(async {
@@ -545,7 +575,10 @@ exec /bin/sleep 60\n";
                 .expect("spawn fails before a child can exit");
                 assert_eq!(
                     failure.to_string(),
-                    format!("spawn {} ENOENT", missing.display())
+                    format!(
+                        "ENOENT: no such file or directory, posix_spawn '{}'",
+                        missing.display()
+                    )
                 );
                 assert!(processes.is_empty());
             })
