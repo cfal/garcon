@@ -105,6 +105,13 @@
         "expected": "18 items",
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update...",
         "intermittent": true
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
+        "test": "scripted Codex strict steering > steers the active turn once ahead of a paused future queue",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][3].type",
+        "expected": "\"chat-processing-updated\"",
+        "actual": "\"chat-messages\""
       }
     ],
     "worker-dials": [
